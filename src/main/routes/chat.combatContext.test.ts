@@ -12,7 +12,7 @@ import type { CombatantView, EncounterView } from '../../shared/types/combat.js'
 
 process.env.NODE_ENV = 'test';
 
-async function createCampaign(): Promise<string> {
+async function createCampaign(character: Record<string, unknown> = {}): Promise<string> {
   const res = await request(app).post('/api/campaigns').send({ name: '[EXAMPLE] Combat Context', tone: 'gritty' });
   expect(res.status).toBe(201);
   const id = res.body.id as string;
@@ -24,6 +24,7 @@ async function createCampaign(): Promise<string> {
       hp: { current: 40, max: 40 },
       armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 } },
       skills: [], death_save: 6, critical_injuries: [],
+      ...character,
     },
     npcs: [], locations: [], facts: [],
     reputation: { base: 0, faction_modifiers: {} },
@@ -129,5 +130,24 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     vi.spyOn(encounterService, 'getActive').mockImplementation(() => { throw new Error('[EXAMPLE] boom'); });
     const { world } = await send(cId);
     expect(world.combat).toEqual({ time: 'Roleplaying Time' });
+  });
+});
+
+describe('GM [WORLD STATE].character.role_ability_name (#479)', () => {
+  beforeEach(() => { vi.restoreAllMocks(); });
+
+  it('names the Role Ability of the role, and the prompt says how to request its check', async () => {
+    const { world, prompt } = await send(await createCampaign({ role_ability_rank: 4, role_ability_name: '[EXAMPLE] stale' }));
+    expect(world.character).toMatchObject({ role: 'Solo', role_ability_rank: 4, role_ability_name: 'Combat Awareness' });
+    expect(prompt).toContain('set "skill" to [WORLD STATE].character.role_ability_name');
+  });
+
+  it('an unknown role has no name, and a stored one never reaches the GM', async () => {
+    for (const role of ['[EXAMPLE] Drifter', 'constructor']) {
+      const { world } = await send(await createCampaign({ role, role_ability_name: '[EXAMPLE] stored' }));
+      expect(world.character).toMatchObject({ role });
+      expect(world.character).not.toHaveProperty('role_ability_name');
+      vi.restoreAllMocks();
+    }
   });
 });

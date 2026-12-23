@@ -267,7 +267,7 @@ describe('Chat API - worldState character injection', () => {
       .send({ session_id: sessionId, content: 'hello' });
 
     const parsed = JSON.parse(capturedSystem) as { character: typeof mockChar };
-    expect(parsed.character).toEqual(mockChar);
+    expect(parsed.character).toEqual({ ...mockChar, role_ability_name: 'Combat Awareness' });
   });
 
   it('includes character:null in worldStateJson when no character assigned', async () => {

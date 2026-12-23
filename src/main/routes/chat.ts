@@ -10,6 +10,7 @@ import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
 import type { BeatChart, BeatType } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
+import { roleAbilityName } from '../../shared/types/character.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
 import { ROLL_EXPRESSION_RE } from '../../shared/dice/expression.js';
@@ -407,7 +408,12 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
-      character: character && liveBalance !== null ? { ...character, money: liveBalance } : character,
+      // #479: role_ability_name is always set last, so a stored value never reaches the GM (undefined: no key)
+      character: character && {
+        ...character,
+        ...(liveBalance !== null ? { money: liveBalance } : {}),
+        role_ability_name: roleAbilityName(character.role),
+      },
       inventory: inventoryCompact,
       reputation,
       ...(npcContext.length > 0        ? { npcs: npcContext }               : {}),

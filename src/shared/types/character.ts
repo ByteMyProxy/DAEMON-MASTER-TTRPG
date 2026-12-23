@@ -6,19 +6,24 @@ export const CYBERPUNK_ROLES = ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media',
 
 export type CyberpunkRole = typeof CYBERPUNK_ROLES[number];
 
-/** Per-role ability metadata. Add new roles here to extend role ability support. */
-export const ROLE_ABILITIES: Record<CyberpunkRole, { name: string; stat: string }> = {
-  Solo:      { name: 'Combat Sense',       stat: 'REF'  },
-  Netrunner: { name: 'Interface',          stat: 'INT'  },
-  Tech:      { name: 'Maker',              stat: 'TECH' },
-  Medtech:   { name: 'Medicine',           stat: 'TECH' },
-  Media:     { name: 'Credibility',        stat: 'COOL' },
-  Exec:      { name: 'Teamwork',           stat: 'COOL' },
-  Lawman:    { name: 'Backup',             stat: 'COOL' },
-  Fixer:     { name: 'Operator',           stat: 'COOL' },
-  Nomad:     { name: 'Moto',              stat: 'TECH' },
-  Rockerboy: { name: 'Charismatic Impact', stat: 'COOL' },
+/** The Role Ability of each role, named as in the Core Rulebook (PDF p.31-40). Its check has no STAT (FAQ p.2). */
+export const ROLE_ABILITIES: Record<CyberpunkRole, { name: string }> = {
+  Solo:      { name: 'Combat Awareness' },
+  Netrunner: { name: 'Interface' },
+  Tech:      { name: 'Maker' },
+  Medtech:   { name: 'Medicine' },
+  Media:     { name: 'Credibility' },
+  Exec:      { name: 'Teamwork' },
+  Lawman:    { name: 'Backup' },
+  Fixer:     { name: 'Operator' },
+  Nomad:     { name: 'Moto' },
+  Rockerboy: { name: 'Charismatic Impact' },
 };
+
+/** The Role Ability name of a stored role; undefined for anything but the ten roles (prototype names included). */
+export function roleAbilityName(role: unknown): string | undefined {
+  return typeof role === 'string' && Object.hasOwn(ROLE_ABILITIES, role) ? ROLE_ABILITIES[role as CyberpunkRole].name : undefined;
+}
 
 export type CharacterOrigin = 'template' | 'exported';
 

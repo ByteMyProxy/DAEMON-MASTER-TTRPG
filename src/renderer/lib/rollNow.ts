@@ -5,7 +5,7 @@
  * 1. A `/death save/i` label is always a raw 1d10: no crits, no modifiers (FAQ p.2), whatever else it carries.
  * 2. Dice: `1d100` is a percentile roll; d6, or more than one d10, is a raw roll (modifiers ignored); any other
  *    dice are refused. Only a single d10 that names a STAT or a skill continues as a check.
- * 3. Role ability (Object.hasOwn on ROLE_ABILITIES, rank integer 0-10): a server check with the rank and no STAT (#652).
+ * 3. Role ability (roleAbilityName, rank integer 0-10): a server check with the rank and no STAT (#652).
  * 4. Skill: the skill's linked STAT (catalog row, then sheet entry, Core PDF p.82) wins over a GM-named STAT; a
  *    skill with no usable linked STAT, or an unknown skill, uses the GM STAT at the sheet level (else 0); with no
  *    GM STAT it is refused. A STAT-only request is a STAT check at level 0. Server checks go to POST /api/game/roll.
@@ -13,7 +13,7 @@
 import type { RollRequestBlock } from '@shared/types/chat';
 import type { RollModifier } from '@shared/dice/modifiers';
 import type { CyberpunkCharacter } from '@shared/types/character';
-import { ROLE_ABILITIES } from '@shared/types/character';
+import { roleAbilityName } from '@shared/types/character';
 import { resolveCatalogSkill } from '@shared/rules/improvement';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
 import { CPR_STATS } from '@shared/combat/combatants';
@@ -56,10 +56,7 @@ export function gmStatNote(gmStat: CprStat, linked: CprStat): string {
 }
 
 function roleRank(char: RollNowCharacter, skill: string): number | undefined {
-  const role: unknown = char.role;
-  if (typeof role !== 'string' || !Object.hasOwn(ROLE_ABILITIES, role)) return undefined;
-  const ability = ROLE_ABILITIES[role as keyof typeof ROLE_ABILITIES];
-  if (ability.name.toLowerCase() !== skill.trim().toLowerCase()) return undefined;
+  if (roleAbilityName(char.role)?.toLowerCase() !== skill.trim().toLowerCase()) return undefined;
   return isLevel(char.role_ability_rank) ? char.role_ability_rank : undefined;
 }
 
