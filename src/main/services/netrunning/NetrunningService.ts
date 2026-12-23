@@ -1585,12 +1585,16 @@ Return ONLY the JSON array, no markdown fences.`;
         // Program list: the owned deck's loadout entry, else its equipped programs. No character row: loadout, else gear.
         const loadout = state.cyberdeck_loadout ?? [];
         const wantedDeck = (owned ? owned.deck : deckName) || undefined;
-        if (sameTurn?.turn_action === 'net' && sameTurn.deck !== wantedDeck) throw new ConflictError(NETRUN_ERRORS.DECK_SWITCH);
         const deckEntry = wantedDeck
           ? loadout.find((d) => d.deck === wantedDeck)
           : !owned && loadout.length === 1 ? loadout[0] : null;
+        const deck = wantedDeck ?? deckEntry?.deck;
+        const back = sameTurn?.turn_action === 'net' ? sameTurn : undefined;
+        if (back && back.deck !== deck) throw new ConflictError(NETRUN_ERRORS.DECK_SWITCH);
         let programNames: string[];
-        if (deckEntry) {
+        if (back) {
+          programNames = back.programs.map((p) => p.name); // installing takes an hour (p.202): the deck is as it was
+        } else if (deckEntry) {
           // An entry keeps the names of programs sold since: only owned copies load.
           programNames = owned ? ownedLoadout(deckEntry.programs, owned.ownedPrograms) : deckEntry.programs;
         } else if (owned) {
@@ -1605,12 +1609,12 @@ Return ONLY the JSON array, no markdown fences.`;
           floor_count: floors.length,
           terminal_floor_levels: floors.length > 0 ? [floors[floors.length - 1].level] : [],
           floors: this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>),
-          programs: usedCopies(this.derivePrograms(programNames), sameTurn?.programs ?? []),
+          programs: usedCopies(this.derivePrograms(programNames), back?.programs ?? []),
           interface_skill: state.netrun_state?.interface_skill ?? 0,
           net_actions_remaining: left,
           turn_action: 'net',
           turn_key: key,
-          deck: wantedDeck,
+          deck,
           net_actions_per_turn: netActions,
           encounter_log: ['Jacked in (1 NET Action).'],
           brain_damage: state.netrun_state?.brain_damage ?? 0,

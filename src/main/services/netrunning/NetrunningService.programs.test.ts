@@ -233,6 +233,22 @@ describe('once per Round and copy', () => {
     expect((await service.jackIn(id, 'net', 'A')).deck).toBe('A');
   });
 
+  it('editing the loadout between two jack-ins of one Turn changes nothing until the next Round (installing takes an hour)', async () => {
+    const id = await campaign([]);
+    await load(id, BOOST);
+    fight(id);
+    await service.jackIn(id, 'net');
+    await service.rezzProgram(id, { name: BOOST });
+    await service.jackOutUnsafe(id);
+    await setRun(id, { net_actions_remaining: 3 });
+    await load(id);
+    expect((await service.jackIn(id, 'net')).programs).toMatchObject([{ name: BOOST, used_this_round: true }]);
+    await service.jackOutUnsafe(id);
+    await load(id, BOOST);
+    await service.jackIn(id, 'net', '[EXAMPLE] Deck'); // the only loadout, now by name
+    await refused(service.rezzProgram(id, { name: BOOST }), NETRUN_ERRORS.PROGRAM_USED);
+  });
+
   it('repeated ids are given out again by place; an id with another program\'s name matches nothing; spelling is loose', async () => {
     const id = await dive([]);
     await setRun(id, { programs: [wall('p1'), wall('p1', { name: 'DNA Lock' })] });
