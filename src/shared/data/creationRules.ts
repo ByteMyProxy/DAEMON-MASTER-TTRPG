@@ -252,7 +252,7 @@ function guidedSkillProblems(
  * templates: a guided method's STATs (#484) and skills (#485) must come from them, and without them it is refused.
  */
 export function creationProblems(
-  character: { role?: unknown; creation_method?: unknown; stats?: unknown; stat_rank?: unknown; skills?: unknown; role_ability_rank?: unknown },
+  character: { role?: unknown; creation_method?: unknown; stats?: unknown; stat_rank?: unknown; skills?: unknown; role_ability_rank?: unknown; kit_choices?: unknown },
   multiplierOf: (name: string) => number,
   templatesOf: (role: unknown) => GuidedTemplates = () => ({}),
 ): CreationProblem[] {
@@ -273,6 +273,9 @@ export function creationProblems(
     }
   } else {
     problems.push(...statProblems(character.stats, statPointBudget(character.stat_rank)), ...skillProblems(character.skills, multiplierOf));
+  }
+  if (!guided && character.kit_choices !== undefined) {
+    problems.push({ field: 'kit_choices', message: 'A starting kit applies to a Streetrat or an Edgerunner only' });
   }
   if (!guided && character.creation_method !== undefined && !CREATION_METHODS.some((m) => m.id === character.creation_method)) {
     problems.push({ field: 'creation_method', message: 'Unknown creation method' });

@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { BudgetTracker } from './BudgetTracker';
+import { CreationBudgets } from './CreationBudgets';
+import { KitPanel } from './KitPanel';
 import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
 import { LuxuryTag } from './LuxuryTag';
@@ -12,9 +13,8 @@ import { isLuxuryItem } from '@shared/data/priceCategory';
 import {
   computeEquipmentBudget,
   findCatalogByName,
-  EQUIPMENT_BUDGET,
-  FASHION_BUDGET,
   fashionMoneyLeft,
+  wizardMoney,
   getAffordabilityVariant,
 } from './compliance';
 import { WeaponTooltip } from './ItemTooltip';
@@ -75,8 +75,8 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
 
   // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
   const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
-  const remaining = EQUIPMENT_BUDGET - budget.spent;
-  const fashionRemaining = fashionMoneyLeft(budget);
+  const remaining = wizardMoney(state).equipment - budget.spent;
+  const fashionRemaining = fashionMoneyLeft(state, budget);
 
   /* ── Weapons ── */
 
@@ -260,10 +260,9 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   return (
     <div className="space-y-4">
       {/* Budget trackers */}
-      <div className="grid grid-cols-2 gap-2">
-        <BudgetTracker label="Equipment Budget" budget={EQUIPMENT_BUDGET} spent={budget.spent} />
-        <BudgetTracker label="Fashion Budget" budget={FASHION_BUDGET} spent={budget.fashionSpent} />
-      </div>
+      <CreationBudgets state={state} budget={budget} />
+      <KitPanel state={state} dispatch={dispatch} parts={['weapons', 'outfit']} />
+      <ComplianceBadge warnings={warnings} field="kit" />
 
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
       <ComplianceBadge warnings={warnings} field="vehiclePurchase" />
@@ -503,7 +502,9 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
               filteredEmpty={sourceFiltered && filteredFashion.length === 0}
             />
             <div className="flex items-center justify-between">
-              <span className="text-xs text-warning">Unspent fashion eb are lost at creation</span>
+              <span className="text-xs text-warning">
+                {wizardMoney(state).fashion > 0 ? 'Unspent fashion eb are lost at creation' : 'Paid from your extra cash'}
+              </span>
               <ComplianceBadge warnings={warnings} field="fashionSpill" />
             </div>
 

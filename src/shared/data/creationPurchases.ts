@@ -17,8 +17,12 @@ import { ammoRoundsPerPurchase } from './ammoUnit.js';
 import { assertPurchasable } from './vehicles.js';
 import { CHECKOUT_MAX_QUANTITY } from '../schemas/checkoutLimits.js';
 import { allowedArmorSlots, type ArmorSlot } from '../combat/armorSources.js';
-import { EQUIPMENT_BUDGET, FASHION_BUDGET, PATRON_CYBERWARE_BUDGET } from '../schemas/moneyLimits.js';
+import { EQUIPMENT_BUDGET, FASHION_BUDGET, GUIDED_CASH, PATRON_CYBERWARE_BUDGET } from '../schemas/moneyLimits.js';
 import { isPatronInstall } from './patron.js';
+import { guidedMethod } from './creationMethods.js';
+import { canonicalCyberwareName } from '../utils/cyberware.js';
+import { humanityLossAverage } from '../rules/humanity.js';
+import type { KitItem } from './roleKits.js';
 import type { CharacterArmor, CyberpunkCharacter, GearItem } from '../types/character.js';
 
 /** Catalog lookup by `<category>:<name>` key (GameDataService.getItemByKey). */
@@ -45,6 +49,8 @@ export interface ResolvedPurchase {
   catalogItem: Record<string, unknown> | null;
   /** #474: purchases this row holds (inventory `quantity`); `price` is per purchase. 1 except catalog ammunition and gear. */
   quantity: number;
+  /** #486: how many of `quantity` came with the role's starting kit; absent = none. */
+  kitQuantity?: number;
   /** #483: eb of this row (all its purchases) a patron pays; absent = none. */
   patronPaid?: number;
 }
@@ -298,9 +304,10 @@ function resolveAmmo(entry: GearItem, lookup: CreationLookup): ResolvedPurchase 
  * fashion). Pure: throws only the fixed unknown-shield and per-room-vehicle ValidationErrors.
  * `installRules` (#477, server seed only): cyberware install rules; a row whose STAT minimum is unmet is seeded
  * uninstalled (`equipped 0`, `slot` null, no install fields) and still bought.
+ * `kit` (#486): the role's starting kit; the rows it covers cost nothing.
  */
 export function resolveCreationPurchases(
-  data: CyberpunkCharacter, catalogLookup: CreationLookup, installRules?: CyberwareLookup,
+  data: CyberpunkCharacter, catalogLookup: CreationLookup, installRules?: CyberwareLookup, kit: readonly KitItem[] = [],
 ): ResolvedPurchase[] {
   // #476 R-S2 (C4): wrapped once, so every bucket and order list refuses a per-room vehicle the same way.
   const lookup: CreationLookup = key => {
@@ -335,7 +342,56 @@ export function resolveCreationPurchases(
     const row = resolveListed(entry.name, FASHION_ORDER, 'fashion', lookup);
     if (row) out.push(row);
   }
-  return data.patron ? applyPatron(out) : out;
+  const covered = kit.length > 0 ? applyKit(out, kit) : out;
+  return data.patron ? applyPatron(covered) : covered;
+}
+
+/**
+ * Purchases of the kit each row covers, and whether an item of the kit has no row. Cyberware counts only when installed.
+ * An outfit item matches whatever category its gear entry was found in (`resolveListed`).
+ */
+function allocateKit(purchases: readonly ResolvedPurchase[], kit: readonly KitItem[]): { covered: Map<number, number>; missing: boolean } {
+  const covered = new Map<number, number>();
+  let missing = false;
+  for (const item of kit) {
+    const name = canonicalCyberwareName(item.name);
+    let left = item.quantity;
+    for (const [i, p] of purchases.entries()) {
+      if (left === 0) break;
+      const free = p.quantity - (covered.get(i) ?? 0);
+      if (free <= 0 || canonicalCyberwareName(p.name) !== name) continue;
+      if (item.category === 'gear' ? p.bucket !== 'gear' : p.category !== rowCategory(item.category)) continue;
+      if (item.category === 'cyberware' && p.equipped !== 1) continue;
+      if (item.category === 'ammunition' && parsed(p.itemJson).ammo_type !== item.ammo_type) continue;
+      // An unpriced entry is one row whatever its count; the kit grants the printed count.
+      const taken = p.catalogItem === null ? left : Math.min(left, free);
+      covered.set(i, (covered.get(i) ?? 0) + taken);
+      left -= taken;
+    }
+    if (left > 0) missing = true;
+  }
+  return { covered, missing };
+}
+
+function applyKit(purchases: readonly ResolvedPurchase[], kit: readonly KitItem[]): ResolvedPurchase[] {
+  const { covered } = allocateKit(purchases, kit);
+  return purchases.map((p, i) => {
+    const kitQuantity = covered.get(i);
+    return kitQuantity === undefined ? p : { ...p, kitQuantity, quantity: Math.max(p.quantity, kitQuantity) };
+  });
+}
+
+/** #486: true when the build lacks an item of its starting kit. */
+export const kitMissing = (purchases: readonly ResolvedPurchase[], kit: readonly KitItem[]): boolean =>
+  allocateKit(purchases, kit).missing;
+
+/** Catalog price of what a row holds beyond the kit; an unpriced row costs nothing. */
+const boughtCost = (p: ResolvedPurchase): number => (p.price ?? 0) * (p.quantity - (p.kitQuantity ?? 0));
+
+/** #486: Humanity Loss of the installed catalog cyberware, preset at creation (Core PDF p.112, p.118). */
+export function installedHumanityLoss(purchases: readonly ResolvedPurchase[]): number {
+  return purchases.reduce((sum, p) => (p.category === 'cyberware' && p.equipped === 1
+    ? sum + (humanityLossAverage(p.catalogItem?.humanity_loss) ?? 0) * p.quantity : sum), 0);
 }
 
 /** The mandatory install of a patron: the first catalog Neural Link the character has installed; -1 when there is none. */
@@ -355,7 +411,7 @@ function applyPatron(purchases: readonly ResolvedPurchase[]): ResolvedPurchase[]
   for (const pool of ['equipment', 'fashion'] as const) {
     purchases.forEach((p, i) => {
       if (p.bucket !== 'cyberware' || p.pool !== pool || p.price === null) return;
-      const cost = p.price * p.quantity;
+      const cost = boughtCost(p);
       const amount = i === install ? cost : Math.min(left, cost);
       if (i !== install) left -= amount;
       paid.set(i, amount);
@@ -401,13 +457,13 @@ export function loadDeck(purchases: readonly ResolvedPurchase[]): ResolvedPurcha
 
 export interface CreationTotals { equipment: number; fashion: number }
 
-/** Catalog spend per budget pool: price per purchase x quantity, less what a patron pays (unpriced rows cost nothing). */
+/** Catalog spend per budget pool: price per purchase x quantity, less the starting kit and what a patron pays (unpriced rows cost nothing). */
 export function creationTotals(purchases: readonly ResolvedPurchase[]): CreationTotals {
   let equipment = 0;
   let fashion = 0;
   for (const p of purchases) {
     if (p.price === null) continue;
-    const cost = p.price * p.quantity - (p.patronPaid ?? 0);
+    const cost = boughtCost(p) - (p.patronPaid ?? 0);
     if (p.pool === 'fashion') fashion += cost;
     else equipment += cost;
   }
@@ -415,35 +471,43 @@ export function creationTotals(purchases: readonly ResolvedPurchase[]): Creation
 }
 
 /**
+ * The creation money by method: the Complete Package has the equipment and the fashion budget (p.105, p.106), a guided
+ * character only the extra cash on top of the kit (#486, p.99).
+ */
+export function creationBudget(method: unknown): CreationTotals {
+  return guidedMethod(method) ? { equipment: GUIDED_CASH, fashion: 0 } : { equipment: EQUIPMENT_BUDGET, fashion: FASHION_BUDGET };
+}
+
+/**
  * What each budget pays (#481): the fashion money pays fashion first, and what it does not cover (`spill`) comes out
  * of the equipment money, which may buy fashion too (Core PDF p.43). Unspent fashion money is lost (p.106).
  */
-export function creationCharge(totals: CreationTotals): CreationTotals & { spill: number } {
-  const spill = Math.max(0, totals.fashion - FASHION_BUDGET);
+export function creationCharge(totals: CreationTotals, budget: CreationTotals): CreationTotals & { spill: number } {
+  const spill = Math.max(0, totals.fashion - budget.fashion);
   return { equipment: totals.equipment + spill, fashion: totals.fashion - spill, spill };
 }
 
-/** Hard creation budgets (p.105, p.106): a build the two budgets cannot pay together is refused. */
-export function exceedsCreationBudget(totals: CreationTotals): boolean {
-  return creationCharge(totals).equipment > EQUIPMENT_BUDGET;
+/** Hard creation budgets (p.99, p.105, p.106): a build the budgets cannot pay together is refused. */
+export function exceedsCreationBudget(totals: CreationTotals, budget: CreationTotals): boolean {
+  return creationCharge(totals, budget).equipment > budget.equipment;
 }
 
 /**
  * Equipment money paid per purchase of each row, which is what a sale gives back (#481). The fashion money is used up
- * in payload order and never becomes cash, and neither does a patron's (#483): a row they pay in full is null, a row
- * they pay in part keeps the rest.
+ * in payload order and never becomes cash, and neither does a patron's (#483) or the starting kit (#486): a row they pay
+ * in full is null, a row they pay in part keeps the rest.
  */
-export function cashPaid(purchases: readonly ResolvedPurchase[]): (number | null)[] {
-  let pool = FASHION_BUDGET;
+export function cashPaid(purchases: readonly ResolvedPurchase[], budget: CreationTotals): (number | null)[] {
+  let pool = budget.fashion;
   return purchases.map((p) => {
     const patron = p.patronPaid ?? 0;
-    if (p.price === null || (p.pool !== 'fashion' && patron === 0)) return p.price;
-    let rest = p.price * p.quantity - patron;
+    if (p.price === null || (p.pool !== 'fashion' && patron === 0 && !p.kitQuantity)) return p.price;
+    let rest = boughtCost(p) - patron;
     if (p.pool === 'fashion') {
       const covered = Math.min(pool, rest);
       pool -= covered;
       rest -= covered;
     }
-    return rest === 0 ? null : rest / p.quantity;
+    return rest === 0 ? null : Math.floor(rest / p.quantity);
   });
 }

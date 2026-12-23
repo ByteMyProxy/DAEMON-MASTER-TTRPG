@@ -60,9 +60,9 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
   ['role-templates', [
     { header: 'Name', field: 'name', tone: 'name' },
     { header: 'Role', field: 'role', tone: 'text' },
-    { header: 'Rows', field: 'rows', tone: 'mono', text: rec => {
-      const list = rec.rows ?? rec.skills;
-      return Array.isArray(list) ? String(list.length) : '';
+    { header: 'Rows', field: 'rows', tone: 'text', text: rec => {
+      const list = rec.rows ?? rec.skills ?? rec.text;
+      return typeof list === 'string' ? list : Array.isArray(list) ? String(list.length) : '';
     } },
   ]],
 ]);

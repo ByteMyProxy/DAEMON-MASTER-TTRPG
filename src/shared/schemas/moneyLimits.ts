@@ -9,6 +9,8 @@ export const MAX_CHARACTER_MONEY = 100000000;
 export const EQUIPMENT_BUDGET = 2550;
 /** Separate fashion/fashionware budget (Core Rulebook PDF p.106): spendable only on those, lost when unspent. */
 export const FASHION_BUDGET = 800;
+/** Cash of a Streetrat or Edgerunner on top of the role's kit (Core Rulebook PDF p.99): spend it or keep it. */
+export const GUIDED_CASH = 500;
 /** What a patron adds, for cyberware only (Core Rulebook PDF p.119): lost when unspent. */
 export const PATRON_CYBERWARE_BUDGET = 1500;
 
@@ -20,6 +22,8 @@ export const CREATION_ERRORS = {
   RULES: 'Character breaks the creation rules',
   /** #483: the mandatory install of a patron (`patronInstallMissing`). */
   PATRON: 'A patron requires an installed Neural Link',
+  /** #486: a guided character without its role's whole kit, or a pick-one entry without exactly one valid choice. */
+  KIT: "Choose every item of the role's starting kit",
 } as const;
 
 /** Most inventory rows one character creation may seed (#474 review: attachments expand to one row per unit). */

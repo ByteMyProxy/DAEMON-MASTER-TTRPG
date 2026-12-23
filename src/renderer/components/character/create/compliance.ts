@@ -10,16 +10,17 @@ import {
   getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments, getVehicles, getRoleTemplates,
 } from '@shared/data/GameDataLoader';
 import {
-  resolveCreationPurchases, creationCharge, creationTotals, creationQty, patronInstallMissing, patronSpent,
+  resolveCreationPurchases, creationBudget, creationCharge, creationTotals, creationQty, kitMissing, patronInstallMissing, patronSpent,
   UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
   type CreationLookup,
 } from '@shared/data/creationPurchases';
-import { guidedTemplates } from '@shared/data/creationMethods';
+import { guidedMethod, guidedTemplates } from '@shared/data/creationMethods';
 import { cleanPatronName } from '@shared/data/patron';
 import { AMMO_TYPES } from '@shared/data/catalogGuards';
 import { isPerRoomVehicle, VEHICLE_ERRORS } from '@shared/data/vehicles';
 import { cachedCyberwareLookup, type CyberwareLookup } from '@shared/data/cyberwareInstall';
 import { CYBERWARE_PREREQ_ERROR, cyberwarePrereqProblems } from './cyberwareLimbs';
+import { chosenKitItems, openKitChoices, savedCyberware, withKit, wizardKit } from './kitState';
 
 export { CYBERWARE_PREREQ_ERROR };
 
@@ -70,6 +71,8 @@ export interface EquipmentBudget {
   /** #483, only with a patron: spent of the patron budget, and whether the mandatory install is missing. */
   patronSpent?: number;
   patronInstallMissing?: boolean;
+  /** #486: a chosen kit item has no row in the build; the server refuses the create. */
+  kitMissing?: true;
 }
 
 /**
@@ -93,17 +96,21 @@ function gearPayloadEntry(g: GearItem): GearItem {
   return { ...base, ammo_type: g.ammo_type };
 }
 
-/** The purchase lists the wizard sends (`buildCharacter`), shaped exactly as the server's create payload reads them. */
+/**
+ * The purchase lists the wizard sends (`buildCharacter`), shaped exactly as the server's create payload reads them, the
+ * starting kit (#486) included.
+ */
 export function creationPurchasePayload(
-  state: WizardState,
+  wizard: WizardState,
 ): Pick<CyberpunkCharacter, 'weapons' | 'armor' | 'cyberware' | 'gear' | 'fashion' | 'patron'> {
+  const state = withKit(wizard);
   const { character } = state;
   const sel = state.armorSelections ?? {};
   const patronName = cleanPatronName(character.patron?.name);
   return {
     patron: character.patron && { kind: character.patron.kind, ...(patronName ? { name: patronName } : {}) },
     weapons: character.weapons,
-    cyberware: character.cyberware,
+    cyberware: savedCyberware(character.cyberware),
     // Only the names are priced (the client SP is never read by the server).
     armor: sel.head || sel.body || sel.shield
       ? { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, head_name: sel.head, body_name: sel.body, shield_name: sel.shield }
@@ -174,23 +181,33 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
     payload.armor = { ...payload.armor, shield_name: undefined };
     unpriced += 1;
   }
-  const purchases = resolveCreationPurchases(payload as CyberpunkCharacter, lookup);
+  const kit = chosenKitItems(state);
+  const purchases = resolveCreationPurchases(payload as CyberpunkCharacter, lookup, undefined, kit);
   for (const p of purchases) {
-    if (p.catalogItem === null && !perRoomNames.has(canonicalCyberwareName(p.name))) unpriced += 1;
+    if (p.catalogItem === null && !p.kitQuantity && !perRoomNames.has(canonicalCyberwareName(p.name))) unpriced += 1;
   }
-  const charge = creationCharge(creationTotals(purchases));
+  const charge = creationCharge(creationTotals(purchases), wizardMoney(state));
   return {
     spent: charge.equipment, fashionSpent: charge.fashion, unpriced,
     ...(charge.spill > 0 ? { spill: charge.spill } : {}),
     ...(payload.patron ? { patronSpent: patronSpent(purchases), patronInstallMissing: patronInstallMissing(purchases) } : {}),
     ...(perRoomNames.size > 0 ? { perRoom: true as const } : {}),
+    ...(kitMissing(purchases, kit) ? { kitMissing: true as const } : {}),
   };
 }
 
-/** #481: what is left for fashion and fashionware: the fashion budget, then the equipment budget (Core PDF p.43). */
-export function fashionMoneyLeft(budget: EquipmentBudget): number {
-  return FASHION_BUDGET - budget.fashionSpent + EQUIPMENT_BUDGET - budget.spent;
+/** The money of the character's creation method: the two budgets, or a guided character's extra cash (#486). */
+export function wizardMoney(state: WizardState): { equipment: number; fashion: number } {
+  return creationBudget(state.character.creation_method);
 }
+
+/** #481: what is left for fashion and fashionware: the fashion budget, then the equipment budget (Core PDF p.43). */
+export function fashionMoneyLeft(state: WizardState, budget: EquipmentBudget): number {
+  const money = wizardMoney(state);
+  return money.fashion - budget.fashionSpent + money.equipment - budget.spent;
+}
+
+export const KIT_MISSING_TEXT = 'The catalog has no complete starting kit for this role. Re-extract the Core Rulebook in Sourcebooks, or use the Complete Package';
 
 /** #483: what is left of the patron budget; 0 without a patron. */
 export function patronMoneyLeft(budget: EquipmentBudget): number {
@@ -200,7 +217,7 @@ export function patronMoneyLeft(budget: EquipmentBudget): number {
 /**
  * Money to save. Edit mode (#658) with a finite saved money: that money, clamped to [0, MAX_CHARACTER_MONEY]; an edit
  * never buys or sells, and the server keeps its own value anyway.
- * Create mode (or an edited character without saved money): `2550 - spent`; when some selections are unpriced (counted
+ * Create mode (or an edited character without saved money): the method's equipment money (2550 or 500) less `spent`; when some selections are unpriced (counted
  * as 0) it is capped at the money already in state, so an unpriced cost is never refunded (#251).
  */
 export function startingMoney(state: WizardState, budget: EquipmentBudget): number {
@@ -208,10 +225,11 @@ export function startingMoney(state: WizardState, budget: EquipmentBudget): numb
   if (state.editing && typeof saved === 'number' && Number.isFinite(saved)) {
     return Math.min(MAX_CHARACTER_MONEY, Math.max(0, saved));
   }
-  const remaining = Math.max(0, EQUIPMENT_BUDGET - budget.spent);
+  const { equipment } = wizardMoney(state);
+  const remaining = Math.max(0, equipment - budget.spent);
   if (budget.unpriced === 0) return remaining;
   const current = state.character.money;
-  const held = typeof current === 'number' && Number.isFinite(current) ? Math.max(0, current) : EQUIPMENT_BUDGET;
+  const held = typeof current === 'number' && Number.isFinite(current) ? Math.max(0, current) : equipment;
   return Math.min(remaining, held);
 }
 
@@ -288,20 +306,29 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   // g) Equipment budget (computed from selected items). #473: a hard limit at creation (the server refuses the build,
   // p.105/p.106), so an error that blocks Finish.
   const budget = computeEquipmentBudget(state);
-  if (budget.spent > EQUIPMENT_BUDGET) {
-    const excess = budget.spent - EQUIPMENT_BUDGET;
+  const money = wizardMoney(state);
+  const guided = guidedMethod(character.creation_method) !== undefined;
+  if (budget.spent > money.equipment) {
+    const excess = budget.spent - money.equipment;
     warnings.push({
       field: 'equipmentBudget',
-      message: `Equipment budget exceeded by ${excess}eb`,
+      message: `${guided ? 'Extra cash' : 'Equipment budget'} exceeded by ${excess}eb`,
       severity: 'error',
     });
+  }
+
+  // g1) #486: a guided character takes the whole kit of the role, one choice per pick-one entry (the server checks it too).
+  if (guided && character.role) {
+    const open = openKitChoices(state);
+    if (!wizardKit(state) || budget.kitMissing) warnings.push({ field: 'kit', message: KIT_MISSING_TEXT, severity: 'error' });
+    else if (open > 0) warnings.push({ field: 'kit', message: `${CREATION_ERRORS.KIT} (${open} left)`, severity: 'error' });
   }
 
   // g2) #483: the server refuses a patron without the mandatory install.
   if (budget.patronInstallMissing) warnings.push({ field: 'patron', message: CREATION_ERRORS.PATRON, severity: 'error' });
 
   // h) Fashion paid from the equipment budget (#481): allowed, so a note only.
-  if (budget.spill) {
+  if (budget.spill && !guided) {
     warnings.push({
       field: 'fashionSpill',
       message: `${budget.spill}eb of fashion is over the fashion budget and paid from the equipment budget`,

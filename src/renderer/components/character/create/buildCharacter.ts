@@ -1,7 +1,8 @@
 import type { WizardState } from './wizardState';
 import type { CyberpunkCharacter } from '@shared/types/character';
-import { DEFAULT_CREATION_METHOD } from '@shared/data/creationMethods';
+import { DEFAULT_CREATION_METHOD, guidedMethod } from '@shared/data/creationMethods';
 import { DEFAULT_STAT_RANK } from '@shared/data/creationRules';
+import { withKit } from './kitState';
 import { getDerivedValues, computeEquipmentBudget, startingMoney, creationPurchasePayload } from './compliance';
 
 /** Trim whitespace and enforce max length on freeform text before API submission. */
@@ -16,7 +17,7 @@ function sanitizeText(value: string | undefined, maxLength: number): string | un
  * calculates remaining money, and filters out zero-level skills.
  */
 export function buildCharacter(state: WizardState): CyberpunkCharacter {
-  const { character } = state;
+  const { character } = withKit(state);
   const stats = character.stats ?? {};
   const derived = getDerivedValues(stats);
 
@@ -45,12 +46,13 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     stats: character.stats,
     creation_method: character.creation_method === DEFAULT_CREATION_METHOD ? undefined : character.creation_method,
     stat_rank: character.stat_rank === DEFAULT_STAT_RANK ? undefined : character.stat_rank,
+    kit_choices: guidedMethod(character.creation_method) ? character.kit_choices : undefined,
     patron: purchases.patron,
     hp: character.hp ?? { current: derived.hp, max: derived.hp },
     humanity: character.humanity ?? calculatedHumanity,
     death_save: character.death_save ?? derived.deathSave,
     skills: (character.skills ?? []).filter((s) => s.level > 0),
-    cyberware: character.cyberware,
+    cyberware: purchases.cyberware,
     // #473: `cost` (and `money` below) stay in the payload because the Ajv schema requires them, but the server
     // ignores them at creation: it prices every purchase from the catalog and sets the cash itself.
     gear: purchases.gear,

@@ -2,7 +2,7 @@
 // name on purpose, because the rule names that install.
 import { describe, it, expect } from 'vitest';
 import {
-  cashPaid, creationCharge, creationTotals, exceedsCreationBudget, patronInstallMissing, patronSpent, resolveCreationPurchases,
+  cashPaid, creationBudget, creationCharge, creationTotals, exceedsCreationBudget, patronInstallMissing, patronSpent, resolveCreationPurchases,
   type CreationLookup,
 } from './creationPurchases.js';
 import { PATRON_NAME_MAX, cleanPatronName, patronForGM, patronText } from './patron.js';
@@ -26,6 +26,7 @@ const lookup: CreationLookup = (key) => {
 };
 const installed = (...names: string[]) => names.map((name) => ({ name, type: 'x', humanity_cost: 0, active: true }));
 const LINK = 'Neural Link';
+const FULL = creationBudget(undefined);
 const E = (n: string) => `[EXAMPLE] ${n}`;
 const resolve = (data: Partial<CyberpunkCharacter>, patron: CyberpunkCharacter['patron'] | undefined = { kind: 'corporation' }) =>
   resolveCreationPurchases({ name: 'V', role: 'Solo', patron, ...data }, lookup);
@@ -37,7 +38,7 @@ describe('what a patron pays', () => {
     expect(paid(rows)).toEqual([333, 1000, 200, 300]);
     expect(patronSpent(rows)).toBe(1500);
     expect(creationTotals(rows)).toEqual({ equipment: 700, fashion: 0 });
-    expect(cashPaid(rows)).toEqual([null, null, null, 700]);
+    expect(cashPaid(rows, FULL)).toEqual([null, null, null, 700]);
   });
 
   it('pays only for cyberware of the cyberware list', () => {
@@ -52,8 +53,8 @@ describe('what a patron pays', () => {
   it('fashionware comes after the other cyberware, then the fashion money, then the equipment money', () => {
     const rows = resolve({ cyberware: installed(E('Epic Skin'), LINK, E('Big Gland')) });
     expect(paid(rows)).toEqual([500, 333, 1000]);
-    expect(creationCharge(creationTotals(rows))).toEqual({ equipment: 1700, fashion: 800, spill: 1700 });
-    expect(cashPaid(rows)).toEqual([1700, null, null]);
+    expect(creationCharge(creationTotals(rows), FULL)).toEqual({ equipment: 1700, fashion: 800, spill: 1700 });
+    expect(cashPaid(rows, FULL)).toEqual([1700, null, null]);
   });
 
   it('a second Neural Link is charged to the 1500', () => {
@@ -82,7 +83,7 @@ describe('what a patron pays', () => {
     const rows = resolveCreationPurchases({ name: 'V', role: 'Solo', ...data }, lookup);
     expect(paid(rows)).toEqual([undefined, undefined]);
     expect(creationTotals(rows)).toEqual({ equipment: 1333, fashion: 0 });
-    expect(cashPaid(rows)).toEqual([333, 1000]);
+    expect(cashPaid(rows, FULL)).toEqual([333, 1000]);
   });
 
   it('selling everything never gives more than the 2550 (cash plus stored prices)', () => {
@@ -98,9 +99,9 @@ describe('what a patron pays', () => {
     for (const build of builds) {
       const rows = resolve(build);
       const totals = creationTotals(rows);
-      expect(exceedsCreationBudget(totals)).toBe(false);
-      const sold = cashPaid(rows).reduce<number>((sum, p, i) => sum + (p ?? 0) * rows[i].quantity, 0);
-      expect(EQUIPMENT_BUDGET - creationCharge(totals).equipment + sold).toBe(EQUIPMENT_BUDGET);
+      expect(exceedsCreationBudget(totals, FULL)).toBe(false);
+      const sold = cashPaid(rows, FULL).reduce<number>((sum, p, i) => sum + (p ?? 0) * rows[i].quantity, 0);
+      expect(EQUIPMENT_BUDGET - creationCharge(totals, FULL).equipment + sold).toBe(EQUIPMENT_BUDGET);
     }
   });
 });

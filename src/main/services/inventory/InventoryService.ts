@@ -7,7 +7,8 @@ import { validCost } from '../../../shared/data/catalogGuards.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import {
-  cashPaid, creationCharge, creationTotals, exceedsCreationBudget, loadDeck, patronInstallMissing, patronSpent, resolveCreationPurchases,
+  cashPaid, creationBudget, creationCharge, creationTotals, exceedsCreationBudget, installedHumanityLoss, kitMissing, loadDeck,
+  patronInstallMissing, patronSpent, resolveCreationPurchases,
 } from '../../../shared/data/creationPurchases.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
 import { itemRepairHint, repairHintForCost } from '../../../shared/data/shieldRepair.js';
@@ -38,7 +39,8 @@ import {
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
-import { guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
+import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
+import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
   ClearJamResult, InventoryWeaponStatus, ItemRepairHint, ShieldInterposeResult, ShieldRepairResult, ShieldSummary,
@@ -1298,29 +1300,36 @@ export class InventoryService {
    * - `'payload'` (legacy campaign export without a character row): no budget check, the payload money is the real
    *   balance, and no seeded row stores a resale price (S5).
    * `purchase_price` is the equipment money paid per purchase (`cashPaid`): fashion money cannot become cash in a sale.
+   * - #486: a guided character (`'catalog'` mode) must hold its role's whole starting kit, one choice per pick-one entry
+   *   (`kit_choices`), which costs nothing; everything else comes out of the 500eb extra cash (p.99). `humanity` is then
+   *   EMP x 10 less the preset loss of the installed cyberware.
    * Returns the seeded balance, or null when the character already has inventory rows (idempotent, nothing written).
    */
   seedFromCreation(
     characterId: string, data: CyberpunkCharacter, opts: { money?: 'catalog' | 'payload' } = {},
-  ): { balance: number; patronSpent: number } | null {
+  ): { balance: number; patronSpent: number; humanity?: number } | null {
     const mode = opts.money ?? 'catalog';
-    return this.db.getDatabase().transaction((): { balance: number; patronSpent: number } | null => {
+    return this.db.getDatabase().transaction((): { balance: number; patronSpent: number; humanity?: number } | null => {
       // Idempotency guard: skip if inventory rows already exist for this character
       const existing = this.db.getDatabase()
         .prepare('SELECT COUNT(*) as count FROM character_inventory WHERE character_id = ?')
         .get(characterId) as { count: number };
       if (existing.count > 0) return null;
 
+      const guided = mode === 'catalog' && guidedMethod(data.creation_method) !== undefined;
+      const roleItems = guided ? this.startingKit(data) : [];
       const purchases = loadDeck(resolveCreationPurchases(
-        data, key => this.gameDataService.getItemByKey(key), cachedCyberwareLookup(this.gameDataService.getCyberware()),
+        data, key => this.gameDataService.getItemByKey(key), cachedCyberwareLookup(this.gameDataService.getCyberware()), roleItems,
       ));
       if (purchases.length > CREATION_MAX_ROWS) throw new ValidationError(CREATION_ERRORS.TOO_MANY_ITEMS);
       if (mode === 'catalog' && data.patron && patronInstallMissing(purchases)) throw new ValidationError(CREATION_ERRORS.PATRON);
+      if (kitMissing(purchases, roleItems)) throw new ValidationError(CREATION_ERRORS.KIT);
+      const budget = creationBudget(data.creation_method);
       const totals = creationTotals(purchases);
-      if (mode === 'catalog' && exceedsCreationBudget(totals)) throw new ValidationError(CREATION_ERRORS.BUDGET);
+      if (mode === 'catalog' && exceedsCreationBudget(totals, budget)) throw new ValidationError(CREATION_ERRORS.BUDGET);
       const seeded = mode === 'payload'
         ? Math.min(Math.max(0, data.money ?? EQUIPMENT_BUDGET), MAX_CHARACTER_MONEY)
-        : EQUIPMENT_BUDGET - creationCharge(totals).equipment;
+        : budget.equipment - creationCharge(totals, budget).equipment;
       const now = new Date().toISOString();
 
       // INSERT OR IGNORE: safe for lazy migration calls on pre-existing characters
@@ -1334,7 +1343,7 @@ export class InventoryService {
         INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      const paid = cashPaid(purchases);
+      const paid = cashPaid(purchases, budget);
       for (const [i, p] of purchases.entries()) {
         // #474: purchase_price is per purchase; quantity counts purchases (ammunition lots).
         const storedPrice = mode === 'payload' ? null : paid[i];
@@ -1346,8 +1355,19 @@ export class InventoryService {
         INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
         VALUES (?, ?, 'seed', 0, ?, 'Character creation seeding', NULL, ?)
       `).run(uuidv4(), characterId, balance, now);
-      return { balance, patronSpent: patronSpent(purchases) };
+      return {
+        balance, patronSpent: patronSpent(purchases),
+        ...(guided ? { humanity: Math.max(HUMANITY_MIN, (data.stats?.EMP ?? 0) * 10 - installedHumanityLoss(purchases)) } : {}),
+      };
     })();
+  }
+
+  /** #486: the role's starting kit with the character's choices; refused when the catalog lacks it or a choice is wrong. */
+  private startingKit(data: CyberpunkCharacter): KitItem[] {
+    const kit = roleKit(this.gameDataService.getRoleTemplates(), data.role, this.gameDataService.getAll() as unknown as KitCatalog);
+    const items = kit && completeKit(kit, data.kit_choices);
+    if (!items) throw new ValidationError(CREATION_ERRORS.KIT);
+    return items;
   }
 
   /**

@@ -440,7 +440,12 @@ function isSituationalModifier(i: unknown): i is CatalogItemMap['situational-mod
 const ROLE_TEMPLATE_KEYS: ReadonlyMap<unknown, ReadonlySet<string>> = new Map([
   ['stats', new Set(['name', 'role', 'kind', 'source', 'rows'])],
   ['skills', new Set(['name', 'role', 'kind', 'source', 'skills'])],
+  ['kit-weapons', new Set(['name', 'role', 'kind', 'source', 'text'])],
+  ['kit-outfit', new Set(['name', 'role', 'kind', 'source', 'text'])],
+  ['kit-cyberware', new Set(['name', 'role', 'kind', 'source', 'text', 'humanity_loss'])],
 ]);
+/** #486: caps of a printed kit cell and of its Humanity Loss (invented; the book's cells stay well inside them). */
+export const ROLE_TEMPLATE_KIT = { textMax: 1500, lossMax: 100 } as const;
 /** #484 bounds of one STAT in a role template (invented; the book's tables stay inside them). */
 export const ROLE_TEMPLATE_STAT = { min: 1, max: 10 } as const;
 /** #485: the levels a new character's listed skill may have (Core Rulebook PDF p.89), and a cap on its name. */
@@ -452,6 +457,16 @@ const isStatRow = (r: unknown): boolean => isRec(r) && Object.keys(r).length ===
 const isTemplateSkill = (s: unknown): boolean => isRec(s) && Object.keys(s).length === 2 &&
   keyStr(s.name, ROLE_TEMPLATE_SKILL.nameMax) && intIn(s.level, ROLE_TEMPLATE_SKILL.min, ROLE_TEMPLATE_SKILL.max);
 
+function isRoleTemplateBody(i: Record<string, unknown>): boolean {
+  if (i.kind === 'stats') return Array.isArray(i.rows) && i.rows.length === ROLE_STAT_ROLLS && i.rows.every(isStatRow);
+  if (i.kind === 'skills') {
+    return Array.isArray(i.skills) && i.skills.length === ROLE_SKILL_COUNT && i.skills.every(isTemplateSkill) &&
+      new Set(i.skills.map((s: { name: string }) => normSkillName(s.name))).size === ROLE_SKILL_COUNT;
+  }
+  return keyStr(i.text, ROLE_TEMPLATE_KIT.textMax) &&
+    (i.kind !== 'kit-cyberware' || intIn(i.humanity_loss, 0, ROLE_TEMPLATE_KIT.lossMax));
+}
+
 // #484 role templates: own keys are an allowlist at both levels. A STAT table has all ten rolls with all ten STATs, a
 // skill list (#485) has all its skills, none twice.
 function isRoleTemplate(i: unknown): i is CatalogItemMap['role-templates'] {
@@ -460,10 +475,7 @@ function isRoleTemplate(i: unknown): i is CatalogItemMap['role-templates'] {
   if (!keys || !Object.keys(i).every(k => keys.has(k))) return false;
   return keyStr(i.name, 200) &&
     (CYBERPUNK_ROLES as readonly unknown[]).includes(i.role) &&
-    (i.kind === 'stats'
-      ? Array.isArray(i.rows) && i.rows.length === ROLE_STAT_ROLLS && i.rows.every(isStatRow)
-      : Array.isArray(i.skills) && i.skills.length === ROLE_SKILL_COUNT && i.skills.every(isTemplateSkill) &&
-        new Set(i.skills.map((s: { name: string }) => normSkillName(s.name))).size === ROLE_SKILL_COUNT) &&
+    isRoleTemplateBody(i) &&
     // `source` is set by GameDataService at load (as for lifepath): no length cap
     (i.source === undefined || typeof i.source === 'string');
 }

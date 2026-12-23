@@ -33,8 +33,9 @@ const template = (role: CyberpunkRole, value: (n: number) => number) => ({
   name: `${role} STAT template`, role, kind: 'stats' as const,
   rows: Array.from({ length: 10 }, (_, i) => Object.fromEntries(CHARACTER_STATS.map((s) => [s, value(i + 1)]))),
 });
-const SKILL_LISTS = SYN_ROLE_TEMPLATES.filter((t) => t.kind === 'skills');
-const CORE = { ...SYNTHETIC_CORE, 'role-templates': [template('Solo', (n) => (n === 2 ? 1 : n)), template('Media', (n) => 11 - n), ...SKILL_LISTS] };
+/** The skill lists and starting kits. */
+const OTHER_KINDS = SYN_ROLE_TEMPLATES.filter((t) => t.kind !== 'stats');
+const CORE = { ...SYNTHETIC_CORE, 'role-templates': [template('Solo', (n) => (n === 2 ? 1 : n)), template('Media', (n) => 11 - n), ...OTHER_KINDS] };
 const start = (role: CyberpunkRole | undefined, method: CreationMethod): WizardState => wizardReducer(
   { ...initialWizardState, character: { ...initialWizardState.character, name: '[EXAMPLE] Vex', role } },
   { type: 'SET_METHOD', method },
@@ -92,8 +93,8 @@ describe('creation method (#484)', () => {
   });
 
   it('without templates the guided methods are disabled with a reason and the Complete Package stays open', async () => {
-    // a book imported before #485 has the STAT tables only
-    for (const rows of [[], [template('Solo', (n) => n)]]) {
+    // a book imported before #485 has the STAT tables only, before #486 no kits
+    for (const rows of [[], [template('Solo', (n) => n)], SYN_ROLE_TEMPLATES.filter((t) => !t.kind.startsWith('kit'))]) {
       setCatalogSnapshot({ ...CORE, 'role-templates': rows });
       await render(createElement(Step, { key: rows.length, of: StepBasics, from: initialWizardState }));
       expect([radio('streetrat').disabled, radio('edgerunner').disabled, radio('complete-package').disabled]).toEqual([true, true, false]);
@@ -168,7 +169,8 @@ describe('creation method (#484)', () => {
   });
 
   it('the method is saved and read back; the default is saved as absent', async () => {
-    const built = buildCharacter(wizardReducer(start('Solo', 'streetrat'), { type: 'ROLL_STATS', rolls: [7] }));
+    const armed = wizardReducer(start('Solo', 'streetrat'), { type: 'SET_KIT_CHOICE', part: 'weapons', entry: 0, option: 0 });
+    const built = buildCharacter(wizardReducer(armed, { type: 'ROLL_STATS', rolls: [7] }));
     expect(built.creation_method).toBe('streetrat');
     expect(validateCharacterData(JSON.parse(JSON.stringify(built)))).toBe(true);
     const saved = buildWizardStateFromCharacter(built);
