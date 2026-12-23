@@ -9,7 +9,7 @@ import {
 } from './__fixtures__/syntheticCatalog.js';
 import { FASHION_SLOTS } from './fashion.js';
 import {
-  resolveCreationPurchases, loadDeck, creationTotals, exceedsCreationBudget, creationQty, UNKNOWN_SHIELD_ERROR,
+  resolveCreationPurchases, loadDeck, creationTotals, creationCharge, cashPaid, exceedsCreationBudget, creationQty, UNKNOWN_SHIELD_ERROR,
   type CreationLookup, type ResolvedPurchase,
 } from './creationPurchases.js';
 import { ValidationError } from '../errors.js';
@@ -227,10 +227,22 @@ describe('creationTotals and budgets', () => {
     expect(creationTotals(rows)).toEqual({ equipment: SYN_GEAR.cost, fashion: SYN_FASHION.cost + SYN_CYBER_SINGLE.cost });
   });
 
-  it('2550/800 pass, 2551 or 801 is over budget', () => {
+  it('fashion over 800 comes out of the 2550; together they pay at most 3350 (#481)', () => {
+    expect(creationCharge({ equipment: 100, fashion: 790 })).toEqual({ equipment: 100, fashion: 790, spill: 0 });
+    expect(creationCharge({ equipment: 100, fashion: 820 })).toEqual({ equipment: 120, fashion: 800, spill: 20 });
     expect(exceedsCreationBudget({ equipment: 2550, fashion: 800 })).toBe(false);
+    expect(exceedsCreationBudget({ equipment: 0, fashion: 3350 })).toBe(false);
     expect(exceedsCreationBudget({ equipment: 2551, fashion: 0 })).toBe(true);
-    expect(exceedsCreationBudget({ equipment: 0, fashion: 801 })).toBe(true);
+    expect(exceedsCreationBudget({ equipment: 2550, fashion: 801 })).toBe(true);
+    expect(exceedsCreationBudget({ equipment: 0, fashion: 3351 })).toBe(true);
+  });
+
+  it('cashPaid: the fashion money is used up in order; the rest is what a sale gives back (#481)', () => {
+    const row = (pool: 'equipment' | 'fashion', price: number | null, quantity = 1) => ({ pool, price, quantity }) as ResolvedPurchase;
+    expect(cashPaid([
+      row('fashion', 700), row('equipment', 20, 3), row('fashion', null), row('fashion', 300), row('fashion', 50),
+    ])).toEqual([null, 20, null, 200, 50]);
+    expect(cashPaid([row('fashion', 800), row('fashion', 0)])).toEqual([null, null]);
   });
 });
 
@@ -283,10 +295,10 @@ describe('ammunition and attachments (#474)', () => {
     expect(rows[0]).toMatchObject({ key: 'unpriced:weapon-attachments:[EXAMPLE] Ghost Scope', price: null, quantity: 1 });
   });
 
-  it('an attachment name that is a gear row falls back to plain gear, quantity 1 (A2)', () => {
+  it('an attachment name that is a gear row falls back to plain gear with its count (A2, #481)', () => {
     const rows = resolve({ gear: [attach('Pocket Lamp', 3)] });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ key: 'gear:Pocket Lamp', category: 'gear', price: SYN_GEAR.cost, quantity: 1 });
+    expect(rows[0]).toMatchObject({ key: 'gear:Pocket Lamp', category: 'gear', price: SYN_GEAR.cost, quantity: 3 });
   });
 
   it('an Ammunition entry without ammo_type is priced as gear (A2)', () => {
@@ -301,12 +313,31 @@ describe('ammunition and attachments (#474)', () => {
     expect(resolve({ gear: [attach('Rail Clip', q)] })).toHaveLength(1);
   });
 
-  it('S1: a priced Tools gear entry with quantity 10 is charged once', () => {
-    const rows = resolve({ gear: [{ name: 'Pocket Lamp', cost: 0, category: 'Tools', quantity: 10 }] });
+  const tools = (name: string, quantity: unknown) => ({ name, cost: 0, category: 'Tools', quantity }) as never;
+
+  it('#481: three of one gear item are one row of 3, charged three times', () => {
+    const rows = resolve({ gear: [tools('Pocket Lamp', 3)] });
     expect(rows).toHaveLength(1);
-    expect(rows[0].quantity).toBe(1);
-    expect(creationTotals(rows).equipment).toBe(SYN_GEAR.cost);
-    expect(creationQty({ name: 'Pocket Lamp', cost: 0, category: 'Tools', quantity: 10 })).toBe(1);
+    expect(rows[0]).toMatchObject({ price: SYN_GEAR.cost, quantity: 3 });
+    expect(creationTotals(rows).equipment).toBe(3 * SYN_GEAR.cost);
+  });
+
+  it('#481: a gear entry found in another category is one row per unit, each charged', () => {
+    for (const row of [SYN_SHIELD, SYN_PROGRAM_CYBERDECK, SYN_CYBER_SINGLE, SYN_FASHION, SYN_WEAPON_PISTOL]) {
+      const rows = resolve({ gear: [tools(row.name, 2)] });
+      expect(rows.map(r => [r.name, r.quantity])).toEqual([[row.name, 1], [row.name, 1]]);
+      const { equipment, fashion } = creationTotals(rows);
+      expect(equipment + fashion).toBe(2 * row.cost);
+    }
+    // Two decks: only the first is equipped.
+    expect(loadDeck(resolve({ gear: [tools(SYN_PROGRAM_CYBERDECK.name, 2)] })).map(r => r.equipped)).toEqual([1, 0]);
+  });
+
+  it('#481: a program entry and an unpriced entry ignore the quantity', () => {
+    const rows = resolve({ gear: [
+      { name: SYN_PROGRAM_BOOSTER.name, cost: 0, category: 'Program', quantity: 4 }, tools('[EXAMPLE] Nowhere Widget', 4),
+    ] });
+    expect(rows.map(r => r.quantity)).toEqual([1, 1]);
   });
 
   it('creationQty reads an inherited quantity as 1', () => {

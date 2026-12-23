@@ -42,6 +42,13 @@ describe('projectInventoryForGM', () => {
   });
 });
 
+it('#481: fashion bought at creation reaches the GM', () => {
+  const coat = row({ item_name: '[EXAMPLE] Coat', item_category: 'fashion', item_data: '{"name":"[EXAMPLE] Coat","cost":20}' });
+  expect(projectInventoryForGM([coat], noCyberware)).toEqual([
+    { item_name: '[EXAMPLE] Coat', item_category: 'fashion', quantity: 1, equipped: false },
+  ]);
+});
+
 // Issue #288 (plan: .omc/02_plans/issue-288.md, Phase 2). Stub: fails until projectInventoryForGM takes a cyberware
 // lookup and projects cyberware as installed only when readCyberware(...).working === true.
 describe('projectInventoryForGM cyberware (#288)', () => {

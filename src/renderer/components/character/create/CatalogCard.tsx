@@ -1,6 +1,7 @@
 import { Plus, Minus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { LUXURY_CAUTION } from '@shared/data/priceCategory';
 
 interface CatalogCardProps {
   name: string;
@@ -11,6 +12,8 @@ interface CatalogCardProps {
   onRemove?: () => void;
   notes?: string;
   costVariant?: 'default' | 'warning' | 'danger';
+  /** Shows the Luxury price note (`isLuxuryItem`); never blocks. */
+  luxury?: boolean;
   children: React.ReactNode;
 }
 
@@ -29,6 +32,7 @@ export function CatalogCard({
   onRemove,
   notes,
   costVariant = 'default',
+  luxury,
   children,
 }: CatalogCardProps) {
   return (
@@ -48,6 +52,7 @@ export function CatalogCard({
             </Badge>
           </div>
           <div className="mt-1 text-xs text-text-muted space-y-0.5">{children}</div>
+          {luxury && <p className="mt-1 text-xs text-warning">{LUXURY_CAUTION}</p>}
           {notes && (
             <p className="mt-1 text-xs text-text-muted/70 italic">{notes}</p>
           )}

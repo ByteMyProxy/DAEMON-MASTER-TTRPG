@@ -94,7 +94,7 @@ export interface GearItem {
   category: string;
   /** #474: the ammunition type of an `Ammunition` entry (one of AMMO_TYPES). */
   ammo_type?: AmmoType;
-  /** #474: purchases of an ammunition or weapon-attachment entry, 1-10 (other entries are always 1). */
+  /** Purchases of this entry, 1-10 (#474, #481); a program entry is always 1. */
   quantity?: number;
 }
 

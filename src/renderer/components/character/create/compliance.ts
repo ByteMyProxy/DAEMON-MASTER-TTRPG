@@ -9,8 +9,8 @@ import {
   getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments, getVehicles,
 } from '@shared/data/GameDataLoader';
 import {
-  resolveCreationPurchases, creationTotals, creationQty, UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
-  CREATION_ATTACHMENT_CATEGORY, type CreationLookup,
+  resolveCreationPurchases, creationCharge, creationTotals, creationQty, UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
+  type CreationLookup,
 } from '@shared/data/creationPurchases';
 import { AMMO_TYPES } from '@shared/data/catalogGuards';
 import { isPerRoomVehicle, VEHICLE_ERRORS } from '@shared/data/vehicles';
@@ -54,8 +54,12 @@ export function skillCreationCost(skills: CharacterSkill[]): number {
 }
 
 export interface EquipmentBudget {
+  /** Paid from the equipment budget, `spill` included. */
   spent: number;
+  /** Paid from the fashion budget (at most `FASHION_BUDGET`). */
   fashionSpent: number;
+  /** #481: fashion the fashion budget does not cover, paid from the equipment budget; absent when none. */
+  spill?: number;
   /** Selections the current catalog does not list: their cost is not counted (the server stores them unpriced). */
   unpriced: number;
   /** #669: a selection is a vehicle priced per room. It is not counted; the server refuses the create. */
@@ -72,17 +76,15 @@ export function findCatalogByName<T extends { name: string }>(rows: readonly T[]
 }
 
 /**
- * One structured gear entry as sent. #474: `ammo_type` (an AMMO_TYPES member only) and `quantity` (`creationQty`) are
- * forwarded on Ammunition and Weapon Attachment entries only; every other entry is name, cost and category.
+ * One structured gear entry as sent, with its purchase count (`creationQty`). `ammo_type` (an AMMO_TYPES member only)
+ * goes with Ammunition entries only (#474).
  */
 function gearPayloadEntry(g: GearItem): GearItem {
-  const base: GearItem = { name: g.name.trim().slice(0, 200), cost: g.cost, category: g.category.trim().slice(0, 100) };
-  if (g.category === CREATION_AMMO_CATEGORY) {
-    if (typeof g.ammo_type !== 'string' || !(AMMO_TYPES as readonly string[]).includes(g.ammo_type)) return base;
-    return { ...base, ammo_type: g.ammo_type, quantity: creationQty(g) };
-  }
-  if (g.category === CREATION_ATTACHMENT_CATEGORY) return { ...base, quantity: creationQty(g) };
-  return base;
+  const base: GearItem = {
+    name: g.name.trim().slice(0, 200), cost: g.cost, category: g.category.trim().slice(0, 100), quantity: creationQty(g),
+  };
+  if (g.category !== CREATION_AMMO_CATEGORY || !(AMMO_TYPES as readonly unknown[]).includes(g.ammo_type)) return base;
+  return { ...base, ammo_type: g.ammo_type };
 }
 
 /** The purchase lists the wizard sends (`buildCharacter`), shaped exactly as the server's create payload reads them. */
@@ -168,11 +170,17 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
   for (const p of purchases) {
     if (p.catalogItem === null && !perRoomNames.has(canonicalCyberwareName(p.name))) unpriced += 1;
   }
-  const totals = creationTotals(purchases);
+  const charge = creationCharge(creationTotals(purchases));
   return {
-    spent: totals.equipment, fashionSpent: totals.fashion, unpriced,
+    spent: charge.equipment, fashionSpent: charge.fashion, unpriced,
+    ...(charge.spill > 0 ? { spill: charge.spill } : {}),
     ...(perRoomNames.size > 0 ? { perRoom: true as const } : {}),
   };
+}
+
+/** #481: what is left for fashion and fashionware: the fashion budget, then the equipment budget (Core PDF p.43). */
+export function fashionMoneyLeft(budget: EquipmentBudget): number {
+  return FASHION_BUDGET - budget.fashionSpent + EQUIPMENT_BUDGET - budget.spent;
 }
 
 /**
@@ -266,13 +274,12 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
     });
   }
 
-  // h) Fashion budget
-  if (budget.fashionSpent > FASHION_BUDGET) {
-    const excess = budget.fashionSpent - FASHION_BUDGET;
+  // h) Fashion paid from the equipment budget (#481): allowed, so a note only.
+  if (budget.spill) {
     warnings.push({
-      field: 'fashionBudget',
-      message: `Fashion budget exceeded by ${excess}eb (unspent fashion eb are lost)`,
-      severity: 'error',
+      field: 'fashionSpill',
+      message: `${budget.spill}eb of fashion is over the fashion budget and paid from the equipment budget`,
+      severity: 'info',
     });
   }
 

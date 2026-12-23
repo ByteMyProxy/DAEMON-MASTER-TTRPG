@@ -5,11 +5,13 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { BudgetTracker } from './BudgetTracker';
 import { ComplianceBadge } from './ComplianceBadge';
+import { LuxuryTag } from './LuxuryTag';
 import {
   computeEquipmentBudget,
   getDerivedValues,
   EQUIPMENT_BUDGET,
   FASHION_BUDGET,
+  fashionMoneyLeft,
   getAffordabilityVariant,
 } from './compliance';
 import { parseDiceExpression } from './diceUtils';
@@ -232,7 +234,7 @@ function OptionRow({
         }`}>
           {dice.display !== '0' ? dice.display : '—'}
         </span>
-        <span className="text-right text-[10px] text-text-muted">{opt.cost}eb</span>
+        <span className="text-right text-[10px] text-text-muted">{opt.cost}eb<LuxuryTag item={opt} /></span>
         <Button
           variant="outline"
           size="sm"
@@ -420,7 +422,7 @@ function FoundationBlock({
                       {child.humanity_cost > 0 ? child.humanity_cost : '—'}
                     </span>
                     {childCat ? (
-                      <span className="text-right text-[10px] text-text-muted">{childCat.cost}eb</span>
+                      <span className="text-right text-[10px] text-text-muted">{childCat.cost}eb<LuxuryTag item={childCat} /></span>
                     ) : (
                       <span />
                     )}
@@ -666,7 +668,7 @@ function CategoryPanel({
                             {child.humanity_cost > 0 ? child.humanity_cost : '—'}
                           </span>
                           {childCat ? (
-                            <span className="text-right text-[10px] text-text-muted">{childCat.cost}eb</span>
+                            <span className="text-right text-[10px] text-text-muted">{childCat.cost}eb<LuxuryTag item={childCat} /></span>
                           ) : (
                             <span />
                           )}
@@ -712,7 +714,7 @@ function CategoryPanel({
                           }`}>
                             {dice.display !== '0' ? dice.display : '—'}
                           </span>
-                          <span className="text-right text-[10px] text-text-muted">{opt.cost}eb</span>
+                          <span className="text-right text-[10px] text-text-muted">{opt.cost}eb<LuxuryTag item={opt} /></span>
                           <Button
                             variant="outline"
                             size="sm"
@@ -886,7 +888,7 @@ function CategoryPanel({
                             : 'text-neon-green border-neon-green/50'
                         }`}
                       >
-                        {cat.cost}eb
+                        {cat.cost}eb<LuxuryTag item={cat} />
                       </Badge>
                     )}
                   </div>
@@ -967,7 +969,7 @@ function CategoryPanel({
                   )}
                   {cat && (
                     <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">
-                      {cat.cost}eb
+                      {cat.cost}eb<LuxuryTag item={cat} />
                     </Badge>
                   )}
                 </div>
@@ -1044,7 +1046,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
   // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
   const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const remaining = EQUIPMENT_BUDGET - budget.spent;
-  const fashionRemaining = FASHION_BUDGET - budget.fashionSpent;
+  const fashionRemaining = fashionMoneyLeft(budget);
 
   const allCyberware = state.character.cyberware || [];
   const installedByCategory = useMemo(() => {
@@ -1180,6 +1182,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
       </div>
 
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
+      <ComplianceBadge warnings={warnings} field="fashionSpill" />
       <ComplianceBadge warnings={warnings} field="catalogPricing" />
       <CatalogNotice
         availability={catalogAvailability(status, snapshotVersion, cyberwareCatalog)}

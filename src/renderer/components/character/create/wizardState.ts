@@ -384,7 +384,7 @@ export function wizardReducer(
     }
 
     case 'ADD_GEAR':
-      // #474 A3: ammunition and attachment entries merge into one counted line; other gear appends
+      // The same line again raises its count (#474 A3, #481)
       return {
         ...state,
         character: {

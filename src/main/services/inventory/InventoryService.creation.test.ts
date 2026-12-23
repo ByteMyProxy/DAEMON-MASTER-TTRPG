@@ -12,7 +12,7 @@ import { ValidationError } from '../../../shared/errors.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS } from '../../../shared/schemas/moneyLimits.js';
 import { VEHICLE_ERRORS } from '../../../shared/data/vehicles.js';
 import {
-  SYNTHETIC_CORE, SYN_VEHICLE, SYN_ATTACHMENT, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_WEAPON_MELEE_LIGHT,
+  SYNTHETIC_CORE, SYN_AMMO, SYN_VEHICLE, SYN_ATTACHMENT, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_WEAPON_MELEE_LIGHT,
   writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
@@ -128,29 +128,57 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
     expect(inv.getBalance(c.id)).toBe(2550 - SYN_VEHICLE.cost);
   });
 
-  it('S1: a fashion spend over 800 is refused the same way', async () => {
+  const coat = { name: PRICEY_COAT.name, cost: 0 };
+
+  it('#481: fashion over 800 is paid from the equipment money, and only that part is resale value', async () => {
+    const c = await cm.create({ data: makeChar({ fashion: [{ name: SYN_FASHION.name, cost: 0 }, coat] }) });
+    const over = SYN_FASHION.cost + PRICEY_COAT.cost - 800;
+    expect(over).toBe(40);
+    expect(inv.getBalance(c.id)).toBe(2550 - over);
+    expect(c.data.money).toBe(2550 - over);
+    const price = (name: string) => inv.getInventory(c.id).find(r => r.item_name === name)!.purchase_price;
+    expect(price(SYN_FASHION.name)).toBeNull();
+    expect(price(PRICEY_COAT.name)).toBe(over);
+  });
+
+  it('#481: a build the two budgets cannot pay together is refused and nothing is written', async () => {
     const before = count('characters');
-    await expect(cm.create({ data: makeChar({ fashion: [{ name: PRICEY_COAT.name, cost: 0 }] }) }))
+    await expect(cm.create({ data: makeChar({ gear: [tool(CRATE.name)], fashion: [coat, coat] }) }))
       .rejects.toThrow(CREATION_ERRORS.BUDGET);
+    await expect(cm.create({ data: makeChar({ fashion: [coat, coat, coat, coat, coat] }) })).rejects.toThrow(CREATION_ERRORS.BUDGET);
     expect(count('characters')).toBe(before);
     expect(count('character_inventory')).toBe(0);
   });
 
-  it('S1: a valid build at 2550 spent, after uninstalling and selling every row, ends at most 2550', async () => {
+  it('#481: gear and ammunition bought three times are one row of 3 at the unit price', async () => {
     const c = await cm.create({
-      data: makeChar({
-        cyberware: [{ name: SYN_CYBER_FOUNDATION.name, type: 'neuralware', humanity_cost: 7, active: true }],
-        gear: [tool(CRATE.name), tool('Pocket Lamp')],
-        fashion: [{ name: 'Plain Weave Top', cost: 0 }],
-      }),
+      data: makeChar({ gear: [
+        { ...tool(SYN_GEAR.name), quantity: 3 },
+        { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 3 },
+      ] }),
     });
-    expect(inv.getBalance(c.id)).toBe(0);
+    expect(inv.getInventory(c.id).map(r => [r.item_name, r.quantity, r.purchase_price])).toEqual(
+      expect.arrayContaining([[SYN_GEAR.name, 3, SYN_GEAR.cost], [SYN_AMMO.name, 3, SYN_AMMO.cost]]),
+    );
+    expect(inv.getBalance(c.id)).toBe(2550 - 3 * SYN_GEAR.cost - 3 * SYN_AMMO.cost);
+  });
+
+  it.each([
+    ['equipment only', { gear: [tool(CRATE.name), tool('Pocket Lamp')], fashion: [{ name: 'Plain Weave Top', cost: 0 }] }, 0],
+    ['stacks and fashion over 800', {
+      gear: [{ ...tool('Pocket Lamp'), quantity: 10 }, { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'bullet' as const, quantity: 7 }],
+      fashion: [{ name: 'Plain Weave Top', cost: 0 }, coat, coat],
+    }, 2550 - 450 - 200 - 70 - 860],
+  ])('S1: selling every row of a build (%s) gives back exactly 2550', async (_label, bought, cash) => {
+    const c = await cm.create({
+      data: makeChar({ cyberware: [{ name: SYN_CYBER_FOUNDATION.name, type: 'neuralware', humanity_cost: 7, active: true }], ...bought }),
+    });
+    expect(inv.getBalance(c.id)).toBe(cash);
     for (const row of inv.getInventory(c.id)) {
       if (row.item_category === 'cyberware' && row.equipped === 1) inv.uninstallCyberware(c.id, row.id);
       inv.sellItem(c.id, row.id);
     }
     expect(inv.getInventory(c.id)).toEqual([]);
-    expect(inv.getBalance(c.id)).toBeLessThanOrEqual(2550);
     expect(inv.getBalance(c.id)).toBe(2550);
   });
 
@@ -210,18 +238,18 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
     const c = await cm.create(
       {
         data: makeChar({
-          money: 1234, gear: [tool('Pocket Lamp')], fashion: [{ name: 'Plain Weave Top', cost: 0 }],
+          money: 1234, gear: [{ ...tool('Pocket Lamp'), quantity: 3 }], fashion: [{ name: 'Plain Weave Top', cost: 0 }, coat],
           weapons: [{ name: SYN_WEAPON_MELEE_LIGHT.name, type: 'melee', damage: '1d6', equipped: true }],
         }),
       },
       { seedMoney: 'payload' },
     );
     const rows = inv.getInventory(c.id);
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     const weapon = rows.find(r => r.item_category === 'weapon');
     expect(weapon?.item_key).toBe(`weapons:${SYN_WEAPON_MELEE_LIGHT.name}`);
     expect(weapon?.purchase_price).toBeNull();
-    expect(rows.map(r => r.purchase_price)).toEqual([null, null, null]);
+    expect(rows.map(r => r.purchase_price)).toEqual([null, null, null, null]);
     expect(inv.getBalance(c.id)).toBe(1234);
     expect(c.data.money).toBe(1234);
   });

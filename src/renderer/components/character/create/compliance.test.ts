@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
-  getAffordabilityVariant, computeEquipmentBudget, EQUIPMENT_BUDGET, blockingErrors, findCatalogByName,
+  getAffordabilityVariant, computeEquipmentBudget, EQUIPMENT_BUDGET, blockingErrors, fashionMoneyLeft, findCatalogByName, startingMoney,
 } from './compliance';
 import {
   SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_HEAD_ARMOR,
@@ -267,12 +267,23 @@ describe('budget overruns block Finish in create mode only (#473)', () => {
     expect(budgetWarnings(over({ editing: true, fashionItems: [{ name: COAT.name, cost: 0 }] }))).toEqual([]);
   });
 
-  it('fashion 810 in create mode: a fashionBudget error', () => {
+  it('#481: fashion 810 costs 10 of the equipment budget: a note, nothing blocks', () => {
     const state = makeState({ fashionItems: [{ name: COAT.name, cost: 0 }] });
-    expect(budgetWarnings(state)).toEqual([
-      { field: 'fashionBudget', message: 'Fashion budget exceeded by 10eb (unspent fashion eb are lost)', severity: 'error' },
+    const budget = computeEquipmentBudget(state);
+    expect(budget).toEqual({ spent: 10, fashionSpent: 800, spill: 10, unpriced: 0 });
+    expect(startingMoney(state, budget)).toBe(2540);
+    expect(fashionMoneyLeft(budget)).toBe(2540);
+    expect(blockingErrors(checkCompliance(state))).toEqual([]);
+    expect(checkCompliance(state)).toEqual([
+      { field: 'fashionSpill', message: '10eb of fashion is over the fashion budget and paid from the equipment budget', severity: 'info' },
     ]);
-    expect(blockingErrors(checkCompliance(state))).toHaveLength(1);
+  });
+
+  it('#481: fashion the two budgets cannot pay is one blocking equipmentBudget error', () => {
+    const state = makeState({ fashionItems: Array.from({ length: 5 }, () => ({ name: COAT.name, cost: 0 })) });
+    expect(blockingErrors(checkCompliance(state))).toEqual([
+      { field: 'equipmentBudget', message: 'Equipment budget exceeded by 700eb', severity: 'error' },
+    ]);
   });
 });
 
@@ -289,7 +300,7 @@ describe('buildCharacter — gear and fashion', () => {
       },
     });
     const char = buildCharacter(state);
-    expect(char.gear).toContainEqual({ name: 'Grappling Hook', cost: 80, category: 'gear' });
+    expect(char.gear).toContainEqual({ name: 'Grappling Hook', cost: 80, category: 'gear', quantity: 1 });
   });
 
   it('appends programSelections as GearItems with category Program', () => {
@@ -574,7 +585,7 @@ describe('buildCharacter -> CharacterManager.create', () => {
     s = wizardReducer(s, { type: 'ADD_CYBERWARE', cyberware: { name: SYN_CYBER_FOUNDATION.name, type: 'neuralware', humanity_cost: 0, active: true } });
     // A gear entry naming a program only: the seed's GEAR_ORDER resolves it in programs.
     s = wizardReducer(s, { type: 'ADD_GEAR', item: { name: SYN_PROGRAM_BOOSTER.name, cost: 0, category: 'Tools' } });
-    s = wizardReducer(s, { type: 'ADD_GEAR', item: { name: SYN_GEAR.name, cost: 0, category: SYN_GEAR.category } });
+    for (let i = 0; i < 3; i++) s = wizardReducer(s, { type: 'ADD_GEAR', item: { name: SYN_GEAR.name, cost: 0, category: SYN_GEAR.category } });
     s = wizardReducer(s, { type: 'ADD_GEAR', item: { name: '[EXAMPLE] Nowhere Widget', cost: 500, category: 'Tools' } });
     s = wizardReducer(s, { type: 'ADD_FASHION', item: { name: SYN_FASHION.name, cost: 0 } });
 
@@ -588,7 +599,7 @@ describe('buildCharacter -> CharacterManager.create', () => {
       spent: serverTotals.equipment, fashionSpent: serverTotals.fashion,
     });
     const equipment = SYN_WEAPON_PISTOL.cost + SYN_HEAD_ARMOR.cost + SYN_SHIELD.cost + SYN_CYBER_FOUNDATION.cost
-      + SYN_PROGRAM_BOOSTER.cost + SYN_GEAR.cost;
+      + SYN_PROGRAM_BOOSTER.cost + 3 * SYN_GEAR.cost;
     expect(budget).toEqual({ spent: equipment, fashionSpent: SYN_FASHION.cost, unpriced: 1 });
 
     // The real seed: one unpriced row keeps the built money at most the held money, so compare the seeded balance

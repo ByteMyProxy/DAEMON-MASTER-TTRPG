@@ -30,10 +30,10 @@ describe('mergeGearEntry (#474 A3)', () => {
     expect(g).toEqual([expect.objectContaining({ name: 'Rail Clip', quantity: 2 })]);
   });
 
-  it('the same ordinary gear name twice is two entries', () => {
-    const g = addAll([tool('Pocket Lamp'), tool('Pocket Lamp')]);
-    expect(g).toHaveLength(2);
-    expect(g[0]).not.toHaveProperty('quantity');
+  it('the same gear twice is one entry of 2; a program stays one entry per add (#481)', () => {
+    expect(addAll([tool('Pocket Lamp'), tool('pocket lamp')])).toEqual([{ ...tool('Pocket Lamp'), quantity: 2 }]);
+    const program: GearItem = { name: 'Glimmerscan', cost: 1, category: 'Program' };
+    expect(addAll([program, program])).toEqual([program, program]);
   });
 
   it('an ammo entry never merges with a same-name attachment or gear entry', () => {
@@ -49,12 +49,12 @@ describe('mergeGearEntry (#474 A3)', () => {
 });
 
 describe('setGearQuantity', () => {
-  it('clamps to 1-10 and changes only counted entries', () => {
+  it('clamps to 1-10; text entries and a missing index change nothing', () => {
     const g: Array<string | GearItem> = ['[EXAMPLE] Rope', tool('Pocket Lamp'), ammo('Practice Rounds', 'bullet')];
     expect(setGearQuantity(g, 2, 50)[2]).toMatchObject({ quantity: 10 });
     expect(setGearQuantity(g, 2, 0)[2]).toMatchObject({ quantity: 1 });
     expect(setGearQuantity(g, 2, Number.NaN)[2]).toMatchObject({ quantity: 1 });
-    expect(setGearQuantity(g, 1, 5)[1]).not.toHaveProperty('quantity');
+    expect(setGearQuantity(g, 1, 5)[1]).toMatchObject({ quantity: 5 });
     expect(setGearQuantity(g, 0, 5)[0]).toBe('[EXAMPLE] Rope');
     expect(setGearQuantity(g, 9, 5)).toEqual(g);
   });
