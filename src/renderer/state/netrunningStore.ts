@@ -8,6 +8,7 @@ import { isOtherCampaign } from '@/state/activeCampaign';
 import { rollRawDice } from '@/lib/diceClient';
 import type { NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE } from '@shared/types/netrun';
+import type { ProgramTarget } from '@shared/netrunning/rules';
 import type { CyberdeckLoadout } from '@shared/types/session';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import { isIceDataMissingError, type ArchitectureOutcome } from './netrunErrors';
@@ -37,7 +38,7 @@ interface NetrunningState {
   resolveAbility: (campaignId: string, ability: string, playerRoll: number, targetRoll: number) => Promise<boolean>;
   resolveICECombat: (campaignId: string, action: 'attack' | 'defend' | 'slide', rollBlock: PlayerRollBlock, programName?: string) => Promise<void>;
   takeMeatAction: (campaignId: string) => Promise<void>;
-  rezzProgram: (campaignId: string, programName: string) => Promise<void>;
+  switchProgram: (campaignId: string, target: ProgramTarget, on: boolean) => Promise<void>;
   extinguishFire: (campaignId: string) => Promise<void>;
   setLastRoll: (block: PlayerRollBlock | null) => void;
   clearError: () => void;
@@ -290,12 +291,12 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  rezzProgram: async (campaignId, programName) => {
+  switchProgram: async (campaignId, target, on) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
       const data = await apiClient.post<{ netrun_state: NetrunState }>(
-        `/api/netrunning/rezz-program/${campaignId}`,
-        { programName }
+        `/api/netrunning/${on ? 'rezz' : 'deactivate'}-program/${campaignId}`,
+        { programId: target.id, programName: target.name }
       );
       applyDive(campaignId, data.netrun_state);
     } catch (err) {
@@ -510,10 +511,11 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'program_update': {
-      const progName = parsed.payload?.program_name as string;
+      const progId = parsed.payload?.program_id;
+      const target = { name: parsed.payload?.program_name as string, ...(typeof progId === 'string' ? { id: progId } : {}) };
       const progStatus = parsed.payload?.status as string;
-      if (progStatus === 'rezzed') {
-        await store.rezzProgram(campaignId, progName);
+      if (progStatus === 'rezzed' || progStatus === 'deactivated') {
+        await store.switchProgram(campaignId, target, progStatus === 'rezzed');
       } else {
         await store.fetchState(campaignId);
       }

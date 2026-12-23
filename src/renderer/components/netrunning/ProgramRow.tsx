@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { motion } from 'framer-motion'
 import type { ActiveProgram } from '@shared/types/netrun'
+import { NETRUN_ERRORS, activationProblem, deactivationProblem } from '@shared/netrunning/rules'
 import { getProgramByName } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { ProgramTooltip } from '@/components/character/create/ItemTooltip'
@@ -52,18 +53,20 @@ const STATUS_COLORS: ReadonlyMap<string, string> = new Map(Object.entries({
 
 interface ProgramRowProps {
   program: ActiveProgram
-  onRezz?: () => void
+  /** Why no NET Action can be spent now, or null. */
+  blocked: string | null
+  busy?: boolean
+  onSwitch: (on: boolean) => void
 }
 
-export function ProgramRow({ program, onRezz }: ProgramRowProps) {
+export function ProgramRow({ program, blocked, busy, onSwitch }: ProgramRowProps) {
   const typeColor = TYPE_COLORS.get(program.type) ?? '#8BBFD4'
   const typeBadge = TYPE_BADGES.get(program.type) ?? 'HW'
   const statusColor = STATUS_COLORS.get(program.status ?? 'ready') ?? '#8BBFD4'
   const isDestroyed = program.status === 'destroyed'
-  const canRestore = program.status === 'derezzed' || program.status === 'deactivated'
-  const canRezz = onRezz &&
-    (program.type === 'booster' || program.type === 'defender') &&
-    (program.status === 'ready' || program.status === undefined)
+  const activation = activationProblem(program)
+  const canDeactivate = deactivationProblem(program) === null
+  const reason = blocked ?? (canDeactivate ? null : activation)
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
   const catalogEntry = useMemo(() => getProgramByName(program.name), [program.name, catalogVersion])
@@ -105,28 +108,19 @@ export function ProgramRow({ program, onRezz }: ProgramRowProps) {
         {program.status ?? 'ready'}
       </span>
 
-      {/* REZ button — Booster/Defender ready to activate */}
-      {canRezz && (
+      {/* Boosters and Defenders are switched by hand; an Attacker switches itself (Core PDF p.202) */}
+      {(canDeactivate || activation !== NETRUN_ERRORS.PROGRAM_KIND) && !isDestroyed && (
         <button
-          onClick={onRezz}
-          className="text-[9px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm shrink-0 border transition-colors"
-          style={{
-            color: typeColor,
-            borderColor: `${typeColor}50`,
-            backgroundColor: `${typeColor}10`,
-          }}
-          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.backgroundColor = `${typeColor}20` }}
-          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.backgroundColor = `${typeColor}10` }}
+          onClick={() => onSwitch(!canDeactivate)}
+          disabled={busy || reason !== null}
+          title={reason ?? (program.status !== 'derezzed' ? '1 NET Action'
+            : `Deactivate, then activate again${program.used_this_round ? ' next Round' : ''} for full REZ (1 NET Action each)`)}
+          aria-label={`${canDeactivate ? 'Deactivate' : 'Activate'} ${program.name}`}
+          className="text-[9px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm shrink-0 border transition-[filter] enabled:hover:brightness-150 disabled:opacity-40"
+          style={{ color: typeColor, borderColor: `${typeColor}50`, backgroundColor: `${typeColor}10` }}
         >
-          REZ
+          {canDeactivate ? 'OFF' : 'REZ'}
         </button>
-      )}
-
-      {/* Restore affordance */}
-      {canRestore && (
-        <span className="text-[10px] text-[#FF6B00]/60 tracking-[0.05em] shrink-0">
-          &#10227; 2 ACT
-        </span>
       )}
     </div>
   )

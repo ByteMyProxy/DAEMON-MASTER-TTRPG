@@ -1,4 +1,5 @@
 /** Interface rank, NET Action budget and jack-in kit (Core Rulebook PDF p.33, p.148, p.197-199). Pure; server and renderer. */
+import { programNameKey } from '../types/gamedata.js';
 import type { ActiveProgram, NetFloor } from '../types/netrun.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
@@ -16,6 +17,13 @@ export const NETRUN_ERRORS = {
   NET_TAKEN: 'You used NET Actions this Turn, so you have no Meat Action.',
   BLIND_MEAT: 'Without goggles you are Unconscious in Meatspace until you Jack Out.',
   ALREADY_IN: 'You are already jacked in. Jack out first.',
+  DECK_SWITCH: 'Switching cyberdecks is a Meat Action, and this Turn went to NET Actions.',
+  PROGRAM_KIND: 'Only Boosters and Defenders are activated by hand. An Attacker runs when you attack with it.',
+  PROGRAM_DESTROYED: 'That program is Destroyed.',
+  PROGRAM_RUNNING: 'That program is already running. Deactivate it first.',
+  PROGRAM_NOT_RUNNING: 'That program is not running.',
+  PROGRAM_USED: 'That copy was already activated this Round.',
+  NO_ATTACKER: 'No copy of that program can attack this Round.',
 } as const;
 
 /** Shown when the kit has no viewer (`NetrunState.blind_in_meatspace`). */
@@ -89,4 +97,56 @@ export function iceQueue(floors: readonly NetFloor[], highest: number | null): I
     .filter((i) => i.status === 'active' && i.met !== undefined)
     .sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
   return met.map((i, at) => ({ id: i.id ?? `${i.name}-${at}`, name: i.name, initiative: highest === null ? null : highest + met.length - at }));
+}
+
+/** One copy by its id, any copy of a name, or the id checked against the name (GM fence). */
+export type ProgramTarget = { id: string; name?: string } | { id?: undefined; name: string };
+
+/** Spelling the catalog treats as one program: case, spaces and trademark signs do not matter. */
+export const sameProgram = (a: string, b: string): boolean => programNameKey(a) === programNameKey(b);
+
+/** Every copy with an id of its own. Missing or repeated ids (runs from before #563): all by place, the same on every read. */
+export function withProgramIds(programs: readonly ActiveProgram[]): ActiveProgram[] {
+  const ids = new Set(programs.map((p) => p.id).filter(Boolean));
+  return ids.size === programs.length ? [...programs] : programs.map((p, i) => ({ ...p, id: `p${i + 1}` }));
+}
+
+/** A Derezzed program is useless but still running until it is deactivated (Core PDF p.202). */
+const running = (p: ActiveProgram): boolean => p.status === 'rezzed' || p.status === 'derezzed';
+
+/** Why a copy cannot be activated now, or null (Core PDF p.202: not while it runs, and once per Round). */
+export function activationProblem(p: ActiveProgram): string | null {
+  if (p.type !== 'booster' && p.type !== 'defender') return NETRUN_ERRORS.PROGRAM_KIND;
+  if (p.status === 'destroyed') return NETRUN_ERRORS.PROGRAM_DESTROYED;
+  if (running(p)) return NETRUN_ERRORS.PROGRAM_RUNNING;
+  return p.used_this_round ? NETRUN_ERRORS.PROGRAM_USED : null;
+}
+
+/** Why a copy cannot be deactivated, or null. */
+export function deactivationProblem(p: ActiveProgram): string | null {
+  if (p.status === 'destroyed') return NETRUN_ERRORS.PROGRAM_DESTROYED;
+  return running(p) ? null : NETRUN_ERRORS.PROGRAM_NOT_RUNNING;
+}
+
+/** An Attacker that has not been used this Round. */
+export function attackerReady(p: ActiveProgram): boolean {
+  return p.type === 'attacker' && !['spent', 'derezzed', 'destroyed'].includes(p.status ?? 'ready');
+}
+
+/** A new Round: every copy may be activated once again. */
+export function freshForRound(p: ActiveProgram): ActiveProgram {
+  const { used_this_round: _used, ...rest } = p;
+  return p.type === 'attacker' && p.status === 'spent' ? { ...rest, status: 'ready' } : rest;
+}
+
+/** Programs loaded again in the Round they were used in: as many copies of a name stay used as `before` had used. */
+export function usedCopies(programs: readonly ActiveProgram[], before: readonly ActiveProgram[]): ActiveProgram[] {
+  const used = new Map<string, number>();
+  for (const p of before) if (p.used_this_round) used.set(p.name, (used.get(p.name) ?? 0) + 1);
+  return programs.map((p) => {
+    const left = used.get(p.name) ?? 0;
+    if (left === 0) return p;
+    used.set(p.name, left - 1);
+    return p.type === 'attacker' ? { ...p, status: 'spent', used_this_round: true } : { ...p, used_this_round: true };
+  });
 }

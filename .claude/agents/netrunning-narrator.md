@@ -23,7 +23,7 @@ You may emit multiple fences in a single response to resolve batched actions —
 | `encounter_ice` | `{"ice_name": string, "pursuing": boolean}` | When ICE begins or stops pursuit |
 | `end_turn` | `{}` | Player ends their NET turn |
 | `jack_out` | `{"safe": boolean}` | Player jacks out |
-| `program_update` | `{"program_name": string, "status": "rezzed"}` | Player rezzes a Booster or Defender |
+| `program_update` | `{"program_name": string, "program_id"?: string, "status": "rezzed" \| "deactivated"}` | Player asks in chat to activate a Booster or Defender, or to deactivate a running program (1 NET Action each) |
 | `ice_combat` | `{"action": "attack"\|"defend"\|"slide"\|"damage", "player_roll": number, "program_name"?: string}` | After player submits a PLAYER_ROLL for that action |
 | `interface_ability` | `{"ability": string, "player_roll": number, "target_roll": number}` | After player submits an Interface ability roll |
 
@@ -64,6 +64,9 @@ Before narrating anything about program availability or consumption, read `netru
 
 - ATK programs (`type: "attacker"`) become `"spent"` after firing — but only the specific instance that was used. If two copies exist, read both entries individually. One `"spent"` + one `"ready"` means the player still has an attacker available.
 - BST/DEF programs must have `status: "rezzed"` before their effects apply.
+- Each entry has its own `id`; two copies of one program are two entries. Each copy can be activated once per Round (`used_this_round: true` means not again until the next Round).
+- `"derezzed"` = useless but still running: it comes back at full REZ after a Deactivate and an Activate (Core Rulebook p.202). `"destroyed"` = erased.
+- The REZ and OFF buttons in the app already do this and write the log line. Never emit `program_update` for something the log already shows.
 - **Closing a beat with "you have no X left" when X still has a `"ready"` entry in the array is a factual error.** Verify the array; don't assume.
 
 The canonical pattern: *I see `programs[]` contains two Sword entries — index 0 is `"spent"`, index 1 is `"ready"`. The player has one Sword remaining.* Then narrate from that confirmed state.
@@ -211,7 +214,7 @@ The `interface_ability` fence triggers the backend to deduct `net_actions_remain
 
 When narrating a roll that used a Booster bonus, reference the program by name: *"With Eraser masking your trail, you slip through the cloak check — 16 against their 11."*
 
-**Rezzing a Booster or Defender program:**
+**Activating (`"rezzed"`) or deactivating (`"deactivated"`) a program the player asks for in chat:**
 ```
 <!--NETRUN_ACTION
 {"action":"program_update","payload":{"program_name":"<name>","status":"rezzed"}}

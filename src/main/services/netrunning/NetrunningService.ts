@@ -28,7 +28,10 @@ import { CombatService } from '../combat/CombatService.js';
 import { EncounterService } from '../combat/EncounterService.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
-import { NETRUN_ERRORS, activeSpeedBonus, interfaceRank, netActionsForRank, netrunningKit, spendNetActions, type KitRow } from '../../../shared/netrunning/rules.js';
+import {
+  NETRUN_ERRORS, activationProblem, activeSpeedBonus, attackerReady, deactivationProblem, freshForRound, interfaceRank, netActionsForRank,
+  netrunningKit, sameProgram, spendNetActions, usedCopies, withProgramIds, type KitRow, type ProgramTarget,
+} from '../../../shared/netrunning/rules.js';
 
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
 export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload the run.';
@@ -365,6 +368,7 @@ export class NetrunningService {
     return {
       ...state,
       floors,
+      programs: withProgramIds(state.programs ?? []),
       brain_damage: state.brain_damage ?? 0,
       pursuing_ice: this.pursuingNames(floors),
       scouted_floors: state.scouted_floors ?? [],
@@ -808,7 +812,7 @@ Return ONLY the JSON array, no markdown fences.`;
         const rezzedDefenders = updatedPrograms.filter(p => p.type === 'defender' && p.status === 'rezzed');
         if (rezzedDefenders.length > 0) {
           const target = pickRandom(rezzedDefenders);
-          updatedPrograms = updatedPrograms.map(p => p.name === target.name ? { ...p, status: 'derezzed' as const } : p);
+          updatedPrograms = updatedPrograms.map(p => p.id === target.id ? { ...p, status: 'derezzed' as const, rez: p.rez ? { ...p.rez, current: 0 } : p.rez } : p);
           logLines.push(`${ice.name} EFFECT: Derezzed ${target.name} — ${rawBrainDmg} brain damage`);
         } else {
           logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage (no Defender to derezz)`);
@@ -834,7 +838,7 @@ Return ONLY the JSON array, no markdown fences.`;
         const installed = updatedPrograms.filter(p => !['destroyed', 'derezzed'].includes(p.status ?? ''));
         if (installed.length > 0) {
           const target = pickRandom(installed);
-          updatedPrograms = updatedPrograms.map(p => p.name === target.name ? { ...p, status: 'destroyed' as const } : p);
+          updatedPrograms = updatedPrograms.map(p => p.id === target.id ? { ...p, status: 'destroyed' as const } : p);
           logLines.push(`${ice.name} EFFECT: Destroyed ${target.name}`);
         } else {
           logLines.push(`${ice.name} EFFECT: No programs to destroy`);
@@ -896,7 +900,7 @@ Return ONLY the JSON array, no markdown fences.`;
           const currentRez = target.rez?.current ?? (target.rez?.max ?? 0);
           const newRez = Math.max(0, currentRez - dmgRoll);
           const wouldDestroy = currentRez > 0 && newRez === 0;
-          updatedPrograms = updatedPrograms.map(p => p.name === target.name
+          updatedPrograms = updatedPrograms.map(p => p.id === target.id
             ? { ...p, status: wouldDestroy ? 'destroyed' as const : p.status, rez: p.rez ? { ...p.rez, current: newRez } : p.rez }
             : p
           );
@@ -1069,16 +1073,17 @@ Return ONLY the JSON array, no markdown fences.`;
 
         // Resolve attacking program before hit/miss — activation spends it regardless of outcome
         // (CPR p.201: each program can only be activated once per Meatspace Round)
-        const attackingProgram = action === 'attack'
-          ? (programName
-              ? netrun.programs.find((p) => p.name === programName)
-              : netrun.programs.find((p) => p.type === 'attacker' && !['derezzed', 'destroyed', 'spent'].includes(p.status ?? 'ready')))
-          : undefined;
+        const attackers = action === 'attack' ? netrun.programs.filter(attackerReady) : [];
+        const attackingProgram = programName ? attackers.find((p) => sameProgram(p.name, programName)) : attackers[0];
+        if (action === 'attack' && programName && !attackingProgram) {
+          if (!netrun.programs.some((p) => sameProgram(p.name, programName))) throw new NotFoundError('Program');
+          throw new ConflictError(NETRUN_ERRORS.NO_ATTACKER);
+        }
 
         // Spend the attacker program first (applies regardless of hit/miss)
         const programsAfterAtk = attackingProgram
-          ? netrun.programs.map((p) => p.name === attackingProgram.name && p === attackingProgram
-              ? { ...p, status: 'spent' as const }
+          ? netrun.programs.map((p) => p.id === attackingProgram.id
+              ? { ...p, status: 'spent' as const, used_this_round: true }
               : p)
           : netrun.programs;
 
@@ -1124,84 +1129,47 @@ Return ONLY the JSON array, no markdown fences.`;
     return result;
   }
 
-  /**
-   * REZzes a Booster or Defender program, costing 1 NET action.
-   * Only programs with status 'ready' can be rezzed via this action.
-   */
-  async rezzProgram(campaignId: string, programName: string): Promise<{ program: ActiveProgram; netrun: NetrunState }> {
-    await this.validateCampaign(campaignId);
-
-    const wsPath = this.getWorldStatePath(campaignId);
-    let result: { program: ActiveProgram; netrun: NetrunState } | undefined;
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const netrun = this.getNetrun(state);
-
-        const program = netrun.programs.find((p) => p.name === programName);
-        if (!program) throw new NotFoundError('Program');
-        if (program.type !== 'booster' && program.type !== 'defender') {
-          throw new ValidationError('Only Booster and Defender programs can be rezzed');
-        }
-        if (program.status !== 'ready' && program.status !== undefined) {
-          throw new ValidationError(`Program is not in a ready state (current: ${program.status ?? 'ready'})`);
-        }
-        const spent = this.spend(campaignId, netrun);
-
-        program.status = 'rezzed';
-        const updatedNetrun: NetrunState = {
-          ...netrun,
-          ...spent,
-          encounter_log: [...netrun.encounter_log, `REZ: ${programName} activated (1 NET action used)`],
-        };
-        result = { program, netrun: updatedNetrun };
-        return this.validateAndWrite({ ...state, netrun_state: updatedNetrun });
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-
-    if (!result) throw new Error('Failed to rezz program');
-    return result;
+  /** Activates a Booster or Defender for one NET Action: it runs at full REZ, a restored Derezzed one too (Core PDF p.202). */
+  rezzProgram(campaignId: string, target: ProgramTarget): Promise<{ program: ActiveProgram; netrun: NetrunState }> {
+    return this.switchProgram(campaignId, target, activationProblem, 'REZ', 'activated', (p) => ({
+      ...p, status: 'rezzed', used_this_round: true, rez: p.rez ? { ...p.rez, current: p.rez.max } : p.rez,
+    }));
   }
 
-  async activateProgram(campaignId: string, programName: string): Promise<ActiveProgram> {
+  /** Deactivates a running program for one NET Action. A Derezzed one still counts as running (Core PDF p.202). */
+  deactivateProgram(campaignId: string, target: ProgramTarget): Promise<{ program: ActiveProgram; netrun: NetrunState }> {
+    return this.switchProgram(campaignId, target, deactivationProblem, 'DEACTIVATE', 'deactivated', (p) => ({ ...p, status: 'ready' }));
+  }
+
+  /** Changes one copy: the id names it (with a name too, both must match); a name alone takes the first copy the change is possible for. */
+  private async switchProgram(
+    campaignId: string,
+    target: ProgramTarget,
+    problem: (p: ActiveProgram) => string | null,
+    tag: string,
+    done: string,
+    change: (p: ActiveProgram) => ActiveProgram,
+  ): Promise<{ program: ActiveProgram; netrun: NetrunState }> {
     await this.validateCampaign(campaignId);
-
-    const wsPath = this.getWorldStatePath(campaignId);
-    let activatedProgram: ActiveProgram | undefined;
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const netrun = this.getNetrun(state);
-
-        const program = netrun.programs.find((p) => p.name === programName);
-        if (!program) {
-          throw new NotFoundError('Program');
-        }
-
-        program.active = !program.active;
-        activatedProgram = program;
-
-        const log = `Program ${programName} ${program.active ? 'activated' : 'deactivated'}`;
-        const updatedNetrun = {
-          ...netrun,
-          encounter_log: [...netrun.encounter_log, log],
-        };
-
-        return this.validateAndWrite({ ...state, netrun_state: updatedNetrun });
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-
-    if (!activatedProgram) {
-      throw new Error('Failed to activate program');
-    }
-
-    return activatedProgram;
+    let program: ActiveProgram | undefined;
+    const netrun = await this.change(campaignId, (run) => {
+      const copies = run.programs.filter((p) => (target.id === undefined || p.id === target.id) && (target.name === undefined || sameProgram(p.name, target.name)));
+      const copy = copies.find((p) => problem(p) === null) ?? copies[0];
+      if (!copy) throw new NotFoundError('Program');
+      const refused = problem(copy);
+      if (refused) throw new ConflictError(refused);
+      const spent = this.spend(campaignId, run);
+      const changed = change(copy);
+      program = changed;
+      return {
+        ...run,
+        ...spent,
+        programs: run.programs.map((p) => (p === copy ? changed : p)),
+        encounter_log: [...run.encounter_log, `${tag}: ${copy.name} ${done} (1 NET action used)`],
+      };
+    });
+    if (!program) throw new Error('Failed to change program');
+    return { program, netrun };
   }
 
   async endDive(campaignId: string): Promise<NetrunState> {
@@ -1458,8 +1426,7 @@ Return ONLY the JSON array, no markdown fences.`;
     }
     return {
       ...next,
-      // Attackers are back (Core PDF p.202: once per Round)
-      programs: next.programs.map((p) => p.type === 'attacker' && p.status === 'spent' ? { ...p, status: 'ready' as const } : p),
+      programs: next.programs.map(freshForRound),
       encounter_log: [...next.encounter_log, `--- Turn ${turn} ---`],
     };
   }
@@ -1617,12 +1584,17 @@ Return ONLY the JSON array, no markdown fences.`;
         if (left === null) throw new ConflictError(NETRUN_ERRORS.NO_NET_ACTIONS);
         // Program list: the owned deck's loadout entry, else its equipped programs. No character row: loadout, else gear.
         const loadout = state.cyberdeck_loadout ?? [];
-        const wantedDeck = owned ? owned.deck : deckName;
+        const wantedDeck = (owned ? owned.deck : deckName) || undefined;
         const deckEntry = wantedDeck
           ? loadout.find((d) => d.deck === wantedDeck)
           : !owned && loadout.length === 1 ? loadout[0] : null;
+        const deck = wantedDeck ?? deckEntry?.deck;
+        const back = sameTurn?.turn_action === 'net' ? sameTurn : undefined;
+        if (back && back.deck !== deck) throw new ConflictError(NETRUN_ERRORS.DECK_SWITCH);
         let programNames: string[];
-        if (deckEntry) {
+        if (back) {
+          programNames = back.programs.map((p) => p.name); // installing takes an hour (p.202): the deck is as it was
+        } else if (deckEntry) {
           // An entry keeps the names of programs sold since: only owned copies load.
           programNames = owned ? ownedLoadout(deckEntry.programs, owned.ownedPrograms) : deckEntry.programs;
         } else if (owned) {
@@ -1637,11 +1609,12 @@ Return ONLY the JSON array, no markdown fences.`;
           floor_count: floors.length,
           terminal_floor_levels: floors.length > 0 ? [floors[floors.length - 1].level] : [],
           floors: this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>),
-          programs: this.derivePrograms(programNames),
+          programs: usedCopies(this.derivePrograms(programNames), back?.programs ?? []),
           interface_skill: state.netrun_state?.interface_skill ?? 0,
           net_actions_remaining: left,
           turn_action: 'net',
           turn_key: key,
+          deck,
           net_actions_per_turn: netActions,
           encounter_log: ['Jacked in (1 NET Action).'],
           brain_damage: state.netrun_state?.brain_damage ?? 0,

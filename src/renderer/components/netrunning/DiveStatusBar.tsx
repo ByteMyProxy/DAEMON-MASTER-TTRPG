@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { motion } from 'framer-motion'
 import type { NetrunState } from '@shared/types/netrun'
 import { BLIND_IN_MEATSPACE, NETRUN_ERRORS } from '@shared/netrunning/rules'
-import { useCombatStore } from '@/state/combatStore'
+import { runnerWaits, useCombatStore } from '@/state/combatStore'
 
 function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: number; color?: string }) {
   const pct = max > 0 ? (current / max) * 100 : 0
@@ -38,11 +38,7 @@ export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtin
   const fetchEncounter = useCombatStore((s) => s.fetchEncounter);
   useEffect(() => { void fetchEncounter(campaignId) }, [fetchEncounter, campaignId])
   // #562: in combat the NET Actions are the character's Turn in the Initiative queue
-  const waiting = useCombatStore((s) => {
-    const e = s.encounter
-    return !!e && e.round !== null
-      && e.combatants.find((c) => c.id === e.active_combatant_id)?.kind !== 'player'
-  })
+  const waiting = useCombatStore(runnerWaits)
   const meatBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
     : state.blind_in_meatspace ? NETRUN_ERRORS.BLIND_MEAT
     : state.turn_action === 'net' ? NETRUN_ERRORS.NET_TAKEN

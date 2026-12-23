@@ -47,13 +47,15 @@ export interface ICENode {
 export type NormalizedICENode = ICENode & { id: string };
 
 export interface ActiveProgram {
+  id?: string;                // names one copy (`p1`, `p2`...); always set once the run is read (#563)
   name: string;
   type: ProgramType;
-  active: boolean;
+  active: boolean;            // legacy, never read: `status` says whether it runs
   rez_cost?: number;          // kept for backwards compat
   rez?: { current: number; max: number } | null;  // Boosters/Defenders track REZ; null for Attackers
   slots?: number;             // 1 for programs, 2 for Black ICE, varies for hardware
   status?: 'ready' | 'rezzed' | 'deactivated' | 'derezzed' | 'spent' | 'destroyed';
+  used_this_round?: boolean;  // a Booster or Defender activated this Round (Core PDF p.202: once per Round and copy)
 }
 
 export interface NetrunState {
@@ -75,6 +77,7 @@ export interface NetrunState {
   net_actions_per_turn: number;
   turn_number: number;
   turn_action?: 'net' | 'meat';   // what this Turn was spent on (Core PDF p.198); absent: still open
+  deck?: string;                  // the cyberdeck of the run: another one takes a Meat Action (Core PDF p.198)
   turn_key?: string;              // `<encounter id>:<round>` of the budget, so leaving and re-entering never refills it
   status_effects: NetStatusEffect[]  // active status effects from ICE
   interface_rank: number              // role rank 1-10, determines net_actions_per_turn and ability rolls

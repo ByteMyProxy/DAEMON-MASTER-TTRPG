@@ -179,6 +179,8 @@ export const WorldStateSchema = {
             type: 'object' as const,
             required: ['name', 'type', 'active'] as const,
             properties: {
+              id: { type: 'string' as const, maxLength: 20 },
+              used_this_round: { type: 'boolean' as const },
               name: { type: 'string' as const, maxLength: 100 },
               type: { type: 'string' as const, enum: ['booster', 'defender', 'attacker', 'anti_program', 'anti_personnel', 'hardware'] },
               active: { type: 'boolean' as const },
@@ -229,6 +231,7 @@ export const WorldStateSchema = {
         blind_in_meatspace: { type: 'boolean' as const },
         turn_action: { type: 'string' as const, enum: ['net', 'meat'] },
         turn_key: { type: 'string' as const, maxLength: 60 },
+        deck: { type: 'string' as const, maxLength: 200 },
         slide_failed_this_turn: { type: 'boolean' as const },
         current_dive_log: {
           type: 'array' as const,

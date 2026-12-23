@@ -335,3 +335,8 @@ export const useCombatStore = create<CombatState>((set, get) => {
   clearError: () => set({ error: null }),
   };
 });
+
+/** Initiative is rolled and it is not the character's Turn (#562: in combat the NET Actions are that Turn). */
+export function runnerWaits({ encounter: e }: { encounter: EncounterView | null }): boolean {
+  return !!e && e.round !== null && e.combatants.find((c) => c.id === e.active_combatant_id)?.kind !== 'player';
+}
