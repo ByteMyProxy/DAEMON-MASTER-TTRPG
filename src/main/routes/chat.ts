@@ -12,6 +12,7 @@ import type { BeatChart, BeatType } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
 import { currentLuck } from '../../shared/rules/luck.js';
 import { roleAbilityName } from '../../shared/types/character.js';
+import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { patronForGM } from '../../shared/data/patron.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
@@ -421,6 +422,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         current_luck: currentLuck(character) ?? undefined,
         // #483: rebuilt the same way (undefined: no key)
         patron: patronForGM(character.patron),
+        // #490: short grouped lines instead of the stored entries (undefined: no key)
+        lifepath_record: lifepathForGM(character.lifepath_record),
       },
       inventory: inventoryCompact,
       // #487: the event log is for the sheet; the GM reads the resulting values

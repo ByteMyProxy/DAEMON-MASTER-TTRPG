@@ -139,6 +139,7 @@ export interface CyberpunkCharacter extends SheetFields {
   weapons?: (string | CharacterWeapon)[];
   armor?: CharacterArmor;
   money?: number;
+  /** Free text: the player's own notes, and the whole lifepath of characters from before #490. */
   lifepath?: string;
   ip?: number;
   wounds?: string[];

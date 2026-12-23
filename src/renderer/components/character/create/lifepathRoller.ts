@@ -1,88 +1,133 @@
 /**
- * Wizard lifepath roller (#260): builds an editable text block from the lifepath tables extracted from the player's
- * Core Rulebook. Pure (rng injected). Rules as written (Cyberpunk RED Core Rulebook, PDF p.52-53):
- * - Friends, Enemies and Tragic Love Affairs (PDF p.52-53): the count is a d10 minus 7, floored at 0; each counted
- *   entry is rolled on that table. For Enemies, each enemy is rolled once on every enemy column, then once on Sweet
- *   Revenge, so Sweet Revenge is rolled once per enemy.
- * Every other table is rolled once, except the cultural region: `OriginPicker` owns it, with the native language (#489). Tables are grouped with a Map (slugs are catalog strings, never object keys).
+ * Rolling and choosing on the lifepath tables extracted from the player's Core Rulebook (#260, #490). Pure: the dice
+ * come in as `randomInt(max)`, an integer from 0 to max - 1. Rules as written (PDF p.45, p.52-54):
+ * - every table may be rolled or chosen;
+ * - friends, enemies and tragic loves are 1d10 - 7 each (minimum 0), and each is rolled once on its tables, an enemy on
+ *   every column and then on Sweet Revenge.
+ * The cultural region is not here: `OriginPicker` owns it, with the native language (#489).
  */
 import { LIFEPATH_GENERIC_TABLES, isCompleteLifepathTable, type LifepathEntry } from '@shared/types/gamedata';
 import { ORIGIN_TABLE } from '@shared/data/culturalOrigin';
+import {
+  cleanLifepathText, isRoleTable, LIFEPATH_LIMITS, LIFEPATH_SECTIONS, lifepathCount, lifepathKey, lifepathSection, WRONGED_TABLE,
+  type LifepathDice, type LifepathGroup, type LifepathRecord, type LifepathResult,
+} from '@shared/data/lifepath';
 import type { CyberpunkRole } from '@shared/types/character';
 
-/** The wizard's lifepath textarea cap (StepBasics). */
+/** The backstory text's cap (StepBasics). */
 export const LIFEPATH_MAX_CHARS = 5000;
 
-type Row = Pick<LifepathEntry, 'table' | 'table_label' | 'die' | 'roll_min' | 'roll_max' | 'result' | 'detail'> & { role?: string };
+export type LifepathRow = Pick<LifepathEntry, 'table' | 'table_label' | 'die' | 'roll_min' | 'roll_max' | 'result' | 'detail'> & { role?: CyberpunkRole };
+export interface LifepathTable { table: string; label: string; role?: CyberpunkRole; die: number; rows: LifepathRow[] }
+type RandomInt = (max: number) => number;
 
-/** Counted groups (RAW above): fixed label for "none", and the tables rolled once per entry, in order. */
-const COUNTED_GROUPS: readonly { label: string; tables: readonly string[] }[] = [
-  { label: 'Friends', tables: ['friends'] },
-  { label: 'Enemies', tables: ['enemies_who', 'enemies_cause', 'enemies_power', 'sweet_revenge'] },
-  { label: 'Tragic Love Affairs', tables: ['tragic_love_affairs'] },
-];
+export const EMPTY_LIFEPATH: LifepathRecord = { entries: [] };
 
-const roll = (die: number, rng: () => number): number => Math.floor(rng() * die) + 1;
-
-function rollTable(rows: readonly Row[], rng: () => number): string {
-  const first = rows[0];
-  const n = roll(first.die, rng);
-  const hit = rows.find(r => r.roll_min <= n && n <= r.roll_max);
-  if (!hit) return `${first.table_label}: (roll ${n} not in catalog)`;
-  return `${first.table_label}: ${hit.result}${hit.detail ? ` (${hit.detail})` : ''}`;
-}
-
-/** Keep whole lines only, up to LIFEPATH_MAX_CHARS characters. */
-function capLines(lines: readonly string[]): string {
-  let out = '';
-  for (const line of lines) {
-    const next = out ? `${out}\n${line}` : line;
-    if (next.length > LIFEPATH_MAX_CHARS) break;
-    out = next;
-  }
-  return out;
+const words = (s: string): number => s.split(/[\s_]+/).filter(Boolean).length;
+/**
+ * The printed heading. Some role tables only carry their column header ("Who?", several times per role): the slug then
+ * says more, without its role.
+ */
+function tableLabel({ table, table_label, role }: LifepathRow): string {
+  const slug = role ? table.replace(`${role.toLowerCase()}_`, '') : '';
+  if (words(slug) <= words(table_label)) return table_label;
+  const text = slug.replace(/_+/g, ' ').trim();
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /**
- * Roll the generic tables (LIFEPATH_GENERIC_TABLES order) and the chosen role's tables (first-appearance order).
- * A table that is not a complete cover of 1..die (gap, overlap, mixed dice) is skipped: no line, no re-roll, no
- * fallback row (T1-A3). A die roll is floor(rng() * die) + 1.
+ * The tables the character can use: the generic ones in the book's order, then the role's own. A table that does not
+ * cover its die (gap, overlap, mixed dice) is left out. Generic tables take role-less rows only, so a role row with a
+ * generic slug never merges into one.
  */
-export function rollLifepath(entries: readonly Row[], role: CyberpunkRole | undefined, rng: () => number): string {
-  const generic = new Set<string>(LIFEPATH_GENERIC_TABLES);
-  const tables = new Map<string, Row[]>();
-  for (const e of entries) {
-    // Generic tables are built only from role-less rows; a role row joins only its role's own (non-generic) tables, so
-    // a role-tagged row carrying a generic slug never merges into the generic table.
-    const wanted = e.role === undefined ? generic.has(e.table) : role !== undefined && e.role === role && !generic.has(e.table);
-    if (!wanted) continue;
-    const list = tables.get(e.table);
-    if (list) list.push(e); else tables.set(e.table, [e]);
+export function lifepathTables(rows: readonly LifepathRow[], role: CyberpunkRole | undefined): LifepathTable[] {
+  const byTable = new Map<string, LifepathRow[]>(LIFEPATH_GENERIC_TABLES.map((t) => [t, []]));
+  for (const r of rows) {
+    if (r.table === ORIGIN_TABLE || (isRoleTable(r.table) ? r.role === undefined || r.role !== role : r.role !== undefined)) continue;
+    const list = byTable.get(r.table);
+    if (list) list.push(r);
+    else byTable.set(r.table, [r]);
   }
-  const usable = (t: string): Row[] | undefined => {
-    const rows = tables.get(t);
-    return rows && isCompleteLifepathTable(rows) ? rows : undefined;
-  };
+  return [...byTable.entries()].filter(([, list]) => isCompleteLifepathTable(list)).map(([table, list]) => ({
+    table, label: tableLabel(list[0]), ...(list[0].role && { role: list[0].role }), die: list[0].die, rows: list,
+  }));
+}
 
-  const lines: string[] = [];
-  const done = new Set<string>();
-  for (const t of LIFEPATH_GENERIC_TABLES) {
-    if (t === ORIGIN_TABLE || done.has(t)) continue;
-    const group = COUNTED_GROUPS.find(g => g.tables.includes(t));
-    if (!group) {
-      const rows = usable(t);
-      if (rows) lines.push(rollTable(rows, rng));
-      continue;
+/** `NdM`, optionally `/N` or `+ N`, inside a result. */
+const DICE_RE = /\b([1-9])d(6|10)(?: ?([/+]) ?([1-9]\d?))?/g;
+
+/** Rolls the dice a result carries. A division rounds up, as the book does wherever it states a rounding for one. */
+export function rollResultDice(text: string, randomInt: RandomInt): LifepathDice[] | undefined {
+  const out = [...text.matchAll(DICE_RE)].slice(0, LIFEPATH_LIMITS.dice).map(([, count, die, op, n]): LifepathDice => {
+    const sum = Array.from({ length: Number(count) }, () => randomInt(Number(die)) + 1).reduce((a, b) => a + b, 0);
+    return {
+      dice: `${count}d${die}${op === '/' ? `/${n}` : op ? ` + ${n}` : ''}`,
+      total: op === '/' ? Math.ceil(sum / Number(n)) : op ? sum + Number(n) : sum,
+    };
+  });
+  return out.length > 0 ? out : undefined;
+}
+
+function resultOf(t: LifepathTable, row: LifepathRow, n: number | undefined, roll: number | undefined, randomInt: RandomInt): LifepathResult {
+  const dice = rollResultDice(row.result, randomInt);
+  return {
+    table: t.table, label: t.label, ...(t.role && { role: t.role }), ...(n !== undefined && { n }),
+    ...(roll !== undefined && { roll }),
+    result: cleanLifepathText(row.result), ...(row.detail && { detail: cleanLifepathText(row.detail) }),
+    how: roll === undefined ? 'chosen' : 'rolled', ...(dice && { dice }),
+  };
+}
+
+export function rollOn(t: LifepathTable, n: number | undefined, randomInt: RandomInt): LifepathResult {
+  const roll = randomInt(t.die) + 1;
+  // The table covers its die, so a row always matches.
+  return resultOf(t, t.rows.find((r) => r.roll_min <= roll && roll <= r.roll_max)!, n, roll, randomInt);
+}
+export const chooseOn = (t: LifepathTable, row: LifepathRow, n: number | undefined, randomInt: RandomInt): LifepathResult =>
+  resultOf(t, row, n, undefined, randomInt);
+
+/**
+ * The catalog row an entry came from; undefined when the player wrote it or the catalog has changed. Two rows can read
+ * the same: the rolled one wins.
+ */
+export function rowOf(t: LifepathTable | undefined, e: LifepathResult | undefined): LifepathRow | undefined {
+  if (!t || !e || e.how === 'written') return undefined;
+  const same = t.rows.filter((r) => cleanLifepathText(r.result) === e.result);
+  return same.find((r) => e.roll !== undefined && r.roll_min <= e.roll && e.roll <= r.roll_max) ?? same[0];
+}
+
+/** Sets the one entry of its table and person; who was wronged stays when only the cause changes. */
+export function withEntry(record: LifepathRecord, entry: LifepathResult): LifepathRecord {
+  const key = lifepathKey(entry);
+  const old = record.entries.find((e) => lifepathKey(e) === key);
+  const next = entry.table === WRONGED_TABLE && old?.wronged && !entry.wronged ? { ...entry, wronged: old.wronged } : entry;
+  return { ...record, entries: old ? record.entries.map((e) => (e === old ? next : e)) : [...record.entries, next] };
+}
+export const withoutEntry = (record: LifepathRecord, key: string): LifepathRecord =>
+  ({ ...record, entries: record.entries.filter((e) => lifepathKey(e) !== key) });
+
+/** Sets how many friends, enemies or loves there are. Entries beyond it are hidden, and dropped on saving (`readLifepath`). */
+export function withCount(record: LifepathRecord, group: LifepathGroup, count: number, roll?: number): LifepathRecord {
+  return { ...record, counts: { ...record.counts, [group]: { count, ...(roll !== undefined && { roll }) } } };
+}
+export function rollCount(record: LifepathRecord, group: LifepathGroup, randomInt: RandomInt): LifepathRecord {
+  const roll = randomInt(10) + 1;
+  return withCount(record, group, lifepathCount(roll), roll);
+}
+
+/** Rolls every table without a result, counts first; what is already there stays. */
+export function rollMissing(record: LifepathRecord, tables: readonly LifepathTable[], randomInt: RandomInt): LifepathRecord {
+  let next = record;
+  for (const s of LIFEPATH_SECTIONS) {
+    const own = tables.filter((t) => lifepathSection(t.table) === s);
+    if (own.length === 0) continue;
+    if (s.group && !next.counts?.[s.group]) next = rollCount(next, s.group, randomInt);
+    const people = s.group ? Array.from({ length: next.counts?.[s.group]?.count ?? 0 }, (_, i) => i + 1) : [undefined];
+    for (const n of people) {
+      for (const t of own) {
+        if (!next.entries.some((e) => e.table === t.table && e.n === n)) next = withEntry(next, rollOn(t, n, randomInt));
+      }
     }
-    for (const g of group.tables) done.add(g);
-    const present = group.tables.map(usable).filter((r): r is Row[] => r !== undefined);
-    if (present.length === 0) continue;
-    const count = Math.max(0, roll(10, rng) - 7);
-    if (count === 0) lines.push(`${group.label}: none`);
-    for (let i = 0; i < count; i++) for (const rows of present) lines.push(rollTable(rows, rng));
   }
-  for (const [t, rows] of tables) {
-    if (!generic.has(t) && isCompleteLifepathTable(rows)) lines.push(rollTable(rows, rng));
-  }
-  return capLines(lines);
+  return next;
 }

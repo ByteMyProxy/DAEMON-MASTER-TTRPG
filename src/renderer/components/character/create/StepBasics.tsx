@@ -11,20 +11,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Button } from '@/components/ui/button';
-import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { MethodPicker } from './MethodPicker';
 import { OriginPicker } from './OriginPicker';
 import { LockToggle } from './LockToggle';
 import { isFieldLocked } from './wizardState';
-import { useWizardCatalog } from './useWizardCatalog';
-import { catalogAvailability } from './wizardCatalog';
-import { LIFEPATH_MAX_CHARS, rollLifepath } from './lifepathRoller';
+import { LifepathEditor } from './LifepathEditor';
+import { LifepathView } from '../LifepathView';
+import { LIFEPATH_MAX_CHARS } from './lifepathRoller';
 
 export function StepBasics({ state, dispatch, warnings }: StepProps) {
   const [nameTouched, setNameTouched] = useState(false);
-  const { catalog, status, snapshotVersion } = useWizardCatalog();
-  const lifepathRows = catalog.lifepath;
   const lifepathLocked = isFieldLocked(state, 'lifepath');
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -57,18 +53,6 @@ export function StepBasics({ state, dispatch, warnings }: StepProps) {
       type: 'SET_FIELD',
       field: 'lifepath',
       value: e.target.value.slice(0, LIFEPATH_MAX_CHARS),
-    });
-  };
-
-  // #260: roll the extracted tables; fills an empty field, otherwise appends after a blank line (text stays editable).
-  const handleRollLifepath = () => {
-    const rolled = rollLifepath(lifepathRows, state.character.role, Math.random);
-    if (!rolled) return;
-    const current = state.character.lifepath ?? '';
-    dispatch({
-      type: 'SET_FIELD',
-      field: 'lifepath',
-      value: (current.trim() ? `${current}\n\n${rolled}` : rolled).slice(0, LIFEPATH_MAX_CHARS),
     });
   };
 
@@ -156,43 +140,39 @@ export function StepBasics({ state, dispatch, warnings }: StepProps) {
 
       <OriginPicker state={state} dispatch={dispatch} warnings={warnings} />
 
-      {/* Lifepath Field */}
+      {/* Lifepath: the structured results (#490), then the player's own notes */}
       <div>
-        <div className="flex items-center justify-between mb-1">
-          <label className="text-sm font-medium text-text-muted block">
-            Lifepath
-          </label>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleRollLifepath}
-            disabled={lifepathLocked || lifepathRows.length === 0}
-          >
-            Roll Lifepath
-          </Button>
+        <div className="mb-1 flex items-center justify-between">
+          <p className="text-sm font-medium text-text-muted">Lifepath</p>
+          <LockToggle locked={lifepathLocked} onToggle={() => dispatch({ type: 'TOGGLE_LOCK', field: 'lifepath' })} />
         </div>
-        {lifepathRows.length === 0 && (
-          <div className="mb-2">
-            <CatalogNotice availability={catalogAvailability(status, snapshotVersion, lifepathRows)} label="lifepath tables" />
-          </div>
-        )}
-        <div className="flex gap-2">
-          <textarea
-            value={state.character.lifepath ?? ''}
-            onChange={handleLifepathChange}
+        {state.editing ? (
+          <>
+            <LifepathView record={state.character.lifepath_record} />
+            <p className="mt-1 text-xs text-text-muted">Change these on the character sheet, in the Status tab.</p>
+          </>
+        ) : (
+          <LifepathEditor
+            record={state.character.lifepath_record}
+            role={state.character.role}
             disabled={lifepathLocked}
-            placeholder="Enter character backstory and history"
-            rows={6}
-            className="flex w-full rounded-none border border-border bg-void px-3 py-2 text-sm text-text ring-offset-surface placeholder:text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neon-cyan focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 flex-1"
+            onChange={(record) => dispatch({ type: 'SET_FIELD', field: 'lifepath_record', value: record })}
           />
-          <LockToggle
-            locked={lifepathLocked}
-            onToggle={() =>
-              dispatch({ type: 'TOGGLE_LOCK', field: 'lifepath' })
-            }
-          />
-        </div>
+        )}
+      </div>
+      <div>
+        <label htmlFor="wizard-lifepath-notes" className="text-sm font-medium text-text-muted mb-1 block">
+          Backstory notes
+        </label>
+        <textarea
+          id="wizard-lifepath-notes"
+          value={state.character.lifepath ?? ''}
+          onChange={handleLifepathChange}
+          disabled={lifepathLocked}
+          placeholder="Enter character backstory and history"
+          rows={4}
+          className="flex w-full rounded-none border border-border bg-void px-3 py-2 text-sm text-text ring-offset-surface placeholder:text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neon-cyan focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+        />
       </div>
     </div>
   );

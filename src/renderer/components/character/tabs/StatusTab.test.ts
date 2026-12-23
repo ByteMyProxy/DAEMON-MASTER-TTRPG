@@ -165,6 +165,64 @@ describe('sheet Status (#487)', () => {
     expect(button('Edit')).toBeUndefined();
   });
 
+  describe('lifepath (#490)', () => {
+    const lifepath_record = {
+      counts: { enemies: { count: 1, roll: 8 } },
+      entries: [
+        { table: 'personality', label: 'Like?', result: '[EXAMPLE] Shy', how: 'rolled' as const, roll: 1 },
+        { table: 'enemies_cause', label: 'Cause?', n: 1, result: '[EXAMPLE] Lied', how: 'chosen' as const },
+      ],
+    };
+    const rows = [1, 2, 3, 4, 5, 6].map((n) => ({ table: 'personality', table_label: 'Like?', die: 6 as const, roll_min: n, roll_max: n, result: `[EXAMPLE] Mood ${n}` }));
+    const select = (label: string) => container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+    const pick = (label: string, value: string) => act(async () => {
+      select(label).value = value;
+      select(label).dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    it('older characters show their free text; a record is grouped and shown above it', async () => {
+      await render({ character: sheet({ lifepath: '[EXAMPLE] old text' }) });
+      expect(container.textContent).toContain('[EXAMPLE] old text');
+      expect(button('Edit lifepath')).toBeUndefined();
+      await render({ character: sheet({ lifepath: '[EXAMPLE] notes', lifepath_record }) });
+      expect(container.querySelector('section[aria-label="Enemy 1"]')!.textContent).toBe('Enemy 1Cause?[EXAMPLE] Lied');
+      expect(container.textContent!.indexOf('[EXAMPLE] Shy')).toBeLessThan(container.textContent!.indexOf('[EXAMPLE] notes'));
+    });
+
+    it('edits each field and saves the whole record', async () => {
+      setCatalogSnapshot({ lifepath: rows });
+      const onSheetSaved = vi.fn();
+      await render({ character: sheet({ lifepath_record }), characterId: ID, onSheetSaved });
+      await click('Edit lifepath');
+      expect(select('Like?').selectedOptions[0].text).toBe('[EXAMPLE] Shy'); // no longer in the catalog, still shown
+      await pick('Like?', '4');
+      await pick('Enemy 1: who was wronged?', 'them');
+      await pick('Enemy 1: Cause?', '#write');
+      await type(container.querySelector('input[aria-label="Enemy 1: Cause?, your own words"]')!, '[EXAMPLE] Stole a bike');
+      await click('Save lifepath');
+      expect(api.patch).toHaveBeenCalledWith(`/api/characters/${ID}/sheet`, { lifepath_record: {
+        counts: lifepath_record.counts,
+        entries: [
+          { table: 'personality', label: 'Like?', result: '[EXAMPLE] Mood 4', how: 'chosen' },
+          { table: 'enemies_cause', label: 'Cause?', n: 1, result: '[EXAMPLE] Stole a bike', how: 'written', wronged: 'them' },
+        ],
+      } });
+      expect(onSheetSaved).toHaveBeenCalledTimes(1);
+      expect(button('Save lifepath')).toBeUndefined();
+    });
+
+    it('a failed save keeps the draft', async () => {
+      setCatalogSnapshot({ lifepath: rows });
+      api.patch.mockRejectedValue(new Error('boom'));
+      await render({ character: sheet({ lifepath_record }), characterId: ID, onSheetSaved: vi.fn() });
+      await click('Edit lifepath');
+      await pick('Like?', '');
+      await click('Save lifepath');
+      expect(container.querySelector('[role="alert"]')!.textContent).toBe('Could not save the lifepath');
+      expect(select('Like?').value).toBe('');
+    });
+  });
+
   it('refuses a draft the server would refuse', () => {
     const d = { addictions: '', housing: '', lifestyle: '', rent: '', hpMax: '' };
     expect(sheetPatch({ ...d, rent: '1.5' }, d)).toBe('Rent must be a whole number of eb');

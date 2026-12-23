@@ -3,6 +3,7 @@ import type { CyberpunkCharacter } from '@shared/types/character';
 import { DEFAULT_CREATION_METHOD, guidedMethod } from '@shared/data/creationMethods';
 import { DEFAULT_STAT_RANK } from '@shared/data/creationRules';
 import { nativeLanguageSkill } from '@shared/data/culturalOrigin';
+import { readLifepath } from '@shared/data/lifepath';
 import { withKit } from './kitState';
 import { computeEquipmentBudget, startingMoney, creationPurchasePayload } from './compliance';
 
@@ -61,6 +62,7 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     armor: character.armor,
     money: moneyRemaining,
     lifepath: sanitizeText(character.lifepath, 5000) || undefined,
+    lifepath_record: readLifepath(character.lifepath_record),
     role_ability_rank: character.role_ability_rank,
   };
 }

@@ -10,6 +10,7 @@ import { creationProblems } from '../../../shared/data/creationRules.js';
 import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
 import { carriedDamage, derivedVitals, shiftHp, type Vitals } from '../../../shared/rules/derived.js';
 import { fillLuck } from '../../../shared/rules/luck.js';
+import { readLifepath, withoutRoleTables } from '../../../shared/data/lifepath.js';
 import { nativeLanguageSkill } from '../../../shared/data/culturalOrigin.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
@@ -212,6 +213,10 @@ export class CharacterManager {
       if (Object.hasOwn(stored, field)) next[field] = stored[field];
       else delete next[field];
     }
+    // #490: another role leaves the old role's own lifepath results behind.
+    if (input.data.role !== existing.data.role && Object.hasOwn(next, 'lifepath_record')) {
+      next.lifepath_record = readLifepath(withoutRoleTables(readLifepath(stored.lifepath_record), input.data.role));
+    }
     // #489: once chosen, the native language stands; an older character without one may still name it.
     if (Object.hasOwn(stored, 'cultural_origin')) next.cultural_origin = stored.cultural_origin;
     else if (nativeLanguageSkill(input.data.cultural_origin?.language) === null) delete next.cultural_origin;
@@ -254,6 +259,8 @@ export class CharacterManager {
    * synchronous transaction. `campaignId` is for the route's world-state mirror only.
    */
   updateSheet(id: string, patch: SheetPatch): { campaignId: string | null } {
+    // Entries that all fail the reader's rules must not silently clear the stored lifepath.
+    if (patch.lifepath_record?.entries.length && !readLifepath(patch.lifepath_record)) throw new ValidationError(SHEET_ERRORS.INVALID);
     return this.db.getDatabase().transaction(() => {
       const row = this.db.getDatabase().prepare('SELECT data, campaign_id FROM characters WHERE id = ?')
         .get(id) as { data: string; campaign_id: string | null } | undefined;

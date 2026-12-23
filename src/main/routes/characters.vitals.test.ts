@@ -170,6 +170,41 @@ describe('PATCH /:id/sheet', () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toBe(SHEET_ERRORS.INVALID);
   });
+  it('the structured lifepath: stored cleaned, kept by a PUT, cleared by null (#490)', async () => {
+    const entry = { table: 'personality', label: '[EXAMPLE] Like', result: '[EXAMPLE] Shy', how: 'rolled', roll: 3 };
+    const c = await made({ lifepath: '[EXAMPLE] notes', lifepath_record: { entries: [{ ...entry, result: ' [EXAMPLE]\u202e Shy ' }] } });
+    expect(stored(c.id)).toMatchObject({ lifepath: '[EXAMPLE] notes', lifepath_record: { entries: [entry] } });
+    const next = { counts: { enemies: { count: 1, roll: 8 } }, entries: [{ table: 'enemies_cause', label: 'Cause', n: 1, result: '[EXAMPLE] Lied', how: 'chosen', wronged: 'them' }] };
+    expect((await patch(c.id, { lifepath_record: next })).body.data.lifepath_record).toEqual(next);
+    expect((await put(c.id, { ...c.data, hp: undefined, lifepath_record: { entries: [entry] } })).body.data.lifepath_record).toEqual(next);
+    await patch(c.id, { lifepath_record: null });
+    expect(stored(c.id)).not.toHaveProperty('lifepath_record');
+    expect(stored(c.id).lifepath).toBe('[EXAMPLE] notes');
+  });
+  it("another role drops the old role's lifepath results; entries that all fail never clear the record (#490)", async () => {
+    const shy = { table: 'personality', label: '[EXAMPLE] Like', result: '[EXAMPLE] Shy', how: 'chosen' };
+    const c = await made();
+    const own = { table: 'own_type', label: '[EXAMPLE] Type', role: c.data.role, result: '[EXAMPLE] One', how: 'chosen' };
+    await patch(c.id, { lifepath_record: { entries: [shy, own] } });
+    const bad = await patch(c.id, { lifepath_record: { entries: [{ ...own, role: undefined }] } });
+    expect([bad.status, bad.body.error]).toEqual([400, SHEET_ERRORS.INVALID]);
+    expect((stored(c.id).lifepath_record as { entries: unknown[] }).entries).toHaveLength(2);
+    expect((await put(c.id, { ...c.data, hp: undefined })).body.data.lifepath_record.entries).toEqual([shy, own]);
+    const other = c.data.role === 'Tech' ? 'Solo' : 'Tech';
+    expect((await put(c.id, { ...c.data, hp: undefined, role: other })).body.data.lifepath_record).toEqual({ entries: [shy] });
+    await patch(c.id, { lifepath_record: { entries: [{ ...own, role: other }] } });
+    expect((await put(c.id, { ...c.data, hp: undefined })).body.data).not.toHaveProperty('lifepath_record');
+  });
+  it.each([
+    [{}], [{ entries: [{ table: 'personality' }] }], [{ entries: [], extra: 1 }], [{ entries: [{ table: 'A b', label: '', result: 'x', how: 'chosen' }] }],
+    [{ entries: [{ table: 'personality', label: '', result: 'x'.repeat(501), how: 'chosen' }] }], [{ counts: { friends: { count: 4 } }, entries: [] }],
+    [{ entries: Array(81).fill({ table: 'personality', label: '', result: 'x', how: 'chosen' }) }],
+  ])('refuses the lifepath %#', async (lifepath_record) => {
+    const c = await made();
+    const res = await patch(c.id, { lifepath_record });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe(SHEET_ERRORS.INVALID);
+  });
   it('unknown and malformed ids', async () => {
     expect((await patch('3f2b6c1e-0000-4000-8000-000000000000', { housing: 'a' })).status).toBe(404);
     expect([400, 404]).toContain((await patch('not-an-id', { housing: 'a' })).status);

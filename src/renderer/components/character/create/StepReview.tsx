@@ -1,3 +1,5 @@
+import { readLifepath } from '@shared/data/lifepath';
+import { LifepathView } from '../LifepathView';
 import { useMemo } from 'react';
 import { Pencil, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -357,12 +359,15 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
       </div>
 
       {/* Lifepath */}
-      {state.character.lifepath && (
+      {(state.character.lifepath || readLifepath(state.character.lifepath_record)) && (
         <div>
           <SectionHeader title="Lifepath" onEdit={() => goToStep(0)} />
-          <p className="text-sm text-text whitespace-pre-wrap bg-surface rounded-none p-3">
-            {state.character.lifepath}
-          </p>
+          <LifepathView record={state.character.lifepath_record} />
+          {state.character.lifepath && (
+            <p className="mt-2 text-sm text-text whitespace-pre-wrap bg-surface rounded-none p-3">
+              {state.character.lifepath}
+            </p>
+          )}
         </div>
       )}
 

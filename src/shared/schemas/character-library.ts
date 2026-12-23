@@ -7,6 +7,9 @@ import { ORIGIN_TEXT_MAX } from '../data/culturalOrigin.js';
 import { PATRON_KINDS, PATRON_NAME_MAX } from '../data/patron.js';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 import { SHEET_FIELDS, SHEET_LIMITS } from '../data/sheetNotes.js';
+import { LIFEPATH_LIMITS } from '../data/lifepath.js';
+import { CYBERPUNK_ROLES } from '../types/character.js';
+import { LIFEPATH_SLUG_RE } from '../types/gamedata.js';
 import { HP_MAX_LIMIT } from '../rules/derived.js';
 
 // Sub-schemas for mixed-type arrays (string | object) matching CyberpunkCharacter types
@@ -28,6 +31,62 @@ const cyberwareItemSchema = {
       additionalProperties: false
     }
   ]
+};
+
+// #490: shape and size only; `readLifepath` rebuilds the stored value
+const lifepathCountSchema = {
+  type: 'object' as const,
+  required: ['count'] as const,
+  properties: {
+    count: { type: 'integer' as const, minimum: 0, maximum: LIFEPATH_LIMITS.group },
+    roll: { type: 'integer' as const, minimum: 1, maximum: 10 }
+  },
+  additionalProperties: false
+};
+const lifepathRecordSchema = {
+  type: 'object' as const,
+  required: ['entries'] as const,
+  properties: {
+    counts: {
+      type: 'object' as const,
+      properties: { friends: lifepathCountSchema, enemies: lifepathCountSchema, loves: lifepathCountSchema },
+      additionalProperties: false
+    },
+    entries: {
+      type: 'array' as const,
+      maxItems: LIFEPATH_LIMITS.entries,
+      items: {
+        type: 'object' as const,
+        required: ['table', 'label', 'result', 'how'] as const,
+        properties: {
+          table: { type: 'string' as const, pattern: LIFEPATH_SLUG_RE.source },
+          label: { type: 'string' as const, maxLength: LIFEPATH_LIMITS.label },
+          role: { type: 'string' as const, enum: CYBERPUNK_ROLES },
+          n: { type: 'integer' as const, minimum: 1, maximum: LIFEPATH_LIMITS.group },
+          roll: { type: 'integer' as const, minimum: 1, maximum: 10 },
+          result: { type: 'string' as const, maxLength: LIFEPATH_LIMITS.text },
+          detail: { type: 'string' as const, maxLength: LIFEPATH_LIMITS.text },
+          how: { type: 'string' as const, enum: ['rolled', 'chosen', 'written'] },
+          dice: {
+            type: 'array' as const,
+            maxItems: LIFEPATH_LIMITS.dice,
+            items: {
+              type: 'object' as const,
+              required: ['dice', 'total'] as const,
+              properties: {
+                dice: { type: 'string' as const, maxLength: LIFEPATH_LIMITS.diceText },
+                total: { type: 'integer' as const, minimum: 0, maximum: LIFEPATH_LIMITS.diceTotal }
+              },
+              additionalProperties: false
+            }
+          },
+          wronged: { type: 'string' as const, enum: ['you', 'them'] }
+        },
+        additionalProperties: false
+      }
+    }
+  },
+  additionalProperties: false
 };
 
 const weaponItemSchema = {
@@ -210,10 +269,11 @@ export const LibraryCharacterSchema = {
     housing: { type: 'string' as const, maxLength: SHEET_LIMITS.text },
     lifestyle: { type: 'string' as const, maxLength: SHEET_LIMITS.text },
     rent_due_eb: { type: 'integer' as const, minimum: 0, maximum: SHEET_LIMITS.rent },
-    hp_max_override: { type: 'integer' as const, minimum: 1, maximum: SHEET_LIMITS.hpMax }
+    hp_max_override: { type: 'integer' as const, minimum: 1, maximum: SHEET_LIMITS.hpMax },
+    lifepath_record: lifepathRecordSchema
   },
   additionalProperties: false,
-  maxProperties: 37
+  maxProperties: 38
 };
 
 /** Body of `PATCH /api/characters/:id/sheet` (#487): at least one sheet field; null clears it. */
