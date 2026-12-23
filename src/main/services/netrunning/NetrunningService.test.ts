@@ -735,47 +735,6 @@ describe('NetrunningService', () => {
     });
   });
 
-  describe('Program management', () => {
-    it('should toggle program activation', async () => {
-      const campaign = await createCampaign();
-
-      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockRejectedValue(
-        new Error('LLM unavailable')
-      );
-
-      await freshDive(service, TEST_DIR, campaign.id);
-
-      // Manually add a program to the state
-      const wsPath = path.join(TEST_DIR, 'campaigns', campaign.id, 'world-state.json');
-      const { updateJson } = await import('../../utils/json.js');
-      await updateJson<WorldState>(
-        wsPath,
-        (state) => {
-          if (state.netrun_state) {
-            state.netrun_state.programs = [
-              { name: SYN_PROGRAM_ATTACKER_SIMPLE.name, type: 'attacker', active: false },
-            ];
-          }
-          return state;
-        },
-        {
-          character: null,
-          npcs: [],
-          locations: [],
-          facts: [],
-          reputation: { base: 0, faction_modifiers: {} },
-          corpo_heat: { level: 0, decay: 0.1, sources: [] },
-        },
-        TEST_DIR
-      );
-
-      const program = await service.activateProgram(campaign.id, SYN_PROGRAM_ATTACKER_SIMPLE.name);
-
-      expect(program.active).toBe(true);
-      expect(program.name).toBe(SYN_PROGRAM_ATTACKER_SIMPLE.name);
-    });
-  });
-
   describe('listArchitectures', () => {
     it('should list all saved architectures', async () => {
       const campaign = await createCampaign();

@@ -179,6 +179,8 @@ export const WorldStateSchema = {
             type: 'object' as const,
             required: ['name', 'type', 'active'] as const,
             properties: {
+              id: { type: 'string' as const, maxLength: 20 },
+              used_this_round: { type: 'boolean' as const },
               name: { type: 'string' as const, maxLength: 100 },
               type: { type: 'string' as const, enum: ['booster', 'defender', 'attacker', 'anti_program', 'anti_personnel', 'hardware'] },
               active: { type: 'boolean' as const },

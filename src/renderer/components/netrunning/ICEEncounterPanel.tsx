@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { ICENode, ActiveProgram } from '@shared/types/netrun'
 import type { PlayerRollBlock } from '@shared/types/chat'
-import { NETRUN_ERRORS } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, attackerReady } from '@shared/netrunning/rules'
 import { RollFeedback } from './RollFeedback'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useInterfaceRollStore } from '@/state/interfaceRollStore'
@@ -56,9 +56,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
   const error = useInterfaceRollStore((s) => (s.errorFor === 'ice' ? s.error : null))
   const [showAttackerPicker, setShowAttackerPicker] = useState(false)
 
-  const availableAttackers = (state?.programs ?? []).filter(
-    (p) => p.type === 'attacker' && !['spent', 'derezzed', 'destroyed'].includes(p.status ?? 'ready')
-  )
+  const availableAttackers = (state?.programs ?? []).filter(attackerReady)
 
   function executeAttack(program: ActiveProgram | null) {
     setShowAttackerPicker(false)
@@ -177,7 +175,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                       </div>
                       {availableAttackers.map((p: ActiveProgram) => (
                         <button
-                          key={p.name}
+                          key={p.id}
                           onClick={() => executeAttack(p)}
                           disabled={busy || spent}
                           className="disabled:opacity-50 py-1 px-1.5 text-[10px] text-left font-semibold tracking-[0.08em] border border-[#FF2040]/40 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/10 transition-colors font-['Rajdhani',sans-serif] flex justify-between items-center"

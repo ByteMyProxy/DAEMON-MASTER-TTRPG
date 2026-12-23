@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { useNetrunningStore } from '@/state/netrunningStore'
+import { runnerWaits, useCombatStore } from '@/state/combatStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
 import { NETRUN_ERRORS } from '@shared/netrunning/rules'
@@ -16,8 +17,9 @@ import { InterfaceAbilitiesPanel } from './InterfaceAbilitiesPanel'
 const SCAN = `repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.08) 2px,rgba(0,0,0,0.08) 4px)`
 
 export function NetrunningWindow() {
-  const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, error } = useNetrunningStore()
+  const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, error } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
+  const waiting = useCombatStore(runnerWaits)
   const [showJackOutModal, setShowJackOutModal] = useState(false)
   const [elapsed, setElapsed] = useState(0)
 
@@ -82,6 +84,10 @@ export function NetrunningWindow() {
   // Calculate program slots
   const slotsUsed = state.programs.reduce((sum, p) => sum + (p.slots ?? 1), 0)
   const totalSlots = 7
+  const netBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
+    : state.turn_action === 'meat' ? NETRUN_ERRORS.MEAT_TAKEN
+    : state.net_actions_remaining < 1 ? NETRUN_ERRORS.NO_NET_ACTIONS
+    : null
 
   return (
     <div className="flex-1 flex flex-col bg-[#030810] relative overflow-hidden w-full h-full">
@@ -140,6 +146,8 @@ export function NetrunningWindow() {
           />
           <ProgramLoadout
             programs={state.programs}
+            blocked={netBlocked}
+            onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on) }}
             slotsUsed={slotsUsed}
             totalSlots={totalSlots}
           />

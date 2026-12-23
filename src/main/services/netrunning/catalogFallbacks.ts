@@ -96,6 +96,7 @@ export function deriveActivePrograms(
     const progType: ActiveProgram['type'] = PROGRAM_TYPE_MAP.get(entry.type) ?? 'attacker';
     const rezValue = entry.stats?.rez ?? 0;
     programs.push({
+      id: `p${programs.length + 1}`,
       name: entry.name,
       type: progType,
       active: false,

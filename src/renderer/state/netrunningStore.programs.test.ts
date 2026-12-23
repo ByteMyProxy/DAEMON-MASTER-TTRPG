@@ -1,0 +1,40 @@
+// #563: the program_update fence and the loadout buttons reach the Activate / Deactivate routes. Invented [EXAMPLE] data.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() } };
+});
+
+import { apiClient } from '@/lib/api';
+import { dispatchNetrunAction, useNetrunningStore } from './netrunningStore';
+import { useCampaignStore } from './campaignStore';
+import type { Campaign } from '@shared/types/campaign';
+import type { NetrunState } from '@shared/types/netrun';
+
+const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const api = apiClient as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> };
+const dive = { active: true, brain_damage: 0, floors: [], programs: [], encounter_log: [] } as unknown as NetrunState;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.get.mockResolvedValue({ state: dive });
+  api.post.mockResolvedValue({ netrun_state: dive });
+  useCampaignStore.setState({ activeCampaign: { id: A } as Campaign });
+  useNetrunningStore.setState({ state: dive });
+});
+
+describe('program_update', () => {
+  it.each([
+    [{ program_name: '[EXAMPLE] Wall', status: 'rezzed' }, 'rezz', { programName: '[EXAMPLE] Wall' }],
+    [{ program_name: '[EXAMPLE] Wall', program_id: 'p2', status: 'deactivated' }, 'deactivate', { programId: 'p2' }],
+  ])('%j', async (payload, route, body) => {
+    await dispatchNetrunAction(A, { action: 'program_update', payload });
+    expect(api.post.mock.calls).toEqual([[`/api/netrunning/${route}-program/${A}`, body]]);
+  });
+
+  it('any other status changes nothing', async () => {
+    await dispatchNetrunAction(A, { action: 'program_update', payload: { program_name: '[EXAMPLE] Wall', status: 'destroyed' } });
+    expect(api.post).not.toHaveBeenCalled();
+  });
+});

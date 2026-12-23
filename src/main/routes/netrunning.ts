@@ -154,36 +154,22 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
-  // POST /program/:campaignId - Toggle program
-  router.post('/program/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { campaignId } = req.params;
-      validateCampaignId(campaignId);
-
-      const { programName } = req.body;
-      validateString(programName, 'Program name', 100);
-
-      // deepcode ignore PT: campaignId is UUID-validated (line 129), programName string-validated; validatePath() enforces directory containment in service
-      const program = await service.activateProgram(campaignId, programName);
-      res.json({ program });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  // POST /rezz-program/:campaignId - REZ a Booster or Defender program (costs 1 NET action)
-  router.post('/rezz-program/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { campaignId } = req.params;
-      validateCampaignId(campaignId);
-      const { programName } = req.body;
-      validateString(programName, 'Program name', 100);
-      const result = await service.rezzProgram(campaignId, programName);
-      res.json({ program: result.program, netrun_state: result.netrun });
-    } catch (error) {
-      next(error);
-    }
-  });
+  // POST /rezz-program and /deactivate-program - switch one Booster or Defender on, or a running program off (1 NET Action)
+  for (const [path, method] of [['rezz-program', 'rezzProgram'], ['deactivate-program', 'deactivateProgram']] as const) {
+    router.post(`/${path}/:campaignId`, async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const { campaignId } = req.params;
+        validateCampaignId(campaignId);
+        const { programId, programName } = req.body;
+        if (programId !== undefined) validateString(programId, 'Program id', 20);
+        else validateString(programName, 'Program name', 100);
+        const result = await service[method](campaignId, programId !== undefined ? { id: programId } : { name: programName });
+        res.json({ program: result.program, netrun_state: result.netrun });
+      } catch (error) {
+        next(error);
+      }
+    });
+  }
 
   // POST /end-dive/:campaignId - End dive
   router.post('/end-dive/:campaignId', async (req: Request, res: Response, next: NextFunction) => {

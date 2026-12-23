@@ -1,6 +1,5 @@
 import { motion } from 'framer-motion'
 import type { ActiveProgram } from '@shared/types/netrun'
-import { useDiceStore } from '@/state/diceStore'
 import { ProgramRow } from './ProgramRow'
 
 function PanelHeader({ label, accent }: { label: string; accent?: string }) {
@@ -14,13 +13,14 @@ function PanelHeader({ label, accent }: { label: string; accent?: string }) {
 
 interface ProgramLoadoutProps {
   programs: ActiveProgram[]
+  /** Why no NET Action can be spent now, or null. */
+  blocked: string | null
+  onSwitch: (id: string, on: boolean) => void
   slotsUsed: number
   totalSlots: number
 }
 
-export function ProgramLoadout({ programs, slotsUsed, totalSlots = 7 }: ProgramLoadoutProps) {
-  const appendIntentText = useDiceStore((s) => s.appendIntentText)
-
+export function ProgramLoadout({ programs, blocked, onSwitch, slotsUsed, totalSlots = 7 }: ProgramLoadoutProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -32,19 +32,15 @@ export function ProgramLoadout({ programs, slotsUsed, totalSlots = 7 }: ProgramL
       <div className="p-1 flex flex-col gap-px">
         {programs.map((prog, i) => (
           <motion.div
-            key={prog.name}
+            key={prog.id ?? i}
             initial={{ opacity: 0, x: -4 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.2, delay: i * 0.03 }}
           >
             <ProgramRow
               program={prog}
-              onRezz={
-                (prog.type === 'booster' || prog.type === 'defender') &&
-                (prog.status === 'ready' || prog.status === undefined)
-                  ? () => appendIntentText(`Rezz ${prog.name}`)
-                  : undefined
-              }
+              blocked={blocked}
+              onSwitch={(on) => { if (prog.id) onSwitch(prog.id, on) }}
             />
           </motion.div>
         ))}

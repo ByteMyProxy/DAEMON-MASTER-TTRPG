@@ -138,7 +138,7 @@ describe('every NET Action spends one and is refused at zero', () => {
     ['slide', (id) => service.resolveICEEncounter(id, 'slide', undefined, 12)],
     ...['interface_check', 'backdoor', 'eye-dee', 'virus', 'zap', 'pathfinder', 'cloak', 'control']
       .map((a): [string, (id: string) => Promise<unknown>] => [a, (id) => service.resolveInterfaceAbility(id, a, 12, 10)]),
-    ['activate a program', (id) => service.rezzProgram(id, booster.name)],
+    ['activate a program', (id) => service.rezzProgram(id, { name: booster.name })],
     ['safe Jack Out', (id) => service.jackOutSafe(id)],
   ];
   const ready = async (remaining: number) => {
