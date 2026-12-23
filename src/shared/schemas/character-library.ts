@@ -185,6 +185,7 @@ export const LibraryCharacterSchema = {
     money: { type: 'number' as const, minimum: 0, maximum: MAX_CHARACTER_MONEY },
     lifepath: { type: 'string' as const, maxLength: 5000 },
     humanity: { type: 'number' as const, minimum: -100, maximum: 100 },
+    current_luck: { type: 'integer' as const, minimum: 0, maximum: 20 }, // #488: server-owned, a client value is ignored
     // Death Save threshold = BODY with implants (#487); a STAT is at most 20 here
     death_save: { type: 'number' as const, minimum: 0, maximum: 20 },
     death_save_penalty: { type: 'integer' as const, minimum: 0, maximum: 50 },
@@ -202,7 +203,7 @@ export const LibraryCharacterSchema = {
     hp_max_override: { type: 'integer' as const, minimum: 1, maximum: SHEET_LIMITS.hpMax }
   },
   additionalProperties: false,
-  maxProperties: 35
+  maxProperties: 36
 };
 
 /** Body of `PATCH /api/characters/:id/sheet` (#487): at least one sheet field; null clears it. */

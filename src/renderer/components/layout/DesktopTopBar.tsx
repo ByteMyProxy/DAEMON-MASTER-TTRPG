@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect } from 'react'
-import { ChevronDown, ChevronRight, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, Search, User } from 'lucide-react'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useSessionStore } from '@/state/sessionStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
 import { ActiveWindowsPanel } from './ActiveWindowsPanel'
 import { ProfileMenu } from './ProfileMenu'
+import { useQuickViewStore } from '@/state/quickViewStore'
 
 // ---------------------------------------------------------------------------
 // Dropdown helpers
@@ -104,6 +105,8 @@ export function DesktopTopBar({ onOpenPalette }: { onOpenPalette?: () => void })
   const activeCampaign = useCampaignStore((s) => s.activeCampaign)
   const currentSession = useSessionStore((s) => s.currentSession)
   const { windows, openWindow } = useWindowManagerStore()
+  const quickViewOpen = useQuickViewStore((s) => s.open)
+  const setQuickViewOpen = useQuickViewStore((s) => s.setOpen)
 
   // Close active-windows panel on click outside
   useEffect(() => {
@@ -181,6 +184,17 @@ export function DesktopTopBar({ onOpenPalette }: { onOpenPalette?: () => void })
           </div>
         )}
       </div>
+      {activeCampaign && (
+        <button
+          onClick={() => setQuickViewOpen(!quickViewOpen)}
+          title="Character quick view"
+          aria-label="Character quick view"
+          aria-expanded={quickViewOpen}
+          className="md:hidden flex items-center justify-center w-8 h-7 border border-border bg-surface-raised text-text-muted hover:text-text hover:border-neon-cyan/50 transition-colors"
+        >
+          <User className="w-3.5 h-3.5" />
+        </button>
+      )}
       <div ref={panelRef} className="relative">
         <button
           onClick={() => setPanelOpen((v) => !v)}

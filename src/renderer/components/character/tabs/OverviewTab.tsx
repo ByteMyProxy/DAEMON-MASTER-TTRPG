@@ -13,6 +13,8 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { statDisplay } from '@/lib/statDisplay';
 import { useInventoryRows } from '@/lib/useInventoryRows';
+import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
+import { trackerText } from '@/lib/trackers';
 import { inventoryArmorPenalty } from '@shared/combat/derivedStats';
 import { woundState } from '@shared/combat/rules';
 import { inventoryBodyEffects } from '@shared/data/bodyEffects';
@@ -59,7 +61,9 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // #653: this character's own rows; switching characters shows the base values until the new rows arrive.
-  const { rows } = useInventoryRows(characterId);
+  const inventory = useInventoryRows(characterId);
+  const { rows } = inventory;
+  const trackers = useCharacterTrackers(character, inventory);
   const armorPenalty = useMemo(
     () => inventoryArmorPenalty(rows, snapshotCreationLookup()),
     [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
@@ -109,12 +113,14 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
       {/* Stats Grid */}
       <ScanPanel>
         <SectionLabel label="Stats" />
-        <div className="px-3 py-2">
+        <div className="px-3 py-2 space-y-2">
           <div className="grid grid-cols-5 gap-1.5">
             {CHARACTER_STATS.map((stat) => {
               // Effective value: armor penalty and wounds (#653), EMP lowered by Humanity (#471); base when it differs
               const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: bodyEffects.working });
-              const value = shown.value ?? undefined;
+              // #488: LUCK and EMP as current / maximum
+              const tracker = stat === 'LUCK' ? trackers.luck : stat === 'EMP' ? trackers.emp : null;
+              const value = tracker?.current ?? shown.value ?? undefined;
               return (
                 <div key={stat as string} className="flex flex-col items-center border border-[#1a2a3a] py-2 px-1">
                   <span
@@ -127,15 +133,18 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
                     className={`text-lg font-bold tabular-nums ${statColor(value)}`}
                     style={{ fontFamily: "'JetBrains Mono', monospace" }}
                   >
-                    {value ?? '—'}
+                    {tracker ? trackerText(tracker) : value ?? '—'}
                   </span>
-                  {shown.base !== undefined && (
+                  {!tracker && shown.base !== undefined && (
                     <span className="text-[9px] text-[#5a8a9a] tabular-nums">(base {shown.base})</span>
                   )}
                 </div>
               );
             })}
           </div>
+          <p className="text-xs text-[#a8c4d4]" title="Current / maximum. Installed cyberware lowers the maximum.">
+            Humanity <span className="tabular-nums">{trackerText(trackers.humanity)}</span>
+          </p>
         </div>
       </ScanPanel>
 

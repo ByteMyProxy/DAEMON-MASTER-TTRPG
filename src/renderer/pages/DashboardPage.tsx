@@ -10,6 +10,9 @@ import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
+import { useInventoryRows } from '@/lib/useInventoryRows';
+import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
+import { trackerText } from '@/lib/trackers';
 import type { CyberpunkCharacter, CharacterArmor } from '@shared/types/character';
 import type { CombatStatus } from '@shared/types/combat';
 
@@ -26,6 +29,7 @@ function getArmorSP(armor: CharacterArmor | undefined): { head: SpPair | null; b
  */
 function CharacterSnapshot({ character, characterId, campaignId }: { character: CyberpunkCharacter; characterId?: string; campaignId?: string }) {
   const { balance, refreshBalance } = useInventoryStore();
+  const trackers = useCharacterTrackers(character, useInventoryRows(characterId));
   const [combatArmor, setCombatArmor] = useState<{ head: SpPair; body: SpPair } | null>(null);
   const armor = campaignId ? combatArmor : getArmorSP(character.armor);
   const activeInjuries = character.critical_injuries?.filter(ci => !ci.treated) ?? [];
@@ -63,14 +67,14 @@ function CharacterSnapshot({ character, characterId, campaignId }: { character: 
       stats.push({ label: 'Body SP', value: `${armor.body.current} / ${armor.body.max}` });
     }
   }
-  if (character.stats?.LUCK !== undefined) {
-    stats.push({ label: 'LUCK', value: String(character.stats.LUCK) });
+  if (trackers.luck) {
+    stats.push({ label: 'LUCK', value: trackerText(trackers.luck) });
   }
   if (character.death_save !== undefined) {
     stats.push({ label: 'Death Save', value: String(character.death_save) });
   }
-  if (character.humanity !== undefined) {
-    stats.push({ label: 'Humanity', value: String(character.humanity) });
+  if (trackers.humanity) {
+    stats.push({ label: 'Humanity', value: trackerText(trackers.humanity) });
   }
   if (characterId && balance !== null) {
     stats.push({ label: 'Eddies', value: `€${balance.toLocaleString()}` });
@@ -130,16 +134,19 @@ export function DashboardPage() {
   }, [fetchCampaigns, fetchActiveCampaign]);
 
   useEffect(() => {
+    let cancelled = false;
     if (activeCampaign?.id) {
       apiClient.get<{ character: CyberpunkCharacter | null; source_character_id: string | null; campaign_character_id: string | null }>(
         `/api/game/character/${encodeURIComponent(activeCampaign.id)}`
       )
         .then(data => {
+          if (cancelled) return;
           setSnapshotCharacter(data.character);
           setSourceCharacterId(data.source_character_id);
           setCampaignCharacterId(data.campaign_character_id);
         })
         .catch(() => {
+          if (cancelled) return;
           setSnapshotCharacter(null);
           setSourceCharacterId(null);
           setCampaignCharacterId(null);
@@ -148,7 +155,8 @@ export function DashboardPage() {
       setSnapshotCharacter(null);
       setSourceCharacterId(null);
     }
-  }, [activeCampaign?.id]);
+    return () => { cancelled = true; };
+  }, [activeCampaign?.id, currentSession?.id]); // a new session refills Luck (#488)
 
   return (
     <div className="p-6 space-y-6 h-full overflow-y-auto">

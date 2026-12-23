@@ -10,6 +10,7 @@ import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
 import type { BeatChart, BeatType } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
+import { currentLuck } from '../../shared/rules/luck.js';
 import { roleAbilityName } from '../../shared/types/character.js';
 import { patronForGM } from '../../shared/data/patron.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
@@ -416,6 +417,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         role_ability_name: roleAbilityName(character.role),
         // #487: bookkeeping for a changed maximum, not HP the GM can use
         hp: character.hp && { ...character.hp, carried_damage: undefined },
+        // #488: what is left of the Luck Pool, always computed (undefined: no key)
+        current_luck: currentLuck(character) ?? undefined,
         // #483: rebuilt the same way (undefined: no key)
         patron: patronForGM(character.patron),
       },
