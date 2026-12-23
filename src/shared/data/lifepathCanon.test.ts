@@ -2,7 +2,7 @@
 // the plan's success criteria (.omc/02_plans/resolved/issue-419.md, incl. "Iteration 3 refinements"), not from the code.
 import { describe, it, expect } from 'vitest';
 import { canonicaliseRoleTables, ROLE_TABLE_OVERLAP, ROLE_CANON_MAX_PARTS } from './lifepathCanon.js';
-import { LIFEPATH_SLUG_RE, precedenceKey } from '../types/gamedata.js';
+import { LIFEPATH_SLUG_RE, mergeLifepathPasses, precedenceKey, type LifepathEntry } from '../types/gamedata.js';
 
 type Row = Record<string, unknown>;
 
@@ -300,6 +300,14 @@ describe('canonicaliseRoleTables (#419)', () => {
     const y = tbl('nomad_y', 'Nomad', res('R')).map(r => ({ ...r, die: '6', roll_min: String(r.roll_min), roll_max: String(r.roll_max) }));
     const input = fixture('stringComplete', [...x, ...y]);
     expect(canonicaliseRoleTables(input)).toEqual(y);
+  });
+
+  it('#408: the retry names the same printed table with another slug and label -> one table after the merge', () => {
+    const first = [...tbl('nomad_land', 'Nomad', res('land'), { label: '[EXAMPLE] On Land' }), ...tbl('nomad_air', 'Nomad', res('air'))];
+    const retry = [...tbl('nomad_if_on_land', 'Nomad', res('land'), { label: '[EXAMPLE] If on Land' }), ...tbl('nomad_air', 'Nomad', res('air'))];
+    const merged = mergeLifepathPasses(first as unknown as LifepathEntry[], retry as unknown as LifepathEntry[]) as unknown as Row[];
+    expect(tables(merged)).toEqual(['nomad_land', 'nomad_air', 'nomad_if_on_land']);
+    expect(tables(canonicaliseRoleTables(merged))).toEqual(['nomad_land', 'nomad_air']);
   });
 
   it('idempotence and copy-not-mutate over every fixture (deep-frozen input accepted)', () => {

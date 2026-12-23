@@ -7,10 +7,11 @@ import {
   LIFEPATH_LIMITS, LIFEPATH_SECTIONS, isRoleTable, lifepathKey, lifepathSection, WRONGED_TABLE,
   type LifepathRecord, type LifepathResult,
 } from '@shared/data/lifepath';
+import { branchOf, lifepathQuestions, type LifepathBranch } from '@shared/data/lifepathBranches';
 import type { CyberpunkRole } from '@shared/types/character';
 import { secureRandomInt } from './diceUtils';
 import {
-  chooseOn, EMPTY_LIFEPATH, lifepathTables, rollCount, rollMissing, rollOn, rollResultDice, rowOf, withCount, withEntry, withoutEntry,
+  chooseOn, EMPTY_LIFEPATH, lifepathTables, rollBranch, rollCount, rollMissing, rollOn, rollResultDice, rowOf, withBranch, withCount, withEntry, withoutEntry,
   type LifepathTable,
 } from './lifepathRoller';
 import { useWizardCatalog } from './useWizardCatalog';
@@ -92,6 +93,26 @@ function LifepathField({ table, label, n, person, source, entry, role, onSet, on
   );
 }
 
+/** A question of the role lifepath (#491): its answer decides which of the role's tables apply. */
+function BranchField({ branch, record, onChange }: { branch: LifepathBranch; record: LifepathRecord; onChange: (record: LifepathRecord) => void }) {
+  const answer = record.branches?.[branch.id];
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-text-muted">{branch.question}</p>
+      <div className="flex gap-2">
+        <select aria-label={branch.question} className={SELECT} value={answer ?? ''} onChange={(e) => onChange(withBranch(record, branch.id, e.target.value))}>
+          {answer === undefined && <option value="" disabled>Not decided</option>}
+          {branch.options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        </select>
+        <Button type="button" variant="outline" size="sm" className="shrink-0" aria-label={`${answer === undefined ? 'Roll' : 'Re-roll'} ${branch.question}`} onClick={() => onChange(rollBranch(record, branch, secureRandomInt))}>
+          <Dices className="mr-1 h-4 w-4" aria-hidden />
+          {answer === undefined ? 'Roll' : 'Re-roll'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 interface LifepathEditorProps {
   record: LifepathRecord | undefined;
   role: CyberpunkRole | undefined;
@@ -132,14 +153,21 @@ export function LifepathEditor({ record = EMPTY_LIFEPATH, role, disabled = false
         // The catalog's tables of this section, then stored results whose table it no longer has.
         const own = new Map<string, string>();
         for (const t of [...tables, ...record.entries]) {
-          if (lifepathSection(t.table) === s && !own.has(t.table)) own.set(t.table, t.label);
+          if (lifepathSection(t.table) !== s || own.has(t.table)) continue;
+          // A table waits for the answer to its question, unless it already has a result.
+          const branch = branchOf(t.role, t.table, record.branches);
+          if (branch === 'on' || (branch === 'open' && record.entries.some((e) => e.table === t.table))) own.set(t.table, t.label);
         }
+        const questions = tables.some((t) => t.role && lifepathSection(t.table) === s) ? lifepathQuestions(role, record.branches) : [];
         const names = s.tables.length > 0 ? s.tables.filter((t) => own.has(t)) : [...own.keys()];
         const count = s.group && record.counts?.[s.group];
-        if (names.length === 0 && !count) return null;
+        if (names.length === 0 && !count && questions.length === 0) return null;
         return (
           <section key={s.id} aria-label={s.label} className="space-y-2 border-t border-border pt-2">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-neon-cyan">{s.label}</h4>
+            {questions.length > 0 && (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">{questions.map((b) => <BranchField key={b.id} branch={b} record={record} onChange={onChange} />)}</div>
+            )}
             {!s.group && <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">{names.map((t) => field(t, own.get(t)!))}</div>}
             {s.group && (
               <>

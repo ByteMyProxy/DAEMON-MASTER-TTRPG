@@ -269,7 +269,7 @@ export function wizardReducer(
         ...state,
         character: {
           ...state.character,
-          ...(action.field === 'role' && { lifepath_record: withoutRoleTables(state.character.lifepath_record, action.value) }),
+          ...(action.field === 'role' && { lifepath_record: withoutRoleTables(state.character.lifepath_record, state.character.role, action.value) }),
           [action.field]: action.value,
         },
       });
@@ -651,8 +651,8 @@ export function wizardReducer(
           if (!state.locks.name) char.name = '';
           if (!state.locks.handle) char.handle = '';
           if (!state.locks.role) {
+            char.lifepath_record = withoutRoleTables(char.lifepath_record, char.role, undefined);
             char.role = undefined;
-            char.lifepath_record = withoutRoleTables(char.lifepath_record, undefined);
           }
           if (!state.locks.lifepath) {
             char.lifepath = '';

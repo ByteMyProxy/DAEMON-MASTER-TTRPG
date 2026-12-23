@@ -174,7 +174,7 @@ describe('PATCH /:id/sheet', () => {
     const entry = { table: 'personality', label: '[EXAMPLE] Like', result: '[EXAMPLE] Shy', how: 'rolled', roll: 3 };
     const c = await made({ lifepath: '[EXAMPLE] notes', lifepath_record: { entries: [{ ...entry, result: ' [EXAMPLE]\u202e Shy ' }] } });
     expect(stored(c.id)).toMatchObject({ lifepath: '[EXAMPLE] notes', lifepath_record: { entries: [entry] } });
-    const next = { counts: { enemies: { count: 1, roll: 8 } }, entries: [{ table: 'enemies_cause', label: 'Cause', n: 1, result: '[EXAMPLE] Lied', how: 'chosen', wronged: 'them' }] };
+    const next = { counts: { enemies: { count: 1, roll: 8 } }, branches: { pack: 'air' }, entries: [{ table: 'enemies_cause', label: 'Cause', n: 1, result: '[EXAMPLE] Lied', how: 'chosen', wronged: 'them' }] };
     expect((await patch(c.id, { lifepath_record: next })).body.data.lifepath_record).toEqual(next);
     expect((await put(c.id, { ...c.data, hp: undefined, lifepath_record: { entries: [entry] } })).body.data.lifepath_record).toEqual(next);
     await patch(c.id, { lifepath_record: null });
@@ -186,8 +186,10 @@ describe('PATCH /:id/sheet', () => {
     const c = await made();
     const own = { table: 'own_type', label: '[EXAMPLE] Type', role: c.data.role, result: '[EXAMPLE] One', how: 'chosen' };
     await patch(c.id, { lifepath_record: { entries: [shy, own] } });
-    const bad = await patch(c.id, { lifepath_record: { entries: [{ ...own, role: undefined }] } });
-    expect([bad.status, bad.body.error]).toEqual([400, SHEET_ERRORS.INVALID]);
+    for (const more of [{}, { counts: { friends: { count: 1 } } }, { branches: { partner: 'alone' } }]) {
+      const bad = await patch(c.id, { lifepath_record: { ...more, entries: [{ ...own, role: undefined }] } });
+      expect([bad.status, bad.body.error]).toEqual([400, SHEET_ERRORS.INVALID]);
+    }
     expect((stored(c.id).lifepath_record as { entries: unknown[] }).entries).toHaveLength(2);
     expect((await put(c.id, { ...c.data, hp: undefined })).body.data.lifepath_record.entries).toEqual([shy, own]);
     const other = c.data.role === 'Tech' ? 'Solo' : 'Tech';
@@ -197,7 +199,7 @@ describe('PATCH /:id/sheet', () => {
   });
   it.each([
     [{}], [{ entries: [{ table: 'personality' }] }], [{ entries: [], extra: 1 }], [{ entries: [{ table: 'A b', label: '', result: 'x', how: 'chosen' }] }],
-    [{ entries: [{ table: 'personality', label: '', result: 'x'.repeat(501), how: 'chosen' }] }], [{ counts: { friends: { count: 4 } }, entries: [] }],
+    [{ entries: [{ table: 'personality', label: '', result: 'x'.repeat(501), how: 'chosen' }] }], [{ counts: { friends: { count: 4 } }, entries: [] }], [{ branches: { pack: 'space' }, entries: [] }], [{ branches: { other: 'x' }, entries: [] }],
     [{ entries: Array(81).fill({ table: 'personality', label: '', result: 'x', how: 'chosen' }) }],
   ])('refuses the lifepath %#', async (lifepath_record) => {
     const c = await made();
