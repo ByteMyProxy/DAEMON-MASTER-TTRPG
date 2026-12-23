@@ -909,6 +909,9 @@ Return ONLY the JSON array, no markdown fences.`;
         logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — forced unsafe Jack Out`);
         break;
       }
+      default:
+        // An Anti-Personnel row whose effect has no rule here: said, never made up (#252)
+        logLines.push(`${ice.name} EFFECT: none, its effect has no rule`);
     }
 
     // Shield (rezzed): blocks first Non-Black ICE brain damage only — not applicable here (all ICE are Black ICE)
@@ -1364,7 +1367,9 @@ Return ONLY the JSON array, no markdown fences.`;
         .all(character.id) as { id: string; item_key: string; quantity: number }[];
       const row = rows.find((r) => {
         const item = this.programRowOf(r.item_key);
-        return item !== undefined && item.type !== 'cyberdeck' && typeof item.name === 'string' && sameProgram(item.name, name);
+        // A row whose book was turned off during the run is known by its key; an `unpriced:` row never matches
+        if (!item) return r.item_key.startsWith('programs:') && sameProgram(r.item_key.slice('programs:'.length), name);
+        return item.type !== 'cyberdeck' && typeof item.name === 'string' && sameProgram(item.name, name);
       });
       if (row) {
         db.prepare(row.quantity > 1
@@ -1375,7 +1380,7 @@ Return ONLY the JSON array, no markdown fences.`;
     }
     // A campaign without a character row owns what its sheet lists
     const gear = state.character?.gear ?? [];
-    const gearName = (g: (typeof gear)[number]) => typeof g === 'string' ? g : g.name;
+    const gearName = (g: (typeof gear)[number]) => typeof g === 'string' ? g : g?.name ?? '';
     const kept = without(gear, gearName);
     if (!state.character || kept === gear) return;
     state.character = { ...state.character, gear: kept };

@@ -204,6 +204,43 @@ describe('a Destroyed program is gone for good', () => {
     expect((await world(id)).cyberdeck_loadout).toEqual([{ deck: DECK, programs: [] }]);
   });
 
+  it('a program destroyed when the queue starts a new Round leaves the inventory too', async () => {
+    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
+    addRow(character, WALL, { equipped: 1 });
+    await freshDive(service, dir, id, 'net');
+    await setRun(id, { current_floor: 1 });
+    const encounters = new EncounterService(db);
+    await service.withTurn(id, () => {
+      encounters.start(id, SHEET.name);
+      return encounters.rollInitiative(id, { playerRef: 6, playerTerms: [], playerArmorPenalty: 0 }, seq(5));
+    }, strikes());
+    expect((await run(id)).programs[0].status).toBe('destroyed');
+    expect(rows(character)).toEqual([]);
+    expect((await world(id)).cyberdeck_loadout).toEqual([{ deck: DECK, programs: [] }]);
+  });
+
+  it('a program whose book is turned off during the run still leaves the inventory', async () => {
+    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
+    addRow(character, WALL);
+    await freshDive(service, dir, id, 'net');
+    vi.spyOn(gds, 'getItemByKey').mockReturnValue(undefined);
+    await service.navigateToFloor(id, 1, strikes());
+    expect(rows(character)).toEqual([]);
+  });
+
+  it('a run ends with its character: the next one is never hit by it', async () => {
+    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
+    addRow(character, WALL);
+    await freshDive(service, dir, id, 'net');
+    const start = await world(id);
+    await campaigns.unassignCharacter(id);
+    expect((await world(id)).netrun_state).toBeUndefined();
+    await writeJsonAtomic(wsPath(id), { ...start, character: null }, dir); // a run left over from before
+    await campaigns.assignCharacter(id, SHEET as never);
+    await expect(service.navigateToFloor(id, 1, strikes())).rejects.toThrow();
+    expect((await world(id)).netrun_state).toBeUndefined();
+  });
+
   it('a run that cannot be saved keeps the program', async () => {
     const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
     addRow(character, WALL);
@@ -218,13 +255,13 @@ describe('a Destroyed program is gone for good', () => {
   it('without a character row it leaves the sheet\'s gear and every deck that has more copies than are left', async () => {
     const id = await campaign([], [node('asp')]);
     await setWorld(id, {
-      character: { ...SHEET, gear: [{ name: WALL }, 'Rope', { name: WALL }] } as unknown as WorldState['character'],
+      character: { ...SHEET, gear: [{}, { name: WALL }, 'Rope', { name: WALL }] } as unknown as WorldState['character'],
       cyberdeck_loadout: [{ deck: 'A', programs: [WALL, TOUGH.name] }, { deck: 'B', programs: [WALL, WALL] }],
     });
     await service.jackIn(id, 'net', 'A');
     await service.navigateToFloor(id, 1, strikes());
     const ws = await world(id);
-    expect(ws.character!.gear).toEqual(['Rope', { name: WALL }]);
+    expect(ws.character!.gear).toEqual([{}, 'Rope', { name: WALL }]);
     expect(ws.cyberdeck_loadout).toEqual([{ deck: 'A', programs: [TOUGH.name] }, { deck: 'B', programs: [WALL] }]);
   });
 });
@@ -237,6 +274,14 @@ describe('catalog data that is missing (#252)', () => {
       await expect(service.jackIn(id, 'net')).rejects.toMatchObject({ statusCode: 409, message: BLACK_ICE_DATA_MISSING_ERROR });
       await expect(service.importArchitecture(id, 'gm', [{ type: 'ice', name: 'Killer' }])).rejects.toMatchObject({ statusCode: 409 });
     }
+  });
+
+  it('an Anti-Personnel class on an ICE without an effect rule: said in the log, nothing made up', async () => {
+    const id = await dive('killer', copy('p1', WALL));
+    vi.spyOn(gds, 'getBlackICEByType').mockReturnValue({ ...SYN_ICE.killer, class: 'Anti-Personnel Black ICE' });
+    const s = await service.endTurn(id, strikes());
+    expect(lastAttack(s)).toContain('EFFECT: none, its effect has no rule');
+    expect([s.brain_damage, s.programs[0].status]).toEqual([0, 'rezzed']);
   });
 
   it('a book removed during the run: the Turn goes on, the ICE does nothing', async () => {
