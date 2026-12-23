@@ -78,17 +78,18 @@ function SlotBar({ used, total }: { used: number; total: number }) {
 
 export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTabProps) {
   const { loadout, fetchLoadout, updateLoadout } = useNetrunningStore()
+  const lost = useNetrunningStore((s) => s.state?.programs?.filter((p) => p.status === 'destroyed').length ?? 0) // #566: gone from the deck and the inventory
   const { items: inventoryItems, fetchInventory, setEquipped } = useInventoryStore()
   const [saving, setSaving] = useState(false)
   const [selectedDeck, setSelectedDeck] = useState<string | null>(null)
 
   useEffect(() => {
     void fetchLoadout(campaignId)
-  }, [campaignId, fetchLoadout])
+  }, [campaignId, fetchLoadout, lost])
 
   useEffect(() => {
     if (characterId) void fetchInventory(characterId)
-  }, [characterId, fetchInventory])
+  }, [characterId, fetchInventory, lost])
 
   const catalogStatus = useCatalogStore((s) => s.status)
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion)

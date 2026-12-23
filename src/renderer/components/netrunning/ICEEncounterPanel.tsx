@@ -3,8 +3,8 @@ import { motion } from 'framer-motion'
 import type { ICENode, ActiveProgram } from '@shared/types/netrun'
 import type { PlayerRollBlock } from '@shared/types/chat'
 import { NETRUN_ERRORS } from '@shared/netrunning/rules'
-import { iceAttackProblem } from '@shared/netrunning/programEffects'
-import { getProgramByName } from '@shared/data/GameDataLoader'
+import { iceAttackProblem, iceClass, type IceClass } from '@shared/netrunning/programEffects'
+import { getBlackICEByType, getProgramByName } from '@shared/data/GameDataLoader'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useCatalogStore } from '@/state/catalogStore'
 import { RollFeedback } from './RollFeedback'
@@ -42,15 +42,9 @@ interface ICEEncounterPanelProps {
   lastRoll: PlayerRollBlock | null
 }
 
-const ICE_CLASS_COLORS: Record<string, string> = {
+const ICE_CLASS_COLORS: Record<IceClass, string> = {
   'anti-personnel': '#FF6B00',
   'anti-program': '#00BFFF',
-}
-
-function classifyIce(type: string): string {
-  // Anti-Program: deals damage to Programs (Dragon, Killer, Sabertooth) — RAG/PDF-verified
-  const antiProgram = ['dragon', 'killer', 'sabertooth']
-  return antiProgram.includes(type) ? 'anti-program' : 'anti-personnel'
 }
 
 export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, lastRoll }: ICEEncounterPanelProps) {
@@ -63,6 +57,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
   const error = useInterfaceRollStore((s) => (s.errorFor === 'ice' ? s.error : null))
   const [showAttackerPicker, setShowAttackerPicker] = useState(false)
 
+  const iceKind = ice && iceClass(getBlackICEByType(ice.type))
   const programs = state?.programs ?? []
   const available = programs.filter((p) => iceAttackProblem(p, getProgramByName) === null)
   const attackers = programs.filter((p) => p.type === 'attacker')
@@ -115,16 +110,12 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
               >
                 pursuing
               </span>
-            ) : (
+            ) : iceKind && (
               <span
                 className="text-[10px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm"
-                style={{
-                  color: ICE_CLASS_COLORS[classifyIce(ice.type)] ?? '#8BBFD4',
-                  backgroundColor: `${ICE_CLASS_COLORS[classifyIce(ice.type)] ?? '#8BBFD4'}15`,
-                  border: `1px solid ${ICE_CLASS_COLORS[classifyIce(ice.type)] ?? '#8BBFD4'}30`,
-                }}
+                style={{ color: ICE_CLASS_COLORS[iceKind], backgroundColor: `${ICE_CLASS_COLORS[iceKind]}15`, border: `1px solid ${ICE_CLASS_COLORS[iceKind]}30` }}
               >
-                {classifyIce(ice.type).replace('-', ' ')}
+                {iceKind.replace('-', ' ')}
               </span>
             )}
           </div>

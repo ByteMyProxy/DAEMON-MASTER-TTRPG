@@ -59,6 +59,20 @@ export function attackDice(row: NetrunnerProgram | undefined | null, vsBlackIce:
   return Number(count) > 0 ? { count: Number(count), sides: Number(sides) as 6 | 10 } : null;
 }
 
+export type IceClass = 'anti-personnel' | 'anti-program';
+
+/** Whom a Black ICE hunts, from its catalog row (Core PDF p.206); null when the row or its class cannot be read. */
+export function iceClass(row: NetrunnerProgram | undefined | null): IceClass | null {
+  const found = row && row.source !== 'template' ? /\banti-(?:personnel|program)\b/i.exec(row.class ?? '') : null;
+  return found ? found[0].toLowerCase() as IceClass : null;
+}
+
+/** A Black ICE row the app can play: a class, and dice when it hunts programs. */
+export function iceReadable(row: NetrunnerProgram | undefined | null): boolean {
+  const kind = iceClass(row);
+  return kind === 'anti-personnel' || (kind === 'anti-program' && attackDice(row, false) !== null);
+}
+
 /**
  * Why a copy cannot attack Black ICE now, or null (Core PDF p.202, p.204). Its class, ATK and dice come from the
  * catalog; a gap there is a refusal, never a made-up number (#252). Own Black ICE is not an Attacker (#578).

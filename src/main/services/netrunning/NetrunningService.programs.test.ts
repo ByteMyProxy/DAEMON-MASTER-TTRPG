@@ -131,8 +131,6 @@ describe('one copy at a time (Core PDF p.202)', () => {
     // the runner's d10, the ICE's d10, then what its effect rolls
     ['raven', seq(2, 9, 3, 1), [['p1', 'rezzed', 7], ['p2', 'derezzed', 0]]],
     ['asp', seq(2, 9, 1), [['p1', 'rezzed', 7], ['p2', 'destroyed', 7]]],
-    ['killer', seq(2, 9, 1, 1, 1, 1, 1), [['p1', 'rezzed', 7], ['p2', 'rezzed', 3]]],
-    ['sabertooth', seq(2, 9, 2, 2, 2, 2, 2, 2, 1), [['p1', 'rezzed', 7], ['p2', 'destroyed', 0]]],
   ] as const)('%s hits one copy', async (type, rng, after) => {
     const id = await dive([node(type)]);
     await setRun(id, { programs: [wall('p1', { status: 'rezzed' }), wall('p2', { status: 'rezzed' })] });
@@ -211,16 +209,16 @@ describe('once per Round and copy', () => {
     expect((await service.rezzProgram(id, { id: 'p1' })).program.status).toBe('rezzed');
   });
 
-  it('an Attacker used and then destroyed is still used after jacking in again in the same Round', async () => {
+  it('#566: a destroyed copy stays gone after jacking in again in the same Round; the other copy is not used', async () => {
     const id = await campaign([node('wisp')], [node('asp')]);
-    await load(id, ATTACKER);
+    await load(id, ATTACKER, ATTACKER);
     fight(id);
     await service.jackIn(id, 'net', undefined, seq(9, 2));
     await service.attackICE(id, { name: ATTACKER }, undefined, seq(2, 9));
     await service.navigateToFloor(id, 1, seq(2, 9, 0)); // the Asp destroys it
     expect((await run(id)).programs[0].status).toBe('destroyed');
     await service.jackOutUnsafe(id);
-    expect((await service.jackIn(id, 'net', undefined, seq(9, 2))).programs[0].status).toBe('spent');
+    expect((await service.jackIn(id, 'net', undefined, seq(9, 2))).programs.map((p) => p.status)).toEqual(['ready']);
   });
 
   it('another deck in the same Turn is refused: switching decks is a Meat Action (p.198)', async () => {

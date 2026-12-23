@@ -52,6 +52,7 @@ All resolved rolls are recorded in `encounter_log` as the authoritative source o
 | Attack | `ATTACK: You N (<program>) vs <name> DEF M — HIT — 3d6: 11 REZ, 4 left` or `— MISS`; `DEREZZED` when it reached 0 | The backend rolled both sides and the damage (DEF base + 1d10 = M) |
 | Zap | `ZAP: You N vs <name> DEF M — ...` | The same, without a program (1d6 REZ) |
 | ICE's attack | `ICE ATTACK: <name> ATK M vs You N — HIT: <effect>` or `— MISS` | The backend rolled both sides at the start of the Round (ATK base + 1d10 = M); the effect has already been applied |
+| ICE's attack on a program | `ICE ATTACK: <name> ATK M vs <program> DEF N — HIT: <effect>` or `— MISS` | Anti-Program Black ICE hunts one Rezzed program, never the runner (p.206); the program's DEF base + 1d10 = N |
 | Slide | `SLIDE: Player N vs ICE PER M — ...` | ICE rolled PER base + 1d10 = M |
 
 **Correct narration example:**
@@ -66,7 +67,7 @@ Before narrating anything about program availability or consumption, read `netru
 - ATK programs (`type: "attacker"`) become `"spent"` after firing — but only the specific instance that was used. If two copies exist, read both entries individually. One `"spent"` + one `"ready"` means the player still has an attacker available.
 - BST/DEF programs must have `status: "rezzed"` before their effects apply.
 - Each entry has its own `id`; two copies of one program are two entries. Each copy can be activated once per Round (`used_this_round: true` means not again until the next Round).
-- `"derezzed"` = useless but still running: it comes back at full REZ after a Deactivate and an Activate (Core Rulebook p.202), unless `used_this_run` is true. `"destroyed"` = erased.
+- `"derezzed"` = useless but still running: it comes back at full REZ after a Deactivate and an Activate (Core Rulebook p.202), unless `used_this_run` is true. `"destroyed"` = erased for good: the backend has already taken it off the deck and out of the inventory, and the player has to buy a new one. Never give it back.
 - The REZ and OFF buttons in the app already do this and write the log line. Never emit `program_update` for something the log already shows.
 - **Closing a beat with "you have no X left" when X still has a `"ready"` entry in the array is a factual error.** Verify the array; don't assume.
 
