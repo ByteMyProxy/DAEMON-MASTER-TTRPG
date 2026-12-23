@@ -246,6 +246,7 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver): Cyb
       if (parsed.hosts) r.hosts = parsed.hosts;
       if (parsed.needs) r.needs = parsed.needs;
       if (parsed.stat_min) r.stat_min = parsed.stat_min;
+      if (parsed.paired) r.paired = true;
     }
   }
   if (r.requires_unreadable !== true) applyLimbRules(r, src, resolve);

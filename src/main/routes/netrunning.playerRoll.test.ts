@@ -69,3 +69,15 @@ describe('netrunning playerRoll bounds (#652)', () => {
     expect(bad.body).toEqual({ error: 'targetRoll must be a whole number between -40 and 60' });
   });
 });
+
+describe('POST /jack-in (#561)', () => {
+  it('a client Interface rank never reaches the service', async () => {
+    const jackIn = vi.spyOn(netrunningService, 'jackIn').mockResolvedValue({} as never);
+    expect((await post('jack-in', { architectureId: 'net', interfaceRank: 10 })).status).toBe(200);
+    expect(jackIn.mock.calls).toEqual([[CAMPAIGN, 'net', undefined]]);
+  });
+
+  it('the old dive start route is gone', async () => {
+    expect((await post('dive', { interfaceRank: 10 })).status).toBe(404);
+  });
+});

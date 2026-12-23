@@ -62,6 +62,8 @@ export interface ParsedRequires {
   needs?: NeedEntry[];
   /** STAT minimums, 1-20, one per STAT. */
   stat_min?: StatMin[];
+  /** The text asks for two of its host: the item is installed once on each side. */
+  paired?: true;
   unreadable?: true;
 }
 
@@ -158,7 +160,15 @@ function singleOrAlternatives(
     return { hosts };
   }
   const hit = lookupRun(clean, 1);
-  if (hit === undefined) return { hosts: [clean] };
+  if (hit === undefined) {
+    // "two Cybereyes" (the paired options, Core PDF p.362, p.367): one host per side, so the item is paired.
+    const counted = COUNT_RE.exec(clean);
+    if (counted && ['two', '2'].includes(counted[1].toLowerCase())) {
+      const host = lookupRun(clean.slice(counted[0].length), 1);
+      if (host?.foundational) return { hosts: [host.name], paired: true };
+    }
+    return { hosts: [clean] };
+  }
   return hit.parent ? { hosts: [hit.name] } : { needs: [{ name: hit.name, count: 1 }] };
 }
 

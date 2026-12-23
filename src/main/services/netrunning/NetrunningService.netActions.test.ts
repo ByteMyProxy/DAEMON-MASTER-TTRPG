@@ -94,6 +94,26 @@ describe('who can jack in', () => {
     await refused(service.jackIn(id, 'net'), NETRUN_ERRORS.NO_NEURAL_LINK);
   });
 
+  it('the Cyberarm deck option alone is no deck: the book has the user bring the cyberdeck (Core PDF p.364)', async () => {
+    const { id, charId } = await campaign({}, { deck: false });
+    db.getDatabase().prepare(`INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      VALUES (?, ?, 'cyberware:Cyberdeck', 'Cyberdeck', 'cyberware', '{}', 1, NULL, '2026-01-01', 1, 'left')`).run(randomUUID(), charId);
+    await refused(service.jackIn(id, 'net'), NETRUN_ERRORS.NO_DECK);
+  });
+
+  it('a campaign without a character row: Role and rank still count, the kit cannot be checked', async () => {
+    const { id, charId } = await campaign();
+    db.getDatabase().prepare('DELETE FROM characters WHERE id = ?').run(charId);
+    const sheet = async (character: Record<string, unknown>) => {
+      const ws = await readJson<WorldState>(wsPath(id), {} as WorldState, dir);
+      await writeJsonAtomic(wsPath(id), { ...ws, character }, dir);
+    };
+    await sheet({ name: '[EXAMPLE] V', role: 'Solo', role_ability_rank: 7 });
+    await refused(service.jackIn(id, 'net'), NETRUN_ERRORS.NOT_NETRUNNER);
+    await sheet({ name: '[EXAMPLE] V', role: 'Netrunner', role_ability_rank: 7 });
+    expect(await service.jackIn(id, 'net')).toMatchObject({ interface_rank: 7, net_actions_per_turn: 4 });
+  });
+
   it('without goggles the run is flagged: blind in Meatspace', async () => {
     const seeing = await campaign();
     expect((await service.jackIn(seeing.id, 'net')).blind_in_meatspace).toBeUndefined();
