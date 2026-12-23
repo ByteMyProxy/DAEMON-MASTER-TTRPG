@@ -5,6 +5,7 @@ import path from 'path';
 import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_CYBER_FOUNDATION, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { CHARACTER_STATS } from '../../shared/data/catalogGuards.js';
 import { legalBuild, legalStats, legalSkills } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
@@ -349,6 +350,71 @@ describe('Character Library API - rank of character (#482)', () => {
     expect(await saved(hero, { stat_rank: 'starting' })).toBe('major_hero');
     expect(await saved(hero, { stat_rank: undefined })).toBe('major_hero');
     expect(await saved({ ...validCharacter, name: 'Plain' }, { stat_rank: 'major_hero' })).toBeUndefined();
+  });
+});
+
+// #484 (Core PDF p.74, p.78): rolled STATs come from the role's template in the server's catalog. Invented numbers.
+describe('Character Library API - creation method (#484)', () => {
+  const dir = path.join(getDataDir(), 'expansions');
+  const statRow = (value: number) => Object.fromEntries(CHARACTER_STATS.map((s) => [s, value]));
+  const TEMPLATE = { name: 'Solo STAT template', role: 'Solo', kind: 'stats', rows: Array.from({ length: 10 }, (_, n) => statRow(3 + (n % 3))) };
+  const rolled = { ...validCharacter, name: 'Rolled', role: 'Solo', creation_method: 'streetrat', stats: statRow(4) };
+  const post = (data: object) => request(app).post('/api/characters').send({ data });
+  const unseed = () => {
+    fs.rmSync(path.join(dir, 'cyberpunk-red.json'), { force: true });
+    gameDataService.reloadGameData();
+  };
+
+  beforeAll(() => {
+    writeSyntheticCore(dir, { 'role-templates': [TEMPLATE] });
+    gameDataService.reloadGameData();
+  });
+  afterAll(unseed);
+
+  it('stores the method and STATs on the template; a sheet save neither changes, drops nor adds the method', async () => {
+    const mixed = { ...rolled, name: 'Mixed', creation_method: 'edgerunner', stats: { ...statRow(4), INT: 5, EMP: 3 } };
+    for (const data of [rolled, mixed]) {
+      const res = await post(data);
+      expect(res.status).toBe(201);
+      expect(res.body.data).toMatchObject({ creation_method: data.creation_method, stats: data.stats });
+      for (const creation_method of ['complete-package', undefined]) {
+        const saved = await request(app).put(`/api/characters/${res.body.id}`)
+          .send({ data: { ...data, creation_method, stats: { ...data.stats, INT: 8 } } });
+        expect(saved.status).toBe(200);
+        expect(saved.body.data.creation_method).toBe(data.creation_method);
+        expect(saved.body.data.stats.INT).toBe(8); // advancement is not held to the template
+      }
+    }
+    const { id } = (await post({ ...validCharacter, name: 'Plain' })).body as { id: string };
+    const plain = await request(app).put(`/api/characters/${id}`).send({ data: { ...validCharacter, name: 'Plain', creation_method: 'streetrat' } });
+    expect(plain.body.data.creation_method).toBeUndefined();
+  });
+
+  it('refuses STATs that are not on the template and writes nothing', async () => {
+    const count = () => (db.getDatabase().prepare('SELECT COUNT(*) AS n FROM characters').get() as { n: number }).n;
+    const before = count();
+    for (const bad of [
+      { ...rolled, stats: { ...statRow(4), INT: 5 } },                                  // two rows, one roll
+      { ...rolled, stats: validCharacter.stats },                                       // point buy
+      { ...rolled, creation_method: 'edgerunner', stats: { ...statRow(4), INT: 6 } },   // in no row
+      { ...rolled, creation_method: 'complete-package' },                               // 40 points
+      { ...rolled, role: 'Media' },                                                     // no template for the role
+      { ...rolled, stat_rank: 'starting' },
+    ]) {
+      const res = await post(bad);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('Character breaks the creation rules');
+    }
+    const unknown = await post({ ...rolled, creation_method: 'legend' });
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.error).toContain('/creation_method');
+    expect(count()).toBe(before);
+  });
+
+  it('without template rows a guided method is refused; the Complete Package works', async () => {
+    unseed();
+    expect((await post(rolled)).status).toBe(400);
+    expect((await post({ ...validCharacter, name: 'Bought', creation_method: 'complete-package' })).status).toBe(201);
   });
 });
 

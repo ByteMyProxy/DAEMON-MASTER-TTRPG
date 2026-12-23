@@ -1,5 +1,6 @@
 import Ajv from 'ajv';
 import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
+import { CREATION_METHODS } from '../data/creationMethods.js';
 import { STAT_RANKS } from '../data/creationRules.js';
 import { PATRON_KINDS, PATRON_NAME_MAX } from '../data/patron.js';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
@@ -118,6 +119,7 @@ export const LibraryCharacterSchema = {
       },
       additionalProperties: { type: 'number' as const, minimum: 0, maximum: 20 }
     },
+    creation_method: { type: 'string' as const, enum: CREATION_METHODS.map((m) => m.id) },
     stat_rank: { type: 'string' as const, enum: STAT_RANKS.map((r) => r.id) },
     patron: {
       type: 'object' as const,
@@ -181,7 +183,7 @@ export const LibraryCharacterSchema = {
     role_ability_rank: { type: 'number' as const, minimum: 1, maximum: 10 }
   },
   additionalProperties: false,
-  maxProperties: 24
+  maxProperties: 25
 };
 
 const ajv = new Ajv();

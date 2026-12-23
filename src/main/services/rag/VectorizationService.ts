@@ -12,6 +12,7 @@ import { CLASSIFY_PROMPT_MAX_BYTES, classificationGate, reserveClassifyCalls } f
 import { LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES } from '../recovery/caps.js';
 import { classifyItem, planClassifyBatches, type ClassifyPlan } from './classifyBatches.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
+import { CHARACTER_STATS } from '../../../shared/data/catalogGuards.js';
 import { stripInvisible } from '../../../shared/utils/displayText.js';
 
 /** #476 security review: every line separator in a descriptor word becomes a space before stripInvisible (which would
@@ -1061,6 +1062,20 @@ export class VectorizationService {
           text: [header, ...lines].join('\n'),
           name: 'Situational modifiers',
         })) });
+      }
+
+      // role-templates (#484): one chunk per role STAT table (ten short lines, well under LIFEPATH_CHUNK_MAX_CHARS).
+      if (want('role-templates')) {
+        cats.push({ name: 'role-templates', items: real('role-templates').map(item => {
+          const name = defStr(item, 'name');
+          const rows = (item as { rows: Record<string, number>[] }).rows;
+          return {
+            id: `gamedata:role-templates:${toSlug(`${defStr(item, 'role')}-${defStr(item, 'kind')}`)}`,
+            text: [`${name} (roll 1d10)`, ...rows.map((r, i) =>
+              `${i + 1}: ${CHARACTER_STATS.map(st => `${st} ${r[st]}`).join(', ')}`)].join('\n'),
+            name,
+          };
+        }) });
       }
 
       return cats;

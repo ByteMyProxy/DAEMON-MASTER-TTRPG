@@ -5,7 +5,7 @@
 import type { CatalogCategory } from '@shared/types/gamedata';
 import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates';
 
 export type RecordColumn = {
   header: string;
@@ -56,6 +56,11 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'Name', field: 'name', tone: 'name' },
     { header: 'Value', field: 'value', tone: 'mono' },
     { header: 'Description', field: 'description', tone: 'text' },
+  ]],
+  ['role-templates', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Role', field: 'role', tone: 'text' },
+    { header: 'Rolls', field: 'rows', tone: 'mono', text: rec => (Array.isArray(rec.rows) ? String(rec.rows.length) : '') },
   ]],
 ]);
 

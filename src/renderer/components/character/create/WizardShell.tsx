@@ -2,11 +2,13 @@ import { useState, useReducer, useMemo, useCallback, useEffect } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Shuffle, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { wizardReducer, initialWizardState, buildWizardStateFromCharacter, STEP_COUNT } from './wizardState';
+import { activeGuidedMethod, wizardReducer, initialWizardState, buildWizardStateFromCharacter, STEP_COUNT } from './wizardState';
 import type { WizardState, WizardAction } from './wizardState';
 import { blockingErrors, checkCompliance, severityTextClass } from './compliance';
 import type { ComplianceWarning } from './compliance';
 import { StepProgress } from './StepProgress';
+import { rollD10s } from './diceUtils';
+import { guidedMethod, statRollCount } from '@shared/data/creationMethods';
 import { randomizeStats, randomizeSkills } from './randomize';
 import { statPointBudget } from '@shared/data/creationRules';
 import { mergeSkills } from './mergeSkills';
@@ -102,11 +104,22 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
     }
   }, [state.step, state.character.stats, state.character.stat_rank, state.character.skills, state.locks, state.editing]);
 
+  const guided = activeGuidedMethod(state);
+  // The method the STATs came from, in edit mode too: rolled STATs are never redistributed as points.
+  const rolledBy = guidedMethod(state.character.creation_method);
+
   const handleRandomizeAll = useCallback(() => {
+    if (rolledBy) {
+      // #484: a guided method rolls its STATs, once; the reducer keeps an earlier roll and a saved character's STATs.
+      dispatch({ type: 'ROLL_STATS', rolls: rollD10s(statRollCount(rolledBy)) });
+      const skills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks, state.editing);
+      dispatch({ type: 'SET_CHARACTER', character: { skills } });
+      return;
+    }
     const newStats = randomizeStats(state.character.stats ?? {}, state.locks, statPointBudget(state.character.stat_rank));
     const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks, state.editing);
     dispatch({ type: 'SET_CHARACTER', character: { stats: newStats, skills: newSkills } });
-  }, [state.character.stats, state.character.stat_rank, state.character.skills, state.locks, state.editing]);
+  }, [rolledBy, state.character.stats, state.character.stat_rank, state.character.skills, state.locks, state.editing]);
 
   const handleClearStep = useCallback(() => {
     dispatch({ type: 'CLEAR_STEP', step: state.step });
@@ -153,13 +166,13 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
             <Shuffle className="w-4 h-4 mr-1" />
             Randomize Character
           </Button>
-          {(state.step === 1 || state.step === 2) && (
+          {((state.step === 1 && !rolledBy) || state.step === 2) && (
             <Button variant="outline" size="sm" onClick={handleRandomizeStep}>
               <Shuffle className="w-4 h-4 mr-1" />
               Randomize {STEP_LABELS[state.step]}
             </Button>
           )}
-          {state.step < STEP_COUNT - 1 && !(state.editing && isPurchaseStep) && (
+          {state.step < STEP_COUNT - 1 && !(state.editing && isPurchaseStep) && !(guided && state.step === 1) && (
             <Button variant="outline" size="sm" onClick={handleClearStep}>
               <RotateCcw className="w-4 h-4 mr-1" />
               Clear {STEP_LABELS[state.step]}

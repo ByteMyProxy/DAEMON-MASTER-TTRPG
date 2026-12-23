@@ -12,11 +12,14 @@ export const SUSPICIOUS_REASON_PRICED = '0 items extracted for category that may
 export const SUSPICIOUS_REASON_LIFEPATH = 'Core Rulebook lifepath tables missing or incomplete';
 /** #468: the situational-modifier table parse missed rows and the LLM fallback did not recover them all. */
 export const SUSPICIOUS_REASON_SITUATIONAL = 'Situational modifier table only partly read';
+/** #484: the Core Rulebook has ten roles; fewer STAT templates were read. */
+export const SUSPICIOUS_REASON_ROLE_TEMPLATES = 'Core Rulebook role templates missing or incomplete';
 /** #415: every LLM chunk of the category failed, but table rows were found (suspicious, never success). */
 export const SUSPICIOUS_REASON_LLM_FAILED = 'LLM extraction failed for every chunk; only table rows were kept';
 export const INCOMPLETE_INJURY_ROWS = 'critical injury rows';
 export const INCOMPLETE_CORE_SKILLS = 'Core Rulebook skills';
 export const INCOMPLETE_LIFEPATH_TABLES = 'Core Rulebook lifepath tables';
+export const INCOMPLETE_ROLE_TEMPLATES = 'Core Rulebook role templates';
 /** `<found> of <total> <what> extracted` (numbers and a fixed noun only). */
 export function incompleteReason(found: number, total: number, what: string): string {
   return `${found} of ${total} ${what} extracted`;
@@ -174,10 +177,10 @@ export function redactCategoryErrors<T>(metadata: T): T {
 
 const SUSPICIOUS_REASONS: ReadonlySet<string> = new Set([
   SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED, SUSPICIOUS_REASON_LIFEPATH, MISMATCH_REASON, SUSPICIOUS_REASON_LLM_FAILED,
-  SUSPICIOUS_REASON_SITUATIONAL,
+  SUSPICIOUS_REASON_SITUATIONAL, SUSPICIOUS_REASON_ROLE_TEMPLATES,
 ]);
 const INCOMPLETE_REASON_RE = new RegExp(
-  `^\\d+ of \\d+ (?:${[INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES].join('|')}) extracted$`,
+  `^\\d+ of \\d+ (?:${[INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES].join('|')}) extracted$`,
 );
 export const SUSPICIOUS_REASON_FALLBACK = 'Suspicious extraction result';
 export const INCOMPLETE_REASON_FALLBACK = 'Fewer rows than the source holds';

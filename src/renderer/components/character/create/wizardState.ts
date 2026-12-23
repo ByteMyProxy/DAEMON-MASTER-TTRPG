@@ -7,13 +7,16 @@ import type {
   CharacterArmor,
   GearItem,
 } from '@shared/types/character';
-import { getNetrunnerPrograms, getSkillCostMultiplier } from '@shared/data/GameDataLoader';
+import { getNetrunnerPrograms, getRoleTemplates, getSkillCostMultiplier } from '@shared/data/GameDataLoader';
+import {
+  guidedMethod, roleStatTable, statsFromRolls, DEFAULT_CREATION_METHOD, type CreationMethod, type GuidedMethod,
+} from '@shared/data/creationMethods';
 import { mergeGearEntry, setGearQuantity } from './gearQuantity';
 import { limbKindOf } from '@shared/data/cyberwarePrereqs';
 import { isPatronInstall, type Patron } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 import {
-  BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, creationSkillFloor,
+  BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, CREATION_STAT_MIN, creationSkillFloor,
 } from '@shared/data/creationRules';
 
 /** #477: at most this many names of a re-key list are applied (the component builds them, capped the same). */
@@ -50,7 +53,8 @@ export interface WizardState {
   step: number;
   character: Partial<CyberpunkCharacter>;
   locks: Record<string, boolean>;
-  method: 'complete-package';
+  /** #484: the d10s of a guided method's STATs; one roll per method, kept while the wizard is open. Never saved. */
+  statRolls?: Partial<Record<GuidedMethod, readonly number[]>>;
   equipmentBudget: { spent: number; fashionSpent: number };
   armorSelections: { head?: string; body?: string; shield?: string };
   fashionItems: FashionItem[];
@@ -63,6 +67,10 @@ export interface WizardState {
 export type WizardAction =
   | { type: 'SET_STEP'; step: number }
   | { type: 'SET_FIELD'; field: keyof CyberpunkCharacter; value: unknown }
+  /** #484: starts the STATs over; a method that was rolled before keeps its roll. */
+  | { type: 'SET_METHOD'; method: CreationMethod }
+  /** #484: the first roll counts; later ones only read the template again. */
+  | { type: 'ROLL_STATS'; rolls: readonly number[] }
   | { type: 'SET_STAT'; stat: keyof CharacterStats; value: number }
   | { type: 'SET_SKILL'; name: string; level: number; stat: CharacterSkill['stat'] }
   | { type: 'ADD_WEAPON'; weapon: CharacterWeapon }
@@ -114,6 +122,23 @@ function initialSkills(): CharacterSkill[] {
   return [...BASIC_SKILLS.map((s) => ({ ...s })), { ...CULTURAL_LANGUAGE }];
 }
 
+const minimumStats = (): CharacterStats =>
+  Object.fromEntries(CHARACTER_STATS.map((s) => [s, CREATION_STAT_MIN])) as unknown as CharacterStats;
+
+/** The guided method of a new character (#484); undefined for the Complete Package and in edit mode. */
+export function activeGuidedMethod(state: Pick<WizardState, 'character' | 'editing'>): GuidedMethod | undefined {
+  return state.editing ? undefined : guidedMethod(state.character.creation_method);
+}
+
+/** A guided method's STATs, read from the template of the current role with the stored rolls (minimum without them). */
+function withRolledStats(state: WizardState): WizardState {
+  const method = activeGuidedMethod(state);
+  if (!method) return state;
+  const table = roleStatTable(getRoleTemplates(), state.character.role);
+  const stats = (table && state.statRolls?.[method] && statsFromRolls(table, method, state.statRolls[method])) ?? minimumStats();
+  return { ...state, character: { ...state.character, stats } };
+}
+
 /** Runtime allowlist for SET_FIELD — rejects unknown field names at dispatch time. */
 const ALLOWED_CHARACTER_FIELDS = new Set<keyof CyberpunkCharacter>([
   'name', 'role', 'handle', 'stats', 'stat_rank', 'hp', 'humanity',
@@ -128,18 +153,7 @@ export const STEP_COUNT = 7;
 export const initialWizardState: WizardState = {
   step: 0,
   character: {
-    stats: {
-      INT: 2,
-      REF: 2,
-      DEX: 2,
-      TECH: 2,
-      COOL: 2,
-      WILL: 2,
-      LUCK: 2,
-      MOVE: 2,
-      BODY: 2,
-      EMP: 2,
-    },
+    stats: minimumStats(),
     skills: initialSkills(),
     weapons: [],
     cyberware: [],
@@ -148,7 +162,6 @@ export const initialWizardState: WizardState = {
     role_ability_rank: CREATION_ROLE_RANK,
   },
   locks: {},
-  method: 'complete-package',
   equipmentBudget: { spent: 0, fashionSpent: 0 },
   armorSelections: {},
   fashionItems: [],
@@ -169,15 +182,33 @@ export function wizardReducer(
 
     case 'SET_FIELD':
       if (!ALLOWED_CHARACTER_FIELDS.has(action.field)) return state;
-      return {
+      // A new role reads its own template with the same rolls (#484).
+      return (action.field === 'role' ? withRolledStats : (s: WizardState) => s)({
         ...state,
         character: {
           ...state.character,
           [action.field]: action.value,
         },
-      };
+      });
+
+    case 'SET_METHOD': {
+      if (state.editing || action.method === (state.character.creation_method ?? DEFAULT_CREATION_METHOD)) return state;
+      const locks = Object.fromEntries(Object.entries(state.locks).filter(([k]) => !(CHARACTER_STATS as readonly string[]).includes(k)));
+      return withRolledStats({
+        ...state, locks,
+        character: { ...state.character, creation_method: action.method, stat_rank: undefined, stats: minimumStats() },
+      });
+    }
+
+    case 'ROLL_STATS': {
+      const method = activeGuidedMethod(state);
+      // Without a template (no role picked yet) there is nothing to roll on.
+      if (!method || !roleStatTable(getRoleTemplates(), state.character.role)) return state;
+      return withRolledStats({ ...state, statRolls: { ...state.statRolls, [method]: state.statRolls?.[method] ?? action.rolls } });
+    }
 
     case 'SET_STAT':
+      if (activeGuidedMethod(state)) return state; // rolled STATs are not edited
       return {
         ...state,
         character: {
@@ -496,9 +527,10 @@ export function wizardReducer(
           if (!state.locks.handle) char.handle = '';
           if (!state.locks.role) char.role = undefined;
           if (!state.locks.lifepath) char.lifepath = '';
-          return { ...state, character: char };
+          return withRolledStats({ ...state, character: char });
         }
         case 1: {
+          if (activeGuidedMethod(state)) return state; // a roll stands (#484)
           // Stats: reset unlocked stats to minimum (2); a new character's rank is fixed, a saved one keeps its own
           const clearedStats = { ...state.character.stats } as CharacterStats;
           for (const statName of STAT_NAMES) {
@@ -567,6 +599,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       handle: character.handle,
       lifepath: character.lifepath,
       stats: character.stats,
+      creation_method: character.creation_method,
       stat_rank: character.stat_rank,
       patron: character.patron,
       skills: character.skills && character.skills.length > 0 ? character.skills : initialSkills(),
@@ -581,7 +614,6 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       role_ability_rank: character.role_ability_rank,
     },
     locks: {},
-    method: 'complete-package',
     equipmentBudget: { spent: 0, fashionSpent: 0 },
     armorSelections: character.armor ? {
       head: character.armor.head_name,

@@ -13,6 +13,7 @@
     "ammunition": 13,
     "weapon-attachments": 8,
     "lifepath": 522,
-    "situational-modifiers": 10
+    "situational-modifiers": 10,
+    "role-templates": 10
   }
 }

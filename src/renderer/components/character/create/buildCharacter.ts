@@ -1,5 +1,6 @@
 import type { WizardState } from './wizardState';
 import type { CyberpunkCharacter } from '@shared/types/character';
+import { DEFAULT_CREATION_METHOD } from '@shared/data/creationMethods';
 import { DEFAULT_STAT_RANK } from '@shared/data/creationRules';
 import { getDerivedValues, computeEquipmentBudget, startingMoney, creationPurchasePayload } from './compliance';
 
@@ -42,6 +43,7 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     // stats.EMP is always the BASE value (never mutated by cyberware).
     // Effective EMP is derived at render time: floor(currentHumanity / 10).
     stats: character.stats,
+    creation_method: character.creation_method === DEFAULT_CREATION_METHOD ? undefined : character.creation_method,
     stat_rank: character.stat_rank === DEFAULT_STAT_RANK ? undefined : character.stat_rank,
     patron: purchases.patron,
     hp: character.hp ?? { current: derived.hp, max: derived.hp },

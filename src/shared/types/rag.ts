@@ -98,6 +98,7 @@ export interface ExtractionMetadata {
   'weapon-attachments'?: ExtractionCategoryMetadata;
   lifepath?: ExtractionCategoryMetadata;   // #260: optional, absent in files extracted before lifepath existed
   'situational-modifiers'?: ExtractionCategoryMetadata;   // #468: optional, absent in files extracted before it existed
+  'role-templates'?: ExtractionCategoryMetadata;          // #484: likewise
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe
   normalization_version?: number;

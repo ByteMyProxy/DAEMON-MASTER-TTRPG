@@ -5,6 +5,7 @@ import {
   CREATION_STAT_MAX, CREATION_STAT_MIN, CULTURAL_LANGUAGE, creationProblems, creationSkillFloor, statPointBudget,
 } from './creationRules';
 import { CHARACTER_STATS } from './catalogGuards';
+import type { CharacterStats } from '../types/character';
 import { legalBuild, legalSkills, legalStats } from './__fixtures__/legalCharacter';
 
 const LANGUAGE = 'Language (Based on Cultural Origin)';
@@ -95,6 +96,43 @@ describe('creation limits', () => {
 
   it.each([3, 5, 4.5, '4', undefined, null])('rank %s is refused', (role_ability_rank) => {
     expect(fields({ role_ability_rank })).toEqual(['role_ability_rank']);
+  });
+
+  // #484 (Core PDF p.74, p.78). An invented template: every STAT of roll n is 2 + (n - 1) % 4 (2 to 5), LUCK one higher.
+  const TABLE = Array.from({ length: 10 }, (_, n) =>
+    Object.fromEntries(CHARACTER_STATS.map((s) => [s, 2 + (n % 4) + (s === 'LUCK' ? 1 : 0)])) as unknown as CharacterStats);
+  const guidedFields = (o: Record<string, unknown>, tableOf = (role: unknown) => (role === 'Solo' ? TABLE : undefined)) =>
+    creationProblems({ ...legalBuild(), role: 'Solo', ...o }, mult, tableOf).map((p) => p.field);
+
+  it('Streetrat takes one whole row, whatever its total; Edgerunner takes each STAT from its own column', () => {
+    const mixed = { ...TABLE[0], INT: 5, LUCK: 6 };
+    expect(guidedFields({ creation_method: 'streetrat', stats: TABLE[2] })).toEqual([]);
+    expect(guidedFields({ creation_method: 'streetrat', stats: mixed })).toEqual(['stats']);
+    expect(guidedFields({ creation_method: 'edgerunner', stats: mixed })).toEqual([]);
+    // 6 is in the LUCK column only
+    expect(guidedFields({ creation_method: 'edgerunner', stats: { ...TABLE[0], INT: 6 } })).toEqual(['stats']);
+    expect(guidedFields({ creation_method: 'edgerunner', stats: legalStats() })).toEqual(['stats']);
+    // the point-buy total does not apply to a template, and a template does not apply to the point buy
+    expect(guidedFields({ stats: TABLE[2] })).toEqual(['stats']);
+  });
+
+  it('a guided method needs the role template, takes no rank, and keeps the other limits', () => {
+    for (const creation_method of ['streetrat', 'edgerunner']) {
+      expect(guidedFields({ creation_method, stats: TABLE[0], role: 'Media' })).toEqual(['stats']);
+      expect(fields({ creation_method, stats: TABLE[0] })).toEqual(['stats']);
+      expect(guidedFields({ creation_method, stats: TABLE[0], stat_rank: 'starting' })).toEqual(['stat_rank']);
+      expect(guidedFields({ creation_method, stats: TABLE[0], role_ability_rank: 5 })).toEqual(['role_ability_rank']);
+      for (const stats of [undefined, null, 'x', [], Object.create(TABLE[0])]) {
+        expect(guidedFields({ creation_method, stats })).toEqual(['stats']);
+      }
+    }
+  });
+
+  it('complete-package equals no method; an unknown one is refused', () => {
+    expect(fields({ creation_method: 'complete-package' })).toEqual([]);
+    for (const creation_method of [null, '', 'Streetrat', '__proto__', {}]) {
+      expect(fields({ creation_method })).toEqual(['creation_method']);
+    }
   });
 
   it('never throws on odd input', () => {

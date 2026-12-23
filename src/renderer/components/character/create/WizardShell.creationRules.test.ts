@@ -40,7 +40,7 @@ describe('WizardShell creation limits (#480)', () => {
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   });
   const nameAndRole = async () => {
-    const input = content().querySelector('input')!;
+    const input = content().querySelector<HTMLInputElement>('input:not([type="radio"])')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '[EXAMPLE] Vex');
       input.dispatchEvent(new Event('input', { bubbles: true }));

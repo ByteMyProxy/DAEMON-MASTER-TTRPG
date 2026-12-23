@@ -1,4 +1,4 @@
-import type { CyberpunkRole } from './character.js';
+import type { CharacterStats, CyberpunkRole } from './character.js';
 import type { AMMO_TYPES, MELEE_CLASSES } from '../data/catalogGuards.js';
 
 export type MeleeClass = typeof MELEE_CLASSES[number];
@@ -328,6 +328,23 @@ export interface SituationalModifier {
   source?: string;        // Expansion slug; set by GameDataService at load
 }
 
+/**
+ * #484: a role template of the guided creation methods (Core Rulebook PDF p.74-78), extracted at import from the
+ * player's PDF. One row per role and kind. `stats`: `rows[n - 1]` holds the STATs of roll n of the role's d10 table;
+ * a table is stored only when all ten rolls were read. Mirrors ROLE_TEMPLATE_SCHEMA in GameDataExtractor.ts. Not
+ * purchasable.
+ */
+export interface RoleTemplate {
+  name: string;           // set in code: `<Role> STAT template`
+  role: CyberpunkRole;
+  kind: 'stats';
+  rows: CharacterStats[]; // exactly ROLE_STAT_ROLLS
+  source?: string;        // Expansion slug; set by GameDataService at load
+}
+
+/** Rows of a role STAT table (1d10). */
+export const ROLE_STAT_ROLLS = 10;
+
 /** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
 export interface Vehicle {
   name: string;
@@ -363,6 +380,8 @@ export const CATALOG_CATEGORIES = [
   'lifepath',
   // #468: appended after lifepath; the rulebook's situational roll-modifier table (Core PDF p.131); not purchasable
   'situational-modifiers',
+  // #484: role templates of the guided creation methods (Core PDF p.74-78); not purchasable
+  'role-templates',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -381,6 +400,7 @@ export interface CatalogItemMap {
   'weapon-attachments': WeaponAttachment;
   lifepath: LifepathEntry;
   'situational-modifiers': SituationalModifier;
+  'role-templates': RoleTemplate;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -393,7 +413,7 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates'] as const satisfies readonly CatalogCategory[];
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -475,7 +495,7 @@ export function catalogItemKey(category: CatalogCategory, item: unknown): string
 
 /**
  * Precedence key: `location|roll` for critical injuries, lowercase name for skills, `table|roll_min` for lifepath,
- * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), undefined for other categories.
+ * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), `role|kind` for role templates (#484), undefined for other categories.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
@@ -486,6 +506,9 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   if (category === 'skills') return typeof item.name === 'string' ? item.name.toLowerCase() : undefined;
   if (category === 'programs') return typeof item.name === 'string' ? programNameKey(item.name) : undefined;
   if (category === 'situational-modifiers') return typeof item.name === 'string' ? dedupNameKey(item.name) : undefined;
+  if (category === 'role-templates') {
+    return typeof item.role === 'string' && typeof item.kind === 'string' ? `${item.role}|${item.kind}` : undefined;
+  }
   if (category === 'lifepath') {
     return typeof item.table === 'string' && isKeyPart(item.roll_min) ? `${item.table}|${item.roll_min}` : undefined;
   }

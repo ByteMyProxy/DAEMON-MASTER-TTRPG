@@ -1,9 +1,10 @@
 /**
- * Complete Package creation limits (#480), shared by the wizard and `CharacterManager.create`. Ajv-free, so the
+ * Creation limits (#480), shared by the wizard and `CharacterManager.create`. Ajv-free, so the
  * renderer can import it. They apply to a new character only: edits and IP advancement may go past them.
  */
-import type { CharacterSkill } from '../types/character.js';
+import type { CharacterSkill, CharacterStats } from '../types/character.js';
 import { CHARACTER_STATS } from './catalogGuards.js';
+import { CREATION_METHODS, guidedMethod, statsOnTemplate } from './creationMethods.js';
 import { isSpecialisationBase, normSkillName, parseSpecialised } from '../rules/improvement.js';
 
 /**
@@ -100,7 +101,7 @@ export function skillPointCost(skills: readonly SkillLevel[], multiplierOf: (nam
 }
 
 export interface CreationProblem {
-  /** `stat_rank`, `stats`, `stats.<STAT>`, `skills`, `skills.<name>` or `role_ability_rank`. */
+  /** `creation_method`, `stat_rank`, `stats`, `stats.<STAT>`, `skills`, `skills.<name>` or `role_ability_rank`. */
   field: string;
   message: string;
 }
@@ -176,16 +177,33 @@ function skillProblems(skills: unknown, multiplierOf: (name: string) => number):
 
 /**
  * What breaks the creation limits; empty for a legal new character. Input is untrusted: never throws.
- * `multiplierOf` is the catalog's skill cost multiplier ((x2) skills give 2, unresolved 1).
+ * `multiplierOf` is the catalog's skill cost multiplier ((x2) skills give 2, unresolved 1). `statTableOf` gives a role's
+ * STAT template (#484): a guided method's STATs must come from it instead of the point pool, and without one that
+ * method is refused.
  */
 export function creationProblems(
-  character: { stats?: unknown; stat_rank?: unknown; skills?: unknown; role_ability_rank?: unknown },
+  character: { role?: unknown; creation_method?: unknown; stats?: unknown; stat_rank?: unknown; skills?: unknown; role_ability_rank?: unknown },
   multiplierOf: (name: string) => number,
+  statTableOf: (role: unknown) => readonly CharacterStats[] | undefined = () => undefined,
 ): CreationProblem[] {
+  const guided = guidedMethod(character.creation_method);
   const problems = [
-    ...statProblems(character.stats, statPointBudget(character.stat_rank)), ...skillProblems(character.skills, multiplierOf),
+    ...(guided ? [] : statProblems(character.stats, statPointBudget(character.stat_rank))), ...skillProblems(character.skills, multiplierOf),
   ];
-  if (character.stat_rank !== undefined && !STAT_RANKS.some((r) => r.id === character.stat_rank)) {
+  if (guided) {
+    const table = statTableOf(character.role);
+    if (!table) {
+      problems.unshift({ field: 'stats', message: 'No STAT template for this role in the catalog' });
+    } else if (!statsOnTemplate(table, guided, character.stats)) {
+      problems.unshift({ field: 'stats', message: 'Roll the STATs on the role\'s template' });
+    }
+    if (character.stat_rank !== undefined) {
+      problems.push({ field: 'stat_rank', message: 'A rank of character applies to the Complete Package only' });
+    }
+  } else if (character.creation_method !== undefined && !CREATION_METHODS.some((m) => m.id === character.creation_method)) {
+    problems.push({ field: 'creation_method', message: 'Unknown creation method' });
+  }
+  if (!guided && character.stat_rank !== undefined && !STAT_RANKS.some((r) => r.id === character.stat_rank)) {
     problems.push({ field: 'stat_rank', message: 'Unknown character rank' });
   }
   if (character.role_ability_rank !== CREATION_ROLE_RANK) {

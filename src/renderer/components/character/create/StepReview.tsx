@@ -18,6 +18,7 @@ import { creationQty } from '@shared/data/creationPurchases';
 import { patronText } from '@shared/data/patron';
 import { STAT_NAMES } from './wizardState';
 import { getArmor } from '@shared/data/GameDataLoader';
+import { CREATION_METHODS, DEFAULT_CREATION_METHOD } from '@shared/data/creationMethods';
 import type { StepProps } from './WizardShell';
 import type {
   CharacterWeapon,
@@ -133,6 +134,12 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
           <div>
             <span className="text-text-muted">Role:</span>{' '}
             <span className="text-text font-medium">{state.character.role || '\u2014'}</span>
+          </div>
+          <div>
+            <span className="text-text-muted">Method:</span>{' '}
+            <span className="text-text font-medium">
+              {CREATION_METHODS.find((m) => m.id === (state.character.creation_method ?? DEFAULT_CREATION_METHOD))?.label}
+            </span>
           </div>
           {state.character.handle && (
             <div>

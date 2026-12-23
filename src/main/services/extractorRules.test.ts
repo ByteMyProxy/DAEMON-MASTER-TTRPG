@@ -55,7 +55,7 @@ describe('category sets', () => {
     expect([...COSTED_CATEGORIES].sort()).toEqual(
       ['ammunition', 'armor', 'cyberware', 'fashion', 'gear', 'programs', 'vehicles', 'weapon-attachments', 'weapons'],
     );
-    expect([...EVIDENCE_CATEGORIES].sort()).toEqual(['critical-injuries', 'lifepath', 'situational-modifiers', 'skills']);
+    expect([...EVIDENCE_CATEGORIES].sort()).toEqual(['critical-injuries', 'lifepath', 'role-templates', 'situational-modifiers', 'skills']);
   });
 });
 

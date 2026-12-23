@@ -335,6 +335,25 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **Precedence**: the first source per `dedupNameKey(name)` wins (a supplement never shadows a Core row).
 - **Existing installs**: `UPGRADE_VERSION` 6 re-extracts this category for the Core Rulebook only, when its file has no `situational-modifiers` metadata entry. Supplements with the heading get their entry on their next full run (harmless until then: a missing entry is neither partial nor failed).
 
+## Role templates (`role-templates`, extracted, #484)
+
+**No rows ship.** The STAT tables that the Streetrat and Edgerunner creation methods roll on (Core Rulebook PDF p.74-78) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getRoleTemplates()` in `GameDataService` (server) and `GameDataLoader` (renderer).
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `name` | string | Yes | `<Role> STAT template`, 1-200 characters |
+| `role` | string | Yes | One of `CYBERPUNK_ROLES` |
+| `kind` | string | Yes | `stats` |
+| `rows` | object[10] | Yes | One object per roll 1-10; each holds exactly the ten STATs as integers 1-10 |
+| `source` | string | No | Set by `GameDataService` at load |
+
+- **No LLM**: `parseRoleStatTables` (`src/main/services/roleTemplates.ts`) reads a table only when the nearest non-blank line above it is a role name, its header is `Roll` plus the ten STATs, and rolls 1-10 are all complete. Any other table is left out, never repaired.
+- **Completeness (Core only)**: fewer than ten roles gives `status: suspicious` and `incomplete_reason: "<n> of 10 Core Rulebook role templates extracted"`.
+- **Precedence**: the first source per `role|kind` wins.
+- **Existing installs**: `UPGRADE_VERSION` 9 re-extracts this category for the Core Rulebook when its file has no `role-templates` metadata entry (no LLM call).
+
+---
+
 ## Usage in Production
 
 ### Developer reference
@@ -352,7 +371,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath` and `situational-modifiers`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers` and `role-templates`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.
