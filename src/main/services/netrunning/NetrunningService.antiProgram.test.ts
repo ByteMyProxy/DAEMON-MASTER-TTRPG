@@ -241,6 +241,18 @@ describe('a Destroyed program is gone for good', () => {
     expect((await world(id)).netrun_state).toBeUndefined();
   });
 
+  it('an old run brought back by a snapshot takes nothing from the character that is there now', async () => {
+    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
+    addRow(character, WALL);
+    await freshDive(service, dir, id, 'net');
+    expect((await run(id)).runner_id).toBe(character);
+    await setRun(id, { runner_id: randomUUID() });
+    await service.navigateToFloor(id, 1, strikes());
+    expect((await run(id)).programs[0].status).toBe('destroyed');
+    expect(rows(character)).toHaveLength(1);
+    expect((await world(id)).cyberdeck_loadout).toEqual([{ deck: DECK, programs: [WALL] }]);
+  });
+
   it('a run that cannot be saved keeps the program', async () => {
     const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
     addRow(character, WALL);

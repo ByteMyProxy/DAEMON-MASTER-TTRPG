@@ -233,6 +233,7 @@ export const WorldStateSchema = {
         turn_action: { type: 'string' as const, enum: ['net', 'meat'] },
         turn_key: { type: 'string' as const, maxLength: 60 },
         deck: { type: 'string' as const, maxLength: 200 },
+        runner_id: { type: 'string' as const, maxLength: 60 },
         slide_failed_this_turn: { type: 'boolean' as const },
         current_dive_log: {
           type: 'array' as const,

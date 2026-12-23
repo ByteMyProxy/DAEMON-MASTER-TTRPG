@@ -754,7 +754,7 @@ Return ONLY the JSON array, no markdown fences.`;
   ): NetrunState {
     const hit = this.applyICEHitEffect(ice, netrun.programs, turn, rng, targetId);
     hit.updatedPrograms.forEach((p, i) => {
-      if (p.status === 'destroyed' && netrun.programs[i].status !== 'destroyed') this.loseProgram(campaignId, state, netrun.deck, p.name);
+      if (p.status === 'destroyed' && netrun.programs[i].status !== 'destroyed') this.loseProgram(campaignId, state, netrun, p.name);
     });
     const burning = netrun.status_effects.some((e) => e.type === 'cyberdeck_fire');
     const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines, hit.updatedPrograms);
@@ -1218,7 +1218,7 @@ Return ONLY the JSON array, no markdown fences.`;
       .get(campaignId) as { id: string; data: string | null } | undefined;
     const sheet = interfaceRank(row ? parseJsonObject(row.data) : state.character);
     if ('error' in sheet) throw new ConflictError(sheet.error);
-    if (!row) return { rank: sheet.rank, owned: null, seesMeatspace: true };
+    if (!row) return { runnerId: undefined, rank: sheet.rank, owned: null, seesMeatspace: true };
     const kit = netrunningKit(
       this.db.getDatabase()
         .prepare("SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category IN ('cyberware', 'gear')")
@@ -1229,7 +1229,7 @@ Return ONLY the JSON array, no markdown fences.`;
     // #658: the inventory decides which deck is owned
     const owned = this.inventoryDeck(row.id, deckName);
     if (owned.deck === null) throw new ConflictError(NETRUN_ERRORS.NO_DECK);
-    return { rank: sheet.rank, owned, seesMeatspace: kit.seesMeatspace };
+    return { runnerId: row.id, rank: sheet.rank, owned, seesMeatspace: kit.seesMeatspace };
   }
 
   /**
@@ -1353,14 +1353,15 @@ Return ONLY the JSON array, no markdown fences.`;
    * A Destroyed program is gone for good (Core PDF p.202): one copy leaves the deck's loadout and the inventory (the equipped
    * row first; a stack loses one and its spare is not installed). Runs inside the hit's transaction. Changes `state`.
    */
-  private loseProgram(campaignId: string, state: WorldState, deck: string | undefined, name: string): void {
+  private loseProgram(campaignId: string, state: WorldState, { deck, runner_id }: NetrunState, name: string): void {
     const without = <T>(list: T[], nameOf: (item: T) => string): T[] => {
       const at = list.findIndex((item) => sameProgram(nameOf(item), name));
       return at < 0 ? list : list.filter((_, i) => i !== at);
     };
-    state.cyberdeck_loadout = state.cyberdeck_loadout?.map((d) => d.deck === deck ? { ...d, programs: without(d.programs, (n) => n) } : d);
     const db = this.db.getDatabase();
     const character = db.prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaignId) as { id: string } | undefined;
+    if (character && character.id !== runner_id) return; // somebody else's run (an old snapshot): not this character's programs
+    state.cyberdeck_loadout = state.cyberdeck_loadout?.map((d) => d.deck === deck ? { ...d, programs: without(d.programs, (n) => n) } : d);
     if (character) {
       const rows = db
         .prepare("SELECT id, item_key, quantity FROM character_inventory WHERE character_id = ? AND item_category = 'programs' ORDER BY equipped DESC, acquired_at, id")
@@ -1533,7 +1534,7 @@ Return ONLY the JSON array, no markdown fences.`;
       wsPath,
       (state) => this.db.getDatabase().transaction(() => {
         if (state.netrun_state?.active) throw new ConflictError(NETRUN_ERRORS.ALREADY_IN);
-        const { rank, owned, seesMeatspace } = this.runner(campaignId, state, deckName || undefined);
+        const { runnerId, rank, owned, seesMeatspace } = this.runner(campaignId, state, deckName || undefined);
         const netActions = netActionsForRank(rank);
         this.assertTurn(campaignId);
         // Back in within one combat Turn: what that Turn has spent stays spent
@@ -1576,6 +1577,7 @@ Return ONLY the JSON array, no markdown fences.`;
           turn_action: 'net',
           turn_key: key,
           deck,
+          runner_id: runnerId,
           net_actions_per_turn: netActions,
           encounter_log: ['Jacked in (1 NET Action).'],
           brain_damage: state.netrun_state?.brain_damage ?? 0,

@@ -280,6 +280,7 @@ export class CampaignManager {
           wsPath,
           (state) => {
             state.character = null;
+            delete state.netrun_state;
             return state;
           },
           CampaignManager.DEFAULT_WORLD_STATE,
