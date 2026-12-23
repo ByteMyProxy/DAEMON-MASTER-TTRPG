@@ -1,3 +1,4 @@
+import { patronText } from '@shared/data/patron';
 import type { WizardState } from './wizardState';
 
 export type PurchaseStep = 3 | 4 | 5;
@@ -33,7 +34,8 @@ function groupsFor(state: WizardState, step: PurchaseStep): Group[] {
       { title: 'Shield', items: one(shield) },
     ];
   }
-  return [{
+  const patron = patronText(character.patron);
+  return [...(patron ? [{ title: 'Patron', items: [patron] }] : []), {
     title: 'Cyberware',
     items: (character.cyberware ?? []).map((c) => {
       if (typeof c === 'string') return c;

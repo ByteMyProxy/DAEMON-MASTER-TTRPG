@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { SYNTHETIC_CORE, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_CYBER_FOUNDATION, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild, legalStats, legalSkills } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
@@ -349,6 +349,91 @@ describe('Character Library API - rank of character (#482)', () => {
     expect(await saved(hero, { stat_rank: 'starting' })).toBe('major_hero');
     expect(await saved(hero, { stat_rank: undefined })).toBe('major_hero');
     expect(await saved({ ...validCharacter, name: 'Plain' }, { stat_rank: 'major_hero' })).toBeUndefined();
+  });
+});
+
+// #483 (Core PDF p.119): a patron pays 1500eb of cyberware and the Neural Link. Invented prices; the install's name is real.
+describe('Character Library API - patron (#483)', () => {
+  const dir = path.join(getDataDir(), 'expansions');
+  const implant = (name: string, cost: number) => ({ name, type: 'internal', humanity_loss: '2', cost, install: 'clinic', description: 'Invented.' });
+  const LINK = { ...SYN_CYBER_FOUNDATION, name: 'Neural Link', cost: 333 };
+  const BIG = implant('[EXAMPLE] Big Gland', 1000);
+  const HUGE = implant('[EXAMPLE] Huge Gland', 2000);
+  const BRICK = { name: '[EXAMPLE] Gold Brick', category: 'Tools', cost: 2600, availability: 'luxury', description: 'Invented.' };
+  const installed = (...rows: Array<{ name: string }>) => rows.map(({ name }) => ({ name, type: 'internal', humanity_cost: 0, active: true }));
+  const signed = { ...validCharacter, name: 'Signed', patron: { kind: 'corporation', name: '[EXAMPLE] Orbis' }, cyberware: installed(LINK, BIG, HUGE) };
+  const post = (data: object) => request(app).post('/api/characters').send({ data });
+
+  beforeAll(() => {
+    writeSyntheticCore(dir, { cyberware: [...SYNTHETIC_CORE.cyberware, LINK, BIG, HUGE], gear: [...SYNTHETIC_CORE.gear, BRICK] });
+    gameDataService.reloadGameData();
+  });
+  afterAll(() => {
+    fs.rmSync(path.join(dir, 'cyberpunk-red.json'), { force: true });
+    gameDataService.reloadGameData();
+  });
+
+  it('pays for cyberware the budget alone cannot; the server sets what was paid', async () => {
+    const alone = await post({ ...signed, patron: undefined });
+    expect(alone.status).toBe(400);
+    expect(alone.body.error).toBe('Creation budget exceeded');
+    const res = await post({ ...signed, patron: { ...signed.patron, paid_eb: 7 } });
+    expect(res.status).toBe(201);
+    expect(res.body.data.patron).toEqual({ kind: 'corporation', name: '[EXAMPLE] Orbis', paid_eb: 1500 });
+    expect(res.body.data.money).toBe(2550 - 1500);
+    const small = await post({ ...signed, cyberware: installed(LINK, BIG) });
+    expect(small.body.data.patron.paid_eb).toBe(1000);
+    expect(small.body.data.money).toBe(2550);
+  });
+
+  it('selling what the patron paid for gives back only the own money', async () => {
+    const { id } = (await post(signed)).body as { id: string };
+    const rows = () => db.getDatabase().prepare('SELECT id, item_name, purchase_price FROM character_inventory WHERE character_id = ?')
+      .all(id) as Array<{ id: string; item_name: string; purchase_price: number | null }>;
+    expect(Object.fromEntries(rows().map((r) => [r.item_name, r.purchase_price]))).toEqual({ [LINK.name]: null, [BIG.name]: null, [HUGE.name]: 1500 });
+    for (const r of rows()) {
+      expect((await request(app).post(`/api/inventory/${id}/cyberware/${r.id}/uninstall`).send({})).status).toBe(200);
+      expect((await request(app).post(`/api/inventory/${id}/sell`).send({ inventoryId: r.id })).status).toBe(200);
+    }
+    expect(rows()).toHaveLength(0);
+    expect((db.getDatabase().prepare('SELECT balance FROM character_money WHERE character_id = ?').get(id) as { balance: number }).balance).toBe(2550);
+  });
+
+  it('refuses a patron without an installed Neural Link, and patron money for gear', async () => {
+    for (const cyberware of [[], installed(BIG), [{ ...installed(LINK)[0], active: false }]]) {
+      const res = await post({ ...signed, cyberware });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('A patron requires an installed Neural Link');
+    }
+    const gear = await post({ ...signed, cyberware: installed(LINK), gear: [{ name: BRICK.name, cost: 0, category: 'Tools' }] });
+    expect(gear.status).toBe(400);
+    expect(gear.body.error).toBe('Creation budget exceeded');
+    expect((await post({ ...signed, patron: { kind: 'fixer' } })).status).toBe(400);
+  });
+
+  it('a sheet save neither changes, drops nor adds the patron', async () => {
+    const saved = async (data: object, change: object) => {
+      const { id } = (await post(data)).body as { id: string };
+      const res = await request(app).put(`/api/characters/${id}`).send({ data: { ...data, ...change } });
+      expect(res.status).toBe(200);
+      return res.body.data.patron as unknown;
+    };
+    const stored = { kind: 'corporation', name: '[EXAMPLE] Orbis', paid_eb: 1500 };
+    expect(await saved(signed, { patron: { kind: 'military', paid_eb: 0 } })).toEqual(stored);
+    expect(await saved(signed, { patron: undefined })).toEqual(stored);
+    expect(await saved({ ...validCharacter, name: 'Free' }, { patron: { kind: 'military' } })).toBeUndefined();
+  });
+
+  it('reaches the campaign, and an export keeps it', async () => {
+    const character = (await post(signed)).body as { id: string };
+    const campaign = (await request(app).post('/api/campaigns').send({ name: '[EXAMPLE] Owned', tone: 'gritty' })).body as { id: string };
+    const assigned = await request(app).post(`/api/characters/${character.id}/assign/${campaign.id}`);
+    expect(assigned.status).toBe(200);
+    const stored = { kind: 'corporation', name: '[EXAMPLE] Orbis', paid_eb: 1500 };
+    expect((await request(app).get(`/api/game/character/${campaign.id}`)).body.character.patron).toEqual(stored);
+    const exported = await request(app).post(`/api/campaigns/${campaign.id}/export-character`).send({});
+    expect(exported.status).toBeLessThan(300);
+    expect(exported.body.data.patron).toEqual(stored);
   });
 });
 

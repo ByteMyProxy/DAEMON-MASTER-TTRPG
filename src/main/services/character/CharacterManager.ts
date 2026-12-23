@@ -10,8 +10,8 @@ import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
 const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
-/** What a sheet save cannot change: the purchases, and the rank the character was built at (#482). */
-const CREATION_FIELDS = [...PURCHASE_FIELDS, 'stat_rank'] as const;
+/** What a sheet save cannot change: the purchases, the rank the character was built at (#482) and its patron (#483). */
+const CREATION_FIELDS = [...PURCHASE_FIELDS, 'stat_rank', 'patron'] as const;
 /** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
 const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
@@ -101,6 +101,8 @@ export class CharacterManager {
         // #473: the server-priced cash is the character's money (the client's value is never kept).
         if (seeded && seedMoney === 'catalog') {
           character.data.money = seeded.balance;
+          // #483: so is what the patron paid.
+          if (character.data.patron) character.data.patron.paid_eb = seeded.patronSpent;
           this.db.getDatabase().prepare('UPDATE characters SET data = ? WHERE id = ?')
             .run(JSON.stringify(character.data), character.id);
         }

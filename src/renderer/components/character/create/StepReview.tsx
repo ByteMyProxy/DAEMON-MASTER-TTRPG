@@ -9,11 +9,13 @@ import {
   startingMoney,
   EQUIPMENT_BUDGET,
   FASHION_BUDGET,
+  PATRON_CYBERWARE_BUDGET,
   severityTextClass,
   blockingErrors,
 } from './compliance';
 import { useCatalogStore } from '@/state/catalogStore';
 import { creationQty } from '@shared/data/creationPurchases';
+import { patronText } from '@shared/data/patron';
 import { STAT_NAMES } from './wizardState';
 import { getArmor } from '@shared/data/GameDataLoader';
 import type { StepProps } from './WizardShell';
@@ -67,6 +69,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
       ? (state.character.armor as CharacterArmor)
       : null;
 
+  const patron = patronText(state.character.patron);
   const problems = blockingErrors(warnings).length;
 
   const goToStep = (step: number) => dispatch({ type: 'SET_STEP', step });
@@ -334,6 +337,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
         ) : (
           <p className="text-text-muted text-sm">No cyberware installed</p>
         )}
+        {patron && <p className="text-sm text-warning mt-1">Patron: {patron}</p>}
       </div>
 
       {/* Lifepath */}
@@ -359,6 +363,9 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
               budget={FASHION_BUDGET}
               spent={budget.fashionSpent}
             />
+            {budget.patronSpent !== undefined && (
+              <BudgetTracker label="Patron Budget (cyberware only)" budget={PATRON_CYBERWARE_BUDGET} spent={budget.patronSpent} />
+            )}
             <div className="text-sm">
               <span className="text-text-muted">Starting Money:</span>{' '}
               <span className="font-medium text-neon-green">{moneyRemaining}eb</span>

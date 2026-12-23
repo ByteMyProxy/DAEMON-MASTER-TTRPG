@@ -10,6 +10,7 @@ import type {
 import { getNetrunnerPrograms, getSkillCostMultiplier } from '@shared/data/GameDataLoader';
 import { mergeGearEntry, setGearQuantity } from './gearQuantity';
 import { limbKindOf } from '@shared/data/cyberwarePrereqs';
+import { isPatronInstall, type Patron } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 import {
   BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, creationSkillFloor,
@@ -76,6 +77,8 @@ export type WizardAction =
   /** #477 R-A9: `rekeyNatural` (from `rekeyNaturalOnRemove`) names children that move back to the natural limb. */
   | { type: 'REMOVE_CYBERWARE_CASCADE'; foundationName: string; location?: 'left' | 'right'; rekeyNatural?: readonly string[] }
   | { type: 'REMOVE_CYBERWARE_PAIRED'; name: string; foundationName: string }
+  /** #483: `install` (the Neural Link) is added with a patron unless the character already has one. */
+  | { type: 'SET_PATRON'; patron: Patron | null; install?: CharacterCyberware }
   | { type: 'ADD_GEAR'; item: GearItem }
   | { type: 'REMOVE_GEAR'; index: number }
   | { type: 'SET_GEAR_QUANTITY'; index: number; quantity: number }
@@ -335,7 +338,11 @@ export function wizardReducer(
 
     case 'REMOVE_CYBERWARE': {
       const cyberware = [...(state.character.cyberware || [])];
-      cyberware.splice(action.index, 1);
+      const [removed] = cyberware.splice(action.index, 1);
+      const isInstall = (c: string | CharacterCyberware | undefined): boolean =>
+        c !== undefined && isPatronInstall(typeof c === 'string' ? c : c.name);
+      // The patron requires one Neural Link (#483).
+      if (state.character.patron && isInstall(removed) && !cyberware.some(isInstall)) return state;
       return {
         ...state,
         character: {
@@ -347,6 +354,7 @@ export function wizardReducer(
 
     case 'REMOVE_CYBERWARE_CASCADE': {
       const { foundationName, location } = action;
+      if (state.character.patron && isPatronInstall(foundationName)) return state; // the patron requires it (#483)
       const key = location ? `${foundationName}:${location}` : foundationName;
       // #477 R-A9: listed children of a removed cyberlimb go back to the natural limb of its kind and side.
       const kind = limbKindOf(foundationName);
@@ -380,6 +388,20 @@ export function wizardReducer(
       return {
         ...state,
         character: { ...state.character, cyberware: filtered },
+      };
+    }
+
+    case 'SET_PATRON': {
+      const { patron, install } = action;
+      const cyberware = state.character.cyberware ?? [];
+      const has = cyberware.some((c) => typeof c !== 'string' && isPatronInstall(c.name));
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          patron: patron ?? undefined,
+          cyberware: patron && install && !has ? [...cyberware, install] : cyberware,
+        },
       };
     }
 
@@ -517,10 +539,10 @@ export function wizardReducer(
             character: { ...state.character, armor: undefined },
           };
         case 5:
-          // Cyberware: clear all
+          // Cyberware: clear all, and the patron who pays for it
           return {
             ...state,
-            character: { ...state.character, cyberware: [] },
+            character: { ...state.character, cyberware: [], patron: undefined },
           };
         default:
           return state;
@@ -546,6 +568,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       lifepath: character.lifepath,
       stats: character.stats,
       stat_rank: character.stat_rank,
+      patron: character.patron,
       skills: character.skills && character.skills.length > 0 ? character.skills : initialSkills(),
       weapons: character.weapons || [],
       cyberware: character.cyberware || [],

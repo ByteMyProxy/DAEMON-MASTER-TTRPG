@@ -43,6 +43,7 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     // Effective EMP is derived at render time: floor(currentHumanity / 10).
     stats: character.stats,
     stat_rank: character.stat_rank === DEFAULT_STAT_RANK ? undefined : character.stat_rank,
+    patron: purchases.patron,
     hp: character.hp ?? { current: derived.hp, max: derived.hp },
     humanity: character.humanity ?? calculatedHumanity,
     death_save: character.death_save ?? derived.deathSave,

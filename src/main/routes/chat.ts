@@ -11,6 +11,7 @@ import type { NpcGMSummary } from '../services/npc/NpcService.js';
 import type { BeatChart, BeatType } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
 import { roleAbilityName } from '../../shared/types/character.js';
+import { patronForGM } from '../../shared/data/patron.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
 import { ROLL_EXPRESSION_RE } from '../../shared/dice/expression.js';
@@ -413,6 +414,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ...character,
         ...(liveBalance !== null ? { money: liveBalance } : {}),
         role_ability_name: roleAbilityName(character.role),
+        // #483: rebuilt the same way (undefined: no key)
+        patron: patronForGM(character.patron),
       },
       inventory: inventoryCompact,
       reputation,

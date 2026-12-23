@@ -16,6 +16,7 @@ import { useInventoryRows } from '@/lib/useInventoryRows';
 import { inventoryArmorPenalty } from '@shared/combat/derivedStats';
 import { woundState } from '@shared/combat/rules';
 import { snapshotCreationLookup } from '../create/compliance';
+import { patronText } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 
 interface OverviewTabProps {
@@ -93,6 +94,7 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
   const maxHp = hp?.max ?? 0;
   const hpPct = maxHp > 0 ? (currentHp / maxHp) * 100 : 0;
   const hpBarColor = getHpColor(hpPct);
+  const patron = patronText(character.patron);
   const wound = Number.isFinite(hp?.current) && Number.isFinite(hp?.max) ? woundState(currentHp, maxHp) : null;
 
   return (
@@ -270,6 +272,14 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
         </ScanPanel>
 
       </div>
+
+      {/* Patron (#483) */}
+      {patron && (
+        <ScanPanel>
+          <SectionLabel label="Patron" />
+          <p className="px-3 py-2 text-sm text-[#a8c4d4]">{patron}. They paid for your cyberware, and you owe them service.</p>
+        </ScanPanel>
+      )}
 
       {/* Corpo Heat */}
       <ScanPanel>
