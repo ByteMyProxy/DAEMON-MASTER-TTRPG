@@ -26,6 +26,7 @@ export function overlayAuthoritativeCharacterFields(
     if (data.ip !== undefined) wsCharacter.ip = data.ip;
     if (data.skills !== undefined) wsCharacter.skills = data.skills;
     if (data.role_ability_rank !== undefined) wsCharacter.role_ability_rank = data.role_ability_rank;
+    if (data.cultural_origin !== undefined) wsCharacter.cultural_origin = data.cultural_origin; // #489: goes with the skill's name
     copySheetFields(data, wsCharacter, true);
   }
   if (!data || !copyLuck(data, wsCharacter)) delete wsCharacter.current_luck;

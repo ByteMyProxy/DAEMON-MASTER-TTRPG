@@ -39,12 +39,16 @@ describe('WizardShell creation limits (#480)', () => {
   const enter = (el: Element) => act(async () => {
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   });
+  const fill = (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   const nameAndRole = async () => {
     const input = content().querySelector<HTMLInputElement>('input:not([type="radio"])')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '[EXAMPLE] Vex');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await fill(input, '[EXAMPLE] Vex');
+    const language = content().querySelector<HTMLSelectElement>('select[aria-label="Native language"]')!;
+    await act(async () => { language.value = '#other'; language.dispatchEvent(new Event('change', { bubbles: true })); });
+    await fill(content().querySelector<HTMLInputElement>('input[aria-label="Which language?"]')!, 'Examplese');
     await enter(content().querySelector('[role="combobox"]')!);
     await enter([...document.querySelectorAll('[role="option"]')].find((o) => o.textContent!.includes('Medtech'))!);
   };
@@ -72,7 +76,7 @@ describe('WizardShell creation limits (#480)', () => {
     expect(content().textContent).toContain('Skill points used: 26/86 (under by 60)');
     expect(content().textContent).toContain('Name is required');
     expect(content().textContent).toContain('Pick a role');
-    expect(content().textContent).toContain('4 to fix before you can finish');
+    expect(content().textContent).toContain('5 to fix before you can finish');
     expect(button('Create Character').disabled).toBe(true);
     await click(button('Create Character'));
     expect(onComplete).not.toHaveBeenCalled();

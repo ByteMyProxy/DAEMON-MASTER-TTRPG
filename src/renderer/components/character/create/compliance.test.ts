@@ -396,6 +396,9 @@ function sk(name: string, level: number, stat = 'INT'): CharacterSkill {
   return { name, level, stat };
 }
 
+/** The free language of `legalBuild` (#489). */
+const LANGUAGE = 'Language (Examplese)';
+
 // PDF Solo worked example (Complete Package): Total Cost 86. Catalog name "Melee Weapon".
 const SOLO_EXAMPLE: CharacterSkill[] = [
   sk('Athletics', 4), sk('Brawling', 6), sk('Concentration', 2), sk('Conversation', 2),
@@ -403,7 +406,7 @@ const SOLO_EXAMPLE: CharacterSkill[] = [
   sk('Language (Streetslang)', 4), sk('Local Expert (Your Home)', 4), sk('Perception', 6),
   sk('Persuasion', 4), sk('Stealth', 6), sk('Autofire', 2), sk('Handgun', 4),
   sk('Interrogation', 4), sk('Melee Weapon', 6), sk('Resist Torture/Drugs', 4),
-  sk('Shoulder Arms', 4), sk('Tactics', 4), sk('Language (Based on Cultural Origin)', 4),
+  sk('Shoulder Arms', 4), sk('Tactics', 4), sk(LANGUAGE, 4),
 ];
 
 function stateWithSkills(skills: CharacterSkill[]): WizardState {
@@ -420,33 +423,33 @@ describe('skillCreationCost (Complete Package)', () => {
 
   it('PDF Solo example totals 86 with no skills warning', () => {
     expect(SKILL_POINTS_TOTAL).toBe(86);
-    expect(skillCreationCost(SOLO_EXAMPLE)).toBe(86);
+    expect(skillCreationCost(SOLO_EXAMPLE, LANGUAGE)).toBe(86);
     expect(skillWarnings(SOLO_EXAMPLE)).toEqual([]);
   });
 
   it('Basic Skills are paid in full: Concentration 2 costs 2', () => {
-    expect(skillCreationCost([sk('Concentration', 2)])).toBe(2);
+    expect(skillCreationCost([sk('Concentration', 2)], LANGUAGE)).toBe(2);
   });
 
   it('(x2) skills cost two points per level at every level', () => {
-    expect(skillCreationCost([sk('Autofire', 1)])).toBe(2);
-    expect(skillCreationCost([sk('Autofire', 2)])).toBe(4);
-    expect(skillCreationCost([sk('Autofire', 3)])).toBe(6);
-    expect(skillCreationCost([sk('Martial Arts', 4)])).toBe(8);
+    expect(skillCreationCost([sk('Autofire', 1)], LANGUAGE)).toBe(2);
+    expect(skillCreationCost([sk('Autofire', 2)], LANGUAGE)).toBe(4);
+    expect(skillCreationCost([sk('Autofire', 3)], LANGUAGE)).toBe(6);
+    expect(skillCreationCost([sk('Martial Arts', 4)], LANGUAGE)).toBe(8);
   });
 
   it('falls back to multiplier 1 with an empty catalog', () => {
     setCatalogSnapshot({ skills: [] });
-    expect(skillCreationCost([sk('Martial Arts', 4)])).toBe(4);
+    expect(skillCreationCost([sk('Martial Arts', 4)], LANGUAGE)).toBe(4);
   });
 
   it('the Cultural Origin language at Level 4 is free', () => {
-    expect(skillCreationCost([{ ...CULTURAL_LANGUAGE }])).toBe(0);
+    expect(skillCreationCost([{ ...CULTURAL_LANGUAGE, name: LANGUAGE }], LANGUAGE)).toBe(0);
   });
 
   it('13 basics at 2 and nothing else => 26, under by 60', () => {
-    const skills = [...BASIC_SKILLS.map(s => ({ ...s })), { ...CULTURAL_LANGUAGE }];
-    expect(skillCreationCost(skills)).toBe(26);
+    const skills = [...BASIC_SKILLS.map(s => ({ ...s })), { ...CULTURAL_LANGUAGE, name: LANGUAGE }];
+    expect(skillCreationCost(skills, LANGUAGE)).toBe(26);
     const w = skillWarnings(skills);
     expect(w).toHaveLength(1);
     expect(w[0].message).toContain('under by 60');
@@ -485,6 +488,14 @@ describe('creation limits block Finish for a new character only (#480)', () => {
     expect(fields({ name: '  ' })).toEqual(['name']);
   });
 
+  it('a missing native language blocks Finish (#489)', () => {
+    const { cultural_origin: _origin, ...unnamed } = NEW_CHARACTER;
+    const skills = unnamed.skills.map((s) => (s.name === LANGUAGE ? { ...CULTURAL_LANGUAGE } : s));
+    const problems = (over: object) => blockingErrors(checkCompliance(makeState({ character: { ...unnamed, skills, ...over } })));
+    expect(problems({}).map((w) => w.field)).toEqual(['cultural_origin']);
+    expect(problems({ cultural_origin: { region: '[EXAMPLE] Region', language: '' } }).map((w) => w.field)).toEqual(['cultural_origin']);
+  });
+
   it('STATs, skills and rank are all errors in create mode, and nothing in edit mode', () => {
     const fields = blockingErrors(checkCompliance(makeState(broken))).map((w) => w.field);
     expect(fields).toEqual(expect.arrayContaining(['stats', 'stats.REF', 'skills', 'skills.Handgun', 'skills.Stealth', 'role_ability_rank']));
@@ -513,7 +524,8 @@ describe('nextSkillLevel (StepSkills +/- clamp)', () => {
 describe('buildCharacter — cultural language', () => {
   it('keeps the free Cultural Origin language', () => {
     const char = buildCharacter(makeState());
-    expect(char.skills).toContainEqual({ name: 'Language (Based on Cultural Origin)', level: 4, stat: 'INT' });
+    expect(char.skills).toContainEqual({ name: LANGUAGE, level: 4, stat: 'INT' });
+    expect(char.cultural_origin).toEqual({ region: '[EXAMPLE] Region', language: 'Examplese' });
   });
 });
 

@@ -2,7 +2,7 @@ import type { CharacterSkill } from '@shared/types/character';
 import type { Skill } from '@shared/types/gamedata';
 import { CORE_SLUG } from '@shared/types/gamedata';
 import { characterSkillName, normSkillName } from '@shared/rules/improvement';
-import { BASIC_SKILL_NAMES, CULTURAL_LANGUAGE } from './wizardState';
+import { BASIC_SKILL_NAMES } from './wizardState';
 
 /** Merged list cap (library schema `maxItems` is 100); only catalog-derived level-0 rows are dropped. */
 export const MAX_MERGED_SKILLS = 90;
@@ -59,6 +59,6 @@ export function mergeSkills(catalogSkills: Skill[], stateSkills: CharacterSkill[
 }
 
 /** True while the state holds only Basic Skills and the free cultural language (full list not loaded yet). */
-export function needsFullSkillList(skills: CharacterSkill[]): boolean {
-  return skills.every((s) => BASIC_SKILL_NAMES.has(s.name) || s.name === CULTURAL_LANGUAGE.name);
+export function needsFullSkillList(skills: CharacterSkill[], freeLanguage: string): boolean {
+  return skills.every((s) => BASIC_SKILL_NAMES.has(s.name) || s.name === freeLanguage);
 }

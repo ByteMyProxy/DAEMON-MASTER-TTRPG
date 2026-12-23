@@ -3,6 +3,7 @@ import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
 import { CREATION_METHODS } from '../data/creationMethods.js';
 import { STAT_RANKS } from '../data/creationRules.js';
 import { KIT_PARTS } from '../data/roleKits.js';
+import { ORIGIN_TEXT_MAX } from '../data/culturalOrigin.js';
 import { PATRON_KINDS, PATRON_NAME_MAX } from '../data/patron.js';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 import { SHEET_FIELDS, SHEET_LIMITS } from '../data/sheetNotes.js';
@@ -134,6 +135,15 @@ export const LibraryCharacterSchema = {
       },
       additionalProperties: false
     },
+    cultural_origin: {
+      type: 'object' as const,
+      required: ['language'] as const,
+      properties: {
+        region: { type: 'string' as const, minLength: 1, maxLength: ORIGIN_TEXT_MAX },
+        language: { type: 'string' as const, minLength: 1, maxLength: ORIGIN_TEXT_MAX }
+      },
+      additionalProperties: false
+    },
     // #486: one option index per pick-one entry; the caps are invented, the server checks them against the role's kit
     kit_choices: {
       type: 'object' as const,
@@ -203,7 +213,7 @@ export const LibraryCharacterSchema = {
     hp_max_override: { type: 'integer' as const, minimum: 1, maximum: SHEET_LIMITS.hpMax }
   },
   additionalProperties: false,
-  maxProperties: 36
+  maxProperties: 37
 };
 
 /** Body of `PATCH /api/characters/:id/sheet` (#487): at least one sheet field; null clears it. */

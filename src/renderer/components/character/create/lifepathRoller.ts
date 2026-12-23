@@ -4,9 +4,10 @@
  * - Friends, Enemies and Tragic Love Affairs (PDF p.52-53): the count is a d10 minus 7, floored at 0; each counted
  *   entry is rolled on that table. For Enemies, each enemy is rolled once on every enemy column, then once on Sweet
  *   Revenge, so Sweet Revenge is rolled once per enemy.
- * Every other table is rolled once. Tables are grouped with a Map (slugs are catalog strings, never object keys).
+ * Every other table is rolled once, except the cultural region: `OriginPicker` owns it, with the native language (#489). Tables are grouped with a Map (slugs are catalog strings, never object keys).
  */
 import { LIFEPATH_GENERIC_TABLES, isCompleteLifepathTable, type LifepathEntry } from '@shared/types/gamedata';
+import { ORIGIN_TABLE } from '@shared/data/culturalOrigin';
 import type { CyberpunkRole } from '@shared/types/character';
 
 /** The wizard's lifepath textarea cap (StepBasics). */
@@ -66,7 +67,7 @@ export function rollLifepath(entries: readonly Row[], role: CyberpunkRole | unde
   const lines: string[] = [];
   const done = new Set<string>();
   for (const t of LIFEPATH_GENERIC_TABLES) {
-    if (done.has(t)) continue;
+    if (t === ORIGIN_TABLE || done.has(t)) continue;
     const group = COUNTED_GROUPS.find(g => g.tables.includes(t));
     if (!group) {
       const rows = usable(t);

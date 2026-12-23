@@ -24,13 +24,18 @@ describe('rollLifepath (#260)', () => {
   });
 
   it('one line per single-roll generic table, label from table_label', () => {
-    const out = rollLifepath([...table('cultural_origins', 'Cultural Origins'), ...table('personality', 'Personality')], undefined, faces(3, 7));
-    expect(out.split('\n')).toEqual(['Cultural Origins: cultural_origins-3', 'Personality: personality-7']);
+    const out = rollLifepath([...table('clothing_style', 'Clothing Style'), ...table('personality', 'Personality')], undefined, faces(7, 3));
+    expect(out.split('\n')).toEqual(['Personality: personality-7', 'Clothing Style: clothing_style-3']);
   });
 
   it('includes detail in parentheses when present', () => {
-    const rows = table('cultural_origins', 'Cultural Origins').map(r => ({ ...r, detail: `lang-${r.roll_min}` }));
-    expect(rollLifepath(rows, undefined, faces(2))).toBe('Cultural Origins: cultural_origins-2 (lang-2)');
+    const rows = table('clothing_style', 'Clothing Style').map(r => ({ ...r, detail: `lang-${r.roll_min}` }));
+    expect(rollLifepath(rows, undefined, faces(2))).toBe('Clothing Style: clothing_style-2 (lang-2)');
+  });
+
+  it('the cultural origin has its own field and is never rolled into the text (#489)', () => {
+    const out = rollLifepath([...table('cultural_origins', 'Cultural Origins'), ...table('personality', 'Personality')], undefined, faces(7));
+    expect(out).toBe('Personality: personality-7');
   });
 
   it('enemies: d10=9 -> 2 enemies, each rolled on who/cause/power', () => {

@@ -11,6 +11,7 @@ import { rollD10s } from './diceUtils';
 import { guidedMethod, statRollCount } from '@shared/data/creationMethods';
 import { randomizeStats, randomizeSkills } from './randomize';
 import { CREATION_BASIC_SKILL_MIN, statPointBudget } from '@shared/data/creationRules';
+import { freeLanguageName } from '@shared/data/culturalOrigin';
 import { mergeSkills } from './mergeSkills';
 import { getSkills } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -46,9 +47,10 @@ const STEP_LABELS = ['Basics', 'Stats', 'Skills', 'Gear & Weapons', 'Armor', 'Cy
 function randomSkills(state: WizardState): CharacterSkill[] {
   const current = state.character.skills ?? [];
   const guided = activeGuidedMethod(state);
-  if (!guided) return randomizeSkills(mergeSkills(getSkills(), current), state.locks, state.editing);
+  const free = freeLanguageName(state.character);
+  if (!guided) return randomizeSkills(mergeSkills(getSkills(), current), state.locks, free, state.editing);
   const listed = guided === 'edgerunner' ? guidedSkills(state, true) : undefined;
-  return listed ? randomizeSkills(listed, {}, true, CREATION_BASIC_SKILL_MIN) : current;
+  return listed ? randomizeSkills(listed, {}, free, true, CREATION_BASIC_SKILL_MIN) : current;
 }
 
 function StepPlaceholder({ label }: { label: string }) {

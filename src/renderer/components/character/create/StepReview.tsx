@@ -18,6 +18,7 @@ import { creationQty } from '@shared/data/creationPurchases';
 import { patronText } from '@shared/data/patron';
 import { STAT_NAMES } from './wizardState';
 import { getArmor } from '@shared/data/GameDataLoader';
+import { originText } from '@shared/data/culturalOrigin';
 import { CREATION_METHODS, DEFAULT_CREATION_METHOD } from '@shared/data/creationMethods';
 import type { StepProps } from './WizardShell';
 import type {
@@ -143,6 +144,12 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
               {CREATION_METHODS.find((m) => m.id === (state.character.creation_method ?? DEFAULT_CREATION_METHOD))?.label}
             </span>
           </div>
+          {originText(state.character.cultural_origin) && (
+            <div>
+              <span className="text-text-muted">Origin:</span>{' '}
+              <span className="text-text font-medium">{originText(state.character.cultural_origin)}</span>
+            </div>
+          )}
           {state.character.handle && (
             <div>
               <span className="text-text-muted">Handle:</span>{' '}

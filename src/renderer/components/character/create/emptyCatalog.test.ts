@@ -194,13 +194,13 @@ describe('randomizeSkills with an empty skill catalog', () => {
   it('raises all 13 basics and the cultural language to 6 (80 points: a new character needs the catalog to reach 86)', () => {
     setCatalogSnapshot({});
     const merged = mergeSkills([], initialWizardState.character.skills ?? []);
-    const result = randomizeSkills(merged, {});
+    const result = randomizeSkills(merged, {}, CULTURAL_LANGUAGE.name);
     expect(result).toHaveLength(14);
     for (const skill of result) {
       if (BASIC_SKILL_NAMES.has(skill.name)) expect(skill.level).toBe(6);
     }
     expect(result.find((s) => s.name === CULTURAL_LANGUAGE.name)?.level).toBe(6);
-    expect(skillCreationCost(result)).toBe(80);
+    expect(skillCreationCost(result, CULTURAL_LANGUAGE.name)).toBe(80);
   });
 });
 
