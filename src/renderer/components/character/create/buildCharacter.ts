@@ -2,6 +2,7 @@ import type { WizardState } from './wizardState';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import { DEFAULT_CREATION_METHOD, guidedMethod } from '@shared/data/creationMethods';
 import { DEFAULT_STAT_RANK } from '@shared/data/creationRules';
+import { nativeLanguageSkill } from '@shared/data/culturalOrigin';
 import { withKit } from './kitState';
 import { computeEquipmentBudget, startingMoney, creationPurchasePayload } from './compliance';
 
@@ -46,6 +47,8 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     creation_method: character.creation_method === DEFAULT_CREATION_METHOD ? undefined : character.creation_method,
     stat_rank: character.stat_rank === DEFAULT_STAT_RANK ? undefined : character.stat_rank,
     kit_choices: guidedMethod(character.creation_method) ? character.kit_choices : undefined,
+    // A region alone (no language yet, edit mode) is not saved.
+    cultural_origin: nativeLanguageSkill(character.cultural_origin?.language) ? character.cultural_origin : undefined,
     patron: purchases.patron,
     humanity: character.humanity ?? calculatedHumanity,
     skills: (character.skills ?? []).filter((s) => s.level > 0),

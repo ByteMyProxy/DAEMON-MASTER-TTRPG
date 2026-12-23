@@ -9,7 +9,7 @@ import type { GuidedTemplates } from './creationMethods';
 import type { CharacterStats } from '../types/character';
 import { legalBuild, legalSkills, legalStats } from './__fixtures__/legalCharacter';
 
-const LANGUAGE = 'Language (Based on Cultural Origin)';
+const LANGUAGE = 'Language (Examplese)';
 const mult = (name: string) => (/^martial arts/i.test(name) ? 2 : 1);
 const fields = (o: Record<string, unknown>) => creationProblems({ ...legalBuild(), ...o }, mult).map((p) => p.field);
 const withLevel = (name: string, level: unknown) => legalSkills().map((s) => (s.name === name ? { ...s, level } : s));
@@ -26,7 +26,7 @@ describe('creation limits', () => {
     expect(CREATION_ROLE_RANK).toBe(4);
     expect(BASIC_SKILLS).toHaveLength(13);
     expect(CULTURAL_LANGUAGE.level).toBe(4);
-    expect([creationSkillFloor('stealth '), creationSkillFloor(LANGUAGE), creationSkillFloor('Handgun')]).toEqual([2, 4, 0]);
+    expect([creationSkillFloor('stealth ', LANGUAGE), creationSkillFloor(LANGUAGE, LANGUAGE), creationSkillFloor('Handgun', LANGUAGE)]).toEqual([2, 4, 0]);
   });
 
   it('a legal build has no problem', () => {
@@ -109,7 +109,7 @@ describe('creation limits', () => {
   ];
   const listSkills = (change: Record<string, number | undefined> = {}) => {
     const levels = { ...Object.fromEntries(LIST.map((s) => [s.name, s.level])), 'Martial Arts': undefined, Science: undefined,
-      'Martial Arts (Karate)': 6, 'Science (Biology)': 2, [CULTURAL_LANGUAGE.name]: 4, Riding: 0, ...change };
+      'Martial Arts (Karate)': 6, 'Science (Biology)': 2, [LANGUAGE]: 4, Riding: 0, ...change };
     return Object.entries(levels).flatMap(([name, level]) => (level === undefined ? [] : [{ name, level, stat: 'INT' }]));
   };
   const guidedFields = (o: Record<string, unknown>, tableOf: (role: unknown) => GuidedTemplates = (role) => (role === 'Solo' ? { stats: TABLE, skills: LIST } : {})) =>
@@ -123,8 +123,8 @@ describe('creation limits', () => {
     expect(f({ Handgun: 3 })).toEqual(['skills.Handgun']);
     expect(f({ Handgun: undefined })).toEqual(['skills.Handgun']);
     expect(f({ Archery: 1 })).toEqual(['skills.Archery']);
-    expect(f({ [CULTURAL_LANGUAGE.name]: 5 })).toEqual([`skills.${CULTURAL_LANGUAGE.name}`]);
-    expect(f({ [CULTURAL_LANGUAGE.name]: undefined })).toEqual([`skills.${CULTURAL_LANGUAGE.name}`]);
+    expect(f({ [LANGUAGE]: 5 })).toEqual([`skills.${LANGUAGE}`]);
+    expect(f({ [LANGUAGE]: undefined })).toEqual([`skills.${LANGUAGE}`]);
     // a choose-one skill needs one name: not the bare base, not two of them
     expect(f({ 'Science (Biology)': undefined, Science: 2 })).toEqual(['skills.Science']);
     expect(f({ 'Science (Biology)': undefined })).toEqual(['skills.Science']);
@@ -146,7 +146,7 @@ describe('creation limits', () => {
     expect(f({ Handgun: 1, Forgery: 6, Bribery: 5 })).toEqual(['skills.Handgun']);
     expect(f({ Science: 6 })).toEqual(['skills.Science']);
     expect(f({ Archery: 2, Handgun: 2 })).toEqual(['skills', 'skills.Archery']); // points spent off the list do not count
-    expect(f({ [CULTURAL_LANGUAGE.name]: 6, Handgun: 2 })).toEqual(['skills', `skills.${CULTURAL_LANGUAGE.name}`]);
+    expect(f({ [LANGUAGE]: 6, Handgun: 2 })).toEqual(['skills', `skills.${LANGUAGE}`]);
   });
 
   it('a guided method without the skill list is refused; odd skill input never throws', () => {
@@ -180,6 +180,20 @@ describe('creation limits', () => {
         expect(guidedFields({ creation_method, stats })).toEqual(['stats']);
       }
     }
+  });
+
+  // #489 (p.45-46)
+  it.each<[string, unknown]>([
+    ['no origin', undefined], ['no language', { region: '[EXAMPLE] Region', language: '' }], ['Streetslang', { language: 'streetslang' }],
+    ['an unusable name', { language: 'A/B' }], ['not an object', 'Examplese'], ['null', null],
+  ])('a new character must name a native language: %s', (_label, cultural_origin) => {
+    const unnamed = legalSkills().map((s) => (s.name === LANGUAGE ? { ...s, name: CULTURAL_LANGUAGE.name } : s));
+    expect(fields({ cultural_origin, skills: unnamed })).toEqual(['cultural_origin']);
+  });
+
+  it('only the named language is free: another one at 4 costs its points', () => {
+    expect(fields({ cultural_origin: { language: 'Otherish' } })).toEqual(['skills', 'skills.Language (Otherish)']);
+    expect(fields({ skills: [...legalSkills(), { name: 'Language (Otherish)', level: 4, stat: 'INT' }] })).toEqual(['skills']);
   });
 
   it('complete-package equals no method; an unknown one is refused', () => {

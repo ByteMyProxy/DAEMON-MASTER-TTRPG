@@ -1,3 +1,4 @@
+import type { CulturalOrigin } from '../data/culturalOrigin.js';
 import type { CampaignTone } from './campaign.js';
 import type { AmmoType } from '../data/ammoUnit.js';
 import type { CreationMethod } from '../data/creationMethods.js';
@@ -115,6 +116,8 @@ export interface CyberpunkCharacter extends SheetFields {
   stat_rank?: StatRank;
   /** Who paid for cyberware at creation in exchange for service (#483, Core PDF p.119); fixed at creation. */
   patron?: Patron;
+  /** #489: the cultural region and the native language (Core PDF p.45); absent on older characters. */
+  cultural_origin?: CulturalOrigin;
   /** #486, guided methods only: the option taken for each pick-one entry of the role's starting kit. */
   kit_choices?: KitChoices;
   /** `max` is derived from BODY and WILL on the server (#487), or the recorded `hp_max_override`. */

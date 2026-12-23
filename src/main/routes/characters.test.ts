@@ -6,8 +6,8 @@ import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_KIT_CHOICES, SYN_KIT_LOSS, SYN_ROLE_TEMPLATES, SYN_CYBER_FOUNDATION, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { CHARACTER_STATS } from '../../shared/data/catalogGuards.js';
-import { BASIC_SKILLS, CULTURAL_LANGUAGE } from '../../shared/data/creationRules.js';
-import { legalBuild, legalStats, legalSkills } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { BASIC_SKILLS } from '../../shared/data/creationRules.js';
+import { LEGAL_ORIGIN, legalBuild, legalStats, legalSkills } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -361,7 +361,7 @@ describe('Character Library API - creation method (#484, #485)', () => {
     ...['Handgun', 'Tactics', 'Bribery', 'Forgery', 'Dance', 'Science'].map((name) => ({ name, level: 5 })), { name: 'Riding', level: 4 },
   ];
   const SKILL_TEMPLATE = { name: 'Solo skill template', role: 'Solo', kind: 'skills', skills: LIST };
-  const listSkills = (change: Record<string, number> = {}) => [...LIST, { name: CULTURAL_LANGUAGE.name, level: 4 }]
+  const listSkills = (change: Record<string, number> = {}) => [...LIST, { name: `Language (${LEGAL_ORIGIN.language})`, level: 4 }]
     .map((s) => ({ name: s.name === 'Science' ? 'Science (Biology)' : s.name, level: change[s.name] ?? s.level, stat: 'INT' }));
   /** The synthetic kit of a role, as the wizard sends it. */
   const KIT = {
@@ -443,7 +443,7 @@ describe('Character Library API - creation method (#484, #485)', () => {
       { ...edgerunner, skills: listSkills({ Handgun: 6 }) },          // 87 points
       { ...edgerunner, skills: listSkills({ Handgun: 7, Riding: 2 }) },
       { ...edgerunner, skills: [...listSkills({ Handgun: 4 }), extra] },
-      { ...edgerunner, skills: listSkills({ [CULTURAL_LANGUAGE.name]: 5 }) },
+      { ...edgerunner, skills: listSkills({ [`Language (${LEGAL_ORIGIN.language})`]: 5 }) },
       { ...rolled, creation_method: undefined, kit_choices: undefined, stats: validCharacter.stats, skills: [...listSkills({ Handgun: 6 })] }, // Complete Package
     ]) {
       const res = await post(bad);
@@ -628,7 +628,7 @@ describe('Character Library API - creation limits (#480)', () => {
   /** legalSkills with one row changed; `null` removes it. */
   const skills = (name: string, level: number | null) =>
     legalSkills().flatMap((s) => (s.name !== name ? [s] : level === null ? [] : [{ ...s, level }]));
-  const LANGUAGE = 'Language (Based on Cultural Origin)';
+  const LANGUAGE = `Language (${LEGAL_ORIGIN.language})`;
 
   beforeAll(() => {
     writeSyntheticCore(dir, {
@@ -657,6 +657,9 @@ describe('Character Library API - creation limits (#480)', () => {
     ['85 skill points', { skills: skills('Shoulder Arms', 1) }],
     ['87 skill points', { skills: skills('Shoulder Arms', 3) }],
     ['no skills', { skills: [] }],
+    ['no native language (#489)', { cultural_origin: undefined }],
+    ['an unusable native language (#489)', { cultural_origin: { language: 'A/B' } }],
+    ['a free language other than the chosen one (#489)', { cultural_origin: { language: 'Otherish' } }],
     ['the free language missing', { skills: skills(LANGUAGE, null) }],
     ['an (x2) skill paid once', { skills: [...skills('Shoulder Arms', null), { name: 'Martial Arts (Karate)', level: 2, stat: 'DEX' }] }],
     ['an (x2) skill under a name that hides its price', {
@@ -683,5 +686,36 @@ describe('Character Library API - creation limits (#480)', () => {
     expect((await request(app).post('/api/characters').send({ data: { ...validCharacter, skills: paid } })).status).toBe(201);
     const fluent = skills('Shoulder Arms', null).map((s) => (s.name === LANGUAGE ? { ...s, level: 6 } : s));
     expect((await request(app).post('/api/characters').send({ data: { ...validCharacter, skills: fluent } })).status).toBe(201);
+  });
+});
+
+// #489 (Core PDF p.45-46): the region and native language are stored with the character.
+describe('Character Library API - cultural origin (#489)', () => {
+  const save = (id: string, data: object) => request(app).put(`/api/characters/${id}`).send({ data });
+
+  it('is stored; a sheet save neither changes nor drops it', async () => {
+    const res = await request(app).post('/api/characters').send({ data: { ...validCharacter, name: 'Origin' } });
+    expect(res.body.data.cultural_origin).toEqual(LEGAL_ORIGIN);
+    expect(res.body.data.skills).toContainEqual({ name: `Language (${LEGAL_ORIGIN.language})`, level: 4, stat: 'INT' });
+    for (const cultural_origin of [{ language: 'Otherish' }, undefined]) {
+      const saved = await save(res.body.id, { ...validCharacter, name: 'Origin', cultural_origin });
+      expect(saved.status).toBe(200);
+      expect(saved.body.data.cultural_origin).toEqual(LEGAL_ORIGIN);
+    }
+  });
+
+  it('an older character without one can name it once', async () => {
+    const { id } = (await request(app).post('/api/characters').send({ data: { ...validCharacter, name: 'Older' } })).body as { id: string };
+    db.getDatabase().prepare("UPDATE characters SET data = json_remove(data, '$.cultural_origin') WHERE id = ?").run(id);
+    const older = { ...validCharacter, name: 'Older' };
+    expect((await save(id, { ...older, cultural_origin: undefined })).body.data.cultural_origin).toBeUndefined();
+    expect((await save(id, { ...older, cultural_origin: { language: 'Streetslang' } })).body.data.cultural_origin).toBeUndefined();
+    expect((await save(id, { ...older, cultural_origin: { language: 'Otherish' } })).body.data.cultural_origin).toEqual({ language: 'Otherish' });
+    expect((await save(id, { ...older, cultural_origin: { language: 'Thirdish' } })).body.data.cultural_origin).toEqual({ language: 'Otherish' });
+  });
+
+  it.each([['a long region', { region: 'x'.repeat(101), language: 'Examplese' }], ['an extra field', { language: 'Examplese', note: 'x' }],
+    ['a text', 'Examplese'], ['no language', { region: 'x' }]])('%s is refused by the schema', async (_label, cultural_origin) => {
+    expect((await request(app).post('/api/characters').send({ data: { ...validCharacter, cultural_origin } })).status).toBe(400);
   });
 });

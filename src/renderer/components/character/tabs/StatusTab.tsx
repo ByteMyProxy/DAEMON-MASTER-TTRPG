@@ -1,3 +1,4 @@
+import { originText } from '@shared/data/culturalOrigin';
 import { useEffect, useMemo } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { useInventoryStore } from '@/state/inventoryStore';
@@ -216,15 +217,15 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
           </ScanPanel>
         )}
 
-        {character.lifepath && (
+        {(character.lifepath || originText(character.cultural_origin)) && (
           <ScanPanel>
             <SectionLabel label="Lifepath" />
             <div className="px-3 py-2">
               <p
-                className="text-[10px] text-[#5a8a9a]"
+                className="text-[10px] text-[#5a8a9a] whitespace-pre-wrap"
                 style={{ fontFamily: "'Rajdhani', sans-serif" }}
               >
-                {character.lifepath}
+                {[originText(character.cultural_origin), character.lifepath].filter(Boolean).join('\n')}
               </p>
             </div>
           </ScanPanel>

@@ -3,7 +3,7 @@ import {
   CREATION_MAX_SKILL_LEVEL, CREATION_SKILL_POINTS, CREATION_STAT_MAX as MAX_STAT, CREATION_STAT_MIN as MIN_STAT,
   creationSkillFloor,
 } from '@shared/data/creationRules';
-import { STAT_NAMES, CULTURAL_LANGUAGE, getSkillCostMultiplier } from './wizardState';
+import { STAT_NAMES, getSkillCostMultiplier } from './wizardState';
 import { skillCreationCost } from './compliance';
 import { secureRandomInt } from './diceUtils';
 
@@ -59,11 +59,12 @@ export function randomizeStats(
  * Unlocked skills reset to their creation floor (Basic Skills 2, the free cultural language 4, others 0). Max level 6
  * at creation. Locked skills are preserved; if they already exceed the budget nothing is distributed (compliance
  * reports it). `keepLanguage` leaves the cultural language alone (edit mode: it may have been raised with IP).
- * `minimum` is the lowest level of any skill (an Edgerunner's list, #485).
+ * `freeLanguage` is the free skill's name. `minimum` is the lowest level of any skill (an Edgerunner's list, #485).
  */
 export function randomizeSkills(
   current: CharacterSkill[],
   locks: Record<string, boolean>,
+  freeLanguage: string,
   keepLanguage = false,
   minimum = 0,
 ): CharacterSkill[] {
@@ -71,13 +72,13 @@ export function randomizeSkills(
 
   const unlockedSkills: CharacterSkill[] = [];
   for (const skill of result) {
-    if ((keepLanguage && skill.name === CULTURAL_LANGUAGE.name) || locks[skill.name]) continue;
-    skill.level = Math.max(minimum, creationSkillFloor(skill.name));
+    if ((keepLanguage && skill.name === freeLanguage) || locks[skill.name]) continue;
+    skill.level = Math.max(minimum, creationSkillFloor(skill.name, freeLanguage));
     unlockedSkills.push(skill);
   }
 
   // Distribute the rest randomly (x2 skills cost 2 per level)
-  let pointsToDistribute = CREATION_SKILL_POINTS - skillCreationCost(result);
+  let pointsToDistribute = CREATION_SKILL_POINTS - skillCreationCost(result, freeLanguage);
   while (pointsToDistribute > 0) {
     const availableSkills = unlockedSkills.filter(
       (skill) => skill.level < CREATION_MAX_SKILL_LEVEL && getSkillCostMultiplier(skill.name) <= pointsToDistribute

@@ -5,8 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CREATION_METHODS, guidedTemplates, type GuidedMethod } from '@shared/data/creationMethods';
 import {
-  BASIC_SKILLS, CREATION_BASIC_SKILL_MIN, CREATION_MAX_SKILL_LEVEL, CREATION_SKILL_POINTS, CULTURAL_LANGUAGE,
+  BASIC_SKILLS, CREATION_BASIC_SKILL_MIN, CREATION_MAX_SKILL_LEVEL, CREATION_SKILL_POINTS,
 } from '@shared/data/creationRules';
+import { freeLanguageName } from '@shared/data/culturalOrigin';
 import { isSpecialisationBase, parseSpecialised } from '@shared/rules/improvement';
 import { ComplianceBadge } from './ComplianceBadge';
 import { creationEmp, skillCreationCost } from './compliance';
@@ -22,6 +23,7 @@ export function GuidedSkills({ state, dispatch, warnings, method }: StepProps & 
   const role = state.character.role;
   const template = guidedTemplates(catalog.roleTemplates, role).skills;
   const skills = state.character.skills ?? [];
+  const free = freeLanguageName(state.character);
   const listed = useMemo(() => guidedSkills(state, true), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = CREATION_METHODS.find((m) => m.id === method)!.label;
 
@@ -37,11 +39,11 @@ export function GuidedSkills({ state, dispatch, warnings, method }: StepProps & 
 
   // An import can replace the list after it was read.
   const stale = listed.length !== skills.length || listed.some((s, i) => s.name !== skills[i].name || s.level !== skills[i].level);
-  const bought = skills.filter((s) => s.name !== CULTURAL_LANGUAGE.name);
-  const left = CREATION_SKILL_POINTS - skillCreationCost(bought);
+  const bought = skills.filter((s) => s.name !== free);
+  const left = CREATION_SKILL_POINTS - skillCreationCost(bought, free);
   // By name, not by position: the shown skills can be older than the template.
   const chooseOneBase = (name: string): string | undefined => {
-    if (name === CULTURAL_LANGUAGE.name || (!isSpecialisationBase(name) && template.some((t) => t.name === name))) return undefined;
+    if (name === free || (!isSpecialisationBase(name) && template.some((t) => t.name === name))) return undefined;
     const base = parseSpecialised(name)?.base ?? name;
     return isSpecialisationBase(base) && template.some((t) => t.name === base) ? base : undefined;
   };
@@ -86,7 +88,7 @@ export function GuidedSkills({ state, dispatch, warnings, method }: StepProps & 
             {skills.map((skill) => {
               const base = chooseOneBase(skill.name);
               const multiplier = getSkillCostMultiplier(skill.name);
-              const fixed = skill.name === CULTURAL_LANGUAGE.name;
+              const fixed = skill.name === free;
               return (
                 <tr key={base ?? skill.name} data-skill={base ?? skill.name} className="border-t border-border text-center">
                   <th scope="row" className="px-2 py-1 text-left font-normal">

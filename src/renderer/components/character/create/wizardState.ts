@@ -19,8 +19,9 @@ import { isPatronInstall, type Patron } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 import {
   BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, CREATION_STAT_MIN,
-  CREATION_BASIC_SKILL_MIN, creationSkillFloor, matchTemplateSkills,
+  CREATION_BASIC_SKILL_MIN, creationSkillFloor, freeLanguageSkill, matchTemplateSkills,
 } from '@shared/data/creationRules';
+import { freeLanguageName, NATIVE_LANGUAGE_PLACEHOLDER, type CulturalOrigin } from '@shared/data/culturalOrigin';
 import {
   buildSkillCatalogMap, isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill,
 } from '@shared/rules/improvement';
@@ -66,6 +67,8 @@ export interface WizardState {
   fashionItems: FashionItem[];
   programSelections: ProgramSelection[];
   sourcebookFilter: 'all' | string;
+  /** #489 edit mode: the saved character still has the unnamed free language, so it can be named once. */
+  nameLanguage?: boolean;
   /** #658 edit mode: purchases and money are read-only. Absent in create mode. Renderer-only: never saved. */
   editing?: boolean;
 }
@@ -73,6 +76,8 @@ export interface WizardState {
 export type WizardAction =
   | { type: 'SET_STEP'; step: number }
   | { type: 'SET_FIELD'; field: keyof CyberpunkCharacter; value: unknown }
+  /** #489: the region and native language; the free Language skill takes the language's name. */
+  | { type: 'SET_ORIGIN'; origin: CulturalOrigin | undefined }
   /** #484, #485: starts the STATs and skills over; a method that was rolled before keeps its roll. */
   | { type: 'SET_METHOD'; method: CreationMethod }
   /** #484: the first roll counts; later ones only read the template again. */
@@ -132,8 +137,8 @@ export function nextSkillLevel(level: number, delta: number, floor = 0): number 
 }
 
 /** Initial creation skills: the 13 Basic Skills at Level 2 plus the free cultural language. */
-function initialSkills(): CharacterSkill[] {
-  return [...BASIC_SKILLS.map((s) => ({ ...s })), { ...CULTURAL_LANGUAGE }];
+function initialSkills(character: Partial<CyberpunkCharacter> = {}): CharacterSkill[] {
+  return [...BASIC_SKILLS.map((s) => ({ ...s })), freeLanguageSkill(character)];
 }
 
 const minimumStats = (): CharacterStats =>
@@ -163,7 +168,7 @@ export function guidedSkills(state: WizardState, keep: boolean): CharacterSkill[
   const template = guidedTemplates(getRoleTemplates(), state.character.role).skills;
   if (!method || !template) return undefined;
   const catalog = buildSkillCatalogMap(getSkills());
-  const held = matchTemplateSkills(template, state.character.skills ?? []);
+  const held = matchTemplateSkills(template, state.character.skills ?? [], freeLanguageName(state.character));
   const skills: CharacterSkill[] = [];
   for (const [i, t] of template.entries()) {
     const stat = BASIC_SKILLS.find((b) => normSkillName(b.name) === normSkillName(t.name))?.stat
@@ -172,12 +177,47 @@ export function guidedSkills(state: WizardState, keep: boolean): CharacterSkill[
     const bought = Math.min(CREATION_MAX_SKILL_LEVEL, Math.max(CREATION_BASIC_SKILL_MIN, (keep && held[i]?.level) || 0));
     skills.push({ name: held[i]?.name ?? t.name, level: method === 'streetrat' ? t.level : bought, stat } as CharacterSkill);
   }
-  return [...skills, { ...CULTURAL_LANGUAGE }];
+  return [...skills, freeLanguageSkill(state.character)];
 }
 
 function withGuidedSkills(state: WizardState, keep: boolean): WizardState {
   if (!activeGuidedMethod(state)) return state;
-  return { ...state, character: { ...state.character, skills: guidedSkills(state, keep) ?? initialSkills() } };
+  return { ...state, character: { ...state.character, skills: guidedSkills(state, keep) ?? initialSkills(state.character) } };
+}
+
+/** True while the origin can be chosen: always for a new character, once for a saved one without a named language. */
+export function canSetOrigin(state: Pick<WizardState, 'editing' | 'nameLanguage'>): boolean {
+  return !state.editing || state.nameLanguage === true;
+}
+
+/** True when the character already has levels in this language beside the free one: naming it would lose one of the two. */
+export function knowsLanguage(state: WizardState, name: string): boolean {
+  const free = normSkillName(freeLanguageName(state.character));
+  const key = normSkillName(name);
+  return key !== free && (state.character.skills ?? []).some((s) => s.level > 0 && normSkillName(s.name) === key);
+}
+
+/**
+ * #489: stores the origin and renames the free Language skill, its lock included. A language the character already has
+ * levels in is refused; an unbought row of it gives way.
+ */
+function withOrigin(state: WizardState, origin: CulturalOrigin | undefined): WizardState {
+  if (!canSetOrigin(state)) return state;
+  const from = freeLanguageName(state.character);
+  const to = freeLanguageName({ cultural_origin: origin });
+  if (knowsLanguage(state, to)) return state;
+  const character = { ...state.character, cultural_origin: origin };
+  if (from === to) return { ...state, character };
+  const isOther = (s: CharacterSkill) => s.name !== from && normSkillName(s.name) === normSkillName(to);
+  const { [from]: locked, [to]: _bought, ...locks } = state.locks;
+  return {
+    ...state,
+    locks: locked ? { ...locks, [to]: true } : locks,
+    character: {
+      ...character,
+      skills: (state.character.skills ?? []).filter((s) => !isOther(s)).map((s) => (s.name === from ? { ...s, name: to } : s)),
+    },
+  };
 }
 
 /** Runtime allowlist for SET_FIELD — rejects unknown field names at dispatch time. */
@@ -232,6 +272,9 @@ export function wizardReducer(
         },
       });
 
+    case 'SET_ORIGIN':
+      return withOrigin(state, action.origin);
+
     case 'SET_METHOD': {
       if (state.editing || action.method === (state.character.creation_method ?? DEFAULT_CREATION_METHOD)) return state;
       const reset = new Set<string>([...CHARACTER_STATS, ...(state.character.skills ?? []).map((s) => s.name)]);
@@ -240,7 +283,7 @@ export function wizardReducer(
       // The kit does not depend on which guided method it is, so its choices stay.
       return syncKit(guidedMethod(action.method)
         ? withGuidedSkills(withRolledStats({ ...state, locks, character }), false)
-        : { ...state, locks, character: { ...character, skills: initialSkills() } }, true);
+        : { ...state, locks, character: { ...character, skills: initialSkills(character) } }, true);
     }
 
     case 'ROLL_STATS': {
@@ -270,7 +313,7 @@ export function wizardReducer(
       const at = template.findIndex((t) => normSkillName(t.name) === normSkillName(action.base));
       if (at === -1) return state;
       const skills = [...(state.character.skills ?? [])];
-      const current = matchTemplateSkills(template, skills)[at];
+      const current = matchTemplateSkills(template, skills, freeLanguageName(state.character))[at];
       const idx = skills.findIndex((s) => (current ? s === current : normSkillName(s.name) === normSkillName(template[at].name)));
       if (idx === -1) return state;
       const parsed = parseSpecialised(`${template[at].name} (${action.specialisation.trim()})`);
@@ -297,7 +340,7 @@ export function wizardReducer(
       const guided = activeGuidedMethod(state);
       if (guided) {
         // #485: a Streetrat's levels are fixed; an Edgerunner buys only the listed skills
-        if (guided === 'streetrat' || idx === -1 || action.name === CULTURAL_LANGUAGE.name) return state;
+        if (guided === 'streetrat' || idx === -1 || action.name === freeLanguageName(state.character)) return state;
         skills[idx] = {
           ...skills[idx], level: Math.min(CREATION_MAX_SKILL_LEVEL, Math.max(CREATION_BASIC_SKILL_MIN, action.level)),
         };
@@ -607,7 +650,9 @@ export function wizardReducer(
           if (!state.locks.handle) char.handle = '';
           if (!state.locks.role) char.role = undefined;
           if (!state.locks.lifepath) char.lifepath = '';
-          return syncKit(withGuidedSkills(withRolledStats({ ...state, character: char }), true), char.role === state.character.role);
+          const cleared = { ...state, character: char };
+          const named = state.locks.cultural_origin ? cleared : withOrigin(cleared, undefined);
+          return syncKit(withGuidedSkills(withRolledStats(named), true), char.role === state.character.role);
         }
         case 1: {
           if (activeGuidedMethod(state)) return state; // a roll stands (#484)
@@ -630,9 +675,10 @@ export function wizardReducer(
         case 2: {
           if (activeGuidedMethod(state)) return withGuidedSkills(state, false);
           // Skills: reset unlocked skills to their creation floor; editing keeps a language raised with IP
+          const free = freeLanguageName(state.character);
           const clearedSkills = (state.character.skills || []).map((s) => {
-            if (state.locks[s.name] || (state.editing && s.name === CULTURAL_LANGUAGE.name)) return s;
-            return { ...s, level: creationSkillFloor(s.name) };
+            if (state.locks[s.name] || (state.editing && s.name === free)) return s;
+            return { ...s, level: creationSkillFloor(s.name, free) };
           });
           return { ...state, character: { ...state.character, skills: clearedSkills } };
         }
@@ -683,8 +729,9 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       creation_method: character.creation_method,
       stat_rank: character.stat_rank,
       kit_choices: character.kit_choices,
+      cultural_origin: character.cultural_origin,
       patron: character.patron,
-      skills: character.skills && character.skills.length > 0 ? character.skills : initialSkills(),
+      skills: character.skills && character.skills.length > 0 ? character.skills : initialSkills(character),
       weapons: character.weapons || [],
       cyberware: character.cyberware || [],
       gear: (character.gear || []).filter(g => typeof g === 'string' || g.category !== 'Program'),
@@ -717,6 +764,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       }),
     sourcebookFilter: 'all',
     editing: true,
+    nameLanguage: !character.cultural_origin && (character.skills ?? []).some((s) => s.name === NATIVE_LANGUAGE_PLACEHOLDER),
   };
 }
 

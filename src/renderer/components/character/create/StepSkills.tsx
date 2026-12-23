@@ -13,6 +13,7 @@ import {
   getSkillCostMultiplier,
   nextSkillLevel,
 } from './wizardState';
+import { freeLanguageName } from '@shared/data/culturalOrigin';
 import { creationSkillFloor } from '@shared/data/creationRules';
 import { SKILL_POINTS_TOTAL, creationEmp, skillCreationCost } from './compliance';
 import { mergeSkills, needsFullSkillList } from './mergeSkills';
@@ -105,6 +106,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
   // Shared catalog snapshot; catalog.skills changes identity on every new snapshot (import without reload).
   const { catalog, status, snapshotVersion } = useWizardCatalog();
   const catalogSkills = catalog.skills;
+  const freeLanguage = freeLanguageName(state.character);
 
   // Build skill description lookup from JSON
   const skillDescriptions = useMemo(() => {
@@ -128,10 +130,10 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
   // The length check stops a re-dispatch loop when the catalog adds nothing (e.g. empty catalog).
   useEffect(() => {
     const skills = state.character.skills || [];
-    if (needsFullSkillList(skills) && mergedSkills.length > skills.length) {
+    if (needsFullSkillList(skills, freeLanguage) && mergedSkills.length > skills.length) {
       dispatch({ type: 'SET_FIELD', field: 'skills', value: mergedSkills });
     }
-  }, [state.character.skills, mergedSkills, dispatch]);
+  }, [state.character.skills, mergedSkills, freeLanguage, dispatch]);
 
   // Group skills by category
   const groupedSkills = useMemo(() => {
@@ -227,7 +229,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
   }, [groupedSkills, searchFilters]);
 
   // Calculate points (every Level costs points; x2 skills cost 2 per level; cultural language free)
-  const pointsUsed = useMemo(() => skillCreationCost(mergedSkills), [mergedSkills]);
+  const pointsUsed = useMemo(() => skillCreationCost(mergedSkills, freeLanguage), [mergedSkills, freeLanguage]);
 
   const pointsRemaining = SKILL_POINTS_TOTAL - pointsUsed;
 
@@ -253,16 +255,16 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
     const skill = mergedSkills.find((s) => s.name === skillName);
     if (!skill) return;
 
-    const newLevel = nextSkillLevel(skill.level, delta, creationSkillFloor(skillName));
+    const newLevel = nextSkillLevel(skill.level, delta, creationSkillFloor(skillName, freeLanguage));
 
     dispatch({ type: 'SET_SKILL', name: skillName, level: newLevel, stat: skill.stat });
   };
 
   const isBasicSkill = (name: string) => BASIC_SKILL_NAMES.has(name);
-  const isCulturalLanguage = (name: string) => name === CULTURAL_LANGUAGE.name;
+  const isCulturalLanguage = (name: string) => name === freeLanguage;
 
   const canDecrement = (skill: CharacterSkill) => {
-    return skill.level > creationSkillFloor(skill.name) && !isFieldLocked(state, skill.name);
+    return skill.level > creationSkillFloor(skill.name, freeLanguage) && !isFieldLocked(state, skill.name);
   };
 
   const canIncrement = (skill: CharacterSkill) => {

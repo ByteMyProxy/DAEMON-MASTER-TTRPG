@@ -53,10 +53,10 @@ export { EQUIPMENT_BUDGET, FASHION_BUDGET, PATRON_CYBERWARE_BUDGET };
 
 /**
  * Creation skill points spent (Complete Package): every Level costs its multiplier, Basic Skills
- * included (no free baseline); the free cultural language costs nothing up to Level 4.
+ * included (no free baseline); the free cultural language (`freeLanguage`, its name) costs nothing up to Level 4.
  */
-export function skillCreationCost(skills: CharacterSkill[]): number {
-  return skillPointCost(skills, getSkillCostMultiplier);
+export function skillCreationCost(skills: CharacterSkill[], freeLanguage: string): number {
+  return skillPointCost(skills, getSkillCostMultiplier, freeLanguage);
 }
 
 export interface EquipmentBudget {

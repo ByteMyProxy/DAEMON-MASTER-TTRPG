@@ -6,6 +6,7 @@ import type { CharacterSkill } from '../types/character.js';
 import { CHARACTER_STATS } from './catalogGuards.js';
 import { CREATION_METHODS, guidedMethod, statsOnTemplate, type GuidedMethod, type GuidedTemplates } from './creationMethods.js';
 import type { TemplateSkill } from '../types/gamedata.js';
+import { freeLanguageName, NATIVE_LANGUAGE_PLACEHOLDER } from './culturalOrigin.js';
 import { isSpecialisationBase, normSkillName, parseSpecialised } from '../rules/improvement.js';
 
 /**
@@ -64,19 +65,29 @@ export const BASIC_SKILLS: readonly Readonly<CharacterSkill>[] = [
   basic('Stealth', 'DEX'),
 ];
 
-/** Free Language from Cultural Origin: these Levels cost nothing, the ones above cost points (PDF p.43, p.91). */
+/**
+ * Free Language from Cultural Origin: these Levels cost nothing, the ones above cost points (PDF p.43, p.91). The skill
+ * is stored under the chosen language's name (`freeLanguageName`, #489); this is its name before the choice.
+ */
 export const CULTURAL_LANGUAGE: Readonly<CharacterSkill> = Object.freeze({
-  name: 'Language (Based on Cultural Origin)',
+  name: NATIVE_LANGUAGE_PLACEHOLDER,
   level: 4,
   stat: 'INT',
 });
 
-/** Lowest creation Level per skill, keyed by `normSkillName`; every other skill may be 0. */
+/** The free skill of a character, under its own name. */
+export function freeLanguageSkill(character: { cultural_origin?: unknown }): CharacterSkill {
+  return { ...CULTURAL_LANGUAGE, name: freeLanguageName(character) };
+}
+
+/** Lowest creation Level per Basic Skill, keyed by `normSkillName`; every other skill but the free language may be 0. */
 const FLOORS: ReadonlyMap<string, number> = new Map(
-  [...BASIC_SKILLS, CULTURAL_LANGUAGE].map((s) => [normSkillName(s.name), s.level]),
+  BASIC_SKILLS.map((s) => [normSkillName(s.name), s.level]),
 );
 
-export function creationSkillFloor(name: string): number {
+/** `freeLanguage`: the name of the character's free Language skill. */
+export function creationSkillFloor(name: string, freeLanguage: string): number {
+  if (normSkillName(name) === normSkillName(freeLanguage)) return CULTURAL_LANGUAGE.level;
   return FLOORS.get(normSkillName(name)) ?? 0;
 }
 
@@ -93,8 +104,10 @@ function unreadableSpecialisation(name: string): boolean {
 type SkillLevel = { name: string; level: number };
 
 /** Skill points spent: every Level costs its multiplier, Basic Skills included; the free Levels cost nothing. */
-export function skillPointCost(skills: readonly SkillLevel[], multiplierOf: (name: string) => number): number {
-  const language = normSkillName(CULTURAL_LANGUAGE.name);
+export function skillPointCost(
+  skills: readonly SkillLevel[], multiplierOf: (name: string) => number, freeLanguage: string,
+): number {
+  const language = normSkillName(freeLanguage);
   return skills.reduce((sum, s) => {
     const paid = normSkillName(s.name) === language ? Math.max(0, s.level - CULTURAL_LANGUAGE.level) : s.level;
     return sum + paid * multiplierOf(s.name);
@@ -102,7 +115,7 @@ export function skillPointCost(skills: readonly SkillLevel[], multiplierOf: (nam
 }
 
 export interface CreationProblem {
-  /** `creation_method`, `stat_rank`, `stats`, `stats.<STAT>`, `skills`, `skills.<name>` or `role_ability_rank`. */
+  /** `creation_method`, `cultural_origin`, `stat_rank`, `stats`, `stats.<STAT>`, `skills`, `skills.<name>` or `role_ability_rank`. */
   field: string;
   message: string;
 }
@@ -165,8 +178,10 @@ function readSkills(skills: unknown, problems: CreationProblem[]): Map<string, S
 }
 
 /** The points spent on `skills` must be exactly the pool; the problem goes first. */
-function pointProblem(skills: readonly SkillLevel[], multiplierOf: (name: string) => number, problems: CreationProblem[]): void {
-  const cost = skillPointCost(skills, multiplierOf);
+function pointProblem(
+  skills: readonly SkillLevel[], multiplierOf: (name: string) => number, freeLanguage: string, problems: CreationProblem[],
+): void {
+  const cost = skillPointCost(skills, multiplierOf, freeLanguage);
   if (cost === CREATION_SKILL_POINTS) return;
   problems.unshift({
     field: 'skills',
@@ -174,15 +189,15 @@ function pointProblem(skills: readonly SkillLevel[], multiplierOf: (name: string
   });
 }
 
-function skillProblems(skills: unknown, multiplierOf: (name: string) => number): CreationProblem[] {
+function skillProblems(skills: unknown, multiplierOf: (name: string) => number, language: CharacterSkill): CreationProblem[] {
   const problems: CreationProblem[] = [];
   const levels = readSkills(skills, problems);
-  for (const floor of [...BASIC_SKILLS, CULTURAL_LANGUAGE]) {
+  for (const floor of [...BASIC_SKILLS, language]) {
     if ((levels.get(normSkillName(floor.name))?.level ?? 0) < floor.level) {
       problems.push({ field: `skills.${floor.name}`, message: `${floor.name} is below minimum (${floor.level})` });
     }
   }
-  pointProblem([...levels.values()], multiplierOf, problems);
+  pointProblem([...levels.values()], multiplierOf, language.name, problems);
   return problems;
 }
 
@@ -197,9 +212,9 @@ const baseOf = (name: string): string | undefined => {
  * specialisation base in the list (`Science`) takes the one skill of that base which the list does not name itself.
  */
 export function matchTemplateSkills<T extends { name: string }>(
-  template: readonly TemplateSkill[], skills: readonly T[],
+  template: readonly TemplateSkill[], skills: readonly T[], freeLanguage: string,
 ): (T | undefined)[] {
-  const named = new Set([...template, CULTURAL_LANGUAGE].map((t) => normSkillName(t.name)));
+  const named = new Set([...template.map((t) => t.name), freeLanguage].map(normSkillName));
   return template.map((t) => {
     const key = normSkillName(t.name);
     return isSpecialisationBase(t.name)
@@ -214,11 +229,12 @@ export function matchTemplateSkills<T extends { name: string }>(
  */
 function guidedSkillProblems(
   skills: unknown, method: GuidedMethod, template: readonly TemplateSkill[], multiplierOf: (name: string) => number,
+  free: CharacterSkill,
 ): CreationProblem[] {
   const problems: CreationProblem[] = [];
   const levels = readSkills(skills, problems);
   const held = [...levels.values()].filter((s) => s.level > 0);
-  const listed = matchTemplateSkills(template, held);
+  const listed = matchTemplateSkills(template, held, free.name);
   template.forEach((t, i) => {
     const level = listed[i]?.level;
     if (level === undefined) {
@@ -231,9 +247,9 @@ function guidedSkillProblems(
       problems.push({ field: `skills.${t.name}`, message: `${t.name} is below minimum (${CREATION_BASIC_SKILL_MIN})` });
     }
   });
-  const language = normSkillName(CULTURAL_LANGUAGE.name);
-  if (levels.get(language)?.level !== CULTURAL_LANGUAGE.level) {
-    problems.push({ field: `skills.${CULTURAL_LANGUAGE.name}`, message: `${CULTURAL_LANGUAGE.name} must be Level ${CULTURAL_LANGUAGE.level}` });
+  const language = normSkillName(free.name);
+  if (levels.get(language)?.level !== free.level) {
+    problems.push({ field: `skills.${free.name}`, message: `${free.name} must be Level ${free.level}` });
   }
   // A bare base is reported once, as the missing entry; beside its named skill it is one skill too many.
   const expected = new Set([language, ...template.filter((_, i) => !listed[i]).map((t) => normSkillName(t.name))]);
@@ -242,7 +258,7 @@ function guidedSkillProblems(
       problems.push({ field: `skills.${s.name}`, message: `${s.name} is not on the role's skill list` });
     }
   }
-  if (method === 'edgerunner') pointProblem(listed.filter((s) => s !== undefined), multiplierOf, problems);
+  if (method === 'edgerunner') pointProblem(listed.filter((s) => s !== undefined), multiplierOf, free.name, problems);
   return problems;
 }
 
@@ -252,16 +268,17 @@ function guidedSkillProblems(
  * templates: a guided method's STATs (#484) and skills (#485) must come from them, and without them it is refused.
  */
 export function creationProblems(
-  character: { role?: unknown; creation_method?: unknown; stats?: unknown; stat_rank?: unknown; skills?: unknown; role_ability_rank?: unknown; kit_choices?: unknown },
+  character: { role?: unknown; creation_method?: unknown; stats?: unknown; stat_rank?: unknown; skills?: unknown; role_ability_rank?: unknown; kit_choices?: unknown; cultural_origin?: unknown },
   multiplierOf: (name: string) => number,
   templatesOf: (role: unknown) => GuidedTemplates = () => ({}),
 ): CreationProblem[] {
   const guided = guidedMethod(character.creation_method);
+  const language = freeLanguageSkill(character);
   const problems: CreationProblem[] = [];
   if (guided) {
     const { stats: table, skills: list } = templatesOf(character.role);
     problems.push(...(list
-      ? guidedSkillProblems(character.skills, guided, list, multiplierOf)
+      ? guidedSkillProblems(character.skills, guided, list, multiplierOf, language)
       : [{ field: 'skills', message: 'No skill template for this role in the catalog' }]));
     if (!table) {
       problems.unshift({ field: 'stats', message: 'No STAT template for this role in the catalog' });
@@ -272,8 +289,10 @@ export function creationProblems(
       problems.push({ field: 'stat_rank', message: 'A rank of character applies to the Complete Package only' });
     }
   } else {
-    problems.push(...statProblems(character.stats, statPointBudget(character.stat_rank)), ...skillProblems(character.skills, multiplierOf));
+    problems.push(...statProblems(character.stats, statPointBudget(character.stat_rank)), ...skillProblems(character.skills, multiplierOf, language));
   }
+  // #489: the free skill is a language the player names (PDF p.45-46).
+  if (language.name === NATIVE_LANGUAGE_PLACEHOLDER) problems.push({ field: 'cultural_origin', message: 'Choose a native language' });
   if (!guided && character.kit_choices !== undefined) {
     problems.push({ field: 'kit_choices', message: 'A starting kit applies to a Streetrat or an Edgerunner only' });
   }

@@ -73,17 +73,23 @@ describe('mergeSkills', () => {
   it('with an empty catalog returns the same list (no dispatch loop)', () => {
     const merged = mergeSkills([], initialSkills);
     expect(merged.length).toBe(initialSkills.length);
-    expect(needsFullSkillList(initialSkills) && merged.length > initialSkills.length).toBe(false);
+    expect(needsFullSkillList(initialSkills, CULTURAL_LANGUAGE.name) && merged.length > initialSkills.length).toBe(false);
   });
 });
 
 describe('needsFullSkillList', () => {
   it('is true for the initial skills (13 basics + cultural language)', () => {
     expect(initialSkills.length).toBe(14);
-    expect(needsFullSkillList(initialSkills)).toBe(true);
+    expect(needsFullSkillList(initialSkills, CULTURAL_LANGUAGE.name)).toBe(true);
   });
 
   it('is false once one catalog skill is present', () => {
-    expect(needsFullSkillList([...initialSkills, { name: 'Handgun', level: 0, stat: 'REF' }])).toBe(false);
+    expect(needsFullSkillList([...initialSkills, { name: 'Handgun', level: 0, stat: 'REF' }], CULTURAL_LANGUAGE.name)).toBe(false);
+  });
+
+  it('knows the free language by its own name (#489)', () => {
+    const named = initialSkills.map((s) => (s.name === CULTURAL_LANGUAGE.name ? { ...s, name: 'Language (Examplese)' } : s));
+    expect(needsFullSkillList(named, 'Language (Examplese)')).toBe(true);
+    expect(needsFullSkillList(named, CULTURAL_LANGUAGE.name)).toBe(false);
   });
 });

@@ -10,6 +10,7 @@ import { creationProblems } from '../../../shared/data/creationRules.js';
 import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
 import { carriedDamage, derivedVitals, shiftHp, type Vitals } from '../../../shared/rules/derived.js';
 import { fillLuck } from '../../../shared/rules/luck.js';
+import { nativeLanguageSkill } from '../../../shared/data/culturalOrigin.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
@@ -211,6 +212,9 @@ export class CharacterManager {
       if (Object.hasOwn(stored, field)) next[field] = stored[field];
       else delete next[field];
     }
+    // #489: once chosen, the native language stands; an older character without one may still name it.
+    if (Object.hasOwn(stored, 'cultural_origin')) next.cultural_origin = stored.cultural_origin;
+    else if (nativeLanguageSkill(input.data.cultural_origin?.language) === null) delete next.cultural_origin;
     for (const field of KEPT_FIELDS) {
       if (!Object.hasOwn(next, field) && Object.hasOwn(stored, field)) next[field] = stored[field];
     }

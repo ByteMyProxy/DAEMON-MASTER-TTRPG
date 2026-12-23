@@ -68,6 +68,40 @@ describe('wizardState creation skill rules', () => {
   });
 });
 
+// #489: the origin names the free Language skill.
+describe('SET_ORIGIN (#489)', () => {
+  const start = (skills: CharacterSkill[], over: Partial<typeof initialWizardState> = {}) =>
+    ({ ...initialWizardState, ...over, character: { ...initialWizardState.character, skills } });
+  const set = (state: typeof initialWizardState, language: string) => wizardReducer(state, { type: 'SET_ORIGIN', origin: { language } });
+  const free = { name: CULTURAL_NAME, level: 5, stat: 'INT' };
+
+  it('renames the skill and its lock, again on a second choice, and back when the choice is dropped', () => {
+    const first = set(start([free], { locks: { [CULTURAL_NAME]: true } }), 'Examplese');
+    expect(first.character.skills).toEqual([{ ...free, name: 'Language (Examplese)' }]);
+    expect(first.locks).toEqual({ 'Language (Examplese)': true });
+    const second = set(first, 'Otherish');
+    expect(second.character.skills).toEqual([{ ...free, name: 'Language (Otherish)' }]);
+    const none = wizardReducer(second, { type: 'SET_ORIGIN', origin: undefined });
+    expect(none.character.skills).toEqual([free]);
+    expect(none.locks).toEqual({ [CULTURAL_NAME]: true });
+  });
+
+  it('a bought language is never dropped: that choice is refused; an unbought row gives way', () => {
+    const bought = start([free, { name: 'language (examplese)', level: 2, stat: 'INT' }]);
+    expect(set(bought, 'Examplese')).toBe(bought);
+    const next = set(start([free, { name: 'language (examplese)', level: 0, stat: 'INT' }]), 'Examplese');
+    expect(next.character.skills).toEqual([{ ...free, name: 'Language (Examplese)' }]);
+  });
+
+  it('a saved character with a named language keeps it', () => {
+    const saved = buildWizardStateFromCharacter({
+      name: 'V', role: 'Solo', stats: initialWizardState.character.stats, cultural_origin: { language: 'Examplese' },
+      skills: [{ ...free, name: 'Language (Examplese)' }],
+    } as CyberpunkCharacter);
+    expect(set(saved, 'Otherish')).toBe(saved);
+  });
+});
+
 // #477 C1/R-A9/C3: the reducer applies the component's re-key lists by exact name; it reads no catalog.
 describe('wizardState cyberlimb re-keying (#477)', () => {
   const cw = (name: string, extra: Record<string, unknown> = {}) =>
