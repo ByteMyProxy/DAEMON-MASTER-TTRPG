@@ -28,7 +28,7 @@ export function BudgetTracker({ label, budget, spent }: BudgetTrackerProps) {
       <div className="w-full h-1.5 bg-surface rounded-full overflow-hidden">
         <div
           className={`h-full transition-all duration-300 rounded-full ${
-            pct > 100 ? 'bg-danger' : pct > 75 ? 'bg-warning' : 'bg-neon-green'
+            remaining < 0 ? 'bg-danger' : pct > 75 ? 'bg-warning' : 'bg-neon-green'
           }`}
           style={{ width: `${Math.min(100, pct)}%` }}
         />

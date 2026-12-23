@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Plus, Minus, X, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { Plus, X, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -7,11 +7,14 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { BudgetTracker } from './BudgetTracker';
 import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
+import { LuxuryTag } from './LuxuryTag';
+import { isLuxuryItem } from '@shared/data/priceCategory';
 import {
   computeEquipmentBudget,
   findCatalogByName,
   EQUIPMENT_BUDGET,
   FASHION_BUDGET,
+  fashionMoneyLeft,
   getAffordabilityVariant,
 } from './compliance';
 import { WeaponTooltip } from './ItemTooltip';
@@ -25,9 +28,8 @@ import type { CharacterWeapon, GearItem } from '@shared/types/character';
 import type { Weapon, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment } from '@shared/types/gamedata';
 import { CREATION_AMMO_CATEGORY, CREATION_ATTACHMENT_CATEGORY, creationQty } from '@shared/data/creationPurchases';
 import { ammoRoundsPerPurchase, ammoUnitText, purchasableAmmoTypes, type AmmoType } from '@shared/data/ammoUnit';
-import { CHECKOUT_MAX_QUANTITY } from '@shared/schemas/checkoutLimits';
-import { canonicalCyberwareName } from '@shared/utils/cyberware';
-import { isCountedGearEntry } from './gearQuantity';
+import { gearLineKey } from './gearQuantity';
+import { ShopRow, SelectedGear } from './GearShop';
 
 /* ─── CONSTANTS ─── */
 
@@ -42,12 +44,16 @@ const WEAPON_TYPE_LABELS: Record<string, string> = {
 const RESERVED_GEAR_CATEGORIES: ReadonlySet<string> = new Set([CREATION_AMMO_CATEGORY, CREATION_ATTACHMENT_CATEGORY]);
 const gearAddCategory = (category: string): string => (RESERVED_GEAR_CATEGORIES.has(category) ? 'Gear' : category);
 
-/** Already-added key: category, canonical name and (ammunition) type. */
-const gearLineKey = (category: string, name: string, ammoType?: string): string =>
-  `${category}\u0000${canonicalCyberwareName(name)}\u0000${ammoType ?? ''}`;
-
 /** One purchasable (ammunition row, type) line. */
 interface AmmoLine { row: Ammunition; type: AmmoType; unitText: string }
+
+/** The shop tab that lists a gear entry. */
+type GearTabId = 'gear' | 'ammo' | 'attachments';
+const gearTabOf = (e: string | GearItem): GearTabId => {
+  if (typeof e === 'string') return 'gear';
+  if (e.category === CREATION_AMMO_CATEGORY) return 'ammo';
+  return e.category === CREATION_ATTACHMENT_CATEGORY ? 'attachments' : 'gear';
+};
 
 const ofSource = (row: object, source: string): boolean => (row as Record<string, unknown>).source === source;
 
@@ -70,7 +76,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
   const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const remaining = EQUIPMENT_BUDGET - budget.spent;
-  const fashionRemaining = FASHION_BUDGET - budget.fashionSpent;
+  const fashionRemaining = fashionMoneyLeft(budget);
 
   /* ── Weapons ── */
 
@@ -123,15 +129,18 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
     return groups;
   }, [filteredGear]);
 
-  // #474: keyed by category + canonical name (+ ammo type), so an attachment or ammo entry never marks a gear row
-  const selectedGearKeys = useMemo(
-    () => new Set((state.character.gear || []).map((g) => (typeof g === 'string'
-      ? gearLineKey('', g)
-      : gearLineKey(g.category, g.name, g.category === CREATION_AMMO_CATEGORY ? g.ammo_type : undefined)))),
-    [state.character.gear],
+  // Purchases per line (category, canonical name, ammunition type)
+  const gear = state.character.gear || [];
+  const boughtQuantities = useMemo(
+    () => new Map(gear.flatMap((g) => (typeof g === 'string' ? [] : [[gearLineKey(g), creationQty(g)] as const]))),
+    [gear],
   );
-  const isGearAdded = (category: string, name: string, ammoType?: string): boolean =>
-    selectedGearKeys.has(gearLineKey(category, name, ammoType)) || selectedGearKeys.has(gearLineKey('', name));
+  /** A catalog line: Add buys one more of `item`. */
+  const shopLine = (item: GearItem) => ({
+    affordability: getAffordabilityVariant(item.cost, remaining),
+    quantity: boughtQuantities.get(gearLineKey(item)) ?? 0,
+    onAdd: () => dispatch({ type: 'ADD_GEAR', item }),
+  });
 
   /* ── Ammunition and attachments (#474) ── */
 
@@ -154,20 +163,24 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   );
 
   /**
-   * Catalog charge (price x purchases) and unit of a counted selected entry, as the server resolves it: display only,
-   * the budget comes from compliance. An attachment the attachment list lacks is charged once as gear (A2).
+   * Catalog charge (price x purchases) and unit of a selected line, as the server resolves it: display only, the
+   * budget comes from compliance. An attachment the attachment list lacks is bought as gear (A2).
    */
-  const countedPrice = (item: GearItem, qty: number): { total: number; unit?: string } | null => {
+  const linePrice = (item: GearItem, qty: number): { total: number; unit?: string } | null => {
     if (item.category === CREATION_AMMO_CATEGORY) {
       const row = findCatalogByName(ammoCatalog, item.name);
       const rounds = row ? ammoRoundsPerPurchase(row as unknown as Record<string, unknown>, item.ammo_type) : null;
       return row && rounds !== null ? { total: row.cost * qty, unit: ammoUnitText(rounds) } : null;
     }
-    const attachment = findCatalogByName(attachmentCatalog, item.name);
-    if (attachment) return { total: attachment.cost * qty };
-    const gearRow = findCatalogByName(gearCatalog, item.name);
-    return gearRow ? { total: gearRow.cost } : null;
+    const row = (item.category === CREATION_ATTACHMENT_CATEGORY ? findCatalogByName(attachmentCatalog, item.name) : undefined)
+      ?? findCatalogByName(gearCatalog, item.name);
+    return row ? { total: row.cost * qty } : null;
   };
+  const selectedGear = (tab: GearTabId) => (
+    <SelectedGear gear={gear} shows={(e) => gearTabOf(e) === tab} priceOf={linePrice} dispatch={dispatch} />
+  );
+  const boughtCount = (tab: GearTabId): number =>
+    gear.reduce((n, e) => (gearTabOf(e) === tab ? n + (typeof e === 'string' ? 1 : creationQty(e)) : n), 0);
 
   /* ── Fashion matrix ── */
 
@@ -257,11 +270,13 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
       <ComplianceBadge warnings={warnings} field="catalogPricing" />
 
       <Tabs defaultValue="weapons">
-        <TabsList className="w-full grid grid-cols-4 h-auto bg-transparent gap-1 p-0">
+        <TabsList className="w-full grid grid-cols-3 md:grid-cols-6 h-auto bg-transparent gap-1 p-0">
           {(
             [
               { value: 'weapons', label: 'Weapons', count: selectedWeapons.length },
-              { value: 'gear', label: 'Gear', count: (state.character.gear || []).length },
+              { value: 'gear', label: 'Gear', count: boughtCount('gear') },
+              { value: 'ammo', label: 'Ammo', count: boughtCount('ammo') },
+              { value: 'attachments', label: 'Attachments', count: boughtCount('attachments') },
               { value: 'fashion', label: 'Fashion', count: state.fashionItems.length },
               { value: 'programs', label: 'Programs', count: state.programSelections.length },
             ] as const
@@ -331,6 +346,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                           costVariant={affordVariant}
                           onAdd={() => handleAddWeapon(w)}
                           notes={w.notes}
+                          luxury={isLuxuryItem(w)}
                         >
                           <WeaponTooltip item={w}>
                             <p className="cursor-help">
@@ -418,47 +434,14 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                 {category}
               </h4>
               <div className="space-y-0.5">
-                {items.map((g) => {
-                  const alreadyAdded = isGearAdded(gearAddCategory(g.category), g.name);
-                  const affordVariant = getAffordabilityVariant(g.cost, remaining);
-                  return (
-                    <div
-                      key={g.name}
-                      className="grid grid-cols-[1fr_5rem_auto] gap-2 items-center px-2 py-1.5 bg-background border border-border rounded-none text-xs"
-                    >
-                      <div>
-                        <span className="font-medium">{g.name}</span>
-                        {g.description && (
-                          <p className="text-text-muted/70 line-clamp-1 mt-0.5">{g.description}</p>
-                        )}
-                      </div>
-                      <span className={`text-right text-[10px] ${
-                        affordVariant === 'danger' ? 'text-danger' :
-                        affordVariant === 'warning' ? 'text-warning' : 'text-text-muted'
-                      }`}>
-                        {g.cost}eb
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => dispatch({
-                          type: 'ADD_GEAR',
-                          item: { name: g.name, cost: g.cost, category: gearAddCategory(g.category) },
-                        })}
-                        disabled={alreadyAdded}
-                        className={`h-6 px-2 text-xs ${
-                          affordVariant === 'warning'
-                            ? 'border-warning text-warning hover:border-warning hover:text-warning'
-                            : affordVariant === 'danger'
-                              ? 'border-danger text-danger hover:border-danger hover:text-danger'
-                              : ''
-                        }`}
-                      >
-                        {alreadyAdded ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                      </Button>
-                    </div>
-                  );
-                })}
+                {items.map((g) => (
+                  <ShopRow
+                    key={g.name}
+                    item={g}
+                    description={g.description}
+                    {...shopLine({ name: g.name, cost: g.cost, category: gearAddCategory(g.category) })}
+                  />
+                ))}
               </div>
             </div>
           ))}
@@ -467,173 +450,48 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
             <p className="text-center text-sm text-text-muted py-6">No gear matches your search</p>
           )}
 
-          {/* #474: ammunition, one line per purchasable type (Core PDF p.345, p.95) */}
-          <div>
-            <h4 className="text-xs font-semibold text-text-muted mb-1.5 uppercase tracking-wider">Ammunition</h4>
-            <CatalogNotice
-              availability={catalogAvailability(status, snapshotVersion, ammoCatalog as unknown as readonly { source?: unknown }[])}
-              label="ammunition"
-              filteredEmpty={sourceFiltered && ammoLines.length === 0}
-            />
-            <div className="space-y-0.5">
-              {ammoLines.map(({ row, type, unitText }) => {
-                const added = isGearAdded(CREATION_AMMO_CATEGORY, row.name, type);
-                const affordVariant = getAffordabilityVariant(row.cost, remaining);
-                return (
-                  <div
-                    key={`${row.name}|${type}`}
-                    className="grid grid-cols-[1fr_7rem_auto] gap-2 items-center px-2 py-1.5 bg-background border border-border rounded-none text-xs"
-                  >
-                    <div>
-                      <span className="font-medium">{row.name}</span>
-                      <span className="ml-1.5 text-text-muted">{type}</span>
-                    </div>
-                    <span className={`text-right text-[10px] ${
-                      affordVariant === 'danger' ? 'text-danger' :
-                      affordVariant === 'warning' ? 'text-warning' : 'text-text-muted'
-                    }`}>
-                      {row.cost}eb {unitText}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => dispatch({
-                        type: 'ADD_GEAR',
-                        item: { name: row.name, cost: row.cost, category: CREATION_AMMO_CATEGORY, ammo_type: type, quantity: 1 },
-                      })}
-                      disabled={added}
-                      className="h-6 px-2 text-xs"
-                    >
-                      {added ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          {selectedGear('gear')}
+        </TabsContent>
 
-          {/* #474: weapon attachments, one inventory row per purchase */}
-          <div>
-            <h4 className="text-xs font-semibold text-text-muted mb-1.5 uppercase tracking-wider">Attachments</h4>
-            <CatalogNotice
-              availability={catalogAvailability(status, snapshotVersion, attachmentCatalog as unknown as readonly { source?: unknown }[])}
-              label="attachments"
-              filteredEmpty={sourceFiltered && attachments.length === 0}
-            />
-            <div className="space-y-0.5">
-              {attachments.map((a: WeaponAttachment) => {
-                const added = isGearAdded(CREATION_ATTACHMENT_CATEGORY, a.name);
-                const affordVariant = getAffordabilityVariant(a.cost, remaining);
-                return (
-                  <div
-                    key={a.name}
-                    className="grid grid-cols-[1fr_7rem_auto] gap-2 items-center px-2 py-1.5 bg-background border border-border rounded-none text-xs"
-                  >
-                    <div>
-                      <span className="font-medium">{a.name}</span>
-                      {typeof a.slot_cost === 'number' && (
-                        <span className="ml-1.5 text-text-muted">{a.slot_cost} slot{a.slot_cost !== 1 ? 's' : ''}</span>
-                      )}
-                    </div>
-                    <span className={`text-right text-[10px] ${
-                      affordVariant === 'danger' ? 'text-danger' :
-                      affordVariant === 'warning' ? 'text-warning' : 'text-text-muted'
-                    }`}>
-                      {a.cost}eb
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => dispatch({
-                        type: 'ADD_GEAR',
-                        item: { name: a.name, cost: a.cost, category: CREATION_ATTACHMENT_CATEGORY, quantity: 1 },
-                      })}
-                      disabled={added}
-                      className="h-6 px-2 text-xs"
-                    >
-                      {added ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
+        {/* ─── AMMUNITION ─── one line per purchasable type (Core PDF p.345, p.95) */}
+        <TabsContent value="ammo" className="space-y-3 mt-3">
+          <CatalogNotice
+            availability={catalogAvailability(status, snapshotVersion, ammoCatalog as unknown as readonly { source?: unknown }[])}
+            label="ammunition"
+            filteredEmpty={sourceFiltered && ammoLines.length === 0}
+          />
+          <div className="space-y-0.5">
+            {ammoLines.map(({ row, type, unitText }) => (
+              <ShopRow
+                key={`${row.name}|${type}`}
+                item={row}
+                detail={type}
+                unit={unitText}
+                {...shopLine({ name: row.name, cost: row.cost, category: CREATION_AMMO_CATEGORY, ammo_type: type })}
+              />
+            ))}
           </div>
+          {selectedGear('ammo')}
+        </TabsContent>
 
-          {(state.character.gear || []).length > 0 && (
-            <div className="space-y-1 pt-2 border-t border-border">
-              <span className="text-xs font-semibold text-text-muted">
-                Selected ({(state.character.gear || []).length})
-              </span>
-              {(state.character.gear || []).map((item, i) => {
-                const name = typeof item === 'string' ? item : item.name;
-                const cost = typeof item === 'string' ? 0 : item.cost;
-                const counted = typeof item !== 'string' && isCountedGearEntry(item);
-                const qty = counted ? creationQty(item) : 1;
-                const price = counted ? countedPrice(item, qty) : null;
-                return (
-                  <div
-                    key={`gear-${i}`}
-                    className="flex items-center justify-between px-3 py-1.5 bg-surface rounded-none text-sm"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span>{name}</span>
-                      {counted && item.category === CREATION_AMMO_CATEGORY && (
-                        <span className="text-xs text-text-muted">
-                          {item.ammo_type}{price?.unit ? ` · ${price.unit}` : ''}
-                        </span>
-                      )}
-                      {counted ? (
-                        <>
-                          <div className="flex items-center gap-0.5">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label="One fewer"
-                              disabled={qty <= 1}
-                              onClick={() => dispatch({ type: 'SET_GEAR_QUANTITY', index: i, quantity: qty - 1 })}
-                              className="h-6 w-6 p-0"
-                            >
-                              <Minus className="w-3 h-3" />
-                            </Button>
-                            <span className="text-xs font-mono tabular-nums w-5 text-center">{qty}</span>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label="One more"
-                              disabled={qty >= CHECKOUT_MAX_QUANTITY}
-                              onClick={() => dispatch({ type: 'SET_GEAR_QUANTITY', index: i, quantity: qty + 1 })}
-                              className="h-6 w-6 p-0"
-                            >
-                              <Plus className="w-3 h-3" />
-                            </Button>
-                          </div>
-                          {price ? (
-                            <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">
-                              {price.total}eb
-                            </Badge>
-                          ) : (
-                            <span className="text-xs text-warning">(not in catalog)</span>
-                          )}
-                        </>
-                      ) : cost > 0 && (
-                        <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">
-                          {cost}eb
-                        </Badge>
-                      )}
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => dispatch({ type: 'REMOVE_GEAR', index: i })}
-                      className="h-6 w-6 p-0 text-danger hover:text-danger"
-                    >
-                      <X className="w-3 h-3" />
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        {/* ─── ATTACHMENTS ─── one inventory row per purchase (#474) */}
+        <TabsContent value="attachments" className="space-y-3 mt-3">
+          <CatalogNotice
+            availability={catalogAvailability(status, snapshotVersion, attachmentCatalog as unknown as readonly { source?: unknown }[])}
+            label="attachments"
+            filteredEmpty={sourceFiltered && attachments.length === 0}
+          />
+          <div className="space-y-0.5">
+            {attachments.map((a: WeaponAttachment) => (
+              <ShopRow
+                key={a.name}
+                item={a}
+                detail={typeof a.slot_cost === 'number' ? `${a.slot_cost} slot${a.slot_cost !== 1 ? 's' : ''}` : undefined}
+                {...shopLine({ name: a.name, cost: a.cost, category: CREATION_ATTACHMENT_CATEGORY })}
+              />
+            ))}
+          </div>
+          {selectedGear('attachments')}
         </TabsContent>
 
         {/* ─── FASHION ─── */}
@@ -646,7 +504,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
             />
             <div className="flex items-center justify-between">
               <span className="text-xs text-warning">Unspent fashion eb are lost at creation</span>
-              <ComplianceBadge warnings={warnings} field="fashionBudget" />
+              <ComplianceBadge warnings={warnings} field="fashionSpill" />
             </div>
 
             <div className="overflow-x-auto">
@@ -708,6 +566,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                             }`}>
                               {item.cost}eb
                             </span>
+                            <LuxuryTag item={item} />
                             {isSelected ? (
                               <Button
                                 variant="ghost"
@@ -777,6 +636,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                       cost={p.cost}
                       costVariant={affordVariant}
                       selected={alreadySelected}
+                      luxury={isLuxuryItem(p)}
                       onAdd={alreadySelected ? undefined : () => dispatch({
                         type: 'ADD_PROGRAM',
                         program: { name: p.name, cost: p.cost, type: p.type, slot_cost: programSlots(p) },

@@ -13,6 +13,7 @@ import {
   blockingErrors,
 } from './compliance';
 import { useCatalogStore } from '@/state/catalogStore';
+import { creationQty } from '@shared/data/creationPurchases';
 import { STAT_NAMES } from './wizardState';
 import { getArmor } from '@shared/data/GameDataLoader';
 import type { StepProps } from './WizardShell';
@@ -55,7 +56,11 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
   const cyberware = (state.character.cyberware ?? []).filter(
     (c): c is CharacterCyberware => typeof c !== 'string'
   );
-  const gear = (state.character.gear ?? []).map(g => typeof g === 'string' ? g : g.name);
+  const gear = (state.character.gear ?? []).map((g) => {
+    if (typeof g === 'string') return g;
+    const quantity = creationQty(g);
+    return quantity > 1 ? `${g.name} x${quantity}` : g.name;
+  });
 
   const armorData =
     state.character.armor && 'head_sp' in state.character.armor

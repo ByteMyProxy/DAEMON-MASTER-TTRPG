@@ -136,7 +136,7 @@ export const LibraryCharacterSchema = {
           name: { type: 'string' as const, maxLength: 200 },
           cost: { type: 'number' as const, minimum: 0, maximum: 1000000 },
           category: { type: 'string' as const, maxLength: 100 },
-          // #474: an ammunition entry's type and the purchase count of an ammo/attachment entry (re-derived by creationQty)
+          // #474: an ammunition entry's type, and the purchase count (re-derived by creationQty)
           ammo_type: { type: 'string' as const, enum: [...AMMO_TYPES] },
           quantity: { type: 'integer' as const, minimum: 1, maximum: CHECKOUT_MAX_QUANTITY }
         },

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { BudgetTracker } from './BudgetTracker';
 import { CatalogCard } from './CatalogCard';
+import { isLuxuryItem } from '@shared/data/priceCategory';
 import { ComplianceBadge } from './ComplianceBadge';
 import { shieldArmors, slotArmors } from './armorSlots';
 import { armorSlotsToClear } from './armorSelect';
@@ -157,6 +158,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
               onRemove={isSelected ? () => handleDeselect(slot) : undefined}
               notes={a.notes}
               costVariant={costAffordability}
+              luxury={isLuxuryItem(a)}
             >
               <p>
                 SP {a.sp}
@@ -235,6 +237,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
                 onRemove={isSelected ? () => dispatch({ type: 'SELECT_SHIELD', shieldName: null }) : undefined}
                 notes={a.notes}
                 costVariant={isSelected ? 'default' : getAffordabilityVariant(a.cost, remaining)}
+                luxury={isLuxuryItem(a)}
               >
                 <p>HP {a.hp}</p>
               </CatalogCard>

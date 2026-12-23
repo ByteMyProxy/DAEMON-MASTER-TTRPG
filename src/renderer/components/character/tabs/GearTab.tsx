@@ -392,7 +392,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
               className="h-7 px-2 text-xs text-text-muted hover:text-neon-cyan"
               onClick={() => onSell(item.id)}
             >
-              {item.purchase_price != null ? `${item.purchase_price}eb` : 'Sell'}
+              {item.purchase_price != null ? `${item.purchase_price * item.quantity}eb` : 'Sell'}
             </Button>
           )}
         </div>

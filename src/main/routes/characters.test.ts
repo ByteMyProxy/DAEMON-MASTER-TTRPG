@@ -231,10 +231,15 @@ describe('Character Library API - server-priced creation (#473)', () => {
     expect(tables.map(tableCount)).toEqual(before);
   });
 
-  it('S1: fashion totalling 820 -> the same 400', async () => {
+  it('#481: fashion totalling 820 takes 20 from the equipment money; five such coats -> 400, nothing written', async () => {
+    const coats = (n: number) => Array.from({ length: n }, () => ({ name: COAT.name, cost: 0 }));
+    const ok = await request(app).post('/api/characters')
+      .send({ data: { ...validCharacter, name: 'Well Dressed', fashion: coats(1) } });
+    expect(ok.status).toBe(201);
+    expect(ok.body.data.money).toBe(2530);
     const before = tables.map(tableCount);
     const res = await request(app).post('/api/characters')
-      .send({ data: { ...validCharacter, name: 'Overdresser', fashion: [{ name: COAT.name, cost: 0 }] } });
+      .send({ data: { ...validCharacter, name: 'Overdresser', fashion: coats(5) } });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('Creation budget exceeded');
     expect(tables.map(tableCount)).toEqual(before);

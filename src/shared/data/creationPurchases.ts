@@ -42,7 +42,7 @@ export interface ResolvedPurchase {
   bucket: PurchaseBucket;
   /** The matched catalog row (read-only), null when unpriced. */
   catalogItem: Record<string, unknown> | null;
-  /** #474: purchases this row holds (inventory `quantity`); `price` is per purchase. 1 except catalog ammunition. */
+  /** #474: purchases this row holds (inventory `quantity`); `price` is per purchase. 1 except catalog ammunition and gear. */
   quantity: number;
 }
 
@@ -73,11 +73,11 @@ const ownField = (e: object, k: string): unknown =>
 const isAmmoEntry = (e: GearItem): boolean => e.category === CREATION_AMMO_CATEGORY && ownField(e, 'ammo_type') !== undefined;
 
 /**
- * #474 S1: purchases of a wizard gear entry. Only an ammunition entry (with a type) or an attachment entry reads its
- * `quantity`, and only an integer 1-10 counts; anything else (and every other entry) is 1.
+ * Purchases of a wizard gear entry (#474 S1, #481): only an own integer 1-10 counts, anything else is 1. A program
+ * entry is always 1.
  */
 export function creationQty(e: GearItem): number {
-  if (!isAmmoEntry(e) && e.category !== CREATION_ATTACHMENT_CATEGORY) return 1;
+  if (e.category === 'Program') return 1;
   const q = ownField(e, 'quantity');
   return typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= CHECKOUT_MAX_QUANTITY ? q : 1;
 }
@@ -317,17 +317,15 @@ export function resolveCreationPurchases(
       if (row) out.push(row);
       continue;
     }
-    if (entry.category === CREATION_ATTACHMENT_CATEGORY) {
-      // One inventory row per attachment (like the Market checkout); a gear fallback or a miss is one row.
-      const row = resolveListed(entry.name, ATTACHMENT_FALLBACK_ORDER, 'gear', lookup);
-      if (!row) continue;
-      const copies = row.category === 'weapon-attachments' && row.catalogItem !== null ? creationQty(entry) : 1;
-      for (let i = 0; i < copies; i++) out.push({ ...row });
-      continue;
-    }
-    const order = entry.category === 'Program' ? PROGRAM_ORDER : GEAR_ORDER;
+    const order = entry.category === CREATION_ATTACHMENT_CATEGORY ? ATTACHMENT_FALLBACK_ORDER
+      : entry.category === 'Program' ? PROGRAM_ORDER : GEAR_ORDER;
     const row = resolveListed(entry.name, order, 'gear', lookup);
-    if (row) out.push(row);
+    if (!row) continue;
+    // #481: gear stacks. Everything else is one row per unit (as the Market does for shields, cyberware and
+    // attachments), so each keeps its own HP, install, jam or loadout state. An unpriced entry is one row.
+    const quantity = row.catalogItem === null ? 1 : creationQty(entry);
+    if (row.category === 'gear') out.push({ ...row, quantity });
+    else for (let i = 0; i < quantity; i++) out.push({ ...row });
   }
   for (const entry of data.fashion ?? []) {
     if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string') continue;
@@ -379,7 +377,31 @@ export function creationTotals(purchases: readonly ResolvedPurchase[]): Creation
   return { equipment, fashion };
 }
 
-/** Hard creation budgets (p.105, p.106): over either one the build is refused. */
+/**
+ * What each budget pays (#481): the fashion money pays fashion first, and what it does not cover (`spill`) comes out
+ * of the equipment money, which may buy fashion too (Core PDF p.43). Unspent fashion money is lost (p.106).
+ */
+export function creationCharge(totals: CreationTotals): CreationTotals & { spill: number } {
+  const spill = Math.max(0, totals.fashion - FASHION_BUDGET);
+  return { equipment: totals.equipment + spill, fashion: totals.fashion - spill, spill };
+}
+
+/** Hard creation budgets (p.105, p.106): a build the two budgets cannot pay together is refused. */
 export function exceedsCreationBudget(totals: CreationTotals): boolean {
-  return totals.equipment > EQUIPMENT_BUDGET || totals.fashion > FASHION_BUDGET;
+  return creationCharge(totals).equipment > EQUIPMENT_BUDGET;
+}
+
+/**
+ * Equipment money paid per purchase of each row, which is what a sale gives back (#481). The fashion money is used up
+ * in payload order and never becomes cash: a row it pays in full is null, a row it pays in part keeps the rest.
+ */
+export function cashPaid(purchases: readonly ResolvedPurchase[]): (number | null)[] {
+  let pool = FASHION_BUDGET;
+  return purchases.map((p) => {
+    if (p.pool !== 'fashion' || p.price === null) return p.price;
+    const cost = p.price * p.quantity;
+    const covered = Math.min(pool, cost);
+    pool -= covered;
+    return covered === cost ? null : (cost - covered) / p.quantity;
+  });
 }

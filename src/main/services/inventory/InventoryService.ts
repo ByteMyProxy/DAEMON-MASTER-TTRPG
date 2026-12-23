@@ -6,7 +6,7 @@ import { ValidationError, NotFoundError, ConflictError } from '../../../shared/e
 import { validCost } from '../../../shared/data/catalogGuards.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
-import { creationTotals, exceedsCreationBudget, loadDeck, resolveCreationPurchases } from '../../../shared/data/creationPurchases.js';
+import { cashPaid, creationCharge, creationTotals, exceedsCreationBudget, loadDeck, resolveCreationPurchases } from '../../../shared/data/creationPurchases.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
 import { itemRepairHint, repairHintForCost } from '../../../shared/data/shieldRepair.js';
 import { assertPurchasable } from '../../../shared/data/vehicles.js';
@@ -1282,12 +1282,13 @@ export class InventoryService {
    * (`loadDeck`), and each becomes one inventory row.
    *
    * `opts.money` is server-only (never from request data):
-   * - `'catalog'` (default): prices come from the catalog only; a build over 2550eb equipment (Core p.105) or 800eb
-   *   fashion/fashionware (p.106) is refused with the fixed 400 and nothing is written. Cash is 2550 minus the
-   *   equipment spend; unspent fashion money is lost. The client's `cost` and `money` are never read.
+   * - `'catalog'` (default): prices come from the catalog only. Fashion and fashionware use the 800eb fashion money
+   *   first (p.106), then the 2550eb equipment money (p.43, p.105); a build that costs more is refused with the fixed
+   *   400 and nothing is written. Cash is what is left of the 2550eb; unspent fashion money is lost. The client's
+   *   `cost` and `money` are never read.
    * - `'payload'` (legacy campaign export without a character row): no budget check, the payload money is the real
    *   balance, and no seeded row stores a resale price (S5).
-   * Fashion-pool rows always store `purchase_price` NULL: the fashion money cannot become cash through a sale.
+   * `purchase_price` is the equipment money paid per purchase (`cashPaid`): fashion money cannot become cash in a sale.
    * Returns the seeded balance, or null when the character already has inventory rows (idempotent, nothing written).
    */
   seedFromCreation(
@@ -1309,7 +1310,7 @@ export class InventoryService {
       if (mode === 'catalog' && exceedsCreationBudget(totals)) throw new ValidationError(CREATION_ERRORS.BUDGET);
       const seeded = mode === 'payload'
         ? Math.min(Math.max(0, data.money ?? EQUIPMENT_BUDGET), MAX_CHARACTER_MONEY)
-        : EQUIPMENT_BUDGET - totals.equipment;
+        : EQUIPMENT_BUDGET - creationCharge(totals).equipment;
       const now = new Date().toISOString();
 
       // INSERT OR IGNORE: safe for lazy migration calls on pre-existing characters
@@ -1323,9 +1324,10 @@ export class InventoryService {
         INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      for (const p of purchases) {
+      const paid = cashPaid(purchases);
+      for (const [i, p] of purchases.entries()) {
         // #474: purchase_price is per purchase; quantity counts purchases (ammunition lots).
-        const storedPrice = p.pool === 'fashion' || mode === 'payload' ? null : p.price;
+        const storedPrice = mode === 'payload' ? null : paid[i];
         insert.run(uuidv4(), characterId, p.key, p.name, p.category, p.itemJson, p.quantity, storedPrice, now, p.equipped, p.slot);
       }
 
