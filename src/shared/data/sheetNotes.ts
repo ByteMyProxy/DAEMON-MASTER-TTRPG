@@ -1,15 +1,16 @@
 /**
  * The areas of the character sheet the player keeps (#487, Core Rulebook PDF p.121, p.451): addictions, housing,
- * Lifestyle and rent due, plus the GM's maximum-HP override. Written only by `PATCH /api/characters/:id/sheet`.
+ * Lifestyle and rent due, the structured lifepath (#490), plus the GM's maximum-HP override. Written only by `PATCH /api/characters/:id/sheet`.
  * Nothing is priced or charged here. Bounds are invented caps. Pure and Ajv-free, so the renderer can import it.
  */
 import { HP_MAX_LIMIT } from '../rules/derived.js';
 import { MAX_CHARACTER_MONEY } from '../schemas/moneyLimits.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { ownValue } from '../utils/rawObject.js';
+import { readLifepath, type LifepathRecord } from './lifepath.js';
 
 export const SHEET_LIMITS = Object.freeze({ addictions: 20, text: 100, rent: MAX_CHARACTER_MONEY, hpMax: HP_MAX_LIMIT });
-export const SHEET_FIELDS = ['addictions', 'housing', 'lifestyle', 'rent_due_eb', 'hp_max_override'] as const;
+export const SHEET_FIELDS = ['addictions', 'housing', 'lifestyle', 'rent_due_eb', 'hp_max_override', 'lifepath_record'] as const;
 export const SHEET_ERRORS = Object.freeze({ INVALID: 'Invalid sheet fields', HP_MAX: 'Maximum HP does not match BODY and WILL' });
 
 export interface SheetFields {
@@ -19,6 +20,7 @@ export interface SheetFields {
   /** Rent due each month in eb, as the player noted it. */
   rent_due_eb?: number;
   hp_max_override?: number;
+  lifepath_record?: LifepathRecord;
 }
 /** A change to the sheet: an absent key stays as stored, null (or empty text) clears it. */
 export type SheetPatch = { [K in keyof SheetFields]?: SheetFields[K] | null };
@@ -42,6 +44,8 @@ function readField(field: typeof SHEET_FIELDS[number], v: unknown): SheetFields[
       return isWhole(v, 0, SHEET_LIMITS.rent) ? v : undefined;
     case 'hp_max_override':
       return isWhole(v, 1, SHEET_LIMITS.hpMax) ? v : undefined;
+    case 'lifepath_record':
+      return readLifepath(v);
   }
 }
 

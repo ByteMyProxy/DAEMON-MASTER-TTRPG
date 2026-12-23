@@ -1,4 +1,3 @@
-import { originText } from '@shared/data/culturalOrigin';
 import { useEffect, useMemo } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { useInventoryStore } from '@/state/inventoryStore';
@@ -13,6 +12,7 @@ import { deathSavePenalty } from '@shared/combat/rules';
 import { inventoryBodyEffects } from '@shared/data/bodyEffects';
 import { derivedVitals } from '@shared/rules/derived';
 import { complianceCyberwareLookup } from '../create/compliance';
+import { LifepathPanel } from './LifepathPanel';
 import { SheetNotes } from './SheetNotes';
 import { WoundTracker } from './WoundTracker';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
@@ -216,21 +216,9 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
             </div>
           </ScanPanel>
         )}
-
-        {(character.lifepath || originText(character.cultural_origin)) && (
-          <ScanPanel>
-            <SectionLabel label="Lifepath" />
-            <div className="px-3 py-2">
-              <p
-                className="text-[10px] text-[#5a8a9a] whitespace-pre-wrap"
-                style={{ fontFamily: "'Rajdhani', sans-serif" }}
-              >
-                {[originText(character.cultural_origin), character.lifepath].filter(Boolean).join('\n')}
-              </p>
-            </div>
-          </ScanPanel>
-        )}
       </div>
+
+      <LifepathPanel character={character} characterId={characterId} onSaved={onSheetSaved} />
 
       {/* Addictions, housing, Lifestyle, rent and the maximum-HP override (#487) */}
       <SheetNotes character={character} characterId={characterId} onSaved={onSheetSaved} />

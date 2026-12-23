@@ -66,5 +66,8 @@ export function restoreVitals(wsCharacter: object, record: Record<string, unknow
   const save = whole(ownValue(wsCharacter, 'death_save'), 1, 20);
   if (save !== null) record.death_save = save;
   copyLuck(wsCharacter, record); // an older snapshot has none: the stored Luck stays
+  // Snapshots from before #490 have no structured lifepath; it is history, so a restore never clears it.
+  const lifepath = record.lifepath_record;
   copySheetFields(wsCharacter, record, exact);
+  if (lifepath !== undefined && record.lifepath_record === undefined) record.lifepath_record = lifepath;
 }

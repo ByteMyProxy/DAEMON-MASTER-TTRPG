@@ -14,6 +14,7 @@ import {
 import type { KitPart } from '@shared/data/roleKits';
 import { isKitPiece, syncKit } from './kitState';
 import { mergeGearEntry, setGearQuantity } from './gearQuantity';
+import { withoutRoleTables } from '@shared/data/lifepath';
 import { limbKindOf } from '@shared/data/cyberwarePrereqs';
 import { isPatronInstall, type Patron } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
@@ -224,7 +225,7 @@ function withOrigin(state: WizardState, origin: CulturalOrigin | undefined): Wiz
 const ALLOWED_CHARACTER_FIELDS = new Set<keyof CyberpunkCharacter>([
   'name', 'role', 'handle', 'stats', 'stat_rank', 'hp', 'humanity',
   'death_save', 'skills', 'cyberware', 'gear', 'weapons',
-  'armor', 'money', 'lifepath', 'role_ability_rank',
+  'armor', 'money', 'lifepath', 'lifepath_record', 'role_ability_rank',
 ]);
 
 export const STAT_NAMES: readonly (keyof CharacterStats)[] = CHARACTER_STATS;
@@ -268,6 +269,7 @@ export function wizardReducer(
         ...state,
         character: {
           ...state.character,
+          ...(action.field === 'role' && { lifepath_record: withoutRoleTables(state.character.lifepath_record, action.value) }),
           [action.field]: action.value,
         },
       });
@@ -648,8 +650,14 @@ export function wizardReducer(
           const char = { ...state.character };
           if (!state.locks.name) char.name = '';
           if (!state.locks.handle) char.handle = '';
-          if (!state.locks.role) char.role = undefined;
-          if (!state.locks.lifepath) char.lifepath = '';
+          if (!state.locks.role) {
+            char.role = undefined;
+            char.lifepath_record = withoutRoleTables(char.lifepath_record, undefined);
+          }
+          if (!state.locks.lifepath) {
+            char.lifepath = '';
+            char.lifepath_record = undefined;
+          }
           const cleared = { ...state, character: char };
           const named = state.locks.cultural_origin ? cleared : withOrigin(cleared, undefined);
           return syncKit(withGuidedSkills(withRolledStats(named), true), char.role === state.character.role);
@@ -725,6 +733,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       role: character.role,
       handle: character.handle,
       lifepath: character.lifepath,
+      lifepath_record: character.lifepath_record,
       stats: character.stats,
       creation_method: character.creation_method,
       stat_rank: character.stat_rank,
