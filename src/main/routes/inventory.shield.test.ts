@@ -8,6 +8,7 @@ import { app, gameDataService, inventoryService, campaignManager } from '../serv
 import { getDataDir } from '../utils/dataDir.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
 import { SYN_BODY_ARMOR, SYN_CYBER_SINGLE, SYN_SHIELD, synKey, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -20,9 +21,9 @@ const CYBERWARE_KEY = synKey('cyberware', SYN_CYBER_SINGLE);
 const baseCharacter = {
   name: 'Shield Bearer',
   role: 'Solo',
-  stats: { INT: 5, REF: 7, DEX: 6, TECH: 5, COOL: 6, WILL: 6, LUCK: 5, MOVE: 5, BODY: 6, EMP: 5 },
+  ...legalBuild({ BODY: 6, EMP: 5 }),
   hp: { current: 35, max: 35 },
-  skills: [], cyberware: [], gear: [], weapons: [],
+  cyberware: [], gear: [], weapons: [],
 };
 
 beforeAll(() => {

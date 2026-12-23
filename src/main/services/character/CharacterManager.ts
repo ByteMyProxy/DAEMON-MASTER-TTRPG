@@ -5,6 +5,8 @@ import { validateCharacterData, formatValidationErrors, MAX_CHARACTER_DATA_LENGT
 import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole, CharacterOrigin } from '../../../shared/types/character.js';
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
+import { creationProblems } from '../../../shared/data/creationRules.js';
+import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
 const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
@@ -45,7 +47,8 @@ export class CharacterManager {
    * replaces the inventory with `cloneInventory` (seeding would also reject a shield that left the catalog).
    * `seedMoney` (#473) is the seed's money mode: `'catalog'` (default) prices every purchase from the catalog, refuses
    * an over-budget build and writes the resulting cash back to `data.money` in the same transaction; `'payload'` (the
-   * legacy export without a character row) keeps the payload money as the balance.
+   * legacy export without a character row) keeps the payload money as the balance. `'catalog'` also means a new
+   * character, so the creation limits apply (#480); an exported one (`'payload'`) may have advanced past them.
    * `afterInsert(id)` runs inside the create transaction, so a throw there leaves no character row behind.
    */
   async create(
@@ -61,6 +64,12 @@ export class CharacterManager {
       throw new ValidationError(
         `Invalid character data: ${formatValidationErrors(validateCharacterData.errors)}`
       );
+    }
+
+    const seedMoney = options.seedMoney ?? 'catalog';
+    if (seedMoney === 'catalog'
+      && creationProblems(input.data, this.inventoryService.skillCostMultiplier()).length > 0) {
+      throw new ValidationError(CREATION_ERRORS.RULES);
     }
 
     const origin = input.origin || null;
@@ -86,7 +95,6 @@ export class CharacterManager {
       stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), origin, character.created_at, character.updated_at);
       // Seed normalized inventory and EB from creation data (Phase 5)
       if (!options.skipInventorySeed) {
-        const seedMoney = options.seedMoney ?? 'catalog';
         const seeded = this.inventoryService.seedFromCreation(character.id, character.data, { money: seedMoney });
         // #473: the server-priced cash is the character's money (the client's value is never kept).
         if (seeded && seedMoney === 'catalog') {

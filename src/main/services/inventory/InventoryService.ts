@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
@@ -199,6 +200,12 @@ export class InventoryService {
   ) {
     this.rng = opts.rng ?? defaultRng;
     this.now = opts.now ?? Date.now;
+  }
+
+  /** #480: skill cost multiplier from the server's skills catalog ((x2) gives 2, unresolved 1), as in the wizard. */
+  skillCostMultiplier(): (name: string) => 1 | 2 {
+    const map = buildSkillCatalogMap(this.gameDataService.getAll().skills);
+    return (name) => skillMultiplier(map, name);
   }
 
   // ── Balance ────────────────────────────────────────────────────────────────

@@ -1,6 +1,10 @@
 import type { CharacterStats, CharacterSkill } from '@shared/types/character';
-import { STAT_NAMES, BASIC_SKILL_NAMES, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, getSkillCostMultiplier } from './wizardState';
-import { skillCreationCost, SKILL_POINTS_TOTAL } from './compliance';
+import {
+  CREATION_MAX_SKILL_LEVEL, CREATION_SKILL_POINTS, CREATION_STAT_MAX as MAX_STAT, CREATION_STAT_MIN as MIN_STAT,
+  CREATION_STAT_POINTS, creationSkillFloor,
+} from '@shared/data/creationRules';
+import { STAT_NAMES, CULTURAL_LANGUAGE, getSkillCostMultiplier } from './wizardState';
+import { skillCreationCost } from './compliance';
 import { secureRandomInt } from './diceUtils';
 
 /**
@@ -12,10 +16,6 @@ export function randomizeStats(
   current: Partial<CharacterStats>,
   locks: Record<string, boolean>
 ): Partial<CharacterStats> {
-  const TOTAL_BUDGET = 62;
-  const MIN_STAT = 2;
-  const MAX_STAT = 8;
-
   const result = { ...current };
 
   let lockedPoints = 0;
@@ -29,7 +29,7 @@ export function randomizeStats(
     }
   }
 
-  const remainingBudget = TOTAL_BUDGET - lockedPoints;
+  const remainingBudget = CREATION_STAT_POINTS - lockedPoints;
 
   // Initialize all unlocked stats to minimum
   for (const statName of unlockedStats) {
@@ -55,25 +55,26 @@ export function randomizeStats(
 /**
  * Randomize character skills with the 86-point Complete Package budget.
  * Every Level costs points (Basic Skills included); x2 skills cost 2 points per level.
- * Unlocked Basic Skills reset to 2, other unlocked skills to 0; the free cultural language
- * is never changed. Max level 6 at creation. Locked skills are preserved; if they already
- * exceed the budget nothing is distributed (compliance warns).
+ * Unlocked skills reset to their creation floor (Basic Skills 2, the free cultural language 4, others 0). Max level 6
+ * at creation. Locked skills are preserved; if they already exceed the budget nothing is distributed (compliance
+ * reports it). `keepLanguage` (edit mode) leaves the cultural language alone: it may have been raised with IP.
  */
 export function randomizeSkills(
   current: CharacterSkill[],
-  locks: Record<string, boolean>
+  locks: Record<string, boolean>,
+  keepLanguage = false,
 ): CharacterSkill[] {
   const result = current.map((skill) => ({ ...skill }));
 
   const unlockedSkills: CharacterSkill[] = [];
   for (const skill of result) {
-    if (skill.name === CULTURAL_LANGUAGE.name || locks[skill.name]) continue;
-    skill.level = BASIC_SKILL_NAMES.has(skill.name) ? 2 : 0;
+    if ((keepLanguage && skill.name === CULTURAL_LANGUAGE.name) || locks[skill.name]) continue;
+    skill.level = creationSkillFloor(skill.name);
     unlockedSkills.push(skill);
   }
 
   // Distribute the rest randomly (x2 skills cost 2 per level)
-  let pointsToDistribute = SKILL_POINTS_TOTAL - skillCreationCost(result);
+  let pointsToDistribute = CREATION_SKILL_POINTS - skillCreationCost(result);
   while (pointsToDistribute > 0) {
     const availableSkills = unlockedSkills.filter(
       (skill) => skill.level < CREATION_MAX_SKILL_LEVEL && getSkillCostMultiplier(skill.name) <= pointsToDistribute

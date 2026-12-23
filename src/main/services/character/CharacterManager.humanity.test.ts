@@ -9,6 +9,7 @@ import { GameDataService } from '../GameDataService.js';
 import { InventoryService } from '../inventory/InventoryService.js';
 import { CharacterManager } from './CharacterManager.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+import { legalBuild } from '../../../shared/data/__fixtures__/legalCharacter.js';
 
 let root: string;
 let db: DatabaseService;
@@ -17,9 +18,9 @@ let manager: CharacterManager;
 const makeChar = (humanity?: number): CyberpunkCharacter => ({
   name: 'Sheet',
   role: 'Solo',
-  stats: { INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 5, EMP: 6 },
+  ...legalBuild({ BODY: 5, EMP: 6 }),
   hp: { current: 25, max: 25 },
-  skills: [], cyberware: [], gear: [], weapons: [],
+  cyberware: [], gear: [], weapons: [],
   ...(humanity === undefined ? {} : { humanity }),
 });
 

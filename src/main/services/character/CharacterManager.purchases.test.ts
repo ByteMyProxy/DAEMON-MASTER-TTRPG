@@ -15,6 +15,7 @@ import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import {
   SYN_BODY_ARMOR, SYN_PROGRAM_CYBERDECK, SYN_WEAPON_PISTOL, writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { legalBuild } from '../../../shared/data/__fixtures__/legalCharacter.js';
 
 let root: string;
 let db: DatabaseService;
@@ -22,8 +23,8 @@ let manager: CharacterManager;
 
 const base = (o: Partial<CyberpunkCharacter> = {}): CyberpunkCharacter => ({
   name: '[EXAMPLE] Vex', role: 'Solo',
-  stats: { INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 5, EMP: 5 },
-  hp: { current: 25, max: 25 }, skills: [], ...o,
+  ...legalBuild({ BODY: 5, EMP: 5 }),
+  hp: { current: 25, max: 25 }, ...o,
 });
 const pistol = { name: SYN_WEAPON_PISTOL.name, damage: '2d6', type: 'ranged', equipped: true } as never;
 const deck = { name: SYN_PROGRAM_CYBERDECK.name, cost: 0, category: 'Program' };

@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { app, db, gameDataService, campaignManager } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -20,10 +21,10 @@ const coreFile = path.join(getDataDir(), 'expansions', 'cyberpunk-red.json');
 const baseCharacter = {
   name: 'Chrome',
   role: 'Solo',
-  stats: { INT: 5, REF: 7, DEX: 6, TECH: 5, COOL: 6, WILL: 6, LUCK: 5, MOVE: 5, BODY: 6, EMP: 4 },
+  ...legalBuild({ BODY: 6, EMP: 4 }),
   hp: { current: 35, max: 35 },
   humanity: 40,
-  skills: [], cyberware: [], gear: [], weapons: [],
+  cyberware: [], gear: [], weapons: [],
 };
 
 beforeAll(() => {

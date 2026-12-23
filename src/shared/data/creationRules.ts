@@ -1,0 +1,169 @@
+/**
+ * Complete Package creation limits (#480), shared by the wizard and `CharacterManager.create`. Ajv-free, so the
+ * renderer can import it. They apply to a new character only: edits and IP advancement may go past them.
+ */
+import type { CharacterSkill } from '../types/character.js';
+import { CHARACTER_STATS } from './catalogGuards.js';
+import { isSpecialisationBase, normSkillName, parseSpecialised } from '../rules/improvement.js';
+
+/** STAT points and the range of each STAT (Core Rulebook PDF p.79). */
+export const CREATION_STAT_POINTS = 62;
+export const CREATION_STAT_MIN = 2;
+export const CREATION_STAT_MAX = 8;
+
+/** Skill points, the Basic Skill floor and the highest Level of any skill (Core Rulebook PDF p.91). */
+export const CREATION_SKILL_POINTS = 86;
+export const CREATION_BASIC_SKILL_MIN = 2;
+export const CREATION_MAX_SKILL_LEVEL = 6;
+
+/**
+ * Starting Role Ability rank (Core Rulebook PDF p.43). FAQ p.2: it counts as having gained a Rank this many separate
+ * times, so a role with sub-choices (e.g. Medtech specialties) makes one choice per gain. The per-role spread is #312.
+ */
+export const CREATION_ROLE_RANK = 4;
+
+const basic = (name: string, stat: string): CharacterSkill =>
+  ({ name, level: CREATION_BASIC_SKILL_MIN, stat } as CharacterSkill);
+
+export const BASIC_SKILLS: readonly Readonly<CharacterSkill>[] = [
+  basic('Athletics', 'DEX'),
+  basic('Brawling', 'DEX'),
+  basic('Concentration', 'WILL'),
+  basic('Conversation', 'EMP'),
+  basic('Education', 'INT'),
+  basic('Evasion', 'DEX'),
+  basic('First Aid', 'TECH'),
+  basic('Human Perception', 'EMP'),
+  basic('Language (Streetslang)', 'INT'),
+  basic('Local Expert (Your Home)', 'INT'),
+  basic('Perception', 'INT'),
+  basic('Persuasion', 'COOL'),
+  basic('Stealth', 'DEX'),
+];
+
+/** Free Language from Cultural Origin: these Levels cost nothing, the ones above cost points (PDF p.43, p.91). */
+export const CULTURAL_LANGUAGE: Readonly<CharacterSkill> = Object.freeze({
+  name: 'Language (Based on Cultural Origin)',
+  level: 4,
+  stat: 'INT',
+});
+
+/** Lowest creation Level per skill, keyed by `normSkillName`; every other skill may be 0. */
+const FLOORS: ReadonlyMap<string, number> = new Map(
+  [...BASIC_SKILLS, CULTURAL_LANGUAGE].map((s) => [normSkillName(s.name), s.level]),
+);
+
+export function creationSkillFloor(name: string): number {
+  return FLOORS.get(normSkillName(name)) ?? 0;
+}
+
+/**
+ * True for `Base (...)` of a specialised skill whose specialisation cannot be parsed. Such a name misses the catalog
+ * price ((x2) for Martial Arts) while combat still reads it as that skill, so a new character may not have one.
+ */
+function unreadableSpecialisation(name: string): boolean {
+  const trimmed = name.trim();
+  const paren = trimmed.indexOf('(');
+  return paren > 0 && isSpecialisationBase(trimmed.slice(0, paren)) && parseSpecialised(trimmed) === null;
+}
+
+type SkillLevel = { name: string; level: number };
+
+/** Skill points spent: every Level costs its multiplier, Basic Skills included; the free Levels cost nothing. */
+export function skillPointCost(skills: readonly SkillLevel[], multiplierOf: (name: string) => number): number {
+  const language = normSkillName(CULTURAL_LANGUAGE.name);
+  return skills.reduce((sum, s) => {
+    const paid = normSkillName(s.name) === language ? Math.max(0, s.level - CULTURAL_LANGUAGE.level) : s.level;
+    return sum + paid * multiplierOf(s.name);
+  }, 0);
+}
+
+export interface CreationProblem {
+  /** `stats`, `stats.<STAT>`, `skills`, `skills.<name>` or `role_ability_rank`. */
+  field: string;
+  message: string;
+}
+
+function overUnder(value: number, target: number): string {
+  return `${value > target ? 'over' : 'under'} by ${Math.abs(value - target)}`;
+}
+
+function statProblems(stats: unknown): CreationProblem[] {
+  const own = stats !== null && typeof stats === 'object' ? new Map(Object.entries(stats)) : new Map<string, unknown>();
+  const problems: CreationProblem[] = [];
+  let total = 0;
+  for (const name of CHARACTER_STATS) {
+    const value = own.get(name);
+    if (typeof value !== 'number' || !Number.isInteger(value)) {
+      problems.push({ field: `stats.${name}`, message: `${name} needs a whole number` });
+      continue;
+    }
+    total += value;
+    if (value < CREATION_STAT_MIN) {
+      problems.push({ field: `stats.${name}`, message: `${name} is below minimum (${CREATION_STAT_MIN})` });
+    } else if (value > CREATION_STAT_MAX) {
+      problems.push({ field: `stats.${name}`, message: `${name} exceeds maximum (${CREATION_STAT_MAX})` });
+    }
+  }
+  if (total !== CREATION_STAT_POINTS) {
+    problems.unshift({
+      field: 'stats',
+      message: `Stats total is ${total}/${CREATION_STAT_POINTS} (${overUnder(total, CREATION_STAT_POINTS)})`,
+    });
+  }
+  return problems;
+}
+
+function skillProblems(skills: unknown, multiplierOf: (name: string) => number): CreationProblem[] {
+  const problems: CreationProblem[] = [];
+  const levels = new Map<string, SkillLevel>();
+  for (const s of Array.isArray(skills) ? (skills as unknown[]) : []) {
+    const { name, level } = (s ?? {}) as Partial<SkillLevel>;
+    if (typeof name !== 'string' || typeof level !== 'number' || !Number.isInteger(level) || level < 0) {
+      problems.push({ field: 'skills', message: 'Every skill needs a name and a whole level' });
+      continue;
+    }
+    const key = normSkillName(name);
+    if (levels.has(key)) {
+      problems.push({ field: `skills.${name}`, message: `${name} is listed twice` });
+      continue;
+    }
+    levels.set(key, { name, level });
+    if (level > 0 && unreadableSpecialisation(name)) {
+      problems.push({ field: `skills.${name}`, message: `${name} is not a valid specialisation` });
+    }
+    if (level > CREATION_MAX_SKILL_LEVEL) {
+      problems.push({
+        field: `skills.${name}`, message: `${name} exceeds the creation maximum (${CREATION_MAX_SKILL_LEVEL})`,
+      });
+    }
+  }
+  for (const floor of [...BASIC_SKILLS, CULTURAL_LANGUAGE]) {
+    if ((levels.get(normSkillName(floor.name))?.level ?? 0) < floor.level) {
+      problems.push({ field: `skills.${floor.name}`, message: `${floor.name} is below minimum (${floor.level})` });
+    }
+  }
+  const cost = skillPointCost([...levels.values()], multiplierOf);
+  if (cost !== CREATION_SKILL_POINTS) {
+    problems.unshift({
+      field: 'skills',
+      message: `Skill points used: ${cost}/${CREATION_SKILL_POINTS} (${overUnder(cost, CREATION_SKILL_POINTS)})`,
+    });
+  }
+  return problems;
+}
+
+/**
+ * What breaks the creation limits; empty for a legal new character. Input is untrusted: never throws.
+ * `multiplierOf` is the catalog's skill cost multiplier ((x2) skills give 2, unresolved 1).
+ */
+export function creationProblems(
+  character: { stats?: unknown; skills?: unknown; role_ability_rank?: unknown },
+  multiplierOf: (name: string) => number,
+): CreationProblem[] {
+  const problems = [...statProblems(character.stats), ...skillProblems(character.skills, multiplierOf)];
+  if (character.role_ability_rank !== CREATION_ROLE_RANK) {
+    problems.push({ field: 'role_ability_rank', message: `Role Ability rank must be ${CREATION_ROLE_RANK} at creation` });
+  }
+  return problems;
+}

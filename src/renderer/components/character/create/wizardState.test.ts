@@ -28,7 +28,7 @@ describe('wizardState creation skill rules', () => {
     expect(skills).toContainEqual({ name: CULTURAL_NAME, level: 4, stat: 'INT' });
   });
 
-  it('step-2 clear keeps the cultural language at 4, resets basics to 2 and others to 0', () => {
+  it('step-2 clear resets the cultural language to 4, basics to 2 and others to 0', () => {
     const state = {
       ...initialWizardState,
       character: {
@@ -36,7 +36,7 @@ describe('wizardState creation skill rules', () => {
         skills: [
           { name: 'Athletics', level: 5, stat: 'DEX' },
           { name: 'Handgun', level: 3, stat: 'REF' },
-          { name: CULTURAL_NAME, level: 4, stat: 'INT' },
+          { name: CULTURAL_NAME, level: 6, stat: 'INT' },
         ] as CharacterSkill[],
       },
     };
@@ -46,6 +46,15 @@ describe('wizardState creation skill rules', () => {
       { name: 'Handgun', level: 0, stat: 'REF' },
       { name: CULTURAL_NAME, level: 4, stat: 'INT' },
     ]);
+    // Editing keeps the level (it may have been raised with IP).
+    const edited = wizardReducer({ ...state, editing: true }, { type: 'CLEAR_STEP', step: 2 });
+    expect(edited.character.skills).toContainEqual({ name: CULTURAL_NAME, level: 6, stat: 'INT' });
+  });
+
+  it('step-1 clear gives a new character the starting rank 4 and keeps a saved rank (#480)', () => {
+    const state = { ...initialWizardState, character: { ...initialWizardState.character, role_ability_rank: 7 } };
+    expect(wizardReducer(state, { type: 'CLEAR_STEP', step: 1 }).character.role_ability_rank).toBe(4);
+    expect(wizardReducer({ ...state, editing: true }, { type: 'CLEAR_STEP', step: 1 }).character.role_ability_rank).toBe(7);
   });
 
   it('edit-mode fallback (no stored skills) adds the cultural language; stored skills are not given one', () => {

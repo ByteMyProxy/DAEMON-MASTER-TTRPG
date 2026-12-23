@@ -4,6 +4,7 @@ import { LockToggle } from './LockToggle';
 import { ComplianceBadge } from './ComplianceBadge';
 import { STAT_NAMES, isFieldLocked } from './wizardState';
 import { getDerivedValues, STAT_POINTS_TOTAL } from './compliance';
+import { CREATION_ROLE_RANK, CREATION_STAT_MAX, CREATION_STAT_MIN } from '@shared/data/creationRules';
 import type { StepProps } from './WizardShell';
 import type { CharacterStats, CyberpunkRole } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
@@ -12,7 +13,7 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
   const stats = state.character.stats ?? {};
   const role = state.character.role as CyberpunkRole | undefined;
   const roleAbility = role ? ROLE_ABILITIES[role] : undefined;
-  const roleAbilityRank = state.character.role_ability_rank ?? 4;
+  const roleAbilityRank = state.character.role_ability_rank ?? CREATION_ROLE_RANK;
 
   // Calculate points remaining
   const pointsUsed = useMemo(() => {
@@ -63,8 +64,8 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
         {STAT_NAMES.map((stat) => {
           const value = stats[stat] ?? 2;
           const locked = isFieldLocked(state, stat);
-          const canDecrease = value > 2 && !locked;
-          const canIncrease = value < 8 && pointsRemaining > 0 && !locked;
+          const canDecrease = value > CREATION_STAT_MIN && !locked;
+          const canIncrease = value < CREATION_STAT_MAX && pointsRemaining > 0 && !locked;
 
           return (
             <div key={stat} className="flex items-center gap-2">
@@ -145,30 +146,39 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
             <span className="w-40 text-text font-medium">
               {roleAbility.name}
             </span>
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={roleAbilityRank <= 1}
-              onClick={() =>
-                dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank - 1 })
-              }
-            >
-              −
-            </Button>
+            {state.editing && (
+              <Button
+                variant="outline"
+                size="icon"
+                disabled={roleAbilityRank <= 1}
+                onClick={() =>
+                  dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank - 1 })
+                }
+              >
+                −
+              </Button>
+            )}
             <div className="w-10 text-center text-neon-cyan font-bold text-lg">
               {roleAbilityRank}
             </div>
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={roleAbilityRank >= 10}
-              onClick={() =>
-                dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank + 1 })
-              }
-            >
-              +
-            </Button>
+            {state.editing && (
+              <Button
+                variant="outline"
+                size="icon"
+                disabled={roleAbilityRank >= 10}
+                onClick={() =>
+                  dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank + 1 })
+                }
+              >
+                +
+              </Button>
+            )}
           </div>
+          {!state.editing && (
+            <p className="mt-2 text-xs text-text-muted">
+              Every new character starts at rank {CREATION_ROLE_RANK} (Core PDF p.43).
+            </p>
+          )}
         </div>
       )}
     </div>
