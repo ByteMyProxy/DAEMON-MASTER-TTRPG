@@ -31,6 +31,7 @@ export const NETRUN_ERRORS = {
   ANTI_PERSONNEL: 'That Attacker works only on a Netrunner, not on Black ICE.',
   ATTACK_UNKNOWN: 'The imported rulebook data does not say what that attack does.',
   NO_ICE: 'There is no active Black ICE here to act against.',
+  SLIDE_USED: 'You can only try to Slide once per Turn.',
 } as const;
 
 /** Shown when the kit has no viewer (`NetrunState.blind_in_meatspace`). */

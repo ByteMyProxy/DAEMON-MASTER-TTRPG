@@ -61,6 +61,7 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 
 /** The world-state schema's `encounter_log` maximum. */
 const ENCOUNTER_LOG_MAX = 1000;
+const LOG_LINE_MAX = 500;
 const MEAT_LOG = 'MEAT ACTION: no NET Actions this Turn';
 
 const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
@@ -166,10 +167,10 @@ export class NetrunningService {
   }
 
   private validateAndWrite(input: WorldState): WorldState {
-    // A long run keeps its newest log lines: a full log must never block a Turn or a Jack Out
+    // A long run keeps its newest log lines, cut to length: the log must never block a Turn or a Jack Out
     const run = input.netrun_state;
-    const state = run && run.encounter_log?.length > ENCOUNTER_LOG_MAX
-      ? { ...input, netrun_state: { ...run, encounter_log: run.encounter_log.slice(-ENCOUNTER_LOG_MAX) } } : input;
+    const state = run?.encounter_log
+      ? { ...input, netrun_state: { ...run, encounter_log: run.encounter_log.slice(-ENCOUNTER_LOG_MAX).map((l) => l.slice(0, LOG_LINE_MAX)) } } : input;
     if (!validateWorldState(state)) {
       // Ajv detail stays in the server log; the client gets fixed text
       console.error('[netrunning] world state invalid', ajv.errorsText(validateWorldState.errors));
@@ -988,6 +989,7 @@ Return ONLY the JSON array, no markdown fences.`;
     let result!: { success: boolean; log: string; iceRoll: number; playerTotal: number };
     const netrun = await this.change(campaignId, (run, state) => {
       const ice = this.targetIce(run);
+      if (run.slide_failed_this_turn) throw new ConflictError(NETRUN_ERRORS.SLIDE_USED);
       const spent = this.spend(campaignId, run);
       // Skunk
       const penalty = run.status_effects.filter((e) => e.type === 'slide_penalty').reduce((sum, e) => sum + e.value, 0);

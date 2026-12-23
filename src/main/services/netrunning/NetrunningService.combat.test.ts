@@ -197,7 +197,22 @@ describe('Zap and the target', () => {
   });
 });
 
+describe('Slide', () => {
+  it('works once per Turn; the second try is refused before it costs anything', async () => {
+    const id = await dive([node('skunk')]);
+    await service.slidePastICE(id, 0, seq(9));
+    await refused(service.slidePastICE(id, 50), NETRUN_ERRORS.SLIDE_USED);
+    expect((await run(id)).net_actions_remaining).toBe(2);
+  });
+});
+
 describe('Black ICE attacks at the start of a Round (Core PDF p.206)', () => {
+  it('a log line that is too long is cut and never blocks the Turn', async () => {
+    const id = await dive([]);
+    await setRun(id, { encounter_log: ['x'.repeat(600)] });
+    expect((await service.endTurn(id)).encounter_log[0]).toBe('x'.repeat(500));
+  });
+
   it('ICE on the floor and in pursuit rolls ATK + 1d10; a tie or less does nothing', async () => {
     const id = await dive([node('wisp')], [node('raven')]);
     await service.navigateToFloor(id, 1, seq(9, 2));

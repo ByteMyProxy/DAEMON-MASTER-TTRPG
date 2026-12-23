@@ -424,6 +424,11 @@ export async function dispatchNetrunAction(
         console.warn('[netrunning] ice_combat: payload.player_roll must be a number');
         return;
       }
+      // A wrong id must not hit another node
+      if (parsed.payload?.ice_id !== undefined && !isIceId(parsed.payload.ice_id)) {
+        console.warn('[netrunning] ice_combat: payload.ice_id must be a valid ICE id');
+        return;
+      }
       break;
     }
     case 'interface_ability': {

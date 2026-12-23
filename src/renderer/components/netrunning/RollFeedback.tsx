@@ -8,9 +8,9 @@ interface RollFeedbackProps {
 export function RollFeedback({ block }: RollFeedbackProps) {
   if (!block) return null
 
-  const isHit = block.hit === true
-  const isCrit = block.crit
-  const isFumble = block.fumble
+  // A resolved roll shows its result; a natural 10 or 1 is only the headline while the result is not known
+  const result = block.hit !== undefined ? (block.hit ? 'HIT' : 'MISS') : block.crit ? 'CRITICAL' : block.fumble ? 'FUMBLE' : null
+  const color = result === 'HIT' || result === 'CRITICAL' ? '#00FF94' : '#FF2040'
 
   return (
     <motion.div
@@ -44,19 +44,15 @@ export function RollFeedback({ block }: RollFeedbackProps) {
         )}
 
         {/* Result badge */}
-        <motion.span
+        {result && <motion.span
           initial={{ scale: 0 }}
           animate={{ scale: 1 }}
           transition={{ type: 'spring', stiffness: 500, damping: 20, delay: 0.15 }}
           className="text-[11px] font-bold tracking-[0.15em] uppercase px-2 py-0.5 rounded-sm ml-auto"
-          style={{
-            color: isCrit ? '#00FF94' : isFumble ? '#FF2040' : isHit ? '#00FF94' : '#FF2040',
-            backgroundColor: isCrit ? '#00FF9415' : isFumble ? '#FF204015' : isHit ? '#00FF9415' : '#FF204015',
-            border: `1px solid ${isCrit ? '#00FF9430' : isFumble ? '#FF204030' : isHit ? '#00FF9430' : '#FF204030'}`,
-          }}
+          style={{ color, backgroundColor: `${color}15`, border: `1px solid ${color}30` }}
         >
-          {isCrit ? 'CRITICAL' : isFumble ? 'FUMBLE' : isHit ? 'HIT' : 'MISS'}
-        </motion.span>
+          {result}
+        </motion.span>}
       </div>
 
       {/* Label */}

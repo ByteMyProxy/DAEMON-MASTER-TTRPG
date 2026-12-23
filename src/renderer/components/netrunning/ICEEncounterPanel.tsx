@@ -229,11 +229,11 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
           })()}
 
           {error && <div role="alert" className="mb-2 text-[11px] text-[#FF2040]">{error}</div>}
-
-          {/* Roll feedback */}
-          <RollFeedback block={lastRoll} />
         </div>
       )}
+
+      {/* Stays after the roll that took the last ICE out */}
+      {lastRoll && <div className="px-3 pb-3"><RollFeedback block={lastRoll} /></div>}
     </motion.div>
   )
 }

@@ -148,6 +148,17 @@ describe('netrunning panels (#652)', () => {
     });
   });
 
+  it.each([
+    ['a natural 1 that still hits', { hit: true, fumble: true }, 'HIT'],
+    ['a natural 10 that misses', { hit: false, crit: true }, 'MISS'],
+    ['a fumble without a known result', { fumble: true }, 'FUMBLE'],
+  ])('#565: the roll card says what happened, also with no ICE left: %s', (_name, over, badge) => {
+    const block = { label: '[EXAMPLE] Attack', total: 9, stat: 0, skill: 6, modifier: 0, d10: 1, crit: false, fumble: false, ...over };
+    act(() => root.render(createElement(ICEEncounterPanel, { ice: null, interfaceRank: 6, lastRoll: block as never })));
+    expect(container.textContent).toContain('No Active Threat');
+    expect(container.textContent!.match(/HIT|MISS|CRITICAL|FUMBLE/g)).toEqual([badge]);
+  });
+
   it('Slide posts a role roll', async () => {
     api.post.mockResolvedValue(ANSWER);
     await click('Slide');
@@ -208,7 +219,7 @@ describe('GM netrun fences (#652)', () => {
     api.post.mockResolvedValue({});
     const fence = (payload: Record<string, unknown>) => dispatchNetrunAction(A, { action: 'ice_combat', payload });
     await fence({ action: 'attack', program_name: '[EXAMPLE] Sword', ice_id: 'ice-0-0', player_roll: 60 });
-    await fence({ action: 'zap', ice_id: 'bad id' });
+    await fence({ action: 'zap' });
     await fence({ action: 'slide', player_roll: 9 });
     expect(api.post.mock.calls.map(([url, body]) => [url, body])).toEqual([
       { action: 'attack', programName: '[EXAMPLE] Sword', iceId: 'ice-0-0' }, { action: 'zap' }, { action: 'slide', playerRoll: 9 },
@@ -216,9 +227,9 @@ describe('GM netrun fences (#652)', () => {
     expect(pending()).toBeNull();
   });
 
-  it('#565: the old defend and damage fences, a Slide without a total and a Zap as an ability do nothing', async () => {
+  it('#565: the old defend and damage fences, a Slide without a total, a bad ICE id and a Zap as an ability do nothing', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    for (const payload of [{ action: 'defend', player_roll: 9 }, { action: 'damage', player_roll: 9 }, { action: 'slide' }]) {
+    for (const payload of [{ action: 'defend', player_roll: 9 }, { action: 'damage', player_roll: 9 }, { action: 'slide' }, { action: 'zap', ice_id: 'Raven' }]) {
       await dispatchNetrunAction(A, { action: 'ice_combat', payload });
     }
     await dispatchNetrunAction(A, { action: 'interface_ability', payload: { ability: 'zap', player_roll: 9, target_roll: 5 } });
