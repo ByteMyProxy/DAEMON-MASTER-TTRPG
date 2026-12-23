@@ -53,18 +53,20 @@ const STATUS_COLORS: ReadonlyMap<string, string> = new Map(Object.entries({
 
 interface ProgramRowProps {
   program: ActiveProgram
+  /** The whole deck: a second copy of a running Defender stays off. */
+  programs: readonly ActiveProgram[]
   /** Why no NET Action can be spent now, or null. */
   blocked: string | null
   busy?: boolean
   onSwitch: (on: boolean) => void
 }
 
-export function ProgramRow({ program, blocked, busy, onSwitch }: ProgramRowProps) {
+export function ProgramRow({ program, programs, blocked, busy, onSwitch }: ProgramRowProps) {
   const typeColor = TYPE_COLORS.get(program.type) ?? '#8BBFD4'
   const typeBadge = TYPE_BADGES.get(program.type) ?? 'HW'
   const statusColor = STATUS_COLORS.get(program.status ?? 'ready') ?? '#8BBFD4'
   const isDestroyed = program.status === 'destroyed'
-  const activation = activationProblem(program)
+  const activation = activationProblem(program, programs)
   const canDeactivate = deactivationProblem(program) === null
   const reason = blocked ?? (canDeactivate ? null : activation)
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
@@ -114,6 +116,7 @@ export function ProgramRow({ program, blocked, busy, onSwitch }: ProgramRowProps
           onClick={() => onSwitch(!canDeactivate)}
           disabled={busy || reason !== null}
           title={reason ?? (program.status !== 'derezzed' ? '1 NET Action'
+            : program.used_this_run ? 'Derezzed for the rest of this Netrun (1 NET Action to deactivate)'
             : `Deactivate, then activate again${program.used_this_round ? ' next Round' : ''} for full REZ (1 NET Action each)`)}
           aria-label={`${canDeactivate ? 'Deactivate' : 'Activate'} ${program.name}`}
           className="text-[9px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm shrink-0 border transition-[filter] enabled:hover:brightness-150 disabled:opacity-40"

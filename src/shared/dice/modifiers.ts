@@ -30,15 +30,17 @@ const REQUEST_SUM = Object.freeze([-20, 20] as const);
 /**
  * Server provider sources (#470): at most one term each per pool, added after the request terms are bounded, so a
  * server-built applied list (`applied_modifiers`, a PLAYER_ROLL fence, a chat roll context) is read under the applied
- * bounds below: the request bounds widened by these terms' extremes (aimed -8 + Mortally Wounded -4; Excellent +1).
+ * bounds below: the request bounds widened by these terms' extremes (aimed -8 + Mortally Wounded -4; Excellent +1,
+ * and a Booster stack of up to two `program` terms, #564).
  */
-const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality']);
+const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality', 'program', 'program']);
 const PROVIDER_MIN = AIMED_SHOT_MODIFIER + Math.min(WOUND_ACTION_PENALTY.serious, WOUND_ACTION_PENALTY.mortal);
-const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER;
+const TERM_MAX = 10;
+const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER + 2 * TERM_MAX;
 
 export const MODIFIER_LIMITS = Object.freeze({
   count: REQUEST_COUNT,
-  value: Object.freeze([-10, 10] as const),
+  value: Object.freeze([-TERM_MAX, TERM_MAX] as const),
   sum: REQUEST_SUM,
   label: 60,
   /** Applied (server-built) lists: request count + one term per provider source. */

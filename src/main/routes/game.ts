@@ -1,3 +1,4 @@
+import { INTERFACE_ABILITIES } from '../../shared/netrunning/programEffects.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
@@ -153,6 +154,8 @@ function parseModifiers(
 // #471: `dv` is optional (absent -> no `success` in the answer) and `gm` terms are accepted here only (`allowGm`).
 // #652: `role_ability: true` is a role-ability check (Interface, Charismatic Impact, ...): 1d10 + rank (`skill`), no
 // STAT, `program` terms accepted; with a campaign the server adds the wound term.
+// #564: `interface_ability` (role ability of a campaign) also adds the Rezzed Boosters of the active run; then client
+// `program` terms are refused.
 router.post('/roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
@@ -164,6 +167,10 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     const roleAbility = Object.hasOwn(body, 'role_ability');
     if (roleAbility && body.role_ability !== true) throw new ValidationError('role_ability must be true');
     if (roleAbility && (hasStatName || Object.hasOwn(body, 'stat'))) throw new ValidationError('role_ability takes no STAT');
+    const interfaceAbility = Object.hasOwn(body, 'interface_ability')
+      ? validateOneOf(body.interface_ability, INTERFACE_ABILITIES, `interface_ability must be one of: ${INTERFACE_ABILITIES.join(', ')}`)
+      : undefined;
+    if (interfaceAbility !== undefined && (!roleAbility || !hasCampaign)) throw new ValidationError('interface_ability requires role_ability and campaign_id');
     if (hasStatName && !hasCampaign) throw new ValidationError('stat_name requires campaign_id');
     // A client `stat` never pairs with the server-derived terms (wound) of a campaign roll
     if (hasCampaign && !hasStatName && !roleAbility) throw new ValidationError('stat_name is required with campaign_id');
@@ -175,11 +182,11 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     const validStat = roleAbility ? 0 : statName === undefined ? validateStat(stat, 'stat') : undefined;
     const validSkill = validateSkillLevel(skill, 'skill');
     const validDv = Object.hasOwn(body, 'dv') ? validatePositiveNumber(dv, 'dv') : undefined;
-    const resolved = parseModifiers(body, svc, { allowGm: true, allowProgram: roleAbility });
+    const resolved = parseModifiers(body, svc, { allowGm: true, allowProgram: roleAbility && interfaceAbility === undefined });
 
     if (campaignId !== undefined) {
       res.json(await svc.combatService.characterRoll(campaignId, {
-        ...(statName !== undefined ? { statName } : { roleAbility: true }), skill: validSkill, dv: validDv, terms: resolved,
+        ...(statName !== undefined ? { statName } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved,
       }));
       return;
     }

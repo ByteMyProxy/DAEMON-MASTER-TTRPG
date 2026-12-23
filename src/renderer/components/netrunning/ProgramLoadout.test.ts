@@ -34,7 +34,7 @@ afterEach(() => {
 describe('ProgramLoadout', () => {
   it('two copies of one program: each button switches its own copy, without a duplicate-key warning', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    show([program('p1', { status: 'rezzed' }), program('p2')]);
+    show([program('p1', { status: 'rezzed', type: 'booster' }), program('p2', { type: 'booster' })]);
     expect(buttons().map((b) => b.textContent)).toEqual(['OFF', 'REZ']);
     act(() => { buttons()[0].click(); buttons()[1].click(); });
     expect(onSwitch.mock.calls).toEqual([['p1', false], ['p2', true]]);
@@ -48,6 +48,13 @@ describe('ProgramLoadout', () => {
       program('p3', { type: 'hardware' }), program('p4', { status: 'destroyed' }),
     ]);
     expect(buttons().map((b) => b.getAttribute('aria-label'))).toEqual(['Deactivate [EXAMPLE] Wall']);
+  });
+
+  it('a second Defender copy waits for the first; one used up in this Netrun can only be switched off (#564)', () => {
+    show([program('p1', { status: 'derezzed', used_this_run: true }), program('p2')]);
+    expect(buttons().map((b) => b.disabled)).toEqual([false, true]);
+    expect(buttons()[0].title).toContain('for the rest of this Netrun');
+    expect(buttons()[1].title).toBe(NETRUN_ERRORS.DEFENDER_RUNNING);
   });
 
   it('a used copy and a Turn without NET Actions disable the button and say why', () => {

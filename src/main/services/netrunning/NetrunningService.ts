@@ -19,9 +19,10 @@ import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import type { CyberdeckLoadout } from '../../../shared/types/session.js';
 import { rollPool, rollD10, rollD6, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
-import { sumModifiers } from '../../../shared/dice/modifiers.js';
+import { sumModifiers, type RollModifier } from '../../../shared/dice/modifiers.js';
 import type { GameDataService } from '../GameDataService.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
+import { boosterTerms, brainArmor, readProgramEffect } from '../../../shared/netrunning/programEffects.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
 import { CombatService } from '../combat/CombatService.js';
@@ -29,7 +30,7 @@ import { EncounterService } from '../combat/EncounterService.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
-  NETRUN_ERRORS, activationProblem, activeSpeedBonus, attackerReady, deactivationProblem, freshForRound, interfaceRank, netActionsForRank,
+  NETRUN_ERRORS, activationProblem, attackerReady, deactivationProblem, freshForRound, interfaceRank, netActionsForRank,
   netrunningKit, sameProgram, spendNetActions, usedCopies, withProgramIds, type KitRow, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
@@ -103,8 +104,14 @@ export class NetrunningService {
    * world-state character the HP write is skipped and one fixed line is logged; the tally still counts the damage.
    * Brain damage and fire never ablate, so there is no `finalize()`.
    */
-  private hurt(campaignId: string, state: WorldState, rawAmount: number, kind: 'brain' | 'direct', log: string[]): number {
-    const amount = Number.isFinite(rawAmount) ? Math.min(MAX_HIT_AMOUNT, Math.max(0, Math.trunc(rawAmount))) : 0;
+  private hurt(campaignId: string, state: WorldState, rawAmount: number, kind: 'brain' | 'direct', log: string[], programs: readonly ActiveProgram[] = []): number {
+    let amount = Number.isFinite(rawAmount) ? Math.min(MAX_HIT_AMOUNT, Math.max(0, Math.trunc(rawAmount))) : 0;
+    const armor = kind === 'brain' && amount > 0 ? brainArmor(programs, this.program) : null;
+    if (armor) {
+      const left = Math.max(0, amount - armor.value);
+      log.push(`${armor.name} absorbs ${amount - left} brain damage (${amount} → ${left})`);
+      amount = left;
+    }
     if (amount === 0) return 0;
     if (!state.character) {
       log.push(NO_CHARACTER_HP_LOG);
@@ -113,6 +120,8 @@ export class NetrunningService {
     this.combatService.applyHitToPlayer(campaignId, state, { kind, damage: { amount } });
     return amount;
   }
+
+  private readonly program = (name: string) => this.gameDataService.getProgramByName(name);
 
   private static addToTally(tally: number, amount: number): number {
     return Math.min(MAX_BRAIN_DAMAGE_TALLY, tally + amount);
@@ -723,7 +732,7 @@ Return ONLY the JSON array, no markdown fences.`;
       if (ice.status !== 'active' || ice.met !== undefined || !next.active) continue;
       if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
       const id = this.nodeId(ice);
-      const mine = this.interfaceRoll(state, next, rng) + activeSpeedBonus(next.programs);
+      const mine = this.interfaceRoll(state, next, rng, boosterTerms(next.programs, 'speed', this.program));
       const theirs = ice.spd + rollD10(rng);
       const caught = theirs > mine;
       next = {
@@ -751,7 +760,7 @@ Return ONLY the JSON array, no markdown fences.`;
   ): { netrun: NetrunState; damage: number } {
     const hit = this.applyICEHitEffect(ice, netrun.programs, turn, rng);
     const burning = netrun.status_effects.some((e) => e.type === 'cyberdeck_fire');
-    const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines);
+    const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines, hit.updatedPrograms);
     return {
       damage,
       netrun: {
@@ -770,13 +779,13 @@ Return ONLY the JSON array, no markdown fences.`;
    * The server's own Interface Check, used when the caller sent no total (#652): 1d10 + the role rank + the
    * character's wound term (FAQ p.2). No STAT is in the check (Core PDF p.199), so a STAT penalty (Liche) never lowers it.
    */
-  private interfaceRoll(state: WorldState, netrun: NetrunState, rng?: RngFn): number {
-    return rollPool(0, netrun.interface_rank, sumModifiers(this.combatService.woundTerms(state)), rng).total;
+  private interfaceRoll(state: WorldState, netrun: NetrunState, rng?: RngFn, terms: readonly RollModifier[] = []): number {
+    return rollPool(0, netrun.interface_rank, sumModifiers([...this.combatService.woundTerms(state), ...terms]), rng).total;
   }
 
   /**
    * Applies the correct hit effect for each ICE type (RAG/PDF-verified).
-   * Returns brain damage after Armor interception, new status effects, updated programs,
+   * Returns brain damage before Armor (`hurt` applies it), new status effects, updated programs,
    * log lines describing the effects, and a forceJackOut flag (Giant only).
    */
   private applyICEHitEffect(
@@ -916,18 +925,10 @@ Return ONLY the JSON array, no markdown fences.`;
       }
     }
 
-    // Armor (rezzed): lowers ALL brain damage by 4 (min 0) — applies to Black ICE too
-    let finalBrainDmg = rawBrainDmg;
-    const armor = updatedPrograms.find(p => p.name === 'Armor' && p.status === 'rezzed');
-    if (armor && finalBrainDmg > 0) {
-      const absorbed = Math.min(4, finalBrainDmg);
-      finalBrainDmg = Math.max(0, finalBrainDmg - 4);
-      logLines.push(`Armor absorbs ${absorbed} brain damage (${rawBrainDmg} → ${finalBrainDmg})`);
-    }
     // Shield (rezzed): blocks first Non-Black ICE brain damage only — not applicable here (all ICE are Black ICE)
     // Flak (rezzed): reduces Non-Black ICE ATK programs to 0 — not applicable here
 
-    return { brainDmg: finalBrainDmg, logLines, statusEffects: newStatusEffects, updatedPrograms, forceJackOut };
+    return { brainDmg: rawBrainDmg, logLines, statusEffects: newStatusEffects, updatedPrograms, forceJackOut };
   }
 
   async resolveICEEncounter(
@@ -1083,7 +1084,7 @@ Return ONLY the JSON array, no markdown fences.`;
         // Spend the attacker program first (applies regardless of hit/miss)
         const programsAfterAtk = attackingProgram
           ? netrun.programs.map((p) => p.id === attackingProgram.id
-              ? { ...p, status: 'spent' as const, used_this_round: true }
+              ? this.used({ ...p, status: 'spent' })
               : p)
           : netrun.programs;
 
@@ -1131,9 +1132,13 @@ Return ONLY the JSON array, no markdown fences.`;
 
   /** Activates a Booster or Defender for one NET Action: it runs at full REZ, a restored Derezzed one too (Core PDF p.202). */
   rezzProgram(campaignId: string, target: ProgramTarget): Promise<{ program: ActiveProgram; netrun: NetrunState }> {
-    return this.switchProgram(campaignId, target, activationProblem, 'REZ', 'activated', (p) => ({
-      ...p, status: 'rezzed', used_this_round: true, rez: p.rez ? { ...p.rez, current: p.rez.max } : p.rez,
+    return this.switchProgram(campaignId, target, activationProblem, 'REZ', 'activated', (p) => this.used({
+      ...p, status: 'rezzed', rez: p.rez ? { ...p.rez, current: p.rez.max } : p.rez,
     }));
+  }
+
+  private used(p: ActiveProgram): ActiveProgram {
+    return { ...p, used_this_round: true, ...(readProgramEffect(this.program(p.name)).oncePerRun ? { used_this_run: true } : {}) };
   }
 
   /** Deactivates a running program for one NET Action. A Derezzed one still counts as running (Core PDF p.202). */
@@ -1145,7 +1150,7 @@ Return ONLY the JSON array, no markdown fences.`;
   private async switchProgram(
     campaignId: string,
     target: ProgramTarget,
-    problem: (p: ActiveProgram) => string | null,
+    problem: (p: ActiveProgram, all: readonly ActiveProgram[]) => string | null,
     tag: string,
     done: string,
     change: (p: ActiveProgram) => ActiveProgram,
@@ -1154,9 +1159,9 @@ Return ONLY the JSON array, no markdown fences.`;
     let program: ActiveProgram | undefined;
     const netrun = await this.change(campaignId, (run) => {
       const copies = run.programs.filter((p) => (target.id === undefined || p.id === target.id) && (target.name === undefined || sameProgram(p.name, target.name)));
-      const copy = copies.find((p) => problem(p) === null) ?? copies[0];
+      const copy = copies.find((p) => problem(p, run.programs) === null) ?? copies[0];
       if (!copy) throw new NotFoundError('Program');
-      const refused = problem(copy);
+      const refused = problem(copy, run.programs);
       if (refused) throw new ConflictError(refused);
       const spent = this.spend(campaignId, run);
       const changed = change(copy);

@@ -12,12 +12,13 @@ import { GameDataService } from '../GameDataService.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import { __queueSize, readJson, writeJsonAtomic } from '../../utils/json.js';
 import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
-import { SYN_ICE, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_ICE, SYN_PROGRAM_BOOSTER, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { ICENode, ICEType, NetrunState } from '../../../shared/types/netrun.js';
 import type { WorldState } from '../../../shared/types/session.js';
 
 const RANK = 4; // 3 NET Actions
+const SPRINT = { ...SYN_PROGRAM_BOOSTER, name: '[EXAMPLE] Sprint', effect: 'Increases Speed by +3 while it runs.' };
 const WISP = SYN_ICE.wisp.stats;
 
 let dir: string;
@@ -32,7 +33,7 @@ beforeEach(() => {
   db = new DatabaseService(path.join(dir, 'test.sqlite'));
   campaigns = new CampaignManager(db, dir);
   encounters = new EncounterService(db);
-  writeSyntheticCore(path.join(dir, 'expansions'));
+  writeSyntheticCore(path.join(dir, 'expansions'), { programs: [...SYNTHETIC_CORE.programs, SPRINT] });
   const gds = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
   gds.init();
   service = new NetrunningService(db, campaigns, llm, gds, dir);
@@ -122,11 +123,12 @@ describe('meeting Black ICE (Core PDF p.206)', () => {
     await service.navigateToFloor(id, 0, seq());
   });
 
-  it('a rezzed Speedy Gonzalvez raises the runner in the ambush', async () => {
+  it('a rezzed Speed Booster raises the runner in the ambush, two copies twice (#564)', async () => {
     const id = await dive([], [node('wisp')]);
-    await setRun(id, { programs: [{ name: 'Speedy Gonzalvez', type: 'booster', active: true, status: 'rezzed', rez: { current: 7, max: 7 } }] });
+    const sprint = { name: SPRINT.name, type: 'booster' as const, active: false, status: 'rezzed' as const, rez: { current: 7, max: 7 } };
+    await setRun(id, { programs: [sprint, sprint] });
     const state = await service.navigateToFloor(id, 1, seq(2, 3));
-    expect(state.encounter_log.at(-1)).toContain(`You ${RANK + 2 + 2} vs`);
+    expect(state.encounter_log.at(-1)).toContain(`You ${RANK + 2 + 6} vs`);
   });
 
   it('the runner\'s wounds lower the check', async () => {

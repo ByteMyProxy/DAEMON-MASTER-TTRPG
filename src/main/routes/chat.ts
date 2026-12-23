@@ -308,7 +308,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       // #395: every pursuer acts; the GM sees the first 20 names (pursuing_ice) and the count of the rest
       ...(pursuitMore > 0 ? { pursuing_ice_more: pursuitMore } : {}),
       status_effects: netrunState.status_effects,
-      programs: netrunState.programs.map(({ id, name, type, status, rez, used_this_round }) => ({ id, name, type, status, rez, ...(used_this_round ? { used_this_round: true } : {}) })),
+      programs: netrunState.programs.map(({ id, name, type, status, rez, used_this_round, used_this_run }) => ({
+        id, name, type, status, rez, ...(used_this_round ? { used_this_round: true } : {}), ...(used_this_run ? { used_this_run: true } : {}),
+      })),
       floors: netrunState.floors.map(({ level, floor_type, ice, files, controls }) => ({
         level, floor_type,
         // id lets the GM target one of several same-name nodes and read id-keyed status_effects sources (#369)

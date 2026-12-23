@@ -17,6 +17,9 @@ import { ICEEncounterPanel } from './ICEEncounterPanel';
 import { useInterfaceRollStore } from '@/state/interfaceRollStore';
 import { dispatchNetrunAction, useNetrunningStore } from '@/state/netrunningStore';
 import { useCampaignStore } from '@/state/campaignStore';
+import { useCatalogStore } from '@/state/catalogStore';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
+import { SYN_PROGRAM_BOOSTER } from '@shared/data/__fixtures__/syntheticCatalog';
 import { useDiceStore } from '@/state/diceStore';
 import type { Campaign } from '@shared/types/campaign';
 import type { ICENode, NetrunState } from '@shared/types/netrun';
@@ -81,8 +84,20 @@ describe('netrunning panels (#652)', () => {
   it('an ability posts a role roll and the chip is the server block with its wound term', async () => {
     api.post.mockResolvedValue(ANSWER);
     await click('Backdoor');
-    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, skill: 6, campaign_id: A }, expect.any(AbortSignal));
+    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, skill: 6, campaign_id: A, interface_ability: 'backdoor' }, expect.any(AbortSignal));
     expect(pending()).toMatchObject({ label: 'Backdoor — Interface', total: 9, stat: 0, skill: 6, modifiers: [WOUND] });
+  });
+
+  it('#564: the badge shows a Rezzed Booster by its catalog text, on its own ability only', () => {
+    const row = SYN_PROGRAM_BOOSTER;
+    setCatalogSnapshot({ programs: [row] } as never);
+    const copy = (id: string, status: string) => ({ id, name: row.name, type: 'booster', active: false, status });
+    act(() => {
+      useCatalogStore.setState({ snapshotVersion: 'test-564' });
+      useNetrunningStore.setState({ state: dive({ programs: [copy('p1', 'rezzed'), copy('p2', 'rezzed'), copy('p3', 'ready')] as never }) });
+    });
+    expect(buttons('Pathfinder')[0].textContent).toContain('+6');
+    expect(buttons('Backdoor')[0].textContent).not.toContain('+');
   });
 
   it('an attack sends the program bonus as program terms of at most 10', async () => {

@@ -10,6 +10,8 @@
  *    skill with no usable linked STAT, or an unknown skill, uses the GM STAT at the sheet level (else 0); with no
  *    GM STAT it is refused. A STAT-only request is a STAT check at level 0. Server checks go to POST /api/game/roll.
  */
+import { abilityIn } from '@shared/netrunning/programEffects';
+import type { InterfaceAbility } from '@shared/netrunning/programEffects';
 import type { RollRequestBlock } from '@shared/types/chat';
 import type { RollModifier } from '@shared/dice/modifiers';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -36,7 +38,7 @@ export type RollNowPlan =
     /** The GM-named STAT when the linked STAT replaced it. */
     gmStatIgnored?: CprStat;
   }
-  | { kind: 'role'; label: string; rank: number; modifiers: RollModifier[]; dv?: number }
+  | { kind: 'role'; label: string; rank: number; modifiers: RollModifier[]; dv?: number; ability?: InterfaceAbility }
   | { kind: 'raw'; label: string; count: number; sides: 6 | 10; dv?: number }
   | { kind: 'percentile'; label: string; dv?: number }
   | { kind: 'refused'; error: string };
@@ -95,7 +97,10 @@ export function planRollNow(
   }
 
   const rank = roleRank(char, skillName);
-  if (rank !== undefined) return withDv({ kind: 'role' as const, label, rank, modifiers });
+  if (rank !== undefined) {
+    const ability = skillName.trim().toLowerCase() === 'interface' ? abilityIn(label) : undefined;
+    return withDv({ kind: 'role' as const, label, rank, modifiers, ...(ability ? { ability } : {}) });
+  }
 
   const want = skillName.trim().toLowerCase();
   const sheet = Array.isArray(char.skills)
@@ -117,7 +122,7 @@ export function planRollNow(
 export function rollNowBody(plan: Extract<RollNowPlan, { kind: 'server' | 'role' }>, campaignId: string): Record<string, unknown> {
   const terms = plan.modifiers.map((t) => ({ source: 'gm' as const, label: t.label, value: t.value }));
   return plan.kind === 'role'
-    ? roleRollBody({ campaignId, rank: plan.rank, dv: plan.dv, terms })
+    ? roleRollBody({ campaignId, rank: plan.rank, dv: plan.dv, terms, ability: plan.ability })
     : diceTrayRollBody({ campaignId, statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms });
 }
 

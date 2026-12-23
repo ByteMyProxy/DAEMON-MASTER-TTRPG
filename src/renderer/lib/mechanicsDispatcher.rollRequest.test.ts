@@ -84,6 +84,11 @@ describe('PLAYER_ROLL parsing (#468)', () => {
     expect(parsePlayerRollFence(playerFence({ ...base, modifiers: terms }))!.modifiers).toEqual(terms);
   });
 
+  it('#564: keeps a request sum of +20 beside a stack of Boosters', () => {
+    const terms = [['gm', 10], ['gm', 10], ['program', 10], ['program', 6]].map(([source, value]) => ({ source, label: '[EXAMPLE] T', value }));
+    expect(parsePlayerRollFence(playerFence({ ...base, modifiers: terms }))!.modifiers).toEqual(terms);
+  });
+
   it('drops all terms when the sum is outside the applied bounds', () => {
     const terms = Array.from({ length: 4 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: -10 }));
     expect(parsePlayerRollFence(playerFence({ ...base, modifiers: terms }))!.modifiers).toBeUndefined();

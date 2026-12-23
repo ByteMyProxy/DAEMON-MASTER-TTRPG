@@ -40,6 +40,7 @@ export function ProgramLoadout({ programs, blocked, busy, onSwitch, slotsUsed, t
           >
             <ProgramRow
               program={prog}
+              programs={programs}
               blocked={blocked}
               busy={busy}
               onSwitch={(on) => { if (prog.id) onSwitch(prog.id, on) }}
