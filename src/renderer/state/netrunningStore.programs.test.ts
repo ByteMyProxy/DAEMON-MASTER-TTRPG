@@ -27,7 +27,7 @@ beforeEach(() => {
 describe('program_update', () => {
   it.each([
     [{ program_name: '[EXAMPLE] Wall', status: 'rezzed' }, 'rezz', { programName: '[EXAMPLE] Wall' }],
-    [{ program_name: '[EXAMPLE] Wall', program_id: 'p2', status: 'deactivated' }, 'deactivate', { programId: 'p2' }],
+    [{ program_name: '[EXAMPLE] Wall', program_id: 'p2', status: 'deactivated' }, 'deactivate', { programId: 'p2', programName: '[EXAMPLE] Wall' }],
   ])('%j', async (payload, route, body) => {
     await dispatchNetrunAction(A, { action: 'program_update', payload });
     expect(api.post.mock.calls).toEqual([[`/api/netrunning/${route}-program/${A}`, body]]);

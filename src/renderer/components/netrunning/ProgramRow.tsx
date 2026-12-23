@@ -55,10 +55,11 @@ interface ProgramRowProps {
   program: ActiveProgram
   /** Why no NET Action can be spent now, or null. */
   blocked: string | null
+  busy?: boolean
   onSwitch: (on: boolean) => void
 }
 
-export function ProgramRow({ program, blocked, onSwitch }: ProgramRowProps) {
+export function ProgramRow({ program, blocked, busy, onSwitch }: ProgramRowProps) {
   const typeColor = TYPE_COLORS.get(program.type) ?? '#8BBFD4'
   const typeBadge = TYPE_BADGES.get(program.type) ?? 'HW'
   const statusColor = STATUS_COLORS.get(program.status ?? 'ready') ?? '#8BBFD4'
@@ -111,8 +112,9 @@ export function ProgramRow({ program, blocked, onSwitch }: ProgramRowProps) {
       {(canDeactivate || activation !== NETRUN_ERRORS.PROGRAM_KIND) && !isDestroyed && (
         <button
           onClick={() => onSwitch(!canDeactivate)}
-          disabled={reason !== null}
-          title={reason ?? (program.status === 'derezzed' ? 'Deactivate, then activate again for full REZ (1 NET Action each)' : '1 NET Action')}
+          disabled={busy || reason !== null}
+          title={reason ?? (program.status !== 'derezzed' ? '1 NET Action'
+            : `Deactivate, then activate again${program.used_this_round ? ' next Round' : ''} for full REZ (1 NET Action each)`)}
           aria-label={`${canDeactivate ? 'Deactivate' : 'Activate'} ${program.name}`}
           className="text-[9px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm shrink-0 border transition-[filter] enabled:hover:brightness-150 disabled:opacity-40"
           style={{ color: typeColor, borderColor: `${typeColor}50`, backgroundColor: `${typeColor}10` }}

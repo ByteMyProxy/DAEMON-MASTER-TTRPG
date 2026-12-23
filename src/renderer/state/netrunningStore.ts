@@ -296,7 +296,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     try {
       const data = await apiClient.post<{ netrun_state: NetrunState }>(
         `/api/netrunning/${on ? 'rezz' : 'deactivate'}-program/${campaignId}`,
-        'id' in target ? { programId: target.id } : { programName: target.name }
+        { programId: target.id, programName: target.name }
       );
       applyDive(campaignId, data.netrun_state);
     } catch (err) {
@@ -512,7 +512,7 @@ export async function dispatchNetrunAction(
     }
     case 'program_update': {
       const progId = parsed.payload?.program_id;
-      const target = typeof progId === 'string' ? { id: progId } : { name: parsed.payload?.program_name as string };
+      const target = { name: parsed.payload?.program_name as string, ...(typeof progId === 'string' ? { id: progId } : {}) };
       const progStatus = parsed.payload?.status as string;
       if (progStatus === 'rezzed' || progStatus === 'deactivated') {
         await store.switchProgram(campaignId, target, progStatus === 'rezzed');

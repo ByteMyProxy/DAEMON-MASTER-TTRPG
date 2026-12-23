@@ -15,12 +15,13 @@ interface ProgramLoadoutProps {
   programs: ActiveProgram[]
   /** Why no NET Action can be spent now, or null. */
   blocked: string | null
+  busy?: boolean
   onSwitch: (id: string, on: boolean) => void
   slotsUsed: number
   totalSlots: number
 }
 
-export function ProgramLoadout({ programs, blocked, onSwitch, slotsUsed, totalSlots = 7 }: ProgramLoadoutProps) {
+export function ProgramLoadout({ programs, blocked, busy, onSwitch, slotsUsed, totalSlots = 7 }: ProgramLoadoutProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -40,6 +41,7 @@ export function ProgramLoadout({ programs, blocked, onSwitch, slotsUsed, totalSl
             <ProgramRow
               program={prog}
               blocked={blocked}
+              busy={busy}
               onSwitch={(on) => { if (prog.id) onSwitch(prog.id, on) }}
             />
           </motion.div>

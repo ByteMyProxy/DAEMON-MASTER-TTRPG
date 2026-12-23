@@ -162,8 +162,8 @@ export function createNetrunningRouter(service: NetrunningService): Router {
         validateCampaignId(campaignId);
         const { programId, programName } = req.body;
         if (programId !== undefined) validateString(programId, 'Program id', 20);
-        else validateString(programName, 'Program name', 100);
-        const result = await service[method](campaignId, programId !== undefined ? { id: programId } : { name: programName });
+        if (programId === undefined || programName !== undefined) validateString(programName, 'Program name', 100);
+        const result = await service[method](campaignId, { id: programId, name: programName });
         res.json({ program: result.program, netrun_state: result.netrun });
       } catch (error) {
         next(error);

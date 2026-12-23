@@ -30,7 +30,7 @@ import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
   NETRUN_ERRORS, activationProblem, activeSpeedBonus, attackerReady, deactivationProblem, freshForRound, interfaceRank, netActionsForRank,
-  netrunningKit, spendNetActions, usedCopies, type KitRow, type ProgramTarget,
+  netrunningKit, sameProgram, spendNetActions, usedCopies, withProgramIds, type KitRow, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
@@ -368,8 +368,7 @@ export class NetrunningService {
     return {
       ...state,
       floors,
-      // Pre-#563 runs: a copy without an id gets one by its place, the same on every read
-      programs: (state.programs ?? []).map((p, i) => (p.id ? p : { ...p, id: `p${i + 1}` })),
+      programs: withProgramIds(state.programs ?? []),
       brain_damage: state.brain_damage ?? 0,
       pursuing_ice: this.pursuingNames(floors),
       scouted_floors: state.scouted_floors ?? [],
@@ -1075,16 +1074,16 @@ Return ONLY the JSON array, no markdown fences.`;
         // Resolve attacking program before hit/miss — activation spends it regardless of outcome
         // (CPR p.201: each program can only be activated once per Meatspace Round)
         const attackers = action === 'attack' ? netrun.programs.filter(attackerReady) : [];
-        const attackingProgram = programName ? attackers.find((p) => p.name === programName) : attackers[0];
+        const attackingProgram = programName ? attackers.find((p) => sameProgram(p.name, programName)) : attackers[0];
         if (action === 'attack' && programName && !attackingProgram) {
-          if (!netrun.programs.some((p) => p.name === programName)) throw new NotFoundError('Program');
+          if (!netrun.programs.some((p) => sameProgram(p.name, programName))) throw new NotFoundError('Program');
           throw new ConflictError(NETRUN_ERRORS.NO_ATTACKER);
         }
 
         // Spend the attacker program first (applies regardless of hit/miss)
         const programsAfterAtk = attackingProgram
           ? netrun.programs.map((p) => p.id === attackingProgram.id
-              ? { ...p, status: 'spent' as const }
+              ? { ...p, status: 'spent' as const, used_this_round: true }
               : p)
           : netrun.programs;
 
@@ -1142,7 +1141,7 @@ Return ONLY the JSON array, no markdown fences.`;
     return this.switchProgram(campaignId, target, deactivationProblem, 'DEACTIVATE', 'deactivated', (p) => ({ ...p, status: 'ready' }));
   }
 
-  /** Changes one copy: the id names it; a name (GM fence) takes the first copy the change is possible for. */
+  /** Changes one copy: the id names it (with a name too, both must match); a name alone takes the first copy the change is possible for. */
   private async switchProgram(
     campaignId: string,
     target: ProgramTarget,
@@ -1154,7 +1153,7 @@ Return ONLY the JSON array, no markdown fences.`;
     await this.validateCampaign(campaignId);
     let program: ActiveProgram | undefined;
     const netrun = await this.change(campaignId, (run) => {
-      const copies = run.programs.filter((p) => ('id' in target ? p.id === target.id : p.name === target.name));
+      const copies = run.programs.filter((p) => (target.id === undefined || p.id === target.id) && (target.name === undefined || sameProgram(p.name, target.name)));
       const copy = copies.find((p) => problem(p) === null) ?? copies[0];
       if (!copy) throw new NotFoundError('Program');
       const refused = problem(copy);
@@ -1585,7 +1584,8 @@ Return ONLY the JSON array, no markdown fences.`;
         if (left === null) throw new ConflictError(NETRUN_ERRORS.NO_NET_ACTIONS);
         // Program list: the owned deck's loadout entry, else its equipped programs. No character row: loadout, else gear.
         const loadout = state.cyberdeck_loadout ?? [];
-        const wantedDeck = owned ? owned.deck : deckName;
+        const wantedDeck = (owned ? owned.deck : deckName) || undefined;
+        if (sameTurn?.turn_action === 'net' && sameTurn.deck !== wantedDeck) throw new ConflictError(NETRUN_ERRORS.DECK_SWITCH);
         const deckEntry = wantedDeck
           ? loadout.find((d) => d.deck === wantedDeck)
           : !owned && loadout.length === 1 ? loadout[0] : null;
@@ -1610,6 +1610,7 @@ Return ONLY the JSON array, no markdown fences.`;
           net_actions_remaining: left,
           turn_action: 'net',
           turn_key: key,
+          deck: wantedDeck,
           net_actions_per_turn: netActions,
           encounter_log: ['Jacked in (1 NET Action).'],
           brain_damage: state.netrun_state?.brain_damage ?? 0,

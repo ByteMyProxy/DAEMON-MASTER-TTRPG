@@ -15,7 +15,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe.each([['rezz-program', 'rezzProgram'], ['deactivate-program', 'deactivateProgram']] as const)('POST /%s', (path, method) => {
   it('takes an id or a name and answers with the run', async () => {
-    const res = await post(path, { programId: 'p2', programName: 'ignored' });
+    const res = await post(path, { programId: 'p2' });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ program: { name: '[EXAMPLE] Wall' }, netrun_state: { active: true } });
     expect(netrunningService[method]).toHaveBeenLastCalledWith(CAMPAIGN, { id: 'p2' });
@@ -23,7 +23,12 @@ describe.each([['rezz-program', 'rezzProgram'], ['deactivate-program', 'deactiva
     expect(netrunningService[method]).toHaveBeenLastCalledWith(CAMPAIGN, { name: '[EXAMPLE] Wall' });
   });
 
-  it.each([{}, { programId: 7 }, { programId: 'x'.repeat(21) }, { programId: null, programName: 'a' }, { programName: ['a'] }])('refuses %j', async (body) => {
+  it('passes both on, so the service can refuse a mismatch', async () => {
+    await post(path, { programId: 'p2', programName: '[EXAMPLE] Wall' });
+    expect(netrunningService[method]).toHaveBeenLastCalledWith(CAMPAIGN, { id: 'p2', name: '[EXAMPLE] Wall' });
+  });
+
+  it.each([{ programId: 'p2', programName: 7 }, {}, { programId: 7 }, { programId: 'x'.repeat(21) }, { programId: null, programName: 'a' }, { programName: ['a'] }])('refuses %j', async (body) => {
     expect((await post(path, body)).status).toBe(400);
     expect(netrunningService[method]).not.toHaveBeenCalled();
   });

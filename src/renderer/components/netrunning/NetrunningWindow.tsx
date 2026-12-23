@@ -17,7 +17,7 @@ import { InterfaceAbilitiesPanel } from './InterfaceAbilitiesPanel'
 const SCAN = `repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.08) 2px,rgba(0,0,0,0.08) 4px)`
 
 export function NetrunningWindow() {
-  const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, error } = useNetrunningStore()
+  const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, loading, error } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
   const waiting = useCombatStore(runnerWaits)
   const [showJackOutModal, setShowJackOutModal] = useState(false)
@@ -147,6 +147,7 @@ export function NetrunningWindow() {
           <ProgramLoadout
             programs={state.programs}
             blocked={netBlocked}
+            busy={loading}
             onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on) }}
             slotsUsed={slotsUsed}
             totalSlots={totalSlots}

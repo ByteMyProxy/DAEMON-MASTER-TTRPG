@@ -210,4 +210,33 @@ describe('once per Round and copy', () => {
     await service.withTurn(id, nextTurn(id));
     expect((await service.rezzProgram(id, { id: 'p1' })).program.status).toBe('rezzed');
   });
+
+  it('an Attacker used and then destroyed is still used after jacking in again in the same Round', async () => {
+    const id = await campaign([node('asp')]);
+    await load(id, ATTACKER);
+    fight(id);
+    await service.jackIn(id, 'net', undefined, seq(9, 2));
+    await service.resolveICEEncounter(id, 'attack', ATTACKER, 1);
+    await service.resolveICEEncounter(id, 'defend', undefined, 1, seq(9, 0)); // the Asp destroys it
+    expect((await run(id)).programs[0].status).toBe('destroyed');
+    await service.jackOutUnsafe(id);
+    expect((await service.jackIn(id, 'net', undefined, seq(9, 2))).programs[0].status).toBe('spent');
+  });
+
+  it('another deck in the same Turn is refused: switching decks is a Meat Action (p.198)', async () => {
+    const id = await campaign([]);
+    await writeJsonAtomic(wsPath(id), { ...await world(id), cyberdeck_loadout: [{ deck: 'A', programs: [BOOST] }, { deck: 'B', programs: [BOOST] }] }, dir);
+    fight(id);
+    await service.jackIn(id, 'net', 'A');
+    await service.jackOutSafe(id);
+    await refused(service.jackIn(id, 'net', 'B'), NETRUN_ERRORS.DECK_SWITCH);
+    expect((await service.jackIn(id, 'net', 'A')).deck).toBe('A');
+  });
+
+  it('repeated ids are given out again by place; an id with another program\'s name matches nothing; spelling is loose', async () => {
+    const id = await dive([]);
+    await setRun(id, { programs: [wall('p1'), wall('p1', { name: 'DNA Lock' })] });
+    await expect(service.rezzProgram(id, { id: 'p2', name: '[EXAMPLE] Wall' })).rejects.toMatchObject({ statusCode: 404 });
+    expect((await service.rezzProgram(id, { name: 'dnalock' })).program.id).toBe('p2');
+  });
 });
