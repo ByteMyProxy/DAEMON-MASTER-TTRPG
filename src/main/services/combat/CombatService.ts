@@ -1249,8 +1249,7 @@ export class CombatService {
         }
 
         result = { reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [] };
-        this.hoursPass(campaignId, state, Infinity); // a day is over, pushed or not
-        const next = this.validateAndWrite(state);
+        const { next } = this.hoursPass(campaignId, state, Infinity); // a day is over, pushed or not
         // Installed cyberware armor recovers 1 SP per day of rest (Core p.409); a pushed rest recovers none
         if (!pushed) {
           const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
@@ -1281,12 +1280,16 @@ export class CombatService {
     if (isBurning(state.netrun_state, this.campaignManager.getCampaignCharacterId(campaignId))) throw new ConflictError(DECK_ERRORS.TIME_ON_FIRE);
   }
 
-  /** What passing hours do. The one place for it: a rest and `passTime` come here. It changes `state`; the caller writes it. */
-  private hoursPass(campaignId: string, state: WorldState, hours: number): Pick<PassTimeResult, 'deck_jobs'> {
+  /**
+   * What passing hours do. The one place for it: a rest and `passTime` come here. The caller writes `next`; it is checked before
+   * the deck hours pass, which are saved at once.
+   */
+  private hoursPass(campaignId: string, state: WorldState, hours: number): Pick<PassTimeResult, 'deck_jobs'> & { next: WorldState } {
     // Time passes in whole hours, and a Liche or Scorpion lowers a STAT for one (#570, Core PDF p.208)
     if (state.character) delete state.character.timed_penalties;
+    const next = this.validateAndWrite(state);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-    return { deck_jobs: characterId ? this.inventoryService.passDeckHours(characterId, hours) : [] };
+    return { next, deck_jobs: characterId ? this.inventoryService.passDeckHours(characterId, hours) : [] };
   }
 
   /** #567: the player says that hours pass (the app has no clock). Not while jacked in or in combat. */
@@ -1297,8 +1300,9 @@ export class CombatService {
       this.getWorldStatePath(campaignId),
       (state) => {
         this.assertTimeCanPass(campaignId, state);
-        result = { hours, ...this.hoursPass(campaignId, state, hours) };
-        return state;
+        const { next, deck_jobs } = this.hoursPass(campaignId, state, hours);
+        result = { hours, deck_jobs };
+        return next;
       },
       DEFAULT_WORLD_STATE,
       this.dataDir,
