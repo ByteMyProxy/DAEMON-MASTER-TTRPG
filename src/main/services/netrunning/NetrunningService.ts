@@ -29,7 +29,7 @@ import { EncounterService } from '../combat/EncounterService.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
-  NETRUN_ERRORS, activationProblem, deactivationProblem, encounteredIce, freshForRound, iceInReach, interfaceRank, netActionsForRank,
+  NETRUN_ERRORS, activationProblem, deactivationProblem, depthDelta, encounteredIce, freshForRound, iceInReach, interfaceRank, isBurning, isLocked, netActionsForRank,
   netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
@@ -50,10 +50,20 @@ export interface IceAttackResult {
   netrun: NetrunState;
 }
 
-/** A derezzed node takes its own effects with it, except a burning cyberdeck. Older runs name the node, not its id. */
+/**
+ * A derezzed node takes its Slide and STAT penalties with it. A fire, a Kraken's lock and a Wisp's penalty run out on their
+ * own terms (Core PDF p.207-208). Older runs name the node, not its id.
+ */
 function withoutEffectsOf(effects: readonly NetStatusEffect[], ice: ICENode & { id: string }): NetStatusEffect[] {
   const owned = (s: string) => [ice.id, ice.name].some((k) => s === k || s.startsWith(`${k}:`));
-  return effects.filter((e) => e.type === 'cyberdeck_fire' || !owned(e.source));
+  return effects.filter((e) => (e.type !== 'slide_penalty' && e.type !== 'stat_penalty') || !owned(e.source));
+}
+
+/** What stays when a run collects more effects than the state holds: a full list never blocks a Turn. */
+const EFFECT_RANK: readonly NetStatusEffect['type'][] = ['cyberdeck_fire', 'movement_locked', 'net_actions_penalty', 'slide_penalty', 'stat_penalty'];
+function capEffects(effects: NetStatusEffect[]): NetStatusEffect[] {
+  if (effects.length <= MAX_STATUS_EFFECTS) return effects;
+  return [...effects].sort((a, b) => EFFECT_RANK.indexOf(a.type) - EFFECT_RANK.indexOf(b.type)).slice(0, MAX_STATUS_EFFECTS);
 }
 
 const ajv = new Ajv();
@@ -65,6 +75,7 @@ const LOG_LINE_MAX = 500;
 /** The schema's `status_effects` maximum. */
 const MAX_STATUS_EFFECTS = 20;
 const MEAT_LOG = 'MEAT ACTION: no NET Actions this Turn';
+const FIRE_OUT_LOG = 'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)';
 
 const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
 
@@ -695,9 +706,8 @@ Return ONLY the JSON array, no markdown fences.`;
   /** One move: active ICE left behind pursues, ICE slid past earlier lies in wait again, and arrival can be an ambush. */
   private goTo(campaignId: string, state: WorldState, netrun: NetrunState, floor: number, rng?: RngFn): NetrunState {
     this.assertTurn(campaignId);
-    if (netrun.status_effects.some((e) => e.type === 'movement_locked' && (e.expires_turn === undefined || e.expires_turn > netrun.turn_number))) {
-      throw new ValidationError('Movement locked — Kraken ICE has you pinned until end of next turn');
-    }
+    const down = depthDelta(netrun.floors, floor, netrun.current_floor) >= 0; // a side branch is reached by going down
+    if (down && isLocked(netrun)) throw new ConflictError(NETRUN_ERRORS.LOCKED_DOWN);
     const { floors: left, pursuitLog } = this.flagLeftBehind(netrun.floors, netrun.current_floor, floor);
     const waiting = (left[floor]?.ice ?? []).filter((ice) => ice.status === 'bypassed');
     const floors = waiting.length === 0 ? left : left.map((f, i) => i === floor
@@ -711,7 +721,7 @@ Return ONLY the JSON array, no markdown fences.`;
       pursuing_ice: this.pursuingNames(floors),
       encounter_log: [
         ...netrun.encounter_log,
-        `Moved ${floor > netrun.current_floor ? 'up' : 'down'} to floor ${floor}`,
+        `Moved ${down ? 'down' : 'up'} to floor ${floor}`,
         ...pursuitLog,
         ...(waiting.length > 0 ? [`ICE re-engages on floor ${floor}: ${waiting.map((ice) => ice.name).join(', ')}`] : []),
       ],
@@ -737,7 +747,7 @@ Return ONLY the JSON array, no markdown fences.`;
         floors: this.withMet(next.floors, id, true),
         encounter_log: [...next.encounter_log, `AMBUSH: You ${mine} vs ${ice.name} SPD ${theirs} — ${caught ? 'IT STRIKES FIRST' : 'YOU SEE IT COMING'}`],
       };
-      if (caught) next = this.landHit(campaignId, state, next, ice, next.turn_number, undefined, rng);
+      if (caught) next = this.landHit(campaignId, state, next, ice, next.turn_number + 1, undefined, rng); // in the runner's own Turn
     }
     return next;
   }
@@ -750,12 +760,13 @@ Return ONLY the JSON array, no markdown fences.`;
 
   /**
    * One Black ICE hit on the run: its effect, brain damage to HP (#472: one normalised amount for HP and the tally),
-   * status effects (#387: one per type and source) and log. A second fire is never added.
+   * status effects (#387: one per type and source) and log. A second fire is never added. `nextTurn` is the number of the
+   * runner's next Turn (#569): the one about to begin when Black ICE acts at the top of a Round, else the one after this.
    */
   private landHit(
-    campaignId: string, state: WorldState, netrun: NetrunState, ice: ICENode, turn: number, prefix?: string, rng?: RngFn, targetId?: string,
+    campaignId: string, state: WorldState, netrun: NetrunState, ice: ICENode, nextTurn: number, prefix?: string, rng?: RngFn, targetId?: string,
   ): NetrunState {
-    const hit = this.applyICEHitEffect(ice, netrun.programs, turn, rng, targetId);
+    const hit = this.applyICEHitEffect(ice, netrun.programs, nextTurn, rng, targetId);
     hit.updatedPrograms.forEach((p, i) => {
       if (p.status === 'destroyed' && netrun.programs[i].status !== 'destroyed') this.loseProgram(campaignId, state, netrun, p);
     });
@@ -766,7 +777,7 @@ Return ONLY the JSON array, no markdown fences.`;
       ...netrun,
       programs: hit.updatedPrograms,
       brain_damage: NetrunningService.addToTally(netrun.brain_damage, damage),
-      status_effects: mergeHitEffects(netrun.status_effects, burning ? hit.statusEffects.filter((e) => e.type !== 'cyberdeck_fire') : hit.statusEffects),
+      status_effects: capEffects(mergeHitEffects(netrun.status_effects, burning ? hit.statusEffects.filter((e) => e.type !== 'cyberdeck_fire') : hit.statusEffects)),
       encounter_log: [...netrun.encounter_log, ...(prefix === undefined ? hit.logLines : [`${prefix}: ${hit.logLines.join(' | ')}`])],
     };
     return hit.forceJackOut && netrun.active ? this.leaveUnsafely(campaignId, state, after, rng, source) : after;
@@ -780,11 +791,9 @@ Return ONLY the JSON array, no markdown fences.`;
   private leaveUnsafely(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn, thrownOutBy?: string): NetrunState {
     let next: NetrunState = { ...netrun, ...this.ended(campaignId), encounter_log: [...netrun.encounter_log, 'Jacked out (unsafe).'] };
     for (const ice of encounteredIce(netrun.floors)) {
-      if (ice.id !== thrownOutBy) next = this.landHit(campaignId, state, next, ice, next.turn_number, 'UNSAFE JACK OUT', rng);
+      if (ice.id !== thrownOutBy) next = this.landHit(campaignId, state, next, ice, next.turn_number + 1, 'UNSAFE JACK OUT', rng);
     }
-    // A full list never keeps the runner in: a fire stays, the rest as far as it fits
-    const fireFirst = [...next.status_effects].sort((a, b) => Number(b.type === 'cyberdeck_fire') - Number(a.type === 'cyberdeck_fire'));
-    return { ...next, status_effects: fireFirst.slice(0, MAX_STATUS_EFFECTS) };
+    return next;
   }
 
   /**
@@ -803,7 +812,7 @@ Return ONLY the JSON array, no markdown fences.`;
   private applyICEHitEffect(
     ice: ICENode,
     programs: ActiveProgram[],
-    turnNumber: number,
+    nextTurn: number,
     rng?: RngFn,
     targetId?: string,
   ): { brainDmg: number; logLines: string[]; statusEffects: NetStatusEffect[]; updatedPrograms: ActiveProgram[]; forceJackOut: boolean } {
@@ -862,7 +871,7 @@ Return ONLY the JSON array, no markdown fences.`;
       case 'wisp': {
         // 1d6 brain damage + NET Actions next turn -1 (min 2)
         rawBrainDmg = rollNd6(1);
-        newStatusEffects.push({ type: 'net_actions_penalty', value: 1, expires_turn: turnNumber + 1, source });
+        newStatusEffects.push({ type: 'net_actions_penalty', value: 1, expires_turn: nextTurn + 1, source });
         logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — NET Actions reduced by 1 next turn`);
         break;
       }
@@ -913,11 +922,10 @@ Return ONLY the JSON array, no markdown fences.`;
         break;
       }
       case 'kraken': {
-        // 3d6 brain damage + movement locked until end of next turn
-        // expires_turn: turnNumber + 2 so the lock covers both the current turn remainder AND the entire next turn
+        // 3d6 brain damage; until the end of the next Turn no way down and no safe Jack Out
         rawBrainDmg = rollNd6(3);
-        newStatusEffects.push({ type: 'movement_locked', value: 1, expires_turn: turnNumber + 2, source });
-        logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — movement locked until end of next turn`);
+        newStatusEffects.push({ type: 'movement_locked', value: 1, expires_turn: nextTurn + 1, source });
+        logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — no deeper floor and no safe Jack Out until the end of your next Turn`);
         break;
       }
       case 'giant': {
@@ -1268,30 +1276,31 @@ Return ONLY the JSON array, no markdown fences.`;
   /** The top of a Round: Black ICE acts first (Core PDF p.206), and the runner's NET Actions come back. */
   private startRound(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn): NetrunState {
     const turn = netrun.turn_number + 1;
-    const log = [...netrun.encounter_log];
-    // Wisp: lowers this new Turn's budget, then expires
-    const penalty = netrun.status_effects.filter((e) => e.type === 'net_actions_penalty').reduce((sum, e) => sum + e.value, 0);
-    if (penalty > 0) log.push(`NET ACTIONS PENALTY: -${penalty} this turn (Wisp effect, min 2)`);
     let next: NetrunState = {
       ...netrun,
       turn_number: turn,
-      net_actions_remaining: Math.max(2, netrun.net_actions_per_turn - penalty),
       turn_action: undefined,
       turn_key: this.turnPoint(campaignId)?.key,
       slide_failed_this_turn: false,
       // #387: expire before the hits, so a new hit never revives an old entry
       status_effects: netrun.status_effects.filter((e) => e.expires_turn === undefined || e.expires_turn > turn),
-      encounter_log: log,
     };
     // Every one on the floor or in pursuit acts once (RAW, no cap), the last one met first
     const queue = iceInReach(netrun.floors, netrun.current_floor).sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
     for (const ice of queue) {
       if (next.active) next = this.iceAttack(campaignId, state, next, ice, rng);
     }
+    // Wisp (p.208): counted after the attacks, as this is the next Turn of a runner hit just now
+    const penalty = next.status_effects.filter((e) => e.type === 'net_actions_penalty').reduce((sum, e) => sum + e.value, 0);
     return {
       ...next,
+      net_actions_remaining: Math.max(2, next.net_actions_per_turn - penalty),
       programs: next.programs.map(freshForRound),
-      encounter_log: next.active ? [...next.encounter_log, `--- Turn ${turn} ---`] : next.encounter_log,
+      encounter_log: !next.active ? next.encounter_log : [
+        ...next.encounter_log,
+        ...(penalty > 0 ? [`NET ACTIONS PENALTY: -${penalty} this turn (Wisp effect, min 2)`] : []),
+        `--- Turn ${turn} ---`,
+      ],
     };
   }
 
@@ -1369,15 +1378,21 @@ Return ONLY the JSON array, no markdown fences.`;
     });
   }
 
-  /** Runs a queue change and plays out what it means in the NET: the runner's Turn ends, a new Round begins, or neither. */
-  private throughTurn<T>(campaignId: string, state: WorldState, netrun: NetrunState, act: () => T, rng?: RngFn): { netrun: NetrunState; result: T } {
+  /** Runs a queue change and says whether it ended the runner's Turn and whether a new Round began. */
+  private watchTurn<T>(campaignId: string, act: () => T): { result: T; turnEnded: boolean; newRound: boolean } {
     const roundOf = () => this.encounters.getActive(campaignId)?.round ?? 0;
     const [before, was] = [this.turnPoint(campaignId), roundOf()];
     const result = act();
     const after = this.turnPoint(campaignId);
     const newRound = roundOf() > was; // rolling Initiative during a run starts Round 1
+    return { result, turnEnded: before?.mine === true && (newRound || !after?.mine), newRound };
+  }
+
+  /** A queue change during a run: the end of the runner's Turn and a new Round are played out in the NET. */
+  private throughTurn<T>(campaignId: string, state: WorldState, netrun: NetrunState, act: () => T, rng?: RngFn): { netrun: NetrunState; result: T } {
+    const { result, turnEnded, newRound } = this.watchTurn(campaignId, act);
     let next = netrun;
-    if (before?.mine && (newRound || !after?.mine)) next = this.finishTurn(campaignId, state, next);
+    if (turnEnded) next = this.finishTurn(campaignId, state, next);
     if (newRound) next = this.startRound(campaignId, state, next, rng);
     return { netrun: next, result };
   }
@@ -1394,8 +1409,11 @@ Return ONLY the JSON array, no markdown fences.`;
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
         if (!state.netrun_state?.active) {
-          result = act();
-          return state;
+          // The fire of an ended run still burns at the end of the character's Turn (#569, p.207)
+          const step = this.watchTurn(campaignId, act);
+          result = step.result;
+          const burning = step.turnEnded ? this.burningRun(campaignId, state) : null;
+          return burning ? this.validateAndWrite({ ...state, netrun_state: this.finishTurn(campaignId, state, burning) }) : state;
         }
         const step = this.throughTurn(campaignId, state, this.getNetrun(state), act, rng);
         result = step.result;
@@ -1407,6 +1425,22 @@ Return ONLY the JSON array, no markdown fences.`;
     );
     if (left) await this.finalizeDiveLog(campaignId, left, 'unsafe');
     return result;
+  }
+
+  /** The ended run whose cyberdeck still burns on this campaign's character, else null. */
+  private burningRun(campaignId: string, state: WorldState): NetrunState | null {
+    const run = state.netrun_state;
+    return run && !run.active && isBurning(run, this.campaignManager.getCampaignCharacterId(campaignId))
+      ? this.normalizeNetrunState(run as unknown as Record<string, unknown>) : null;
+  }
+
+  /**
+   * Outside combat nobody ends the Turn a runner left in. When NET Actions or a Meat Action were taken in it, the fire burns
+   * for it once, before it can be put out or taken into a new run.
+   */
+  private settleOwedTurn(campaignId: string, state: WorldState, ended: NetrunState): NetrunState {
+    return ended.turn_key === undefined && ended.turn_action !== undefined
+      ? { ...this.finishTurn(campaignId, state, ended), turn_action: undefined } : ended;
   }
 
   private assertMeatAction(netrun: NetrunState): void {
@@ -1552,6 +1586,10 @@ Return ONLY the JSON array, no markdown fences.`;
         const load = owned ?? this.legacyDeck(state, wantedDeck || undefined, kept);
         // Another deck takes a Meat Action (p.198); a run from before #567 has the deck's name, not its id
         if (back && back.deck !== load.id && !(owned && back.deck === owned.name)) throw new ConflictError(NETRUN_ERRORS.DECK_SWITCH);
+        // A burning cyberdeck burns on in the new run; every other effect stayed behind (#569)
+        const burning = this.burningRun(campaignId, state);
+        const settled = burning && this.settleOwedTurn(campaignId, state, burning);
+        const tally = (settled ?? state.netrun_state)?.brain_damage ?? 0;
         const netrun: NetrunState = {
           active: true,
           architecture_name: architectureId,
@@ -1568,14 +1606,14 @@ Return ONLY the JSON array, no markdown fences.`;
           ...(load.slots === null ? {} : { deck_slots: load.slots }),
           runner_id: runnerId,
           net_actions_per_turn: netActions,
-          encounter_log: ['Jacked in (1 NET Action).'],
-          brain_damage: state.netrun_state?.brain_damage ?? 0,
-          brain_damage_before: state.netrun_state?.brain_damage ?? 0,
+          encounter_log: [...(burning && settled ? settled.encounter_log.slice(burning.encounter_log.length) : []), 'Jacked in (1 NET Action).'],
+          brain_damage: tally,
+          brain_damage_before: tally,
           pursuing_ice: [],
           scouted_floors: [],
           visited_floors: [0],
           turn_number: 1,
-          status_effects: [],
+          status_effects: settled?.status_effects.filter((e) => e.type === 'cyberdeck_fire') ?? [],
           interface_rank: rank,
           ...(seesMeatspace ? {} : { blind_in_meatspace: true }),
           current_dive_log: [],
@@ -1593,12 +1631,16 @@ Return ONLY the JSON array, no markdown fences.`;
     return updatedState;
   }
 
-  /** With a NET Action a Jack Out is always safe, whatever is on the runner's heels (Core PDF p.199). */
+  /** With a NET Action a Jack Out is always safe, whatever is on the runner's heels (Core PDF p.199). Only a Kraken's hit prevents it for a while (p.208). */
   async jackOutSafe(campaignId: string): Promise<NetrunState> {
-    return this.change(campaignId, (netrun) => ({
-      ...netrun, ...this.spend(campaignId, netrun), ...this.ended(campaignId),
-      encounter_log: [...netrun.encounter_log, 'Safely jacked out (1 NET Action).'],
-    }), 'safe');
+    return this.change(campaignId, (netrun) => {
+      this.assertTurn(campaignId);
+      if (isLocked(netrun)) throw new ConflictError(NETRUN_ERRORS.LOCKED_IN);
+      return {
+        ...netrun, ...this.spend(campaignId, netrun), ...this.ended(campaignId),
+        encounter_log: [...netrun.encounter_log, 'Safely jacked out (1 NET Action).'],
+      };
+    }, 'safe');
   }
 
   /** Leaving without a Jack Out costs nothing and is unsafe. */
@@ -1617,16 +1659,36 @@ Return ONLY the JSON array, no markdown fences.`;
     });
   }
 
-  /** Putting out a burning cyberdeck is a Meat Action (Core PDF p.207). */
+  /**
+   * Putting out a burning cyberdeck is a Meat Action of its own (Core PDF p.207), jacked in or not. After the run it needs
+   * the character's Turn only in combat; elsewhere nobody counts Turns.
+   */
   async extinguishFire(campaignId: string): Promise<NetrunState> {
-    return this.oneMeatAction(campaignId, () => this.change(campaignId, (netrun) => {
-      this.assertTurn(campaignId);
-      this.assertMeatAction(netrun);
-      return NetrunningService.meatTaken(
-        { ...netrun, status_effects: netrun.status_effects.filter((e) => e.type !== 'cyberdeck_fire') },
-        'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)',
-      );
-    }));
+    await this.validateCampaign(campaignId);
+    let updated: NetrunState | undefined;
+    await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => {
+        const run = state.netrun_state?.active ? this.getNetrun(state) : this.burningRun(campaignId, state);
+        if (!run?.status_effects.some((e) => e.type === 'cyberdeck_fire')) throw new ConflictError(NETRUN_ERRORS.NO_FIRE);
+        this.assertTurn(campaignId);
+        const key = this.turnPoint(campaignId)?.key;
+        const taken = run.active || (key !== undefined && run.turn_key === key) ? run.turn_action : undefined;
+        if (run.active) this.assertMeatAction(run);
+        if (taken === 'net') throw new ConflictError(NETRUN_ERRORS.NET_TAKEN);
+        if (taken === 'meat' || (!run.active && key !== undefined && state.meat_turn_key === key)) throw new ConflictError(NETRUN_ERRORS.MEAT_USED);
+        const before = run.active ? run : this.settleOwedTurn(campaignId, state, run);
+        const out = { ...before, status_effects: before.status_effects.filter((e) => e.type !== 'cyberdeck_fire') };
+        updated = run.active ? NetrunningService.meatTaken(out, FIRE_OUT_LOG) : { ...out, encounter_log: [...out.encounter_log, FIRE_OUT_LOG] };
+        return this.validateAndWrite({
+          ...state, netrun_state: updated, ...(!run.active && key !== undefined ? { meat_turn_key: key } : {}),
+        });
+      },
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    ));
+    if (!updated) throw new Error('Failed to put out the fire');
+    return updated;
   }
 
   async resolveInterfaceAbility(

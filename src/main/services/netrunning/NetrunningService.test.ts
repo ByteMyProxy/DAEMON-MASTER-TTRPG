@@ -411,7 +411,7 @@ describe('NetrunningService', () => {
       const state = await service.moveFloor(campaign.id, 'up');
 
       expect(state.current_floor).toBe(1);
-      expect(state.encounter_log).toContain('Moved up to floor 1');
+      expect(state.encounter_log).toContain('Moved down to floor 1');
     });
 
     it('should move down to previous floor', async () => {

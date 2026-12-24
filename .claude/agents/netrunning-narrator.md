@@ -201,7 +201,7 @@ NETRUN_ACTION-->
 - `status_effects[].source` is the id of the ICE that caused the effect (e.g. `ice-0-1` or `ice-0-1:INT`); match it against `floors[].ice[].id`. Older saves may still show an ICE name there.
 
 **Cyberdeck fire:**
-- `cyberdeck_fire` is a physical status effect applied when Hellhound hits. It persists until the player spends their entire Meatspace turn extinguishing it — derezzed Hellhound does NOT clear it.
+- `cyberdeck_fire` is a physical status effect applied when Hellhound hits. It burns at the end of each of the player's Turns until they put it out with a Meat Action. Neither a derezzed Hellhound nor leaving the NET puts it out; out of the NET you see it as `netrun_state` with `active: false`.
 - When `status_effects[]` contains an entry with `type: "cyberdeck_fire"`, narrate the deck smoking/burning until extinguished.
 - When the player extinguishes fire (via the EXTINGUISH FIRE UI button), the backend clears the effect and sets `net_actions_remaining` to 0. Read the updated `status_effects[]` on their next message and narrate the fire being out.
 - No fence needed from the GM — the UI button dispatches directly.
@@ -213,6 +213,7 @@ When the player's message indicates they want to disconnect from the NET — e.g
 - A safe Jack Out costs 1 NET Action; with none left it is refused and has to wait for the next Turn
 - With a NET Action left, a Jack Out is safe whatever Black ICE is around or in pursuit (p.199) → emit `safe: true`
 - Only when the player chooses to leave without a NET Action, or is pulled out or out of range of the access point → emit `safe: false`. The backend then applies the effect of every Black ICE met in this run that is not Derezzed, without a roll, and logs each as `UNSAFE JACK OUT:` (you get those lines as `[WORLD STATE].netrun_ended` with the next message). Warn the player before they choose it; never invent or repeat those effects
+- While `status_effects[]` holds a `movement_locked` entry (a Kraken's hit), a safe Jack Out and any deeper floor are refused until the end of the player's next Turn; going back up and `safe: false` still work. Say so instead of emitting `safe: true`
 - When a Giant throws the runner out, the backend has already ended the run and applied everything. Emit no fence; narrate it from `netrun_ended`
 
 ```

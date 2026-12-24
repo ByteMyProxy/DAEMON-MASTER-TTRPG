@@ -1,5 +1,6 @@
 import { motion } from 'framer-motion'
 import type { NetFloor } from '@shared/types/netrun'
+import { depthDelta } from '@shared/netrunning/rules'
 import { FloorRow } from './FloorRow'
 import { summarizeFloor } from './floorSummary'
 
@@ -18,12 +19,6 @@ interface FloorListProps {
   visitedFloors: number[]
   scoutedFloors: string[]
   onNavigate?: (targetIndex: number) => void
-}
-
-/** Parse the leading integer from a level string, e.g. "3a" → 3, "2" → 2 */
-function getFloorDepth(level: string): number {
-  const m = level.match(/^(\d+)/)
-  return m ? parseInt(m[1], 10) : 0
 }
 
 function getFloorStatus(
@@ -47,8 +42,6 @@ export function FloorList({ floors, currentFloor, visitedFloors, scoutedFloors, 
   const knownCount = statuses.filter((s) => s !== 'hidden').length
   const accentLabel = hasHiddenFloors ? `${knownCount}+ FLOORS` : `${floors.length} FLOORS`
 
-  const currentDepth = getFloorDepth(floors[currentFloor]?.level ?? String(currentFloor))
-
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -62,8 +55,7 @@ export function FloorList({ floors, currentFloor, visitedFloors, scoutedFloors, 
           const status = statuses[i]
           if (status === 'hidden') return null
           // Navigable if adjacent depth (±1 level number) — handles branches like 3a/3b both reachable from 2
-          const depthDelta = getFloorDepth(floor.level) - currentDepth
-          const isNavigable = onNavigate !== undefined && (depthDelta === 1 || depthDelta === -1)
+          const isNavigable = onNavigate !== undefined && Math.abs(depthDelta(floors, i, currentFloor)) === 1
           return (
             <motion.div
               key={floor.level}

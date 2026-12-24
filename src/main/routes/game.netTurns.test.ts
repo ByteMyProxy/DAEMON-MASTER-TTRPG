@@ -182,4 +182,27 @@ describe('the tracker and the run share the Turn', () => {
     expect(await say()).toMatchObject({ outcome: 'unsafe', log: expect.arrayContaining(['Jacked out (unsafe).']) });
     expect(await say()).toBeUndefined();
   });
+
+  it('a cyberdeck that still burns after the run: only the fire, until it is out (#569)', async () => {
+    const s = await scene();
+    vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => ({
+      promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
+    }));
+    const build = vi.spyOn(chatService, 'buildSystemPrompt');
+    const session = (await request(app).post('/api/sessions/start').send({ campaign_id: s.id })).body.id as string;
+    const say = async () => {
+      build.mockClear();
+      await request(app).post(`/api/chat/${s.id}/message`).send({ session_id: session, content: 'What now?' });
+      return (JSON.parse(build.mock.calls[0][3] as string) as { netrun_state?: unknown }).netrun_state;
+    };
+    const fire = { type: 'cyberdeck_fire', value: 2, source: 'ice-0-0' };
+    const ws = await readJson<WorldState>(file(s.id), {} as WorldState, getDataDir());
+    ws.netrun_state!.status_effects = [{ type: 'slide_penalty', value: 2, source: 'ice-0-1' }, fire as never];
+    await writeJsonAtomic(file(s.id), ws);
+    await netrunningService.jackOutUnsafe(s.id);
+    expect(await say()).toEqual({ active: false, status_effects: [fire] });
+    expect((await request(app).get(`/api/game/combat-status/${s.id}`)).body.on_fire).toBe(true);
+    expect((await request(app).post(`/api/netrunning/extinguish-fire/${s.id}`).send({})).status).toBe(200);
+    expect(await say()).toBeUndefined();
+  });
 });

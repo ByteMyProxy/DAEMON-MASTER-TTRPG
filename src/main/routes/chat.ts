@@ -1,4 +1,4 @@
-import { iceQueue } from '../../shared/netrunning/rules.js';
+import { iceQueue, isBurning } from '../../shared/netrunning/rules.js';
 import type { NetFloor } from '../../shared/types/netrun.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
@@ -323,7 +323,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       encounter_log: netrunState.encounter_log.slice(-10),
       ...(archHistory ? { dive_history: archHistory } : {}),
       };
-    })() : null;
+    })() : isBurning(netrunState, inventoryCharId)
+      ? { active: false, status_effects: netrunState!.status_effects.filter((e) => e.type === 'cyberdeck_fire') } // #569
+      : null;
     // #568: what happened in a run that ended since the GM last spoke, once
     const lastGm = history.filter((m) => m.role === 'assistant').at(-1);
     const netrunEnded = netrunState && !netrunState.active && lastGm

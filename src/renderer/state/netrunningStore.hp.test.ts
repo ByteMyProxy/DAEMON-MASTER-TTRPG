@@ -67,4 +67,17 @@ describe('netrunningStore HP (#472)', () => {
     await useNetrunningStore.getState().endTurn(CAMPAIGN);
     expect(fetchStatus).not.toHaveBeenCalled();
   });
+
+  it('after the run a moved Turn re-reads the status only while the cyberdeck burns (#569)', async () => {
+    const { useCampaignStore } = await import('./campaignStore');
+    useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as never });
+    useNetrunningStore.setState({ state: { ...dive(0), active: false } });
+    api.get.mockResolvedValue({ state: { ...dive(0), active: false } });
+    useCombatStore.setState({ encounter: { turn_version: 1 } as never });
+    expect(fetchStatus).not.toHaveBeenCalled();
+    useCombatStore.setState({ status: { ...status, on_fire: true } });
+    useCombatStore.setState({ encounter: { turn_version: 2 } as never });
+    expect(fetchStatus).toHaveBeenCalledTimes(1);
+    useCampaignStore.setState({ activeCampaign: null });
+  });
 });

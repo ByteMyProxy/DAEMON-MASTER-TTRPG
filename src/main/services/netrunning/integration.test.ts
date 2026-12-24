@@ -120,8 +120,8 @@ describe.skipIf(!RUN_LIVE)('NetrunningService Integration', () => {
       if (floors.length > 1) {
         const movedState = await service.moveFloor(campaign.id, 'up');
         expect(movedState.current_floor).toBe(1);
-        expect(movedState.encounter_log).toContain('Moved up to floor 1');
-        console.log('Moved up to floor 1');
+        expect(movedState.encounter_log).toContain('Moved down to floor 1');
+        console.log('Moved down to floor 1');
 
         // Check ICE on floor 1
         const floor1 = movedState.floors[1];

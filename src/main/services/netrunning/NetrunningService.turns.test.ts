@@ -364,7 +364,7 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     encounters.start(id, '[EXAMPLE] V');
     await service.withTurn(id, () => encounters.rollInitiative(id, { playerRef: 6, playerTerms: [], playerArmorPenalty: 0 }, seq(5)), seq(2, 9, 4));
     const state = await run(id);
-    expect(state).toMatchObject({ net_actions_remaining: 3, brain_damage: 4 });
+    expect(state).toMatchObject({ net_actions_remaining: 2, brain_damage: 4 }); // the Wisp hit before this Turn (#569)
     expect(state.turn_action).toBeUndefined();
   });
 
