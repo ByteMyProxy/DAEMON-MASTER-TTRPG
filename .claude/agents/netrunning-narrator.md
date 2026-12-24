@@ -182,7 +182,7 @@ Narrate that attempt in motion with its outcome unknown and read the log on the 
 - Derezzed, it does nothing until the runner jacks in again: the Architecture resets.
 
 **Enemy Netrunners** (p.198-199, p.202) are characters like the runner. `netrun_state.netrunners[]` lists those in this Architecture, with `id`, `interface`, `hp` and their `programs`.
-- Bring one in with `netrunner_enters` when the story puts them there, three at a time at most. In a fight they must be in the combat tracker first: use the combatant's exact name or `combatant_id`, and the backend takes the HP from there, and the rank too when the combatant has an `Interface` skill. Otherwise give `interface` and `hp`.
+- Bring one in with `netrunner_enters` when the story puts them there, three at a time at most. In a fight they must be in the combat tracker first: use the combatant's exact name or `combatant_id`, and the backend takes the HP from there, and the rank too when the combatant has an `Interface` skill. Otherwise give `interface` and `hp`. When a fight starts after they came in, put them in the tracker and emit `netrunner_enters` once more with that name: they take that combatant's HP and Initiative and keep their programs.
 - `programs`: exact names of Attackers, Defenders and Boosters from the imported catalog. An unknown name or Black ICE refuses the whole fence. Programs are what makes them more than a source of Zaps.
 - The backend plays their whole Turn: on their own place in the Initiative queue, or at the start of the Round when no Initiative is rolled. They use every NET Action: a Defender, each Attacker once, then Zaps (`NETRUNNER:`, `NETRUNNER ATTACK:` and `NETRUNNER ZAP:` lines). That is their one Turn: never add an attack in Meatspace for the same combatant, and never roll for them.
 - Narrate each line with exactly its effect. `ATK 0` names the Defender that took the edge off; a Defender that `stops it` is Derezzed by that.
@@ -303,7 +303,7 @@ When the player's message indicates they want to disconnect from the NET — e.g
 - A safe Jack Out costs 1 NET Action; with none left it is refused and has to wait for the next Turn
 - With a NET Action left, a Jack Out is safe whatever Black ICE is around or in pursuit (p.199) → emit `safe: true`
 - Only when the player chooses to leave without a NET Action, or is pulled out or out of range of the access point → emit `safe: false`. The backend then applies the effect of every Black ICE met in this run that is not Derezzed, without a roll, and logs each as `UNSAFE JACK OUT:` (you get those lines as `[WORLD STATE].netrun_ended` with the next message). Warn the player before they choose it; never invent or repeat those effects
-- While `status_effects[]` holds a `movement_locked` entry (a Kraken's hit), a safe Jack Out and any deeper floor are refused until the end of the player's next Turn; going back up and `safe: false` still work. Say so instead of emitting `safe: true`
+- While `status_effects[]` holds a `movement_locked` entry (Black ICE or an enemy Netrunner's Attacker did that), a safe Jack Out and any deeper floor are refused until the Turn number reaches its `expires_turn`; going back up and `safe: false` still work. Say so instead of emitting `safe: true`
 - When a Giant throws the runner out, the backend has already ended the run and applied everything. Emit no fence; narrate it from `netrun_ended`
 
 ```

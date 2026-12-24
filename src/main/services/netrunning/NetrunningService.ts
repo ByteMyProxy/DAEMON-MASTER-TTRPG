@@ -1869,7 +1869,8 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /**
    * #579: the GM puts an enemy Netrunner into the run. One who is in the combat tracker (by id, else by name) is that combatant:
-   * same HP, own Turn in the queue, and their `Interface` skill is the rank. Programs come from the catalog.
+   * same HP, own Turn in the queue, and their `Interface` skill is the rank. Programs come from the catalog. One who was here
+   * before the fight is tied to their combatant the same way and keeps their programs.
    */
   async placeRunner(campaignId: string, input: RunnerInput): Promise<NetrunState> {
     const programs = this.runnerPrograms(input.programs ?? []);
@@ -1879,19 +1880,23 @@ Every File and Control Node needs a reason to exist in this place.`;
       const row = this.runnerRow(view?.combatants ?? [], plainText(input.name, 100), input.combatantId);
       const name = plainText(row?.name ?? input.name, 100);
       if (!name) throw new ValidationError('An enemy Netrunner needs a name');
-      const same = (r: EnemyRunner) => (row !== undefined && r.combatant?.id === row.id) || (r.status === 'active' && r.name.toLowerCase() === name.toLowerCase());
-      if (here.some(same)) throw new ConflictError(NETRUN_ERRORS.RUNNER_HERE);
-      if (activeRunners(here).length >= MAX_RUNNERS) throw new ConflictError(NETRUN_ERRORS.RUNNER_MANY);
+      const known = here.find((r) => (row !== undefined && r.combatant?.id === row.id) || (r.status === 'active' && r.name.toLowerCase() === name.toLowerCase()));
+      if (known && (!row || known.combatant)) throw new ConflictError(NETRUN_ERRORS.RUNNER_HERE);
+      if (!known && activeRunners(here).length >= MAX_RUNNERS) throw new ConflictError(NETRUN_ERRORS.RUNNER_MANY);
       if (view && view.round !== null && (row?.initiative ?? null) === null) throw new ConflictError(NETRUN_ERRORS.RUNNER_TRACKER);
       const own = row && Object.hasOwn(row.skills, 'Interface') ? row.skills.Interface : undefined;
-      const rank = [own, input.interface].find((v): v is number => Number.isInteger(v) && v! >= 1 && v! <= INTERFACE_RANK_MAX);
+      const rank = [own, input.interface, known?.interface].find((v): v is number => Number.isInteger(v) && v! >= 1 && v! <= INTERFACE_RANK_MAX);
       if (rank === undefined) throw new ValidationError('interface must be the Interface rank, 1 to 10');
       const hp = row?.hp ?? (input.hp === undefined ? undefined : { current: input.hp, max: input.hp });
       if (!hp) throw new ValidationError('hp is needed for a Netrunner who is not in the combat tracker');
+      const combatant = row && view ? { encounter: view.id, id: row.id } : undefined;
+      if (known) {
+        return { ...this.withRunner(run, known.id, { interface: rank, hp, combatant }), encounter_log: [...run.encounter_log, `NETRUNNER: ${name} has a place in the combat tracker`] };
+      }
       const id = `runner-${Math.max(0, ...here.map((r) => Number(r.id.slice('runner-'.length)))) + 1}`;
       const added: EnemyRunner = {
         id, name, interface: rank, hp, programs, status: 'active', met: topMet(run) + 1,
-        ...(row && view ? { combatant: { encounter: view.id, id: row.id } } : {}),
+        ...(combatant ? { combatant } : {}),
       };
       let over = here.length + 1 - MAX_STORED_RUNNERS;
       return {
@@ -1911,7 +1916,9 @@ Every File and Control Node needs a reason to exist in this place.`;
       if (!usable(row)) throw new ConflictError(NETRUN_ERRORS.RUNNER_ROW);
       return row;
     }
-    const named = combatants.filter((c) => usable(c) && c.name.trim().toLowerCase() === name.toLowerCase());
+    const all = combatants.filter((c) => c.name.trim().toLowerCase() === name.toLowerCase());
+    const named = all.filter(usable);
+    if (all.length > 0 && named.length === 0) throw new ConflictError(NETRUN_ERRORS.RUNNER_ROW);
     if (named.length > 1) throw new ConflictError(NETRUN_ERRORS.RUNNER_NAMES);
     return named[0];
   }

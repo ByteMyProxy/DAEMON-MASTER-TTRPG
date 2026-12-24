@@ -189,6 +189,30 @@ describe('the GM places an enemy Netrunner', () => {
     expect((await service.placeRunner(id, { name: VEX, interface: 2 })).netrunners![0].hp.max).toBe(20);
   });
 
+  it('by name neither: a defeated combatant or the player never becomes a second person', async () => {
+    const id = await dive();
+    const vex = fight(id, 'player');
+    encounters.patch(id, vex, { defeated: true });
+    await refused(place(id), NETRUN_ERRORS.RUNNER_ROW);
+    await refused(place(id, [], { name: SHEET.name }), NETRUN_ERRORS.RUNNER_ROW);
+    expect((await run(id)).netrunners).toBeUndefined();
+  });
+
+  it('one who was here before the fight is tied to their combatant by placing them again, and keeps their programs', async () => {
+    const id = await dive();
+    await place(id, [N.bite], { interface: 6 });
+    const vex = fight(id, 'player', {});
+    encounters.patch(id, vex, { hp_current: 11 });
+    const s = await service.placeRunner(id, { name: VEX });
+    expect(s.netrunners).toEqual([expect.objectContaining({ id: 'runner-1', interface: 6, hp: { current: 11, max: 30 }, combatant: expect.objectContaining({ id: vex }) })]);
+    expect(s.netrunners![0].programs.map((p) => p.name)).toEqual([N.bite]);
+    await refused(service.placeRunner(id, { name: VEX }), NETRUN_ERRORS.RUNNER_HERE);
+    // Their own Turn now, and none at the top of the next Round
+    await next(id, seq(9, 2, 9, 2, 9, 2, 9, 2));
+    await next(id, seq());
+    expect(said(await run(id), 'NETRUNNER ATTACK')).toHaveLength(1);
+  });
+
   it('with Initiative rolled they need a place in the tracker first', async () => {
     const id = await dive();
     fight(id, 'player');

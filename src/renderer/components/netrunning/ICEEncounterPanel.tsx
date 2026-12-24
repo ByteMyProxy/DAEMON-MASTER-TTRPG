@@ -102,7 +102,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
       transition={{ duration: 0.4 }}
       className="bg-[#0B1826] border border-[#152233] rounded-sm overflow-hidden"
     >
-      <PanelHeader label="ICE Encounter" accent={isPursuing ? 'PURSUING' : undefined} />
+      <PanelHeader label={kind ? `${kind} Encounter` : 'ICE Encounter'} accent={isPursuing ? 'PURSUING' : undefined} />
 
       {!ice ? (
         <div className="p-6 flex items-center justify-center">
