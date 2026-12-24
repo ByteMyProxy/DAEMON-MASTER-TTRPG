@@ -198,6 +198,32 @@ describe('Slide', () => {
   });
 });
 
+it('a pursuer can be slid past on a floor that already holds ten Black ICE', async () => {
+  const id = await dive(['1', node('hellhound')], ['2'], ['3']);
+  const r = await run(id);
+  const ten = Array.from({ length: 10 }, (_, i) => ({ ...node('raven'), id: `ice-1-${i}`, status: 'bypassed' as const }));
+  await setRun(id, { current_floor: 1, floors: r.floors.map((f, i) => i === 1 ? { ...f, ice: ten } : i === 0 ? { ...f, ice: f.ice.map((n) => ({ ...n, status: 'active' as const, pursuing: true })) } : f) });
+  expect((await service.slidePastICE(id, { iceId: 'ice-0-0', floor: 2 }, seq(9, 2))).success).toBe(true);
+  expect((await run(id)).floors[1].ice).toHaveLength(11);
+});
+
+describe('jacking out and in again on one Turn', () => {
+  it('does not give a second Slide; the next Turn does', async () => {
+    const id = await dive(['1', node('hellhound')], ['2']);
+    fight(id);
+    const w = await world(id);
+    await setWorld(id, { character: { ...w.character!, role_ability_rank: 10 }, netrun_state: { ...w.netrun_state!, interface_rank: 10, net_actions_per_turn: 5, net_actions_remaining: 5, turn_key: undefined } });
+    await passTurn(id); await passTurn(id);
+    expect((await service.slidePastICE(id, {}, seq(2, 9, 9, 9))).success).toBe(false);
+    await service.jackOutUnsafe(id, seesItComing());
+    await service.jackIn(id, 'net');
+    await setRun(id, { floors: (await run(id)).floors.map((f) => ({ ...f, ice: f.ice.map((n) => ({ ...n, status: 'active' as const })) })) });
+    await refused(service.slidePastICE(id, {}, seq(9, 2)), NETRUN_ERRORS.SLIDE_USED);
+    await passTurn(id); await passTurn(id);
+    expect((await run(id)).slide_failed_this_turn).toBeFalsy();
+  });
+});
+
 describe('Scanner', () => {
   it('outside a run: rank + 1d10, and what the GM has placed without its location; no run and no log appear', async () => {
     const id = await campaign(['1']);

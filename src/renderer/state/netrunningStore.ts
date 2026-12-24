@@ -94,7 +94,7 @@ function settle(campaignId: string, patch: Partial<NetrunningState>): void {
 
 /** Shows a dive the server returned, unless the player has left its campaign. */
 function applyDive(campaignId: string, state: NetrunState | null, extra: Partial<NetrunningState> = {}): void {
-  settle(campaignId, { state, ...extra });
+  settle(campaignId, { state, scanError: null, ...extra }); // a refused Scanner check was about the dive before
   if (!isOtherCampaign(campaignId)) syncGMContext(state);
 }
 
@@ -282,7 +282,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   scan: async (campaignId) => {
-    set({ loading: true, scanError: null });
+    set({ loading: true, scanError: null, lastScan: null });
     try {
       const { roll, rank, architectures, netrun_state } = await apiClient.post<{
         roll: ServerRollResponse; rank: number; architectures: ScanReport['architectures']; netrun_state?: NetrunState;

@@ -719,7 +719,7 @@ Return ONLY the JSON array, no markdown fences.`;
   async moveFloor(campaignId: string, direction: 'up' | 'down', rng?: RngFn): Promise<NetrunState> {
     return this.change(campaignId, (netrun, state) => {
       const floor = netrun.current_floor + (direction === 'up' ? 1 : -1);
-      if (floor < 0 || floor >= netrun.floor_count) {
+      if (floor < 0 || floor >= netrun.floors.length) {
         throw new ValidationError(`Cannot move ${direction} from floor ${netrun.current_floor}`);
       }
       return this.goTo(campaignId, state, netrun, floor, rng);
@@ -733,7 +733,7 @@ Return ONLY the JSON array, no markdown fences.`;
   async navigateToFloor(campaignId: string, targetIndex: number, rng?: RngFn): Promise<NetrunState> {
     return this.change(campaignId, (netrun, state) => {
       const floor = Math.trunc(targetIndex);
-      if (!(floor >= 0 && floor < netrun.floor_count)) throw new ValidationError(`Cannot navigate to floor index ${floor}`);
+      if (!(floor >= 0 && floor < netrun.floors.length)) throw new ValidationError(`Cannot navigate to floor index ${floor}`);
       return floor === netrun.current_floor ? netrun : this.goTo(campaignId, state, netrun, floor, rng);
     });
   }
@@ -1114,6 +1114,7 @@ Return ONLY the JSON array, no markdown fences.`;
    */
   async scan(campaignId: string, rng?: RngFn): Promise<ScanResult> {
     await this.validateCampaign(campaignId);
+    const placed = await this.listArchitecturesWithMeta(campaignId); // first: a failed read costs no Action
     let answer!: Omit<ScanResult, 'architectures'>;
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
@@ -1130,7 +1131,6 @@ Return ONLY the JSON array, no markdown fences.`;
       DEFAULT_WORLD_STATE,
       this.dataDir
     ));
-    const placed = await this.listArchitecturesWithMeta(campaignId);
     return { ...answer, architectures: placed.map(({ name, display }) => ({ name, ...(display ? { display } : {}) })) };
   }
 
@@ -1755,6 +1755,7 @@ Return ONLY the JSON array, no markdown fences.`;
           net_actions_remaining: left,
           turn_action: 'net',
           turn_key: key,
+          ...(back?.slide_failed_this_turn ? { slide_failed_this_turn: true } : {}),
           deck: load.id,
           ...(load.slots === null ? {} : { deck_slots: load.slots }),
           runner_id: runnerId,
