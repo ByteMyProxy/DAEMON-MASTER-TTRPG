@@ -1,5 +1,5 @@
 import type { CharacterStats, CyberpunkRole } from './character.js';
-import type { NetRating } from './netrun.js';
+import { DEFENSE_KINDS, type DefenseKind, type NetRating } from './netrun.js';
 import type { AMMO_TYPES, MELEE_CLASSES } from '../data/catalogGuards.js';
 
 export type MeleeClass = typeof MELEE_CLASSES[number];
@@ -397,12 +397,21 @@ export interface NetLobbyRow extends NetArchitectureBase { kind: 'lobby'; roll: 
 /** What a roll puts on a deeper floor, per rating, as printed. */
 export interface NetBodyRow extends NetArchitectureBase { kind: 'body'; rating: NetRating; roll: number; text: string }
 
+/** #582: one Defense of the Active, Emplaced or Environmental table (Core PDF p.214-217, p.374-376), its cells as printed. */
+export interface NetDefenseRow extends NetArchitectureBase {
+  kind: DefenseKind;
+  description: string;    // weapons, effect, the DV and time to counter it
+  trigger?: string;
+  data: string;           // MOVE, HP, Combat Number, Perception DV, range
+}
+
 /**
  * #573: the tables that build a NET Architecture (Core Rulebook PDF p.211-212), extracted at import from the player's
- * PDF, each table whole or not at all. Mirrors NET_ARCHITECTURE_SCHEMA in GameDataExtractor.ts. Not purchasable.
+ * PDF, each table whole or not at all; #582: the Defenses a Control Node can run, row by row. Mirrors
+ * NET_ARCHITECTURE_SCHEMA in GameDataExtractor.ts. Not purchasable.
  */
-export type NetArchitectureRow = NetDifficultyRow | NetLobbyRow | NetBodyRow;
-export const NET_ARCHITECTURE_KINDS = ['difficulty', 'lobby', 'body'] as const satisfies readonly NetArchitectureRow['kind'][];
+export type NetArchitectureRow = NetDifficultyRow | NetLobbyRow | NetBodyRow | NetDefenseRow;
+export const NET_ARCHITECTURE_KINDS = ['difficulty', 'lobby', 'body', ...DEFENSE_KINDS] as const satisfies readonly NetArchitectureRow['kind'][];
 
 /** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
 export interface Vehicle {
@@ -557,7 +566,7 @@ export function catalogItemKey(category: CatalogCategory, item: unknown): string
 
 /**
  * Precedence key: `location|roll` for critical injuries, lowercase name for skills, `table|roll_min` for lifepath,
- * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), `role|kind` for role templates (#484), `kind|rating|roll` for NET Architecture tables (#573), undefined for other categories.
+ * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), `role|kind` for role templates (#484), `kind|rating|roll` for NET Architecture tables (#573), `defense|<name>` for its Defenses (#582), undefined for other categories.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
@@ -570,6 +579,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   if (category === 'situational-modifiers') return typeof item.name === 'string' ? dedupNameKey(item.name) : undefined;
   if (category === 'net-architecture') {
     const part = (v: unknown): string => (typeof v === 'string' || isKeyPart(v) ? String(v) : '');
+    if ((DEFENSE_KINDS as readonly unknown[]).includes(item.kind)) return typeof item.name === 'string' ? `defense|${meaningNameKey(item.name)}` : undefined;
     return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
   }
   if (category === 'role-templates') {

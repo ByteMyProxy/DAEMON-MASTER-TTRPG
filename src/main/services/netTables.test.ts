@@ -1,4 +1,4 @@
-// #573: the NET Architecture tables (Core PDF p.211-212). Invented numbers and texts only, never the book's.
+// #573: the NET Architecture tables (Core PDF p.211-212), #582: the Defense tables (p.214-217, p.374-376). Invented numbers and texts only, never the book's.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
@@ -9,7 +9,7 @@ import { getDataDir } from '../utils/dataDir.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
-import { SYN_NET_ARCHITECTURE } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_DEFENSES, SYN_NET_ARCHITECTURE } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { catalogItemKey, precedenceKey } from '../../shared/types/gamedata.js';
 
 const CAT = 'net-architecture';
@@ -25,6 +25,12 @@ const BODY = [
   '| Roll (3d6) | Basic Floor | Standard Floor | Uncommon Floor | Advanced Floor |', '|---|---|---|---|---|',
   ...Array.from({ length: 16 }, (_, i) => `| ${i + 3} | b${i + 3} | s${i + 3} | u${i + 3} | a${i + 3} |`),
 ];
+const HEAD = ['| Type | Description | Default Trigger | Data |', '|---|---|---|---|'];
+const row = (name: string, description = 'An invented thing.', trigger = 'Somebody comes in', data = '9HP') => `| ${name} | ${description} | ${trigger} | ${data} |`;
+const list = (kind: string, n: number) => Array.from({ length: n }, (_, i) => row(`[EXAMPLE] ${kind} ${i + 1}`));
+/** As many invented Defenses as the Core Rulebook has. */
+const DEFENSES = (['Active', 'Emplaced', 'Environmental'] as const)
+  .map((kind, i) => `## ${kind} Defenses\n\n${[...HEAD, ...list(kind, [5, 3, 10][i])].join('\n')}`).join('\n\n');
 const md = (...tables: string[][]) => tables.map((t) => `## [EXAMPLE] heading\n\n${t.join('\n')}`).join('\n\n');
 const kinds = (text: string) => [...new Set(parseNetArchitectureTables(text).map((r) => r.kind))];
 const swap = (t: string[], i: number, line: string) => t.map((l, n) => (n === i ? line : l));
@@ -74,8 +80,47 @@ describe('parseNetArchitectureTables', () => {
 
   it('stays fast on hostile input', () => {
     const t0 = Date.now();
+    parseNetArchitectureTables(`## Active Defenses\n${`${HEAD[0]}\n|---|---|---|---|\n${`|${' '.repeat(16_000)}|\n`.repeat(20)}\n`.repeat(40)}`);
+    parseNetArchitectureTables(`${`# ${' '.repeat(190)}active defenses x\n`.repeat(20_000)}`);
     parseNetArchitectureTables('| '.repeat(200_000) + '\n' + '|---|\n'.repeat(100_000) + `|${' '.repeat(1900)}x\n`.repeat(2000));
     expect(Date.now() - t0).toBeLessThan(2000);
+  });
+});
+
+describe('Defense tables (#582)', () => {
+  const names = (text: string) => parseNetArchitectureTables(text).map((r) => `${r.kind}: ${r.name}`);
+
+  it('takes the kind from the heading, over a page break too, and the first copy of a row', () => {
+    const text = [
+      '## Emplaced Defenses', '', ...HEAD, row('[EXAMPLE] Gun', 'First • text', 'Steps in', '9HP • Combat Number 3'), '',
+      '## Page 7', '', ...HEAD, row('[EXAMPLE] Saw'), row('[EXAMPLE] gun', 'Second text'), '',
+      '## Environmental Defenses', '', ...HEAD, row('[EXAMPLE] Floor', 'x', ''),
+    ].join('\n');
+    expect(parseNetArchitectureTables(text)).toEqual([
+      { name: '[EXAMPLE] Gun', kind: 'emplaced', description: 'First • text', trigger: 'Steps in', data: '9HP • Combat Number 3' },
+      { name: '[EXAMPLE] Saw', kind: 'emplaced', description: 'An invented thing.', trigger: 'Somebody comes in', data: '9HP' },
+      { name: '[EXAMPLE] Floor', kind: 'environmental', description: 'x', data: '9HP' },
+    ]);
+  });
+
+  it('reads cells the converter padded', () => {
+    const wide = (l: string) => l.split('|').map((c) => c.padEnd(1500)).join('|').trim();
+    expect(names(['## Active Defenses', wide(HEAD[0]), HEAD[1], wide(row('[EXAMPLE] Bot'))].join('\n'))).toEqual(['active: [EXAMPLE] Bot']);
+  });
+
+  it.each<[string, string[]]>([
+    ['no heading that names a kind', ['## Defenses', ...HEAD, row('[EXAMPLE] Bot')]],
+    ['another header', ['## Active Defenses', HEAD[0].replace('Data', 'Cost'), HEAD[1], row('[EXAMPLE] Bot')]],
+    ['a short row', ['## Active Defenses', ...HEAD, '| [EXAMPLE] Bot | x | y |']],
+    ['no data', ['## Active Defenses', ...HEAD, row('[EXAMPLE] Bot', 'x', 'y', '')]],
+    ['an over-long description', ['## Active Defenses', ...HEAD, row('[EXAMPLE] Bot', 'x'.repeat(2001))]],
+    ['too many rows', ['## Active Defenses', ...HEAD, ...list('Bot', 50)]],
+  ])('leaves out %s', (_label, lines) => expect(names(lines.join('\n'))).toEqual([]));
+
+  it('one name is one row, whatever its kind', () => {
+    const [a, b] = ['active', 'emplaced'].map((kind) => precedenceKey(CAT, { name: '[EXAMPLE] Bot', kind }));
+    expect(a).toBe(b);
+    expect(a).not.toBe(precedenceKey(CAT, { name: '[EXAMPLE] Saw', kind: 'active' }));
   });
 });
 
@@ -85,6 +130,7 @@ describe('net-architecture guard', () => {
     expect(SYN_NET_ARCHITECTURE.every(CATALOG_VALIDATORS[CAT])).toBe(true);
     for (const bad of [
       { ...diff, dv: 0 }, { ...diff, dv: 8.5 }, { ...diff, rating: 'deadly' }, { ...diff, rank: 11 }, { ...diff, text: 'x' }, { ...diff, risky_rank: 0 },
+      { ...SYN_DEFENSES[0], data: '' }, { ...SYN_DEFENSES[0], trigger: 5 }, { ...SYN_DEFENSES[0], dv: 5 }, { ...SYN_DEFENSES[0], description: 'x'.repeat(2001) },
       { ...lobby, roll: 7 }, { ...lobby, rating: 'basic' }, { ...lobby, text: '' }, { ...lobby, kind: 'constructor' }, { ...lobby, name: '__proto__' }, null,
     ]) expect(CATALOG_VALIDATORS[CAT](bad), JSON.stringify(bad)).toBe(false);
   });
@@ -117,14 +163,14 @@ describe('net-architecture extraction', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
   it('the Core tables: success, no LLM call; a missing one is suspicious with fixed public texts', async () => {
-    const out = await extract('cyberpunk-red', md(DIFF, LOBBY, BODY));
-    expect(out[CAT]).toHaveLength(74);
-    expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 74 });
+    const out = await extract('cyberpunk-red', `${md(DIFF, LOBBY, BODY)}\n\n${DEFENSES}`);
+    expect(out[CAT]).toHaveLength(92);
+    expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 92 });
     const part = await extract('cyberpunk-red', md(DIFF, LOBBY));
     expect((projectStatusMetadata(part.extraction_metadata) as Record<string, any>)[CAT]).toMatchObject({
       status: 'suspicious', count: 10,
       suspicious_reason: 'Core Rulebook NET Architecture tables missing or incomplete',
-      incomplete_reason: '10 of 74 Core Rulebook NET Architecture rows extracted',
+      incomplete_reason: '10 of 92 Core Rulebook NET Architecture rows extracted',
     });
     expect((await extract('cyberpunk-red', '# Empty')).extraction_metadata[CAT].status).toBe('suspicious');
     expect(complete).not.toHaveBeenCalled();
@@ -133,7 +179,7 @@ describe('net-architecture extraction', () => {
   it('another book without the tables is a plain success', async () => {
     const out = await extract('example-supplement', LOBBY.slice(0, 7).join('\n'));
     expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 0 });
-    for (const t of [DIFF, LOBBY, BODY]) expect(chunkHasEvidence(CAT, t.join('\n'))).toBe(true);
+    for (const t of [DIFF, LOBBY, BODY, HEAD]) expect(chunkHasEvidence(CAT, t.join('\n'))).toBe(true);
     expect(chunkHasEvidence(CAT, '| Roll | Result |')).toBe(false);
   });
 
@@ -141,11 +187,15 @@ describe('net-architecture extraction', () => {
     expect(extractor().validateItem(CAT, { name: 'x', kind: 'lobby', roll: 9, text: 'x' }).errors).toEqual([NET_ARCHITECTURE_GUARD_ERROR]);
   });
 
-  it('UPGRADE_VERSION 12 re-extracts only this category, for a Core file without its entry', () => {
-    expect(UPGRADE_VERSION).toBe(12);
+  it('UPGRADE_VERSION 13 re-extracts only this category, for a Core file without its entry or without Defenses', () => {
+    expect(UPGRADE_VERSION).toBe(13);
     const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, upgrade_version: 11 };
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'example-supplement')).toEqual([]);
-    expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 12, 'cyberpunk-red')).toEqual([]);
+    const having = (rows: unknown[], slug = 'cyberpunk-red') => upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} }, [CAT]: rows }, 13, slug);
+    expect(having([])).toEqual([]);
+    expect(having(SYN_NET_ARCHITECTURE)).toEqual([]);
+    expect(having(SYN_NET_ARCHITECTURE.filter((r) => r.kind !== 'active'))).toEqual([CAT]);
+    expect(having(SYN_NET_ARCHITECTURE.slice(0, 4), 'example-supplement')).toEqual([]);
   });
 });

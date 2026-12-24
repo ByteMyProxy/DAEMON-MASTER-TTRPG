@@ -4,7 +4,8 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
-import { CATALOG_CATEGORIES, type CatalogCategory, type NetArchitectureRow, type RoleTemplate } from '../../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, type CatalogCategory, type NetArchitectureRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES } from '../../../shared/data/reservedSourceNames.js';
@@ -1095,6 +1096,9 @@ export class VectorizationService {
           ...chunk('lobby', 'NET Architecture first two floors (the Lobby, roll 1d6)', rows.flatMap(r => (r.kind === 'lobby' ? [`${r.roll}: ${r.text}`] : []))),
           ...NET_RATINGS.flatMap(rating => chunk(`body-${rating}`, `NET Architecture other floors, ${rating} (roll 3d6)`,
             rows.flatMap(r => (r.kind === 'body' && r.rating === rating ? [`${r.roll}: ${r.text}`] : [])))),
+          // #582: one chunk per Defense a Control Node can run
+          ...rows.filter(isDefenseRow).flatMap(r => chunk(`defense-${meaningNameKey(r.name)}`, `${r.name} (${r.kind} NET Architecture Defense)`,
+            [r.description, ...(r.trigger ? [`Default trigger: ${r.trigger}`] : []), r.data])),
         ] });
       }
 

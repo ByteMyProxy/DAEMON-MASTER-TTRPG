@@ -67,6 +67,8 @@ const SITUATIONAL_HEADING_RE = /^#{1,6}[^\n]{0,80}\bmodifier examples?\b/i;
 const ROLE_STAT_HEADER_RE = /^\|[ \t]{0,40}Roll[ \t]{0,40}\|[ \t]{0,40}INT[ \t]{0,40}\|[ \t]{0,40}REF[ \t]{0,40}\|/i;
 /** #573 document and chunk evidence: the header of a NET Architecture table (Core PDF p.211-212). Anchored, bounded. */
 const NET_TABLE_HEADER_RE = /^\|[^\n]{0,200}\b(?:Standard Difficulty|Lobby Floor|Standard Floor)\b/i;
+/** #582 the same for a Defense table (p.214-216); Docling pads its cells to the widest one. */
+const DEFENSE_TABLE_HEADER_RE = /^\|[ \t]{0,40}Type\b[^|\n]{0,200}\|[ \t]{0,40}Description\b[^|\n]{0,2000}\|[ \t]{0,40}Default Trigger\b/i;
 /** #468 a signed integer cell; U+2212 minus and U+2013 en dash count as minus. */
 const SIGNED_INT_RE = /^[+\-\u2212\u2013]?\d{1,2}$/;
 const ROLE_BY_LOWER: ReadonlyMap<string, string> = new Map(CYBERPUNK_ROLES.map(r => [r.toLowerCase(), r]));
@@ -85,7 +87,7 @@ const DOCUMENT_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] }
   lifepath: [LIFEPATH_HEADING_RE],
   'situational-modifiers': [SITUATIONAL_HEADING_RE],
   'role-templates': [ROLE_STAT_HEADER_RE],
-  'net-architecture': [NET_TABLE_HEADER_RE],
+  'net-architecture': [NET_TABLE_HEADER_RE, DEFENSE_TABLE_HEADER_RE],
 };
 /** Chunk evidence (chunk filter and retry anchors): lifepath also accepts a Roll 1d6/1d10 line. */
 const CHUNK_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] } = {

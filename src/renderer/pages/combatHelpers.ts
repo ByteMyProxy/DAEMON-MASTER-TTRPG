@@ -13,6 +13,8 @@ import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat, weaponRowFacts } 
 import type { WeaponQuality } from '@shared/combat/derivedStats';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord, Weapon } from '@shared/types/gamedata';
+import type { DefenseView } from '@shared/types/netrun';
+import { droneDodges } from '@shared/netrunning/defenses';
 import type {
   ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
@@ -420,8 +422,24 @@ export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'>)
   const d = result.defense;
   if (!d) return null;
   if (d.mode === 'dv') return `Defense: DV ${d.dv ?? result.attack.dv}`;
+  if (d.mode === 'none') return 'Defense: none, nobody controls it';
   const label = d.mode === 'dodge' ? 'Dodge' : 'Defense';
-  return `${label}: ${poolBreakdown(d, d.total)} (DEX + Evasion)`;
+  return `${label}: ${poolBreakdown(d, d.total)} (${d.combat_number ? 'Combat Number' : 'DEX + Evasion'})`;
+}
+
+/** Whether a target can dodge a shot; a drone without a DEX of its own does it as whoever runs it (#582). */
+export function targetDodges(target: CombatantView, all: readonly CombatantView[], defenses: readonly DefenseView[]): boolean {
+  const drone = target.stats.DEX === undefined ? defenses.find((d) => d.combatant_id === target.id && d.kind === 'active') : undefined;
+  if (!drone) return target.can_dodge;
+  return drone.problem === undefined && droneDodges(drone.controller, all.some((c) => c.kind === 'player' && c.can_dodge));
+}
+
+/** #582: the check against what a hit carries, or null. */
+export function resistText({ resist }: Pick<CombatResult, 'resist'>): string | null {
+  if (!resist) return null;
+  const { dv, skill, dice, total, passed, damage } = resist;
+  if (total === undefined) return `${skill} DV ${dv}, or ${dice.count}d${dice.sides} straight to HP: the GM settles it`;
+  return `${skill}: ${total} vs DV ${dv} — ${passed ? 'resisted' : `${damage} straight to HP`}`;
 }
 
 /** Skills the Add NPC dialog offers (one weapon skill per NPC; Evasion has its own field). */

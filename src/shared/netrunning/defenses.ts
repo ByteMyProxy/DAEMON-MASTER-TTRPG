@@ -7,6 +7,8 @@ import type { EncounterView } from '../types/combat.js';
 import { RUNNER, plainText } from './abilities.js';
 
 export const MAX_DEFENSES_PER_NODE = 5;
+export const MAX_DEFENSE_WEAPONS = 5;
+export const DEFENSE_SAID_MAX = 300;
 /** The world-state schema's maximum of Defenses in play (invented). */
 export const MAX_DEFENSES = 40;
 export const DEFENSE_ID_RE = /^def-\d{1,3}-\d$/;
@@ -30,6 +32,8 @@ export const DEFENSE_ERRORS = {
   TAKEN: 'Somebody else controls that Defense now.',
   NOT_COUNTERED: 'You do not control that Defense. Counter it first.',
   NO_DV: 'The DV to counter that Defense is unknown.',
+  NOT_READY: 'No attack of that Defense is due: whoever controls it has to use it first.',
+  NO_WEAPON: 'That Defense has no such weapon that can still attack.',
   ROW: 'That combatant cannot be the Defense: it is the player, a Netrunner, another Defense, or has no HP.',
 } as const;
 
@@ -69,6 +73,27 @@ export function controllerOf(d: Pick<DefenseState, 'architecture' | 'level' | 'r
   } else if (d.run_by !== undefined) return 'demon';
   return d.countered ? 'agent' : 'nobody';
 }
+
+/** The Combat Number of the Demon that runs a Defense, in a run or outside one. */
+export function combatNumberOf(d: Pick<DefenseState, 'architecture' | 'level' | 'run_cn'>, run: RunView | null | undefined): number | undefined {
+  if (!run?.active || run.architecture_name !== d.architecture) return d.run_cn;
+  return holdingDemon(run.floors, run.floors.find((f) => f.level === d.level))?.combat_number;
+}
+
+/** With what a drone defends itself (#582, Core PDF p.213-214): the Demon's Combat Number, the Skills of the character who runs it, or nothing. */
+export type DefensePool = { by: 'demon'; combat_number?: number } | { by: 'character' } | { by: 'nobody' };
+
+/** That of a combatant, or null when it is no drone. */
+export function defensePool(world: { defenses?: readonly DefenseState[]; netrun_state?: RunView | null }, combatantId: string): DefensePool | null {
+  const d = world.defenses?.find((e) => e.kind === 'active' && e.combatant?.id === combatantId);
+  if (!d) return null;
+  const controller = controllerOf(d, world.netrun_state);
+  if (defenseProblem(d, controller) !== null) return { by: 'nobody' };
+  return controller === 'demon' ? { by: 'demon', combat_number: combatNumberOf(d, world.netrun_state) } : { by: 'character' };
+}
+
+/** Whether a drone can dodge a shot: with a Combat Number, or as well as the character who runs it (`own`). */
+export const droneDodges = (controller: DefenseController, own: boolean): boolean => controller === 'demon' || (controller !== 'nobody' && own);
 
 /** Why it does nothing, or null. Only an Active Defense needs somebody to run it (Core PDF p.214-216). */
 export function defenseProblem(d: Pick<DefenseState, 'kind' | 'off' | 'destroyed'>, controller: DefenseController): string | null {
@@ -119,10 +144,11 @@ export function readDefenses(raw: unknown, at: number, floorType: unknown): Defe
   if (floorType !== 'control_node' || !Array.isArray(raw)) return [];
   return (raw as unknown[]).slice(0, MAX_DEFENSES_PER_NODE).flatMap((d, n) => {
     if (typeof d !== 'object' || d === null) return [];
-    const { name, kind, counter_dv: dv } = d as Record<string, unknown>;
+    const { name, kind, counter_dv: dv, weapons: listed } = d as Record<string, unknown>;
+    const weapons = (Array.isArray(listed) ? (listed as unknown[]) : []).slice(0, MAX_DEFENSE_WEAPONS).flatMap((w) => (typeof w === 'string' && plainText(w, 100)) || []);
     const clean = typeof name === 'string' ? plainText(name, 100) : '';
     if (!clean || !isDefenseKind(kind)) return [];
-    return [{ id: defenseId(at, n), name: clean, kind, ...(Number.isInteger(dv) && (dv as number) >= 1 && (dv as number) <= 30 ? { counter_dv: dv as number } : {}) }];
+    return [{ id: defenseId(at, n), name: clean, kind, ...(Number.isInteger(dv) && (dv as number) >= 1 && (dv as number) <= 30 ? { counter_dv: dv as number } : {}), ...(weapons.length > 0 ? { weapons } : {}) }];
   });
 }
 

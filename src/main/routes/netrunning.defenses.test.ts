@@ -26,14 +26,15 @@ it('GET /defenses is the view of the player', async () => {
 
 describe('POST /defense', () => {
   it('passes the known fields on', async () => {
-    const body = { architecture: 'lab', defense: 'def-1-0', triggered: true, off: false, combatant: '[EXAMPLE] Turret' };
+    const body = { architecture: 'lab', defense: 'def-1-0', triggered: true, off: false, combatant: '[EXAMPLE] Turret', target: 'V', dv: 13, weapon: '[EXAMPLE] Gun', dodge: false };
     const res = await post('defense', { ...body, destroyed: true, countered: true });
     expect([res.status, res.body]).toEqual([200, { architecture: 'lab', defenses: [] }]);
     expect(netrunningService.setDefense).toHaveBeenCalledWith(CAMPAIGN, body);
   });
   it.each([
     {}, { defense: 7 }, { defense: 'x'.repeat(101) }, { defense: 'a', architecture: 7 }, { defense: 'a', combatant: ['x'] },
-    { defense: 'a', triggered: 'true' }, { defense: 'a', triggered: null }, { defense: 'a', off: 1 },
+    { defense: 'a', triggered: 'true' }, { defense: 'a', triggered: null }, { defense: 'a', off: 1 }, { defense: 'a', dodge: 1 },
+    { defense: 'a', dv: 0 }, { defense: 'a', dv: 31 }, { defense: 'a', dv: '13' }, { defense: 'a', target: 7 }, { defense: 'a', weapon: 'x'.repeat(101) },
   ])('refuses %j', async (body) => {
     expect((await post('defense', body)).status).toBe(400);
     expect(netrunningService.setDefense).not.toHaveBeenCalled();
@@ -67,4 +68,27 @@ it('POST /operate-node takes an order for a Defense', async () => {
     expect([res.status, JSON.stringify(res.body)]).toEqual([400, expect.stringContaining(DEFENSE_ORDER_ERROR)]);
   }
   expect(netrunningService.operateNode).toHaveBeenCalledTimes(1);
+});
+
+describe('POST /api/game/defense-attack', () => {
+  const ROW = '22222222-2222-4222-8222-222222222222';
+  const TARGET = '33333333-3333-4333-8333-333333333333';
+  const attack = { campaign_id: CAMPAIGN, combatant_id: ROW, target_id: TARGET, weapon: '[EXAMPLE] Gun', dv: 13 };
+  const send = (body: object) => request(app).post('/api/game/defense-attack').send(body);
+  beforeEach(() => { vi.spyOn(netrunningService, 'defenseAttack').mockResolvedValue({ result: {} as never, state: null, defenses: [] }); });
+
+  it('passes the checked fields on, never a roll or a number of the drone', async () => {
+    const res = await send({ ...attack, modifiers: [{ source: 'manual', label: 'Smoke', value: -4 }], stat: 30, roll: 10 });
+    expect(res.status).toBe(200);
+    expect(netrunningService.defenseAttack).toHaveBeenCalledWith(CAMPAIGN, {
+      combatantId: ROW, targetId: TARGET, weapon: '[EXAMPLE] Gun', dv: 13, dodge: false, location: 'body', modifiers: [{ source: 'manual', label: 'Smoke', value: -4 }],
+    });
+  });
+  it.each([
+    { campaign_id: 'x' }, { combatant_id: 'x' }, { target_id: undefined }, { weapon: '' }, { weapon: 7 }, { dv: 31 }, { dv: 1.5 }, { dodge: 'yes' }, { location: 'leg' },
+    { modifiers: [{ source: 'gm', label: 'x', value: 1 }] }, { modifiers: [{ source: 'manual', label: 'x', value: 11 }] },
+  ])('refuses %j', async (over) => {
+    expect((await send({ ...attack, ...over })).status).toBe(400);
+    expect(netrunningService.defenseAttack).not.toHaveBeenCalled();
+  });
 });

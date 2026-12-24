@@ -46,26 +46,50 @@ export interface Defense {
   name: string;
   kind: DefenseKind;
   counter_dv?: number;   // Electronics/Security Tech to counter it (1-30)
+  weapons?: string[];    // what it carries, as its catalog row prints them (#582); without it the server draws them
 }
 
 /** A Defense in play: it stands in the building, so its state outlives the run (world-state `defenses`). */
-export interface DefenseState extends Defense {
+export interface DefenseState extends Omit<Defense, 'weapons'> {
   architecture: string;
   level: string;          // of its Control Node
   run_by?: string;        // the Demon that controls it, read only while no run is active in its Architecture
+  run_cn?: number;        // that Demon's Combat Number (#582)
   off?: true;
   countered?: true;       // by a character: an Agent can control it from then on
   triggered?: true;
   destroyed?: true;
-  combatant?: { encounter: string; id: string }; // its row in the combat tracker
+  combatant?: { encounter: string; id: string; fielded?: true }; // its row in the combat tracker; `fielded`: the server put it there (#582)
+  weapons?: { name: string; ammo?: number }[]; // with the rounds left; they and `hp` outlive the fight
+  hp?: number;            // what it has left
+  aim?: DefenseAim;       // the GM's word on whom it attacks
+  ready?: 'runner' | 'demon' | 'agent'; // an attack is due from this controller
+  said?: string;          // the last thing it did, or what it needs
+  acted?: string;         // the Round it last attacked in by itself
 }
 
-/** A Defense in play as the player and the GM see it. `counter_dv` and `run_by`: for the GM only. */
-export interface DefenseView extends Omit<DefenseState, 'combatant'> {
+/** Whom a Defense attacks and how (#582): the app knows no distances and no plans, so the GM says it. */
+export interface DefenseAim {
+  target: string;         // combatant id; its name in the GM's context
+  dv?: number;            // to hit from where it stands, for a ranged weapon
+  weapon?: string;
+  dodge?: boolean;        // whether the target dodges, for one who can
+}
+
+/** A Defense in play as the player and the GM see it. `counter_dv`, `run_by`, `run_cn` and `aim`: for the GM only. */
+export interface DefenseView extends Omit<DefenseState, 'combatant' | 'weapons' | 'acted'> {
   controller: 'runner' | 'demon' | 'agent' | 'nobody';
   problem?: string;       // why it does nothing
   can_counter: boolean;
   combatant_id?: string;
+  weapons?: DefenseWeaponView[];
+}
+
+export interface DefenseWeaponView {
+  name: string;
+  kind?: 'ranged' | 'melee';
+  ammo?: number;
+  problem?: string;       // why it cannot attack
 }
 
 export type FloorType = 'password' | 'file' | 'control_node' | 'black_ice' | 'demon' | 'empty';

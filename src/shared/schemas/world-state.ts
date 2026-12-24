@@ -1,6 +1,7 @@
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
-import { DEFENSE_ID_RE, MAX_DEFENSES, MAX_DEFENSES_PER_NODE } from '../netrunning/defenses.js';
+import { DEFENSE_ID_RE, DEFENSE_SAID_MAX, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, MAX_DEFENSE_WEAPONS } from '../netrunning/defenses.js';
+import { COMBATANT_LIMITS } from '../combat/combatants.js';
 import { DEFENSE_KINDS, DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS, RUNNER_ID_PATTERN } from '../types/netrun.js';
 import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
 
@@ -79,6 +80,7 @@ const DEFENSE = {
   kind: { type: 'string' as const, enum: DEFENSE_KINDS },
   counter_dv: { type: 'integer' as const, minimum: 1, maximum: 30 }
 };
+const DEFENSE_WEAPON = { type: 'string' as const, maxLength: 100 };
 const CHECK_TOTAL = { type: 'integer' as const, minimum: -100, maximum: 100 };
 const VIRUS_CHANGES = {
   type: 'array' as const,
@@ -192,6 +194,32 @@ export const WorldStateSchema = {
           architecture: { type: 'string' as const, maxLength: 100 },
           level: { type: 'string' as const, maxLength: 10 },
           run_by: { type: 'string' as const, maxLength: 100 },
+          run_cn: { type: 'integer' as const, minimum: DEMON_STAT_LIMITS.combat_number.min, maximum: DEMON_STAT_LIMITS.combat_number.max },
+          weapons: {
+            type: 'array' as const,
+            maxItems: MAX_DEFENSE_WEAPONS,
+            items: {
+              type: 'object' as const,
+              required: ['name'] as const,
+              properties: { name: DEFENSE_WEAPON, ammo: { type: 'integer' as const, minimum: 0, maximum: 999 } },
+              additionalProperties: false
+            }
+          },
+          hp: { type: 'integer' as const, minimum: 0, maximum: COMBATANT_LIMITS.hpMax[1] },
+          aim: {
+            type: 'object' as const,
+            required: ['target'] as const,
+            properties: {
+              target: { type: 'string' as const, maxLength: 60 },
+              dv: { type: 'integer' as const, minimum: 1, maximum: 30 },
+              weapon: DEFENSE_WEAPON,
+              dodge: { type: 'boolean' as const }
+            },
+            additionalProperties: false
+          },
+          ready: { type: 'string' as const, enum: ['runner', 'demon', 'agent'] as const },
+          said: { type: 'string' as const, maxLength: DEFENSE_SAID_MAX },
+          acted: { type: 'string' as const, maxLength: 60 },
           off: { type: 'boolean' as const },
           countered: { type: 'boolean' as const },
           triggered: { type: 'boolean' as const },
@@ -199,7 +227,7 @@ export const WorldStateSchema = {
           combatant: {
             type: 'object' as const,
             required: ['encounter', 'id'] as const,
-            properties: { encounter: { type: 'string' as const, maxLength: 60 }, id: { type: 'string' as const, maxLength: 60 } },
+            properties: { encounter: { type: 'string' as const, maxLength: 60 }, id: { type: 'string' as const, maxLength: 60 }, fielded: { type: 'boolean' as const } },
             additionalProperties: false
           }
         },
@@ -325,7 +353,7 @@ export const WorldStateSchema = {
               defenses: {
                 type: 'array' as const,
                 maxItems: MAX_DEFENSES_PER_NODE,
-                items: { type: 'object' as const, required: ['id', 'name', 'kind'] as const, properties: DEFENSE, additionalProperties: false }
+                items: { type: 'object' as const, required: ['id', 'name', 'kind'] as const, properties: { ...DEFENSE, weapons: { type: 'array' as const, maxItems: MAX_DEFENSE_WEAPONS, items: DEFENSE_WEAPON } }, additionalProperties: false }
               }
             },
             additionalProperties: false

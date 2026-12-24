@@ -12,6 +12,8 @@ import { activeRunners, isDemon, isRunner, slideFloors, type Foe, type ProgramTa
 import { readPersonnelEffect } from '@shared/netrunning/programEffects';
 import { getProgramByName } from '@shared/data/GameDataLoader';
 import { isFloorAbility, type FloorAbility } from '@shared/netrunning/abilities';
+import type { CombatResult } from '@shared/types/combat';
+import type { RequestTerm } from '@shared/dice/modifiers';
 import { isDefenseOrder, type DefenseOrder } from '@shared/netrunning/defenses';
 import { useDiceStore } from '@/state/diceStore';
 import type { PlayerRollBlock } from '@shared/types/chat';
@@ -70,6 +72,8 @@ interface NetrunningState {
   fetchDefenses: (campaignId: string) => Promise<void>;
   /** #581: counters a Defense in Meatspace (answers the roll and its result), or gives a countered one an order by Agent. Rejects on a refusal. */
   defenseAction: (campaignId: string, defense: DefenseView, action: 'counter' | DefenseOrder) => Promise<{ roll?: ServerRollResponse; countered?: boolean }>;
+  /** #582: makes the attack of a drone that is due. Rejects on a refusal. */
+  defenseAttack: (campaignId: string, attack: DefenseAttackBody) => Promise<CombatResult>;
   /** NET Actions into the Virus the GM priced: all that are left, or `netActions`. */
   workOnVirus: (campaignId: string, netActions?: number) => Promise<void>;
   dropVirus: (campaignId: string) => Promise<void>;
@@ -84,6 +88,10 @@ interface NetrunningState {
   clearError: () => void;
   setPendingArchitectureName: (name: string | null) => void;
   importArchitecture: (campaignId: string, name: string, floors: unknown[], archMeta?: ArchitectureMeta, difficulty?: NetRating) => Promise<ArchitectureOutcome>;
+}
+
+export interface DefenseAttackBody {
+  combatant_id: string; target_id: string; weapon: string; dv?: number; dodge?: boolean; location: 'head' | 'body'; modifiers?: RequestTerm[];
 }
 
 /** Outcome of a generate/import whose campaign the player has left: nothing to select or show. */
@@ -118,6 +126,13 @@ function refreshPlayerHp(campaignId: string): void {
 /** An enemy Netrunner's HP is the combatant's (#579): the tracker re-reads the fight after an attack on them. */
 async function refreshEncounter(campaignId: string): Promise<void> {
   if (useCombatStore.getState().encounter && !isOtherCampaign(campaignId)) await useCombatStore.getState().fetchEncounter(campaignId);
+}
+
+/** #582: a Defense that acts can start a fight and can hurt the player. */
+async function refreshFight(campaignId: string): Promise<void> {
+  if (isOtherCampaign(campaignId)) return;
+  await useCombatStore.getState().fetchEncounter(campaignId);
+  refreshPlayerHp(campaignId);
 }
 
 /** Ends a request: an answer or failure for a campaign the player has left only clears `loading` (#652). */
@@ -340,7 +355,10 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   tryAbility: (campaignId, ability) => act(campaignId, `abilities/${ability}`, {}, ability),
-  operateNode: (campaignId, level, device, order) => act(campaignId, 'operate-node', { level, ...(device === undefined ? {} : { device }), ...(order === undefined ? {} : { order }) }),
+  operateNode: async (campaignId, level, device, order) => {
+    await act(campaignId, 'operate-node', { level, ...(device === undefined ? {} : { device }), ...(order === undefined ? {} : { order }) });
+    if (order !== undefined) await refreshFight(campaignId);
+  },
 
   fetchDefenses: async (campaignId) => {
     const mine = ++defenseRequest;
@@ -360,12 +378,21 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       defenseRequest++; // an older answer must not undo this one
       applyDive(campaignId, state, { defenses });
-      await refreshEncounter(campaignId);
+      await refreshFight(campaignId);
       return result;
     } catch (err) {
       settle(campaignId, {});
       throw err;
     }
+  },
+
+  defenseAttack: async (campaignId, attack) => {
+    const { result, state, defenses } = await apiClient.post<{ result: CombatResult; state: NetrunState | null; defenses: DefenseView[] }>(
+      '/api/game/defense-attack', { campaign_id: campaignId, ...attack },
+    );
+    defenseRequest++;
+    applyDive(campaignId, state, { defenses });
+    return result;
   },
 
   workOnVirus: (campaignId, netActions) => act(campaignId, 'virus/work', netActions === undefined ? {} : { net_actions: netActions }, 'virus'),
@@ -463,8 +490,9 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
 // #562: the combat tracker can end the runner's Turn, start a Round (Black ICE acts) or take the Meat Action
 useCombatStore.subscribe((now, before) => {
   const campaignId = useCampaignStore.getState().activeCampaign?.id;
-  // A burning cyberdeck goes on hurting after the run (#569)
-  if (!campaignId || !(useNetrunningStore.getState().state?.active || now.status?.on_fire)) return;
+  // A burning cyberdeck goes on hurting after the run (#569), and a triggered Defense needs none (#582)
+  const { state, defenses } = useNetrunningStore.getState();
+  if (!campaignId || !(state?.active || now.status?.on_fire || defenses.some((d) => d.triggered))) return;
   const turnMoved = now.encounter?.turn_version !== before.encounter?.turn_version;
   // #579: the HP of an enemy Netrunner, and whether they are defeated, are their combatant's
   const linked = new Set(useNetrunningStore.getState().state?.netrunners?.flatMap((r) => r.combatant?.id ?? []));
@@ -698,13 +726,13 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'defense_state': {
-      const { architecture, defense, triggered, off, combatant } = parsed.payload;
+      const { architecture, defense, triggered, off, combatant, target, dv, weapon, dodge } = parsed.payload;
       // An empty field of the GM is no field; the server checks the rest
-      const given = Object.entries({ architecture, defense, triggered, off, combatant }).filter(([, v]) => v != null);
+      const given = Object.entries({ architecture, defense, triggered, off, combatant, target, dv, weapon, dodge }).filter(([, v]) => v != null);
       if (!await postFence(`defense/${campaignId}`, Object.fromEntries(given), 'defense_state')) break;
       if (netState?.active) await store.fetchState(campaignId);
       await store.fetchDefenses(campaignId);
-      await refreshEncounter(campaignId);
+      await refreshFight(campaignId);
       break;
     }
     case 'virus_removed': {
@@ -724,7 +752,6 @@ export async function dispatchNetrunAction(
       const { level, device, order } = parsed.payload;
       await store.operateNode(campaignId, level as string, typeof device === 'string' ? device : undefined, isDefenseOrder(order) ? order : undefined);
       await store.fetchDefenses(campaignId);
-      await refreshEncounter(campaignId);
       break;
     }
     case 'interface_ability': {

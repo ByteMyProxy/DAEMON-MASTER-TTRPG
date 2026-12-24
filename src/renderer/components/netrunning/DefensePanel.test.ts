@@ -102,3 +102,32 @@ it('the defense_state fence needs no run and posts only what the GM gave', async
   expect(post.mock.calls).toEqual([[`/api/netrunning/defense/${A}`, { architecture: 'lab', defense: 'def-1-0', triggered: true }]]);
   expect(useNetrunningStore.getState().defenses).toEqual([view()]);
 });
+
+describe('a drone (#582)', () => {
+  const drone = (over: Partial<DefenseView> = {}) => view({
+    name: '[EXAMPLE] Walker', kind: 'active', controller: 'runner', can_counter: false, combatant_id: 'row', weapons: [{ name: '[EXAMPLE] Gun', kind: 'ranged', ammo: 2 }, { name: '[EXAMPLE] Blade', kind: 'melee' }], ...over,
+  });
+
+  it('shows what it carries, what it last did and that its attack is due', async () => {
+    answer = [drone({ said: '[EXAMPLE] Gun at V: MISS', ready: 'runner' })];
+    await render(createElement(DefensePanel, { campaignId: A }));
+    expect(host.textContent).toContain('[EXAMPLE] Gun (2 left), [EXAMPLE] Blade');
+    expect(host.textContent).toContain('at V: MISS');
+    expect(host.textContent).toContain('choose it as the attacker');
+  });
+
+  it('the fence says whom it attacks; the fight it starts, the HP and the Defenses are read again', async () => {
+    post.mockResolvedValue({});
+    await dispatchNetrunAction(A, { action: 'defense_state', payload: { defense: 'def-1-0', triggered: true, target: 'V', dv: 13, weapon: '[EXAMPLE] Gun', dodge: false } });
+    expect(post.mock.calls).toEqual([[`/api/netrunning/defense/${A}`, { defense: 'def-1-0', triggered: true, target: 'V', dv: 13, weapon: '[EXAMPLE] Gun', dodge: false }]]);
+    const urls = get.mock.calls.map(([u]) => u as string);
+    for (const part of ['/defenses/', '/game/encounter/', '/combat-status/']) expect(urls.some((u) => u.includes(part)), part).toBe(true);
+  });
+
+  it('a Turn that passes outside a run re-reads the HP while one is triggered', async () => {
+    useNetrunningStore.setState({ defenses: [drone()] });
+    get.mockClear();
+    useCombatStore.setState({ encounter: { id: 'e', combatants: [], turn_version: 4 } as never });
+    expect(get.mock.calls.some(([u]) => (u as string).includes('/combat-status/'))).toBe(true);
+  });
+});

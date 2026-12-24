@@ -24,6 +24,8 @@ import { getCriticalInjuries, getWeapons } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { FireNotice } from '@/components/netrunning/FireNotice';
+import { AttackOutcome } from '@/components/combat/AttackOutcome';
+import { DefenseAttack } from '@/components/combat/DefenseAttack';
 import { DefensePanel } from '@/components/netrunning/DefensePanel';
 import { TimedPenaltyNotice } from '@/components/netrunning/TimedPenaltyNotice';
 import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
@@ -45,7 +47,7 @@ import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
   ATTACK_KIND_LABELS, MAX_REPAIR_AMOUNT, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackKindOptions,
-  attackStatName, bodyDamageDice, defaultTarget, defenseLogText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
+  attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, parseRepairAmount, poolBreakdown,
   npcAttackLine, npcWeaponFor, rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
@@ -164,6 +166,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLocalResult] = useState<CombatResult | null>(null);
   const clearNpcJam = useCombatStore((s) => s.clearNpcJam);
+  const defenses = useNetrunningStore((s) => s.defenses);
 
   // Attacker and target: non-defeated encounter rows; the attacker defaults to the player, the target per defaultTarget
   const live = (encounter?.combatants ?? []).filter((c) => !c.defeated);
@@ -230,7 +233,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     : damageText.trim();
   const attackLabel = isPlayerAttacker && !usesBody ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
   const crackedSkull = hasActiveCrackedSkull(target?.critical_injuries ?? []);
-  const canDodge = activeKind === 'ranged' && target?.can_dodge === true;
+  // #582: a drone attacks with its own weapons only, and defends as whoever runs it
+  const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.kind === 'active' && d.weapons !== undefined);
+  const canDodge = activeKind === 'ranged' && target !== undefined && targetDodges(target, live, defenses);
   const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
   // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
   const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcWeaponFor(attacker, activeKind)?.jammed === true;
@@ -246,6 +251,30 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           <p className="text-sm text-muted-foreground">Start a combat (New Combat) to attack.</p>
         </CardContent>
       </Card>
+    );
+  }
+
+  const attackerField = (
+    <div className="space-y-1">
+      <label className="text-xs text-muted-foreground" id="attack-attacker-label">Attacker</label>
+      <Select value={attacker?.id ?? ''} onValueChange={(v) => { setAttackerId(v); setTargetId(''); setKind(''); setChosenSkill(''); setDodge(false); }}>
+        <SelectTrigger aria-labelledby="attack-attacker-label">
+          <SelectValue placeholder="Choose the attacker" />
+        </SelectTrigger>
+        <SelectContent>
+          {live.map((c) => (
+            <SelectItem key={c.id} value={c.id}>{c.name}{c.kind === 'player' ? ' (you)' : ''}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+  if (drone && attacker) {
+    return (
+      <DefenseAttack
+        key={attacker.id} campaignId={campaignId} drone={drone} attacker={attacker} targets={targets} attackerField={attackerField}
+        setLastResult={setLastResult} onAttacked={onAttacked}
+      />
     );
   }
 
@@ -314,8 +343,6 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     }
   };
 
-  const lastDefense = lastResult ? defenseLogText(lastResult) : null;
-
   return (
     <Card>
       <CardContent className="p-4 space-y-3">
@@ -326,19 +353,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           </p>
         )}
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label className="text-xs text-muted-foreground" id="attack-attacker-label">Attacker</label>
-            <Select value={attacker?.id ?? ''} onValueChange={(v) => { setAttackerId(v); setTargetId(''); setKind(''); setChosenSkill(''); setDodge(false); }}>
-              <SelectTrigger aria-labelledby="attack-attacker-label">
-                <SelectValue placeholder="Choose the attacker" />
-              </SelectTrigger>
-              <SelectContent>
-                {live.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>{c.name}{c.kind === 'player' ? ' (you)' : ''}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          {attackerField}
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="attack-target-label">Target</label>
             <Select value={target?.id ?? ''} onValueChange={(v) => { setTargetId(v); setDodge(false); }}>
@@ -482,52 +497,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
         </Button>
 
-        {lastResult && (
-          <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30" aria-live="polite">
-            <div className={lastResult.attack.hit ? 'text-neon-green font-semibold' : 'text-danger font-semibold'}>
-              {lastResult.attack.hit ? '✓ HIT' : '✗ MISS'} — {poolBreakdown(lastResult.attack, lastResult.attack.rollResult)} vs{' '}
-              {lastResult.attack.dv}
-              {lastResult.attack.critical && (
-                <span className="ml-2 text-warning">[CRITICAL]</span>
-              )}
-              {lastResult.attack.fumble && (
-                <span className="ml-2 text-danger">[FUMBLE]</span>
-              )}
-            </div>
-            {lastDefense && <div>{lastDefense}</div>}
-            {lastResult.attack.weapon_jammed && (
-              <div className="text-warning font-semibold">[WEAPON JAMMED]</div>
-            )}
-            {lastResult.damage && (
-              <>
-                <div>
-                  Raw damage: {lastResult.damage.raw_damage} | Armor SP:{' '}
-                  {lastResult.damage.armor_sp}
-                  {lastResult.damage.effective_sp !== undefined && lastResult.damage.effective_sp !== lastResult.damage.armor_sp
-                    ? ` (effective ${lastResult.damage.effective_sp})`
-                    : ''}{' '}
-                  → {lastResult.damage.sp_after_ablation}
-                </div>
-                <div>
-                  Penetrating:{' '}
-                  <span className="text-danger">{lastResult.damage.penetrating_damage}</span>
-                  {lastResult.damage.multiplier !== undefined && lastResult.damage.multiplier > 1 && (
-                    <span className="ml-1 text-warning">(x{lastResult.damage.multiplier})</span>
-                  )}
-                  {lastResult.damage.bonus_damage ? (
-                    <span className="ml-2 text-warning">+{lastResult.damage.bonus_damage} Critical Injury bonus</span>
-                  ) : null}
-                </div>
-              </>
-            )}
-            {lastResult.critical_injury && (
-              <div className="text-warning">Critical: {lastResult.critical_injury.name}</div>
-            )}
-            {lastResult.death_save_required && (
-              <div className="text-danger font-semibold">⚠ Death save required!</div>
-            )}
-          </div>
-        )}
+        {lastResult && <AttackOutcome result={lastResult} />}
       </CardContent>
     </Card>
   );

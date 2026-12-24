@@ -148,6 +148,14 @@ describe('InventoryService armor sources (#270)', () => {
     for (const id of Object.values(other)) expect(data(id)).not.toHaveProperty('current_sp');
   });
 
+  it('ablateArmor takes more when the ammunition says so, never below 0', () => {
+    const c = insertCharacter();
+    const body = insertRow(c, { row: BODY11, data: { ...BODY11, current_sp: 3 }, equipped: 1, slot: 'body' });
+    expect(svc.ablateArmor(c, 'body', 2)).toEqual([{ inventory_id: body, name: BODY11.name, sp_before: 3, sp_after: 1 }]);
+    svc.ablateArmor(c, 'body', 2);
+    expect(data(body).current_sp).toBe(0);
+  });
+
   it('ablateArmor skips a source already at 0', () => {
     const c = insertCharacter();
     const body = insertRow(c, { row: BODY11, data: { ...BODY11, current_sp: 0 }, equipped: 1, slot: 'body' });

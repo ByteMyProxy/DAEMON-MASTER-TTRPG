@@ -84,6 +84,19 @@ export interface CombatResult {
   attacker_id?: string;
   target_id?: string;
   target_kind?: CombatantKind;
+  /** #582: the target's check against what the hit carries, instead of damage. */
+  resist?: ResistOutcome;
+}
+
+/** #582: a check against a poison and the like. Without `total` the target's STAT or the skill is unknown: the GM's to settle. */
+export interface ResistOutcome {
+  dv: number;
+  skill: string;
+  dice: { count: number; sides: number };
+  total?: number;
+  passed?: boolean;
+  /** Straight to HP. */
+  damage?: number;
 }
 
 // ── Encounters (#272) ───────────────────────────────────────────────────────
@@ -170,6 +183,8 @@ export interface DefenseResolution {
   penaltyD10?: number;
   stat?: number;
   skill?: number;
+  /** #582: `stat` is the Combat Number of the Demon that runs this drone. */
+  combat_number?: true;
   /** #468: derived terms applied to the defender's pool (request terms never apply here). */
   applied_modifiers?: RollModifier[];
   /** #470: the worst worn-armor penalty already applied to a player defender's DEX (absent for an NPC). */
