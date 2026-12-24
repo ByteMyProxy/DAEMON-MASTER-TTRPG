@@ -226,6 +226,11 @@ export class NetrunningService {
     this.combatService = combatService;
   }
 
+  /** An amount every damage function takes: an integer 0-1000; a stored effect may hold anything. */
+  private static hitAmount(raw: number): number {
+    return Number.isFinite(raw) ? Math.min(MAX_HIT_AMOUNT, Math.max(0, Math.trunc(raw))) : 0;
+  }
+
   /**
    * #472: one dive hit on the player's HP (Black ICE brain damage, cyberdeck fire), inside the caller's `updateJson`
    * updater (synchronous, so HP, the tally, the log and the effects share one write). The amount is normalised (trunc,
@@ -234,7 +239,7 @@ export class NetrunningService {
    * Brain damage and fire never ablate, so there is no `finalize()`.
    */
   private hurt(campaignId: string, state: WorldState, rawAmount: number, kind: 'brain' | 'direct', log: string[], programs: readonly ActiveProgram[] = []): number {
-    let amount = Number.isFinite(rawAmount) ? Math.min(MAX_HIT_AMOUNT, Math.max(0, Math.trunc(rawAmount))) : 0;
+    let amount = NetrunningService.hitAmount(rawAmount);
     const armor = kind === 'brain' && amount > 0 ? brainArmor(programs, this.program) : null;
     if (armor) {
       const left = Math.max(0, amount - armor.value);
@@ -1325,7 +1330,8 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   /** Damage to the HP of an enemy Netrunner, a combatant's in the tracker: to the brain, lowered by their running Armor, or `direct` from a fire. */
-  private hurtRunner(campaignId: string, run: NetrunState, foe: EnemyRunner, amount: number, kind: 'brain' | 'direct'): { run: NetrunState; dealt: number; armor?: string; left: string } {
+  private hurtRunner(campaignId: string, run: NetrunState, foe: EnemyRunner, rawAmount: number, kind: 'brain' | 'direct'): { run: NetrunState; dealt: number; armor?: string; left: string } {
+    const amount = NetrunningService.hitAmount(rawAmount);
     const armor = kind === 'brain' ? brainArmor(foe.programs, this.program) : null;
     const dealt = Math.max(0, amount - (armor?.value ?? 0));
     const current = foe.combatant && dealt > 0 ? this.combatService.netHitNpc(campaignId, foe.combatant.id, dealt, kind) : Math.max(0, foe.hp.current - dealt);
@@ -1385,7 +1391,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     const gone = run.netrunners!.find((r) => r.id === id)!;
     let next = this.withRunner(run, id, { status: 'out' });
     next = { ...next, encounter_log: [...next.encounter_log, `NETRUNNER: ${gone.name} ${safe ? 'is out of the Architecture' : 'is out of the Architecture (unsafe Jack Out)'}`] };
-    const met = safe || gone.hp.current === 0 ? [] : next.programs
+    const met = safe ? [] : next.programs
       .filter((p) => p.status === 'rezzed' && p.sent?.target === id && p.id !== thrownOutBy).sort((a, b) => b.sent!.met - a.sent!.met);
     for (const own of met) {
       const facts = this.ownIceFacts(own);
@@ -1579,7 +1585,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         finalState = {
           ...netrun,
           ...this.ended(campaignId),
-          encounter_log: [...netrun.encounter_log, 'Dive ended'],
+          encounter_log: [...netrun.encounter_log, 'Dive ended', ...stillBurning(netrun)],
         };
 
         return this.validateAndWrite({ ...state, netrun_state: finalState });

@@ -759,7 +759,7 @@ describe('own Black ICE against them (#580, Core PDF p.206-208, FAQ p.9)', () =>
     expect(s.netrunners![0].programs[0].rez!.current).toBe(5);
   });
 
-  it('jacking out unsafely they take what hunts them once; safely or at 0 HP nothing', async () => {
+  it('jacking out unsafely they take what hunts them once, at 0 HP too; safely nothing', async () => {
     const hunted = async (over: object = {}) => {
       const id = await dive([hound('wisp')]);
       await place(id, [], over);
@@ -770,9 +770,19 @@ describe('own Black ICE against them (#580, Core PDF p.206-208, FAQ p.9)', () =>
     expect(ofIce(s).at(-1)).toMatch(/^UNSAFE JACK OUT: \[EXAMPLE\] Vex/);
     expect(s.netrunners![0]).toMatchObject({ status: 'out', hp: { current: 25 } });
     expect(ofIce(await service.removeRunner(await hunted(), 'runner-1', {}, seq()))).toHaveLength(1);
-    const dead = await hunted();
-    await setRun(dead, { netrunners: [{ ...(await enemy(dead)), hp: { current: 0, max: 30 } }] });
-    expect(ofIce(await service.removeRunner(dead, 'runner-1', { safe: false }, seq()))).toHaveLength(1);
+    const dying = await hunted(); // Mortally Wounded is alive: the book makes no exception
+    await setRun(dying, { netrunners: [{ ...(await enemy(dying)), hp: { current: 0, max: 30 } }] });
+    expect(ofIce(await service.removeRunner(dying, 'runner-1', { safe: false }, seq(5))).at(-1)).toMatch(/^UNSAFE JACK OUT/);
+  });
+
+  it('a stored fire with an unusable value never blocks a Turn, and ending the run says who still burns', async () => {
+    const id = await dive([]);
+    await place(id, [], { hp: 30 });
+    const burning = async (value: number) => setRun(id, { netrunners: [{ ...(await enemy(id)), status_effects: [{ type: 'cyberdeck_fire', source: 's', value }] }] });
+    await burning(2.5);
+    const s = await service.endTurn(id, seq(...MISSES, ...MISSES, ...MISSES));
+    expect(s.netrunners![0].hp.current).toBe(28);
+    expect((await service.endDive(id)).encounter_log.at(-1)).toContain('burns on');
   });
 
   it('a combatant takes it on their row, also when it throws them out', async () => {

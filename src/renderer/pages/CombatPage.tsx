@@ -1504,6 +1504,7 @@ export function InitiativeTracker({
                   </div>
                 )}
               </div>
+              {c.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {c.lowered.join(', ')}</p>}
               {!isPlayer && campaignId && damageForm?.id === c.id && (
                 <form
                   className="space-y-1"

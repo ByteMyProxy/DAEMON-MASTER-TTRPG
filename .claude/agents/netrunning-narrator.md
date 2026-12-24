@@ -190,7 +190,7 @@ Narrate that attempt in motion with its outcome unknown and read the log on the 
 - The runner fights them with the Attack and Zap buttons, or the `ice_combat` fence with their id as `ice_id`. A Zap goes to the brain, an Anti-Program Attacker hits a program they have running, an Anti-Personnel one hits them. The runner's own Black ICE can be sent at them. Nobody can Slide away from them.
 - At 0 HP they are Mortally Wounded, not gone: a Death Save is due on each of their Turns. You decide it, as for every NPC; when it fails, mark them defeated in the tracker, or emit `netrunner_leaves`.
 - They are people: they talk, bargain, flee and jack out. Emit `netrunner_leaves` when they do. The way out is unsafe with `safe: false`, and always while they are `held`: the runner's Black ICE that hunts them then lands its effect (`UNSAFE JACK OUT:`). When an effect throws them out, the backend has already done it: emit no fence.
-- A `burns on` line means their cyberdeck still burns but the app no longer counts their Turns: until they put it out with a Meat Action, take that HP off their row in the tracker at the end of each of their Turns.
+- A `burns on` line means their cyberdeck still burns but the app no longer counts their Turns: until they put it out with a Meat Action it costs them that HP at the end of each of their Turns. You have no fence for an NPC's HP: ask the player to take it off with the minus button on their row in the tracker (Direct).
 
 ---
 
