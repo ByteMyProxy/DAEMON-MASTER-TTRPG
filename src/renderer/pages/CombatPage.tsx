@@ -1260,7 +1260,7 @@ export function InitiativeTracker({
   const ice = useMemo(() => {
     if (!encounter || !dive?.active) return [];
     const rolled = rows.flatMap((r) => r.initiative ?? []);
-    return iceQueue(dive.floors, rolled.length > 0 ? Math.max(...rolled) : null);
+    return iceQueue(dive.floors, rolled.length > 0 ? Math.max(...rolled) : null, dive.programs);
   }, [encounter, dive, rows]);
   const rollBlocker = rollInitiativeBlocker(encounter !== null, rows);
   const player = rows.find((r) => r.kind === 'player');
@@ -1421,10 +1421,10 @@ export function InitiativeTracker({
 
         <div className="space-y-2">
           {ice.map((i) => (
-            <div key={i.id} data-testid="ice-row" className="rounded border border-danger/50 p-2 text-sm flex items-center gap-3">
+            <div key={i.id} data-testid="ice-row" className={`rounded border p-2 text-sm flex items-center gap-3 ${i.own ? 'border-[#00FF94]/50' : 'border-danger/50'}`}>
               <span className="w-8 text-xs text-muted-foreground font-mono shrink-0">{i.initiative ?? '—'}</span>
               <span className="flex-1 font-medium truncate">{i.name}</span>
-              <Badge variant="outline" className="text-xs border-danger text-danger">{i.id.startsWith('demon-') ? 'Demon' : 'Black ICE'}</Badge>
+              <Badge variant="outline" className={`text-xs ${i.own ? 'border-[#00FF94] text-[#00FF94]' : 'border-danger text-danger'}`}>{i.own ? 'Your Black ICE' : i.id.startsWith('demon-') ? 'Demon' : 'Black ICE'}</Badge>
             </div>
           ))}
           {rows.map((c) => {

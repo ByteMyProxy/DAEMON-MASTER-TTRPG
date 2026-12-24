@@ -28,6 +28,8 @@ describe('program_update', () => {
   it.each([
     [{ program_name: '[EXAMPLE] Wall', status: 'rezzed' }, 'rezz', { programName: '[EXAMPLE] Wall' }],
     [{ program_name: '[EXAMPLE] Wall', program_id: 'p2', status: 'deactivated' }, 'deactivate', { programId: 'p2', programName: '[EXAMPLE] Wall' }],
+    [{ program_name: '[EXAMPLE] Hound', status: 'rezzed', ice_id: 'ice-0-1' }, 'rezz', { programName: '[EXAMPLE] Hound', iceId: 'ice-0-1' }],
+    [{ program_name: '[EXAMPLE] Hound', status: 'deactivated', ice_id: 'ice-0-1' }, 'deactivate', { programName: '[EXAMPLE] Hound' }],
   ])('%j', async (payload, route, body) => {
     await dispatchNetrunAction(A, { action: 'program_update', payload });
     expect(api.post.mock.calls).toEqual([[`/api/netrunning/${route}-program/${A}`, body]]);

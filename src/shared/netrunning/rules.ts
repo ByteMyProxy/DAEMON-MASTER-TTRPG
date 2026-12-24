@@ -19,7 +19,7 @@ export const NETRUN_ERRORS = {
   BLIND_MEAT: 'Without goggles you are Unconscious in Meatspace until you Jack Out.',
   ALREADY_IN: 'You are already jacked in. Jack out first.',
   DECK_SWITCH: 'Switching cyberdecks is a Meat Action, and this Turn went to NET Actions.',
-  PROGRAM_KIND: 'Only Boosters and Defenders are activated by hand. An Attacker runs when you attack with it.',
+  PROGRAM_KIND: 'Only Boosters, Defenders and your own Black ICE are activated by hand. An Attacker runs when you attack with it.',
   PROGRAM_DESTROYED: 'That program is Destroyed.',
   PROGRAM_RUNNING: 'That program is already running. Deactivate it first.',
   PROGRAM_NOT_RUNNING: 'That program is not running.',
@@ -31,6 +31,8 @@ export const NETRUN_ERRORS = {
   ANTI_PERSONNEL: 'That Attacker works only on a Netrunner, not on Black ICE.',
   ATTACK_UNKNOWN: 'The imported rulebook data does not say what that attack does.',
   NO_ICE: 'There is no active Black ICE here to act against.',
+  ICE_NEEDS_TARGET: 'In combat your Black ICE cannot lie in wait, and there is no enemy in reach to send it at.',
+  ICE_PERSONNEL: 'That Black ICE hunts only Netrunners, and there is no enemy Netrunner here.',
   DEMON_SLIDE: 'Nobody slides away from a Demon: it always knows where you are.',
   SLIDE_USED: 'You can only try to Slide once per Turn.',
   SLIDE_FLOOR: 'A Slide takes you to a floor next to this one.',
@@ -248,19 +250,39 @@ export function isBurning(run: Partial<Pick<NetrunState, 'status_effects' | 'run
     && (run.runner_id === undefined || run.runner_id === characterId);
 }
 
-/** One Black ICE or Demon row of the Initiative Queue. */
-export interface IceQueueRow { id: string; name: string; initiative: number | null }
+/** The enemy with this id while it still runs, wherever it is: one the runner slid past is hunted all the same (#578). */
+export function standingFoe(floors: readonly NetFloor[], id: string): Foe | undefined {
+  return floors.flatMap((f): Foe[] => (f.demon ? [...f.ice, f.demon] : f.ice))
+    .find((i) => i.id === id && (i.status === 'active' || i.status === 'bypassed'));
+}
+
+/** The runner's own Black ICE that hunts an enemy and so takes Turns (#578, Core PDF p.206). */
+export function huntingIce(programs: readonly ActiveProgram[], floors: readonly NetFloor[]): (ActiveProgram & Required<Pick<ActiveProgram, 'sent'>>)[] {
+  return programs.filter((p): p is ActiveProgram & Required<Pick<ActiveProgram, 'sent'>> =>
+    p.status === 'rezzed' && p.sent !== undefined && standingFoe(floors, p.sent.target) !== undefined);
+}
+
+/** The place of the last one that entered the queue in this run, the runner's own Black ICE included; 0: none yet. */
+export function topMet(floors: readonly NetFloor[], programs: readonly ActiveProgram[]): number {
+  return Math.max(0, ...floors.flatMap((f): Foe[] => (f.demon ? [...f.ice, f.demon] : f.ice)).map((i) => i.met ?? 0), ...programs.map((p) => p.sent?.met ?? 0));
+}
+
+/** One Black ICE or Demon row of the Initiative Queue; `own`: the runner's. */
+export interface IceQueueRow { id: string; name: string; initiative: number | null; own?: true }
 
 /**
  * Black ICE enters the queue above everybody when it is met, so the last one met is on top (Core PDF p.206). A Demon does
- * when the runner enters its Architecture (p.213), unless it waits for them (#577).
+ * when the runner enters its Architecture (p.213), unless it waits for them (#577), and the runner's own Black ICE when it
+ * is sent at an enemy (#578).
  * `highest` is the highest rolled Initiative (null: not rolled, only the order is known).
  */
-export function iceQueue(floors: readonly NetFloor[], highest: number | null): IceQueueRow[] {
-  const met = [...floors.flatMap((f): Foe[] => f.ice), ...activeDemons(floors)]
-    .filter((i) => i.status === 'active' && i.met !== undefined)
-    .sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
-  return met.map((i, at) => ({ id: i.id ?? `${i.name}-${at}`, name: i.name, initiative: highest === null ? null : highest + met.length - at }));
+export function iceQueue(floors: readonly NetFloor[], highest: number | null, programs: readonly ActiveProgram[] = []): IceQueueRow[] {
+  const met = [
+    ...[...floors.flatMap((f): Foe[] => f.ice), ...activeDemons(floors)]
+      .filter((i) => i.status === 'active' && i.met !== undefined).map((i) => ({ id: i.id, name: i.name, met: i.met ?? 0 })),
+    ...huntingIce(programs, floors).map((p) => ({ id: p.id, name: p.name, met: p.sent.met, own: true as const })),
+  ].sort((a, b) => b.met - a.met);
+  return met.map(({ met: _met, ...i }, at) => ({ ...i, id: i.id ?? `${i.name}-${at}`, initiative: highest === null ? null : highest + met.length - at }));
 }
 
 /** One copy by its id, any copy of a name, or the id checked against the name (GM fence). */
@@ -289,12 +311,18 @@ const running = (p: ActiveProgram): boolean => p.status === 'rezzed' || p.status
  * program once, and one running copy of a Defender (p.204). `all` is the whole deck.
  */
 export function activationProblem(p: ActiveProgram, all: readonly ActiveProgram[]): string | null {
-  if (p.type !== 'booster' && p.type !== 'defender') return NETRUN_ERRORS.PROGRAM_KIND;
+  if (p.type !== 'booster' && p.type !== 'defender' && p.type !== 'black_ice') return NETRUN_ERRORS.PROGRAM_KIND;
   if (p.status === 'destroyed') return NETRUN_ERRORS.PROGRAM_DESTROYED;
   if (running(p)) return NETRUN_ERRORS.PROGRAM_RUNNING;
   if (p.used_this_run) return NETRUN_ERRORS.PROGRAM_RUN_USED;
   if (p.type === 'defender' && all.some((o) => o !== p && running(o) && sameProgram(o.name, p.name))) return NETRUN_ERRORS.DEFENDER_RUNNING;
   return p.used_this_round ? NETRUN_ERRORS.PROGRAM_USED : null;
+}
+
+/** A copy that no longer runs: Black ICE lies nowhere and hunts nobody (#578). */
+export function atRest(p: ActiveProgram): ActiveProgram {
+  const { lies_on: _on, sent: _sent, ...rest } = p;
+  return rest;
 }
 
 /** Why a copy cannot be deactivated, or null. */

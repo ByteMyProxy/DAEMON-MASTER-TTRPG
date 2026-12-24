@@ -3,11 +3,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, llmClient, chatService, encounterService } from '../server.js';
+import { app, llmClient, chatService, encounterService, netrunningService } from '../server.js';
 import { writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import type { WorldState } from '../../shared/types/session.js';
+import type { NetrunState } from '../../shared/types/netrun.js';
 import type { CombatantView, EncounterView } from '../../shared/types/combat.js';
 
 process.env.NODE_ENV = 'test';
@@ -100,6 +101,25 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     // no raw line break and no line starting with the injected bracket tag
     expect(worldJson).not.toContain('\n');
     expect(prompt.split('\n').some((line) => line.startsWith('[SYSTEM]'))).toBe(false);
+  });
+
+  it('own Black ICE: marked in the queue, and its program says what it does (#578)', async () => {
+    const cId = await createCampaign();
+    await request(app).post('/api/game/encounter').send({ campaign_id: cId });
+    await addNpc(cId, '[EXAMPLE] Ganger', 6);
+    expect((await request(app).post(`/api/game/encounter/${cId}/initiative`).send({})).status).toBe(200);
+    const program = (id: string, over: object) => ({ id, name: `[EXAMPLE] ${id}`, type: 'black_ice', active: false, status: 'rezzed', rez: { current: 9, max: 9 }, ...over });
+    vi.spyOn(netrunningService, 'getNetrunStatus').mockResolvedValue({
+      active: true, current_floor: 0, floor_count: 1, terminal_floor_levels: [], turn_number: 1, interface_rank: 4, net_actions_remaining: 3, net_actions_per_turn: 3,
+      brain_damage: 0, pursuing_ice: [], status_effects: [], encounter_log: [], scouted_floors: [], visited_floors: [0],
+      floors: [{ level: '1', floor_type: 'black_ice', ice: [{ id: 'ice-0-0', name: '[EXAMPLE] Foe', type: 'raven', status: 'active', met: 1, per: 1, spd: 1, atk: 1, def: 1, rez: { current: 5, max: 5 } }] }],
+      programs: [program('p1', { sent: { target: 'ice-0-0', met: 2 } }), program('p2', { lies_on: '3a' })],
+    } as unknown as NetrunState);
+    const { world } = await send(cId);
+    expect((world.combat as { queue: { name: string }[] }).queue.slice(0, 2).map((q) => q.name)).toEqual(["[EXAMPLE] p1 (the player's own Black ICE)", '[EXAMPLE] Foe']);
+    expect((world.netrun_state as NetrunState).programs).toEqual([
+      expect.objectContaining({ id: 'p1', type: 'black_ice', hunts: 'ice-0-0' }), expect.objectContaining({ id: 'p2', lies_in_wait_on: '3a' }),
+    ]);
   });
 
   it('the queue is capped at 30 entries and names at 100 code points', async () => {

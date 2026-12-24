@@ -52,6 +52,25 @@ describe('ProgramLoadout', () => {
     expect(buttons().map((b) => b.getAttribute('aria-label'))).toEqual(['Deactivate [EXAMPLE] Wall']);
   });
 
+  it('own Black ICE is sent at the enemy the runner aims at, or lies in wait, and says what it does (#578)', () => {
+    const own = (id: string, over: Partial<ActiveProgram> = {}) => program(id, { name: '[EXAMPLE] Hound', type: 'black_ice', slots: 2, ...over });
+    const draw = (programs: ActiveProgram[], prey: { name: string } | null) => act(() => {
+      root.render(createElement(ProgramLoadout, {
+        programs, prey, enemyName: (id: string) => (id === 'ice-0-1' ? '[EXAMPLE] Raven' : undefined), blocked: null, onSwitch, slotsUsed: 0, totalSlots: 7,
+      }));
+    });
+    draw([own('p1')], null);
+    expect([buttons()[0].textContent, buttons()[0].title]).toEqual(['LURK', 'Let it lie in wait on this floor (1 NET Action)']);
+    draw([own('p1')], { name: '[EXAMPLE] Raven' });
+    expect([buttons()[0].textContent, buttons()[0].title]).toEqual(['SEND', 'Send it at [EXAMPLE] Raven (1 NET Action)']);
+    draw([
+      own('p1', { status: 'rezzed', lies_on: '3a' }), own('p2', { status: 'rezzed', sent: { target: 'ice-0-1', met: 2 } }),
+      own('p3', { status: 'rezzed', sent: { target: 'ice-9-9', met: 1 } }),
+    ], null);
+    expect(buttons().map((b) => b.textContent)).toEqual(['OFF', 'OFF', 'OFF']);
+    for (const text of ['Lies in wait on floor 3a', 'Hunts [EXAMPLE] Raven', 'Its target is down']) expect(container.textContent).toContain(text);
+  });
+
   it('a second Defender copy waits for the first; one used up in this Netrun can only be switched off (#564)', () => {
     show([program('p1', { status: 'derezzed', used_this_run: true }), program('p2')]);
     expect(buttons().map((b) => b.disabled)).toEqual([false, true]);

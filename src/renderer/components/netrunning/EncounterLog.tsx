@@ -16,7 +16,7 @@ function isTurnDivider(entry: string): boolean {
 
 function getCategory(entry: string): 'combat' | 'interface' | 'system' {
   const t = entry.toUpperCase()
-  if (/^(ATTACK|ZAP|ICE ATTACK|DEMON|AMBUSH|UNSAFE JACK OUT|DAMAGE|DEFEND|SLIDE)/.test(t)) return 'combat'
+  if (/^(ATTACK|ZAP|ICE ATTACK|YOUR ICE|TRAP|DEMON|AMBUSH|UNSAFE JACK OUT|DAMAGE|DEFEND|SLIDE)/.test(t)) return 'combat'
   if (/^(SCANNER|BACKDOOR|PASSWORD|CLOAK|CONTROL|EYE-DEE|PATHFINDER|VIRUS|INTERFACE)/.test(t)) return 'interface'
   return 'system'
 }
@@ -37,6 +37,7 @@ const LOST = /— (IT HOLDS|IT RESISTS|IT STAYS A MYSTERY|IT DOES NOT TAKE)$/
 function getEntryColor(entry: string): string {
   const lower = entry.toLowerCase()
   if (lower.startsWith('ice attack') || lower.startsWith('demon zap')) return lower.includes('— hit') ? '#FF2040' : '#00FF94'
+  if (/^(your ice|trap)/.test(lower)) return lower.includes('miss') || lower.includes('nothing') ? '#FF2040' : '#00FF94'
   if (lower.includes('success') || lower.includes('hit') || WON.test(entry)) return '#00FF94'
   if (lower.includes('damage') || lower.includes('destroyed') || lower.includes('failed') || lower.includes('miss') || LOST.test(entry)) return '#FF2040'
   if (lower.includes('derezzed') || lower.includes('deactivated')) return '#FF6B00'

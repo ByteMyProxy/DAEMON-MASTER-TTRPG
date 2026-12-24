@@ -26,6 +26,7 @@ const TYPE_COLORS: ReadonlyMap<string, string> = new Map(Object.entries({
   attacker: '#FF4466',
   defender: '#00BFFF',
   booster: '#00FF94',
+  black_ice: '#C77DFF',
   anti_program: '#FF4466',
   anti_personnel: '#FF4466',
   hardware: '#8BBFD4',
@@ -36,6 +37,7 @@ const TYPE_BADGES: ReadonlyMap<string, string> = new Map(Object.entries({
   attacker: 'ATK',
   defender: 'DEF',
   booster: 'BST',
+  black_ice: 'ICE',
   anti_program: 'ATK',
   anti_personnel: 'ATK',
   hardware: 'HW',
@@ -58,10 +60,14 @@ interface ProgramRowProps {
   /** Why no NET Action can be spent now, or null. */
   blocked: string | null
   busy?: boolean
+  /** The enemy own Black ICE would be sent at (#578); null: it lies in wait. */
+  prey?: { id?: string; name: string } | null
+  /** The enemy it hunts now, by its `sent` target. */
+  hunted?: string
   onSwitch: (on: boolean) => void
 }
 
-export function ProgramRow({ program, programs, blocked, busy, onSwitch }: ProgramRowProps) {
+export function ProgramRow({ program, programs, blocked, busy, prey, hunted, onSwitch }: ProgramRowProps) {
   const typeColor = TYPE_COLORS.get(program.type) ?? '#8BBFD4'
   const typeBadge = TYPE_BADGES.get(program.type) ?? 'HW'
   const statusColor = STATUS_COLORS.get(program.status ?? 'ready') ?? '#8BBFD4'
@@ -75,7 +81,7 @@ export function ProgramRow({ program, programs, blocked, busy, onSwitch }: Progr
 
   return (
     <div
-      className="flex items-center gap-2 px-2 py-1 text-xs font-['JetBrains_Mono',monospace]"
+      className="flex flex-wrap items-center gap-2 px-2 py-1 text-xs font-['JetBrains_Mono',monospace]"
       style={{ opacity: isDestroyed ? 0.35 : 1 }}
     >
       {/* Type badge */}
@@ -110,19 +116,26 @@ export function ProgramRow({ program, programs, blocked, busy, onSwitch }: Progr
         {program.status ?? 'ready'}
       </span>
 
-      {/* Boosters and Defenders are switched by hand; an Attacker switches itself (Core PDF p.202) */}
+      {program.type === 'black_ice' && program.status === 'rezzed' && (
+        <span className="text-[10px] text-[#8BBFD4] basis-full">
+          {program.lies_on !== undefined ? `Lies in wait on floor ${program.lies_on}` : hunted ? `Hunts ${hunted}` : 'Its target is down: switch it off, then on again for another'}
+        </span>
+      )}
+
+      {/* Boosters, Defenders and own Black ICE are switched by hand; an Attacker switches itself (Core PDF p.202) */}
       {(canDeactivate || activation !== NETRUN_ERRORS.PROGRAM_KIND) && !isDestroyed && (
         <button
           onClick={() => onSwitch(!canDeactivate)}
           disabled={busy || reason !== null}
-          title={reason ?? (program.status !== 'derezzed' ? '1 NET Action'
+          title={reason ?? (!canDeactivate && program.type === 'black_ice' ? `${prey ? `Send it at ${prey.name}` : 'Let it lie in wait on this floor'} (1 NET Action)`
+            : program.status !== 'derezzed' ? '1 NET Action'
             : program.used_this_run ? 'Derezzed for the rest of this Netrun (1 NET Action to deactivate)'
             : `Deactivate, then activate again${program.used_this_round ? ' next Round' : ''} for full REZ (1 NET Action each)`)}
           aria-label={`${canDeactivate ? 'Deactivate' : 'Activate'} ${program.name}`}
           className="text-[9px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm shrink-0 border transition-[filter] enabled:hover:brightness-150 disabled:opacity-40"
           style={{ color: typeColor, borderColor: `${typeColor}50`, backgroundColor: `${typeColor}10` }}
         >
-          {canDeactivate ? 'OFF' : 'REZ'}
+          {canDeactivate ? 'OFF' : program.type !== 'black_ice' ? 'REZ' : prey ? 'SEND' : 'LURK'}
         </button>
       )}
     </div>

@@ -58,6 +58,14 @@ afterEach(() => {
 
 const posted = () => api.post.mock.calls.map(([url, body]) => [String(url).split('/').at(-2), body]);
 
+it('own Black ICE is sent at the picked target (#578)', async () => {
+  await show(dive({ programs: [{ id: 'p1', name: '[EXAMPLE] Hound', type: 'black_ice', active: false, status: 'ready', rez: { current: 9, max: 9 } }] }));
+  api.post.mockResolvedValue({ netrun_state: dive() });
+  await act(async () => { button(/Gremlin/).click(); });
+  await act(async () => { button(/^SEND$/).click(); });
+  expect(posted()).toEqual([['rezz-program', { programId: 'p1', iceId: 'demon-1' }]]);
+});
+
 describe('a Demon in the window', () => {
   it('Black ICE is the first target; picking the Demon aims Zap at it, here and in the ability list', async () => {
     await show(dive());

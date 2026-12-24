@@ -23,7 +23,7 @@ You may emit multiple fences in a single response to resolve batched actions —
 | `encounter_ice` | `{"ice_name": string, "pursuing": boolean}` | When ICE begins or stops pursuit |
 | `end_turn` | `{}` | Player ends their NET turn |
 | `jack_out` | `{"safe": boolean}` | Player jacks out |
-| `program_update` | `{"program_name": string, "program_id"?: string, "status": "rezzed" \| "deactivated"}` | Player asks in chat to activate a Booster or Defender, or to deactivate a running program (1 NET Action each) |
+| `program_update` | `{"program_name": string, "program_id"?: string, "status": "rezzed" \| "deactivated", "ice_id"?: string}` | Player asks in chat to activate a Booster, a Defender or their own Black ICE, or to deactivate a running program (1 NET Action each). `ice_id` only with their own Black ICE, when they name the enemy it goes after |
 | `ice_combat` | `{"action": "attack"\|"zap", "program_name"?: string, "ice_id"?: string}` | Player asks in chat to attack Black ICE (`attack` needs `program_name`; `zap` needs no program). The backend rolls everything |
 | `ice_combat` | `{"action": "slide", "ice_id"?: string, "level"?: string}` | Player asks in chat to Slide past Black ICE. The backend rolls both sides and moves the runner; `level` only when they name the floor, one next to theirs |
 | `interface_ability` | `{"ability": "scanner"}` | Player asks in chat for a Scanner check. No roll values; it works outside a run too |
@@ -60,6 +60,8 @@ All resolved rolls are recorded in `encounter_log` as the authoritative source o
 | Zap | `ZAP: You N vs <name> DEF M — ...` | The same, without a program (1d6 REZ) |
 | ICE's attack | `ICE ATTACK: <name> ATK M vs You N — HIT: <effect>` or `— MISS` | The backend rolled both sides at the start of the Round (ATK base + 1d10 = M); the effect has already been applied |
 | ICE's attack on a program | `ICE ATTACK: <name> ATK M vs <program> DEF N — HIT: <effect>` or `— MISS` | Anti-Program Black ICE hunts one Rezzed program, never the runner (p.206); the program's DEF base + 1d10 = N |
+| The runner's own Black ICE | `YOUR ICE: <name> ATK M vs <enemy> DEF N — HIT — <n> REZ, <n> left` or `— MISS`; `DESTROYED` at 0 | The backend rolled both sides at the start of the Round. A Demon defends with its Interface and ends `DEREZZED` |
+| Its trap | `TRAP: <name> SPD M vs <enemy> SPD N — HIT — ...` or `— NO FREE HIT` | An enemy followed the runner to the floor it lay in wait on. Either way it hunts that enemy from now on |
 | Demon | `DEMON: <name> knows you are here` | A Demon has seen the runner: at the jack-in, or later for one that waited (`waits_for`). No roll, no hit |
 | Demon's Zap | `DEMON ZAP: <name> M vs You N — HIT: <n> brain damage` or `— MISS` | One line per NET Action of the Demon, at the start of the Round (its Interface + 1d10 = M). The damage has already been applied |
 | Slide | `SLIDE: You N vs <name> PER M — ESCAPED to floor <level>` or `— CAUGHT` | The backend rolled both sides (PER base + 1d10 = M); after an escape the runner has already moved, see the `Moved` line and any `AMBUSH:` after it |
@@ -162,6 +164,13 @@ Narrate that attempt in motion with its outcome unknown and read the log on the 
 - At the start of every Round after it was met, Black ICE attacks by itself: its ATK + 1d10 against the runner's Interface + 1d10, and a tie goes to the runner. The backend rolls it when the Round begins (after the runner ends the Turn, or when the Initiative queue wraps) and applies the effect.
 - Never request a defense roll. Read the `ICE ATTACK:` lines since the last turn marker and narrate each: `HIT` with exactly the effect in the line, `MISS` as a close call with no effect.
 
+**The runner's own Black ICE** (p.206) is in `netrun_state.programs[]` with `type: "black_ice"`. Activating it is one NET Action, by the button in the app or a `program_update` fence.
+- Outside combat it lies in wait: `lies_in_wait_on` is the level of its floor. When an enemy program follows the runner there, the backend springs it (`TRAP:` line).
+- In combat it cannot lie in wait: the backend sends it at the enemy with that `ice_id`, else at the first one in reach. `hunts` is the enemy's id. It goes on top of the Initiative queue and attacks once at the start of every Round (`YOUR ICE:` lines) until its enemy is down. It never attacks on the runner's word, so there is no `ice_combat` fence for it.
+- Another enemy takes a Deactivate and an Activate, and each copy can be activated once per Round.
+- Anti-Personnel Black ICE hunts Netrunners only: it can lie in wait, but it does nothing to programs.
+- You play it as the hunter it is; you never roll for it and never decide what it hits.
+
 **Demons** (p.213) are the Black ICE that runs an Architecture. `floors[].demon` holds one, with its `rez`, `interface`, `net_actions` and `combat_number`.
 - Without `waits_for` it knows about the runner from the moment they jack in, wherever they are, and no Password is in its way. The backend puts it in the Initiative queue at once; there is no `AMBUSH:` for it. The runner learns that something is watching, not where it sits: name its floor only once they have seen that floor.
 - At the start of every Round the backend spends its NET Actions on Zaps (`DEMON ZAP:` lines, 1d6 brain damage each). Never roll or invent one. That is its whole Turn: do not add attacks with turrets or drones it runs.
@@ -243,6 +252,7 @@ When narrating a roll that used a Booster bonus, reference the program by name: 
 {"action":"program_update","payload":{"program_name":"<name>","status":"rezzed"}}
 NETRUN_ACTION-->
 ```
+For the runner's own Black ICE in combat add `"ice_id":"<id of the enemy>"` when the player names one.
 
 ---
 

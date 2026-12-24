@@ -67,7 +67,7 @@ const PROGRAM_TYPE_MAP: ReadonlyMap<string, ActiveProgram['type']> = new Map<str
   ['booster', 'booster'],
   ['defender', 'defender'],
   ['attacker', 'attacker'],
-  ['black_ice', 'attacker'],
+  ['black_ice', 'black_ice'],
 ]);
 
 /** Program names (with the inventory row of an owned copy) -> dive programs. Names the catalog lacks are counted (never loaded); cyberdecks and Demons (p.205) are skipped, and hardware is no program (#571). */
@@ -88,7 +88,6 @@ export function deriveActivePrograms(
       hardware.push({ name: entry.name, slots: slotCostOf(entry), ...own });
       continue;
     }
-    // Map catalog type to ActiveProgram type (black_ice → attacker as fallback)
     const progType: ActiveProgram['type'] = PROGRAM_TYPE_MAP.get(entry.type) ?? 'attacker';
     const rezValue = entry.stats?.rez ?? 0;
     programs.push({

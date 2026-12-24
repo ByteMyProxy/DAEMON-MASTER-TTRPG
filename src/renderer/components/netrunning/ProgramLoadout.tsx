@@ -24,13 +24,17 @@ interface ProgramLoadoutProps {
   /** Why no NET Action can be spent now, or null. */
   blocked: string | null
   busy?: boolean
+  /** The enemy the runner aims at: own Black ICE is sent at it (#578). */
+  prey?: { id?: string; name: string } | null
+  /** The name of an enemy that still runs, by its id. */
+  enemyName?: (id: string) => string | undefined
   onSwitch: (id: string, on: boolean) => void
   slotsUsed: number
   /** Absent when the deck's slots are not known (a run from before #567). */
   totalSlots?: number
 }
 
-export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlocked, onRestore, blocked, busy, onSwitch, slotsUsed, totalSlots }: ProgramLoadoutProps) {
+export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlocked, onRestore, blocked, busy, prey, enemyName, onSwitch, slotsUsed, totalSlots }: ProgramLoadoutProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -52,6 +56,8 @@ export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlo
               programs={programs}
               blocked={blocked}
               busy={busy}
+              prey={prey}
+              hunted={prog.sent && enemyName?.(prog.sent.target)}
               onSwitch={(on) => { if (prog.id) onSwitch(prog.id, on) }}
             />
           </motion.div>

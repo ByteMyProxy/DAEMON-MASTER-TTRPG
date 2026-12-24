@@ -4,7 +4,7 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { runnerWaits, useCombatStore } from '@/state/combatStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { NETRUN_ERRORS, encounteredIce, foesInReach, isDemon, isLocked } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, encounteredIce, foesInReach, isDemon, isLocked, standingFoe } from '@shared/netrunning/rules'
 import { DiveStatusBar } from './DiveStatusBar'
 import { FireNotice } from './FireNotice'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
@@ -172,7 +172,9 @@ export function NetrunningWindow() {
             onRestore={() => { if (campaignId) void restorePrograms(campaignId) }}
             blocked={netBlocked}
             busy={loading}
-            onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on) }}
+            prey={target}
+            enemyName={(id) => standingFoe(state.floors, id)?.name}
+            onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on, target?.id) }}
             slotsUsed={slotsUsed}
             totalSlots={state.deck_slots}
           />

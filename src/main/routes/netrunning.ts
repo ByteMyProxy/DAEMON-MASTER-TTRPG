@@ -150,16 +150,19 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
-  // POST /rezz-program and /deactivate-program - switch one Booster or Defender on, or a running program off (1 NET Action)
-  for (const [path, method] of [['rezz-program', 'rezzProgram'], ['deactivate-program', 'deactivateProgram']] as const) {
+  // POST /rezz-program and /deactivate-program - switch one Booster, Defender or own Black ICE on, or a running program off (1 NET Action).
+  // `iceId` (rezz-program): the enemy own Black ICE is sent at (#578)
+  for (const path of ['rezz-program', 'deactivate-program'] as const) {
     router.post(`/${path}/:campaignId`, async (req: Request, res: Response, next: NextFunction) => {
       try {
         const { campaignId } = req.params;
         validateCampaignId(campaignId);
-        const { programId, programName } = req.body;
+        const { programId, programName, iceId } = req.body;
         if (programId !== undefined) validateString(programId, 'Program id', 20);
         if (programId === undefined || programName !== undefined) validateString(programName, 'Program name', 100);
-        const result = await service[method](campaignId, { id: programId, name: programName });
+        const target = { id: programId, name: programName };
+        if (path === 'rezz-program' && iceId !== undefined && !isFoeId(iceId)) throw new ValidationError('iceId must be a valid ICE id');
+        const result = path === 'rezz-program' ? await service.rezzProgram(campaignId, target, iceId) : await service.deactivateProgram(campaignId, target);
         res.json({ program: result.program, netrun_state: result.netrun });
       } catch (error) {
         next(error);
