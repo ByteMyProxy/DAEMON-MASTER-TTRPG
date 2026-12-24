@@ -126,6 +126,8 @@ export interface CombatantView {
   can_dodge: boolean;
   /** Initiative total (#469); null until rolled. Tie-breaks never change it. */
   initiative: number | null;
+  /** #581: the row of a Defense has no Initiative: null for anybody else, '' without a Turn of its own, 'top', or the row it comes after. */
+  defense_spot: string | null;
   /** How the Initiative was rolled; null when unrolled or the stored record is invalid. */
   initiative_roll: InitiativeRoll | null;
 }

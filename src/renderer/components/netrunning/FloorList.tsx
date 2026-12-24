@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import type { NetrunState } from '@shared/types/netrun'
+import type { DefenseView, NetrunState } from '@shared/types/netrun'
 import { NETRUN_ERRORS, moveProblem, passwordCloses } from '@shared/netrunning/rules'
 import { FloorRow } from './FloorRow'
 import { summarizeFloor } from './floorSummary'
@@ -16,7 +16,9 @@ function PanelHeader({ label, accent }: { label: string; accent?: string }) {
 type Status = 'cleared' | 'revealed' | 'active' | 'scouted' | 'next' | 'hidden' | 'bypassed'
 
 interface FloorListProps {
-  run: Pick<NetrunState, 'floors' | 'current_floor' | 'visited_floors' | 'scouted_floors' | 'status_effects' | 'turn_number'>
+  run: Pick<NetrunState, 'floors' | 'current_floor' | 'visited_floors' | 'scouted_floors' | 'status_effects' | 'turn_number'> & { architecture_name?: string | null }
+  /** The Defenses in play, to say which are off (#581). */
+  defenses?: readonly DefenseView[]
   onNavigate: (targetIndex: number) => void
   busy?: boolean
 }
@@ -32,7 +34,7 @@ function floorStatus(run: FloorListProps['run'], i: number, nextDoor: boolean): 
   return nextDoor ? 'next' : 'hidden'
 }
 
-export function FloorList({ run, onNavigate, busy = false }: FloorListProps) {
+export function FloorList({ run, defenses, onNavigate, busy = false }: FloorListProps) {
   const rows = run.floors.map((floor, i) => {
     const problem = i === run.current_floor ? NETRUN_ERRORS.NOT_ADJACENT : moveProblem(run, i)
     // A Kraken's lock is refused before the distance is looked at, so ask without it: it must not show floors further down
@@ -64,7 +66,7 @@ export function FloorList({ run, onNavigate, busy = false }: FloorListProps) {
             <FloorRow
               level={floor.level}
               floorType={floor.floor_type}
-              content={summarizeFloor(floor)}
+              content={summarizeFloor(floor, defenses?.filter((d) => d.architecture === run.architecture_name))}
               password={floor.floor_type === 'password' ? (passwordCloses(floor) ? 'CLOSED' : 'OPEN') : undefined}
               status={status}
               isCurrent={i === run.current_floor}

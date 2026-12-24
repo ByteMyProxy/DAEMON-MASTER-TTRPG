@@ -19,8 +19,8 @@ import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { CombatantView, SkillRollResponse } from '../../../shared/types/combat.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
-import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isNetRating } from '../../../shared/types/netrun.js';
-import type { NetFloor, NetrunState, NetStatusEffect, DemonNode, EnemyRunner, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, PlantedVirus, VirusOffer, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry, NetRating } from '../../../shared/types/netrun.js';
+import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isDemonId, isNetRating } from '../../../shared/types/netrun.js';
+import type { Defense, DefenseState, DefenseView, NetFloor, NetrunState, NetStatusEffect, DemonNode, EnemyRunner, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, PlantedVirus, VirusOffer, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry, NetRating } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
@@ -34,6 +34,10 @@ import {
   FILE_DATA_MAX, FILE_VALUES, RUNNER, abilityProblem, controlDv, isFileValue, isStoredTotal, lowestFloors, mergeViruses, operateProblem, pathfinderSees, plainText, readViruses, withViruses,
   type FloorAbility,
 } from '../../../shared/netrunning/abilities.js';
+import {
+  DEFENSE_ERRORS, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, TOP_SPOT, controllerOf, counterProblem, defenseProblem, demonFor, holdingDemon, isDefenseKind, orderProblem, readDefenses, releaseNodes, spotFor, spotNow,
+  type DefenseOrder,
+} from '../../../shared/netrunning/defenses.js';
 import { demonComplete, demonRow, readDemon } from '../../../shared/netrunning/demons.js';
 import { readNetTables, rollFloors, rollShape, type RolledFloor } from '../../../shared/netrunning/architecture.js';
 import { getDataDir } from '../../utils/dataDir.js';
@@ -52,6 +56,7 @@ import {
 export const NET_RATING_ERROR = `difficulty must be one of: ${NET_RATINGS.join(', ')}`;
 export const ARCHITECTURE_WHERE_ERROR = 'Name the Architecture: no run is active.';
 export const DEVICE_ERROR = 'That is not attached to this Control Node.';
+export const DEFENSE_ORDER_ERROR = 'order must be on, off or use, and only for a Defense';
 export const VIRUS_FLOOR_ERROR = 'off must name floors of this Architecture.';
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
 export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload the run.';
@@ -84,6 +89,9 @@ export interface RunnerInput {
 }
 
 /** One Interface Check the server rolled. */
+/** What the GM says about a Defense (`defense_state` fence, #581). `defense`: its id or name; `combatant`: the id or name of its row. */
+export interface DefenseInput { architecture?: string; defense: string; triggered?: boolean; off?: boolean; combatant?: string }
+
 export interface AbilityResult {
   success: boolean;
   log: string;
@@ -178,6 +186,7 @@ const LOCK_SKILL = 'Electronics/Security Tech';
 const plainNames = (raw: unknown, max: number): string[] => (Array.isArray(raw) ? (raw as unknown[]) : []).slice(0, max).flatMap((n) => (typeof n === 'string' && plainText(n, 100)) || []);
 /** The schema's `current_loot_log` maximum. */
 const LOOT_LOG_MAX = 100;
+const orderLine = ({ name }: Pick<Defense, 'name'>, order: DefenseOrder): string => (order === 'use' ? `You use ${name} with your own Skills` : `You switch ${name} ${order}`);
 const FIRE_OUT_LOG = 'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)';
 
 const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
@@ -389,6 +398,7 @@ export class NetrunningService {
       const found = readDemon(floor.demon, fi, this.programRows(), inRun);
       // A run never holds an incomplete Demon: its schema would refuse every later write
       const demon = inRun && found && !demonComplete(found) ? undefined : found;
+      const defenses = readDefenses(floor.defenses, fi, floor.floor_type);
       // Explicit allowlisted floor construction — no spreads to prevent prototype pollution
       return {
         level: String(floor.level ?? '0'),
@@ -404,6 +414,7 @@ export class NetrunningService {
         ...(demon ? { demon } : {}),
         files: plainNames(floor.files, 20),
         controls: plainNames(floor.controls, 10),
+        ...(defenses.length > 0 ? { defenses } : {}),
       };
     });
     // The labels decide what lies next to what (#573): unusable ones, from a model or an older file, become a plain line of floors
@@ -414,12 +425,12 @@ export class NetrunningService {
 
   /** What a run marks on a File or a Control Node (#574); a file or the model never carries it. */
   private runMarks({ identified, operated, broken, control }: Record<string, unknown>): Partial<NetFloor> {
-    const { by, check } = (typeof control === 'object' && control !== null ? control : {}) as Record<string, unknown>;
+    const { by, check, demon } = (typeof control === 'object' && control !== null ? control : {}) as Record<string, unknown>;
     return {
       ...(identified === true ? { identified: true } : {}),
       ...(operated === true ? { operated: true } : {}),
       ...(broken === true ? { broken: true } : {}),
-      ...(typeof by === 'string' && by.length <= 100 && isStoredTotal(check) ? { control: { by, check } } : {}),
+      ...(typeof by === 'string' && by.length <= 100 && isStoredTotal(check) ? { control: { by, check, ...(isDemonId(demon) ? { demon } : {}) } } : {}),
     };
   }
 
@@ -467,6 +478,7 @@ export class NetrunningService {
         if (type !== 'password' && type !== 'file' && type !== 'control_node') throw refuse('only a Password, File or Control Node has a dv');
         if (!isFloorDv(dv)) throw refuse(`dv must be an integer from 1 to ${FLOOR_DV_MAX}`);
       }
+      if (type !== 'control_node' && floor.defenses !== undefined) throw refuse('only a Control Node has defenses');
       if (type !== 'ice' && floor.names !== undefined) throw refuse('names is for ice only');
       if (type === 'demon' && floor.demon !== undefined) throw refuse('a demon floor takes the Demon in name, not in demon');
       const demon = type === 'demon' ? this.gmDemon(name, i) : floor.demon === undefined ? undefined : this.gmDemon(floor.demon, i);
@@ -478,7 +490,7 @@ export class NetrunningService {
       }
       const base = { level: levels[i], floor_type: floorType, ice: [], ...(demon ? { demon } : {}), ...(dv === undefined ? {} : { dv }), files: [], controls: [] };
       if (type === 'ice') return { ...base, ice: this.gmIce(floor, i) };
-      if (type === 'control_node') return { ...base, controls: name ? [name] : [] };
+      if (type === 'control_node') return { ...base, controls: name ? [name] : [], ...this.gmDefenses(floor.defenses, i) };
       if (type !== 'file') return base;
       if (!name) throw refuse('file floor requires a name');
       const { data, value } = floor;
@@ -530,6 +542,19 @@ export class NetrunningService {
       const { per, spd, atk, def, rez } = canonical.stats as { per: number; spd: number; atk: number; def: number; rez: number };
       return { type, name: canonical.name, status: 'active', per, spd, atk, def, rez: { current: rez, max: rez }, effects: [] };
     });
+  }
+
+  /** #581: the Defenses a written-out Control Node runs. */
+  private gmDefenses(given: unknown, at: number): Pick<NetFloor, 'defenses'> {
+    if (given === undefined) return {};
+    if (!Array.isArray(given) || given.length === 0 || given.length > MAX_DEFENSES_PER_NODE) throw new ValidationError(`floors[${at}]: defenses must list 1 to ${MAX_DEFENSES_PER_NODE} Defenses`);
+    const wrong = (given as unknown[]).some((d) => {
+      if (typeof d !== 'object' || d === null || hasDangerousKeys(d)) return true;
+      const { name, kind, counter_dv: dv } = d as Record<string, unknown>;
+      return typeof name !== 'string' || !plainText(name, 100) || !isDefenseKind(kind) || (dv !== undefined && dv !== null && !isFloorDv(dv));
+    });
+    if (wrong) throw new ValidationError(`floors[${at}]: each Defense needs a name and a kind (active, emplaced or environmental); counter_dv is an integer from 1 to ${FLOOR_DV_MAX}`);
+    return { defenses: readDefenses(given, at, 'control_node') };
   }
 
   private gmDemon(given: unknown, at: number): DemonNode {
@@ -725,6 +750,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         player_notes: meta?.player_notes ?? old?.player_notes ?? '',
       };
     });
+    await this.dropDefenses(campaignId, name); // the floors are new, so what stood there is too
   }
 
   /**
@@ -988,7 +1014,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         : { ...ic, rez: { ...ic.rez, current: left }, ...(left === 0 ? { status: iceStatus, pursuing: false } : {}) }),
     }));
     return {
-      ...netrun, floors, pursuing_ice: this.pursuingNames(floors),
+      ...netrun, floors: left === 0 && isDemon(foe) ? releaseNodes(floors) : floors, pursuing_ice: this.pursuingNames(floors),
       status_effects: left === 0 && !isDemon(foe) ? withoutEffectsOf(netrun.status_effects, foe) : netrun.status_effects,
     };
   }
@@ -1643,6 +1669,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       }
       throw error;
     }
+    await this.dropDefenses(campaignId, name);
   }
 
   private derivePrograms(items: readonly (string | { name: string; item_id: string })[]): { programs: ActiveProgram[]; hardware: NetHardware[] } {
@@ -1749,16 +1776,20 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /** One change of the active run in one world-state write. A run it ends gets its dive log; only a safe Jack Out passes `safe`. */
   private async change(
-    campaignId: string, step: (netrun: NetrunState, state: WorldState) => NetrunState, outcome: 'safe' | 'unsafe' = 'unsafe',
+    campaignId: string, step: (netrun: NetrunState, state: WorldState) => NetrunState, outcome: 'safe' | 'unsafe' = 'unsafe', rng?: RngFn,
   ): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
     let updated: NetrunState | undefined;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       // SQLite too: a hit can take a program out of the inventory
-      (state) => this.db.getDatabase().transaction(() => {
-        updated = step(this.withRows(campaignId, this.getNetrun(state)), state);
-        return this.validateAndWrite({ ...state, netrun_state: updated });
+      (stored) => this.db.getDatabase().transaction(() => {
+        const state = { ...stored };
+        this.keepDefenses(campaignId, state);
+        state.netrun_state = step(this.withRows(campaignId, this.getNetrun(state)), state);
+        this.settleDefenses(campaignId, state, rng);
+        updated = state.netrun_state;
+        return this.validateAndWrite(state);
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
@@ -1801,6 +1832,10 @@ Every File and Control Node needs a reason to exist in this place.`;
         ? { ...r, status_effects: r.status_effects.filter((e) => e.type !== 'movement_locked' || e.expires_turn === undefined || e.expires_turn > turn) } : r)),
     };
     next = this.springTraps(campaignId, next, rng, true);
+    // A Demon that still waits for the runner answers what somebody in the building has triggered, nothing else (#577, #581)
+    for (const { demon } of next.floors) {
+      if (demon?.status === 'active' && demon.waits_for !== undefined) next = this.demonDefends(campaignId, state, next, demon, rng).run;
+    }
     // Every one on the floor or in pursuit acts once (RAW, no cap), so does a Demon anywhere, the runner's own Black ICE that
     // hunts (#578) and a Netrunner without an Initiative (#579), the last one met first. One that went down before its Turn does not act.
     const view = this.encounters.getActive(campaignId);
@@ -1864,9 +1899,45 @@ Every File and Control Node needs a reason to exist in this place.`;
    * its Interface + 1d10 against Interface + 1d10 (p.202); a tie goes to the runner, a hit is 1d6 to the brain.
    */
   private demonTurn(campaignId: string, state: WorldState, netrun: NetrunState, demon: DemonNode, rng?: RngFn): NetrunState {
-    let next = netrun;
-    for (let i = 0; i < demon.net_actions; i++) next = this.zapAtYou(campaignId, state, next, `DEMON ZAP: ${demon.name}`, () => demon.interface + rollD10(rng), rng);
+    let { run: next, left } = this.demonDefends(campaignId, state, netrun, demon, rng);
+    for (; left > 0; left--) next = this.zapAtYou(campaignId, state, next, `DEMON ZAP: ${demon.name}`, () => demon.interface + rollD10(rng), rng);
     return next;
+  }
+
+  /**
+   * #581: a Demon's NET Actions go to its Control Nodes first (Core PDF p.213): one to take back a node on which a Defense was
+   * triggered, one to use that Defense or switch it on again, each node once. A trap on a node it holds works on this Turn by itself.
+   */
+  private demonDefends(campaignId: string, state: WorldState, netrun: NetrunState, demon: DemonNode, rng?: RngFn): { run: NetrunState; left: number } {
+    let run = netrun;
+    let left = demon.net_actions;
+    const fired = this.freshDefenses(campaignId, state).filter((d) => d.architecture === netrun.architecture_name && d.triggered && !d.destroyed);
+    const say = (line: string) => { run = { ...run, encounter_log: [...run.encounter_log, `DEMON CONTROL: ${demon.name} ${line}`] }; };
+    for (const floor of netrun.floors) {
+      const here = floor.broken ? [] : fired.filter((d) => d.level === floor.level);
+      const orders = here.filter((d) => d.kind !== 'environmental');
+      const holder = holdingDemon(run.floors, floor);
+      if (here.length === 0 || (holder && holder.id !== demon.id)) continue;
+      if (!holder) {
+        const dv = controlDv(floor, (f) => this.floorDvOf(run, f));
+        if (orders.length === 0 || left === 0 || dv === undefined || demon.interface + 10 <= dv) continue;
+        left--;
+        const check = demon.interface + rollD10(rng);
+        const taken = checkAgainstDV(check, dv);
+        say(`${check} on floor ${floor.level} — ${taken ? 'TAKEN' : 'IT RESISTS'}`);
+        if (!taken) continue;
+        run = { ...run, floors: run.floors.map((f) => (f.level === floor.level ? { ...f, control: { by: demon.name, check, demon: demon.id } } : f)) };
+      }
+      for (const trap of here.filter((d) => d.kind === 'environmental' && !d.off)) say(`holds ${trap.name} on floor ${floor.level}: it acts by itself`);
+      const next = orders.find((d) => !d.off) ?? orders[0];
+      if (!next || left === 0) continue;
+      left--;
+      if (next.off) {
+        this.putDefense(state, { ...next, off: undefined });
+        say(`switches ${next.name} on again on floor ${floor.level}`);
+      } else say(`uses ${next.name} on floor ${floor.level}, Combat Number ${demon.combat_number}`);
+    }
+    return { run, left };
   }
 
   /** One Zap at the runner (Core PDF p.202): `attack` against Interface + 1d10. It is no program, so Flak and Shield do not stop it. */
@@ -2089,7 +2160,7 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /** The combatant an enemy Netrunner is: the one named, else the only one standing with that name. */
   private runnerRow(combatants: readonly CombatantView[], name: string, id?: string): CombatantView | undefined {
-    const usable = (c: CombatantView) => c.kind === 'npc' && !c.defeated && c.hp !== null;
+    const usable = (c: CombatantView) => c.kind === 'npc' && !c.defeated && c.hp !== null && c.defense_spot === null;
     if (id !== undefined) {
       const row = combatants.find((c) => c.id === id);
       if (!row) throw new NotFoundError('Combatant');
@@ -2232,6 +2303,8 @@ Every File and Control Node needs a reason to exist in this place.`;
     if (newRound) next = this.startRound(campaignId, state, next, rng);
     const enemy = reached === null ? undefined : next.netrunners?.find((r) => r.combatant?.id === reached);
     if (enemy && next.active) next = this.runnerTurn(campaignId, state, next, enemy.id, rng);
+    const defense = reached === null ? undefined : state.defenses?.find((d) => d.combatant?.id === reached);
+    if (defense && next.active) next = { ...next, encounter_log: [...next.encounter_log, `DEFENSE: ${defense.name} acts`] };
     return { netrun: next, result };
   }
 
@@ -2242,27 +2315,272 @@ Every File and Control Node needs a reason to exist in this place.`;
    */
   async withTurn<T>(campaignId: string, act: () => T, rng?: RngFn): Promise<T> {
     let result!: T;
+    await this.changeWorld(campaignId, (state) => {
+      const step = this.turnStep(campaignId, state, act, rng);
+      result = step.result;
+      return step.changed;
+    }, rng);
+    return result;
+  }
+
+  /** A queue change, in a run or not. It changes `state` and says whether it did; a run in it must have been read (`getNetrun`). */
+  private turnStep<T>(campaignId: string, state: WorldState, act: () => T, rng?: RngFn): { result: T; changed: boolean } {
+    if (state.netrun_state?.active) {
+      const { netrun, result } = this.throughTurn(campaignId, state, state.netrun_state, act, rng);
+      state.netrun_state = netrun;
+      return { result, changed: true };
+    }
+    // The fire of an ended run still burns at the end of the character's Turn (#569, p.207)
+    const { result, turnEnded } = this.watchTurn(campaignId, act);
+    const burning = turnEnded ? this.burningRun(campaignId, state) : null;
+    if (burning) state.netrun_state = this.closeTurn(campaignId, state, burning);
+    return { result, changed: burning !== null };
+  }
+
+  /** One write of the world state, with or without a run. `step` changes `state` and says whether it did; nothing changed is not checked. */
+  private async changeWorld(campaignId: string, step: (state: WorldState) => boolean, rng?: RngFn): Promise<void> {
     let left: NetrunState | undefined;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
-      (state) => this.db.getDatabase().transaction(() => {
-        if (!state.netrun_state?.active) {
-          // The fire of an ended run still burns at the end of the character's Turn (#569, p.207)
-          const step = this.watchTurn(campaignId, act);
-          result = step.result;
-          const burning = step.turnEnded ? this.burningRun(campaignId, state) : null;
-          return burning ? this.validateAndWrite({ ...state, netrun_state: this.closeTurn(campaignId, state, burning) }) : state;
-        }
-        const step = this.throughTurn(campaignId, state, this.getNetrun(state), act, rng);
-        result = step.result;
-        if (!step.netrun.active) left = step.netrun;
-        return this.validateAndWrite({ ...state, netrun_state: step.netrun });
+      (stored) => this.db.getDatabase().transaction(() => {
+        const inRun = stored.netrun_state?.active === true;
+        const state = inRun ? { ...stored, netrun_state: this.getNetrun(stored) } : { ...stored };
+        const kept = this.keepDefenses(campaignId, state);
+        const changed = step(state);
+        if (!this.settleDefenses(campaignId, state, rng) && !changed && !kept) return stored;
+        if (inRun && !state.netrun_state?.active) left = state.netrun_state;
+        return this.validateAndWrite(state);
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
     );
     if (left) await this.finalizeDiveLog(campaignId, left, 'unsafe');
-    return result;
+  }
+
+  // ── #581 Defenses ────────────────────────────────────────────────────────
+
+  /** The Defenses in play as their combatants are now. Out of the tracker, or the fight over: no longer triggered. */
+  private freshDefenses(campaignId: string, state: WorldState): DefenseState[] {
+    return (state.defenses ?? []).map((d): DefenseState => {
+      if (!d.combatant) return d;
+      const found = this.encounters.npcOf(campaignId, d.combatant.encounter, d.combatant.id);
+      const npc = found?.npc;
+      const down = npc ? npc.defeated || npc.hp?.current === 0 : d.destroyed === true;
+      if (found?.active && npc && down === (d.destroyed === true)) return d;
+      const { destroyed: _destroyed, ...rest } = d;
+      const now: DefenseState = { ...rest, ...(down ? { destroyed: true } : {}) };
+      if (found?.active && npc) return now;
+      const { combatant: _combatant, triggered: _triggered, ...left } = now;
+      return left;
+    });
+  }
+
+  private putDefense(state: WorldState, entry: DefenseState): void {
+    const all = state.defenses ?? [];
+    const at = all.findIndex((d) => d.architecture === entry.architecture && d.id === entry.id);
+    if (at < 0 && all.length >= MAX_DEFENSES) throw new ConflictError(DEFENSE_ERRORS.FULL);
+    const { off, countered, triggered, destroyed, run_by, ...rest } = entry;
+    // Only what is so is stored
+    const clean: DefenseState = {
+      ...rest, ...(run_by === undefined ? {} : { run_by }), ...(off ? { off } : {}), ...(countered ? { countered } : {}),
+      ...(triggered ? { triggered } : {}), ...(destroyed ? { destroyed } : {}),
+    };
+    state.defenses = at < 0 ? [...all, clean] : all.map((d, i) => (i === at ? clean : d));
+  }
+
+  /** Stores what the tracker did to the Defenses. Before a write too: once its row is gone nothing else says that one was destroyed. */
+  private keepDefenses(campaignId: string, state: WorldState): boolean {
+    const fresh = this.freshDefenses(campaignId, state);
+    if (!fresh.some((d, i) => d !== state.defenses![i])) return false;
+    state.defenses = fresh;
+    return true;
+  }
+
+  /**
+   * After every change: what became of the Defenses in the combat tracker, and the place each has in the queue now (FAQ p.4:
+   * its controller's Initiative, else the moment its trigger went off). Taking a place away can end a Turn and even start a Round, which can
+   * change more, so it goes on until nothing moves. True when it changed `state`.
+   */
+  private settleDefenses(campaignId: string, state: WorldState, rng?: RngFn): boolean {
+    let changed = false;
+    for (let round = 0; round < 10; round++) {
+      if (this.keepDefenses(campaignId, state)) changed = true;
+      const fresh = state.defenses ?? [];
+      const view = this.encounters.getActive(campaignId);
+      if (!view) return changed;
+      const [run, now] = [state.netrun_state, spotNow(view)];
+      const moves = view.combatants.flatMap((c) => {
+        const d = fresh.find((e) => e.combatant?.id === c.id);
+        const spot = d === undefined ? null
+          : spotFor(d, controllerOf(d, run), run?.active === true && run.architecture_name === d.architecture, c.defense_spot, now === c.id ? TOP_SPOT : now);
+        return spot === c.defense_spot ? [] : [{ id: c.id, spot }];
+      });
+      if (moves.length === 0) return changed;
+      const step = this.turnStep(campaignId, state, () => { for (const { id, spot } of moves) this.encounters.setDefenseSpot(campaignId, id, spot); }, rng);
+      changed ||= step.changed;
+    }
+    return changed;
+  }
+
+  /** Whether an Architecture has Defenses in play: read before a file is opened for them. */
+  private async hasDefenses(campaignId: string, architecture: string): Promise<boolean> {
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    return state.defenses?.some((d) => d.architecture === architecture) === true;
+  }
+
+  private async dropDefenses(campaignId: string, architecture: string): Promise<void> {
+    if (!await this.hasDefenses(campaignId, architecture)) return;
+    await this.changeWorld(campaignId, (state) => {
+      const kept = state.defenses?.filter((d) => d.architecture !== architecture);
+      const changed = kept?.length !== state.defenses?.length;
+      state.defenses = kept;
+      return changed;
+    });
+  }
+
+  /** The Demon that runs a node while nobody is in the Architecture. */
+  private demonOutside(file: ArchitectureFile, level: string): string | undefined {
+    const floors = withViruses(file.floors, file.viruses ?? []);
+    const floor = floors.find((f) => f.level === level);
+    return floor && demonFor(floors, floor, floorDv(floor, file.difficulty, this.gameDataService.getNetArchitecture()))?.name;
+  }
+
+  /** Who runs the Defenses of an Architecture outside a run, from its file: the queue is changed without reading one. */
+  private async refreshRunBy(campaignId: string, architecture: string): Promise<void> {
+    if (!await this.hasDefenses(campaignId, architecture)) return;
+    const file = await this.loadArchitectureFile(campaignId, architecture);
+    if (!file) return;
+    await this.changeWorld(campaignId, (state) => {
+      let changed = false;
+      state.defenses = state.defenses?.map((d) => {
+        const by = d.architecture === architecture ? this.demonOutside(file, d.level) : d.run_by;
+        if (by === d.run_by) return d;
+        changed = true;
+        const { run_by: _run_by, ...rest } = d;
+        return by === undefined ? rest : { ...rest, run_by: by };
+      });
+      return changed;
+    });
+  }
+
+  /** The Defense a request means, by id or by name. */
+  private findDefense(floors: readonly NetFloor[], wanted: string): Defense & { level: string } {
+    const all = floors.flatMap((f) => (f.defenses ?? []).map((d) => ({ ...d, level: f.level })));
+    const byId = all.find((d) => d.id === wanted);
+    if (byId) return byId;
+    const named = all.filter((d) => sameProgram(d.name, wanted));
+    if (named.length > 1) throw new ConflictError(DEFENSE_ERRORS.NAMES);
+    if (!named[0]) throw new NotFoundError('Defense');
+    return named[0];
+  }
+
+  /** The combatant a Defense is: any NPC with HP that is no Netrunner and no other Defense. */
+  private defenseRow(campaignId: string, state: WorldState, wanted: string, mine: DefenseState): { encounter: string; id: string } {
+    const view = this.encounters.getActive(campaignId);
+    const named = view?.combatants.filter((c) => c.id === wanted || plainText(c.name, 100).toLowerCase() === plainText(wanted, 100).toLowerCase()) ?? [];
+    if (!view || named.length === 0) throw new NotFoundError('Combatant');
+    const row = named.find((c) => c.id === wanted) ?? named[0];
+    if (row.id !== wanted && named.length > 1) throw new ConflictError(NETRUN_ERRORS.RUNNER_NAMES);
+    const taken = state.defenses?.some((d) => d.combatant?.id === row.id && !(d.id === mine.id && d.architecture === mine.architecture))
+      || state.netrun_state?.netrunners?.some((r) => r.combatant?.id === row.id);
+    if (row.kind !== 'npc' || row.hp === null || taken) throw new ConflictError(DEFENSE_ERRORS.ROW);
+    return { encounter: view.id, id: row.id };
+  }
+
+  /** #581: the GM brings a Defense into play, triggers it, switches it or ties it to its combatant (`defense_state` fence). */
+  async setDefense(campaignId: string, input: DefenseInput, rng?: RngFn): Promise<{ architecture: string; defenses: DefenseView[] }> {
+    const { name, run } = await this.whichArchitecture(campaignId, input.architecture);
+    const file = await this.loadArchitectureFile(campaignId, name);
+    if (!file) throw new NotFoundError('Architecture');
+    const found = this.findDefense((run ?? file).floors, input.defense);
+    const by = this.demonOutside(file, found.level);
+    await this.changeWorld(campaignId, (state) => {
+      const old = this.freshDefenses(campaignId, state).find((d) => d.architecture === name && d.id === found.id);
+      const entry: DefenseState = { ...(old ?? { ...found, architecture: name }), run_by: by };
+      if (input.combatant !== undefined) {
+        entry.combatant = this.defenseRow(campaignId, state, input.combatant, entry);
+        entry.destroyed = undefined; // its row says so
+      }
+      this.putDefense(state, {
+        ...entry,
+        ...(input.off === undefined ? {} : { off: input.off || undefined }),
+        ...(input.triggered === undefined ? {} : { triggered: input.triggered || undefined }),
+      });
+      const now = this.freshDefenses(campaignId, state).find((d) => d.architecture === name && d.id === found.id);
+      if (now?.destroyed && input.triggered) throw new ConflictError(DEFENSE_ERRORS.DESTROYED);
+      const live = state.netrun_state;
+      if (input.triggered && !old?.triggered && live?.active && live.architecture_name === name) {
+        state.netrun_state = { ...live, encounter_log: [...live.encounter_log, `DEFENSE: ${found.name} is triggered`] };
+      }
+      return true;
+    }, rng);
+    return { architecture: name, defenses: await this.getDefenses(campaignId) };
+  }
+
+  /**
+   * #581: a character deals with a Defense in Meatspace (Core PDF p.214-216). `counter`: an Electronics/Security Tech Check that takes
+   * minutes, so not in a run or a fight, and only while nobody controls it; from then on their Agent can run it, a Meat Action each time.
+   */
+  async defenseAction(
+    campaignId: string, architecture: string, id: string, action: 'counter' | DefenseOrder, rng?: RngFn,
+  ): Promise<{ countered?: boolean; roll?: SkillRollResponse; state: NetrunState | null; defenses: DefenseView[] }> {
+    await this.validateCampaign(campaignId);
+    const name = this.validateArchitectureName(architecture);
+    await this.refreshRunBy(campaignId, name);
+    const entryOf = (state: WorldState): DefenseState => {
+      const entry = this.freshDefenses(campaignId, state).find((d) => d.architecture === name && d.id === id);
+      if (!entry) throw new ConflictError(DEFENSE_ERRORS.NOT_IN_PLAY);
+      return entry;
+    };
+    const assertCounter = (state: WorldState): DefenseState => {
+      const entry = entryOf(state);
+      const problem = counterProblem(entry, controllerOf(entry, state.netrun_state));
+      if (problem) throw new ConflictError(problem);
+      this.combatService.assertTimeCanPass(campaignId, state);
+      return entry;
+    };
+    let roll: SkillRollResponse | undefined;
+    if (action === 'counter') {
+      const { counter_dv: dv } = assertCounter(await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir));
+      const skill = await this.combatService.playerSkillLevel(campaignId, LOCK_SKILL);
+      // Rolled before the write; a refusal inside it throws the roll away unseen
+      roll = await this.combatService.characterRoll(campaignId, { statName: 'TECH', skill, dv, terms: [] }, rng);
+      await this.changeWorld(campaignId, (state) => {
+        const entry = assertCounter(state);
+        if (roll?.success) this.putDefense(state, { ...entry, countered: true, triggered: undefined });
+        return true;
+      }, rng);
+    } else {
+      await this.oneMeatAction(campaignId, () => this.changeWorld(campaignId, (state) => {
+        const entry = entryOf(state);
+        const controller = controllerOf(entry, state.netrun_state);
+        const problem = controller === 'agent' ? orderProblem(entry, action) : entry.countered ? DEFENSE_ERRORS.TAKEN : DEFENSE_ERRORS.NOT_COUNTERED;
+        if (problem) throw new ConflictError(problem);
+        const mark = this.takeOwnMeatAction(campaignId, state);
+        if (mark.meat_turn_key) state.meat_turn_key = mark.meat_turn_key;
+        if (state.netrun_state?.active) state.netrun_state = NetrunningService.meatTaken(state.netrun_state, `AGENT: ${orderLine(entry, action)} (Meat Action)`);
+        this.putDefense(state, { ...entry, off: action === 'off' || undefined });
+        return true;
+      }, rng));
+    }
+    return { ...(roll ? { countered: roll.success === true, roll } : {}), state: await this.getNetrunStatus(campaignId), defenses: await this.getDefenses(campaignId) };
+  }
+
+  /** The Defenses in play with who controls them. The DV to counter one and the Demon behind it are the GM's (`forGM`). */
+  async getDefenses(campaignId: string, forGM = false): Promise<DefenseView[]> {
+    await this.validateCampaign(campaignId);
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    const run = state.netrun_state;
+    return this.freshDefenses(campaignId, state).map((d) => {
+      const { run_by, combatant, counter_dv, ...shown } = d;
+      const controller = controllerOf(d, run);
+      const problem = defenseProblem(d, controller);
+      return {
+        ...shown, controller, ...(problem ? { problem } : {}),
+        ...(combatant ? { combatant_id: combatant.id } : {}), can_counter: counterProblem(d, controller) === null,
+        ...(forGM && counter_dv !== undefined ? { counter_dv } : {}), ...(forGM && controller === 'demon' && run_by !== undefined ? { run_by } : {}),
+      };
+    });
   }
 
   /** The ended run whose cyberdeck still burns on this campaign's character, else null. */
@@ -2425,7 +2743,8 @@ Every File and Control Node needs a reason to exist in this place.`;
 
     await updateJson<WorldState>(
       wsPath,
-      (state) => this.db.getDatabase().transaction(() => {
+      (stored) => this.db.getDatabase().transaction(() => {
+        const state = { ...stored };
         if (state.netrun_state?.active) throw new ConflictError(NETRUN_ERRORS.ALREADY_IN);
         const { runnerId, rank, owned, seesMeatspace } = this.runner(campaignId, state, wantedDeck || undefined);
         const netActions = netActionsForRank(rank);
@@ -2482,8 +2801,10 @@ Every File and Control Node needs a reason to exist in this place.`;
           current_dive_log: [],
           current_loot_log: [],
         };
-        updatedState = this.arrive(campaignId, state, netrun, rng);
-        return this.validateAndWrite({ ...state, netrun_state: updatedState });
+        state.netrun_state = this.arrive(campaignId, state, { ...netrun, floors: this.demonsHold(netrun, rng) }, rng);
+        this.settleDefenses(campaignId, state, rng);
+        updatedState = state.netrun_state;
+        return this.validateAndWrite(state);
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
@@ -2492,6 +2813,15 @@ Every File and Control Node needs a reason to exist in this place.`;
     if (!updatedState) throw new ValidationError('Failed to jack in');
     if (!updatedState.active) await this.finalizeDiveLog(campaignId, updatedState, 'unsafe'); // thrown out at the door
     return updatedState;
+  }
+
+  /** #581: before anybody comes, a Demon has taken every Control Node it can (Core PDF p.213): the check to wrest one is its own (p.200). */
+  private demonsHold(run: NetrunState, rng?: RngFn): NetFloor[] {
+    return run.floors.map((f) => {
+      const dv = this.floorDvOf(run, f);
+      const demon = demonFor(run.floors, f, dv);
+      return demon && dv !== undefined ? { ...f, control: { by: demon.name, check: Math.max(dv + 1, demon.interface + rollD10(rng)), demon: demon.id } } : f;
+    });
   }
 
   /** With a NET Action a Jack Out is always safe, whatever is on the runner's heels (Core PDF p.199). Only a Kraken's hit prevents it for a while (p.208). */
@@ -2736,14 +3066,15 @@ Every File and Control Node needs a reason to exist in this place.`;
    * #574: uses a thing attached to a Control Node the runner holds, from any floor: a NET Action, no roll, each node once per
    * Turn (Core PDF p.200).
    */
-  operateNode(campaignId: string, level: string, device?: string): Promise<NetrunState> {
-    return this.change(campaignId, (run) => {
+  operateNode(campaignId: string, level: string, device?: string, order?: DefenseOrder): Promise<NetrunState> {
+    return this.change(campaignId, (run, state) => {
       const at = run.floors.findIndex((f) => f.level === level);
       const floor = run.floors[at];
       const problem = operateProblem(floor);
       if (problem) throw new ConflictError(problem);
-      if (device !== undefined && !floor.controls?.includes(device)) throw new ValidationError(DEVICE_ERROR);
-      const what = `You operate ${device ?? 'the Control Node'} on floor ${level}`;
+      const plain = device === undefined || floor.controls?.includes(device) === true;
+      if (plain && order !== undefined) throw new ValidationError(DEFENSE_ORDER_ERROR);
+      const what = plain ? `You operate ${device ?? 'the Control Node'} on floor ${level}` : this.orderDefense(campaignId, run, state, floor, device, order);
       return {
         ...run,
         ...this.spend(campaignId, run),
@@ -2753,6 +3084,20 @@ Every File and Control Node needs a reason to exist in this place.`;
         ...this.noted(run, 'control_triggered', level, what),
       };
     });
+  }
+
+  /** #581: the runner's order to a Defense on a node they hold. An attack with it uses their own Skills (Core PDF p.214). */
+  private orderDefense(campaignId: string, run: NetrunState, state: WorldState, floor: NetFloor, device: string, order?: DefenseOrder): string {
+    const defenses = floor.defenses ?? [];
+    if (!defenses.some((d) => d.id === device || sameProgram(d.name, device))) throw new ValidationError(DEVICE_ERROR);
+    if (order === undefined) throw new ValidationError(DEFENSE_ORDER_ERROR);
+    const found = this.findDefense([floor], device);
+    const architecture = run.architecture_name ?? '';
+    const entry = this.freshDefenses(campaignId, state).find((d) => d.architecture === architecture && d.id === found.id) ?? { ...found, architecture };
+    const problem = orderProblem(entry, order);
+    if (problem) throw new ConflictError(problem);
+    this.putDefense(state, { ...entry, off: order === 'off' || undefined });
+    return `${orderLine(entry, order)} on floor ${floor.level}`;
   }
 
   /** #574: the GM's price for the Virus the runner wants to leave (`virus_offer` fence, Core PDF p.201). */
@@ -2802,7 +3147,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const next = { ...spent, encounter_log: [...run.encounter_log, log], ...this.noted(run, 'virus_planted', level, what, success) };
       if (!success) return { ...next, virus: { ...virus, spent: 0 } };
       planted = { id: randomUUID(), changes: virus.changes, dv: roll.total, date: new Date().toISOString() };
-      const floors = withViruses(run.floors, [planted]);
+      const floors = releaseNodes(withViruses(run.floors, [planted]));
       const quiet = floors.flatMap((f) => f.ice).filter((i) => i.status === 'derezzed');
       const status_effects = quiet.reduce((effects, ice) => withoutEffectsOf(effects, { ...ice, id: this.nodeId(ice) }), run.status_effects);
       return { ...next, floors, status_effects, pursuing_ice: this.pursuingNames(floors), virus: undefined, viruses: mergeViruses(run.viruses, [{ ...planted, unsaved: true }]) };
@@ -2861,6 +3206,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       if (!old) throw new NotFoundError('Architecture');
       return { ...old, viruses: without(old.viruses) };
     });
+    await this.refreshRunBy(campaignId, name);
     return { architecture: name, state };
   }
 
@@ -3068,6 +3414,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         ) } : {}),
         dive_logs: [...(old?.dive_logs ?? []), entry].slice(-DIVE_LOG_CAP),
       }));
+      await this.refreshRunBy(campaignId, this.validateArchitectureName(ended.architecture_name)); // its Demon is back in charge
     } catch (err) {
       // Non-critical: dive log persistence failure should not break jack-out
       console.error('[NetrunningService] finalizeDiveLog error:', err);
@@ -3094,6 +3441,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         const last = logs.at(-1);
         const passwords = (archFile?.floors ?? []).filter((f) => f.floor_type === 'password')
           .map((f) => ({ level: f.level, known: f.password_known === true }));
+        const defenses = (archFile?.floors ?? []).flatMap((f) => (f.defenses ?? []).map(({ id, name: called, kind }) => ({ id, level: f.level, name: called, kind })));
         results.push({
           name,
           ...(archFile?.meta?.node_name       ? { display: archFile.meta.node_name }             : {}),
@@ -3101,6 +3449,7 @@ Every File and Control Node needs a reason to exist in this place.`;
           ...(archFile?.meta?.location        ? { location: archFile.meta.location }              : {}),
           ...(archFile?.difficulty            ? { difficulty: archFile.difficulty }               : {}),
           ...(passwords.length > 0            ? { passwords }                                     : {}),
+          ...(defenses.length > 0             ? { defenses }                                      : {}),
           ...(last                            ? { cloak_dv: last.active_cloak_dv ?? null }        : {}),
           ...(archFile?.viruses?.length ? { viruses: archFile.viruses.map((v) => ({ id: v.id, changes: v.changes.map((c) => c.text), dv: v.dv, cloak_dv: v.cloak ?? null })) } : {}),
           dive_count: logs.length,

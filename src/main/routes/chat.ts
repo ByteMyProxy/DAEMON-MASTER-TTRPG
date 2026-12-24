@@ -63,7 +63,7 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string, run: P
     if (view === null) return { time: 'Roleplaying Time' };
     const byId = new Map(view.combatants.map((c) => [c.id, c]));
     const active = view.active_combatant_id !== null ? byId.get(view.active_combatant_id) : undefined;
-    const queue: Array<{ name: string; initiative: number | null; defeated: boolean; players_own_black_ice?: true }> = [];
+    const queue: Array<{ name: string; initiative: number | null; defeated: boolean; players_own_black_ice?: true; defense?: true }> = [];
     // #562: Black ICE the runner has met is on top of the queue
     const rolled = view.combatants.flatMap((c) => c.initiative ?? []);
     for (const ice of view.round === null ? [] : iceQueue(run, rolled.length > 0 ? Math.max(...rolled) : null, unrolledRunners(run.netrunners, view.combatants)).slice(0, ICE_QUEUE_MAX)) {
@@ -71,7 +71,7 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string, run: P
     }
     for (const id of view.order.slice(0, COMBAT_QUEUE_MAX)) {
       const c = byId.get(id);
-      if (c) queue.push({ name: combatName(c.name), initiative: c.initiative, defeated: c.defeated });
+      if (c) queue.push({ name: combatName(c.name), initiative: c.initiative, defeated: c.defeated, ...(c.defense_spot === null ? {} : { defense: true as const }) });
     }
     return {
       time: 'Combat Time',
@@ -259,6 +259,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     // is aware regardless of which UI windows the player has open.
     const reputation = await svc.reputationService.getReputation(campaignId).catch(() => null);
     const netrunState = await svc.netrunningService.getNetrunStatus(campaignId).catch(() => null);
+    const defenses = await svc.netrunningService.getDefenses(campaignId, true).catch(() => []);
     const rawArchList = await svc.netrunningService.listArchitecturesWithMeta(campaignId).catch(() => []);
     const architectureList = rawArchList.map((a) => ({
       ...a,
@@ -335,7 +336,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(netrunState.cloak_dv === undefined ? {} : { cloak_dv: netrunState.cloak_dv }),
       ...(netrunState.virus ? { virus: netrunState.virus } : {}),
       ...(netrunState.viruses?.length ? { viruses: netrunState.viruses.map(({ id, changes, dv }) => ({ id, changes, dv })) } : {}),
-      floors: netrunState.floors.map(({ level, floor_type, ice, demon, files, controls, data, value, identified, control, operated, broken }, i) => ({
+      floors: netrunState.floors.map(({ level, floor_type, ice, demon, files, controls, defenses, data, value, identified, control, operated, broken }, i) => ({
         level, floor_type,
         // #573: the GM knows the DVs, the player does not
         ...(floorDvs[i] === undefined ? {} : { dv: floorDvs[i] }),
@@ -347,6 +348,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ...(demon ? { demon: { id: demon.id, name: demon.name, status: demon.status, rez: demon.rez, interface: demon.interface, net_actions: demon.net_actions, combat_number: demon.combat_number, waits_for: demon.waits_for } } : {}),
         ...(files?.length ? { files: files } : {}),
         ...(controls?.length ? { controls: controls } : {}),
+        ...(defenses?.length ? { defenses } : {}), // #581: their state is in `defenses` of the world state once they are in play
         // #574: what the GM needs to tell of a File and a Control Node
         ...(data ? { data } : {}), ...(value ? { value } : {}), ...(identified ? { identified } : {}),
         ...(netrunState.current_loot_log?.some((l) => l.floor === level) ? { loot_logged: true } : {}),
@@ -487,6 +489,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(architectureList.length > 0  ? { net_architectures: architectureList } : {}),
       ...(netrunCompact                 ? { netrun_state: netrunCompact }    : {}),
       ...(netrunEnded                   ? { netrun_ended: netrunEnded }      : {}),
+      ...(defenses.length > 0           ? { defenses }                       : {}),
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
       ...(beatChart                    ? { beat_chart: beatChart }           : {}),

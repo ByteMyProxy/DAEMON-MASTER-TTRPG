@@ -87,7 +87,7 @@ describe('netrunning playerRoll bounds (#652)', () => {
     expect((await post('operate-node', { level: '3', device: '[EXAMPLE] Turret' })).body).toEqual({ netrun_state: RUN });
     await post('operate-node', { level: '3' });
     for (const bad of [{}, { level: 3 }, { level: '3', device: 4 }]) expect((await post('operate-node', bad)).status).toBe(400);
-    expect(operate.mock.calls).toEqual([[CAMPAIGN, '3', '[EXAMPLE] Turret'], [CAMPAIGN, '3', undefined]]);
+    expect(operate.mock.calls).toEqual([[CAMPAIGN, '3', '[EXAMPLE] Turret', undefined], [CAMPAIGN, '3', undefined, undefined]]);
   });
 
   it('#574: the GM cannot write what the server logs itself', async () => {

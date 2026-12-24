@@ -435,6 +435,8 @@ describe('rollInitiativeBlocker (#469, A12)', () => {
   });
   it('enabled while a row is unrolled and none lacks REF', () => {
     expect(rollInitiativeBlocker(true, [{ initiative: 12, refMissing: false }, { initiative: null, refMissing: false }])).toBeNull();
+    // #581: a Defense never rolls
+    expect(rollInitiativeBlocker(true, [{ initiative: 12, refMissing: false }, { initiative: null, refMissing: false, defense: true }])).toBe('Everyone has rolled Initiative');
   });
 });
 

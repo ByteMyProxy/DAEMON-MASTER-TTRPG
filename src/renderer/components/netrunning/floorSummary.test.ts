@@ -19,9 +19,9 @@ describe('summarizeFloor (#395)', () => {
     for (const s of ['constructor', '__proto__', 'toString', 'not_encountered']) expect(summarizeFloor(floorOf(s)), s).toBe('Name');
   });
 
-  it('files and controls are counted', () => {
+  it('files are counted, what a Control Node runs is named', () => {
     const f = { level: '1', floor_type: 'file', ice: [], files: ['a', 'b'], controls: ['c'] } as unknown as NetFloor;
-    expect(summarizeFloor(f)).toBe('Files: 2 | Controls: 1');
+    expect(summarizeFloor(f)).toBe('Files: 2 | Controls: c');
   });
 });
 
@@ -34,9 +34,15 @@ describe('summarizeFloor: Files and Control Nodes (#574)', () => {
     expect(of({ identified: true })).toBe('File: the GM tells you');
   });
   it('a Control Node says who holds it, or that it is out of order', () => {
-    expect(of({ control: { by: 'runner', check: 9 }, controls: ['a', 'b'] })).toBe('YOURS | Controls: 2');
+    expect(of({ control: { by: 'runner', check: 9 }, controls: ['a', 'b'] })).toBe('YOURS | Controls: a, b');
     expect(of({ control: { by: '[EXAMPLE] Rival', check: 9 } })).toBe('held by [EXAMPLE] Rival');
     expect(of({ broken: true })).toBe('OUT OF ORDER');
+  });
+  it('a Defense that is off or destroyed says so (#581)', () => {
+    const node = { floor_type: 'control_node' as const, defenses: ['a', 'b', 'c'].map((name, n) => ({ id: `def-3-${n}`, name, kind: 'emplaced' as const })) };
+    const inPlay = [{ id: 'def-3-0', off: true }, { id: 'def-3-1', off: true, destroyed: true }, { id: 'def-3-2' }] as never;
+    expect(of(node)).toBe('Controls: a, b, c');
+    expect(summarizeFloor({ level: '1', ice: [], ...node }, inPlay)).toBe('Controls: a (off), b (destroyed), c');
   });
   it('a Demon that holds back says so (#577)', () => {
     const demon = { id: 'demon-0', name: '[EXAMPLE] Gremlin', status: 'active' as const, rez: { current: 9, max: 9 }, interface: 5, net_actions: 2, combat_number: 11 };

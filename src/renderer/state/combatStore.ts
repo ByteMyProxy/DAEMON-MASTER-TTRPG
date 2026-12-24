@@ -83,6 +83,8 @@ export interface QueueRow {
   isActive: boolean;
   /** Unrolled and without a REF: Initiative cannot be rolled until the GM adds one. */
   refMissing: boolean;
+  /** #581: a Defense of a NET Architecture; it never rolls Initiative. */
+  defense: boolean;
   /** #580: STATs of an NPC lowered for an hour. */
   lowered: string[];
 }
@@ -103,7 +105,8 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     defeated: c.defeated,
     hp: c.hp ?? { current: 0, max: 0 },
     isActive: c.id === view.active_combatant_id,
-    refMissing: c.initiative === null && initiativeRef(c.stats) === null,
+    refMissing: c.defense_spot == null && c.initiative === null && initiativeRef(c.stats) === null,
+    defense: c.defense_spot != null,
     lowered: timedPenaltyLines(c.timed_penalties ?? []),
   });
   const out: QueueRow[] = [];

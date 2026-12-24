@@ -8,6 +8,7 @@ import { useCatalogStore } from '@/state/catalogStore'
 import { getProgramByName } from '@shared/data/GameDataLoader'
 import { iceHunts } from '@shared/netrunning/programEffects'
 import { NETRUN_ERRORS, encounteredIce, foesInReach, huntingIce, isDemon, isLocked, isRunner, standingFoe } from '@shared/netrunning/rules'
+import { DefensePanel } from './DefensePanel'
 import { DiveStatusBar } from './DiveStatusBar'
 import { FireNotice } from './FireNotice'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
@@ -26,7 +27,7 @@ const SCAN = `repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,
 const LAST_RUN_LINES = 30
 
 export function NetrunningWindow() {
-  const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, restorePrograms, loading, error } = useNetrunningStore()
+  const { state, defenses, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, restorePrograms, loading, error } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
   const waiting = useCombatStore(runnerWaits)
   const rolled = useCombatStore((s) => (s.encounter?.round ?? null) !== null)
@@ -82,6 +83,7 @@ export function NetrunningWindow() {
           Not In A Dive
         </span>
         <FireNotice campaignId={campaignId} />
+        <div className="w-full max-w-[560px]"><DefensePanel key={campaignId} campaignId={campaignId} /></div>
         <div className="w-full max-w-[560px] rounded-sm border border-[#152233] bg-[#0B1826] p-1.5">
           <ScannerButton campaignId={campaignId} />
         </div>
@@ -172,6 +174,7 @@ export function NetrunningWindow() {
         <div className="w-[260px] shrink-0 flex flex-col gap-2 p-2 overflow-y-auto border-r border-[#152233]">
           <FloorList
             run={state}
+            defenses={defenses}
             busy={loading}
             onNavigate={(idx) => { if (campaignId) void navigateToFloor(campaignId, idx) }}
           />
@@ -193,13 +196,14 @@ export function NetrunningWindow() {
         </div>
 
         {/* Right column */}
-        <div className="flex-1 flex flex-col gap-2 p-2 overflow-y-auto">
+        <div className="flex-1 flex flex-col gap-2 p-2 overflow-y-auto *:shrink-0">
           <FoePicker foes={foes} target={target} onPick={setPickedFoe} />
           <ICEEncounterPanel
             ice={target}
             isPursuing={target !== null && !isDemon(target) && !isRunner(target) && target.pursuing === true}
             lastRoll={lastRoll}
           />
+          <DefensePanel key={campaignId} campaignId={campaignId} />
           <div className="h-px bg-[#152233]" />
           <EncounterLog
             log={state.encounter_log}

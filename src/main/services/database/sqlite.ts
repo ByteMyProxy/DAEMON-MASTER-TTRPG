@@ -184,6 +184,9 @@ export class DatabaseService {
     if (currentVersion < 48) {
       this.migrateToV48();
     }
+    if (currentVersion < 49) {
+      this.migrateToV49();
+    }
   }
 
   private migrateToV14(): void {
@@ -1595,6 +1598,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'timed_penalties')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN timed_penalties TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(48);
+    })();
+  }
+
+  /** #581: the place of a Defense in the Initiative queue (`CombatantView.defense_spot`); NULL = no Defense. */
+  private migrateToV49(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'defense_spot')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN defense_spot TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(49);
     })();
   }
 

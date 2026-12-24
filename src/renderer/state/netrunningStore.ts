@@ -4,13 +4,15 @@ import { useGMContextStore } from '@/state/gmContextStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
+import { NETRUN_ACTIONS, type NetrunActionType } from '@/lib/mechanicsDispatcher';
 import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRoll';
-import type { ActiveProgram, ICENode, NetrunState, NetFloor, NetRating, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
+import type { ActiveProgram, DefenseView, ICENode, NetrunState, NetFloor, NetRating, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE, isFoeId, isRunnerId } from '@shared/types/netrun';
 import { activeRunners, isDemon, isRunner, slideFloors, type Foe, type ProgramTarget } from '@shared/netrunning/rules';
 import { readPersonnelEffect } from '@shared/netrunning/programEffects';
 import { getProgramByName } from '@shared/data/GameDataLoader';
 import { isFloorAbility, type FloorAbility } from '@shared/netrunning/abilities';
+import { isDefenseOrder, type DefenseOrder } from '@shared/netrunning/defenses';
 import { useDiceStore } from '@/state/diceStore';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import { missingDataText, type ArchitectureOutcome } from './netrunErrors';
@@ -35,6 +37,8 @@ interface NetrunningState {
   lastScan: ScanReport | null;
   /** Shown beside the Scanner button only. */
   scanError: string | null;
+  /** The Defenses in play (#581), as the player may see them. */
+  defenses: DefenseView[];
   state: NetrunState | null;
   lastRoll: PlayerRollBlock | null;
   loading: boolean;
@@ -61,8 +65,11 @@ interface NetrunningState {
   slideIce: (campaignId: string, ice: ICENode, floor: number) => Promise<void>;
   /** #573, #574: one Interface Ability on the runner's floor, rolled by the server. */
   tryAbility: (campaignId: string, ability: FloorAbility) => Promise<void>;
-  /** One thing attached to a Control Node the runner holds; without a `device` the node itself. */
-  operateNode: (campaignId: string, level: string, device?: string) => Promise<void>;
+  /** One thing attached to a Control Node the runner holds; without a `device` the node itself. A Defense takes an order (#581). */
+  operateNode: (campaignId: string, level: string, device?: string, order?: DefenseOrder) => Promise<void>;
+  fetchDefenses: (campaignId: string) => Promise<void>;
+  /** #581: counters a Defense in Meatspace (answers the roll and its result), or gives a countered one an order by Agent. Rejects on a refusal. */
+  defenseAction: (campaignId: string, defense: DefenseView, action: 'counter' | DefenseOrder) => Promise<{ roll?: ServerRollResponse; countered?: boolean }>;
   /** NET Actions into the Virus the GM priced: all that are left, or `netActions`. */
   workOnVirus: (campaignId: string, netActions?: number) => Promise<void>;
   dropVirus: (campaignId: string) => Promise<void>;
@@ -151,8 +158,12 @@ async function postFence(path: string, body: unknown, name: string, method: 'pos
   }
 }
 
+/** Only the last request for the Defenses counts. */
+let defenseRequest = 0;
+
 export const useNetrunningStore = create<NetrunningState>((set) => ({
   state: null,
+  defenses: [],
   lastRoll: null,
   loading: false,
   error: null,
@@ -329,7 +340,34 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   tryAbility: (campaignId, ability) => act(campaignId, `abilities/${ability}`, {}, ability),
-  operateNode: (campaignId, level, device) => act(campaignId, 'operate-node', { level, ...(device === undefined ? {} : { device }) }),
+  operateNode: (campaignId, level, device, order) => act(campaignId, 'operate-node', { level, ...(device === undefined ? {} : { device }), ...(order === undefined ? {} : { order }) }),
+
+  fetchDefenses: async (campaignId) => {
+    const mine = ++defenseRequest;
+    try {
+      const { defenses } = await apiClient.get<{ defenses: DefenseView[] }>(`/api/netrunning/defenses/${campaignId}`);
+      if (mine === defenseRequest && !isOtherCampaign(campaignId)) set({ defenses: defenses ?? [] });
+    } catch {
+      // what is shown stays; the next change of the run or the fight asks again
+    }
+  },
+
+  defenseAction: async (campaignId, defense, action) => {
+    set({ loading: true });
+    try {
+      const { state, defenses, ...result } = await apiClient.post<{ roll?: ServerRollResponse; countered?: boolean; state: NetrunState | null; defenses: DefenseView[] }>(
+        `/api/netrunning/defense-action/${campaignId}`, { architecture: defense.architecture, defense: defense.id, action },
+      );
+      defenseRequest++; // an older answer must not undo this one
+      applyDive(campaignId, state, { defenses });
+      await refreshEncounter(campaignId);
+      return result;
+    } catch (err) {
+      settle(campaignId, {});
+      throw err;
+    }
+  },
+
   workOnVirus: (campaignId, netActions) => act(campaignId, 'virus/work', netActions === undefined ? {} : { net_actions: netActions }, 'virus'),
   dropVirus: (campaignId) => act(campaignId, 'virus/drop', {}),
 
@@ -445,16 +483,13 @@ export async function dispatchNetrunAction(
   campaignId: string,
   parsed: { action: string; payload: Record<string, unknown> },
 ): Promise<void> {
-  const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known', 'virus_offer', 'virus_removed', 'operate_node', 'netrunner_enters', 'netrunner_leaves'] as const;
-  type ValidAction = typeof VALID_ACTIONS[number];
-
-  if (!VALID_ACTIONS.includes(parsed.action as ValidAction)) {
+  if (!NETRUN_ACTIONS.includes(parsed.action as NetrunActionType)) {
     console.warn(`[netrunning] Unknown netrun action: ${parsed.action}`);
     return;
   }
 
   // Per-action payload shape validation
-  switch (parsed.action as ValidAction) {
+  switch (parsed.action as NetrunActionType) {
     case 'move_floor':
       if (typeof parsed.payload?.level !== 'string') {
         console.warn('[netrunning] move_floor: payload.level must be a string');
@@ -547,6 +582,12 @@ export async function dispatchNetrunAction(
         return;
       }
       break;
+    case 'defense_state':
+      if (typeof parsed.payload?.defense !== 'string') {
+        console.warn('[netrunning] defense_state: payload.defense must be a string');
+        return;
+      }
+      break;
     case 'password_known':
       if (typeof parsed.payload?.level !== 'string') {
         console.warn('[netrunning] password_known: payload.level must be a string');
@@ -559,8 +600,8 @@ export async function dispatchNetrunAction(
   const store = useNetrunningStore.getState();
   const netState = store.state;
   const scanning = parsed.action === 'interface_ability' && parsed.payload.ability === 'scanner';
-  // A Scanner check, a Password learned in play and a Virus somebody destroys need no run
-  if (!netState?.active && !scanning && parsed.action !== 'password_known' && parsed.action !== 'virus_removed') return;
+  // A Scanner check, a Password learned in play, a Virus somebody destroys and a Defense in Meatspace need no run
+  if (!netState?.active && !scanning && !['password_known', 'virus_removed', 'defense_state'].includes(parsed.action)) return;
 
   // Every request goes to the GM message's own campaign; once another campaign is active the fence does nothing.
   if (!campaignId || useCampaignStore.getState().activeCampaign?.id !== campaignId) return;
@@ -570,7 +611,7 @@ export async function dispatchNetrunAction(
     return;
   }
 
-  switch (parsed.action as ValidAction) {
+  switch (parsed.action as NetrunActionType) {
     case 'end_turn':
       await store.endTurn(campaignId);
       break;
@@ -656,6 +697,16 @@ export async function dispatchNetrunAction(
       await store.fetchArchitectures(campaignId);
       break;
     }
+    case 'defense_state': {
+      const { architecture, defense, triggered, off, combatant } = parsed.payload;
+      // An empty field of the GM is no field; the server checks the rest
+      const given = Object.entries({ architecture, defense, triggered, off, combatant }).filter(([, v]) => v != null);
+      if (!await postFence(`defense/${campaignId}`, Object.fromEntries(given), 'defense_state')) break;
+      if (netState?.active) await store.fetchState(campaignId);
+      await store.fetchDefenses(campaignId);
+      await refreshEncounter(campaignId);
+      break;
+    }
     case 'virus_removed': {
       const { id, architecture } = parsed.payload;
       if (!await postFence(`virus/remove/${campaignId}`, { id, ...(typeof architecture === 'string' ? { architecture } : {}) }, 'virus_removed')) break;
@@ -670,8 +721,10 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'operate_node': {
-      const { level, device } = parsed.payload;
-      await store.operateNode(campaignId, level as string, typeof device === 'string' ? device : undefined);
+      const { level, device, order } = parsed.payload;
+      await store.operateNode(campaignId, level as string, typeof device === 'string' ? device : undefined, isDefenseOrder(order) ? order : undefined);
+      await store.fetchDefenses(campaignId);
+      await refreshEncounter(campaignId);
       break;
     }
     case 'interface_ability': {
@@ -684,7 +737,7 @@ export async function dispatchNetrunAction(
   }
 }
 
-// A Scanner check belongs to the campaign it was made in
+// A Scanner check and the Defenses belong to their campaign
 useCampaignStore.subscribe((s, prev) => {
-  if (s.activeCampaign?.id !== prev.activeCampaign?.id) useNetrunningStore.setState({ lastScan: null, scanError: null });
+  if (s.activeCampaign?.id !== prev.activeCampaign?.id) useNetrunningStore.setState({ lastScan: null, scanError: null, defenses: [] });
 });

@@ -1282,7 +1282,7 @@ export class CombatService {
   }
 
   /** Neither an hour nor a day passes while jacked in, in combat (#567) or on fire (#569). */
-  private assertTimeCanPass(campaignId: string, state: WorldState): void {
+  assertTimeCanPass(campaignId: string, state: WorldState): void {
     if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.TIME_IN_RUN);
     if (this.encounters.getActive(campaignId)) throw new ConflictError(DECK_ERRORS.TIME_IN_COMBAT);
     if (isBurning(state.netrun_state, this.campaignManager.getCampaignCharacterId(campaignId))) throw new ConflictError(DECK_ERRORS.TIME_ON_FIRE);

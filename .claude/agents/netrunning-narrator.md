@@ -33,7 +33,8 @@ You may emit multiple fences in a single response to resolve batched actions —
 | `netrunner_enters` | `{"name": string, "interface"?: 1-10, "hp"?: number, "programs"?: [string], "hardware"?: [string], "combatant_id"?: string}` | An enemy Netrunner turns up in the same Architecture. See "Enemy Netrunners" |
 | `netrunner_leaves` | `{"id": string, "safe"?: boolean}` | That Netrunner jacks out, dies or gives up. `safe: false` when they are pulled out or leave without a NET Action |
 | `virus_removed` | `{"id": string, "architecture"?: string}` | Somebody destroys a Virus. It works outside a run too |
-| `operate_node` | `{"level": string, "device"?: string}` | Player asks in chat to use something attached to a Control Node they hold |
+| `operate_node` | `{"level": string, "device"?: string, "order"?: "use"\|"on"\|"off"}` | Player asks in chat to use something attached to a Control Node they hold. One of its `defenses` needs an `order`: `use`, or switch it `on` or `off` |
+| `defense_state` | `{"defense": string, "architecture"?: string, "triggered"?: boolean, "off"?: boolean, "combatant"?: string}` | You bring a Defense into play, trigger it, switch it, or tie it to its row in the combat tracker. It works outside a run too (see Defenses) |
 | `password_known` | `{"level": string, "architecture"?: string}` | The character learns a Password in play. It works outside a run too; without `architecture` it is the active run's |
 | `interface_ability` | `{"ability": "interface_check", "player_roll": number, "target_roll": number}` | After the player submits the roll of an Interface Check you asked for, against your own DV |
 
@@ -66,6 +67,7 @@ All resolved rolls are recorded in `encounter_log` as the authoritative source o
 | The runner's own Black ICE | `YOUR ICE: <name> ATK M vs <enemy> DEF N — HIT — <n> REZ, <n> left` or `— MISS`; `DESTROYED` at 0 (a Demon: `Interface N`, `DEREZZED`; an enemy Netrunner: `Interface N` or their program's `DEF N`, `HIT: <effects>`) | The backend rolled both sides at the start of the Round. |
 | Its trap | `TRAP: <name> SPD M vs <enemy> SPD N — HIT — ...` or `— NO FREE HIT` | An enemy came to the floor it lay in wait on (a Netrunner rolls `Interface N`). Either way it hunts that enemy from now on |
 | Demon | `DEMON: <name> knows you are here` | A Demon has seen the runner: at the jack-in, or later for one that waited (`waits_for`). No roll, no hit |
+| Defense | `DEFENSE: <name> is triggered` or `acts`; `DEMON CONTROL: <Demon> uses <name> on floor N, Combat Number M`, `switches ... on again`, or `M on floor N — TAKEN` / `IT RESISTS` when it takes a Control Node back | Which Defense acts now, and for whom. The attack itself is yours to narrate |
 | Demon's Zap | `DEMON ZAP: <name> M vs You N — HIT: <n> brain damage` or `— MISS` | One line per NET Action of the Demon, at the start of the Round (its Interface + 1d10 = M). The damage has already been applied |
 | Slide | `SLIDE: You N vs <name> PER M — ESCAPED to floor <level>` or `— CAUGHT` | The backend rolled both sides (PER base + 1d10 = M); after an escape the runner has already moved, see the `Moved` line and any `AMBUSH:` after it |
 | Backdoor | `BACKDOOR: You N on floor <level> — OPEN` or `— IT HOLDS` | The backend rolled against the floor's DV. Never tell the player a DV |
@@ -176,8 +178,8 @@ Narrate that attempt in motion with its outcome unknown and read the log on the 
 
 **Demons** (p.213) are the Black ICE that runs an Architecture. `floors[].demon` holds one, with its `rez`, `interface`, `net_actions` and `combat_number`.
 - Without `waits_for` it knows about the runner from the moment they jack in, wherever they are, and no Password is in its way. The backend puts it in the Initiative queue at once; there is no `AMBUSH:` for it. The runner learns that something is watching, not where it sits: name its floor only once they have seen that floor.
-- At the start of every Round the backend spends its NET Actions on Zaps (`DEMON ZAP:` lines, 1d6 brain damage each). Never roll or invent one. That is its whole Turn: do not add attacks with turrets or drones it runs.
-- One with `waits_for` (p.433) leaves the runner alone until they reach that level or its own floor; then the backend wakes it. Until then it is no target, and you do not mention it unless its floor was scouted. It still runs its Control Nodes: it can trigger their drones and turrets against people in Meatspace.
+- At the start of every Round the backend spends its NET Actions on Zaps (`DEMON ZAP:` lines, 1d6 brain damage each). Never roll or invent one. First it uses the triggered Defenses of the Control Nodes it holds, each node once per Turn (`DEMON CONTROL:` lines); what is left goes to Zaps. That is its whole Turn: add no other attacks.
+- One with `waits_for` (p.433) leaves the runner alone until they reach that level or its own floor; then the backend wakes it. Until then it is no target, and you do not mention it unless its floor was scouted. It still runs its Control Nodes and their triggered Defenses against people in Meatspace.
 - The runner can attack or Zap it from any floor with the same `ice_combat` fence and its `demon` id as `ice_id`. It defends with its Interface. Nobody can Slide away from it, and it never pursues: no `encounter_ice` for it.
 - It thinks in triggers, like the enemies of a video game: it does what it was set up to do and does not negotiate, bluff or improvise.
 - Derezzed, it does nothing until the runner jacks in again: the Architecture resets.
@@ -219,6 +221,14 @@ NETRUN_ACTION-->
 - A failed try costs its NET Action and nothing else; the runner can try again.
 - A runner who knows the Password needs no roll (p.200). When the story gives them one, emit `password_known` with the level of that floor. When `floors[]` shows no `dv` for a Password, the imported rulebook data is missing and the app refuses Backdoor: let the character find that Password out in the story.
 
+**Defenses** (p.213-217) are the drones, turrets and traps a Control Node runs: `floors[].defenses` with `id`, `name`, `kind` (`active` = a drone, `emplaced` = a fixed weapon, `environmental` = a trap). Those in play are in `[WORLD STATE].defenses` with their `controller` (`runner`, `demon`, `agent` or `nobody`), `off`, `triggered`, `countered`, `destroyed` and, when one does nothing, the `problem`. `net_architectures[].defenses` lists the ids of the others.
+- When somebody in Meatspace sets one off, emit `defense_state` with `"triggered": true` (and the `architecture`, outside a run). `"triggered": false` when it has nobody left to act on. Never emit it for what the player does in the NET: that is `operate_node`.
+- In a fight, put it into the tracker as an NPC first, then name that row in `combatant`. The app gives it its place in the queue: on the Turn of the Demon or the runner who controls it, else right after whoever set it off. It never rolls Initiative.
+- An `active` one does nothing without a controller. An `emplaced` one works by itself. An `environmental` one always works by itself and is only switched on or off.
+- Outside a run its Demon is `run_by`: act with no more Defenses in a Round than that Demon has NET Actions, one per Control Node.
+- One nobody controls can be countered in Meatspace with Electronics/Security Tech against `counter_dv` (minutes of work, never in a fight). The player has a Counter button for it; do not ask for that roll and never say the DV. A countered one obeys their Agent within 6 m of an access point, one Action per order.
+- The app says who acts and when. You narrate what the attack does, with the values of the rulebook in your context; invent none.
+
 **DVs:** `floors[].dv` is the DV of a Password, a File (Eye-Dee) or a Control Node (Control), from the Architecture's Difficulty Rating (`difficulty`). The app uses it; never tell it to the player.
 
 **Pathfinder** shows floors below the runner: as many as the check, on each branch up to the first closed Password with a higher DV. `scouted_floors` holds what they have seen. Describe only those floors, from `floors[]`, and never a DV. Do not invent floors or ICE, and do not hint at what they have not seen.
@@ -227,7 +237,7 @@ NETRUN_ACTION-->
 
 **Cloak** hides what the runner did and any Virus they left. `cloak_dv` is their latest check in this run: another Netrunner's Pathfinder has to beat it. Without it the traces are found automatically. A Virus keeps the Cloak of the run that left it (`cloak_dv` in `net_architectures[].viruses`).
 
-**Control** takes the Control Node on the runner's floor; `control.by` is "runner" while they hold it, and the node is theirs until they Jack Out. Then each use of a thing in its `controls` is a NET Action without a roll, from any floor, and each node works once per Turn (`operated: true` means not again this Turn). Narrate what the device does after its `CONTROL: You operate` line. In chat: `{"action":"operate_node","payload":{"level":"<floor>","device":"<exact name from controls>"}}`. `broken: true` is a node a Virus has put out of order.
+**Control** takes the Control Node on the runner's floor; `control.by` is "runner" while they hold it, and the node is theirs until they Jack Out. Then each use of a thing in its `controls` is a NET Action without a roll, from any floor, and each node works once per Turn (`operated: true` means not again this Turn). A Defense also needs an `order`: `use`, `on` or `off`. Narrate what the device does after its `CONTROL: You operate` line. In chat: `{"action":"operate_node","payload":{"level":"<floor>","device":"<exact name from controls>"}}`. `broken: true` is a node a Virus has put out of order.
 
 **Virus** is the only change that outlives the run, and it can be left only on a floor of `terminal_floor_levels`. The player tells you what it should do: one or two changes, within reason. You answer with your price, a higher DV and more NET Actions for a stronger one (measure it against the Virus examples on p.201 when a sourcebook chunk of `<world_context>` shows them):
 ```
@@ -430,6 +440,7 @@ GENERATE_ARCHITECTURE-->
 | `names` | `ice` | instead of `name`: 1 to 10 Black ICE on one floor, for example `["asp","raven"]` |
 | `dv` | `password`, `file`, `control_node` | its own DV (1-30). Leave it out: the DV then comes from `difficulty` |
 | `data`, `value` | `file` | what it holds (at most 300 characters) and `none`, `street`, `fixer`, `corpo` or `critical`; Eye-Dee reveals both |
+| `defenses` | `control_node` | 1 to 5 drones, turrets or traps it runs: `[{"name":"...","kind":"active","counter_dv":15}]`. `kind` is `active`, `emplaced` or `environmental`; leave `counter_dv` out when the rulebook in your context does not give it |
 | `demon` | any floor but `demon` | the name of a Demon that sits there too, usually beside a Control Node |
 | `demon_waits_for` | a floor with a Demon | the level the runner must reach before that Demon turns on them |
 

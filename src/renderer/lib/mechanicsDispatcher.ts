@@ -221,8 +221,9 @@ export function stripRollRequestFence(text: string): string {
 }
 
 const NETRUN_ACTION_RE = /<!--NETRUN_ACTION[\s\n]+([\s\S]*?)[\s\n]+NETRUN_ACTION-->/;
-const VALID_NETRUN_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known', 'virus_offer', 'virus_removed', 'operate_node'] as const;
-type NetrunActionType = typeof VALID_NETRUN_ACTIONS[number];
+/** Every action of a NETRUN_ACTION fence: the one list, for the parser and for `dispatchNetrunAction`. */
+export const NETRUN_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known', 'virus_offer', 'virus_removed', 'operate_node', 'netrunner_enters', 'netrunner_leaves', 'defense_state'] as const;
+export type NetrunActionType = typeof NETRUN_ACTIONS[number];
 
 export function parseNetrunActionFence(text: string): { action: string; payload: Record<string, unknown> } | null {
   const m = text.match(NETRUN_ACTION_RE);
@@ -231,7 +232,7 @@ export function parseNetrunActionFence(text: string): { action: string; payload:
     const parsed = JSON.parse(m[1]);
     if (hasDangerousKeys(parsed)) return null;
     if (typeof parsed.action !== 'string') return null;
-    if (!VALID_NETRUN_ACTIONS.includes(parsed.action as NetrunActionType)) return null;
+    if (!NETRUN_ACTIONS.includes(parsed.action as NetrunActionType)) return null;
     return parsed as { action: string; payload: Record<string, unknown> };
   } catch { return null; }
 }
@@ -247,7 +248,7 @@ export function parseAllNetrunActionFences(text: string): Array<{ action: string
       const parsed = JSON.parse(m[1]);
       if (hasDangerousKeys(parsed)) continue;
       if (typeof parsed.action !== 'string') continue;
-      if (!VALID_NETRUN_ACTIONS.includes(parsed.action as NetrunActionType)) continue;
+      if (!NETRUN_ACTIONS.includes(parsed.action as NetrunActionType)) continue;
       results.push(parsed as { action: string; payload: Record<string, unknown> });
     } catch { /* skip malformed fence */ }
   }

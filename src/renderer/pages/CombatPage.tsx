@@ -24,6 +24,7 @@ import { getCriticalInjuries, getWeapons } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { FireNotice } from '@/components/netrunning/FireNotice';
+import { DefensePanel } from '@/components/netrunning/DefensePanel';
 import { TimedPenaltyNotice } from '@/components/netrunning/TimedPenaltyNotice';
 import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
 import { findCatalogByName } from '@/components/character/create/compliance';
@@ -1452,6 +1453,7 @@ export function InitiativeTracker({
                 >
                   {c.name}
                   {isPlayer && <span className="ml-1 text-xs text-muted-foreground">(you)</span>}
+                  {c.defense && <Badge variant="outline" className="ml-2 text-xs">Defense</Badge>}
                   {c.refMissing && (
                     <Badge variant="outline" className="ml-2 text-xs">REF needed</Badge>
                   )}
@@ -1664,6 +1666,7 @@ export function CombatPage() {
 
       {activeCampaign && <FireNotice campaignId={activeCampaign.id} />}
       {activeCampaign && <TimedPenaltyNotice campaignId={activeCampaign.id} />}
+      {activeCampaign && <DefensePanel key={activeCampaign.id} campaignId={activeCampaign.id} />}
 
       {/* Player Status Panel */}
       <Card>
