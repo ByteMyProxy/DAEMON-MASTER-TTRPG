@@ -406,6 +406,12 @@ describe('Chat API - pursuing ICE summary (#395)', () => {
     ]);
   });
 
+  it('#576: the GM gets the Demon of a floor with its stats', async () => {
+    const demon = { id: 'demon-0', name: '[EXAMPLE] Gremlin', status: 'active', rez: { current: 3, max: 12 }, interface: 5, net_actions: 2, combat_number: 11 };
+    const run = { ...runWith(0), floors: [{ level: '1', floor_type: 'demon', ice: [], demon: { ...demon, met: 1 } }] } as unknown as NetrunState;
+    expect((await worldStateFor(0, run)).netrun_state.floors).toEqual([{ level: '1', floor_type: 'demon', ice: [], demon }]);
+  });
+
   it('#573: the Architecture list has each rating (Standard when none is stored) and its Passwords', async () => {
     vi.spyOn(netrunningService, 'listArchitecturesWithMeta').mockResolvedValue([
       { name: 'old', passwords: [{ level: '1', known: true }] }, { name: 'new', difficulty: 'basic' },

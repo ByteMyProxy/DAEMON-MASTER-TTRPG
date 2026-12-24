@@ -1255,7 +1255,7 @@ export function InitiativeTracker({
   // #469: the server owns the queue, the round and the active turn; rows are derived here, never in a selector
   const rows = useMemo(() => queueRows(encounter), [encounter]);
   const round = encounter?.round ?? null;
-  // #562: Black ICE the runner has met acts first each Round
+  // #562, #576: Black ICE the runner has met and Demons act first each Round
   const dive = useNetrunningStore((s) => s.state);
   const ice = useMemo(() => {
     if (!encounter || !dive?.active) return [];
@@ -1424,7 +1424,7 @@ export function InitiativeTracker({
             <div key={i.id} data-testid="ice-row" className="rounded border border-danger/50 p-2 text-sm flex items-center gap-3">
               <span className="w-8 text-xs text-muted-foreground font-mono shrink-0">{i.initiative ?? '—'}</span>
               <span className="flex-1 font-medium truncate">{i.name}</span>
-              <Badge variant="outline" className="text-xs border-danger text-danger">Black ICE</Badge>
+              <Badge variant="outline" className="text-xs border-danger text-danger">{i.id.startsWith('demon-') ? 'Demon' : 'Black ICE'}</Badge>
             </div>
           ))}
           {rows.map((c) => {

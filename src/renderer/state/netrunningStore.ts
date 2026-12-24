@@ -6,8 +6,8 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRoll';
 import type { ActiveProgram, ICENode, NetrunState, NetFloor, NetRating, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
-import { ICE_ID_RE } from '@shared/types/netrun';
-import { slideFloors, type ProgramTarget } from '@shared/netrunning/rules';
+import { ICE_ID_RE, isFoeId } from '@shared/types/netrun';
+import { isDemon, slideFloors, type Foe, type ProgramTarget } from '@shared/netrunning/rules';
 import { isFloorAbility, type FloorAbility } from '@shared/netrunning/abilities';
 import { useDiceStore } from '@/state/diceStore';
 import type { PlayerRollBlock } from '@shared/types/chat';
@@ -54,7 +54,7 @@ interface NetrunningState {
   /** The GM's own Interface Check: their DV against the player's roll. */
   resolveCheck: (campaignId: string, playerRoll: number, targetRoll: number) => Promise<void>;
   /** One attack on Black ICE, rolled by the server (#565). */
-  fightIce: (campaignId: string, using: ActiveProgram | 'zap', ice: ICENode) => Promise<void>;
+  fightIce: (campaignId: string, using: ActiveProgram | 'zap', ice: Foe) => Promise<void>;
   /** #572: a Slide past one Black ICE to a floor of `slideFloors`; the server rolls both sides and moves the runner. */
   slideIce: (campaignId: string, ice: ICENode, floor: number) => Promise<void>;
   /** #573, #574: one Interface Ability on the runner's floor, rolled by the server. */
@@ -296,7 +296,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/ice-action/${campaignId}`,
         { iceId: ice.id, ...(using === 'zap' ? { action: 'zap' } : { action: 'attack', programId: using.id, programName: using.name }) },
       );
-      const label = `${using === 'zap' ? 'Zap' : using.name} vs ${ice.name} DEF`;
+      const label = `${using === 'zap' ? 'Zap' : using.name} vs ${ice.name} ${isDemon(ice) ? 'Interface' : 'DEF'}`;
       const { block } = playerRollFromServer(result.roll, label, netrun_state.interface_rank);
       applyDive(campaignId, netrun_state, { lastRoll: { ...block, dv: result.iceRoll, hit: result.success } });
     } catch (err) {
@@ -481,8 +481,8 @@ export async function dispatchNetrunAction(
         return;
       }
       // A wrong id must not hit another node
-      if (parsed.payload?.ice_id !== undefined && !isIceId(parsed.payload.ice_id)) {
-        console.warn('[netrunning] ice_combat: payload.ice_id must be a valid ICE id');
+      if (parsed.payload?.ice_id !== undefined && !isFoeId(parsed.payload.ice_id)) {
+        console.warn('[netrunning] ice_combat: payload.ice_id must be the id of Black ICE or a Demon');
         return;
       }
       break;
@@ -595,11 +595,11 @@ export async function dispatchNetrunAction(
         console.warn('[netrunning] ice_combat: payload.level must be a floor next to the runner');
         return;
       }
-      await postFence(`ice-action/${campaignId}`, action === 'slide' ? { action, ...(floor !== undefined ? { floor } : {}), ...(isIceId(ice_id) ? { iceId: ice_id } : {}) } : {
+      await postFence(`ice-action/${campaignId}`, action === 'slide' ? { action, ...(floor !== undefined ? { floor } : {}), ...(isFoeId(ice_id) ? { iceId: ice_id } : {}) } : {
         action,
         ...(typeof program_name === 'string' ? { programName: program_name } : {}),
         ...(typeof program_id === 'string' ? { programId: program_id } : {}),
-        ...(isIceId(ice_id) ? { iceId: ice_id } : {}),
+        ...(isFoeId(ice_id) ? { iceId: ice_id } : {}),
       }, 'ice_combat');
       await store.fetchState(campaignId);
       if (action === 'slide') refreshPlayerHp(campaignId);

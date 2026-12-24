@@ -1,6 +1,6 @@
 /** Interface rank, NET Action budget and jack-in kit (Core Rulebook PDF p.33, p.148, p.197-199). Pure; server and renderer. */
 import { programNameKey, type NetArchitectureRow } from '../types/gamedata.js';
-import { DEFAULT_NET_RATING, type ActiveProgram, type ICENode, type NetFloor, type NetRating, type NetrunState } from '../types/netrun.js';
+import { DEFAULT_NET_RATING, type ActiveProgram, type DemonNode, type ICENode, type NetFloor, type NetRating, type NetrunState } from '../types/netrun.js';
 import { isPursuer } from '../data/pursuit.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
@@ -31,6 +31,7 @@ export const NETRUN_ERRORS = {
   ANTI_PERSONNEL: 'That Attacker works only on a Netrunner, not on Black ICE.',
   ATTACK_UNKNOWN: 'The imported rulebook data does not say what that attack does.',
   NO_ICE: 'There is no active Black ICE here to act against.',
+  DEMON_SLIDE: 'Nobody slides away from a Demon: it always knows where you are.',
   SLIDE_USED: 'You can only try to Slide once per Turn.',
   SLIDE_FLOOR: 'A Slide takes you to a floor next to this one.',
   SLIDE_NOWHERE: 'There is no floor you could Slide to.',
@@ -117,6 +118,16 @@ export function iceInReach(floors: readonly NetFloor[], current: number): ICENod
     ...floors.flatMap((f) => f.ice).filter((i) => !here.includes(i) && isPursuer(i)),
   ];
 }
+
+/** What the runner can fight: Black ICE or a Demon. */
+export type Foe = ICENode | DemonNode;
+export const isDemon = (foe: Foe): foe is DemonNode => 'net_actions' in foe;
+
+/** Every Demon still running. It knows its whole Architecture and no Password stops it (Core PDF p.213), so the floor does not matter. */
+export const activeDemons = (floors: readonly NetFloor[]): DemonNode[] => floors.flatMap((f) => (f.demon?.status === 'active' ? [f.demon] : []));
+
+/** Everything the runner can fight from a floor. The first is the default target: a Demon only when no Black ICE is there. */
+export const foesInReach = (floors: readonly NetFloor[], current: number): Foe[] => [...iceInReach(floors, current), ...activeDemons(floors)];
 
 /**
  * Black ICE met in this run that still runs, the last one met first: each applies its effect when the runner leaves
@@ -233,15 +244,16 @@ export function isBurning(run: Partial<Pick<NetrunState, 'status_effects' | 'run
     && (run.runner_id === undefined || run.runner_id === characterId);
 }
 
-/** One Black ICE row of the Initiative Queue. */
+/** One Black ICE or Demon row of the Initiative Queue. */
 export interface IceQueueRow { id: string; name: string; initiative: number | null }
 
 /**
- * Black ICE enters the queue above everybody when it is met, so the last one met is on top (Core PDF p.206).
+ * Black ICE enters the queue above everybody when it is met, so the last one met is on top (Core PDF p.206). A Demon does
+ * when the runner enters its Architecture (p.213).
  * `highest` is the highest rolled Initiative (null: not rolled, only the order is known).
  */
 export function iceQueue(floors: readonly NetFloor[], highest: number | null): IceQueueRow[] {
-  const met = floors.flatMap((f) => f.ice)
+  const met = [...floors.flatMap((f): Foe[] => f.ice), ...activeDemons(floors)]
     .filter((i) => i.status === 'active' && i.met !== undefined)
     .sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
   return met.map((i, at) => ({ id: i.id ?? `${i.name}-${at}`, name: i.name, initiative: highest === null ? null : highest + met.length - at }));

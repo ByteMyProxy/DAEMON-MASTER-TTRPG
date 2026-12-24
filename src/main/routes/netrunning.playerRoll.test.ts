@@ -140,6 +140,7 @@ describe('netrunning playerRoll bounds (#652)', () => {
   });
 
   it('#565: an attack or Zap names its program and target; a client total, Defend and damage are refused', async () => {
+    expect((await post('ice-action', { action: 'attack', programId: 'p2', iceId: 'demon-3' })).status).toBe(200); // a Demon (#576)
     expect((await post('ice-action', { action: 'attack', programId: 'p2', iceId: 'ice-0-1' })).status).toBe(200);
     expect(attack).toHaveBeenLastCalledWith(CAMPAIGN, { id: 'p2', name: undefined }, 'ice-0-1');
     expect((await post('ice-action', { action: 'attack', programName: '[EXAMPLE] Sword' })).status).toBe(200);

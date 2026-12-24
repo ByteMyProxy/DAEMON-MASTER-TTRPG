@@ -12,14 +12,15 @@ import {
 } from '../../../shared/netrunning/deck.js';
 import { foreignLocks, pieceThat, readHardware, savedOnDeck } from '../../../shared/netrunning/hardware.js';
 import { catalogProgramOf } from '../inventory/InventoryService.js';
-import { BLACK_ICE_DATA_MISSING_ERROR, NET_TABLES_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete } from '../../../shared/data/iceStats.js';
+import { BLACK_ICE_DATA_MISSING_ERROR, DEMON_DATA_MISSING_ERROR, NET_TABLES_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete } from '../../../shared/data/iceStats.js';
 import { pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, deriveActivePrograms } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { SkillRollResponse } from '../../../shared/types/combat.js';
+import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isNetRating } from '../../../shared/types/netrun.js';
-import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, PlantedVirus, VirusOffer, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry, NetRating } from '../../../shared/types/netrun.js';
+import type { NetFloor, NetrunState, NetStatusEffect, DemonNode, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, PlantedVirus, VirusOffer, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry, NetRating } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
@@ -30,6 +31,7 @@ import {
   FILE_DATA_MAX, FILE_VALUES, RUNNER, abilityProblem, controlDv, isFileValue, isStoredTotal, lowestFloors, mergeViruses, operateProblem, pathfinderSees, plainText, readViruses, withViruses,
   type FloorAbility,
 } from '../../../shared/netrunning/abilities.js';
+import { demonComplete, demonRow, readDemon } from '../../../shared/netrunning/demons.js';
 import { readNetTables, rollFloors, rollShape, type RolledFloor } from '../../../shared/netrunning/architecture.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
@@ -39,9 +41,9 @@ import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/tim
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
-  NETRUN_ERRORS, activationProblem, deactivationProblem, depthDelta, encounteredIce, floorDv, freshForRound, iceInReach, interfaceRank, isBurning, isLocked, moveProblem, netActionsForRank,
+  NETRUN_ERRORS, activationProblem, activeDemons, deactivationProblem, depthDelta, encounteredIce, floorDv, foesInReach, freshForRound, interfaceRank, isBurning, isDemon, isLocked, moveProblem, netActionsForRank,
   passwordCloses, slideFloors, stepFloor,
-  MAX_PROGRAMS, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type ProgramTarget,
+  MAX_PROGRAMS, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type Foe, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
 export const NET_RATING_ERROR = `difficulty must be one of: ${NET_RATINGS.join(', ')}`;
@@ -97,7 +99,7 @@ export interface IceAttackResult {
  * A derezzed node takes its Slide penalty with it. A fire, a Kraken's lock and a Wisp's penalty run out on their own terms
  * (Core PDF p.207-208), and a lowered STAT is on the character (#570). Older runs name the node, not its id.
  */
-function withoutEffectsOf(effects: readonly NetStatusEffect[], ice: ICENode & { id: string }): NetStatusEffect[] {
+function withoutEffectsOf(effects: readonly NetStatusEffect[], ice: Pick<ICENode, 'id' | 'name'>): NetStatusEffect[] {
   const owned = (s: string) => s === ice.id || s === ice.name;
   return effects.filter((e) => e.type !== 'slide_penalty' || !owned(e.source));
 }
@@ -199,6 +201,10 @@ export class NetrunningService {
     }
     this.combatService.applyHitToPlayer(campaignId, state, { kind, damage: { amount } });
     return amount;
+  }
+
+  private programRows(): readonly NetrunnerProgram[] {
+    return this.gameDataService.getPrograms() as readonly NetrunnerProgram[];
   }
 
   private readonly program = (name: string) => this.gameDataService.getProgramByName(name);
@@ -328,6 +334,9 @@ export class NetrunningService {
             effects: Array.isArray(iceNode.effects) ? (iceNode.effects as unknown[]).filter((e): e is string => typeof e === 'string') : [],
           } as NormalizedICENode;
         });
+      const found = readDemon(floor.demon, fi, this.programRows(), inRun);
+      // A run never holds an incomplete Demon: its schema would refuse every later write
+      const demon = inRun && found && !demonComplete(found) ? undefined : found;
       // Explicit allowlisted floor construction — no spreads to prevent prototype pollution
       return {
         level: String(floor.level ?? '0'),
@@ -340,6 +349,7 @@ export class NetrunningService {
         ...(floor.floor_type === 'file' && isFileValue(floor.value) ? { value: floor.value } : {}),
         ...(inRun ? this.runMarks(floor) : {}),
         ice,
+        ...(demon ? { demon } : {}),
         files: plainNames(floor.files, 20),
         controls: plainNames(floor.controls, 10),
       };
@@ -378,6 +388,7 @@ export class NetrunningService {
     if (floors.some(f => f.ice.some(n => !iceStatsComplete(n) || !iceReadable(this.gameDataService.getBlackICEByType(n.type))))) {
       throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     }
+    if (floors.some((f) => f.demon && !demonComplete(f.demon))) throw new ConflictError(DEMON_DATA_MISSING_ERROR);
   }
 
   /**
@@ -418,6 +429,13 @@ export class NetrunningService {
         };
         return { level: String(i + 1), floor_type: 'black_ice' as FloorType, ice: [iceNode], files: [], controls: [] };
       }
+      if (type === 'demon') {
+        const rows = this.programRows();
+        const demon = demonRow(rows, name) && readDemon({ name }, i, rows, false);
+        if (!demon && rows.some((r) => r.type === 'demon' && r.demon_stats)) throw new ValidationError(`floors[${i}]: unknown Demon "${name}"`);
+        if (!demon || !demonComplete(demon)) throw new ConflictError(DEMON_DATA_MISSING_ERROR);
+        return { level: String(i + 1), floor_type: 'demon' as FloorType, ice: [], demon, files: [], controls: [] };
+      }
       if (type === 'file') {
         if (!name) throw new ValidationError(`floors[${i}]: file floor requires a name`);
         const { data, value } = floor;
@@ -436,7 +454,7 @@ export class NetrunningService {
         return { level: String(i + 1), floor_type: 'empty' as FloorType, ice: [], files: [], controls: [] };
       }
       throw new ValidationError(
-        `floors[${i}]: unknown floor type "${type}" — must be ice, file, control_node, password, or empty`
+        `floors[${i}]: unknown floor type "${type}" — must be ice, demon, file, control_node, password, or empty`
       );
     });
   }
@@ -778,9 +796,20 @@ Every File and Control Node needs a reason to exist in this place.`;
     return next;
   }
 
+  /** #576: a Demon knows at once who enters its Architecture and is in the queue from then on. No roll, no free hit (Core PDF p.213). */
+  private meetDemons(netrun: NetrunState): NetrunState {
+    const demons = activeDemons(netrun.floors);
+    if (demons.length === 0) return netrun;
+    return {
+      ...netrun,
+      floors: netrun.floors.map((f) => (f.demon && demons.includes(f.demon) ? { ...f, demon: { ...f.demon, met: demons.indexOf(f.demon) + 1 } } : f)),
+      encounter_log: [...netrun.encounter_log, ...demons.map((d) => `DEMON: ${d.name} knows you are here`)],
+    };
+  }
+
   /** Puts a node on top of the queue: one above the last one met. One that was met already keeps its place unless `again`. */
   private withMet(floors: NetFloor[], id: string, again = false): NetFloor[] {
-    const top = Math.max(0, ...floors.flatMap((f) => f.ice).map((i) => i.met ?? 0));
+    const top = Math.max(0, ...floors.flatMap((f): Foe[] => (f.demon ? [...f.ice, f.demon] : f.ice)).map((i) => i.met ?? 0));
     return floors.map((f) => ({ ...f, ice: f.ice.map((ic) => ic.id === id && (again || ic.met === undefined) ? { ...ic, met: top + 1 } : ic) }));
   }
 
@@ -993,24 +1022,25 @@ Every File and Control Node needs a reason to exist in this place.`;
     return { brainDmg: rawBrainDmg, logLines, statusEffects: newStatusEffects, updatedPrograms, forceJackOut, lowered };
   }
 
-  /** The Black ICE an action is aimed at: the named node, else the first one on the floor, else the first pursuer. */
-  private targetIce(netrun: NetrunState, iceId?: string): ICENode & { id: string } {
-    const reach = iceInReach(netrun.floors, netrun.current_floor);
-    const ice = iceId === undefined ? reach[0] : reach.find((i) => i.id === iceId);
+  /** What an action is aimed at: the named one, else the first Black ICE on the floor, the first pursuer, a Demon. */
+  private targetFoe(netrun: NetrunState, foeId?: string): Foe & { id: string } {
+    const reach = foesInReach(netrun.floors, netrun.current_floor);
+    const ice = foeId === undefined ? reach[0] : reach.find((i) => i.id === foeId);
     if (!ice) throw new ConflictError(NETRUN_ERRORS.NO_ICE);
+    if (isDemon(ice)) return ice;
     if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     return { ...ice, id: this.nodeId(ice) };
   }
 
   /**
    * #565: one attack on Black ICE, with a program or as a Zap (Core PDF p.202, p.206). Costs one NET Action. Interface +
-   * the program's ATK + 1d10 against its DEF + 1d10; a tie fails. A hit lowers its REZ at once by the program's own
+   * the program's ATK + 1d10 against its DEF (a Demon has none and uses its Interface, p.213) + 1d10; a tie fails. A hit lowers its REZ at once by the program's own
    * dice (Zap: 1d6). Everything the attack needs is checked before the first roll.
    */
   async attackICE(campaignId: string, using: ProgramTarget | 'zap', iceId?: string, rng?: RngFn): Promise<IceAttackResult> {
     let result!: Omit<IceAttackResult, 'netrun'>;
     const netrun = await this.change(campaignId, (run, state) => {
-      const ice = this.targetIce(run, iceId);
+      const ice = this.targetFoe(run, iceId);
       const problem = (p: ActiveProgram) => iceAttackProblem(p, this.program);
       const program = using === 'zap' ? null : pickCopy(run.programs, using, problem);
       if (program === undefined) throw new NotFoundError('Program');
@@ -1027,12 +1057,12 @@ Every File and Control Node needs a reason to exist in this place.`;
       ];
       const modifier = sumModifiers(terms);
       const roll = rollPool(0, run.interface_rank, modifier, rng);
-      const iceRoll = ice.def + rollD10(rng);
+      const iceRoll = (isDemon(ice) ? ice.interface : ice.def) + rollD10(rng);
       const success = roll.total > iceRoll;
       const damage = success ? rollDice(dice.count, dice.sides, rng).total : undefined;
       const left = Math.max(0, ice.rez.current - (damage ?? 0));
       const derezzed = success && left === 0;
-      const log = `${program ? 'ATTACK' : 'ZAP'}: You ${roll.total}${program ? ` (${program.name})` : ''} vs ${ice.name} DEF ${iceRoll} — `
+      const log = `${program ? 'ATTACK' : 'ZAP'}: You ${roll.total}${program ? ` (${program.name})` : ''} vs ${ice.name} ${isDemon(ice) ? 'Interface' : 'DEF'} ${iceRoll} — `
         + (success ? `HIT — ${dice.count}d${dice.sides}: ${damage} REZ${derezzed ? ` — ${ice.name} DEREZZED` : `, ${left} left`}` : 'MISS');
       result = {
         success, damage, ice_status: derezzed ? 'derezzed' : undefined, log, iceRoll, playerTotal: roll.total,
@@ -1041,6 +1071,7 @@ Every File and Control Node needs a reason to exist in this place.`;
 
       const floors = run.floors.map((f) => ({
         ...f,
+        ...(f.demon && f.demon.id === ice.id ? { demon: { ...f.demon, rez: { ...f.demon.rez, current: left }, ...(derezzed ? { status: 'derezzed' as const } : {}) } } : {}),
         ice: f.ice.map((ic) => ic.id !== ice.id ? ic
           : { ...ic, rez: { ...ic.rez, current: left }, ...(derezzed ? { status: 'derezzed' as const, pursuing: false } : {}) }),
       }));
@@ -1051,7 +1082,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         programs: run.programs.map((p) => p === program ? this.used({ ...p, status: 'spent' }) : p),
         floors,
         pursuing_ice: this.pursuingNames(floors),
-        status_effects: derezzed ? withoutEffectsOf(run.status_effects, ice) : run.status_effects,
+        status_effects: derezzed && !isDemon(ice) ? withoutEffectsOf(run.status_effects, ice) : run.status_effects,
         encounter_log: [...run.encounter_log, log],
       };
     });
@@ -1066,7 +1097,8 @@ Every File and Control Node needs a reason to exist in this place.`;
   async slidePastICE(campaignId: string, { iceId, floor }: { iceId?: string; floor?: number } = {}, rng?: RngFn): Promise<SlideResult> {
     let result!: Omit<SlideResult, 'netrun'>;
     const netrun = await this.change(campaignId, (run, state) => {
-      const ice = this.targetIce(run, iceId);
+      const ice = this.targetFoe(run, iceId);
+      if (isDemon(ice)) throw new ConflictError(NETRUN_ERRORS.DEMON_SLIDE);
       if (run.slide_failed_this_turn) throw new ConflictError(NETRUN_ERRORS.SLIDE_USED);
       const open = slideFloors(run);
       const target = floor ?? open[0];
@@ -1398,10 +1430,10 @@ Every File and Control Node needs a reason to exist in this place.`;
       // #387: expire before the hits, so a new hit never revives an old entry
       status_effects: netrun.status_effects.filter((e) => e.expires_turn === undefined || e.expires_turn > turn),
     };
-    // Every one on the floor or in pursuit acts once (RAW, no cap), the last one met first
-    const queue = iceInReach(netrun.floors, netrun.current_floor).sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
+    // Every one on the floor or in pursuit acts once (RAW, no cap) and so does a Demon anywhere, the last one met first
+    const queue = foesInReach(netrun.floors, netrun.current_floor).sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
     for (const ice of queue) {
-      if (next.active) next = this.iceAttack(campaignId, state, next, ice, rng);
+      if (next.active) next = isDemon(ice) ? this.demonTurn(campaignId, state, next, ice, rng) : this.iceAttack(campaignId, state, next, ice, rng);
     }
     // Wisp (p.208): counted after the attacks, as this is the next Turn of a runner hit just now
     const penalty = next.status_effects.filter((e) => e.type === 'net_actions_penalty').reduce((sum, e) => sum + e.value, 0);
@@ -1435,6 +1467,28 @@ Every File and Control Node needs a reason to exist in this place.`;
     return theirs > mine
       ? this.landHit(campaignId, state, netrun, ice, netrun.turn_number, `ICE ATTACK: ${ice.name} ${line} — HIT`, rng, target?.id)
       : note(`${line} — MISS`);
+  }
+
+  /**
+   * #576: a Demon's Turn (Core PDF p.213): it Zaps the runner with every NET Action its Control Nodes leave it (#581). Each is
+   * its Interface + 1d10 against Interface + 1d10 (p.202); a tie goes to the runner, a hit is 1d6 to the brain.
+   */
+  private demonTurn(campaignId: string, state: WorldState, netrun: NetrunState, demon: DemonNode, rng?: RngFn): NetrunState {
+    let damage = 0;
+    const log: string[] = [];
+    for (let i = 0; i < demon.net_actions; i++) {
+      const mine = this.interfaceRoll(state, netrun, rng);
+      const theirs = demon.interface + rollD10(rng);
+      if (theirs <= mine) {
+        log.push(`DEMON ZAP: ${demon.name} ${theirs} vs You ${mine} — MISS`);
+        continue;
+      }
+      const effect: string[] = [];
+      const hit = this.hurt(campaignId, state, rollDice(ZAP_DICE.count, ZAP_DICE.sides, rng).total, 'brain', effect, netrun.programs);
+      damage += hit;
+      log.push(`DEMON ZAP: ${demon.name} ${theirs} vs You ${mine} — HIT: ${[`${hit} brain damage`, ...effect].join(' | ')}`);
+    }
+    return { ...netrun, brain_damage: NetrunningService.addToTally(netrun.brain_damage, damage), encounter_log: [...netrun.encounter_log, ...log] };
   }
 
   /** One Rezzed program at random, the prey of Anti-Program Black ICE (Core PDF p.206, FAQ p.9). */
@@ -1775,7 +1829,7 @@ Every File and Control Node needs a reason to exist in this place.`;
           current_dive_log: [],
           current_loot_log: [],
         };
-        updatedState = this.arrive(campaignId, state, netrun, rng);
+        updatedState = this.arrive(campaignId, state, this.meetDemons(netrun), rng);
         return this.validateAndWrite({ ...state, netrun_state: updatedState });
       })(),
       DEFAULT_WORLD_STATE,

@@ -19,6 +19,7 @@ export function summarizeFloor(floor: NetFloor): string | null {
     })
     parts.push(iceDesc.join(', '))
   }
+  if (floor.demon) parts.push(`${floor.demon.name}[${ICE_STATUS_TAG.get(floor.demon.status) ?? ''}]`)
   if (floor.identified) {
     parts.push(`${floor.files?.[0] ?? 'File'}: ${floor.data ?? 'the GM tells you'}`)
   } else if (floor.files && floor.files.length > 0) {

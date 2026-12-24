@@ -59,4 +59,10 @@ describe('Black ICE in the tracker', () => {
     act(() => { useNetrunningStore.setState({ state: dive(false) }); });
     expect(rows()).toEqual([]);
   });
+
+  it('calls a Demon a Demon (#576)', () => {
+    const state = { active: true, floors: [{ ice: [], demon: { id: 'demon-0', name: '[EXAMPLE] Gremlin', status: 'active', met: 1 } }] } as unknown as NetrunState;
+    act(() => { useNetrunningStore.setState({ state }); root.render(createElement(Harness)); });
+    expect(rows()).toEqual(['13[EXAMPLE] GremlinDemon']);
+  });
 });

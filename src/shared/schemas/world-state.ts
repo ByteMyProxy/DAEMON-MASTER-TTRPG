@@ -1,5 +1,9 @@
-import { ICE_ID_PATTERN, NET_RATINGS } from '../types/netrun.js';
+import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
+import { DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS } from '../types/netrun.js';
 import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
+
+const demonStat = (key: keyof typeof DEMON_STAT_LIMITS) =>
+  ({ type: 'integer' as const, minimum: DEMON_STAT_LIMITS[key].min, maximum: DEMON_STAT_LIMITS[key].max });
 
 /** One program copy of a run: loaded, or in the Backup Drive (#571). */
 const NET_PROGRAM = {
@@ -179,6 +183,26 @@ export const WorldStateSchema = {
                 type: 'object' as const,
                 required: ['by', 'check'] as const,
                 properties: { by: { type: 'string' as const, maxLength: 100 }, check: CHECK_TOTAL },
+                additionalProperties: false
+              },
+              demon: {
+                type: 'object' as const,
+                required: ['id', 'name', 'status', 'rez', 'interface', 'net_actions', 'combat_number'] as const,
+                properties: {
+                  id: { type: 'string' as const, pattern: DEMON_ID_PATTERN, maxLength: 20 },
+                  name: { type: 'string' as const, maxLength: 100 },
+                  status: { type: 'string' as const, enum: ['active', 'derezzed'] },
+                  met: { type: 'integer' as const, minimum: 1, maximum: 100000 },
+                  rez: {
+                    type: 'object' as const,
+                    required: ['current', 'max'] as const,
+                    properties: { current: { type: 'number' as const, minimum: 0, maximum: DEMON_STAT_LIMITS.rez.max }, max: demonStat('rez') },
+                    additionalProperties: false
+                  },
+                  interface: demonStat('interface'),
+                  net_actions: demonStat('net_actions'),
+                  combat_number: demonStat('combat_number')
+                },
                 additionalProperties: false
               },
               ice: {

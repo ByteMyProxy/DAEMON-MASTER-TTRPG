@@ -107,6 +107,11 @@ describe('deriveActivePrograms', () => {
   const zetatech: NetrunnerProgram = { name: 'Zetatech', type: 'cyberdeck', cost: 100 };
   const catalog = new Map<string, NetrunnerProgram>([['Sword', sword], ['Zetatech', zetatech]]);
 
+  it('#576: a Demon never becomes a program of the run', () => {
+    const demon: NetrunnerProgram = { name: '[EXAMPLE] Gremlin', type: 'demon', cost: 1000, demon_stats: { rez: 12, interface: 5, net_actions: 2, combat_number: 11 } };
+    expect(deriveActivePrograms([demon.name], () => demon)).toEqual({ programs: [], hardware: [], unknown: 0 });
+  });
+
   it("['Sword','Ghost','Zetatech']", () => {
     expect(deriveActivePrograms(['Sword', 'Ghost', 'Zetatech'], n => catalog.get(n))).toEqual({
       programs: [{ id: 'p1', name: 'Sword', type: 'attacker', active: false, rez: null, slots: 1, status: 'ready' }],
