@@ -25,6 +25,7 @@ export const DECK_ERRORS = {
   SALE_IN_RUN: 'It is in use: jack out before you sell it',
   TIME_IN_RUN: 'Jack out before time can pass',
   TIME_IN_COMBAT: 'End the combat before time can pass',
+  TIME_ON_FIRE: 'Put out the fire before time can pass',
 } as const;
 
 /** A Cyberarm gives the deck in it one more slot, for a program or for hardware (p.365). */

@@ -1,6 +1,6 @@
 /** Interface rank, NET Action budget and jack-in kit (Core Rulebook PDF p.33, p.148, p.197-199). Pure; server and renderer. */
 import { programNameKey } from '../types/gamedata.js';
-import type { ActiveProgram, ICENode, NetFloor } from '../types/netrun.js';
+import type { ActiveProgram, ICENode, NetFloor, NetrunState } from '../types/netrun.js';
 import { isPursuer } from '../data/pursuit.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
@@ -32,6 +32,10 @@ export const NETRUN_ERRORS = {
   ATTACK_UNKNOWN: 'The imported rulebook data does not say what that attack does.',
   NO_ICE: 'There is no active Black ICE here to act against.',
   SLIDE_USED: 'You can only try to Slide once per Turn.',
+  LOCKED_DOWN: 'A Kraken holds you: no deeper floor until the end of your next Turn. The way back up is open.',
+  LOCKED_IN: 'A Kraken holds you: no safe Jack Out until the end of your next Turn. An unsafe exit still works.',
+  NO_FIRE: 'Your cyberdeck is not on fire.',
+  MEAT_USED: 'You already took your Meat Action this Turn.',
 } as const;
 
 /** Shown when the kit has no viewer (`NetrunState.blind_in_meatspace`). */
@@ -102,6 +106,30 @@ export function encounteredIce(floors: readonly NetFloor[]): ICENode[] {
   return floors.flatMap((f) => f.ice)
     .filter((i) => isPursuer(i) || (i.met !== undefined && (i.status === 'active' || i.status === 'bypassed')))
     .sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
+}
+
+/**
+ * How many levels floor `to` lies below floor `from` (negative: above). A level is its leading number ("3a" is 3); when one
+ * of the two has none, their places in the list decide.
+ */
+export function depthDelta(floors: readonly NetFloor[], to: number, from: number): number {
+  const level = (i: number) => /^\d+/.exec(floors[i]?.level ?? '')?.[0];
+  const [a, b] = [level(to), level(from)];
+  return a !== undefined && b !== undefined ? Number(a) - Number(b) : to - from;
+}
+
+/** A Kraken's hit still holds the runner: no deeper floor and no safe Jack Out (Core PDF p.208). */
+export function isLocked({ status_effects, turn_number }: Pick<NetrunState, 'status_effects' | 'turn_number'>): boolean {
+  return status_effects.some((e) => e.type === 'movement_locked' && (e.expires_turn === undefined || e.expires_turn > turn_number));
+}
+
+/**
+ * The cyberdeck of this character is on fire (Core PDF p.207), during the run or after it. `run` is as stored, so older
+ * ones may lack the list; a run of another character does not count.
+ */
+export function isBurning(run: Partial<Pick<NetrunState, 'status_effects' | 'runner_id'>> | null | undefined, characterId: string | null): boolean {
+  return run?.status_effects?.some((e) => e.type === 'cyberdeck_fire') === true
+    && (run.runner_id === undefined || run.runner_id === characterId);
 }
 
 /** One Black ICE row of the Initiative Queue. */

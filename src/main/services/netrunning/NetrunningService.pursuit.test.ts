@@ -610,11 +610,9 @@ describe('ICE identity and pursuit (#369)', () => {
       return ctx;
     }
 
-    it('M3: at the cap with a pursuer, endTurn is rejected and the stored state is unchanged', async () => {
+    it('M3: at the cap with a pursuer the Turn still ends, with 20 effects kept (#569)', async () => {
       const ctx = await cappedDive(true);
-      const before = JSON.stringify(ctx.read().netrun_state);
-      await expect(service.endTurn(ctx.id, strikes())).rejects.toThrow();
-      expect(JSON.stringify(ctx.read().netrun_state)).toBe(before);
+      expect((await service.endTurn(ctx.id, strikes())).turn_number).toBe(2);
       expect(effectsOf(ctx)).toHaveLength(20);
     });
 

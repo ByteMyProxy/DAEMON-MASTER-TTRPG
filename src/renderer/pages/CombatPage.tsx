@@ -22,6 +22,7 @@ import {
 import { getCriticalInjuries, getWeapons } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
+import { FireNotice } from '@/components/netrunning/FireNotice';
 import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
 import { findCatalogByName } from '@/components/character/create/compliance';
 import { apiClient } from '@/lib/api';
@@ -1657,6 +1658,8 @@ export function CombatPage() {
           <span className="ml-4 text-xs opacity-70">✕ dismiss</span>
         </div>
       )}
+
+      {activeCampaign && <FireNotice campaignId={activeCampaign.id} />}
 
       {/* Player Status Panel */}
       <Card>

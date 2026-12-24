@@ -45,7 +45,7 @@ const show = async (state: NetrunState) => {
 beforeEach(() => {
   vi.clearAllMocks();
   useCampaignStore.setState({ activeCampaign: { id: A } as Campaign });
-  useCombatStore.setState({ encounter: null });
+  useCombatStore.setState({ encounter: null, status: null });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -68,6 +68,30 @@ describe('the Jack Out dialog', () => {
     await show(dive({ net_actions_remaining: 0, turn_action: 'net' }));
     act(() => button(/^jack out$/i).click());
     expect(button(/safe disconnect/i)).toMatchObject({ disabled: true, title: NETRUN_ERRORS.NO_NET_ACTIONS });
+  });
+});
+
+describe('Kraken and fire (#569)', () => {
+  it('a Kraken blocks the safe exit with the reason, the unsafe one stays', async () => {
+    await show(dive({ status_effects: [{ type: 'movement_locked', value: 1, expires_turn: 3, source: 'k' }], turn_number: 2 }));
+    act(() => button(/^jack out$/i).click());
+    expect(button(/safe disconnect/i)).toMatchObject({ disabled: true, title: NETRUN_ERRORS.LOCKED_IN });
+  });
+
+  it('after the run the fire notice puts it out, shows a refusal, and goes away', async () => {
+    let on_fire = true;
+    const ended = dive({ active: false });
+    useNetrunningStore.setState({ state: ended });
+    api.get.mockImplementation(async (url: string) => (url.includes('combat-status') ? { hp: { current: 9, max: 9 }, on_fire } : { state: ended }));
+    await act(async () => { root.render(createElement(NetrunningWindow)); });
+    api.post.mockRejectedValueOnce(new Error(NETRUN_ERRORS.NOT_YOUR_TURN));
+    await act(async () => { button(/put out the fire/i).click(); });
+    expect(container.textContent).toContain(NETRUN_ERRORS.NOT_YOUR_TURN);
+    on_fire = false;
+    api.post.mockResolvedValueOnce({ state: ended });
+    await act(async () => { button(/put out the fire/i).click(); });
+    expect(api.post).toHaveBeenLastCalledWith(`/api/netrunning/extinguish-fire/${A}`, {});
+    expect(container.textContent).not.toContain('on fire');
   });
 });
 

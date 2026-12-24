@@ -295,6 +295,8 @@ export interface ShieldRepairResult {
 
 export interface CombatStatus {
   hp: { current: number; max: number };
+  /** #569: a burning cyberdeck hurts at the end of each Turn, jacked in or not, until a Meat Action puts it out. */
+  on_fire: boolean;
   armor: {
     head_sp: { current: number; max: number };
     body_sp: { current: number; max: number };

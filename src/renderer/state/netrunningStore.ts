@@ -281,6 +281,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         {}
       );
       applyDive(campaignId, data.state);
+      refreshPlayerHp(campaignId); // no longer on fire
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -323,7 +324,8 @@ async function postIceFence(campaignId: string, body: unknown): Promise<void> {
 // #562: the combat tracker can end the runner's Turn, start a Round (Black ICE acts) or take the Meat Action
 useCombatStore.subscribe((now, before) => {
   const campaignId = useCampaignStore.getState().activeCampaign?.id;
-  if (!campaignId || !useNetrunningStore.getState().state?.active) return;
+  // A burning cyberdeck goes on hurting after the run (#569)
+  if (!campaignId || !(useNetrunningStore.getState().state?.active || now.status?.on_fire)) return;
   const turnMoved = now.encounter?.turn_version !== before.encounter?.turn_version;
   if (!turnMoved && now.lastResult === before.lastResult) return;
   void useNetrunningStore.getState().fetchState(campaignId);

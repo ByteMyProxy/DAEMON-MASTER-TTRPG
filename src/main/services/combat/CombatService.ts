@@ -1,5 +1,6 @@
 import { boosterTerms } from '../../../shared/netrunning/programEffects.js';
 import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
+import { isBurning } from '../../../shared/netrunning/rules.js';
 import type { InterfaceAbility } from '../../../shared/netrunning/programEffects.js';
 import path from 'path';
 import Ajv from 'ajv';
@@ -1270,10 +1271,11 @@ export class CombatService {
     if (run.deck === inventoryId || run.programs.some((p) => p.item_id === inventoryId)) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN);
   }
 
-  /** Neither an hour nor a day passes while jacked in or in combat (#567). */
+  /** Neither an hour nor a day passes while jacked in, in combat (#567) or on fire (#569). */
   private assertTimeCanPass(campaignId: string, state: WorldState): void {
     if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.TIME_IN_RUN);
     if (this.encounters.getActive(campaignId)) throw new ConflictError(DECK_ERRORS.TIME_IN_COMBAT);
+    if (isBurning(state.netrun_state, this.campaignManager.getCampaignCharacterId(campaignId))) throw new ConflictError(DECK_ERRORS.TIME_ON_FIRE);
   }
 
   /** What passing hours do. The one place for it: a rest and `passTime` come here. */
@@ -1620,6 +1622,7 @@ export class CombatService {
 
     return {
       hp: { current: hp.current, max: hp.max },
+      on_fire: isBurning(state.netrun_state, inventoryCharacterId ?? null),
       armor: {
         head_sp: head.sp,
         body_sp: body.sp,

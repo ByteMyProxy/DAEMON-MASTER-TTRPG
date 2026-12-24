@@ -4,8 +4,9 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { runnerWaits, useCombatStore } from '@/state/combatStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { NETRUN_ERRORS, encounteredIce, iceInReach } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, encounteredIce, iceInReach, isLocked } from '@shared/netrunning/rules'
 import { DiveStatusBar } from './DiveStatusBar'
+import { FireNotice } from './FireNotice'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
 import { JackOutModal } from './JackOutModal'
 import { FloorList } from './FloorList'
@@ -29,6 +30,13 @@ export function NetrunningWindow() {
   useEffect(() => {
     if (campaignId) void fetchState(campaignId)
   }, [campaignId, fetchState])
+
+  // The status bar reads it during a run; after one it says whether the fire still burns
+  const fetchStatus = useCombatStore((s) => s.fetchStatus)
+  const active = state?.active === true
+  useEffect(() => {
+    if (campaignId && !active) void fetchStatus(campaignId)
+  }, [campaignId, active, fetchStatus])
 
   // Session timer
   useEffect(() => {
@@ -64,6 +72,7 @@ export function NetrunningWindow() {
         <span className="font-['Rajdhani',sans-serif] text-[14px] font-semibold tracking-[0.2em] text-[#4A7A9A] uppercase">
           Not In A Dive
         </span>
+        <FireNotice campaignId={campaignId} />
         {state && state.encounter_log.length > 0 && (
           <div className="w-full max-w-[560px]">
             {/* What the exit did: Black ICE can hit on the way out (#568) */}
@@ -178,7 +187,7 @@ export function NetrunningWindow() {
       {/* Jack Out Modal */}
       <JackOutModal
         open={showJackOutModal}
-        safeBlockReason={netBlocked}
+        safeBlockReason={netBlocked ?? (isLocked(state) ? NETRUN_ERRORS.LOCKED_IN : null)}
         hits={encounteredIce(state.floors).map((i) => i.name)}
         onSafe={handleSafeJackOut}
         onUnsafe={handleUnsafeJackOut}
