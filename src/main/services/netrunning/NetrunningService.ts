@@ -682,7 +682,13 @@ export class NetrunningService {
         return { owned: { character_id: characterId, price: quote.total, portable: quote.portable }, floors, dive_logs: [], player_notes: '' };
       });
     } catch (error) {
-      if (paid.by) this.combatService.adjustMoney(paid.by, quote.total, `Refund: ${label}`, 'adjustment');
+      if (paid.by) {
+        try {
+          this.combatService.adjustMoney(paid.by, quote.total, `Refund: ${label}`, 'adjustment');
+        } catch {
+          console.error('[netrunning] refund after a failed purchase not booked');
+        }
+      }
       throw error;
     }
     // What an Architecture of that name left behind in Meatspace; the purchase itself is done

@@ -121,6 +121,20 @@ describe('buying a NET Architecture', () => {
     expect(inventory.getTransactions(V).map((t) => [t.type, t.amount]).slice(0, 2).sort()).toEqual([['adjustment', PRICE], ['purchase', -PRICE]]);
   });
 
+  it('a refund that fails too is logged, and the first error is the answer', async () => {
+    fs.mkdirSync(path.dirname(file('home')), { recursive: true });
+    fs.chmodSync(path.dirname(file('home')), 0o500);
+    const adjust = InventoryService.prototype.adjustBalance;
+    vi.spyOn(InventoryService.prototype, 'adjustBalance').mockImplementation(function (this: InventoryService, ...args) {
+      if (args[1] > 0) throw new Error('database gone');
+      return adjust.apply(this, args);
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(buy()).rejects.toThrow(/EACCES/);
+    fs.chmodSync(path.dirname(file('home')), 0o700);
+    expect(log).toHaveBeenCalledWith('[netrunning] refund after a failed purchase not booked');
+  });
+
   it('neither a generated nor an imported Architecture replaces it, and no model is asked; deleting frees the name', async () => {
     await buy();
     await expect(service.generateArchitecture(id, 'basic', 'home')).rejects.toThrow(SHOP_ERRORS.OWNED);
