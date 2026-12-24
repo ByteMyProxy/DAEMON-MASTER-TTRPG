@@ -17,18 +17,19 @@ import type {
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
-import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, PRECEDENCE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
+import { NET_RATINGS } from '../../shared/types/netrun.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import {
-  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_KIT, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
+  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, NET_ARCHITECTURE_LIMITS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_KIT, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
   SKILL_CATEGORIES, stripProtoKeys, DEMON_STAT_LIMITS, VEHICLE_LIMITS,
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
   reconcileExpansionMetadata, isSnapshotShaped, CATEGORY_EXTRACTION_FAILED, SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED,
-  SUSPICIOUS_REASON_LIFEPATH, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, SUSPICIOUS_REASON_ROLE_TEMPLATES, incompleteReason,
+  SUSPICIOUS_REASON_LIFEPATH, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, SUSPICIOUS_REASON_ROLE_TEMPLATES, INCOMPLETE_NET_TABLES, SUSPICIOUS_REASON_NET_TABLES, incompleteReason,
   SUSPICIOUS_REASON_LLM_FAILED, SUSPICIOUS_REASON_SITUATIONAL, OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE, gameDataMessageUpdate,
 } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
@@ -86,25 +87,30 @@ import {
   NO_ROUTING_TARGET,
 } from './extractorRules.js';
 import { parseRoleTemplates } from './roleTemplates.js';
+import { parseNetArchitectureTables } from './netTables.js';
 import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 
 export type ValidCategory = CatalogCategory;
 
 /**
  * Extraction order: the original 7, then the #259 categories (hyphenated catalog keys), then lifepath (#260), then
- * situational-modifiers (#468), then role-templates (#484).
+ * situational-modifiers (#468), then role-templates (#484), then net-architecture (#573).
  */
 export const VALID_CATEGORIES: ValidCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
   'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates',
+  'net-architecture',
 ];
 
 /**
  * Categories added after books were already extracted, whose entry a file may legitimately lack (#260 lifepath, #468
- * situational-modifiers, #484 role-templates): a missing entry is not partial (outageKeptStatus), and the final merge gives a book without
+ * situational-modifiers, #484 role-templates, #573 net-architecture): a missing entry is not partial (outageKeptStatus), and the final merge gives a book without
  * the category's evidence `success`/0 instead of `failed` (T1-A1).
  */
-export const LATE_EVIDENCE_CATEGORIES: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['lifepath', 'situational-modifiers', 'role-templates']);
+export const LATE_EVIDENCE_CATEGORIES: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture']);
+
+/** Printed tables read by a parser only: a table it cannot read is left out, never asked from the LLM (#484, #573). */
+const PARSED_ONLY: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['role-templates', 'net-architecture']);
 
 // 25KB per chunk: validated against core rulebook (1.6MB, 415 pages) where game data
 // concentrates in ~4 consecutive chunks (229–314KB). At 200KB the filter produced 9→9
@@ -148,6 +154,7 @@ const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
   lifepath: 'lifepath cultural origins personality family background friends enemies tragic love affairs life goals roll 1d10',
   'situational-modifiers': 'negative modifier examples situational modifiers skill check conditions table',
   'role-templates': 'role STAT template table roll 1d10 streetrat edgerunner',
+  'net-architecture': 'NET Architecture difficulty rating password file control node DV lobby floor table',
 };
 
 // Map per category -- only categories with rule-critical text fields
@@ -580,10 +587,12 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 11;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits
+export const UPGRADE_VERSION = 12;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
+/** #573: the difficulty, Lobby and Body rows of the Core Rulebook. */
+const CORE_NET_ROW_COUNT = NET_RATINGS.length * (1 + NET_BODY_ROLL.max - NET_BODY_ROLL.min + 1) + NET_LOBBY_ROLLS;
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -608,6 +617,7 @@ const CATEGORY_SECTION_KEYWORDS: Record<ValidCategory, string[]> = {
   lifepath: ['lifepath'], // evidence category: chunks are filtered by chunkHasEvidence, never these keywords
   'situational-modifiers': ['modifier'], // evidence category (#468): chunkHasEvidence, never these keywords
   'role-templates': ['roll'], // evidence category (#484), never sent to the LLM
+  'net-architecture': ['architecture'], // evidence category (#573), never sent to the LLM
 };
 
 /**
@@ -1463,6 +1473,24 @@ const ROLE_TEMPLATE_SCHEMA = {
   additionalProperties: false,
 };
 
+// #573: NET Architecture tables (Core Rulebook PDF p.211-212). Same bounds as CATALOG_VALIDATORS['net-architecture'], which
+// `passesSchema` also runs (one kind's fields only).
+const NET_ARCHITECTURE_SCHEMA = {
+  type: 'object',
+  required: ['name', 'kind'],
+  properties: {
+    name: { type: 'string', minLength: 1, maxLength: 200 },
+    kind: { type: 'string', enum: [...NET_ARCHITECTURE_KINDS] },
+    rating: { type: 'string', enum: [...NET_RATINGS] },
+    dv: { type: 'integer', minimum: NET_ARCHITECTURE_LIMITS.dvMin, maximum: NET_ARCHITECTURE_LIMITS.dvMax },
+    rank: { type: 'integer', minimum: 1, maximum: NET_ARCHITECTURE_LIMITS.rankMax },
+    risky_rank: { type: 'integer', minimum: 1, maximum: NET_ARCHITECTURE_LIMITS.rankMax },
+    roll: { type: 'integer', minimum: 1, maximum: NET_BODY_ROLL.max },
+    text: { type: 'string', minLength: 1, maxLength: NET_ARCHITECTURE_LIMITS.textMax },
+  },
+  additionalProperties: false,
+};
+
 // ── Type interfaces ──────────────────────────────────────────────────────────
 type ExpansionJson = {
   sourcebook: string;
@@ -1688,6 +1716,7 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
   lifepath: ajv.compile(LIFEPATH_SCHEMA),
   'situational-modifiers': ajv.compile(SITUATIONAL_MODIFIER_SCHEMA),
   'role-templates': ajv.compile(ROLE_TEMPLATE_SCHEMA),
+  'net-architecture': ajv.compile(NET_ARCHITECTURE_SCHEMA),
 };
 
 /** Fixed validateItem error for a lifepath row that passes Ajv but fails the shared guard (T1-S1). */
@@ -1700,7 +1729,10 @@ export const WEAPONS_GUARD_ERROR = '/ weapon fields out of bounds';
 /** Fixed validateItem error for a role template that passes Ajv but fails the shared guard (#486). */
 export const ROLE_TEMPLATES_GUARD_ERROR = '/ role template fields do not match its kind';
 
-/** Ajv schema plus, for weapons, lifepath, programs, situational-modifiers and role-templates, the shared catalog guard, so every written row also loads. */
+/** Fixed validateItem error for a NET Architecture row that passes Ajv but fails the shared guard (#573). */
+export const NET_ARCHITECTURE_GUARD_ERROR = '/ NET Architecture fields do not match its kind';
+
+/** Ajv schema plus, for weapons, lifepath, programs, situational-modifiers, role-templates and net-architecture, the shared catalog guard, so every written row also loads. */
 function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (!VALIDATORS[category](item)) return false;
   if (category === 'weapons') return CATALOG_VALIDATORS.weapons(item);
@@ -1708,6 +1740,7 @@ function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (category === 'situational-modifiers') return CATALOG_VALIDATORS['situational-modifiers'](item);
   if (category === 'programs') return CATALOG_VALIDATORS.programs(item);
   if (category === 'role-templates') return CATALOG_VALIDATORS['role-templates'](item);
+  if (category === 'net-architecture') return CATALOG_VALIDATORS['net-architecture'](item);
   return true;
 }
 
@@ -1887,6 +1920,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   description?: string;  // only when the book prints an explanation for this row
 }`,
   'role-templates': '', // #484: read by parseRoleTemplates only, never sent to the LLM
+  'net-architecture': '', // #573: read by parseNetArchitectureTables only, never sent to the LLM
 };
 
 /**
@@ -1951,6 +1985,7 @@ Ignore rules text, examples, character sheets, and any table that is not a Lifep
     `printed number as an integer. Never invent rows or values that are not printed.
 Ignore rules text, examples, and any table that is not a situational modifier table.`,
   'role-templates': '', // #484: read by parseRoleTemplates only, never sent to the LLM
+  'net-architecture': '', // #573: read by parseNetArchitectureTables only, never sent to the LLM
 };
 
 /** Max catalog names seeded into one RAG retry query, per category (#250: names now come from the runtime catalog). */
@@ -3665,6 +3700,7 @@ export class GameDataExtractor {
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
       : category === 'situational-modifiers' ? (situationalTable?.rows ?? [])
       : category === 'role-templates' ? (evidence ? parseRoleTemplates(markdown) : [])
+      : category === 'net-architecture' ? (evidence ? parseNetArchitectureTables(markdown) : [])
       : fashionMatrix ? (fashionMatrix.complete ? fashionMatrix.rows : [])
       : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category, undefined, servicesDrops);
     // #261: programs keep one table row per name (the book prints its program tables twice, plus recovered copies)
@@ -3680,8 +3716,7 @@ export class GameDataExtractor {
     const injuryTableComplete = category === 'critical-injuries'
       && (['body', 'head'] as const).every(loc =>
         tableItems.filter(r => (r as { location?: unknown }).location === loc).length >= INJURY_ROWS_PER_LOCATION);
-    // #484: role templates are printed tables; a table the parser cannot read is left out, never asked from the LLM.
-    const skipLlm = category === 'role-templates' || (evidenceCategory && (!evidence || injuryTableComplete || situationalTable?.complete === true))
+    const skipLlm = PARSED_ONLY.has(category) || (evidenceCategory && (!evidence || injuryTableComplete || situationalTable?.complete === true))
       || fashionMatrix?.complete === true;
 
     const systemPrompt = this.buildSystemPrompt(category);
@@ -3860,8 +3895,8 @@ export class GameDataExtractor {
     // Cost: lines for costed categories, bounded-regex evidence for skills/critical-injuries.
     // Armor also counts a matching table header: the Core/NC2045/FAQ markdown has a "Cost" column, never "Cost:",
     // so a zero there was reported as success (#266). Armor only: other categories keep their statuses.
-    // #484: only the Core Rulebook is known to print role templates; another book's `Roll | INT | REF` table is no signal.
-    const suspiciousSignal = category === 'role-templates' ? evidence && sourceName === CORE_SLUG : evidenceCategory
+    // #484, #573: only the Core Rulebook is known to print these tables; a like header in another book is no signal.
+    const suspiciousSignal = PARSED_ONLY.has(category) ? evidence && sourceName === CORE_SLUG : evidenceCategory
       ? evidence
       : (markdown.includes('Cost:') || (category === 'armor' && this.hasTableHeader(markdown, category)));
     let status: ExtractionCategoryStatus = 'success';
@@ -3911,6 +3946,10 @@ export class GameDataExtractor {
       incomplete_reason = incompleteReason(valid.length, CORE_ROLE_TEMPLATE_COUNT, INCOMPLETE_ROLE_TEMPLATES);
       status = 'suspicious';
       suspicious_reason = SUSPICIOUS_REASON_ROLE_TEMPLATES;
+    } else if (category === 'net-architecture' && sourceName === CORE_SLUG && valid.length < CORE_NET_ROW_COUNT) {
+      incomplete_reason = incompleteReason(valid.length, CORE_NET_ROW_COUNT, INCOMPLETE_NET_TABLES);
+      status = 'suspicious';
+      suspicious_reason = SUSPICIOUS_REASON_NET_TABLES;
     }
 
     const metadata: ExtractionCategoryMetadata = {
@@ -4063,7 +4102,8 @@ Rules:
     if (!passesSchema(category, item)) {
       const guardError = category === 'weapons' ? WEAPONS_GUARD_ERROR
         : category === 'programs' ? PROGRAMS_GUARD_ERROR
-        : category === 'role-templates' ? ROLE_TEMPLATES_GUARD_ERROR : LIFEPATH_GUARD_ERROR;
+        : category === 'role-templates' ? ROLE_TEMPLATES_GUARD_ERROR
+        : category === 'net-architecture' ? NET_ARCHITECTURE_GUARD_ERROR : LIFEPATH_GUARD_ERROR;
       return { valid: false, errors: [guardError] };
     }
     return { valid: true, errors: [] };

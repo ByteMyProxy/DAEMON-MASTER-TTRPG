@@ -23,7 +23,7 @@ export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
 export const NO_ROUTING_TARGET = 'none';
 
 /** Categories gated on a bounded evidence regex: no LLM call without evidence. */
-export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers', 'role-templates'] as const;
+export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture'] as const;
 export type EvidenceCategory = typeof EVIDENCE_CATEGORIES[number];
 
 export function isEvidenceCategory(category: CatalogCategory): category is EvidenceCategory {
@@ -65,6 +65,8 @@ const LIFEPATH_ROLL_RE = /\broll[ \t]{1,3}1d(?:6|10)\b/i;
 const SITUATIONAL_HEADING_RE = /^#{1,6}[^\n]{0,80}\bmodifier examples?\b/i;
 /** #484 document and chunk evidence: the header of a role STAT table (`Roll`, `INT`, `REF`, ...). Anchored, bounded. */
 const ROLE_STAT_HEADER_RE = /^\|[ \t]{0,40}Roll[ \t]{0,40}\|[ \t]{0,40}INT[ \t]{0,40}\|[ \t]{0,40}REF[ \t]{0,40}\|/i;
+/** #573 document and chunk evidence: the header of a NET Architecture table (Core PDF p.211-212). Anchored, bounded. */
+const NET_TABLE_HEADER_RE = /^\|[^\n]{0,200}\b(?:Standard Difficulty|Lobby Floor|Standard Floor)\b/i;
 /** #468 a signed integer cell; U+2212 minus and U+2013 en dash count as minus. */
 const SIGNED_INT_RE = /^[+\-\u2212\u2013]?\d{1,2}$/;
 const ROLE_BY_LOWER: ReadonlyMap<string, string> = new Map(CYBERPUNK_ROLES.map(r => [r.toLowerCase(), r]));
@@ -83,6 +85,7 @@ const DOCUMENT_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] }
   lifepath: [LIFEPATH_HEADING_RE],
   'situational-modifiers': [SITUATIONAL_HEADING_RE],
   'role-templates': [ROLE_STAT_HEADER_RE],
+  'net-architecture': [NET_TABLE_HEADER_RE],
 };
 /** Chunk evidence (chunk filter and retry anchors): lifepath also accepts a Roll 1d6/1d10 line. */
 const CHUNK_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] } = {

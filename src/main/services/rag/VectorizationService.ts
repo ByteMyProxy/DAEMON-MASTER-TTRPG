@@ -3,7 +3,8 @@ import { ChromaDBService, ChromaQueryResult } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
-import { CATALOG_CATEGORIES, type CatalogCategory, type RoleTemplate } from '../../../shared/types/gamedata.js';
+import { NET_RATINGS } from '../../../shared/types/netrun.js';
+import { CATALOG_CATEGORIES, type CatalogCategory, type NetArchitectureRow, type RoleTemplate } from '../../../shared/types/gamedata.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES } from '../../../shared/data/reservedSourceNames.js';
@@ -1080,6 +1081,21 @@ export class VectorizationService {
             name,
           };
         }) });
+      }
+
+      // net-architecture (#573): one chunk per table column (kind and rating), at most 16 short lines.
+      if (want('net-architecture')) {
+        const rows = real('net-architecture') as unknown as NetArchitectureRow[];
+        const chunk = (id: string, title: string, lines: string[]) =>
+          lines.length === 0 ? [] : [{ id: `gamedata:net-architecture:${id}`, text: [title, ...lines].join('\n'), name: title }];
+        cats.push({ name: 'net-architecture', items: [
+          ...chunk('difficulty', 'NET Architecture difficulty ratings', rows.flatMap(r => (r.kind === 'difficulty'
+            ? [`${r.rating}: Password/File/Control Node DV${r.dv}; Interface ${r.rank} has a fighting chance${r.risky_rank === undefined ? '' : `, ${r.risky_rank} or less might die`}`]
+            : []))),
+          ...chunk('lobby', 'NET Architecture first two floors (the Lobby, roll 1d6)', rows.flatMap(r => (r.kind === 'lobby' ? [`${r.roll}: ${r.text}`] : []))),
+          ...NET_RATINGS.flatMap(rating => chunk(`body-${rating}`, `NET Architecture other floors, ${rating} (roll 3d6)`,
+            rows.flatMap(r => (r.kind === 'body' && r.rating === rating ? [`${r.roll}: ${r.text}`] : [])))),
+        ] });
       }
 
       return cats;

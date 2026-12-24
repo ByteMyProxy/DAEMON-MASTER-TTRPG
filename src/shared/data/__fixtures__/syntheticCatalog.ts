@@ -8,6 +8,7 @@ import { CATALOG_CATEGORIES } from '../../types/gamedata.js';
 import type { CatalogCategory } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
+import { NET_RATINGS } from '../../types/netrun.js';
 import { CHARACTER_STATS } from '../catalogGuards.js';
 import { BASIC_SKILLS } from '../creationRules.js';
 import { ICE_TYPES } from '../../types/netrun.js';
@@ -288,6 +289,29 @@ export const SYN_ROLE_TEMPLATES = [...SYN_ROLE_STATS, ...SYN_ROLE_SKILLS, ...SYN
 /** The kit choices of every synthetic role: the sidearm. */
 export const SYN_KIT_CHOICES = { weapons: [0], outfit: [], cyberware: [] };
 
+/**
+ * #573: invented NET Architecture tables (never the book's): the DVs are odd, the texts name synthetic things only in the
+ * printed form (`Password DVn`, `File DVn`, `Control Node DVn`, Black ICE with an optional `xN`).
+ */
+export const SYN_NET_DV = { basic: 5, standard: 9, uncommon: 13, advanced: 17 } as const;
+const SYN_NET_BODY = ['Skunk x2', 'Raven, Killer', 'File', 'Password', 'Wisp', 'Control Node', 'Asp', 'File'];
+export const SYN_NET_ARCHITECTURE = [
+  ...NET_RATINGS.map((rating, i) => ({
+    name: `${rating} NET Architecture`, kind: 'difficulty' as const, rating, dv: SYN_NET_DV[rating], rank: 2 * i + 1,
+    ...(i > 0 ? { risky_rank: i } : {}),
+  })),
+  ...['File DV3', 'Password DV5', 'Control Node DV3', 'Raven', 'Asp', 'Skunk'].map((text, i) => ({
+    name: `Lobby floor, roll ${i + 1}`, kind: 'lobby' as const, roll: i + 1, text,
+  })),
+  ...NET_RATINGS.flatMap((rating) => Array.from({ length: 16 }, (_, i) => {
+    const text = SYN_NET_BODY[i % SYN_NET_BODY.length];
+    return {
+      name: `${rating} floor, roll ${i + 3}`, kind: 'body' as const, rating, roll: i + 3,
+      text: /^(File|Password|Control Node)$/.test(text) ? `${text} DV${SYN_NET_DV[rating]}` : text,
+    };
+  })),
+];
+
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
   weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
@@ -308,6 +332,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   lifepath: SYN_LIFEPATH,
   'situational-modifiers': SYN_SITUATIONAL,
   'role-templates': SYN_ROLE_TEMPLATES,
+  'net-architecture': SYN_NET_ARCHITECTURE,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

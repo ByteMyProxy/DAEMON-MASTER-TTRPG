@@ -14,6 +14,7 @@
     "weapon-attachments": 8,
     "lifepath": 522,
     "situational-modifiers": 10,
-    "role-templates": 20
+    "role-templates": 20,
+    "net-architecture": 74
   }
 }

@@ -15,6 +15,13 @@ export type ICEStatus = typeof ICE_STATUSES[number];
 export const ICE_ID_PATTERN = '^ice-[0-9]{1,3}-[0-9]{1,3}(-[0-9]{1,4})?$';
 export const ICE_ID_RE = new RegExp(ICE_ID_PATTERN);
 
+/** Difficulty Rating of a NET Architecture (Core PDF p.211). The numbers behind it are catalog rows, never constants. */
+export const NET_RATINGS = ['basic', 'standard', 'uncommon', 'advanced'] as const;
+export type NetRating = typeof NET_RATINGS[number];
+/** The rating of an Architecture that was saved without one: the rulebook's starting point (Core PDF p.211). */
+export const DEFAULT_NET_RATING: NetRating = 'standard';
+export const isNetRating = (v: unknown): v is NetRating => (NET_RATINGS as readonly unknown[]).includes(v);
+
 export type ProgramType = 'booster' | 'defender' | 'attacker' | 'anti_program' | 'anti_personnel' | 'hardware';
 
 export type FloorType = 'password' | 'file' | 'control_node' | 'black_ice' | 'demon' | 'empty';
