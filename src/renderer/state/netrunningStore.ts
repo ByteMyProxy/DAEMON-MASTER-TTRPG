@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { apiClient } from '@/lib/api';
+import { ApiError, apiClient } from '@/lib/api';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
@@ -7,11 +7,21 @@ import { isOtherCampaign } from '@/state/activeCampaign';
 import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRoll';
 import type { ActiveProgram, ICENode, NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE } from '@shared/types/netrun';
-import type { ProgramTarget } from '@shared/netrunning/rules';
+import { slideFloors, type ProgramTarget } from '@shared/netrunning/rules';
+import { useDiceStore } from '@/state/diceStore';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import { isIceDataMissingError, type ArchitectureOutcome } from './netrunErrors';
 
+/** The last Scanner check and what the GM has placed; which of it was found is the GM's call. */
+export interface ScanReport { total: number; architectures: { name: string; display?: string }[] }
+
+/** The GM gets the netrunning rules with this card even without a run: the chat looks for "scan" in the text. */
+export const SCANNER_LABEL = 'Scanner — Interface (Meat Action)';
+
 interface NetrunningState {
+  lastScan: ScanReport | null;
+  /** Shown beside the Scanner button only. */
+  scanError: string | null;
   state: NetrunState | null;
   lastRoll: PlayerRollBlock | null;
   loading: boolean;
@@ -34,6 +44,9 @@ interface NetrunningState {
   resolveAbility: (campaignId: string, ability: string, playerRoll: number, targetRoll: number) => Promise<boolean>;
   /** One attack on Black ICE, rolled by the server (#565). */
   fightIce: (campaignId: string, using: ActiveProgram | 'zap', ice: ICENode) => Promise<void>;
+  /** #572: a Slide past one Black ICE to a floor of `slideFloors`; the server rolls both sides and moves the runner. */
+  slideIce: (campaignId: string, ice: ICENode, floor: number) => Promise<void>;
+  scan: (campaignId: string) => Promise<void>;
   takeMeatAction: (campaignId: string) => Promise<void>;
   switchProgram: (campaignId: string, target: ProgramTarget, on: boolean) => Promise<void>;
   extinguishFire: (campaignId: string) => Promise<void>;
@@ -81,7 +94,7 @@ function settle(campaignId: string, patch: Partial<NetrunningState>): void {
 
 /** Shows a dive the server returned, unless the player has left its campaign. */
 function applyDive(campaignId: string, state: NetrunState | null, extra: Partial<NetrunningState> = {}): void {
-  settle(campaignId, { state, ...extra });
+  settle(campaignId, { state, scanError: null, ...extra }); // a refused Scanner check was about the dive before
   if (!isOtherCampaign(campaignId)) syncGMContext(state);
 }
 
@@ -94,6 +107,8 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   architectureList: [],
   generatedFloors: null,
   pendingArchitectureName: null,
+  lastScan: null,
+  scanError: null,
 
   fetchArchitectures: async (campaignId) => {
     try {
@@ -252,6 +267,37 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
+  slideIce: async (campaignId, ice, floor) => {
+    set({ loading: true, error: null, iceDataMissing: false });
+    try {
+      const { result, netrun_state } = await apiClient.post<{ result: { success: boolean; iceRoll: number; roll: ServerRollResponse }; netrun_state: NetrunState }>(
+        `/api/netrunning/ice-action/${campaignId}`, { action: 'slide', iceId: ice.id, floor },
+      );
+      const { block } = playerRollFromServer(result.roll, `Slide vs ${ice.name} PER`, netrun_state.interface_rank);
+      applyDive(campaignId, netrun_state, { lastRoll: { ...block, dv: result.iceRoll, hit: result.success } });
+      refreshPlayerHp(campaignId); // an ambush can wait on the next floor
+    } catch (err) {
+      settle(campaignId, { error: String(err) });
+    }
+  },
+
+  scan: async (campaignId) => {
+    set({ loading: true, scanError: null, lastScan: null });
+    try {
+      const { roll, rank, architectures, netrun_state } = await apiClient.post<{
+        roll: ServerRollResponse; rank: number; architectures: ScanReport['architectures']; netrun_state?: NetrunState;
+      }>(`/api/netrunning/abilities/scanner/${campaignId}`, {});
+      const report = { lastScan: { total: roll.total, architectures } };
+      // Without a run there is no dive to show: the log of the last one stays
+      if (netrun_state) applyDive(campaignId, netrun_state, report);
+      else settle(campaignId, report);
+      // The GM says what this check finds (Core PDF p.200)
+      if (!isOtherCampaign(campaignId)) useDiceStore.getState().setPendingRoll(playerRollFromServer(roll, SCANNER_LABEL, rank).block);
+    } catch (err) {
+      settle(campaignId, { scanError: err instanceof ApiError ? err.message : 'Scan failed' });
+    }
+  },
+
   takeMeatAction: async (campaignId) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
@@ -401,11 +447,6 @@ export async function dispatchNetrunAction(
         console.warn('[netrunning] ice_combat: payload.action must be attack|zap|slide');
         return;
       }
-      // #565: the server rolls an attack; only a Slide still brings the player's total
-      if (action === 'slide' && typeof parsed.payload?.player_roll !== 'number') {
-        console.warn('[netrunning] ice_combat: payload.player_roll must be a number');
-        return;
-      }
       // A wrong id must not hit another node
       if (parsed.payload?.ice_id !== undefined && !isIceId(parsed.payload.ice_id)) {
         console.warn('[netrunning] ice_combat: payload.ice_id must be a valid ICE id');
@@ -414,6 +455,7 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'interface_ability': {
+      if (parsed.payload?.ability === 'scanner') break; // the server rolls it (#572)
       const VALID_ABILITIES = ['backdoor', 'cloak', 'control', 'eye-dee', 'pathfinder', 'virus', 'interface_check'];
       if (!VALID_ABILITIES.includes(parsed.payload?.ability as string)) {
         console.warn('[netrunning] interface_ability: payload.ability must be a valid ability key');
@@ -434,10 +476,16 @@ export async function dispatchNetrunAction(
   // Dispatch to backend — returns Promise so ChatPanel can await sequential batches
   const store = useNetrunningStore.getState();
   const netState = store.state;
-  if (!netState?.active) return;
+  const scanning = parsed.action === 'interface_ability' && parsed.payload.ability === 'scanner';
+  if (!netState?.active && !scanning) return;
 
   // Every request goes to the GM message's own campaign; once another campaign is active the fence does nothing.
   if (!campaignId || useCampaignStore.getState().activeCampaign?.id !== campaignId) return;
+
+  if (scanning) {
+    await store.scan(campaignId);
+    return;
+  }
 
   switch (parsed.action as ValidAction) {
     case 'end_turn':
@@ -482,14 +530,21 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'ice_combat': {
-      const { action, player_roll, program_name, program_id, ice_id } = parsed.payload;
-      await postIceFence(campaignId, action === 'slide' ? { action, playerRoll: player_roll } : {
+      const { action, program_name, program_id, ice_id, level } = parsed.payload;
+      const floor = action === 'slide' && level !== undefined ? slideFloors(netState!).find((i) => netState!.floors[i].level === String(level)) : undefined;
+      // A wrong floor must not become another one
+      if (action === 'slide' && level !== undefined && floor === undefined) {
+        console.warn('[netrunning] ice_combat: payload.level must be a floor next to the runner');
+        return;
+      }
+      await postIceFence(campaignId, action === 'slide' ? { action, ...(floor !== undefined ? { floor } : {}), ...(isIceId(ice_id) ? { iceId: ice_id } : {}) } : {
         action,
         ...(typeof program_name === 'string' ? { programName: program_name } : {}),
         ...(typeof program_id === 'string' ? { programId: program_id } : {}),
         ...(isIceId(ice_id) ? { iceId: ice_id } : {}),
       });
       await store.fetchState(campaignId);
+      if (action === 'slide') refreshPlayerHp(campaignId);
       break;
     }
     case 'interface_ability': {
@@ -501,3 +556,8 @@ export async function dispatchNetrunAction(
     }
   }
 }
+
+// A Scanner check belongs to the campaign it was made in
+useCampaignStore.subscribe((s, prev) => {
+  if (s.activeCampaign?.id !== prev.activeCampaign?.id) useNetrunningStore.setState({ lastScan: null, scanError: null });
+});

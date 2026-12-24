@@ -117,17 +117,16 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
 
-      const { action, programId, programName, iceId, playerRoll } = req.body;
+      const { action, programId, programName, iceId, floor, playerRoll } = req.body;
+      if (playerRoll !== undefined) throw new ValidationError('The server rolls against Black ICE');
+      if (iceId !== undefined && (typeof iceId !== 'string' || !ICE_ID_RE.test(iceId))) throw new ValidationError('iceId must be a valid ICE id');
       if (action === 'slide') {
-        // Absent: the server rolls. Present but invalid: refused, never re-rolled.
-        const total = playerRoll === undefined ? undefined : validateTotal(playerRoll, 'playerRoll', CHECK_TOTAL);
-        const { netrun, ...result } = await service.slidePastICE(campaignId, total);
+        if (floor !== undefined && (!Number.isInteger(floor) || floor < 0)) throw new ValidationError('floor must be a floor index');
+        const { netrun, ...result } = await service.slidePastICE(campaignId, { iceId, floor });
         res.json({ result, netrun_state: netrun });
         return;
       }
       if (action !== 'attack' && action !== 'zap') throw new ValidationError('Action must be "attack", "zap" or "slide"');
-      if (playerRoll !== undefined) throw new ValidationError('The server rolls attacks');
-      if (iceId !== undefined && (typeof iceId !== 'string' || !ICE_ID_RE.test(iceId))) throw new ValidationError('iceId must be a valid ICE id');
       if (action === 'attack') {
         if (programId !== undefined) validateString(programId, 'Program id', 20);
         if (programId === undefined || programName !== undefined) validateString(programName, 'Program name', 100);
@@ -312,6 +311,19 @@ export function createNetrunningRouter(service: NetrunningService): Router {
         ? await service.jackOutSafe(campaignId)
         : await service.jackOutUnsafe(campaignId);
       res.json({ netrun_state: state });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /abilities/scanner/:campaignId - one Scanner check, rolled here: a Meat Action, with or without a run (#572)
+  router.post('/abilities/scanner/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { playerRoll, targetRoll } = (req.body ?? {}) as Record<string, unknown>;
+      if (playerRoll !== undefined || targetRoll !== undefined) throw new ValidationError('The server rolls a Scanner check');
+      res.json(await service.scan(campaignId));
     } catch (error) {
       next(error);
     }

@@ -3,14 +3,16 @@ import type { PlayerRollBlock } from '@shared/types/chat'
 
 interface RollFeedbackProps {
   block: PlayerRollBlock | null
+  /** What a success and a failure are called. */
+  outcome?: readonly [string, string]
 }
 
-export function RollFeedback({ block }: RollFeedbackProps) {
+export function RollFeedback({ block, outcome = ['HIT', 'MISS'] }: RollFeedbackProps) {
   if (!block) return null
 
   // A resolved roll shows its result; a natural 10 or 1 is only the headline while the result is not known
-  const result = block.hit !== undefined ? (block.hit ? 'HIT' : 'MISS') : block.crit ? 'CRITICAL' : block.fumble ? 'FUMBLE' : null
-  const color = result === 'HIT' || result === 'CRITICAL' ? '#00FF94' : '#FF2040'
+  const result = block.hit !== undefined ? outcome[block.hit ? 0 : 1] : block.crit ? 'CRITICAL' : block.fumble ? 'FUMBLE' : null
+  const color = block.hit ?? result === 'CRITICAL' ? '#00FF94' : '#FF2040'
 
   return (
     <motion.div

@@ -480,6 +480,7 @@ describe('NetrunningService', () => {
             },
           ],
         },
+        { level: '1', floor_type: 'empty', ice: [] },
       ];
 
       await service.saveArchitecture(campaign.id, 'test', floors);
@@ -488,7 +489,7 @@ describe('NetrunningService', () => {
       // Seeded RNG [10]: player slide roll high (role rank + d10=10 crit + extra 10),
       // ICE roll low (catalog Wisp stat + d10=10 cycling, well under 26) → ESCAPED.
       const rng = createSeededRng([10]);
-      const result = await service.slidePastICE(campaign.id, undefined, rng);
+      const result = await service.slidePastICE(campaign.id, {}, rng);
 
       expect(result.success).toBe(true);
       expect(result.log).toContain('SLIDE');
@@ -519,6 +520,7 @@ describe('NetrunningService', () => {
             },
           ],
         },
+        { level: '1', floor_type: 'empty', ice: [] },
       ];
       await service.saveArchitecture(campaign.id, 'test', floors);
       await freshDive(service, TEST_DIR, campaign.id, 'test');
@@ -527,9 +529,9 @@ describe('NetrunningService', () => {
 
     it('Slide: player equal to ICE PER + d10 => fail', async () => {
       const campaign = await diveWithIce();
-      // ICE PER + d10 9
-      const result = await service.slidePastICE(campaign.id, WISP.per + 9, createSeededRng([9]));
-      expect(result.iceRoll).toBe(WISP.per + 9);
+      // rank 4 + 5 against PER + the die that makes it a tie
+      const result = await service.slidePastICE(campaign.id, {}, createSeededRng([5, 4 + 5 - WISP.per]));
+      expect([result.playerTotal, result.iceRoll]).toEqual([9, 9]);
       expect(result.success).toBe(false);
       expect(result.log).toContain('CAUGHT');
     });

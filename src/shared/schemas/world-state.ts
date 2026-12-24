@@ -152,7 +152,7 @@ export const WorldStateSchema = {
               description: { type: 'string' as const, maxLength: 500 },
               ice: {
                 type: 'array' as const,
-                maxItems: 10,
+                maxItems: 200, // 20 floors of 10: Slides can gather pursuers on one floor
                 items: {
                   type: 'object' as const,
                   required: ['name', 'type', 'status', 'per', 'spd', 'atk', 'def', 'rez'] as const,

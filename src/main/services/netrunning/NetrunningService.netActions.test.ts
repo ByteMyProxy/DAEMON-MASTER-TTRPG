@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { NetrunningService } from './NetrunningService.js';
-import { installKit } from './__fixtures__/dive.js';
+import { seesItComing, installKit } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -137,7 +137,7 @@ describe('every NET Action spends one and is refused at zero', () => {
   const actions: [string, (id: string) => Promise<unknown>][] = [
     ['attack with a program', (id) => service.attackICE(id, { name: attacker.name })],
     ['Zap', (id) => service.attackICE(id, 'zap')],
-    ['slide', (id) => service.slidePastICE(id, 12)],
+    ['slide', (id) => service.slidePastICE(id, {}, seesItComing())],
     ...['interface_check', 'backdoor', 'eye-dee', 'virus', 'pathfinder', 'cloak', 'control']
       .map((a): [string, (id: string) => Promise<unknown>] => [a, (id) => service.resolveInterfaceAbility(id, a, 12, 10)]),
     ['activate a program', (id) => service.rezzProgram(id, { name: booster.name })],

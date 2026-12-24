@@ -15,7 +15,9 @@ import { ApiError, apiClient } from '@/lib/api';
 import { InterfaceAbilitiesPanel } from './InterfaceAbilitiesPanel';
 import { ICEEncounterPanel } from './ICEEncounterPanel';
 import { useInterfaceRollStore } from '@/state/interfaceRollStore';
-import { dispatchNetrunAction, useNetrunningStore } from '@/state/netrunningStore';
+import { useCombatStore } from '@/state/combatStore';
+import { NETRUN_KEYWORDS } from '@/lib/chatDispatch';
+import { dispatchNetrunAction, SCANNER_LABEL, useNetrunningStore } from '@/state/netrunningStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
@@ -57,15 +59,15 @@ beforeEach(() => {
   api.post.mockReset();
   useCampaignStore.setState({ activeCampaign: { id: A } as Campaign });
   useDiceStore.setState({ pendingRoll: null });
-  useNetrunningStore.setState({ state: dive(), loading: false, error: null, lastRoll: null });
-  useInterfaceRollStore.setState({ busy: false, error: null, errorFor: null });
+  useNetrunningStore.setState({ state: dive(), loading: false, error: null, lastRoll: null, lastScan: null, scanError: null });
+  useInterfaceRollStore.setState({ busy: false, error: null });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   act(() => {
     root.render(createElement('div', null,
       createElement(InterfaceAbilitiesPanel, { interfaceRank: 6 }),
-      createElement(ICEEncounterPanel, { ice: ICE, interfaceRank: 6, lastRoll: null })));
+      createElement(ICEEncounterPanel, { ice: ICE, lastRoll: null })));
   });
 });
 afterEach(() => {
@@ -154,13 +156,13 @@ describe('netrunning panels (#652)', () => {
     ['a fumble without a known result', { fumble: true }, 'FUMBLE'],
   ])('#565: the roll card says what happened, also with no ICE left: %s', (_name, over, badge) => {
     const block = { label: '[EXAMPLE] Attack', total: 9, stat: 0, skill: 6, modifier: 0, d10: 1, crit: false, fumble: false, ...over };
-    act(() => root.render(createElement(ICEEncounterPanel, { ice: null, interfaceRank: 6, lastRoll: block as never })));
+    act(() => root.render(createElement(ICEEncounterPanel, { ice: null, lastRoll: block as never })));
     expect(container.textContent).toContain('No Active Threat');
     expect(container.textContent!.match(/HIT|MISS|CRITICAL|FUMBLE/g)).toEqual([badge]);
   });
 
   it('#566: the class badge is the catalog\'s; without the row there is none', () => {
-    const show = (type: string) => act(() => root.render(createElement(ICEEncounterPanel, { ice: { ...ICE, type } as ICENode, interfaceRank: 6, lastRoll: null })));
+    const show = (type: string) => act(() => root.render(createElement(ICEEncounterPanel, { ice: { ...ICE, type } as ICENode, lastRoll: null })));
     setCatalogSnapshot({ programs: [{ ...SYN_ICE.hellhound, class: 'Anti-Program Black ICE' }] } as never);
     act(() => useCatalogStore.setState({ snapshotVersion: 'test-566' }));
     show('hellhound');
@@ -169,40 +171,103 @@ describe('netrunning panels (#652)', () => {
     expect(container.textContent).not.toContain('anti');
   });
 
-  it('Slide posts a role roll', async () => {
-    api.post.mockResolvedValue(ANSWER);
-    await click('Slide');
-    expect(rollBodies()).toEqual([{ role_ability: true, skill: 6, campaign_id: A }]);
+  describe('Slide and Scanner are rolled by the server (#572)', () => {
+    const ROLL = { d10Roll: 5, total: 11, critical: false, fumble: false, modifier: 0, applied_modifiers: [] };
+    const slid = (success: boolean) => ({ result: { success, iceRoll: 7, playerTotal: 11, log: '', roll: ROLL }, netrun_state: dive({ net_actions_remaining: 2 }) });
+    const at = (levels: string[], current_floor: number, over: Partial<NetrunState> = {}) =>
+      act(() => useNetrunningStore.setState({ state: dive({ floors: levels.map((level) => ({ level, ice: [ICE] })) as never, current_floor, ...over }) }));
+
+    it('one floor next door: Slide goes there at once, sends no roll and re-reads the HP', async () => {
+      const fetchStatus = vi.fn().mockResolvedValue(undefined);
+      useCombatStore.setState({ fetchStatus });
+      at(['1', '2'], 0);
+      api.post.mockResolvedValue(slid(true));
+      await click('Slide');
+      expect(api.post.mock.calls).toEqual([[`/api/netrunning/ice-action/${A}`, { action: 'slide', iceId: 'ice-0-0', floor: 1 }]]);
+      expect(useNetrunningStore.getState()).toMatchObject({ state: { net_actions_remaining: 2 }, lastRoll: { total: 11, dv: 7, hit: true } });
+      expect(fetchStatus).toHaveBeenCalled();
+      expect(pending()).toBeNull();
+    });
+
+    it('two floors next door: the player picks one', async () => {
+      at(['1', '2', '3'], 1);
+      api.post.mockResolvedValue(slid(false));
+      await click('Slide');
+      expect(api.post).not.toHaveBeenCalled();
+      expect(buttons('to floor').map((b) => b.textContent)).toEqual(['Up to floor 1', 'Down to floor 3']);
+      await click('Down to floor 3');
+      expect(api.post.mock.calls[0][1]).toEqual({ action: 'slide', iceId: 'ice-0-0', floor: 2 });
+      expect(buttons('to floor')).toEqual([]);
+    });
+
+    it('it is off without a floor to go to and after a try, and says why', () => {
+      expect(buttons('Slide')[0]).toMatchObject({ disabled: true, title: NETRUN_ERRORS.SLIDE_NOWHERE });
+      at(['1', '2'], 0, { slide_failed_this_turn: true });
+      expect(buttons('Slide')[0]).toMatchObject({ disabled: true, title: NETRUN_ERRORS.SLIDE_USED });
+    });
+
+    it.each([[true, 'ESCAPED'], [false, 'CAUGHT']])('the roll card of a Slide (%s) says %s', (hit, word) => {
+      const block = { label: 'Slide vs [EXAMPLE] Hound PER', total: 9, stat: 0, skill: 6, modifier: 0, d10: 5, crit: false, fumble: false, hit };
+      act(() => root.render(createElement(ICEEncounterPanel, { ice: null, lastRoll: block as never })));
+      expect(container.textContent!.match(/HIT|MISS|ESCAPED|CAUGHT/g)).toEqual([word]);
+    });
+
+    const scanned = { roll: ROLL, rank: 6, architectures: [{ name: 'net', display: '[EXAMPLE] Tower' }, { name: '[EXAMPLE] Annex' }] };
+
+    it('Scanner sends no number, lists what is placed and gives the GM the roll card', async () => {
+      api.post.mockResolvedValue({ ...scanned, netrun_state: dive({ net_actions_remaining: 0 }) });
+      await click('Scanner');
+      expect(api.post.mock.calls).toEqual([[`/api/netrunning/abilities/scanner/${A}`, {}]]);
+      expect(container.querySelector('[role="status"]')!.textContent).toContain('[EXAMPLE] Tower, [EXAMPLE] Annex');
+      expect(pending()).toMatchObject({ label: SCANNER_LABEL, total: 11, skill: 6 });
+      expect(useNetrunningStore.getState().state!.net_actions_remaining).toBe(0);
+    });
+
+    it('a refused Scanner check says so at its button only and does not follow the player to another campaign', async () => {
+      api.post.mockRejectedValueOnce(new ApiError(409, NETRUN_ERRORS.MEAT_USED));
+      await click('Scanner');
+      expect([...container.querySelectorAll('[role="alert"]')].map((e) => e.textContent)).toEqual([NETRUN_ERRORS.MEAT_USED]);
+      expect(useNetrunningStore.getState().error).toBeNull();
+      expect(pending()).toBeNull();
+      act(() => useCampaignStore.setState({ activeCampaign: { id: B } as Campaign }));
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('Scanner is off with the reason when no Meat Action is possible', () => {
+      act(() => root.render(createElement(InterfaceAbilitiesPanel, { interfaceRank: 6, meatBlocked: '[EXAMPLE] blind' })));
+      expect(buttons('Scanner')[0]).toMatchObject({ disabled: true, title: '[EXAMPLE] blind' });
+      expect(buttons('Backdoor')[0].disabled).toBe(false);
+    });
   });
 
-  it('a refusal shows once, in the panel that asked, and the next roll clears it', async () => {
+  it('a refusal shows once and the next roll clears it', async () => {
     api.post.mockRejectedValueOnce(new ApiError(400, '[EXAMPLE] refused'));
-    await click('Slide');
+    await click('Cloak');
     expect([...container.querySelectorAll('[role="alert"]')].map((e) => e.textContent)).toEqual(['[EXAMPLE] refused']);
     expect(pending()).toBeNull();
     api.post.mockRejectedValueOnce(new Error('socket detail'));
-    await click('Slide');
+    await click('Cloak');
     expect(container.querySelector('[role="alert"]')!.textContent).toBe('Roll failed');
     api.post.mockResolvedValueOnce(ANSWER);
-    await click('Backdoor');
+    await click('Cloak');
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('a refusal does not follow the player to another campaign', async () => {
     api.post.mockRejectedValueOnce(new ApiError(400, '[EXAMPLE] refused'));
-    await click('Slide');
+    await click('Cloak');
     act(() => useCampaignStore.setState({ activeCampaign: { id: B } as Campaign }));
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('one request at a time across both panels', async () => {
+  it('one request at a time', async () => {
     const answer = deferred<typeof ANSWER>();
     api.post.mockReturnValue(answer.promise);
-    act(() => { buttons('Backdoor')[0].click(); buttons('Slide')[0].click(); });
+    act(() => { buttons('Backdoor')[0].click(); buttons('Cloak')[0].click(); });
     expect(rollBodies()).toHaveLength(1);
-    expect(buttons('Slide')[0].disabled).toBe(true);
+    expect(buttons('Cloak')[0].disabled).toBe(true);
     await act(async () => { answer.resolve(ANSWER); });
-    expect(buttons('Slide')[0].disabled).toBe(false);
+    expect(buttons('Cloak')[0].disabled).toBe(false);
   });
 
   it('an answer after a campaign switch is dropped; one after closing the window is kept', async () => {
@@ -224,25 +289,55 @@ describe('netrunning panels (#652)', () => {
 });
 
 describe('GM netrun fences (#652)', () => {
-  it('#565: attack and Zap fences carry the intent only; only a Slide brings a total', async () => {
+  it('#565: attack and Zap fences carry the intent only', async () => {
     api.get.mockResolvedValue({ state: dive() });
     api.post.mockResolvedValue({});
     const fence = (payload: Record<string, unknown>) => dispatchNetrunAction(A, { action: 'ice_combat', payload });
     await fence({ action: 'attack', program_name: '[EXAMPLE] Sword', ice_id: 'ice-0-0', player_roll: 60 });
     await fence({ action: 'zap' });
-    await fence({ action: 'slide', player_roll: 9 });
+    await fence({ action: 'slide', ice_id: 'ice-0-0', player_roll: 9 }); // #572: an old total is ignored
     expect(api.post.mock.calls.map(([url, body]) => [url, body])).toEqual([
-      { action: 'attack', programName: '[EXAMPLE] Sword', iceId: 'ice-0-0' }, { action: 'zap' }, { action: 'slide', playerRoll: 9 },
+      { action: 'attack', programName: '[EXAMPLE] Sword', iceId: 'ice-0-0' }, { action: 'zap' }, { action: 'slide', iceId: 'ice-0-0' },
     ].map((body) => [`/api/netrunning/ice-action/${A}`, body]));
     expect(pending()).toBeNull();
   });
 
-  it('#565: the old defend and damage fences, a Slide without a total, a bad ICE id and a Zap as an ability do nothing', async () => {
+  it('#565: the old defend and damage fences, a bad ICE id and a Zap as an ability do nothing', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    for (const payload of [{ action: 'defend', player_roll: 9 }, { action: 'damage', player_roll: 9 }, { action: 'slide' }, { action: 'zap', ice_id: 'Raven' }]) {
+    for (const payload of [{ action: 'defend', player_roll: 9 }, { action: 'damage', player_roll: 9 }, { action: 'zap', ice_id: 'Raven' }]) {
       await dispatchNetrunAction(A, { action: 'ice_combat', payload });
     }
     await dispatchNetrunAction(A, { action: 'interface_ability', payload: { ability: 'zap', player_roll: 9, target_roll: 5 } });
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('#572: a Slide fence names the floor by its level; another floor posts nothing, and the HP is re-read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fetchStatus = vi.fn().mockResolvedValue(undefined);
+    useCombatStore.setState({ fetchStatus });
+    const state = dive({ floors: ['1', '2', '3', '4'].map((level) => ({ level, ice: [] })) as never, current_floor: 1 });
+    useNetrunningStore.setState({ state });
+    api.get.mockResolvedValue({ state });
+    api.post.mockResolvedValue({});
+    await dispatchNetrunAction(A, { action: 'ice_combat', payload: { action: 'slide', level: '4' } });
+    expect(api.post).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    await dispatchNetrunAction(A, { action: 'ice_combat', payload: { action: 'slide', level: 3 } });
+    expect(api.post.mock.calls).toEqual([[`/api/netrunning/ice-action/${A}`, { action: 'slide', floor: 2 }]]);
+    expect(fetchStatus).toHaveBeenCalledWith(A);
+  });
+
+  it('#572: a Scanner fence works without a run, leaves the last log and sets a card the chat reads as netrunning', async () => {
+    const over = dive({ active: false });
+    useNetrunningStore.setState({ state: over });
+    api.post.mockResolvedValue({ roll: ANSWER, rank: 6, architectures: [] });
+    await dispatchNetrunAction(A, { action: 'interface_ability', payload: { ability: 'scanner' } });
+    expect(api.post.mock.calls).toEqual([[`/api/netrunning/abilities/scanner/${A}`, {}]]);
+    expect(useNetrunningStore.getState()).toMatchObject({ state: over, lastScan: { total: 9, architectures: [] } });
+    expect(pending()?.label).toBe(SCANNER_LABEL);
+    expect(SCANNER_LABEL).toMatch(NETRUN_KEYWORDS);
+    api.post.mockClear();
+    await dispatchNetrunAction(B, { action: 'interface_ability', payload: { ability: 'scanner' } });
     expect(api.post).not.toHaveBeenCalled();
   });
 

@@ -7,6 +7,7 @@ import { getProgramByName } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useCampaignStore } from '@/state/campaignStore'
+import { ScannerButton } from './ScannerButton'
 
 function PanelHeader({ label, accent }: { label: string; accent?: string }) {
   return (
@@ -22,19 +23,21 @@ const ABILITIES = [
   { id: 'cloak', name: 'Cloak', desc: 'Hide traces of actions and any Virus left', actions: 1, formula: 'Interface vs DV' },
   { id: 'control', name: 'Control', desc: 'Operate a Control Node (cameras, drones, etc.)', actions: 1, formula: 'Interface vs Node DV' },
   { id: 'eye-dee', name: 'Eye-Dee', desc: 'Identify found data and its value', actions: 1, formula: 'Interface vs DV' },
-  { id: 'pathfinder', name: 'Pathfinder', desc: 'Scout the Architecture ahead; higher roll = more floors revealed', actions: 1, formula: 'Interface vs DV' },
-  { id: 'virus', name: 'Virus', desc: 'Leave a persistent Virus at the Architecture bottom (up to 2 effects)', actions: 1, formula: 'Interface vs DV' },
+  { id: 'pathfinder', name: 'Pathfinder', desc: 'See as many floors ahead as your check, up to an obstruction it does not beat', actions: 1, formula: 'Interface' },
+  { id: 'virus', name: 'Virus', desc: 'On the lowest floor: leave up to 2 lasting changes. The GM sets the DV and the NET Actions', actions: '1+', formula: 'Interface vs GM DV' },
   { id: 'zap', name: 'Zap', desc: 'Deal 1d6 REZ damage to a Program or enemy Netrunner', actions: 1, formula: 'Interface vs DEF+d10' },
 ] as const
 
 interface InterfaceAbilitiesPanelProps {
   interfaceRank: number
+  /** Why no Meat Action is possible now (the Scanner is one). */
+  meatBlocked?: string | null
 }
 
-export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPanelProps) {
+export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: InterfaceAbilitiesPanelProps) {
   const roll = useInterfaceRollStore((s) => s.roll)
   const busy = useInterfaceRollStore((s) => s.busy)
-  const error = useInterfaceRollStore((s) => (s.errorFor === 'abilities' ? s.error : null))
+  const error = useInterfaceRollStore((s) => s.error)
   const programs = useNetrunningStore((s) => s.state?.programs) ?? []
   const spent = useNetrunningStore((s) => (s.state?.net_actions_remaining ?? 0) < 1)
   const run = useNetrunningStore((s) => s.state)
@@ -52,7 +55,7 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
       if (campaignId && target) void fightIce(campaignId, 'zap', target)
       return
     }
-    void roll('abilities', { label: `${name} — Interface`, rank: interfaceRank, ability: id })
+    void roll({ label: `${name} — Interface`, rank: interfaceRank, ability: id })
   }
 
   return (
@@ -64,6 +67,7 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
     >
       <PanelHeader label="Interface Abilities" accent={`RANK ${interfaceRank}`} />
       <div className="p-1.5 flex flex-col gap-0.5">
+        <ScannerButton campaignId={campaignId ?? ''} blocked={meatBlocked} />
         {ABILITIES.map((ability, i) => {
           const bonus = boosterBonus(ability.id)
           const blocked = spent ? NETRUN_ERRORS.NO_NET_ACTIONS : ability.id === 'zap' && !target ? NETRUN_ERRORS.NO_ICE : undefined
@@ -99,9 +103,9 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
               <span
                 className="text-[10px] font-bold tracking-[0.1em] px-1 py-0.5 rounded-sm shrink-0"
                 style={{
-                  color: ability.actions > 1 ? '#FF6B00' : '#00BFFF',
-                  backgroundColor: ability.actions > 1 ? '#FF6B0015' : '#00BFFF15',
-                  border: `1px solid ${ability.actions > 1 ? '#FF6B0030' : '#00BFFF30'}`,
+                  color: ability.actions !== 1 ? '#FF6B00' : '#00BFFF',
+                  backgroundColor: ability.actions !== 1 ? '#FF6B0015' : '#00BFFF15',
+                  border: `1px solid ${ability.actions !== 1 ? '#FF6B0030' : '#00BFFF30'}`,
                 }}
               >
                 {ability.actions} ACT

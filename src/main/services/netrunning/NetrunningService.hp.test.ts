@@ -83,7 +83,7 @@ async function dive(type: ICEType, overrides: Partial<CyberpunkCharacter> = {}):
   };
   await writeJsonAtomic(wsPath(campaign.id), state, dir);
   const node: ICENode = { name: `[EXAMPLE] ${type}`, type, status: 'active', ...synIceNodeStats(type) };
-  await service.saveArchitecture(campaign.id, 'test', [{ level: '0', floor_type: 'black_ice', ice: [node] }]);
+  await service.saveArchitecture(campaign.id, 'test', [{ level: '0', floor_type: 'black_ice', ice: [node] }, { level: '1', floor_type: 'empty', ice: [] }]);
   await freshDive(service, dir, campaign.id, 'test');
   return campaign.id;
 }
@@ -248,7 +248,7 @@ describe('Interface rolls made by the server (#652)', () => {
     'attack and slide without a client total, %s: rank 6 + d10 5 + wound', async (_name, hp, total) => {
       const attack = await service.attackICE(await ranked(hp), 'zap', undefined, seq([5, 1, 3]));
       expect(attack.playerTotal).toBe(total);
-      const slide = await service.slidePastICE(await ranked(hp), undefined, seq([5, 1]));
+      const slide = await service.slidePastICE(await ranked(hp), {}, seq([5, 1]));
       expect(slide.playerTotal).toBe(total);
     });
 
@@ -262,9 +262,9 @@ describe('Interface rolls made by the server (#652)', () => {
   });
 
   it('a slide total below 0 is logged as rolled', async () => {
-    const id = await ranked(40);
-    const r = await service.slidePastICE(id, -3, seq([1]));
-    expect(r.playerTotal).toBe(-3);
-    expect(read(id).netrun_state.encounter_log.at(-1)).toContain('SLIDE: Rolled -3');
+    const id = await ranked(0); // Mortally Wounded -4
+    const r = await service.slidePastICE(id, {}, seq([1, 9, 1])); // a fumble: 1 - 9
+    expect(r.playerTotal).toBe(-6);
+    expect(read(id).netrun_state.encounter_log.at(-1)).toContain('SLIDE: You -6 vs Hellhound PER');
   });
 });

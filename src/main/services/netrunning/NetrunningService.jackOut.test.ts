@@ -53,7 +53,7 @@ const logs = async (id: string) => (await service.loadArchitectureFile(id, 'net'
 const exits = (s: NetrunState) => s.encounter_log.filter((l) => l.startsWith('UNSAFE JACK OUT: ')).map((l) => l.slice(17));
 /** Every d6 is 3, a random pick is the first; an ambush or an attack is an error. */
 const onlyD6: RngFn = (_min, max) => { if (max === 10) throw new Error('no d10 on the way out'); return max === 6 ? 3 : 0; };
-const wins: RngFn = (() => { let i = 0; return () => (i++ % 2 === 0 ? 9 : 2); })();
+const wins: RngFn = (() => { let i = 0; return () => (i++ % 2 === 0 ? 9 : 2); })(); // d10s come in pairs
 
 const SHEET = {
   name: '[EXAMPLE] V', role: 'Netrunner', role_ability_rank: 4,
@@ -120,8 +120,7 @@ describe('unsafe Jack Out', () => {
 
   it('one slid past still counts, in its place in the queue, also after other actions', async () => {
     const id = await dive([node('wisp'), node('skunk')], []);
-    expect((await service.slidePastICE(id, 60, () => 1)).success).toBe(true); // the Wisp
-    await service.moveFloor(id, 'up', wins);
+    expect((await service.slidePastICE(id, {}, wins)).success).toBe(true); // the Wisp; the Skunk follows
     const s = await service.jackOutUnsafe(id, onlyD6);
     expect(exits(s).map((l) => l.split(' ')[0])).toEqual(['Skunk', 'Wisp']);
   });
@@ -224,8 +223,7 @@ describe('a Giant throws the runner out (Core PDF p.207)', () => {
 
 it('one slid past goes back on top of the queue when it is met again', async () => {
   const id = await dive([node('wisp'), node('skunk')], []);
-  await service.slidePastICE(id, 60, () => 1);
-  await service.moveFloor(id, 'up', wins);
+  await service.slidePastICE(id, {}, wins);
   const s = await service.moveFloor(id, 'down', wins);
   const [wisp, skunk] = s.floors[0].ice;
   expect(wisp.status).toBe('active');

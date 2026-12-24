@@ -36,7 +36,7 @@ import {
   stripSessionBeatFences,
 } from '@/lib/mechanicsDispatcher';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
-import { dispatchCommittedMessage, dispatchedMessageIds } from '@/lib/chatDispatch';
+import { dispatchCommittedMessage, dispatchedMessageIds, NETRUN_KEYWORDS } from '@/lib/chatDispatch';
 import { applyGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
@@ -869,7 +869,6 @@ export function ChatPanel() {
     // Proactively inject netrunning narrator when player hints at hacking/scanning,
     // so the GM has the GENERATE_ARCHITECTURE spec before it needs to respond
     if (!contextToSend['netrunning']) {
-      const NETRUN_KEYWORDS = /\b(net\b|jack.?in|netrun|node|cyberdeck|deck\b|ice\b|architecture|scan|hack|port\b|daemon|firewall|intrusion)/i;
       if (NETRUN_KEYWORDS.test(text)) {
         contextToSend = { ...contextToSend, netrunning: { active: false } };
       }
