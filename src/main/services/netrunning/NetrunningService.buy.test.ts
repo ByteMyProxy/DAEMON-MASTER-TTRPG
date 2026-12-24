@@ -76,6 +76,18 @@ describe('buying a NET Architecture', () => {
     expect(stored.floors[3].defenses).toEqual([expect.objectContaining({ name: '[EXAMPLE] Fixed Gun', kind: 'emplaced', counter_dv: 11 })]);
   });
 
+  it('reads only text of the right length from the names of a file; anything else is left out', async () => {
+    await buy();
+    const file = path.join(dir, 'campaigns', id, 'net-architectures', 'home.json');
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...stored, meta: { node_name: 7, associated_npc: { a: 1 }, location: 'x'.repeat(300), extra: 1 } }));
+    expect((await service.loadArchitectureFile(id, 'home'))!.meta).toEqual({ location: 'x'.repeat(200) });
+    fs.writeFileSync(file, JSON.stringify({ ...stored, meta: 'x' }));
+    expect(await service.loadArchitectureFile(id, 'home')).not.toHaveProperty('meta');
+    fs.writeFileSync(file, JSON.stringify({ ...stored, meta: null }));
+    expect(await service.loadArchitectureFile(id, 'home')).not.toHaveProperty('meta');
+  });
+
   it('is on the list as the own one, only for the character that bought it', async () => {
     await buy();
     await service.saveArchitecture(id, 'theirs', [{ level: '1', floor_type: 'empty', ice: [] }]);

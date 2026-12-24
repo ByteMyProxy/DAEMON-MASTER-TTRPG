@@ -63,6 +63,19 @@ describe('jack-in window deck (#658)', () => {
     expect(advice).toContain(`rank ${row.risky_rank}`);
   });
 
+  it('another campaign starts without the picked Architecture and without a delete waiting for its second click', async () => {
+    useNetrunningStore.setState((s) => ({ architectureList: s.architectureList.map((a) => ({ ...a, owned: true })) }));
+    await mount();
+    await pickArchitecture();
+    await act(async () => { container.querySelector<HTMLButtonElement>('[title^="Delete architecture"]')!.click(); });
+    expect(button('Delete yours?')).toBeTruthy();
+    const list = useNetrunningStore.getState().architectureList;
+    await act(async () => { useCampaignStore.setState({ activeCampaign: { id: '33333333-3333-4333-8333-333333333333' } as never }); });
+    await act(async () => { useNetrunningStore.setState({ architectureList: list }); });
+    expect(button('Delete yours?')).toBeUndefined();
+    expect(button('Start Dive')).toHaveProperty('disabled', true);
+  });
+
   it('#575: says that the tables are missing, also when one row of the chosen rating is', async () => {
     const notice = () => container.textContent!.includes('No NET Architecture tables in the catalog yet');
     const show = async (rows: readonly unknown[]) => {

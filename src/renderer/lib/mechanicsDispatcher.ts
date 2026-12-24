@@ -490,13 +490,16 @@ export interface GenerateArchitectureFencePayload {
   floors?: unknown[];
 }
 
+/** Invented cap: Architectures built from one GM message; the rest are dropped. */
+const MAX_ARCHITECTURES_PER_MESSAGE = 3;
+
 export function parseAllGenerateArchitectureFences(
   text: string,
 ): GenerateArchitectureFencePayload[] {
   const results: GenerateArchitectureFencePayload[] = [];
   const re = /<!--GENERATE_ARCHITECTURE\s+([\s\S]*?)\s+GENERATE_ARCHITECTURE-->/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
+  while (results.length < MAX_ARCHITECTURES_PER_MESSAGE && (m = re.exec(text)) !== null) {
     if (!m[1]) continue;
     try {
       const parsed = JSON.parse(m[1]) as Record<string, unknown>;

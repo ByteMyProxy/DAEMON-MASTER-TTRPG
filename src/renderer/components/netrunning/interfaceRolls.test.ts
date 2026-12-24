@@ -404,10 +404,10 @@ describe('GM netrun fences (#652)', () => {
       useCampaignStore.setState({ activeCampaign: { id: B } as Campaign });
       useNetrunningStore.setState({ state: other });
     };
-    api.get.mockImplementation(async () => { switched(); return { state: late }; });
+    api.get.mockImplementation(async (url: string) => { if (url.includes(B)) return { state: other }; switched(); return { state: late }; });
     api.post.mockImplementation(async () => { if (['end_turn', 'operate_node'].includes(action) || (action === 'interface_ability' && payload.ability !== 'interface_check')) switched(); return { netrun_state: late, result: { success: true, roll: ANSWER } }; });
     await dispatchNetrunAction(A, { action, payload });
-    expect(useNetrunningStore.getState()).toMatchObject({ state: other, loading: false });
+    await vi.waitFor(() => expect(useNetrunningStore.getState()).toMatchObject({ state: other, loading: false }));
     expect(pending()).toBeNull();
   });
 

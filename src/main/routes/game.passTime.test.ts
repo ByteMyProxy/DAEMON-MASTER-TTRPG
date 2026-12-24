@@ -95,7 +95,7 @@ describe('installing and passing hours', () => {
     const work = (what: string) => request(app).post(`/api/inventory/${s.character}/cyberware/${link}/${what}`).send({});
     await netrunningService.saveArchitecture(s.id, 'net', [{ level: '0', floor_type: 'empty', ice: [] }]);
     await netrunningService.jackIn(s.id, 'net', s.deck);
-    for (const what of ['uninstall', 'medical-grade']) {
+    for (const what of ['uninstall', 'medical-grade', 'install']) {
       const res = await work(what);
       expect([res.status, res.body.error]).toEqual([409, DECK_ERRORS.SURGERY_IN_RUN]);
     }

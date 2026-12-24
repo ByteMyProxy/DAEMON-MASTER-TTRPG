@@ -375,6 +375,32 @@ describe('snapshot cyberware install state (#288)', () => {
     return (db.getDatabase().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE character_id = ?`).get(charId) as { n: number }).n;
   }
 
+  it('rows of a snapshot go to the campaign it belongs to, whatever campaign the file names', async () => {
+    const other = (await campaignManager.create({ name: 'Other', tone: 'gritty' })).id;
+    const now = new Date().toISOString();
+    const npc = { id: 'n1', campaign_id: other, name: '[EXAMPLE] Fixer', relationship: 'neutral', attitude_score: 0, created_by: 'player', pinned: 0, tags: '[]', created_at: now, updated_at: now };
+    const pad = (o: object) => ({ organization: null, position: null, first_met: now, last_interaction: null, backstory: null, personality_traits: '[]', plot_hooks: '[]', favors_owed: 0, notes: null, stats: '{}', skills: '{}', ai_generated_at: null, ...o });
+    await restoreEnvelope({
+      ...envelope(4, []), inventory: null,
+      npc_state: {
+        npcs: [pad(npc)], npc_relations: [], npc_interactions: [],
+        campaign_intel: [{ id: 'i1', campaign_id: other, source: 'manual', source_ref: null, description: '[EXAMPLE] Shard', estimated_value: null, loot_type: null, hot: 0, acquired_at: now, attributed_npc_id: null, attributed_at: null, resolved_at: null, created_at: now }],
+      },
+    });
+    for (const table of ['npcs', 'campaign_intel']) {
+      expect(db.getDatabase().prepare(`SELECT campaign_id FROM ${table}`).all()).toEqual([{ campaign_id: campaignId }]);
+    }
+  });
+
+  it('a snapshot whose session id is a session of another campaign changes nothing there', async () => {
+    const other = (await campaignManager.create({ name: 'Other', tone: 'gritty' })).id;
+    const theirs = await sessionManager.startSession(other);
+    db.getDatabase().prepare("UPDATE sessions SET name = 'theirs', ended_at = '2026-01-01' WHERE id = ?").run(theirs.id);
+    const session = { id: theirs.id, campaign_id: campaignId, started_at: new Date().toISOString(), ended_at: null, summary: null, end_reason: null, name: 'mine', name_locked: 0, beat_chart: null };
+    await expect(restoreEnvelope({ ...envelope(4, []), inventory: null, session })).rejects.toThrow();
+    expect(db.getDatabase().prepare('SELECT name, ended_at FROM sessions WHERE id = ?').get(theirs.id)).toEqual({ name: 'theirs', ended_at: '2026-01-01' });
+  });
+
   it('v4 round-trip keeps slot on a cyberware row', async () => {
     assignA();
     db.getDatabase().prepare(

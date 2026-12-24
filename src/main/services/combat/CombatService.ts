@@ -1542,7 +1542,7 @@ export class CombatService {
     return run?.active && run.runner_id === characterId ? run : null;
   }
 
-  /** No cyberware comes out in a run: the deck in the arm would go with it, or the Neural Link. */
+  /** No cyberware goes in or comes out in a run: the deck in the arm would go with it, or the Neural Link. */
   async assertNoSurgeryInRun(characterId: string): Promise<void> {
     if (await this.runOf(characterId)) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);
   }

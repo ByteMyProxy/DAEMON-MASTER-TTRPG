@@ -73,7 +73,8 @@ describe('NETRUN_ACTION batch campaign binding (epic #478 audit)', () => {
   it('a campaign switch during fence 1 sends no netrunning request to the new campaign and stops the batch', async () => {
     const urls = await run(B);
     expect(urls).toContain(`POST /api/netrunning/turn/end/${A}`);
-    expect(urls.filter((u) => u.includes('/api/netrunning/') && u.includes(B))).toEqual([]);
+    // The store itself reads the run of the campaign that was opened; no fence asks anything of it
+    expect(urls.filter((u) => u.includes('/api/netrunning/') && u.includes(B))).toEqual([`GET /api/netrunning/status/${B}`]);
     expect(urls.filter((u) => u.includes('/ice-action/'))).toEqual([]);
   });
 });

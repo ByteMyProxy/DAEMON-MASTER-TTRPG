@@ -115,6 +115,7 @@ router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request,
     }
     const { side, choice, host } = req.body as { side?: 'left' | 'right'; choice?: 'roll' | 'average'; host?: string };
     const svc = (req as ServiceRequest).services;
+    await svc.combatService.assertNoSurgeryInRun(req.params.characterId);
     const { campaignId, ...result } = svc.inventoryService.installCyberware(
       req.params.characterId, req.params.inventoryId, side, choice, host,
     );

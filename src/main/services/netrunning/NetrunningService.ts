@@ -267,6 +267,20 @@ const DEFAULT_WORLD_STATE: WorldState = {
   corpo_heat: { level: 0, decay: 0.1, sources: [] },
 };
 
+const META_MAX: Record<keyof ArchitectureMeta, number> = { node_name: 100, associated_npc: 100, location: 200 };
+
+/** The names on an Architecture file: text only, cut to its length. Undefined when there are none. */
+function readMeta(raw: unknown): ArchitectureMeta | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const given = raw as Record<string, unknown>;
+  const meta: ArchitectureMeta = {};
+  for (const key of ['node_name', 'associated_npc', 'location'] as const) {
+    const text = given[key];
+    if (typeof text === 'string') meta[key] = text.slice(0, META_MAX[key]);
+  }
+  return Object.keys(meta).length > 0 ? meta : undefined;
+}
+
 export class NetrunningService {
   private static readonly ARCH_NAME_REGEX = /^[a-zA-Z0-9_-]{1,100}$/;
   private db: DatabaseService;
@@ -906,10 +920,11 @@ Every File and Control Node needs a reason to exist in this place.`;
       };
     }
     const archFile = raw as ArchitectureFile;
+    const meta = readMeta(archFile.meta);
     const { character_id, price, portable } = (archFile.owned ?? {}) as Partial<NonNullable<ArchitectureFile['owned']>>;
     return {
       ...(typeof character_id === 'string' && Number.isSafeInteger(price) && typeof portable === 'boolean' ? { owned: { character_id, price: price as number, portable } } : {}),
-      ...(archFile.meta !== undefined ? { meta: archFile.meta } : {}),
+      ...(meta ? { meta } : {}),
       ...(isNetRating(archFile.difficulty) ? { difficulty: archFile.difficulty } : {}),
       ...(archFile.viruses === undefined ? {} : { viruses: readViruses(archFile.viruses) }),
       floors: this.normalizeFloors((Array.isArray(archFile.floors) ? archFile.floors : []) as unknown as Array<Record<string, unknown>>),
@@ -3806,7 +3821,7 @@ Every File and Control Node needs a reason to exist in this place.`;
           ...f,
           ice: f.ice.map((ic) => ic === changed ? { ...ic, pursuing } : ic),
         }));
-        if (pursuing) floors = this.withMet({ floors, programs: netrun.programs }, this.nodeId(changed));
+        if (pursuing) floors = this.withMet({ ...netrun, floors }, this.nodeId(changed));
         const logMsg = pursuing ? `GM: ${iceName} is now pursuing you` : `GM: ${iceName} broke off pursuit`;
         const updated: NetrunState = {
           ...netrun,
