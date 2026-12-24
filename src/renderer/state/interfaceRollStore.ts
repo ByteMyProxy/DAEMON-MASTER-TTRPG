@@ -37,25 +37,20 @@ export async function requestInterfaceRoll(
   }
 }
 
-export type InterfaceRollPanel = 'abilities' | 'ice';
-
 interface InterfaceRollState {
-  /** One roll at a time across both panels. */
+  /** One roll at a time. */
   busy: boolean;
   error: string | null;
-  /** The panel whose roll failed: only that one shows `error`. */
-  errorFor: InterfaceRollPanel | null;
-  roll: (panel: InterfaceRollPanel, request: InterfaceRollRequest) => Promise<void>;
+  roll: (request: InterfaceRollRequest) => Promise<void>;
 }
 
 export const useInterfaceRollStore = create<InterfaceRollState>((set, get) => ({
   busy: false,
   error: null,
-  errorFor: null,
 
-  roll: async (panel, request) => {
+  roll: async (request) => {
     if (get().busy) return;
-    set({ busy: true, error: null, errorFor: null });
+    set({ busy: true, error: null });
     const activeId = () => useCampaignStore.getState().activeCampaign?.id ?? null;
     const campaignId = activeId();
     try {
@@ -64,7 +59,7 @@ export const useInterfaceRollStore = create<InterfaceRollState>((set, get) => ({
       if (activeId() === campaignId) useDiceStore.getState().setPendingRoll(block);
     } catch (err) {
       if (activeId() === campaignId) {
-        set({ error: err instanceof ApiError ? err.message : 'Roll failed', errorFor: panel });
+        set({ error: err instanceof ApiError ? err.message : 'Roll failed' });
       }
     } finally {
       set({ busy: false });
@@ -74,5 +69,5 @@ export const useInterfaceRollStore = create<InterfaceRollState>((set, get) => ({
 
 // A refusal belongs to the campaign it happened in
 useCampaignStore.subscribe((s, prev) => {
-  if (s.activeCampaign?.id !== prev.activeCampaign?.id) useInterfaceRollStore.setState({ error: null, errorFor: null });
+  if (s.activeCampaign?.id !== prev.activeCampaign?.id) useInterfaceRollStore.setState({ error: null });
 });

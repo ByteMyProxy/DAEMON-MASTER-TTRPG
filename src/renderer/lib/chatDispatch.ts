@@ -17,6 +17,9 @@ import type { GmCombatOutcome } from '@/lib/gmCombat';
 /** Invented cap on NETRUN_ACTION fences run from one message; the rest are dropped. */
 export const MAX_NETRUN_ACTIONS_PER_MESSAGE = 3;
 
+/** Player text that brings the netrunning narrator in without a run; the Scanner's roll card has to match (#572). */
+export const NETRUN_KEYWORDS = /\b(net\b|jack.?in|netrun|node|cyberdeck|deck\b|ice\b|architecture|scan|hack|port\b|daemon|firewall|intrusion)/i;
+
 export type NetrunActionFence = { action: string; payload: Record<string, unknown> };
 
 /** Ids of GM messages whose fences were dispatched, or that were loaded from history (page lifetime). */

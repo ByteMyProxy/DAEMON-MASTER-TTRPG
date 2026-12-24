@@ -57,6 +57,7 @@ const refused = (p: Promise<unknown>, message: string) => expect(p).rejects.toMa
 const types = (s: NetrunState) => s.status_effects.map((e) => e.type);
 /** The runner's d10 beats every Black ICE; each d6 is 1. */
 const safe = (): RngFn => { let i = 0; return (_min, max) => (max === 10 ? (i++ % 2 === 0 ? 9 : 2) : max === 6 ? 1 : 0); };
+const d10s = (...values: number[]): RngFn => () => values.shift()!;
 const FIRE: NetStatusEffect = { type: 'cyberdeck_fire', value: 2, source: 'ice-0-0' };
 
 const SHEET = {
@@ -112,7 +113,7 @@ describe('Kraken: no deeper floor and no safe Jack Out until the end of the next
     const up = await held('ambush');
     const s = await service.navigateToFloor(up, 1);
     expect(s).toMatchObject({ current_floor: 1 });
-    expect(s.encounter_log).toContain('Moved up to floor 1');
+    expect(s.encounter_log).toContain('Moved up to floor 2');
     expect((await service.jackOutUnsafe(await held('ambush'), strikes(1))).active).toBe(false);
   });
 
@@ -190,12 +191,12 @@ describe('Raven and Skunk', () => {
   });
 
   it('each Skunk takes 2 from a Slide until that Skunk is Derezzed', async () => {
-    const id = await dive(['1', node('skunk'), node('skunk')]);
+    const id = await dive(['1', node('skunk'), node('skunk')], ['2']);
     await service.endTurn(id, strikes());
-    expect((await service.slidePastICE(id, 6, () => 9)).playerTotal).toBe(2);
+    expect((await service.slidePastICE(id, {}, d10s(2, 9))).playerTotal).toBe(4 + 2 - 4);
     await zapDown(service, dir, id, (await run(id)).floors[0].ice[0].id);
     await service.endTurn(id, safe());
-    expect((await service.slidePastICE(id, 6, () => 9)).playerTotal).toBe(4);
+    expect((await service.slidePastICE(id, {}, d10s(2, 9))).playerTotal).toBe(4 + 2 - 2);
   });
 });
 

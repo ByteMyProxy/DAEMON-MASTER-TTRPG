@@ -34,7 +34,7 @@ import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/tim
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
-  NETRUN_ERRORS, activationProblem, deactivationProblem, depthDelta, encounteredIce, freshForRound, iceInReach, interfaceRank, isBurning, isLocked, netActionsForRank,
+  NETRUN_ERRORS, activationProblem, deactivationProblem, depthDelta, encounteredIce, freshForRound, iceInReach, interfaceRank, isBurning, isLocked, netActionsForRank, slideFloors,
   MAX_PROGRAMS, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
@@ -44,6 +44,26 @@ export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload th
 /** Zap (Core PDF p.202). */
 const ZAP_DICE: DamageDice = { count: 1, sides: 6 };
 
+type ServerRoll = PoolResult & { modifier: number; applied_modifiers: RollModifier[] };
+
+export interface SlideResult {
+  success: boolean;
+  log: string;
+  iceRoll: number;
+  playerTotal: number;
+  roll: ServerRoll;
+  netrun: NetrunState;
+}
+
+export interface ScanResult {
+  roll: ServerRoll;
+  rank: number;
+  /** What the GM has placed in the campaign, found or not. Its location is the GM's to tell. */
+  architectures: { name: string; display?: string }[];
+  /** Only during a run. */
+  netrun_state?: NetrunState;
+}
+
 export interface IceAttackResult {
   success: boolean;
   damage?: number;
@@ -51,7 +71,7 @@ export interface IceAttackResult {
   log: string;
   iceRoll: number;
   playerTotal: number;
-  roll: PoolResult & { modifier: number; applied_modifiers: RollModifier[] };
+  roll: ServerRoll;
   netrun: NetrunState;
 }
 
@@ -685,14 +705,14 @@ Return ONLY the JSON array, no markdown fences.`;
    * Flags every active, not yet pursuing node on the floor being left (#369) and builds the pursuit log line
    * naming the newly flagged nodes.
    */
-  private flagLeftBehind(floors: NetFloor[], leftFloor: number, newFloor: number): { floors: NetFloor[]; pursuitLog: string[] } {
+  private flagLeftBehind(floors: NetFloor[], leftFloor: number, newLevel: string): { floors: NetFloor[]; pursuitLog: string[] } {
     const newlyFlagged = (floors[leftFloor]?.ice ?? []).filter((ice) => ice.status === 'active' && ice.pursuing !== true);
     if (newlyFlagged.length === 0) return { floors, pursuitLog: [] };
     return {
       floors: floors.map((f, i) => i === leftFloor
         ? { ...f, ice: f.ice.map((ic) => ic.status === 'active' ? { ...ic, pursuing: true } : ic) }
         : f),
-      pursuitLog: [`PURSUIT: ${newlyFlagged.map((ice) => ice.name).join(', ')} follows you to floor ${newFloor}`],
+      pursuitLog: [`PURSUIT: ${newlyFlagged.map((ice) => ice.name).join(', ')} follows you to floor ${newLevel}`],
     };
   }
 
@@ -723,7 +743,8 @@ Return ONLY the JSON array, no markdown fences.`;
     this.assertTurn(campaignId);
     const down = depthDelta(netrun.floors, floor, netrun.current_floor) >= 0; // a side branch is reached by going down
     if (down && isLocked(netrun)) throw new ConflictError(NETRUN_ERRORS.LOCKED_DOWN);
-    const { floors: left, pursuitLog } = this.flagLeftBehind(netrun.floors, netrun.current_floor, floor);
+    const level = netrun.floors[floor].level;
+    const { floors: left, pursuitLog } = this.flagLeftBehind(netrun.floors, netrun.current_floor, level);
     const waiting = (left[floor]?.ice ?? []).filter((ice) => ice.status === 'bypassed');
     const floors = waiting.length === 0 ? left : left.map((f, i) => i === floor
       ? { ...f, ice: f.ice.map((ic) => ic.status === 'bypassed' ? { ...ic, status: 'active' as const } : ic) }
@@ -736,9 +757,9 @@ Return ONLY the JSON array, no markdown fences.`;
       pursuing_ice: this.pursuingNames(floors),
       encounter_log: [
         ...netrun.encounter_log,
-        `Moved ${down ? 'down' : 'up'} to floor ${floor}`,
+        `Moved ${down ? 'down' : 'up'} to floor ${level}`,
         ...pursuitLog,
-        ...(waiting.length > 0 ? [`ICE re-engages on floor ${floor}: ${waiting.map((ice) => ice.name).join(', ')}`] : []),
+        ...(waiting.length > 0 ? [`ICE re-engages on floor ${level}: ${waiting.map((ice) => ice.name).join(', ')}`] : []),
       ],
     }, rng, waiting.map((ice) => ice.id));
   }
@@ -1047,36 +1068,70 @@ Return ONLY the JSON array, no markdown fences.`;
     return { ...result, netrun };
   }
 
-  /** A Slide past Black ICE for one NET Action. `playerRoll` is the runner's reported total; absent, the server rolls. */
-  async slidePastICE(campaignId: string, playerRoll?: number, rng?: RngFn): Promise<{ success: boolean; log: string; iceRoll: number; playerTotal: number; netrun: NetrunState }> {
-    let result!: { success: boolean; log: string; iceRoll: number; playerTotal: number };
+  /**
+   * #572: a Slide past one Black ICE (Core PDF p.201, p.206), one NET Action and one try per Turn. Interface + 1d10 against its
+   * PER + 1d10; a tie fails. Success leaves it lying in wait where the runner was and moves the runner to `floor` (default:
+   * the first of `slideFloors`) in the same write, an ambush there included. Everything is checked before the roll.
+   */
+  async slidePastICE(campaignId: string, { iceId, floor }: { iceId?: string; floor?: number } = {}, rng?: RngFn): Promise<SlideResult> {
+    let result!: Omit<SlideResult, 'netrun'>;
     const netrun = await this.change(campaignId, (run, state) => {
-      const ice = this.targetIce(run);
+      const ice = this.targetIce(run, iceId);
       if (run.slide_failed_this_turn) throw new ConflictError(NETRUN_ERRORS.SLIDE_USED);
+      const open = slideFloors(run);
+      const target = floor ?? open[0];
+      if (target === undefined) throw new ConflictError(NETRUN_ERRORS.SLIDE_NOWHERE);
+      if (!open.includes(target)) throw new ConflictError(isLocked(run) ? NETRUN_ERRORS.LOCKED_DOWN : NETRUN_ERRORS.SLIDE_FLOOR);
       const spent = this.spend(campaignId, run);
       // Skunk
       const penalty = run.status_effects.filter((e) => e.type === 'slide_penalty').reduce((sum, e) => sum + e.value, 0);
-      const playerTotal = (playerRoll ?? this.interfaceRoll(state, run, rng)) - penalty;
+      const terms: RollModifier[] = [
+        ...(penalty > 0 ? [{ source: 'program' as const, label: 'Slide penalty', value: -penalty }] : []),
+        ...this.combatService.woundTerms(state),
+      ];
+      const modifier = sumModifiers(terms);
+      const roll = rollPool(0, run.interface_rank, modifier, rng);
       const iceRoll = ice.per + rollD10(rng);
-      const success = playerTotal > iceRoll;
-      const log = `SLIDE: Rolled ${playerTotal}${penalty > 0 ? ` (penalties: slide -${penalty})` : ''} vs ICE PER ${iceRoll} — ${success ? 'ESCAPED' : 'CAUGHT'}`;
-      result = { success, log, iceRoll, playerTotal };
-      // It lies in wait on the floor it was slid past on, wherever it came from (Core PDF p.206)
+      const success = roll.total > iceRoll;
+      const log = `SLIDE: You ${roll.total}${penalty > 0 ? ` (Slide penalty -${penalty})` : ''} vs ${ice.name} PER ${iceRoll} — ${success ? `ESCAPED to floor ${run.floors[target].level}` : 'CAUGHT'}`;
+      result = { success, log, iceRoll, playerTotal: roll.total, roll: { ...roll, modifier, applied_modifiers: terms } };
+      const tried = { ...run, ...spent, encounter_log: [...run.encounter_log, log], slide_failed_this_turn: true };
+      if (!success) return tried;
+      // It lies in wait on the floor it was slid past on, wherever it came from (p.206)
       const waiting: ICENode = { ...ice, status: 'bypassed', pursuing: false };
       const home = run.floors.findIndex((f) => f.ice.some((ic) => ic.id === ice.id));
-      const floors = !success ? run.floors : run.floors.map((f, i) => home === run.current_floor
+      const floors = run.floors.map((f, i) => home === run.current_floor
         ? { ...f, ice: f.ice.map((ic) => ic.id === ice.id ? waiting : ic) }
         : { ...f, ice: [...f.ice.filter((ic) => ic.id !== ice.id), ...(i === run.current_floor ? [waiting] : [])] });
-      return {
-        ...run,
-        ...spent,
-        floors,
-        pursuing_ice: this.pursuingNames(floors),
-        encounter_log: [...run.encounter_log, log],
-        slide_failed_this_turn: true, // once per Turn, whatever comes of it
-      };
+      return this.goTo(campaignId, state, { ...tried, floors, pursuing_ice: this.pursuingNames(floors) }, target, rng);
     });
     return { ...result, netrun };
+  }
+
+  /**
+   * #572: one Scanner check (Core PDF p.200), a Meat Action: Interface + 1d10, no DV. How much of the area it finds is the GM's
+   * call, so the answer is the roll and what the GM has placed in this campaign. It needs no run and no cyberdeck.
+   */
+  async scan(campaignId: string, rng?: RngFn): Promise<ScanResult> {
+    await this.validateCampaign(campaignId);
+    let answer!: Omit<ScanResult, 'architectures'>;
+    await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => {
+        const { rank } = this.interfaceSheet(campaignId, state);
+        const mark = this.takeOwnMeatAction(campaignId, state);
+        const terms = this.combatService.woundTerms(state);
+        const modifier = sumModifiers(terms);
+        const roll = rollPool(0, rank, modifier, rng);
+        const run = state.netrun_state?.active ? NetrunningService.meatTaken(this.getNetrun(state), `SCANNER: You ${roll.total} (Meat Action)`) : undefined;
+        answer = { roll: { ...roll, modifier, applied_modifiers: terms }, rank, ...(run ? { netrun_state: run } : {}) };
+        return this.validateAndWrite({ ...state, ...mark, ...(run ? { netrun_state: run } : {}) });
+      },
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    ));
+    const placed = await this.listArchitecturesWithMeta(campaignId);
+    return { ...answer, architectures: placed.map(({ name, display }) => ({ name, ...(display ? { display } : {}) })) };
   }
 
   /** Activates a Booster or Defender for one NET Action: it runs at full REZ, a restored Derezzed one too (Core PDF p.202). */
@@ -1251,16 +1306,22 @@ Return ONLY the JSON array, no markdown fences.`;
    * the kit cannot be.
    */
   private runner(campaignId: string, state: WorldState, wantedDeck?: string) {
+    const { characterId, rank } = this.interfaceSheet(campaignId, state);
+    if (characterId === undefined) return { runnerId: undefined, rank, owned: null, seesMeatspace: true };
+    const rows = this.deckRows(characterId);
+    const kit = netrunningKit(rows, cachedCyberwareLookup(this.gameDataService.getCyberware()));
+    if (kit.error) throw new ConflictError(kit.error);
+    return { runnerId: characterId, rank, owned: this.inventoryDeck(rows, characterId, wantedDeck), seesMeatspace: kit.seesMeatspace };
+  }
+
+  /** The Interface rank of the campaign's character: its own row, else the world-state sheet. 409 without one. */
+  private interfaceSheet(campaignId: string, state: WorldState): { characterId?: string; rank: number } {
     const row = this.db.getDatabase()
       .prepare('SELECT id, data FROM characters WHERE campaign_id = ?')
       .get(campaignId) as { id: string; data: string | null } | undefined;
     const sheet = interfaceRank(row ? parseJsonObject(row.data) : state.character);
     if ('error' in sheet) throw new ConflictError(sheet.error);
-    if (!row) return { runnerId: undefined, rank: sheet.rank, owned: null, seesMeatspace: true };
-    const rows = this.deckRows(row.id);
-    const kit = netrunningKit(rows, cachedCyberwareLookup(this.gameDataService.getCyberware()));
-    if (kit.error) throw new ConflictError(kit.error);
-    return { runnerId: row.id, rank: sheet.rank, owned: this.inventoryDeck(rows, row.id, wantedDeck), seesMeatspace: kit.seesMeatspace };
+    return { characterId: row?.id, rank: sheet.rank };
   }
 
   /**

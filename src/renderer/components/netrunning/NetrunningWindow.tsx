@@ -14,6 +14,7 @@ import { ProgramLoadout } from './ProgramLoadout'
 import { ICEEncounterPanel } from './ICEEncounterPanel'
 import { EncounterLog } from './EncounterLog'
 import { InterfaceAbilitiesPanel } from './InterfaceAbilitiesPanel'
+import { ScannerButton } from './ScannerButton'
 
 const SCAN = `repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.08) 2px,rgba(0,0,0,0.08) 4px)`
 
@@ -73,6 +74,9 @@ export function NetrunningWindow() {
           Not In A Dive
         </span>
         <FireNotice campaignId={campaignId} />
+        <div className="w-full max-w-[560px] rounded-sm border border-[#152233] bg-[#0B1826] p-1.5">
+          <ScannerButton campaignId={campaignId} />
+        </div>
         {state && state.encounter_log.length > 0 && (
           <div className="w-full max-w-[560px]">
             {/* What the exit did: Black ICE can hit on the way out (#568) */}
@@ -96,7 +100,7 @@ export function NetrunningWindow() {
   // Calculate program slots
   const slotsUsed = state.programs.reduce((sum, p) => sum + (p.status === 'destroyed' ? 0 : p.slots ?? 1), 0)
     + (state.hardware ?? []).reduce((sum, h) => sum + (h.in_suit ? 0 : h.slots), 0)
-  const restoreBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
+  const meatBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
     : state.blind_in_meatspace ? NETRUN_ERRORS.BLIND_MEAT
     : state.turn_action === 'net' ? NETRUN_ERRORS.NET_TAKEN
     : state.turn_action === 'meat' ? NETRUN_ERRORS.MEAT_USED
@@ -165,7 +169,7 @@ export function NetrunningWindow() {
             programs={state.programs}
             hardware={state.hardware}
             saved={state.saved_programs}
-            restoreBlocked={restoreBlocked}
+            restoreBlocked={meatBlocked}
             onRestore={() => { if (campaignId) void restorePrograms(campaignId) }}
             blocked={netBlocked}
             busy={loading}
@@ -180,7 +184,6 @@ export function NetrunningWindow() {
           <ICEEncounterPanel
             ice={encounterIce}
             isPursuing={encounterIce !== null && activeIce === null}
-            interfaceRank={state.interface_rank}
             lastRoll={lastRoll}
           />
           <div className="h-px bg-[#152233]" />
@@ -190,6 +193,7 @@ export function NetrunningWindow() {
           />
           <InterfaceAbilitiesPanel
             interfaceRank={state.interface_rank}
+            meatBlocked={meatBlocked}
           />
         </div>
       </div>

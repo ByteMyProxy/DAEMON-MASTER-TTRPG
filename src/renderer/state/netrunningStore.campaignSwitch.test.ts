@@ -12,6 +12,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { apiClient } from '@/lib/api';
 import { useCampaignStore } from './campaignStore';
 import { useCombatStore } from './combatStore';
+import { useDiceStore } from './diceStore';
 import { useNetrunningStore } from './netrunningStore';
 import type { Campaign } from '@shared/types/campaign';
 import type { NetrunState } from '@shared/types/netrun';
@@ -25,12 +26,13 @@ const store = () => useNetrunningStore.getState();
 const before = {
   state: { active: true, brain_damage: 1, floors: [] } as unknown as NetrunState,
   architectureList: [{ name: '[EXAMPLE] Shown' }] as never,
-  generatedFloors: null, error: null, iceDataMissing: false, loading: false,
+  generatedFloors: null, error: null, iceDataMissing: false, loading: false, lastRoll: null, lastScan: null, scanError: null,
 };
 const dive = { active: true, brain_damage: 9, floors: [] };
+const roll = { d10Roll: 5, total: 9, critical: false, fumble: false, modifier: 0, applied_modifiers: [] };
 const answer = {
   state: dive, netrun_state: dive, floors: [], architectures: [{ name: '[EXAMPLE] Late' }],
-  result: { success: true, log: 'x', iceRoll: 1, playerTotal: 2 },
+  result: { success: true, log: 'x', iceRoll: 1, playerTotal: 2, roll }, roll, rank: 4,
 };
 
 const actions: [string, () => Promise<unknown>][] = [
@@ -40,6 +42,8 @@ const actions: [string, () => Promise<unknown>][] = [
   ['jackIn', () => store().jackIn(LEFT, 'arch')],
   ['endTurn', () => store().endTurn(LEFT)],
   ['jackOut', () => store().jackOut(LEFT, false)],
+  ['slideIce', () => store().slideIce(LEFT, { id: 'ice-0-0', name: '[EXAMPLE] Hound' } as never, 1)],
+  ['scan', () => store().scan(LEFT)],
 ];
 const outcomes: [string, () => Promise<unknown>][] = [
   ['generateArchitecture', () => store().generateArchitecture(LEFT, { name: 'arch' } as never)],
@@ -70,6 +74,7 @@ describe.each(answers)('%s for a campaign the player has left', (_kind, reply) =
     await act();
     expect(store()).toMatchObject(before);
     expect(fetchStatus).not.toHaveBeenCalled();
+    expect(useDiceStore.getState().pendingRoll).toBeNull();
   });
 
   it.each(outcomes)('%s changes nothing and reports nothing to show', async (_name, act) => {

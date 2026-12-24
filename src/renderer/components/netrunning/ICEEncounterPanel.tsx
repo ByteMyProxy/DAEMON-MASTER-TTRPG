@@ -2,14 +2,13 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { ICENode, ActiveProgram } from '@shared/types/netrun'
 import type { PlayerRollBlock } from '@shared/types/chat'
-import { NETRUN_ERRORS } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, depthDelta, slideFloors } from '@shared/netrunning/rules'
 import { iceAttackProblem, iceClass, type IceClass } from '@shared/netrunning/programEffects'
 import { getBlackICEByType, getProgramByName } from '@shared/data/GameDataLoader'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useCatalogStore } from '@/state/catalogStore'
 import { RollFeedback } from './RollFeedback'
 import { useNetrunningStore } from '@/state/netrunningStore'
-import { useInterfaceRollStore } from '@/state/interfaceRollStore'
 
 function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: number; color?: string }) {
   const pct = max > 0 ? (current / max) * 100 : 0
@@ -38,7 +37,6 @@ function PanelHeader({ label, accent }: { label: string; accent?: string }) {
 interface ICEEncounterPanelProps {
   ice: ICENode | null
   isPursuing?: boolean
-  interfaceRank: number
   lastRoll: PlayerRollBlock | null
 }
 
@@ -47,15 +45,12 @@ const ICE_CLASS_COLORS: Record<IceClass, string> = {
   'anti-program': '#00BFFF',
 }
 
-export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, lastRoll }: ICEEncounterPanelProps) {
-  const { state, fightIce, loading } = useNetrunningStore()
+export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEncounterPanelProps) {
+  const { state, fightIce, slideIce, loading: busy } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id)
   useCatalogStore((c) => c.snapshotVersion) // the attack rules read the catalog
-  const roll = useInterfaceRollStore((s) => s.roll)
-  const rolling = useInterfaceRollStore((s) => s.busy)
-  const busy = rolling || loading
-  const error = useInterfaceRollStore((s) => (s.errorFor === 'ice' ? s.error : null))
   const [showAttackerPicker, setShowAttackerPicker] = useState(false)
+  const [showFloorPicker, setShowFloorPicker] = useState(false)
 
   const iceKind = ice && iceClass(getBlackICEByType(ice.type))
   const programs = state?.programs ?? []
@@ -76,9 +71,16 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
     else if (available[0]) fight(available[0])
   }
 
-  // The player sends the roll card and the GM's ice_combat fence resolves it (the server takes it over in #572)
-  function handleSlide() {
-    void roll('ice', { label: `Slide vs ${ice?.name ?? 'ICE'} PER`, rank: interfaceRank })
+  const floors = state ? slideFloors(state) : []
+
+  function slide(floor: number) {
+    setShowFloorPicker(false)
+    if (campaignId && ice) void slideIce(campaignId, ice, floor)
+  }
+
+  function handleSlideClick() {
+    if (floors.length > 1) setShowFloorPicker((s) => !s)
+    else if (floors.length === 1) slide(floors[0])
   }
 
   return (
@@ -154,7 +156,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
           {(() => {
             const spent = (state?.net_actions_remaining ?? 0) < 1
             const slideTried = state?.slide_failed_this_turn === true
-            const slideBlocked = slideTried || spent
+            const slideReason = slideTried ? NETRUN_ERRORS.SLIDE_USED : spent ? NETRUN_ERRORS.NO_NET_ACTIONS : floors.length === 0 ? NETRUN_ERRORS.SLIDE_NOWHERE : undefined
+            const slideBlocked = slideReason !== undefined
             return (
               <div className="mb-3">
                 <div className="grid grid-cols-3 gap-1.5 mb-1.5">
@@ -199,7 +202,9 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                   </button>
                   <button
                     disabled={slideBlocked || busy}
-                    onClick={() => !slideBlocked && handleSlide()}
+                    onClick={handleSlideClick}
+                    title={slideReason}
+                    aria-expanded={floors.length > 1 ? showFloorPicker : undefined}
                     className={`py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase rounded-sm transition-colors font-['Rajdhani',sans-serif] ${
                       slideBlocked
                         ? 'border border-[#FF6B00]/20 text-[#FF6B00]/30 cursor-not-allowed'
@@ -208,10 +213,26 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                   >
                     <div>Slide</div>
                     <div className={`text-[9px] font-normal ${slideBlocked ? 'text-[#FF6B00]/25' : 'text-[#FF6B00]/60'}`}>
-                      {slideTried ? 'Already attempted this turn' : spent ? 'No NET Actions left' : 'Interface vs PER+d10'}
+                      {slideTried ? 'Already tried this Turn' : spent ? 'No NET Actions left' : floors.length === 0 ? 'No floor to go to' : 'Interface vs PER+d10'}
                     </div>
                   </button>
                 </div>
+                {showFloorPicker && !slideBlocked && state && (
+                  <div className="mb-1.5 flex flex-wrap items-center gap-1.5 rounded-sm border border-[#FF6B00]/30 bg-[#0D1F36] p-2">
+                    <span className="text-[10px] text-[#FF6B00]/80 font-['Rajdhani',sans-serif] tracking-[0.1em]">Slide to</span>
+                    {floors.map((i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => slide(i)}
+                        disabled={busy}
+                        className="disabled:opacity-50 px-2 py-1 text-[11px] font-semibold border border-[#FF6B00]/50 text-[#FF6B00] rounded-sm hover:bg-[#FF6B00]/10 transition-colors font-['Rajdhani',sans-serif]"
+                      >
+                        {depthDelta(state.floors, i, state.current_floor) < 0 ? 'Up' : 'Down'} to floor {state.floors[i].level}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="text-[10px] text-[#4A7A9A] font-['JetBrains_Mono',monospace] text-center">
                   It attacks by itself at the start of every Round
                 </div>
@@ -219,12 +240,11 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
             )
           })()}
 
-          {error && <div role="alert" className="mb-2 text-[11px] text-[#FF2040]">{error}</div>}
         </div>
       )}
 
       {/* Stays after the roll that took the last ICE out */}
-      {lastRoll && <div className="px-3 pb-3"><RollFeedback block={lastRoll} /></div>}
+      {lastRoll && <div className="px-3 pb-3"><RollFeedback block={lastRoll} outcome={lastRoll.label.startsWith('Slide vs ') ? ['ESCAPED', 'CAUGHT'] : undefined} /></div>}
     </motion.div>
   )
 }

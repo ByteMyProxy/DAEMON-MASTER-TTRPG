@@ -342,8 +342,8 @@ describe('Chat API - pursuing ICE summary (#395)', () => {
     } as unknown as NetrunState;
   }
 
-  async function worldStateFor(n: number): Promise<{ netrun_state: Record<string, unknown> }> {
-    vi.spyOn(netrunningService, 'getNetrunStatus').mockResolvedValue(runWith(n));
+  async function worldStateFor(n: number, run = runWith(n)): Promise<{ netrun_state: Record<string, unknown> }> {
+    vi.spyOn(netrunningService, 'getNetrunStatus').mockResolvedValue(run);
     let captured = '';
     vi.spyOn(chatService, 'buildSystemPrompt').mockImplementation(
       async (_hist, _ctx, _rag, worldState) => { captured = worldState; return 'prompt'; }
@@ -359,6 +359,13 @@ describe('Chat API - pursuing ICE summary (#395)', () => {
     const ws = await worldStateFor(25);
     expect(ws.netrun_state.pursuing_ice).toHaveLength(20);
     expect(ws.netrun_state.pursuing_ice_more).toBe(5);
+  });
+
+  it('#572: the GM gets the last 20 log lines and whether the Slide of this Turn is used', async () => {
+    const run = { ...runWith(3), slide_failed_this_turn: true, encounter_log: Array.from({ length: 25 }, (_, i) => `line ${i}`) } as NetrunState;
+    const ws = await worldStateFor(3, run);
+    expect(ws.netrun_state).toMatchObject({ slide_used: true });
+    expect((ws.netrun_state.encounter_log as string[])[0]).toBe('line 5');
   });
 
   it('3 pursuers: no pursuing_ice_more key', async () => {

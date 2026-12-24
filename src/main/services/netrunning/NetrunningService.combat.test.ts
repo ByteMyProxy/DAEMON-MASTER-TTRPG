@@ -199,9 +199,9 @@ describe('Zap and the target', () => {
 
 describe('Slide', () => {
   it('works once per Turn; the second try is refused before it costs anything', async () => {
-    const id = await dive([node('skunk')]);
-    await service.slidePastICE(id, 0, seq(9));
-    await refused(service.slidePastICE(id, 50), NETRUN_ERRORS.SLIDE_USED);
+    const id = await dive([node('skunk'), node('wisp')], []);
+    await service.slidePastICE(id, {}, seq(2, 9));
+    await refused(service.slidePastICE(id, { iceId: 'ice-0-1' }), NETRUN_ERRORS.SLIDE_USED);
     expect((await run(id)).net_actions_remaining).toBe(2);
   });
 });

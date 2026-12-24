@@ -32,6 +32,8 @@ export const NETRUN_ERRORS = {
   ATTACK_UNKNOWN: 'The imported rulebook data does not say what that attack does.',
   NO_ICE: 'There is no active Black ICE here to act against.',
   SLIDE_USED: 'You can only try to Slide once per Turn.',
+  SLIDE_FLOOR: 'A Slide takes you to a floor next to this one.',
+  SLIDE_NOWHERE: 'There is no floor you could Slide to.',
   LOCKED_DOWN: 'A Kraken holds you: no deeper floor until the end of your next Turn. The way back up is open.',
   LOCKED_IN: 'A Kraken holds you: no safe Jack Out until the end of your next Turn. An unsafe exit still works.',
   NO_FIRE: 'Your cyberdeck is not on fire.',
@@ -124,6 +126,21 @@ export function depthDelta(floors: readonly NetFloor[], to: number, from: number
 /** A Kraken's hit still holds the runner: no deeper floor and no safe Jack Out (Core PDF p.208). */
 export function isLocked({ status_effects, turn_number }: Pick<NetrunState, 'status_effects' | 'turn_number'>): boolean {
   return status_effects.some((e) => e.type === 'movement_locked' && (e.expires_turn === undefined || e.expires_turn > turn_number));
+}
+
+/**
+ * The floors a Slide can end on (Core PDF p.201): the nearest ones above and below, by their place in the list. A Kraken
+ * leaves only the way up. The first one is the default: back the way the runner came, else up, else down.
+ */
+export function slideFloors(run: Pick<NetrunState, 'floors' | 'current_floor' | 'visited_floors' | 'status_effects' | 'turn_number'>): number[] {
+  const steps = run.floors.map((_, i) => ({ i, step: depthDelta(run.floors, i, run.current_floor) }));
+  const nearest = (side: typeof steps) => {
+    const next = Math.min(...side.map((s) => Math.abs(s.step)));
+    return side.filter((s) => Math.abs(s.step) === next).map((s) => s.i);
+  };
+  const up = nearest(steps.filter((s) => s.step < 0));
+  const seen = (i: number) => (run.visited_floors.includes(i) ? 0 : 1);
+  return [...up.sort((a, b) => seen(a) - seen(b)), ...(isLocked(run) ? [] : nearest(steps.filter((s) => s.step > 0)))];
 }
 
 /**

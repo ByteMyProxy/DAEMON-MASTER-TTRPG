@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Ajv from 'ajv';
 import { NetrunningService, ICE_NODE_ID_MISSING_ERROR } from './NetrunningService.js';
 import { ConflictError } from '../../../shared/errors.js';
-import { freshDive, strikes, zapDown } from './__fixtures__/dive.js';
+import { seesItComing, freshDive, strikes, zapDown } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -100,7 +100,7 @@ describe('ICE pursuit binding (#347)', () => {
 
   it('slide success relocates only the bound pursuer; a same-name node on another floor is untouched', async () => {
     const { campaign, read } = await startDive([[ice('Skunk', 'skunk', 'active')], [ice('Skunk', 'skunk', 'active')]], ['Skunk']);
-    const res = await service.slidePastICE(campaign.id, 50, () => 1);
+    const res = await service.slidePastICE(campaign.id, {}, seesItComing());
     expect(res.success).toBe(true);
     const floors = read().netrun_state.floors;
     expect(floors[0].ice.map((n: ICENode) => n.status)).toEqual(['bypassed']);
@@ -211,7 +211,7 @@ describe('ICE identity and pursuit (#369)', () => {
 
     it('P4: a successful slide relocates only the bound pursuer and ends only its pursuit', async () => {
       const ctx = await layoutA();
-      const res = await service.slidePastICE(ctx.id, 50, () => 1);
+      const res = await service.slidePastICE(ctx.id, {}, seesItComing());
       expect(res.success).toBe(true);
       const netrun = ctx.read().netrun_state as unknown as Netrun & { pursuing_ice: string[] };
       expect(netrun.floors[1].ice.map((n) => n.id)).toEqual(['ice-0-0']);
@@ -277,7 +277,7 @@ describe('ICE identity and pursuit (#369)', () => {
       expect(timedOf(ctx).map((e) => `${e.source.split('/').at(-1)}:${e.stat}`)).toEqual(['ice-0-0:INT', 'ice-0-0:REF', 'ice-0-0:DEX']); // on the character (#570)
       // d10 of 5 for the player: the total is exactly 5 + the Interface rank.
       const rank = ctx.read().netrun_state.interface_rank as number;
-      const res = await service.slidePastICE(ctx.id, undefined, () => 5);
+      const res = await service.slidePastICE(ctx.id, {}, () => 5);
       expect(res.playerTotal).toBe(5 + rank);
       expect(res.log).not.toContain('INT');
     });
@@ -389,7 +389,7 @@ describe('ICE identity and pursuit (#369)', () => {
     it('L7: once pursuit ends the stored list is empty, so a reload does not re-flag a same-name node', async () => {
       const ctx = await layoutA(1);
       await zapDown(service, TEST_DIR, ctx.id);
-      await service.slidePastICE(ctx.id, 50, () => 1);
+      await service.slidePastICE(ctx.id, {}, seesItComing());
       expect(ctx.read().netrun_state.pursuing_ice).toEqual([]);
       const ws = ctx.read();
       ws.netrun_state.floors[2].ice.push(skunk() as unknown as Record<string, unknown>);

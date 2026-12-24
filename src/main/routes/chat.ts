@@ -305,6 +305,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       net_actions_per_turn: netrunState.net_actions_per_turn,
       ...(netrunState.turn_action ? { turn_action: netrunState.turn_action } : {}),
       ...(netrunState.blind_in_meatspace ? { blind_in_meatspace: true } : {}),
+      ...(netrunState.slide_failed_this_turn ? { slide_used: true } : {}),
       brain_damage: netrunState.brain_damage,
       pursuing_ice: netrunState.pursuing_ice,
       // #395: every pursuer acts; the GM sees the first 20 names (pursuing_ice) and the count of the rest
@@ -325,7 +326,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ...(files?.length ? { files: files.length } : {}),
         ...(controls?.length ? { controls: controls.length } : {}),
       })),
-      encounter_log: netrunState.encounter_log.slice(-10),
+      encounter_log: netrunState.encounter_log.slice(-20),
       ...(archHistory ? { dive_history: archHistory } : {}),
       };
     })() : isBurning(netrunState, inventoryCharId)

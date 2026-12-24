@@ -154,9 +154,8 @@ describe('meeting Black ICE (Core PDF p.206)', () => {
 
   it('ICE slid past lies in wait again: coming back is a new ambush', async () => {
     const id = await dive([node('skunk')], []);
-    expect((await service.slidePastICE(id, 50, seq(2))).success).toBe(true);
-    expect((await run(id)).floors[0].ice[0]).toMatchObject({ status: 'bypassed', met: 1 }); // met all the same (#568)
-    await service.navigateToFloor(id, 1, seq());
+    expect((await service.slidePastICE(id, {}, seq(9, 2))).success).toBe(true);
+    expect(await run(id)).toMatchObject({ current_floor: 1, floors: [{ ice: [{ status: 'bypassed', met: 1 }] }, {}] }); // met all the same (#568)
     const back = await service.navigateToFloor(id, 0, seq(9, 2));
     expect(back.encounter_log.filter((l) => l.startsWith('AMBUSH'))).toHaveLength(2);
     expect(back.floors[0].ice[0]).toMatchObject({ status: 'active', met: 2 });

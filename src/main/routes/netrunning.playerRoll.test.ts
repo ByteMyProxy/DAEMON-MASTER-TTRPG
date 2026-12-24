@@ -23,16 +23,31 @@ afterEach(() => { vi.restoreAllMocks(); });
 const post = (path: string, body: Record<string, unknown>) => request(app).post(`/api/netrunning/${path}/${CAMPAIGN}`).send(body);
 
 describe('netrunning playerRoll bounds (#652)', () => {
-  it('slide totals from -40 to 60 reach the service unchanged; without one the server rolls', async () => {
-    for (const playerRoll of [-40, -3, 0, 60, undefined]) {
-      const res = await post('ice-action', { action: 'slide', playerRoll });
-      expect(res.body).toEqual({ result: RESULT, netrun_state: RUN });
-      expect(slide).toHaveBeenLastCalledWith(CAMPAIGN, playerRoll);
+  it('#572: a Slide names its target and its floor; a client total or a bad floor is refused', async () => {
+    const res = await post('ice-action', { action: 'slide', iceId: 'ice-0-1', floor: 2 });
+    expect(res.body).toEqual({ result: RESULT, netrun_state: RUN });
+    expect(slide).toHaveBeenLastCalledWith(CAMPAIGN, { iceId: 'ice-0-1', floor: 2 });
+    expect((await post('ice-action', { action: 'slide' })).status).toBe(200);
+    expect(slide).toHaveBeenLastCalledWith(CAMPAIGN, { iceId: undefined, floor: undefined });
+    slide.mockClear();
+    for (const extra of [{ playerRoll: 9 }, { playerRoll: null }, { floor: -1 }, { floor: 1.5 }, { floor: '1' }, { floor: null }, { iceId: 'x' }]) {
+      expect((await post('ice-action', { action: 'slide', ...extra })).status).toBe(400);
     }
+    expect(slide).not.toHaveBeenCalled();
+  });
+
+  it('#572: a Scanner check is rolled here: a total or a DV in the body is refused', async () => {
+    const answer = { roll: { total: 9 }, rank: 4, architectures: [{ name: 'net' }] };
+    const scan = vi.spyOn(netrunningService, 'scan').mockResolvedValue(answer as never);
+    expect((await post('abilities/scanner', {})).body).toEqual(answer);
+    for (const body of [{ playerRoll: 60 }, { targetRoll: 1 }]) expect((await post('abilities/scanner', body)).status).toBe(400);
+    expect(scan.mock.calls).toEqual([[CAMPAIGN]]);
+    expect((await request(app).post('/api/netrunning/abilities/scanner/nope').send({})).status).toBe(400);
+    expect(ability).not.toHaveBeenCalled();
   });
 
   it.each([-41, 61, 2.5, null, '7'])('a check total of %j is refused', async (playerRoll) => {
-    for (const [path, extra] of [['ice-action', { action: 'slide' }], ['abilities/backdoor', { targetRoll: 5 }]] as const) {
+    for (const [path, extra] of [['abilities/cloak', { targetRoll: 5 }]] as const) {
       const res = await post(path, { ...extra, playerRoll });
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ error: CHECK });
@@ -60,9 +75,9 @@ describe('netrunning playerRoll bounds (#652)', () => {
   });
 
   it('abilities take a negative total; a bad targetRoll is refused', async () => {
-    expect((await post('abilities/backdoor', { playerRoll: -3, targetRoll: 12 })).status).toBe(200);
-    expect(ability).toHaveBeenLastCalledWith(CAMPAIGN, 'backdoor', -3, 12);
-    const bad = await post('abilities/backdoor', { playerRoll: 5, targetRoll: 61 });
+    expect((await post('abilities/cloak', { playerRoll: -3, targetRoll: 12 })).status).toBe(200);
+    expect(ability).toHaveBeenLastCalledWith(CAMPAIGN, 'cloak', -3, 12);
+    const bad = await post('abilities/cloak', { playerRoll: 5, targetRoll: 61 });
     expect(bad.status).toBe(400);
     expect(bad.body).toEqual({ error: 'targetRoll must be a whole number between -40 and 60' });
   });
