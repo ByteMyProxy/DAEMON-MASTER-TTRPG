@@ -207,6 +207,11 @@ it('a pursuer can be slid past on a floor that already holds ten Black ICE', asy
   expect((await run(id)).floors[1].ice).toHaveLength(11);
 });
 
+it('an Architecture with more than ten Black ICE on one floor cannot be entered', async () => {
+  const id = await campaign(['1', ...Array.from({ length: 11 }, () => node('raven'))]);
+  await expect(freshDive(service, dir, id, 'net')).rejects.toMatchObject({ statusCode: 400, message: 'A floor holds at most 10 Black ICE' });
+});
+
 describe('jacking out and in again on one Turn', () => {
   it('does not give a second Slide; the next Turn does', async () => {
     const id = await dive(['1', node('hellhound')], ['2']);

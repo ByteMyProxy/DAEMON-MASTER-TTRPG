@@ -341,6 +341,7 @@ export class NetrunningService {
 
   /** Refuses (409) when any ICE node lacks complete in-range stats, or its catalog row a readable class (and dice, #566). */
   private assertIceUsable(floors: NetFloor[]): void {
+    if (floors.some((f) => f.ice.length > 10)) throw new ValidationError('A floor holds at most 10 Black ICE'); // a run may gather more (#572)
     if (floors.some(f => f.ice.some(n => !iceStatsComplete(n) || !iceReadable(this.gameDataService.getBlackICEByType(n.type))))) {
       throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     }
