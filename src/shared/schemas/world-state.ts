@@ -15,7 +15,7 @@ const NET_PROGRAM = {
     used_this_run: { type: 'boolean' as const },
     used_this_round: { type: 'boolean' as const },
     name: { type: 'string' as const, maxLength: 100 },
-    type: { type: 'string' as const, enum: ['booster', 'defender', 'attacker', 'anti_program', 'anti_personnel', 'hardware'] },
+    type: { type: 'string' as const, enum: ['booster', 'defender', 'attacker', 'black_ice', 'anti_program', 'anti_personnel', 'hardware'] },
     active: { type: 'boolean' as const },
     rez_cost: { type: 'number' as const, minimum: 0, maximum: 1000 },
     rez: {
@@ -27,7 +27,14 @@ const NET_PROGRAM = {
       additionalProperties: false
     },
     slots: { type: 'number' as const, minimum: 0, maximum: 20 },
-    status: { type: 'string' as const, enum: ['ready', 'rezzed', 'deactivated', 'derezzed', 'spent', 'destroyed'] }
+    status: { type: 'string' as const, enum: ['ready', 'rezzed', 'deactivated', 'derezzed', 'spent', 'destroyed'] },
+    lies_on: { type: 'string' as const, maxLength: 10 },
+    sent: {
+      type: 'object' as const,
+      required: ['target', 'met'] as const,
+      properties: { target: { type: 'string' as const, maxLength: 40 }, met: { type: 'integer' as const, minimum: 1, maximum: 100000 } },
+      additionalProperties: false
+    }
   },
   additionalProperties: false
 };

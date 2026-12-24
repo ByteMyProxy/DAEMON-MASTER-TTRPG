@@ -66,7 +66,8 @@ interface NetrunningState {
   dropVirus: (campaignId: string) => Promise<void>;
   scan: (campaignId: string) => Promise<void>;
   takeMeatAction: (campaignId: string) => Promise<void>;
-  switchProgram: (campaignId: string, target: ProgramTarget, on: boolean) => Promise<void>;
+  /** `iceId`: whom own Black ICE is sent at (#578). */
+  switchProgram: (campaignId: string, target: ProgramTarget, on: boolean, iceId?: string) => Promise<void>;
   extinguishFire: (campaignId: string) => Promise<void>;
   /** #571: what the Backup Drive holds goes back on the deck, a Meat Action. */
   restorePrograms: (campaignId: string) => Promise<void>;
@@ -350,12 +351,12 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  switchProgram: async (campaignId, target, on) => {
+  switchProgram: async (campaignId, target, on, iceId) => {
     set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ netrun_state: NetrunState }>(
         `/api/netrunning/${on ? 'rezz' : 'deactivate'}-program/${campaignId}`,
-        { programId: target.id, programName: target.name }
+        { programId: target.id, programName: target.name, ...(on && iceId !== undefined ? { iceId } : {}) }
       );
       applyDive(campaignId, data.netrun_state);
     } catch (err) {
@@ -581,7 +582,7 @@ export async function dispatchNetrunAction(
       const target = { name: parsed.payload?.program_name as string, ...(typeof progId === 'string' ? { id: progId } : {}) };
       const progStatus = parsed.payload?.status as string;
       if (progStatus === 'rezzed' || progStatus === 'deactivated') {
-        await store.switchProgram(campaignId, target, progStatus === 'rezzed');
+        await store.switchProgram(campaignId, target, progStatus === 'rezzed', isFoeId(parsed.payload?.ice_id) ? parsed.payload.ice_id : undefined);
       } else {
         await store.fetchState(campaignId);
       }

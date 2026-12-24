@@ -28,7 +28,7 @@ export type NetRating = typeof NET_RATINGS[number];
 export const DEFAULT_NET_RATING: NetRating = 'standard';
 export const isNetRating = (v: unknown): v is NetRating => (NET_RATINGS as readonly unknown[]).includes(v);
 
-export type ProgramType = 'booster' | 'defender' | 'attacker' | 'anti_program' | 'anti_personnel' | 'hardware';
+export type ProgramType = 'booster' | 'defender' | 'attacker' | 'black_ice' | 'anti_program' | 'anti_personnel' | 'hardware';
 
 export type FloorType = 'password' | 'file' | 'control_node' | 'black_ice' | 'demon' | 'empty';
 
@@ -115,6 +115,9 @@ export interface ActiveProgram {
   status?: 'ready' | 'rezzed' | 'deactivated' | 'derezzed' | 'spent' | 'destroyed';
   used_this_run?: boolean;    // a once-per-Netrun copy that was used (Core PDF p.204)
   used_this_round?: boolean;  // a Booster or Defender activated this Round (Core PDF p.202: once per Round and copy)
+  // The runner's own Black ICE while it runs (#578, Core PDF p.206), one of the two:
+  lies_on?: string;                         // the level of the floor it lies in wait on
+  sent?: { target: string; met: number };   // the enemy it hunts and its place in the Initiative Queue
 }
 
 /** A piece of cyberdeck hardware in a run (#571): never a program, so nothing in the NET can hit it. */

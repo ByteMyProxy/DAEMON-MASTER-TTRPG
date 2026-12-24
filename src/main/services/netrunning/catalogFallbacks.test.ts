@@ -122,9 +122,9 @@ describe('deriveActivePrograms', () => {
   it("empty lookup, ['Sword','Ghost','Zetatech']", () => {
     expect(deriveActivePrograms(['Sword', 'Ghost', 'Zetatech'], () => undefined)).toEqual({ programs: [], hardware: [], unknown: 3 });
   });
-  it('black_ice catalog entry maps to type attacker', () => {
+  it('own Black ICE stays Black ICE (#578)', () => {
     const ice: NetrunnerProgram = { name: 'Asp', type: 'black_ice', cost: 100, slot_cost: 2, stats: { per: 4, spd: 6, atk: 2, def: 2, rez: 15 } };
-    expect(deriveActivePrograms(['Asp'], () => ice).programs[0].type).toBe('attacker');
+    expect(deriveActivePrograms(['Asp'], () => ice).programs[0].type).toBe('black_ice');
   });
   it('hardware is no program (#571)', () => {
     const box = { name: 'Box', type: 'hardware', cost: 100, slot_cost: 2 } as NetrunnerProgram;

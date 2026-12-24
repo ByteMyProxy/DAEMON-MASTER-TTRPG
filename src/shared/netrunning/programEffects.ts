@@ -74,6 +74,16 @@ export function iceReadable(row: NetrunnerProgram | undefined | null): boolean {
 }
 
 /**
+ * Why own Black ICE cannot be activated now, or null (#578, Core PDF p.206). Outside combat it lies in wait; in combat it needs an
+ * enemy to go after, and Anti-Personnel Black ICE has none until the NET holds enemy Netrunners (#579).
+ */
+export function ownIceProblem(row: NetrunnerProgram | undefined | null, hasTarget: boolean, fighting: boolean): string | null {
+  if (!hasTarget && !fighting) return null;
+  if (iceClass(row) === 'anti-personnel') return NETRUN_ERRORS.ICE_PERSONNEL;
+  return hasTarget ? null : NETRUN_ERRORS.ICE_NEEDS_TARGET;
+}
+
+/**
  * Why a copy cannot attack Black ICE now, or null (Core PDF p.202, p.204). Its class, ATK and dice come from the
  * catalog; a gap there is a refusal, never a made-up number (#252). Own Black ICE is not an Attacker (#578).
  */

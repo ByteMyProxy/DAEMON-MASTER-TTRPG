@@ -7,7 +7,8 @@ import type { Root } from 'react-dom/client';
 import { ProgramLoadout } from './ProgramLoadout';
 import { NETRUN_ERRORS } from '@shared/netrunning/rules';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
-import { SYN_HARDWARE } from '@shared/data/__fixtures__/syntheticCatalog';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { SYN_HARDWARE, SYN_ICE } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { ActiveProgram } from '@shared/types/netrun';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,6 +51,43 @@ describe('ProgramLoadout', () => {
       program('p3', { type: 'hardware' }), program('p4', { status: 'destroyed' }),
     ]);
     expect(buttons().map((b) => b.getAttribute('aria-label'))).toEqual(['Deactivate [EXAMPLE] Wall']);
+  });
+
+  it('own Black ICE is sent at the enemy the runner aims at, or lies in wait, and says what it does (#578)', () => {
+    const own = (id: string, over: Partial<ActiveProgram> = {}) => program(id, { name: '[EXAMPLE] Hound', type: 'black_ice', slots: 2, ...over });
+    const draw = (programs: ActiveProgram[], prey: { name: string } | null, fighting = false) => act(() => {
+      root.render(createElement(ProgramLoadout, {
+        programs, prey, fighting, enemyName: (id: string) => (id === 'ice-0-1' ? '[EXAMPLE] Raven' : undefined), blocked: null, onSwitch, slotsUsed: 0, totalSlots: 7,
+      }));
+    });
+    draw([own('p1')], null);
+    expect([buttons()[0].textContent, buttons()[0].title]).toEqual(['LURK', 'Let it lie in wait on this floor (1 NET Action)']);
+    draw([own('p1')], { name: '[EXAMPLE] Raven' });
+    expect([buttons()[0].textContent, buttons()[0].title]).toEqual(['SEND', 'Send it at [EXAMPLE] Raven (1 NET Action)']);
+    draw([
+      own('p1', { status: 'rezzed', lies_on: '3a' }), own('p2', { status: 'rezzed', sent: { target: 'ice-0-1', met: 2 } }),
+      own('p3', { status: 'rezzed', sent: { target: 'ice-9-9', met: 1 } }),
+    ], null);
+    expect(buttons().map((b) => b.textContent)).toEqual(['OFF', 'OFF', 'OFF']);
+    for (const text of ['Lies in wait on floor 3a', 'Hunts [EXAMPLE] Raven', 'Its target is down']) expect(container.textContent).toContain(text);
+  });
+
+  it('own Black ICE that the server would refuse says why: no enemy in a fight, or a hunter of Netrunners (#578)', () => {
+    setCatalogSnapshot({ programs: [SYN_ICE.killer, SYN_ICE.wisp] } as never);
+    const draw = (name: string, prey: { name: string } | null, fighting: boolean) => {
+      act(() => {
+        root.render(createElement(TooltipProvider, null, createElement(ProgramLoadout, {
+          programs: [program('p1', { name, type: 'black_ice' })], prey, fighting, blocked: null, onSwitch, slotsUsed: 0, totalSlots: 7,
+        })));
+      });
+      return [buttons()[0].textContent, buttons()[0].disabled ? buttons()[0].title : null];
+    };
+    const foe = { name: '[EXAMPLE] Raven' };
+    expect(draw(SYN_ICE.killer.name, null, true)).toEqual(['SEND', NETRUN_ERRORS.ICE_NEEDS_TARGET]);
+    expect(draw(SYN_ICE.killer.name, foe, true)).toEqual(['SEND', null]);
+    expect(draw(SYN_ICE.wisp.name, foe, false)).toEqual(['SEND', NETRUN_ERRORS.ICE_PERSONNEL]);
+    expect(draw(SYN_ICE.wisp.name, null, false)).toEqual(['LURK', null]);
+    setCatalogSnapshot({});
   });
 
   it('a second Defender copy waits for the first; one used up in this Netrun can only be switched off (#564)', () => {

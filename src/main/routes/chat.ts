@@ -1,5 +1,5 @@
 import { iceQueue, isBurning, passwordCloses } from '../../shared/netrunning/rules.js';
-import { DEFAULT_NET_RATING, type NetFloor } from '../../shared/types/netrun.js';
+import { DEFAULT_NET_RATING, type NetrunState } from '../../shared/types/netrun.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
@@ -57,17 +57,17 @@ function combatName(name: string): string {
  * the round, the active combatant's name and up to 30 rolled rows in queue order. Non-fatal: any failure reads as
  * Roleplaying Time.
  */
-function turnSummary(svc: ServiceRequest['services'], campaignId: string, netFloors: readonly NetFloor[]): Record<string, unknown> {
+function turnSummary(svc: ServiceRequest['services'], campaignId: string, run: Pick<NetrunState, 'floors' | 'programs'>): Record<string, unknown> {
   try {
     const view = svc.encounterService.getActive(campaignId);
     if (view === null) return { time: 'Roleplaying Time' };
     const byId = new Map(view.combatants.map((c) => [c.id, c]));
     const active = view.active_combatant_id !== null ? byId.get(view.active_combatant_id) : undefined;
-    const queue: Array<{ name: string; initiative: number | null; defeated: boolean }> = [];
+    const queue: Array<{ name: string; initiative: number | null; defeated: boolean; players_own_black_ice?: true }> = [];
     // #562: Black ICE the runner has met is on top of the queue
     const rolled = view.combatants.flatMap((c) => c.initiative ?? []);
-    for (const ice of view.round === null ? [] : iceQueue(netFloors, rolled.length > 0 ? Math.max(...rolled) : null).slice(0, ICE_QUEUE_MAX)) {
-      queue.push({ name: combatName(ice.name), initiative: ice.initiative, defeated: false });
+    for (const ice of view.round === null ? [] : iceQueue(run.floors, rolled.length > 0 ? Math.max(...rolled) : null, run.programs).slice(0, ICE_QUEUE_MAX)) {
+      queue.push({ name: combatName(ice.name), initiative: ice.initiative, defeated: false, ...(ice.own ? { players_own_black_ice: true as const } : {}) });
     }
     for (const id of view.order.slice(0, COMBAT_QUEUE_MAX)) {
       const c = byId.get(id);
@@ -313,8 +313,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       // #395: every pursuer acts; the GM sees the first 20 names (pursuing_ice) and the count of the rest
       ...(pursuitMore > 0 ? { pursuing_ice_more: pursuitMore } : {}),
       status_effects: netrunState.status_effects,
-      programs: netrunState.programs.map(({ id, name, type, status, rez, used_this_round, used_this_run }) => ({
+      programs: netrunState.programs.map(({ id, name, type, status, rez, used_this_round, used_this_run, lies_on, sent }) => ({
         id, name, type, status, rez, ...(used_this_round ? { used_this_round: true } : {}), ...(used_this_run ? { used_this_run: true } : {}),
+        ...(lies_on !== undefined ? { lies_in_wait_on: lies_on } : {}), ...(sent ? { hunts: sent.target } : {}),
       })),
       ...(netrunState.hardware?.length ? { hardware: netrunState.hardware.map((h) => h.name) } : {}),
       ...(netrunState.saved_programs?.length ? { saved_programs: netrunState.saved_programs.map((p) => p.name) } : {}),
@@ -479,7 +480,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
       ...(beatChart                    ? { beat_chart: beatChart }           : {}),
-      combat: turnSummary(svc, campaignId, netrunState?.active ? netrunState.floors : []),
+      combat: turnSummary(svc, campaignId, netrunState?.active ? netrunState : { floors: [], programs: [] }),
     });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(

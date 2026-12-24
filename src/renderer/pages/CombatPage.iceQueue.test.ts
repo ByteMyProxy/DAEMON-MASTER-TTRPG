@@ -60,6 +60,12 @@ describe('Black ICE in the tracker', () => {
     expect(rows()).toEqual([]);
   });
 
+  it('marks the player\'s own Black ICE while it hunts (#578)', () => {
+    const own = { id: 'p1', name: '[EXAMPLE] Mine', type: 'black_ice', status: 'rezzed', sent: { target: 'i1', met: 2 } };
+    act(() => { useNetrunningStore.setState({ state: { ...dive(true), programs: [own] } as unknown as NetrunState }); root.render(createElement(Harness)); });
+    expect(rows()).toEqual(['14[EXAMPLE] MineYour Black ICE', '13[EXAMPLE] HoundBlack ICE']);
+  });
+
   it('calls a Demon a Demon (#576)', () => {
     const state = { active: true, floors: [{ ice: [], demon: { id: 'demon-0', name: '[EXAMPLE] Gremlin', status: 'active', met: 1 } }] } as unknown as NetrunState;
     act(() => { useNetrunningStore.setState({ state }); root.render(createElement(Harness)); });
