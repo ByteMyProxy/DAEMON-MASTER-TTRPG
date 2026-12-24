@@ -130,6 +130,28 @@ describe('the shop', () => {
     expect(note()).toBe(SHOP_ERRORS.NO_CHARACTER);
   });
 
+  it('money that came in elsewhere counts as soon as the player is back at the shop; exactly enough is enough', async () => {
+    balance = 139;
+    await show();
+    await set('Name of the new Architecture', 'x');
+    balance = 140;
+    await act(async () => { container.querySelector('[data-testid=shop]')!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })); });
+    expect(note()).toBeUndefined();
+    expect(button('Buy for').disabled).toBe(false);
+  });
+
+  it('a floor name of spaces or markup only is not sent', async () => {
+    await show();
+    await set('Name of the new Architecture', 'x');
+    await set('Floor 1 type', 'control_node');
+    await set('Floor 1 name', ' ');
+    await set('Floor 2 type', 'file');
+    await set('Floor 2 name', '<>');
+    post.mockResolvedValue({ balance });
+    await click(button('Buy for'));
+    expect(post.mock.calls[0][1].floors).toEqual([{ type: 'control_node', dv: 5 }, { type: 'file', dv: 5 }]);
+  });
+
   it('a refusal shows a known text only, and keeps the design', async () => {
     await show();
     await set('Name of the new Architecture', 'x');
@@ -168,5 +190,16 @@ describe('the list in the Architecture window', () => {
     expect(del).toHaveBeenCalledTimes(2);
     await click(button('▸ Buy your own'));
     expect(button('Buy for')).toBeDefined();
+    await set('Name of the new Architecture', 'x');
+    expect(button('Buy for').disabled).toBe(false);
+    const reads = () => get.mock.calls.filter(([url]) => (url as string).endsWith(`${CHAR}/balance`)).length;
+    const lists = () => get.mock.calls.filter(([url]) => (url as string).includes('architectures')).length;
+    const before = [reads(), lists()];
+    post.mockResolvedValue({ balance });
+    await click(button('Buy for'));
+    expect(reads()).toBe(before[0] + 2); // the shop's own balance and the shared one
+    expect(lists()).toBe(before[1] + 1);
+    await act(async () => { useCharacterStore.setState({ campaignCharacterId: null, sourceCharacterId: CHAR } as never); });
+    expect(container.textContent).toContain(SHOP_ERRORS.NO_CHARACTER);
   });
 });

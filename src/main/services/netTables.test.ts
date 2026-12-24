@@ -167,6 +167,7 @@ describe('price tables (#585)', () => {
     ['a gap between bands', BANDS.filter((_, i) => i !== 3)], ['a band the wrong way round', swap(BANDS, 2, '| 4 to 2 | 1 | Yes | 70eb |')],
     ['no maximum', swap(BANDS, 2, '| 2 to 4 | | Yes | 70eb |')], ['two maximums', swap(BANDS, 2, '| 2 to 4 | 1 2 | Yes | 70eb |')],
     ['nothing about carrying it', swap(BANDS, 2, '| 2 to 4 | 1 | maybe | 70eb |')], ['no price', swap(BANDS, 2, '| 2 to 4 | 1 | Yes | 70 |')],
+    ['a stray cell', swap(BANDS, 2, '| 2 to 4 | 1 | Yes | sale | 70eb |')],
     ['two prices', swap(BANDS, 2, '| 2 to 4 | 1 | Yes | 70eb 80eb |')], ['a price of nothing', swap(BANDS, 2, '| 2 to 4 | 1 | Yes | 0eb |')],
     ['a price over the cap', swap(FEATURES, 5, '| DV17 | 1,000,001eb |')], ['a misprinted price', swap(FEATURES, 5, '| DV17 | 1,00eb |')],
     ['a DV twice', swap(FEATURES, 3, '| DV5 | 40eb |')], ['a DV without its letters', swap(FEATURES, 3, '| 9 | 40eb |')], ['more text in a row', swap(COUNTERS, 3, '| DV11 or so | 220eb |')],

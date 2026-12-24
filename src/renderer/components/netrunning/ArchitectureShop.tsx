@@ -9,9 +9,16 @@ import {
   MAX_SHOP_FLOORS, MAX_SHOP_ICE, SHOP_ERRORS, SHOP_FLOOR_TYPES, SHOP_LABELS, quoteArchitecture, readShopPrices, shopDemons, shopIce,
   type ShopFloor, type ShopFloorType,
 } from '@shared/netrunning/architecturePrice'
+import { plainText } from '@shared/netrunning/abilities'
 import { isDefenseRow, loadoutOptions, readDefenseRow } from '@shared/netrunning/defenseStats'
 
 const FIELD = 'bg-[#030810] border border-[#152233] rounded-sm px-1.5 py-1 text-[#D4EEF8] focus:border-[#1E3D5C] focus:outline-none'
+/** A name that is only spaces or markup is no name: the server would refuse the whole design for it. */
+const withoutBlankName = (floor: ShopFloor): ShopFloor => {
+  if (floor.name === undefined || plainText(floor.name, 100) !== '') return floor
+  const { name: _blank, ...rest } = floor
+  return rest
+}
 const SMALL_BUTTON = 'px-1.5 py-1 rounded-sm border border-[#152233] text-[#8BBFD4] hover:border-[#00BFFF] disabled:opacity-30 disabled:cursor-not-allowed'
 const eb = (n: number) => `${n.toLocaleString('en-US')}eb`
 
@@ -73,7 +80,7 @@ export function ArchitectureShop({ campaignId, characterId, onBought }: { campai
   const buy = async () => {
     if ('problem' in quote || reason !== null) return
     setMessage(null)
-    const refusal = await buyArchitecture(campaignId, slug, floors, quote.total)
+    const refusal = await buyArchitecture(campaignId, slug, floors.map(withoutBlankName), quote.total)
     setReads((n) => n + 1)
     if (refusal !== null) { setMessage(refusal); return }
     setDesign([])
@@ -90,8 +97,13 @@ export function ArchitectureShop({ campaignId, characterId, onBought }: { campai
       />
     )
   }
+  // Money also changes elsewhere (the GM pays, a sale): read it again when the player comes back to the shop
+  const readBalance = () => setReads((n) => n + 1)
   return (
-    <div className="flex flex-col gap-2">
+    <div
+      data-testid="shop" className="flex flex-col gap-2" onPointerEnter={readBalance}
+      onFocus={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) readBalance() }}
+    >
       <p className="text-[11px] text-[#8BBFD4]">
         Sold only at a Night Market with Personal Electronics, run by a Fixer of Rank 4 or higher. Whether one is at hand is the GM's call. Floors cannot be added later.
       </p>

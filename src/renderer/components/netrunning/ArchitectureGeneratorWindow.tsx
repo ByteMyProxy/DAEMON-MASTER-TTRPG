@@ -39,6 +39,7 @@ export function ArchitectureGeneratorWindow() {
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
   // #658: the decks owned now, not the ones bought at creation (gear only when the character has no inventory).
   const characterId = useCharacterStore((s) => s.campaignCharacterId ?? s.sourceCharacterId)
+  const campaignCharacterId = useCharacterStore((s) => s.campaignCharacterId) // the server sells to this one only (#585)
   const { rows, status: rowsStatus } = useInventoryRows(characterId)
   const cyberdecks = useMemo(
     () => jackInDecks(rowsStatus === 'idle' ? undefined : rows, gear, getProgramByName, cachedCyberwareLookup(getCyberware())),
@@ -290,10 +291,10 @@ export function ArchitectureGeneratorWindow() {
           </button>
           {shopOpen && (
             <ArchitectureShop
-              key={campaignId} campaignId={campaignId} characterId={characterId}
+              key={campaignId} campaignId={campaignId} characterId={campaignCharacterId}
               onBought={(name) => {
                 setSelectedArchitecture(name)
-                if (characterId) void useInventoryStore.getState().refreshBalance(characterId)
+                if (campaignCharacterId) void useInventoryStore.getState().refreshBalance(campaignCharacterId)
               }}
             />
           )}

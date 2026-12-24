@@ -88,6 +88,7 @@ describe('buying a NET Architecture', () => {
   it.each<[string, () => Promise<unknown>, string]>([
     ['too little money', () => { inventory.adjustBalance(V, -4000, 'spent'); return buy(); }, 'Insufficient funds'],
     ['another price than the player saw', () => buy('home', HOME, PRICE - 1), SHOP_ERRORS.PRICE_CHANGED],
+    ['a price that has fallen since', () => buy('home', HOME, PRICE + 1), SHOP_ERRORS.PRICE_CHANGED],
     ['a design that is not sold', () => buy('home', [{ type: 'empty' }], 70), SHOP_ERRORS.FLOORS],
     ['a design that cannot be read', () => buy('home', [{ type: 'empty', cost: 0 }], 0), SHOP_ERRORS.DESIGN],
     ['a bad name', () => buy('../home'), 'Architecture name must be'],
@@ -119,6 +120,16 @@ describe('buying a NET Architecture', () => {
     fs.chmodSync(path.dirname(file('home')), 0o700);
     expect(balance()).toBe(5000);
     expect(inventory.getTransactions(V).map((t) => [t.type, t.amount]).slice(0, 2).sort()).toEqual([['adjustment', PRICE], ['purchase', -PRICE]]);
+  });
+
+  it('what an older Architecture of that name left in Meatspace is gone after a purchase', async () => {
+    await buy();
+    await service.setDefense(id, { architecture: 'home', defense: '[EXAMPLE] Fixed Gun', off: true });
+    expect((await service.getDefenses(id, true)).filter((d) => d.off)).toHaveLength(1);
+    fs.unlinkSync(file('home')); // the file went, not through the app
+    inventory.adjustBalance(V, 5000, 'more');
+    await buy();
+    expect((await service.getDefenses(id, true)).filter((d) => d.off)).toEqual([]);
   });
 
   it('a refund that fails too is logged, and the first error is the answer', async () => {
