@@ -2,6 +2,7 @@
 // Invented [EXAMPLE] data only.
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
+import fs from 'fs/promises';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { app, campaignManager, db, gameDataService, inventoryService, netrunningService } from '../server.js';
@@ -113,4 +114,21 @@ describe('installing and passing hours', () => {
     expect((await request(app).get(`/api/netrunning/loadout/${s.id}`)).status).toBe(404);
     expect((await request(app).put(`/api/netrunning/loadout/${s.id}`).send({ deck: 'a', programs: [] })).status).toBe(404);
   });
+});
+
+it('#570: hours do not finish an install when the world state cannot be saved; the sheet carries the lowered STATs until then', async () => {
+  const s = await scene();
+  await s.call('install', { deckId: s.deck });
+  const file = path.join(getDataDir(), 'campaigns', s.id, 'world-state.json');
+  const world = JSON.parse(await fs.readFile(file, 'utf8'));
+  world.character.timed_penalties = [{ stat: 'REF', value: 3, source: 'net/ice-0-0', label: '[EXAMPLE] ICE' }];
+  await fs.writeFile(file, JSON.stringify({ ...world, corpo_heat: 'broken' }));
+  expect((await pass(s.id, 1)).status).toBe(400);
+  expect((await request(app).post('/api/game/rest').send({ campaign_id: s.id, pushed: false })).status).toBe(400);
+  expect(job(inventoryService.getInventory(s.character), s.wall)).toBe('install');
+  await fs.writeFile(file, JSON.stringify(world));
+  const sheet = async () => JSON.stringify((await request(app).get(`/api/game/character/${s.id}`)).body);
+  expect(await sheet()).toContain('timed_penalties');
+  expect((await pass(s.id, 1)).status).toBe(200);
+  expect(await sheet()).not.toContain('timed_penalties');
 });

@@ -198,7 +198,7 @@ NETRUN_ACTION-->
 - `ice_name` must match the exact `name` field from `floors[].ice[]` in world state. Whenever you target a specific node, also send `ice_id`, copied exactly from that node's `floors[].ice[].id` (two ICE can share a name; the id tells them apart).
 - **Pursuing ICE attacks at the start of each Round** like any other, wherever the runner is; it can miss. Narrate as relentless, escalating pressure.
 - `floors[].ice[].pursuing: true` marks each ICE that is chasing, and the `pursuing_ice` array lists their names (one entry per chasing ICE, so a name can appear twice). Read them, and the `ICE ATTACK:` lines, before narrating a new Round.
-- `status_effects[].source` is the id of the ICE that caused the effect (e.g. `ice-0-1` or `ice-0-1:INT`); match it against `floors[].ice[].id`. Older saves may still show an ICE name there.
+- `status_effects[].source` is the id of the ICE that caused the effect (e.g. `ice-0-1`); match it against `floors[].ice[].id`. Older saves may still show an ICE name there. A STAT lowered by a Liche or a Scorpion is not listed here: it is on the character (`timed_penalties`) for one hour and the app applies it.
 
 **Cyberdeck fire:**
 - `cyberdeck_fire` is a physical status effect applied when Hellhound hits. It burns at the end of each of the player's Turns until they put it out with a Meat Action. Neither a derezzed Hellhound nor leaving the NET puts it out; out of the NET you see it as `netrun_state` with `active: false`.

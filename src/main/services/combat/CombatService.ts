@@ -40,6 +40,7 @@ import {
   cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat } from '../../../shared/combat/derivedStats.js';
+import { readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { carriedDamage, effectiveBody, healCarried, type BodyEffect } from '../../../shared/rules/derived.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../../shared/combat/damageErrors.js';
 import type { WeaponQuality, WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
@@ -696,7 +697,7 @@ export class CombatService {
     const wsPath = this.getWorldStatePath(campaignId);
     // Player attacker (target is then an NPC): base STAT, skill list and wound read here, outside the SQLite
     // transaction; the weapon row is checked here for fast refusals and, like the armor penalty, re-read inside it
-    let playerAttack: { baseStat: number; skills: SkillLookup; wound: WoundState } | null = null;
+    let playerAttack: { baseStat: number; skills: SkillLookup; wound: WoundState; timed: TimedPenalty[] } | null = null;
     let weapon0: AttackWeapon | null = null;
     if (attacker0.kind === 'player' || target0.kind === 'player') {
       const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
@@ -715,6 +716,7 @@ export class CombatService {
           baseStat: CombatService.statOrThrow(this.playerStat(state, statName)),
           skills: skillLookupFromList(this.playerSkillList(campaignId, state)),
           wound,
+          timed: readTimedPenalties(state.character.timed_penalties),
         };
       }
     } else {
@@ -831,7 +833,7 @@ export class CombatService {
           const armorPenalty = unitCharacterId !== null ? this.inventoryService.getArmorPenalty(unitCharacterId) : 0;
           side = {
             view: attacker,
-            stat: effectiveStat(statName, playerAttack.baseStat, { armorPenalty, wound: playerAttack.wound }),
+            stat: effectiveStat(statName, playerAttack.baseStat, { armorPenalty, wound: playerAttack.wound, timed: playerAttack.timed }),
             skill: attackSkillLevel(attackKind, weaponRow?.weapon.skill ?? req.weaponSkill, playerAttack.skills),
             wound: playerAttack.wound,
             armorPenalty,
@@ -889,9 +891,10 @@ export class CombatService {
         const wound = woundState(hp.current, hp.max);
         const defenderCharacterId = this.campaignManager.getCampaignCharacterId(campaignId);
         const armorPenalty = defenderCharacterId !== null ? this.inventoryService.getArmorPenalty(defenderCharacterId) : 0;
+        const timed = readTimedPenalties(state.character.timed_penalties);
         const effective = (name: 'REF' | 'DEX'): number | null => {
           const base = this.playerStat(state, name);
-          return base === null ? null : effectiveStat(name, base, { armorPenalty, wound });
+          return base === null ? null : effectiveStat(name, base, { armorPenalty, wound, timed });
         };
         const defender: Side = {
           view: target,
@@ -1246,13 +1249,12 @@ export class CombatService {
         }
 
         result = { reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [] };
-        const next = this.validateAndWrite(state);
+        const { next } = this.hoursPass(campaignId, state, Infinity); // a day is over, pushed or not
         // Installed cyberware armor recovers 1 SP per day of rest (Core p.409); a pushed rest recovers none
         if (!pushed) {
           const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
           if (characterId) result.armor_recovered = this.inventoryService.recoverCyberwareArmor(characterId);
         }
-        this.hoursPass(campaignId, Infinity); // a day is over, pushed or not
         return next;
       },
       DEFAULT_WORLD_STATE,
@@ -1278,10 +1280,16 @@ export class CombatService {
     if (isBurning(state.netrun_state, this.campaignManager.getCampaignCharacterId(campaignId))) throw new ConflictError(DECK_ERRORS.TIME_ON_FIRE);
   }
 
-  /** What passing hours do. The one place for it: a rest and `passTime` come here. */
-  private hoursPass(campaignId: string, hours: number): Pick<PassTimeResult, 'deck_jobs'> {
+  /**
+   * What passing hours do. The one place for it: a rest and `passTime` come here. The caller writes `next`; it is checked before
+   * the deck hours pass, which are saved at once.
+   */
+  private hoursPass(campaignId: string, state: WorldState, hours: number): Pick<PassTimeResult, 'deck_jobs'> & { next: WorldState } {
+    // Time passes in whole hours, and a Liche or Scorpion lowers a STAT for one (#570, Core PDF p.208)
+    if (state.character) delete state.character.timed_penalties;
+    const next = this.validateAndWrite(state);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-    return { deck_jobs: characterId ? this.inventoryService.passDeckHours(characterId, hours) : [] };
+    return { next, deck_jobs: characterId ? this.inventoryService.passDeckHours(characterId, hours) : [] };
   }
 
   /** #567: the player says that hours pass (the app has no clock). Not while jacked in or in combat. */
@@ -1292,8 +1300,9 @@ export class CombatService {
       this.getWorldStatePath(campaignId),
       (state) => {
         this.assertTimeCanPass(campaignId, state);
-        result = { hours, ...this.hoursPass(campaignId, hours) };
-        return state;
+        const { next, deck_jobs } = this.hoursPass(campaignId, state, hours);
+        result = { hours, deck_jobs };
+        return next;
       },
       DEFAULT_WORLD_STATE,
       this.dataDir,
@@ -1578,7 +1587,9 @@ export class CombatService {
     const baseRef = state.character ? initiativeRef(state.character.stats) : null;
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     const playerArmorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;
-    const playerRef = baseRef === null ? null : effectiveStat('REF', baseRef, { armorPenalty: playerArmorPenalty });
+    const playerRef = baseRef === null ? null : effectiveStat('REF', baseRef, {
+      armorPenalty: playerArmorPenalty, timed: readTimedPenalties(state.character?.timed_penalties),
+    });
     const view = await turn(() => this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty }));
     return state.character ? this.getEncounterView(campaignId) : view;
   }
@@ -1614,8 +1625,9 @@ export class CombatService {
     // #470: derived inputs the client shows (the server applies them on every roll)
     const armorPenalty = inventoryCharacterId ? this.inventoryService.getArmorPenalty(inventoryCharacterId) : 0;
     const wound = woundState(hp.current, hp.max);
-    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId) };
-    const effectiveOf = (name: 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY'): number | null => {
+    const timed = readTimedPenalties(state.character.timed_penalties);
+    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId), timed };
+    const effectiveOf = (name: 'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY'): number | null => {
       const base = this.playerStat(state, name);
       return base === null ? null : effectiveStat(name, base, ctx);
     };
@@ -1642,7 +1654,8 @@ export class CombatService {
       armor_penalty: armorPenalty,
       wound_state: wound,
       wound_penalty: woundActionPenalty(wound),
-      effective_stats: { REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
+      timed_penalties: timed,
+      effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
       weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId) : [],
     };
   }
@@ -1699,6 +1712,7 @@ export class CombatService {
     const stat = effectiveStat(opts.statName, baseStat, {
       armorPenalty, wound, humanity: opts.statName === 'EMP' ? this.playerHumanity(campaignId, state) : null,
       body: opts.statName === 'BODY' ? this.bodyEffects(campaignId) : [],
+      timed: readTimedPenalties(state.character.timed_penalties),
     });
     return {
       ...resolveSkillRoll(stat, opts.skill, applied, opts.dv, rng),

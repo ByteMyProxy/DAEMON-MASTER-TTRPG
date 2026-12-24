@@ -16,6 +16,7 @@ import { useInventoryRows } from '@/lib/useInventoryRows';
 import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
 import { trackerText } from '@/lib/trackers';
 import { inventoryArmorPenalty } from '@shared/combat/derivedStats';
+import { readTimedPenalties } from '@shared/combat/timedPenalties';
 import { woundState } from '@shared/combat/rules';
 import { inventoryBodyEffects } from '@shared/data/bodyEffects';
 import { complianceCyberwareLookup, snapshotCreationLookup } from '../create/compliance';
@@ -104,6 +105,7 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
   const maxHp = hp?.max ?? 0;
   const hpPct = maxHp > 0 ? (currentHp / maxHp) * 100 : 0;
   const hpBarColor = getHpColor(hpPct);
+  const timed = readTimedPenalties(character.timed_penalties);
   const patron = patronText(character.patron);
   const wound = Number.isFinite(hp?.current) && Number.isFinite(hp?.max) ? woundState(currentHp, maxHp) : null;
 
@@ -117,7 +119,7 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
           <div className="grid grid-cols-5 gap-1.5">
             {CHARACTER_STATS.map((stat) => {
               // Effective value: armor penalty and wounds (#653), EMP lowered by Humanity (#471); base when it differs
-              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: bodyEffects.working });
+              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: bodyEffects.working, timed });
               // #488: LUCK and EMP as current / maximum
               const tracker = stat === 'LUCK' ? trackers.luck : stat === 'EMP' ? trackers.emp : null;
               const value = tracker?.current ?? shown.value ?? undefined;

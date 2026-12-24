@@ -201,7 +201,8 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
   }
   const passHour = () => run(async () => {
     await apiClient.post('/api/game/pass-time', { campaign_id: campaignId, hours: 1 })
-    await fetchInventory(characterId!)
+    // An hour also ends what Black ICE did to a STAT (#570)
+    await Promise.all([fetchInventory(characterId!), useCombatStore.getState().fetchStatus(campaignId!)])
   })
 
   function actionsOf(row: DeckRow) {

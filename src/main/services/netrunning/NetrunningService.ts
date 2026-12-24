@@ -26,6 +26,7 @@ import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
 import { CombatService } from '../combat/CombatService.js';
 import { EncounterService } from '../combat/EncounterService.js';
+import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
@@ -51,16 +52,16 @@ export interface IceAttackResult {
 }
 
 /**
- * A derezzed node takes its Slide and STAT penalties with it. A fire, a Kraken's lock and a Wisp's penalty run out on their
- * own terms (Core PDF p.207-208). Older runs name the node, not its id.
+ * A derezzed node takes its Slide penalty with it. A fire, a Kraken's lock and a Wisp's penalty run out on their own terms
+ * (Core PDF p.207-208), and a lowered STAT is on the character (#570). Older runs name the node, not its id.
  */
 function withoutEffectsOf(effects: readonly NetStatusEffect[], ice: ICENode & { id: string }): NetStatusEffect[] {
-  const owned = (s: string) => [ice.id, ice.name].some((k) => s === k || s.startsWith(`${k}:`));
-  return effects.filter((e) => (e.type !== 'slide_penalty' && e.type !== 'stat_penalty') || !owned(e.source));
+  const owned = (s: string) => s === ice.id || s === ice.name;
+  return effects.filter((e) => e.type !== 'slide_penalty' || !owned(e.source));
 }
 
 /** What stays when a run collects more effects than the state holds: a full list never blocks a Turn. */
-const EFFECT_RANK: readonly NetStatusEffect['type'][] = ['cyberdeck_fire', 'movement_locked', 'net_actions_penalty', 'slide_penalty', 'stat_penalty'];
+const EFFECT_RANK: readonly NetStatusEffect['type'][] = ['cyberdeck_fire', 'movement_locked', 'net_actions_penalty', 'slide_penalty'];
 function capEffects(effects: NetStatusEffect[]): NetStatusEffect[] {
   if (effects.length <= MAX_STATUS_EFFECTS) return effects;
   return [...effects].sort((a, b) => EFFECT_RANK.indexOf(a.type) - EFFECT_RANK.indexOf(b.type)).slice(0, MAX_STATUS_EFFECTS);
@@ -85,6 +86,7 @@ const MAX_BRAIN_DAMAGE_TALLY = 1000;
 const MAX_HIT_AMOUNT = 1000;
 /** #472 Assumption 6: fixed encounter-log line when a dive hit finds no world-state character. */
 export const NO_CHARACTER_HP_LOG = 'No character: damage not applied to HP';
+const NO_CHARACTER_STAT_LOG = 'No character: no STAT lowered';
 
 const DEFAULT_WORLD_STATE: WorldState = {
   character: null,
@@ -412,7 +414,8 @@ export class NetrunningService {
       visited_floors: state.visited_floors ?? [state.current_floor ?? 0],
       net_actions_per_turn: state.net_actions_per_turn ?? 2,
       turn_number: state.turn_number ?? 1,
-      status_effects: state.status_effects ?? [],
+      // #570: before it, a lowered STAT was kept on the run and nothing read it
+      status_effects: (state.status_effects ?? []).filter((e) => e.type !== 'stat_penalty'),
       interface_rank: state.interface_rank ?? 1,
       floor_count: (raw as Record<string, unknown>).floor_count as number ?? floors.length,
       terminal_floor_levels: (raw as Record<string, unknown>).terminal_floor_levels as string[] ?? (floors.length > 0 ? [floors[floors.length - 1].level] : []),
@@ -771,6 +774,7 @@ Return ONLY the JSON array, no markdown fences.`;
       if (p.status === 'destroyed' && netrun.programs[i].status !== 'destroyed') this.loseProgram(campaignId, state, netrun, p);
     });
     const source = this.nodeId(ice);
+    if (hit.lowered.length > 0) this.lowerStats(state, netrun, ice, source, hit.lowered, hit.logLines);
     const burning = netrun.status_effects.some((e) => e.type === 'cyberdeck_fire');
     const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines, hit.updatedPrograms);
     const after: NetrunState = {
@@ -781,6 +785,18 @@ Return ONLY the JSON array, no markdown fences.`;
       encounter_log: [...netrun.encounter_log, ...(prefix === undefined ? hit.logLines : [`${prefix}: ${hit.logLines.join(' | ')}`])],
     };
     return hit.forceJackOut && netrun.active ? this.leaveUnsafely(campaignId, state, after, rng, source) : after;
+  }
+
+  /** #570: a lowered STAT is on the character: it lasts an hour, whatever happens to the run or the Black ICE. Changes `state`. */
+  private lowerStats(
+    state: WorldState, netrun: NetrunState, ice: ICENode, id: string, lowered: ReadonlyArray<Pick<TimedPenalty, 'stat' | 'value'>>, log: string[],
+  ): void {
+    if (!state.character) {
+      log.push(NO_CHARACTER_STAT_LOG);
+      return;
+    }
+    state.character.timed_penalties = addTimedPenalties(state.character.timed_penalties,
+      lowered.map((l) => ({ ...l, source: `${netrun.architecture_name}/${id}`, label: ice.name })));
   }
 
   /**
@@ -815,7 +831,7 @@ Return ONLY the JSON array, no markdown fences.`;
     nextTurn: number,
     rng?: RngFn,
     targetId?: string,
-  ): { brainDmg: number; logLines: string[]; statusEffects: NetStatusEffect[]; updatedPrograms: ActiveProgram[]; forceJackOut: boolean } {
+  ): { brainDmg: number; logLines: string[]; statusEffects: NetStatusEffect[]; updatedPrograms: ActiveProgram[]; forceJackOut: boolean; lowered: Pick<TimedPenalty, 'stat' | 'value'>[] } {
     // Reads ice.atk; a written run state is schema-complete, so this only fires on a hand-edited file
     if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     // Effects are keyed by the node id (#369), so same-name nodes keep separate effects; log lines keep the name
@@ -833,6 +849,7 @@ Return ONLY the JSON array, no markdown fences.`;
     let rawBrainDmg = 0;
     const logLines: string[] = [];
     const newStatusEffects: NetStatusEffect[] = [];
+    const lowered: Pick<TimedPenalty, 'stat' | 'value'>[] = [];
     let updatedPrograms = [...programs];
     let forceJackOut = false;
 
@@ -851,7 +868,7 @@ Return ONLY the JSON array, no markdown fences.`;
           : { ...p, status: left === 0 ? 'destroyed' : p.status, rez: p.rez && { ...p.rez, current: left } });
         logLines.push(`${ice.name} EFFECT: ${dealt} damage to ${target.name}${left === 0 ? ' — DESTROYED' : ''}`);
       }
-      return { brainDmg: 0, logLines, statusEffects: [], updatedPrograms, forceJackOut };
+      return { brainDmg: 0, logLines, statusEffects: [], updatedPrograms, forceJackOut, lowered: [] };
     }
 
     switch (ice.type as string) {
@@ -877,9 +894,8 @@ Return ONLY the JSON array, no markdown fences.`;
       }
       case 'scorpion': {
         // MOVE -1d6 for 1 hour (min 1) — no brain damage
-        const movePenalty = Math.max(1, rollNd6(1));
-        newStatusEffects.push({ type: 'stat_penalty', value: movePenalty, source: `${source}:MOVE` });
-        logLines.push(`${ice.name} EFFECT: MOVE -${movePenalty} for 1 hour`);
+        lowered.push({ stat: 'MOVE', value: rollNd6(1) });
+        logLines.push(`${ice.name} EFFECT: MOVE -${lowered[0].value} for 1 hour`);
         break;
       }
       case 'asp': {
@@ -910,15 +926,8 @@ Return ONLY the JSON array, no markdown fences.`;
       }
       case 'liche': {
         // INT, REF, DEX each -1d6 for 1 hour (min 1) — no brain damage
-        const intPenalty = Math.max(1, rollNd6(1));
-        const refPenalty = Math.max(1, rollNd6(1));
-        const dexPenalty = Math.max(1, rollNd6(1));
-        newStatusEffects.push(
-          { type: 'stat_penalty', value: intPenalty, source: `${source}:INT` },
-          { type: 'stat_penalty', value: refPenalty, source: `${source}:REF` },
-          { type: 'stat_penalty', value: dexPenalty, source: `${source}:DEX` },
-        );
-        logLines.push(`${ice.name} EFFECT: INT -${intPenalty}, REF -${refPenalty}, DEX -${dexPenalty} for 1 hour`);
+        for (const stat of ['INT', 'REF', 'DEX'] as const) lowered.push({ stat, value: rollNd6(1) });
+        logLines.push(`${ice.name} EFFECT: ${lowered.map((l) => `${l.stat} -${l.value}`).join(', ')} for 1 hour`);
         break;
       }
       case 'kraken': {
@@ -943,7 +952,7 @@ Return ONLY the JSON array, no markdown fences.`;
     // Shield (rezzed): blocks first Non-Black ICE brain damage only — not applicable here (all ICE are Black ICE)
     // Flak (rezzed): reduces Non-Black ICE ATK programs to 0 — not applicable here
 
-    return { brainDmg: rawBrainDmg, logLines, statusEffects: newStatusEffects, updatedPrograms, forceJackOut };
+    return { brainDmg: rawBrainDmg, logLines, statusEffects: newStatusEffects, updatedPrograms, forceJackOut, lowered };
   }
 
   /** The Black ICE an action is aimed at: the named node, else the first one on the floor, else the first pursuer. */

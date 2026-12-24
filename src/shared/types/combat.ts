@@ -2,6 +2,7 @@ import type { ActiveCriticalInjury } from './character.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
 import type { WeaponQuality } from '../combat/derivedStats.js';
+import type { TimedPenalty } from '../combat/timedPenalties.js';
 import type { RollModifier } from '../dice/modifiers.js';
 
 export interface AttackResolution {
@@ -320,11 +321,13 @@ export interface CombatStatus {
   /** #470: the world-state wound state and its Action penalty (0, -2 or -4). */
   wound_state: WoundState;
   wound_penalty: number;
+  /** #570: STATs a Liche or a Scorpion lowered, until an hour passes. */
+  timed_penalties: TimedPenalty[];
   /**
-   * #470: REF, DEX, MOVE and EMP after armor, wound and Humanity, and BODY as raised by working implants (#487); null
+   * #470: INT, REF, DEX, MOVE and EMP after timed penalties (#570), armor, wound and Humanity, and BODY as raised by working implants (#487); null
    * when the base STAT is missing.
    */
-  effective_stats: Record<'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY', number | null>;
+  effective_stats: Record<'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY', number | null>;
   /** #470: the character's weapon rows (at most 100, equipped first; empty without a character row). */
   weapons: InventoryWeaponStatus[];
 }

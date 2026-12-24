@@ -64,6 +64,13 @@ describe('Overview STAT grid (#653)', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows a STAT a Liche or a Scorpion lowered, with its base (#570)', async () => {
+    await render(sheet({ timed_penalties: [
+      { stat: 'INT', value: 3, source: 'net/ice-0-0', label: '[EXAMPLE] Liche' }, { stat: 'MOVE', value: 6, source: 'net/ice-0-1', label: '[EXAMPLE] Scorpion' },
+    ] }));
+    expect([cell('INT'), cell('MOVE'), cell('REF')]).toEqual(['4(base 7)', '1(base 5)', '8']);
+  });
+
   it('names the patron who paid for the cyberware (#483), and nothing without one', async () => {
     await render(sheet({ patron: { kind: 'corporation', name: '[EXAMPLE] Orbis', paid_eb: 900 } }));
     expect(container.textContent).toContain('[EXAMPLE] Orbis (Corporation). They paid for your cyberware');

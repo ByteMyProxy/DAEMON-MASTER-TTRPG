@@ -6,6 +6,7 @@
  *   armor applies, once; it lowers REF, DEX and MOVE (minimum 0). Shields and cyberware armor carry none.
  * - Mortally Wounded (p.221): MOVE -6, minimum 1.
  * - BODY is raised by installed, working cyberware that says so (#487, p.366, p.368).
+ * - INT, REF, DEX and MOVE are lowered for an hour by a Liche or a Scorpion (#570, p.208), before the armor penalty.
  * - EMP is lowered by Humanity (`loweredEmp`, never above the base) when the character has a Humanity value.
  * - Weapon facts of an inventory row: the live catalog row first, then the row's own item_data keys.
  */
@@ -13,6 +14,7 @@ import { isShield, shieldRowHp } from '../data/shields.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { loweredEmp } from '../rules/humanity.js';
 import { effectiveBody, type BodyEffect } from '../rules/derived.js';
+import { lowerStat, type TimedPenalty } from './timedPenalties.js';
 import { MORTAL_MOVE_MIN, MORTAL_MOVE_PENALTY } from './rules.js';
 import type { AttackKind, WoundState } from './rules.js';
 import type { WornRowInput } from './armorSources.js';
@@ -86,20 +88,24 @@ export interface EffectiveStatContext {
   humanity?: number | null;
   /** BODY effects of the installed, working cyberware (#487). */
   body?: readonly BodyEffect[];
+  /** STATs lowered for an hour (#570); never for an NPC. */
+  timed?: readonly TimedPenalty[];
 }
 
 /**
- * One STAT after the derived input changes: REF/DEX `max(0, base + penalty)`; MOVE `max(0, base + penalty)`, then
+ * One STAT after the derived input changes: INT/REF/DEX/MOVE first lowered by `timed` (minimum 1); REF/DEX `max(0, base + penalty)`; MOVE `max(0, base + penalty)`, then
  * when Mortally Wounded `max(min(v, 1), v - 6)`; EMP lowered by Humanity when known; BODY raised by cyberware; every other STAT unchanged.
  */
 export function effectiveStat(name: string, base: number, ctx: EffectiveStatContext): number {
   const penalty = readPenalty(ctx.armorPenalty);
   switch (name) {
+    case 'INT':
+      return lowerStat(name, base, ctx.timed ?? []);
     case 'REF':
     case 'DEX':
-      return Math.max(0, base + penalty);
+      return Math.max(0, lowerStat(name, base, ctx.timed ?? []) + penalty);
     case 'MOVE': {
-      const v = Math.max(0, base + penalty);
+      const v = Math.max(0, lowerStat(name, base, ctx.timed ?? []) + penalty);
       return ctx.wound === 'mortal' ? Math.max(Math.min(v, MORTAL_MOVE_MIN), v + MORTAL_MOVE_PENALTY) : v;
     }
     case 'BODY':

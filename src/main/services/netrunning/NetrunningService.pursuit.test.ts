@@ -84,6 +84,9 @@ afterEach(() => {
 
 const rolls = (...values: number[]) => () => values.shift()!;
 
+const timedOf = (ctx: { read: () => unknown }) =>
+  ((ctx.read() as { character: { timed_penalties?: Array<{ stat: string; value: number; source: string }> } }).character.timed_penalties ?? []);
+
 describe('ICE pursuit binding (#347)', () => {
   it('fallback encounter binds the active pursuing node, not a derezzed same-name node found first', async () => {
     const { campaign, read } = await startDive([[ice('Skunk', 'skunk', 'derezzed'), ice('Skunk', 'skunk', 'active')]], ['Skunk']);
@@ -267,28 +270,11 @@ describe('ICE identity and pursuit (#369)', () => {
       ]);
     });
 
-    it('E3: legacy `Liche:STAT` sources are cleared by derezzing the Liche; another node\'s id source is kept', async () => {
-      const ctx = await startLayout([[ice('Liche', 'liche', 'active')]]);
-      seedEffects(ctx, [
-        { type: 'stat_penalty', value: 3, source: 'Liche:INT' },
-        { type: 'stat_penalty', value: 2, source: 'Liche:REF' },
-        { type: 'stat_penalty', value: 4, source: 'ice-0-1:INT' },
-      ]);
-      await zapDown(service, TEST_DIR, ctx.id);
-      expect(ctx.read().netrun_state.status_effects).toEqual([
-        { type: 'stat_penalty', value: 4, source: 'ice-0-1:INT' },
-      ]);
-    });
-
-    it('E4: a pursuing Liche writes id-keyed stat penalties; an Interface Check has no STAT, so INT never lowers it (Core PDF p.199)', async () => {
+    it('E4: a pursuing Liche lowers INT, REF and DEX of the character; an Interface Check has no STAT, so INT never lowers it (Core PDF p.199)', async () => {
       const ctx = await startLayout([[ice('Liche', 'liche', 'active')], []]);
       await service.moveFloor(ctx.id, 'up');
       await service.endTurn(ctx.id, strikes());
-      const effects = ctx.read().netrun_state.status_effects as Array<{ type: string; value: number; source: string }>;
-      expect(effects.map((e) => e.source).sort()).toEqual(['ice-0-0:DEX', 'ice-0-0:INT', 'ice-0-0:REF']);
-      const v = effects.find((e) => e.source === 'ice-0-0:INT')!.value;
-      expect(v).toBeGreaterThanOrEqual(1);
-      expect(v).toBeLessThanOrEqual(6);
+      expect(timedOf(ctx).map((e) => `${e.source.split('/').at(-1)}:${e.stat}`)).toEqual(['ice-0-0:INT', 'ice-0-0:REF', 'ice-0-0:DEX']); // on the character (#570)
       // d10 of 5 for the player: the total is exactly 5 + the Interface rank.
       const rank = ctx.read().netrun_state.interface_rank as number;
       const res = await service.slidePastICE(ctx.id, undefined, () => 5);
@@ -564,8 +550,8 @@ describe('ICE identity and pursuit (#369)', () => {
     it('M1: one Liche hits 12 Rounds in a row: 3 entries (INT/REF/DEX) at the max rolled (5)', async () => {
       const ctx = await startLayout([[ice('Liche', 'liche', 'active')]]);
       for (const d6 of [3, 2, 2, 2, 2, 2, 2, 5, 1, 1, 1, 1]) await service.endTurn(ctx.id, strikes(d6));
-      const stats = effectsOf(ctx).filter((e) => e.type === 'stat_penalty');
-      expect(stats.map((e) => e.source).sort()).toEqual(['ice-0-0:DEX', 'ice-0-0:INT', 'ice-0-0:REF']);
+      const stats = timedOf(ctx);
+      expect(stats.map((e) => e.stat)).toEqual(['INT', 'REF', 'DEX']);
       expect(stats.map((e) => e.value)).toEqual([5, 5, 5]);
     });
 
@@ -573,8 +559,8 @@ describe('ICE identity and pursuit (#369)', () => {
       const ctx = await startLayout([[ice('Liche', 'liche', 'active'), ice('Liche', 'liche', 'active')], []]);
       await service.moveFloor(ctx.id, 'up');
       for (let i = 0; i < 5; i++) await service.endTurn(ctx.id, strikes());
-      const stats = effectsOf(ctx).filter((e) => e.type === 'stat_penalty');
-      expect(stats.map((e) => e.source).sort()).toEqual([
+      const stats = timedOf(ctx);
+      expect(stats.map((e) => `${e.source.split('/').at(-1)}:${e.stat}`).sort()).toEqual([
         'ice-0-0:DEX', 'ice-0-0:INT', 'ice-0-0:REF', 'ice-0-1:DEX', 'ice-0-1:INT', 'ice-0-1:REF',
       ]);
       for (const e of stats) { expect(e.value).toBeGreaterThanOrEqual(1); expect(e.value).toBeLessThanOrEqual(6); }
