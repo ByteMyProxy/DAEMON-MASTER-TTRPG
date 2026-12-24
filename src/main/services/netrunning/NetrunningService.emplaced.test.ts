@@ -345,6 +345,19 @@ describe('an attack on everybody in an area', () => {
     expect(await seen(FOG.name)).toMatchObject({ triggered: true, said: 'Its attack is due: say who is in its area' });
   });
 
+  it.each(['its last target left', 'it was tied to a row'])('the first trigger of the next fight counts when %s', async (how) => {
+    await lab(node([{ name: FOG.name }]));
+    encounters.start(id, 'V');
+    const cloud = encounters.addNpc(id, { name: 'Cloud', hp_max: 5 }).id;
+    await said(FOG.name, { targets: ['Cloud'] }, seq());
+    if (how.startsWith('its')) await service.withTurn(id, () => encounters.remove(id, cloud));
+    else await said(FOG.name, { combatant: 'Cloud' }, seq());
+    encounters.end(id);
+    encounters.start(id, 'V');
+    await said(FOG.name, { triggered: true, targets: ['V'] }, seq(5, 3, 4));
+    expect(await hp()).toBe(33);
+  });
+
   it('set off without names, it asks who is there, also when some were named before', async () => {
     await lab(node([{ name: FOG.name }]));
     await said(FOG.name, { targets: ['V'] }, seq());
@@ -353,6 +366,9 @@ describe('an attack on everybody in an area', () => {
     expect(await hp()).toBe(40);
     await said(FOG.name, { targets: ['V'] }, seq(5, 3, 4));
     expect(await hp()).toBe(33);
+    await said(FOG.name, { triggered: true }, seq());
+    await said(FOG.name, { off: true }, seq());
+    expect(await seen(FOG.name)).not.toHaveProperty('said'); // off, it asks nothing
   });
 
   it('for the runner it goes off at who the GM says is there after the order, not before', async () => {

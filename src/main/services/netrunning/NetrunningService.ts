@@ -2448,22 +2448,21 @@ Every File and Control Node needs a reason to exist in this place.`;
       const { destroyed: _destroyed, ...rest } = d;
       const now: DefenseState = { ...rest, ...(hp === undefined ? {} : { hp }), ...(down ? { destroyed: true } : {}) };
       if (found?.active && npc) return now;
-      const { combatant: _combatant, triggered: _triggered, aim: _aim, targets: _targets, ready: _ready, ...left } = now;
+      const { combatant: _combatant, triggered: _triggered, aim: _aim, targets: _targets, fight: _fight, ready: _ready, ...left } = now;
       return left;
     });
   }
 
   /** #583: one without a row knows its targets only as long as the fight lasts and they are in it. */
   private freshArea(campaignId: string, d: DefenseState): DefenseState {
-    if (!(d.targets || d.triggered || d.ready) || !this.areaOf(d)) return d;
+    const due = d.targets || d.triggered || d.ready;
+    if ((!due && d.fight === undefined) || (due && !this.areaOf(d))) return d;
     const view = this.encounters.getActive(campaignId);
-    const { targets: named, ...rest } = d;
-    if (!view || (d.fight !== undefined && d.fight !== view.id)) {
-      const { triggered: _triggered, ready: _ready, fight: _fight, ...idle } = rest;
-      return idle;
-    }
-    const targets = named?.filter((id) => view.combatants.some((c) => c.id === id));
-    return targets?.length === named?.length ? d : { ...rest, ...(targets?.length ? { targets } : {}) };
+    const { targets: named, triggered, ready, fight, ...idle } = d;
+    const targets = named?.filter((id) => view?.combatants.some((c) => c.id === id));
+    if (!view || (fight !== undefined && fight !== view.id) || !(triggered || ready || targets?.length)) return idle;
+    return targets?.length === named?.length ? d
+      : { ...idle, ...(triggered ? { triggered } : {}), ...(ready ? { ready } : {}), ...(fight ? { fight } : {}), ...(targets?.length ? { targets } : {}) };
   }
 
   private putDefense(state: WorldState, entry: DefenseState): void {
@@ -2860,7 +2859,9 @@ Every File and Control Node needs a reason to exist in this place.`;
       if (area) {
         // Set off anew, it asks who is there now
         const stale = input.off !== undefined || input.triggered === false || (input.triggered === true && !old?.triggered);
-        if (entry.triggered && !there && (stale || !entry.targets)) entry.said = AREA_DUE;
+        const acts = entry.triggered && !entry.off && ['nobody', 'demon'].includes(controllerOf(entry, state.netrun_state));
+        if (acts && !there && (stale || !entry.targets)) entry.said = AREA_DUE;
+        else if (!acts && stale && entry.said === AREA_DUE) entry.said = undefined;
         entry = { ...entry, aim: undefined, targets: there ? [...new Set(there.map((t) => this.namedRow(campaignId, t).row.id))] : stale ? undefined : entry.targets };
       } else entry.aim = this.aimed(campaignId, entry, input);
       if (input.triggered === false && entry.ready !== 'runner' && entry.ready !== 'agent') entry.ready = undefined;
