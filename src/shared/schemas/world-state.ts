@@ -1,5 +1,5 @@
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
-import { DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS } from '../types/netrun.js';
+import { DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS, RUNNER_ID_PATTERN } from '../types/netrun.js';
 import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
 
 const demonStat = (key: keyof typeof DEMON_STAT_LIMITS) =>
@@ -264,6 +264,36 @@ export const WorldStateSchema = {
         },
         programs: { type: 'array' as const, maxItems: 20, items: NET_PROGRAM },
         saved_programs: { type: 'array' as const, maxItems: 20, items: NET_PROGRAM },
+        netrunners: {
+          type: 'array' as const,
+          maxItems: 10,
+          items: {
+            type: 'object' as const,
+            required: ['id', 'name', 'interface', 'hp', 'programs', 'status', 'met'] as const,
+            properties: {
+              id: { type: 'string' as const, pattern: RUNNER_ID_PATTERN, maxLength: 20 },
+              name: { type: 'string' as const, maxLength: 100 },
+              interface: { type: 'integer' as const, minimum: 1, maximum: 10 },
+              hp: {
+                type: 'object' as const,
+                required: ['current', 'max'] as const,
+                properties: { current: { type: 'integer' as const, minimum: 0, maximum: 200 }, max: { type: 'integer' as const, minimum: 1, maximum: 200 } },
+                additionalProperties: false
+              },
+              programs: { type: 'array' as const, maxItems: 20, items: NET_PROGRAM },
+              status: { type: 'string' as const, enum: ['active', 'out'] },
+              met: { type: 'integer' as const, minimum: 1, maximum: 100000 },
+              combatant: {
+                type: 'object' as const,
+                required: ['encounter', 'id'] as const,
+                properties: { encounter: { type: 'string' as const, maxLength: 60 }, id: { type: 'string' as const, maxLength: 60 } },
+                additionalProperties: false
+              },
+              acted: { type: 'string' as const, maxLength: 60 }
+            },
+            additionalProperties: false
+          }
+        },
         hardware: {
           type: 'array' as const,
           maxItems: 20,

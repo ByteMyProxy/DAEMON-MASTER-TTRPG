@@ -1,0 +1,80 @@
+// #579: the GM's fences for an enemy Netrunner, and the tracker and the run keeping each other up to date. Invented [EXAMPLE] data.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() } };
+});
+
+import { apiClient } from '@/lib/api';
+import { dispatchNetrunAction, useNetrunningStore } from './netrunningStore';
+import { useCampaignStore } from './campaignStore';
+import { useCombatStore } from './combatStore';
+import type { Campaign } from '@shared/types/campaign';
+import type { EnemyRunner, NetrunState } from '@shared/types/netrun';
+
+const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const api = apiClient as unknown as Record<'get' | 'post' | 'delete', ReturnType<typeof vi.fn>>;
+const VEX: EnemyRunner = { id: 'runner-1', name: '[EXAMPLE] Vex', interface: 4, hp: { current: 30, max: 30 }, programs: [], status: 'active', met: 1, combatant: { encounter: 'e', id: 'c1' } };
+const dive = (over: Partial<NetrunState> = {}) => ({ active: true, brain_damage: 0, current_floor: 0, floors: [], programs: [], encounter_log: [], netrunners: [VEX], ...over }) as unknown as NetrunState;
+const encounter = (hp: number, over: object = {}) => ({ id: 'e', turn_version: 1, combatants: [{ id: 'c1', hp: { current: hp, max: 30 }, defeated: false, ...over }, { id: 'c2', hp: { current: 9, max: 9 }, defeated: false }] }) as never;
+const reads = (part: string) => api.get.mock.calls.filter(([url]) => String(url).includes(part)).length;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  useCampaignStore.setState({ activeCampaign: { id: A } as Campaign });
+  useNetrunningStore.setState({ state: null });
+  useCombatStore.setState({ encounter: null });
+  useNetrunningStore.setState({ state: dive() });
+  api.get.mockResolvedValue({ state: dive() });
+  api.post.mockResolvedValue({ netrun_state: dive() });
+  api.delete.mockResolvedValue({ netrun_state: dive() });
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe('fences', () => {
+  it('netrunner_enters posts only what the GM gave', async () => {
+    await dispatchNetrunAction(A, { action: 'netrunner_enters', payload: { name: 'V', interface: 4, hp: 30, programs: ['P'], combatant_id: 'c1' } });
+    await dispatchNetrunAction(A, { action: 'netrunner_enters', payload: { name: 'V', hp: null } });
+    await dispatchNetrunAction(A, { action: 'netrunner_enters', payload: { name: 7 } });
+    expect(api.post.mock.calls).toEqual([
+      [`/api/netrunning/netrunner/${A}`, { name: 'V', interface: 4, hp: 30, programs: ['P'], combatantId: 'c1' }], [`/api/netrunning/netrunner/${A}`, { name: 'V' }],
+    ]);
+    expect(reads('netrunning/status')).toBe(2);
+  });
+
+  it('netrunner_leaves finds them by id or name; an unknown one posts nothing', async () => {
+    await dispatchNetrunAction(A, { action: 'netrunner_leaves', payload: { id: 'runner-1' } });
+    await dispatchNetrunAction(A, { action: 'netrunner_leaves', payload: { name: ' [example] vex ' } });
+    expect(api.delete.mock.calls.map(([url]) => url)).toEqual(Array(2).fill(`/api/netrunning/netrunner/${A}/runner-1`));
+    for (const payload of [{ id: 'runner-9' }, { id: '../x' }, { name: 'x' }, {}]) await dispatchNetrunAction(A, { action: 'netrunner_leaves', payload });
+    expect(api.delete).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the tracker and the run', () => {
+  it('a change to their HP or a defeat re-reads the run; another combatant does not', async () => {
+    useCombatStore.setState({ encounter: encounter(30) });
+    const before = reads('netrunning/status');
+    useCombatStore.setState({ encounter: encounter(30) });
+    expect(reads('netrunning/status')).toBe(before);
+    useCombatStore.setState({ encounter: encounter(20) });
+    await vi.waitFor(() => expect(reads('netrunning/status')).toBe(before + 1));
+    useCombatStore.setState({ encounter: encounter(20, { defeated: true }) });
+    await vi.waitFor(() => expect(reads('netrunning/status')).toBe(before + 2));
+  });
+
+  it('an attack on them re-reads the fight, one on Black ICE does not', async () => {
+    useCombatStore.setState({ encounter: encounter(30) });
+    const roll = { total: 13, d10: 9, applied_modifiers: [], modifier: 0 };
+    api.post.mockResolvedValue({ netrun_state: dive(), result: { success: true, iceRoll: 6, playerTotal: 13, roll, log: '' }, success: true, iceRoll: 6, playerTotal: 13, roll, log: '' });
+    const before = reads('/encounter/');
+    await useNetrunningStore.getState().fightIce(A, 'zap', VEX);
+    expect(useNetrunningStore.getState().error).toBeNull();
+    expect(reads('/encounter/')).toBe(before + 1);
+    expect(JSON.stringify(useNetrunningStore.getState().lastRoll)).toContain('Vex Interface');
+    await useNetrunningStore.getState().fightIce(A, 'zap', { id: 'ice-0-0', name: 'Near', rez: { current: 1, max: 1 }, def: 1 } as never);
+    expect(reads('/encounter/')).toBe(before + 1);
+  });
+});

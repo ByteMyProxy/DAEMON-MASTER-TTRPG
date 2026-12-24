@@ -3,7 +3,8 @@
  * use time. Wording this cannot read means no effect, never a guess (#252). Pure: server and UI share it.
  */
 import type { RollModifier } from '../dice/modifiers.js';
-import type { ActiveProgram } from '../types/netrun.js';
+import type { ActiveProgram, EnemyRunner } from '../types/netrun.js';
+import { TIMED_STATS, type TimedStat } from '../combat/timedPenalties.js';
 import type { NetrunnerProgram } from '../types/gamedata.js';
 import { MODIFIER_LIMITS, cleanModifierLabel } from '../dice/modifiers.js';
 import { programNameKey } from '../types/gamedata.js';
@@ -17,6 +18,10 @@ export interface ProgramEffect {
   boost?: { target: BoostTarget; value: number };
   /** Lowers every brain damage by this much. */
   brainArmor?: number;
+  /** While it runs, Attackers (never Black ICE) run against its owner have ATK 0. */
+  flak?: true;
+  /** Stops the brain damage of the first Attacker that would deal some, then Derezzes itself. */
+  shield?: true;
   oncePerRun: boolean;
 }
 
@@ -26,6 +31,8 @@ const TEXT_MAX = 2000;
 const [, VALUE_MAX] = MODIFIER_LIMITS.value;
 const BOOST_RE = /\bincreases?\b[^.]{0,40}\b(?:(backdoor|cloak|control|eye-dee|pathfinder|virus|zap) checks?|(speed))\b[^.]{0,40}\bby \+?(\d{1,2})\b/i;
 const ARMOR_RE = /\blowers?\b[^.]{0,20}\ball brain damage\b[^.]{0,60}\bby (\d{1,2})\b/i;
+const FLAK_RE = /\breduces?\b[^.]{0,20}\bATK\b[^.]{0,20}\bnon-black ice attacker programs?\b[^.]{0,40}\bto 0\b/i;
+const SHIELD_RE = /\bstops?\b[^.]{0,20}\bfirst\b[^.]{0,20}\bnon-black ice program effect\b[^.]{0,20}\bbrain damage\b/i;
 const ONCE_RE = /\bonce per netrun\b/i;
 
 export function readProgramEffect(row: NetrunnerProgram | undefined | null): ProgramEffect {
@@ -41,6 +48,8 @@ export function readProgramEffect(row: NetrunnerProgram | undefined | null): Pro
   }
   const armor = row.type === 'defender' ? ARMOR_RE.exec(text) : null;
   if (armor && Number(armor[1]) > 0) out.brainArmor = Number(armor[1]);
+  if (row.type === 'defender' && FLAK_RE.test(text)) out.flak = true;
+  if (row.type === 'defender' && SHIELD_RE.test(text)) out.shield = true;
   return out;
 }
 
@@ -59,6 +68,60 @@ export function attackDice(row: NetrunnerProgram | undefined | null, vsBlackIce:
   return Number(count) > 0 ? { count: Number(count), sides: Number(sides) as 6 | 10 } : null;
 }
 
+/** What an Anti-Personnel Attacker does to a Netrunner (Core PDF p.369), each part only when its text says so. */
+export interface PersonnelEffect {
+  brain?: DamageDice;
+  /** HP a burning cyberdeck costs at the end of each Turn. */
+  fire?: number;
+  /** NET Actions the next Turn is short of. */
+  netActions?: number;
+  /** For how many Rounds there is no deeper floor and no safe Jack Out. */
+  lock?: DamageDice;
+  /** Each lowered by 1d6 for an hour. */
+  lowers?: TimedStat[];
+  destroysProgram?: true;
+  ejects?: true;
+}
+
+const BRAIN_RE = /\b(\d{1,2})d(6|10) damage direct to (?:an?|the) [^.]{0,30}\bbrain\b/i;
+const FIRE_RE = /\bcatch(?:es)? fire\b/i;
+const BURN_RE = /\btakes? (\d{1,2}) damage to their HP\b[^.]{0,30}\bend their turn\b/i;
+const FEWER_RE = /\blowers\b[^.]{0,40}\bNET Actions\b[^.]{0,60}\bnext turn by (\d)\b/i;
+const HOLD_RE = /\bcannot progress deeper\b[^.]{0,80}\bfor (\d)d(6|10) rounds\b/i;
+const LOWER_RE = /\b([A-Z]{3,4}(?:,? (?:and )?[A-Z]{3,4}){0,3}) (?:is|are) (?:each )?lowered by 1d6 for the next hour\b/;
+const WIPE_RE = /\bdestroys a single non-black ice program installed\b/i;
+const EJECT_RE = /\bforcibly and unsafely jacked out\b/i;
+
+/** Null: not an Anti-Personnel Attacker, or a text this cannot read (#252). */
+export function readPersonnelEffect(row: NetrunnerProgram | undefined | null): PersonnelEffect | null {
+  if (!row || row.source === 'template' || row.type !== 'attacker' || !/\banti-personnel\b/i.test(row.class ?? '') || typeof row.effect !== 'string') return null;
+  const text = row.effect.slice(0, TEXT_MAX);
+  const dice = (count: string | undefined, sides: string | undefined): DamageDice | undefined =>
+    Number(count) > 0 ? { count: Number(count), sides: Number(sides) as 6 | 10 } : undefined;
+  const brain = BRAIN_RE.exec(text);
+  const hold = HOLD_RE.exec(text);
+  const burn = FIRE_RE.test(text) ? BURN_RE.exec(text) : null;
+  const fewer = FEWER_RE.exec(text);
+  const named = LOWER_RE.exec(text)?.[1].split(/[^A-Z]+/) ?? [];
+  const lowers = TIMED_STATS.filter((s) => named.includes(s));
+  const effect: PersonnelEffect = Object.fromEntries(Object.entries({
+    brain: brain ? dice(brain[1], brain[2]) : undefined,
+    fire: Number(burn?.[1]) || undefined,
+    netActions: Number(fewer?.[1]) || undefined,
+    lock: hold ? dice(hold[1], hold[2]) : undefined,
+    lowers: lowers.length > 0 ? lowers : undefined,
+    destroysProgram: WIPE_RE.test(text) || undefined,
+    ejects: EJECT_RE.test(text) || undefined,
+  }).filter(([, v]) => v !== undefined));
+  return Object.keys(effect).length > 0 ? effect : null;
+}
+
+/** An Attacker the app can run for an enemy Netrunner: an ATK, and an effect on a Netrunner or dice against programs. */
+export function attackerReadable(row: NetrunnerProgram | undefined | null): boolean {
+  if (row?.type !== 'attacker' || !Number.isInteger(row.stats?.atk)) return false;
+  return /\banti-personnel\b/i.test(row.class ?? '') ? readPersonnelEffect(row) !== null : attackDice(row, false) !== null;
+}
+
 export type IceClass = 'anti-personnel' | 'anti-program';
 
 /** Whom a Black ICE hunts, from its catalog row (Core PDF p.206); null when the row or its class cannot be read. */
@@ -75,7 +138,7 @@ export function iceReadable(row: NetrunnerProgram | undefined | null): boolean {
 
 /**
  * Why own Black ICE cannot be activated now, or null (#578, Core PDF p.206). Outside combat it lies in wait; in combat it needs an
- * enemy to go after, and Anti-Personnel Black ICE has none until the NET holds enemy Netrunners (#579).
+ * enemy to go after, and Anti-Personnel Black ICE cannot be sent at an enemy Netrunner yet (#580).
  */
 export function ownIceProblem(row: NetrunnerProgram | undefined | null, hasTarget: boolean, fighting: boolean): string | null {
   if (!hasTarget && !fighting) return null;
@@ -83,16 +146,22 @@ export function ownIceProblem(row: NetrunnerProgram | undefined | null, hasTarge
   return hasTarget ? null : NETRUN_ERRORS.ICE_NEEDS_TARGET;
 }
 
+/** The program of an enemy Netrunner that an Attacker hits: the first one running whose DEF is known. */
+export const programOf = (runner: EnemyRunner, lookup: ProgramLookup): ActiveProgram | undefined =>
+  runner.programs.find((p) => p.status === 'rezzed' && Number.isInteger(lookup(p.name)?.stats?.def));
+
 /**
- * Why a copy cannot attack Black ICE now, or null (Core PDF p.202, p.204). Its class, ATK and dice come from the
- * catalog; a gap there is a refusal, never a made-up number (#252). Own Black ICE is not an Attacker (#578).
+ * Why a copy cannot attack now, or null (Core PDF p.202, p.204): Black ICE, or a program of the enemy Netrunner `runner`.
+ * Its class, ATK and dice come from the catalog; a gap there is a refusal, never a made-up number (#252). Own Black ICE is not
+ * an Attacker (#578).
  */
-export function iceAttackProblem(p: ActiveProgram, lookup: ProgramLookup): string | null {
+export function iceAttackProblem(p: ActiveProgram, lookup: ProgramLookup, runner?: EnemyRunner): string | null {
   const row = lookup(p.name);
   if (p.type !== 'attacker' || (row && row.type !== 'attacker')) return NETRUN_ERRORS.NOT_ATTACKER;
   if (!attackerReady(p)) return NETRUN_ERRORS.NO_ATTACKER;
-  if (/\banti-personnel\b/i.test(row?.class ?? '')) return NETRUN_ERRORS.ANTI_PERSONNEL;
-  return Number.isInteger(row?.stats?.atk) && attackDice(row, true) ? null : NETRUN_ERRORS.ATTACK_UNKNOWN;
+  if (/\banti-personnel\b/i.test(row?.class ?? '')) return runner ? NETRUN_ERRORS.RUNNER_PERSONNEL : NETRUN_ERRORS.ANTI_PERSONNEL;
+  if (runner && !programOf(runner, lookup)) return NETRUN_ERRORS.RUNNER_NO_PROGRAM;
+  return Number.isInteger(row?.stats?.atk) && attackDice(row, !runner) ? null : NETRUN_ERRORS.ATTACK_UNKNOWN;
 }
 
 const rezzed = (programs: readonly ActiveProgram[] | undefined): ActiveProgram[] => (programs ?? []).filter((p) => p.status === 'rezzed');
@@ -123,6 +192,10 @@ export function brainArmor(programs: readonly ActiveProgram[], lookup: ProgramLo
   }
   return best;
 }
+
+/** The running program that protects its owner this way, if any. */
+export const defenderThat = (programs: readonly ActiveProgram[], does: 'flak' | 'shield', lookup: ProgramLookup): ActiveProgram | undefined =>
+  rezzed(programs).find((p) => readProgramEffect(lookup(p.name))[does]);
 
 /** The one Interface Ability a text names, or undefined when it names none or several. */
 export function abilityIn(text: string): InterfaceAbility | undefined {

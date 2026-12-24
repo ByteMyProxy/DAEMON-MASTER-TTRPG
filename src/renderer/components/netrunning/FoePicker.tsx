@@ -1,6 +1,6 @@
-import type { Foe } from '@shared/netrunning/rules'
+import { foeHealth, type Foe } from '@shared/netrunning/rules'
 
-/** Which Black ICE or Demon the attack buttons aim at. Only with a choice. */
+/** Which Black ICE, Demon or enemy Netrunner the attack buttons aim at. Only with a choice. */
 export function FoePicker({ foes, target, onPick }: { foes: readonly Foe[]; target: Foe | null; onPick: (id: string | undefined) => void }) {
   if (foes.length < 2) return null
   return (
@@ -16,7 +16,7 @@ export function FoePicker({ foes, target, onPick }: { foes: readonly Foe[]; targ
             foe === target ? 'border-[#FF2040] bg-[#FF2040]/15 text-[#FF2040]' : 'border-[#4A7A9A]/60 text-[#8BBFD4] hover:bg-[#152233]'
           }`}
         >
-          {foe.name} {foe.rez.current}/{foe.rez.max}
+          {foe.name} {foeHealth(foe).current}/{foeHealth(foe).max}
         </button>
       ))}
     </div>

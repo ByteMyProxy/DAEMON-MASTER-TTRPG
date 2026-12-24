@@ -377,6 +377,15 @@ export class EncounterService {
     };
   }
 
+  /** #579: an NPC row by its encounter, ended ones included. Null: that encounter is gone; `npc` null: the row is. */
+  npcOf(campaignId: string, encounterId: string, id: string): { active: boolean; npc: CombatantView | null } | null {
+    const encounter = this.db.prepare('SELECT status FROM encounters WHERE id = ? AND campaign_id = ?').get(encounterId, campaignId) as { status: string } | undefined;
+    if (!encounter) return null;
+    const row = this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c WHERE c.id = ? AND c.encounter_id = ? AND c.kind = 'npc'`)
+      .get(id, encounterId) as CombatantRow | undefined;
+    return { active: encounter.status === 'active', npc: row ? toView(row) : null };
+  }
+
   /** 404 `Encounter` unless `encounterId` is this campaign's active encounter (an ended or foreign one included). */
   requireActive(campaignId: string, encounterId: string): void {
     if (!this.db.prepare("SELECT 1 FROM encounters WHERE id = ? AND campaign_id = ? AND status = 'active'").get(encounterId, campaignId)) {

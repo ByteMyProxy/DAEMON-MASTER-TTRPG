@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { ActiveProgram } from '@shared/types/netrun'
 import type { PlayerRollBlock } from '@shared/types/chat'
-import { NETRUN_ERRORS, depthDelta, isDemon, slideFloors, type Foe } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, depthDelta, foeHealth, isDemon, isRunner, netActionsForRank, slideFloors, type Foe } from '@shared/netrunning/rules'
 import { iceAttackProblem, iceClass, type IceClass } from '@shared/netrunning/programEffects'
 import { getBlackICEByType, getProgramByName } from '@shared/data/GameDataLoader'
 import { useCampaignStore } from '@/state/campaignStore'
@@ -57,16 +57,20 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
   const [showFloorPicker, setShowFloorPicker] = useState(false)
 
   const demon = ice && isDemon(ice) ? ice : null
-  const iceKind = ice && !isDemon(ice) && iceClass(getBlackICEByType(ice.type))
+  const runner = ice && isRunner(ice) ? ice : null
+  const kind = demon ? 'Demon' : runner ? 'Netrunner' : null
+  const iceKind = ice && !isDemon(ice) && !isRunner(ice) && iceClass(getBlackICEByType(ice.type))
   const stats: [string, number][] = !ice ? []
     : isDemon(ice) ? [['Interface', ice.interface], ['NET Actions', ice.net_actions], ['Combat Number', ice.combat_number]]
+    : isRunner(ice) ? [['Interface', ice.interface], ['NET Actions', netActionsForRank(ice.interface)]]
     : [['per', ice.per], ['spd', ice.spd], ['atk', ice.atk], ['def', ice.def]]
   const programs = state?.programs ?? []
-  const available = programs.filter((p) => iceAttackProblem(p, getProgramByName) === null)
+  const available = programs.filter((p) => iceAttackProblem(p, getProgramByName, runner ?? undefined) === null)
   const attackers = programs.filter((p) => p.type === 'attacker')
   const noAttacker = available.length > 0 ? null
     : attackers.length === 0 ? 'No Attacker in the deck.'
-    : iceAttackProblem(attackers[0], getProgramByName)
+    : iceAttackProblem(attackers[0], getProgramByName, runner ?? undefined)
+  const running = runner?.programs.filter((p) => p.status === 'rezzed') ?? []
   const atkOf = (p: ActiveProgram) => getProgramByName(p.name)?.stats?.atk ?? 0
 
   function fight(using: ActiveProgram | 'zap') {
@@ -83,7 +87,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
 
   function slide(floor: number) {
     setShowFloorPicker(false)
-    if (campaignId && ice && !isDemon(ice)) void slideIce(campaignId, ice, floor)
+    if (campaignId && ice && !isDemon(ice) && !isRunner(ice)) void slideIce(campaignId, ice, floor)
   }
 
   function handleSlideClick() {
@@ -98,7 +102,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
       transition={{ duration: 0.4 }}
       className="bg-[#0B1826] border border-[#152233] rounded-sm overflow-hidden"
     >
-      <PanelHeader label="ICE Encounter" accent={isPursuing ? 'PURSUING' : undefined} />
+      <PanelHeader label={kind ? `${kind} Encounter` : 'ICE Encounter'} accent={isPursuing ? 'PURSUING' : undefined} />
 
       {!ice ? (
         <div className="p-6 flex items-center justify-center">
@@ -120,12 +124,12 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
               >
                 pursuing
               </span>
-            ) : demon ? (
+            ) : kind ? (
               <span
                 className="text-[10px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm"
                 style={{ color: '#CC00FF', backgroundColor: '#CC00FF15', border: '1px solid #CC00FF30' }}
               >
-                Demon
+                {kind}
               </span>
             ) : iceKind && (
               <span
@@ -140,14 +144,14 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
           {/* REZ bar */}
           <div className="mb-3">
             <div className="flex items-center justify-between text-[11px] text-[#4A7A9A] mb-0.5 font-['JetBrains_Mono',monospace]">
-              <span>REZ</span>
-              <span>{ice.rez.current} / {ice.rez.max}</span>
+              <span>{runner ? 'HP' : 'REZ'}</span>
+              <span>{foeHealth(ice).current} / {foeHealth(ice).max}</span>
             </div>
-            <RezBar current={ice.rez.current} max={ice.rez.max} color="#FF2040" />
+            <RezBar current={foeHealth(ice).current} max={foeHealth(ice).max} color="#FF2040" />
           </div>
 
           {/* Stats grid */}
-          <div className={`grid gap-2 mb-3 ${stats.length === 3 ? 'grid-cols-3' : 'grid-cols-4'}`}>
+          <div className={`grid gap-2 mb-3 ${stats.length === 2 ? 'grid-cols-2' : stats.length === 3 ? 'grid-cols-3' : 'grid-cols-4'}`}>
             {stats.map(([stat, value]) => (
               <div key={stat} className="text-center">
                 <div className="text-[10px] text-[#4A7A9A] tracking-[0.15em] uppercase font-['Rajdhani',sans-serif]">
@@ -160,8 +164,14 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
             ))}
           </div>
 
+          {runner && running.length > 0 && (
+            <div className="text-[11px] text-[#CC00FF] font-['JetBrains_Mono',monospace] mb-3">
+              Running: {running.map((p) => `${p.name}${p.rez ? ` ${p.rez.current}/${p.rez.max}` : ''}`).join(', ')}
+            </div>
+          )}
+
           {/* Effects */}
-          {!isDemon(ice) && ice.effects && ice.effects.length > 0 && (
+          {!isDemon(ice) && !isRunner(ice) && ice.effects && ice.effects.length > 0 && (
             <div className="text-[11px] text-[#FF6B00] font-['JetBrains_Mono',monospace] mb-3 italic">
               {ice.effects.join(', ')}
             </div>
@@ -171,7 +181,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
           {(() => {
             const spent = (state?.net_actions_remaining ?? 0) < 1
             const slideTried = state?.slide_failed_this_turn === true
-            const slideReason = demon ? NETRUN_ERRORS.DEMON_SLIDE : slideTried ? NETRUN_ERRORS.SLIDE_USED : spent ? NETRUN_ERRORS.NO_NET_ACTIONS : floors.length === 0 ? NETRUN_ERRORS.SLIDE_NOWHERE : undefined
+            const slideReason = demon ? NETRUN_ERRORS.DEMON_SLIDE : runner ? NETRUN_ERRORS.RUNNER_SLIDE : slideTried ? NETRUN_ERRORS.SLIDE_USED : spent ? NETRUN_ERRORS.NO_NET_ACTIONS : floors.length === 0 ? NETRUN_ERRORS.SLIDE_NOWHERE : undefined
             const slideBlocked = slideReason !== undefined
             return (
               <div className="mb-3">
@@ -229,7 +239,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
                     className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00BFFF]/50 text-[#00BFFF] rounded-sm hover:bg-[#00BFFF]/10 transition-colors font-['Rajdhani',sans-serif]"
                   >
                     <div>Zap</div>
-                    <div className="text-[9px] text-[#00BFFF]/60 font-normal">1d6 REZ, no program</div>
+                    <div className="text-[9px] text-[#00BFFF]/60 font-normal">{runner ? '1d6 to the brain' : '1d6 REZ, no program'}</div>
                   </button>
                   <button
                     disabled={slideBlocked || busy}
@@ -244,12 +254,12 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
                   >
                     <div>Slide</div>
                     <div className={`text-[9px] font-normal ${slideBlocked ? 'text-[#FF6B00]/25' : 'text-[#FF6B00]/60'}`}>
-                      {demon ? 'Not from a Demon' : slideTried ? 'Already tried this Turn' : spent ? 'No NET Actions left' : floors.length === 0 ? 'No floor to go to' : 'Interface vs PER+d10'}
+                      {kind ? `Not from a ${kind}` : slideTried ? 'Already tried this Turn' : spent ? 'No NET Actions left' : floors.length === 0 ? 'No floor to go to' : 'Interface vs PER+d10'}
                     </div>
                   </button>
                 </div>
                 <div className="text-[10px] text-[#4A7A9A] font-['JetBrains_Mono',monospace] text-center">
-                  {demon ? 'At the start of every Round it Zaps you with its NET Actions, wherever you are' : 'It attacks by itself at the start of every Round'}
+                  {demon ? 'At the start of every Round it Zaps you with its NET Actions, wherever you are' : runner ? 'On their Turn they use every NET Action against you, wherever you are' : 'It attacks by itself at the start of every Round'}
                 </div>
               </div>
             )
