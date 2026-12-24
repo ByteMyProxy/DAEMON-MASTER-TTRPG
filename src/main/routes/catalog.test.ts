@@ -258,14 +258,14 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     const service = new NetrunningService(db, new CampaignManager(db, dataDir), llm, svc, dataDir);
     const internals = service as unknown as {
       normalizeFloors(raw: Array<Record<string, unknown>>): Array<{ ice: Array<Record<string, unknown>> }>;
-      derivePrograms(gear: string[]): Array<{ name: string; type: string }>;
+      derivePrograms(gear: string[]): { programs: Array<{ name: string; type: string }> };
     };
     const floors = internals.normalizeFloors([{ level: '1', floor_type: 'black_ice', ice: [{ type: 'hellhound', name: 'Hellhound', rez: { current: 0, max: 0 } }] }]);
     const ice = floors[0].ice[0];
     expect(ice.atk).toBe(9);
     expect(ice.per).toBe(9);
     expect(ice.rez).toEqual({ max: 33, current: 33 });
-    const programs = internals.derivePrograms(['Phase2 Booster', 'Not In Catalog']);
+    const { programs } = internals.derivePrograms(['Phase2 Booster', 'Not In Catalog']);
     expect(programs.map(p => p.name)).toEqual(['Phase2 Booster']);
     expect(programs[0].type).toBe('booster');
   });

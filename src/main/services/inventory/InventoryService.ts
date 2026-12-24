@@ -41,9 +41,10 @@ import { inventoryBodyEffects, raisedStats } from '../../../shared/data/bodyEffe
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
 import {
-  DECK_ERRORS, deckData, deckJobs, deckSide, installOf, installProblem, isArmDeckOption, ownedDecks, pickDeckForArm,
+  DECK_ERRORS, clonedProgram, deckData, deckJobs, deckSide, installOf, installProblem, isArmDeckOption, isSaved, ownedDecks, pickDeckForArm, savedIn,
   type DeckJob, type DeckRow, type ProgramOf,
 } from '../../../shared/netrunning/deck.js';
+import { foreignLocks, readHardware } from '../../../shared/netrunning/hardware.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
@@ -399,7 +400,9 @@ export class InventoryService {
       }
       if (item.item_category === 'programs') {
         if (deckSide(item) !== null) throw new ValidationError(DECK_ERRORS.ARM_SALE);
+        if (isSaved(item)) throw new ValidationError(DECK_ERRORS.IN_BACKUP);
         this.freePrograms(characterId, item.id);
+        this.eraseSaved(characterId, item.id);
       }
 
       // CP:R RAW: sell at full purchase price × quantity. NULL purchase_price defaults to 0.
@@ -556,10 +559,34 @@ export class InventoryService {
     this.db.getDatabase().prepare('UPDATE character_inventory SET quantity = 1 WHERE id = ? AND character_id = ?').run(row.id, characterId);
   }
 
+  /** Everything that was on a deck comes off it; what its Backup Drives held is gone. */
   private freePrograms(characterId: string, deckId: string): void {
     for (const row of this.getInventory(characterId)) {
-      if (row.item_category === 'programs' && installOf(row)?.deck === deckId) this.setDeckRow(characterId, row.id, 0, deckData(row.item_data));
+      if (row.item_category === 'programs' && installOf(row)?.deck === deckId) this.takeOffDeck(characterId, row);
     }
+  }
+
+  private takeOffDeck(characterId: string, row: Pick<InventoryItem, 'id' | 'item_data'>): void {
+    this.setDeckRow(characterId, row.id, 0, deckData(row.item_data));
+    this.eraseSaved(characterId, row.id);
+  }
+
+  /** A Backup Drive that leaves its deck erases what is in it (Core PDF p.209). */
+  private eraseSaved(characterId: string, driveId: string): void {
+    for (const row of savedIn(this.getInventory(characterId), driveId)) {
+      this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(row.id, characterId);
+    }
+  }
+
+  /** Nobody works on a deck whose DNA Lock keeps them out (#571). */
+  private assertUnlocked(characterId: string, rows: readonly InventoryItem[], deckId: string): void {
+    if (foreignLocks(rows, deckId, characterId, catalogProgramOf(this.gameDataService)).length > 0) throw new ConflictError(DECK_ERRORS.DECK_LOCKED);
+  }
+
+  /** The finished install: a DNA Lock answers to whoever put it in. */
+  private putOnDeck(characterId: string, row: DeckRow, deckId: string): void {
+    const locks = readHardware(catalogProgramOf(this.gameDataService)(row)).lockDv !== undefined;
+    this.setDeckRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deckId, ...(locks ? { locked_to: characterId } : {}) }));
   }
 
   private ownedProgramRow(rows: readonly InventoryItem[], inventoryId: string): InventoryItem {
@@ -586,6 +613,7 @@ export class InventoryService {
       const programOf = catalogProgramOf(this.gameDataService);
       const deck = ownedDecks(rows, programOf, cachedCyberwareLookup(this.gameDataService.getCyberware())).find((d) => d.row.id === deckId);
       if (!deck) throw new NotFoundError('Cyberdeck');
+      this.assertUnlocked(characterId, rows, deckId);
       const at = installOf(row);
       if (at?.deck === deckId && at.job?.kind === 'uninstall') {
         this.setDeckRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deckId }));
@@ -597,7 +625,8 @@ export class InventoryService {
       const itemData = deckData(row.item_data, { installed_on: deckId, ...(job && { deck_job: job }) });
       assertItemDataCap(itemData);
       this.splitStack(characterId, row);
-      this.setDeckRow(characterId, row.id, 1, itemData);
+      if (job) this.setDeckRow(characterId, row.id, 1, itemData);
+      else this.putOnDeck(characterId, row, deckId);
       return { items: this.getInventory(characterId) };
     })();
   }
@@ -609,9 +638,10 @@ export class InventoryService {
       const row = this.ownedProgramRow(rows, inventoryId);
       const at = installOf(row);
       if (!at) throw new ValidationError(DECK_ERRORS.NOT_INSTALLED);
+      this.assertUnlocked(characterId, rows, at.deck);
       const job = at.job?.kind === 'install' ? undefined : at.job ?? this.startJob(characterId, rows, 'uninstall');
       if (job) this.setDeckRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: at.deck, deck_job: job }));
-      else this.setDeckRow(characterId, row.id, 0, deckData(row.item_data));
+      else this.takeOffDeck(characterId, row);
       return { items: this.getInventory(characterId) };
     })();
   }
@@ -626,8 +656,8 @@ export class InventoryService {
 
   private finishJob(characterId: string, row: DeckRow, job: DeckJob): void {
     const deck = installOf(row)?.deck;
-    if (job.kind === 'install' && deck !== undefined) this.setDeckRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deck }));
-    else this.setDeckRow(characterId, row.id, 0, deckData(row.item_data));
+    if (job.kind === 'install' && deck !== undefined) this.putOnDeck(characterId, row, deck);
+    else this.takeOffDeck(characterId, row);
   }
 
   /** The loose deck a Cyberarm's Cyberdeck option takes in (Core PDF p.365: the user provides it); undefined for other cyberware. */
@@ -1603,11 +1633,10 @@ export class InventoryService {
       const newIds = items.map(() => uuidv4()).sort();
       const idOf = new Map(items.map((item, i) => [item.id, newIds[i]]));
       items.forEach((item, i) => {
-        // #567: the copy's programs are on the copy's deck, and the hours of open installs have passed
-        const at = item.item_category === 'programs' && item.item_data !== null ? installOf({ equipped: item.equipped, item_data: item.item_data }) : null;
-        const deck = at && at.job?.kind !== 'uninstall' ? idOf.get(at.deck) : undefined;
-        const [itemData, equipped] = at ? [deckData(item.item_data!, deck === undefined ? {} : { installed_on: deck }), deck === undefined ? 0 : 1] : [item.item_data, item.equipped];
-        insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, itemData, item.quantity, item.purchase_price, item.slot, equipped, item.acquired_at);
+        const place = item.item_category === 'programs' && item.item_data !== null
+          ? clonedProgram({ ...item, item_data: item.item_data }, items, idOf, fromId, toId) : { item_data: item.item_data, equipped: item.equipped };
+        if (!place) return; // held by a Backup Drive that does not come along
+        insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);
       });
 
       // Copy balance

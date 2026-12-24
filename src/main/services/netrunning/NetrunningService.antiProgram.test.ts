@@ -131,7 +131,8 @@ describe('Asp (Core PDF p.207)', () => {
   it('can destroy a Derezzed program, never hardware or one already gone', async () => {
     const id = await dive('asp', copy('p1', 'Box', { type: 'hardware' }), copy('p2', WALL, { status: 'destroyed' }), copy('p3', WALL, { status: 'derezzed' }));
     await service.endTurn(id, strikes());
-    expect((await states(id)).map(([, status]) => status)).toEqual(['rezzed', 'destroyed', 'destroyed']);
+    expect((await states(id)).map(([, status]) => status)).toEqual(['destroyed', 'destroyed']);
+    expect((await run(id)).hardware).toEqual([{ name: 'Box', slots: 1 }]); // a run from before #571 had it among the programs
   });
 });
 

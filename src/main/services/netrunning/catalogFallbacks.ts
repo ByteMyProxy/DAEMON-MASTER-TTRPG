@@ -3,7 +3,7 @@
  * then (load mode only) from the node's stored in-range values; a field that resolves from neither is left out.
  */
 import { slotCostOf } from '../../../shared/netrunning/deck.js';
-import type { ActiveProgram, ICEType } from '../../../shared/types/netrun.js';
+import type { ActiveProgram, ICEType, NetHardware } from '../../../shared/types/netrun.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { iceStatInRange, iceRezMaxInRange } from '../../../shared/data/iceStats.js';
 
@@ -75,23 +75,27 @@ const PROGRAM_TYPE_MAP: ReadonlyMap<string, ActiveProgram['type']> = new Map<str
   ['booster', 'booster'],
   ['defender', 'defender'],
   ['attacker', 'attacker'],
-  ['hardware', 'hardware'],
   ['black_ice', 'attacker'],
 ]);
 
-/** Program names (with the inventory row of an owned copy) -> dive programs. Names the catalog lacks are counted (never loaded); cyberdecks and Demons (p.205) are skipped. */
+/** Program names (with the inventory row of an owned copy) -> dive programs. Names the catalog lacks are counted (never loaded); cyberdecks and Demons (p.205) are skipped, and hardware is no program (#571). */
 export function deriveActivePrograms(
   items: readonly (string | { name: string; item_id: string })[],
   lookup: (n: string) => NetrunnerProgram | undefined,
-): { programs: ActiveProgram[]; unknown: number } {
+): { programs: ActiveProgram[]; hardware: NetHardware[]; unknown: number } {
   const programs: ActiveProgram[] = [];
+  const hardware: NetHardware[] = [];
   let unknown = 0;
   for (const item of items) {
     const entry = lookup(typeof item === 'string' ? item : item.name);
     // #258 example (template) programs carry placeholder numbers, not rulebook data: treat as unknown
     if (!entry || entry.source === 'template') { unknown++; continue; }
-    // Skip cyberdecks — they're hardware, not loadout slots
     if (entry.type === 'cyberdeck' || entry.type === 'demon') continue;
+    const own = typeof item === 'string' ? {} : { item_id: item.item_id };
+    if (entry.type === 'hardware') {
+      hardware.push({ name: entry.name, slots: slotCostOf(entry), ...own });
+      continue;
+    }
     // Map catalog type to ActiveProgram type (black_ice → attacker as fallback)
     const progType: ActiveProgram['type'] = PROGRAM_TYPE_MAP.get(entry.type) ?? 'attacker';
     const rezValue = entry.stats?.rez ?? 0;
@@ -103,8 +107,8 @@ export function deriveActivePrograms(
       rez: rezValue > 0 ? { current: rezValue, max: rezValue } : null,
       slots: slotCostOf(entry),
       status: 'ready',
-      ...(typeof item === 'string' ? {} : { item_id: item.item_id }),
+      ...own,
     });
   }
-  return { programs, unknown };
+  return { programs, hardware, unknown };
 }

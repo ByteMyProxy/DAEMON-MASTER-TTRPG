@@ -1,6 +1,33 @@
 import { ICE_ID_PATTERN } from '../types/netrun.js';
 import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
 
+/** One program copy of a run: loaded, or in the Backup Drive (#571). */
+const NET_PROGRAM = {
+  type: 'object' as const,
+  required: ['name', 'type', 'active'] as const,
+  properties: {
+    id: { type: 'string' as const, maxLength: 20 },
+    item_id: { type: 'string' as const, maxLength: 60 },
+    used_this_run: { type: 'boolean' as const },
+    used_this_round: { type: 'boolean' as const },
+    name: { type: 'string' as const, maxLength: 100 },
+    type: { type: 'string' as const, enum: ['booster', 'defender', 'attacker', 'anti_program', 'anti_personnel', 'hardware'] },
+    active: { type: 'boolean' as const },
+    rez_cost: { type: 'number' as const, minimum: 0, maximum: 1000 },
+    rez: {
+      type: ['object', 'null'] as const,
+      properties: {
+        current: { type: 'number' as const, minimum: 0, maximum: 100 },
+        max: { type: 'number' as const, minimum: 1, maximum: 100 }
+      },
+      additionalProperties: false
+    },
+    slots: { type: 'number' as const, minimum: 0, maximum: 20 },
+    status: { type: 'string' as const, enum: ['ready', 'rezzed', 'deactivated', 'derezzed', 'spent', 'destroyed'] }
+  },
+  additionalProperties: false
+};
+
 export const WorldStateSchema = {
   type: 'object' as const,
   properties: {
@@ -172,31 +199,19 @@ export const WorldStateSchema = {
             additionalProperties: false
           }
         },
-        programs: {
+        programs: { type: 'array' as const, maxItems: 20, items: NET_PROGRAM },
+        saved_programs: { type: 'array' as const, maxItems: 20, items: NET_PROGRAM },
+        hardware: {
           type: 'array' as const,
           maxItems: 20,
           items: {
             type: 'object' as const,
-            required: ['name', 'type', 'active'] as const,
+            required: ['name', 'slots'] as const,
             properties: {
-              id: { type: 'string' as const, maxLength: 20 },
-              item_id: { type: 'string' as const, maxLength: 60 },
-              used_this_run: { type: 'boolean' as const },
-              used_this_round: { type: 'boolean' as const },
               name: { type: 'string' as const, maxLength: 100 },
-              type: { type: 'string' as const, enum: ['booster', 'defender', 'attacker', 'anti_program', 'anti_personnel', 'hardware'] },
-              active: { type: 'boolean' as const },
-              rez_cost: { type: 'number' as const, minimum: 0, maximum: 1000 },
-              rez: {
-                type: ['object', 'null'] as const,
-                properties: {
-                  current: { type: 'number' as const, minimum: 0, maximum: 100 },
-                  max: { type: 'number' as const, minimum: 1, maximum: 100 }
-                },
-                additionalProperties: false
-              },
               slots: { type: 'number' as const, minimum: 0, maximum: 20 },
-              status: { type: 'string' as const, enum: ['ready', 'rezzed', 'deactivated', 'derezzed', 'spent', 'destroyed'] }
+              item_id: { type: 'string' as const, maxLength: 60 },
+              in_suit: { type: 'boolean' as const }
             },
             additionalProperties: false
           }

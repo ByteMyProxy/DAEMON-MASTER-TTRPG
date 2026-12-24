@@ -13,7 +13,8 @@ import type { Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { ArchitectureGeneratorWindow } from './ArchitectureGeneratorWindow';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
-import { SYN_PROGRAM_CYBERDECK } from '@shared/data/__fixtures__/syntheticCatalog';
+import { SYN_HARDWARE, SYN_PROGRAM_CYBERDECK } from '@shared/data/__fixtures__/syntheticCatalog';
+import { DECK_ERRORS } from '@shared/netrunning/deck';
 import { BLIND_IN_MEATSPACE, NETRUN_ERRORS } from '@shared/netrunning/rules';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
@@ -51,7 +52,7 @@ describe('jack-in window deck (#658)', () => {
     inventory = async () => ({ items: [] });
     get.mockImplementation((url: string) => (url.startsWith('/api/inventory/') ? inventory() : Promise.resolve({ architectures: [] })));
     const deck = (name: string) => ({ ...SYN_PROGRAM_CYBERDECK, name });
-    setCatalogSnapshot({ programs: [deck(OLD), deck(NEW)] } as never);
+    setCatalogSnapshot({ programs: [deck(OLD), deck(NEW), SYN_HARDWARE.range, SYN_HARDWARE.lock] } as never);
     useCampaignStore.setState({ activeCampaign: { id: CAMP } } as never);
     useCharacterStore.setState({
       activeCharacter: { name: '[EXAMPLE] V', role: 'Netrunner', role_ability_rank: 4, gear: [{ name: OLD, cost: 0, category: 'Program' }] },
@@ -122,6 +123,21 @@ describe('jack-in window deck (#658)', () => {
     expect(container.querySelector('[data-testid=interface-rank]')?.textContent).toBe(rank);
     expect(container.querySelector('input[type=number]')).toBeNull();
     expect(container.querySelector('[role=note]')?.textContent).toBe(text);
+  });
+
+  it('shows how far the access point can be, and refuses a deck locked to somebody else (#571)', async () => {
+    const on = (name: string, data = {}) => ({ ...deckRow(name, 1), item_data: JSON.stringify({ installed_on: `row ${NEW}`, ...data }) });
+    inventory = async () => ({ items: [...KIT, deckRow(NEW), deckRow(OLD), on(SYN_HARDWARE.range.name), on(SYN_HARDWARE.lock.name, { locked_to: 'other' })] });
+    await mount();
+    await pickArchitecture();
+    const range = () => container.querySelector('[data-testid=access-range]')?.textContent;
+    await act(async () => { button(NEW).click(); });
+    expect(range()).toBe('11 m');
+    expect(button('Start Dive').disabled).toBe(true);
+    expect(container.querySelector('[role=note]')?.textContent).toBe(DECK_ERRORS.DECK_LOCKED);
+    await act(async () => { button(OLD).click(); });
+    expect(range()).toBe('6 m');
+    expect(button('Start Dive').disabled).toBe(false);
   });
 
   it('Start Dive waits for the rows', async () => {

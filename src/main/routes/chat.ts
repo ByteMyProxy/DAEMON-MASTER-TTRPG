@@ -17,6 +17,7 @@ import { roleAbilityName } from '../../shared/types/character.js';
 import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
 import { patronForGM } from '../../shared/data/patron.js';
+import { accessRangeM } from '../../shared/netrunning/hardware.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
 import { ROLL_EXPRESSION_RE } from '../../shared/dice/expression.js';
@@ -312,6 +313,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       programs: netrunState.programs.map(({ id, name, type, status, rez, used_this_round, used_this_run }) => ({
         id, name, type, status, rez, ...(used_this_round ? { used_this_round: true } : {}), ...(used_this_run ? { used_this_run: true } : {}),
       })),
+      ...(netrunState.hardware?.length ? { hardware: netrunState.hardware.map((h) => h.name) } : {}),
+      ...(netrunState.saved_programs?.length ? { saved_programs: netrunState.saved_programs.map((p) => p.name) } : {}),
+      access_range_m: accessRangeM(netrunState.hardware, (name) => svc.gameDataService.getProgramByName(name)),
       floors: netrunState.floors.map(({ level, floor_type, ice, files, controls }) => ({
         level, floor_type,
         // id lets the GM target one of several same-name nodes and read id-keyed status_effects sources (#369)

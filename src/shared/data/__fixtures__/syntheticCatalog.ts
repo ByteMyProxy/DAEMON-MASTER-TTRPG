@@ -130,6 +130,17 @@ export const SYN_PROGRAM_HARDWARE = {
   name: '[EXAMPLE] Signal Booster', type: 'hardware', class: 'Hardware', cost: 100, availability: 'premium', slot_cost: 2,
   effect: 'A synthetic hardware module.',
 };
+const hardware = (name: string, effect: string, slot_cost = 1) =>
+  ({ name: `[EXAMPLE] ${name}`, type: 'hardware', class: 'Hardware', cost: 100, availability: 'premium', slot_cost, effect });
+/** #571: one invented piece per effect the app reads, for test overrides only; not in SYNTHETIC_CORE. */
+export const SYN_HARDWARE = {
+  drive: hardware('Attic', 'This box saves Non-Black ICE test Programs about to be destroyed.', 2),
+  lock: hardware('Thumb Pad', 'Locked to one user. Others need a DV 14 Electronics/Security Tech Check.', 2),
+  hardened: hardware('Lead Case', 'The deck cannot be disabled by any EMP.'),
+  insulated: hardware('Foam Lining', 'The deck cannot catch fire.'),
+  barrier: hardware('Anchor', 'Immune to whatever makes its user Jack Out.', 2),
+  range: hardware('Long Cable', 'Reaches an access point 11m away.'),
+};
 /** Dual-damage attacker: 4d6 vs Black ICE, 2d6 vs other programs. */
 export const SYN_PROGRAM_ATTACKER_DUAL = {
   name: 'Spikefork', type: 'attacker', class: 'Anti-Program Attacker', cost: 140, availability: 'premium', slot_cost: 1,

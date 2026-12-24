@@ -36,12 +36,15 @@ export const NETRUN_ERRORS = {
   LOCKED_IN: 'A Kraken holds you: no safe Jack Out until the end of your next Turn. An unsafe exit still works.',
   NO_FIRE: 'Your cyberdeck is not on fire.',
   MEAT_USED: 'You already took your Meat Action this Turn.',
+  NOTHING_SAVED: 'There is nothing in the Backup Drive.',
 } as const;
 
 /** Shown when the kit has no viewer (`NetrunState.blind_in_meatspace`). */
 export const BLIND_IN_MEATSPACE = 'No Virtuality Goggles: while jacked in you are as good as Unconscious in Meatspace.';
 
 export const INTERFACE_RANK_MAX = 10;
+/** The world-state schema's maximum for a list of programs. */
+export const MAX_PROGRAMS = 20;
 
 /** The Interface rank of a character, or why there is none. Never a default (#252). */
 export function interfaceRank(character: unknown): { rank: number } | { error: string } {
@@ -189,6 +192,19 @@ export function deactivationProblem(p: ActiveProgram): string | null {
 /** An Attacker that has not been used this Round, nor this Netrun when it works only once. */
 export function attackerReady(p: ActiveProgram): boolean {
   return p.type === 'attacker' && !p.used_this_run && !['spent', 'derezzed', 'destroyed'].includes(p.status ?? 'ready');
+}
+
+/**
+ * Programs put back from the Backup Drive, each as it was saved (Core PDF p.209). A Defender whose twin runs by now comes
+ * back not running: only one copy of it can (p.204).
+ */
+export function withRestored(programs: readonly ActiveProgram[], back: readonly ActiveProgram[]): ActiveProgram[] {
+  const all = [...programs];
+  for (const p of back) {
+    const twin = p.type === 'defender' && running(p) && all.some((o) => running(o) && sameProgram(o.name, p.name));
+    all.push(twin ? { ...p, status: 'ready' } : p);
+  }
+  return all.length > MAX_PROGRAMS ? all.filter((p) => p.status !== 'destroyed') : all;
 }
 
 /** A new Round: every copy may be activated once again. */

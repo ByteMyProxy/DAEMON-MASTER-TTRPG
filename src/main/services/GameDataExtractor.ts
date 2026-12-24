@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
 import { randomUUID } from 'crypto';
 import path from 'path';
 import Ajv from 'ajv';
@@ -44,7 +45,6 @@ import {
   collapseX2Names,
   canonicalCyberdeckName,
   canonicalCyberarmDeckName,
-  isBodyweightSuit,
   parseFashionMatrix,
   parseFashionTrendTable,
   applyFashionTrend,

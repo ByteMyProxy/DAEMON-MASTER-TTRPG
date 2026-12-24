@@ -3,7 +3,7 @@
 // Rows are the invented synthetic catalog ([EXAMPLE] data, no book text).
 import {
   SYN_GEAR, SYN_GEAR_2, SYN_FASHION, SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_DEFENDER,
-  SYN_PROGRAM_ATTACKER_DUAL, SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_HARDWARE,
+  SYN_PROGRAM_ATTACKER_DUAL, SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_HARDWARE, SYN_HARDWARE,
   SYN_WEAPON_PISTOL, SYN_BODY_ARMOR, SYN_HEAD_ARMOR, SYN_SHIELD, SYN_CYBER_FOUNDATION, SYN_CYBER_SINGLE,
   SYN_AMMO_OVERRIDE, SYN_ATTACHMENT,
 } from './__fixtures__/syntheticCatalog.js';
@@ -21,6 +21,7 @@ import type { CyberpunkCharacter } from '../types/character.js';
 const PURCHASABLE = new Set(['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments']);
 const SET_SUIT = { name: '[EXAMPLE] Mesh Suit', sp: 4, covers: ['head', 'body'], is_set: true, penalty: 0, cost: 300, availability: 'premium' };
 const BOTH_SLOT = { name: '[EXAMPLE] Flex Plate', sp: 7, covers: ['head', 'body'], penalty: 0, cost: 100, availability: 'premium' };
+const BODYWEIGHT = { ...SET_SUIT, name: 'Bodyweight Suit' };
 const FASHION_SLOT_ROWS = FASHION_SLOTS.map((slot, i) => ({
   name: `[EXAMPLE] Plain Weave ${slot}`, category: slot, style: '[EXAMPLE] Plain Weave', cost: 10 + i, availability: 'everyday',
 }));
@@ -31,13 +32,13 @@ const BARGE = { name: '[EXAMPLE] Barge Cabin', cost: 1000, availability: 'very_e
 
 const CATALOG: Record<string, Array<Record<string, unknown>>> = {
   weapons: [SYN_WEAPON_PISTOL],
-  armor: [SYN_BODY_ARMOR, SYN_HEAD_ARMOR, SYN_SHIELD, SET_SUIT, BOTH_SLOT],
+  armor: [SYN_BODY_ARMOR, SYN_HEAD_ARMOR, SYN_SHIELD, SET_SUIT, BOTH_SLOT, BODYWEIGHT],
   cyberware: [SYN_CYBER_FOUNDATION, SYN_CYBER_SINGLE],
   gear: [SYN_GEAR, SYN_GEAR_2],
   fashion: [SYN_FASHION, ...FASHION_SLOT_ROWS, NEON_CAPE],
   programs: [
     SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_DEFENDER, SYN_PROGRAM_ATTACKER_DUAL,
-    SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_HARDWARE,
+    SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_HARDWARE, SYN_HARDWARE.range,
   ],
   vehicles: [VAN, BARGE],
   ammunition: SYN_AMMO_OVERRIDE,
@@ -195,6 +196,13 @@ describe('loadDeck', () => {
     expect(eq('[EXAMPLE] Signal Booster')).toBe(1);
     expect(programs.slice(0, 4).map(eq)).toEqual([1, 1, 1, 1]);
     expect(eq('Dullhex')).toBe(0);
+  });
+
+  it('a worn Bodyweight Suit holds one 1-slot piece of hardware (#571, p.350)', () => {
+    const gears = [gear('Practice Deck'), ...programs.map(prog), prog('Glimmerscan'), prog(SYN_HARDWARE.range.name), prog(SYN_HARDWARE.range.name)];
+    const cables = (o: Partial<CyberpunkCharacter>) => loadDeck(resolve({ gear: gears, ...o })).filter(r => r.name === SYN_HARDWARE.range.name).map(r => r.equipped);
+    expect(cables({})).toEqual([0, 0]);
+    expect(cables({ armor: { body_name: BODYWEIGHT.name, head_name: BODYWEIGHT.name } as never })).toEqual([1, 0]);
   });
 
   it('with no deck nothing is equipped', () => {

@@ -6,6 +6,8 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { ProgramLoadout } from './ProgramLoadout';
 import { NETRUN_ERRORS } from '@shared/netrunning/rules';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
+import { SYN_HARDWARE } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { ActiveProgram } from '@shared/types/netrun';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -64,5 +66,24 @@ describe('ProgramLoadout', () => {
     show([program('p1', { status: 'rezzed' })], NETRUN_ERRORS.NO_NET_ACTIONS);
     expect(buttons()[0].disabled).toBe(true);
     expect(buttons()[0].title).toBe(NETRUN_ERRORS.NO_NET_ACTIONS);
+  });
+
+  it('hardware shows what it does and where it is; saved programs can be put back, or the button says why not (#571)', () => {
+    setCatalogSnapshot({ programs: [SYN_HARDWARE.insulated] } as never);
+    const onRestore = vi.fn();
+    const render = (restoreBlocked: string | null) => act(() => {
+      root.render(createElement(ProgramLoadout, {
+        programs: [], blocked: null, onSwitch, saved: [program('p1')], restoreBlocked, onRestore,
+        hardware: [{ name: SYN_HARDWARE.insulated.name, slots: 1, in_suit: true }, { name: '[EXAMPLE] Unknown', slots: 2 }],
+      }));
+    });
+    render(null);
+    expect(container.textContent).toContain(`${SYN_HARDWARE.insulated.name}in the suitThe deck cannot catch fire`);
+    expect(container.textContent).toContain('[EXAMPLE] Unknown2 slotsIn the Backup Drive: [EXAMPLE] Wall');
+    act(() => { buttons()[0].click(); });
+    expect(onRestore).toHaveBeenCalledTimes(1);
+    render(NETRUN_ERRORS.NET_TAKEN);
+    expect([buttons()[0].disabled, buttons()[0].title]).toEqual([true, NETRUN_ERRORS.NET_TAKEN]);
+    setCatalogSnapshot({});
   });
 });

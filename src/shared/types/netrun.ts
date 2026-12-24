@@ -60,6 +60,14 @@ export interface ActiveProgram {
   used_this_round?: boolean;  // a Booster or Defender activated this Round (Core PDF p.202: once per Round and copy)
 }
 
+/** A piece of cyberdeck hardware in a run (#571): never a program, so nothing in the NET can hit it. */
+export interface NetHardware {
+  name: string;
+  slots: number;
+  item_id?: string;   // its inventory row
+  in_suit?: true;     // held by a worn Bodyweight Suit, so it takes no slot of the deck (Core PDF p.350)
+}
+
 export interface NetrunState {
   active: boolean;
   architecture_name?: string;
@@ -68,6 +76,8 @@ export interface NetrunState {
   terminal_floor_levels: string[]; // level string(s) of the deepest floor(s) — Virus placement target
   floors: NetFloor[];
   programs: ActiveProgram[];
+  hardware?: NetHardware[];
+  saved_programs?: ActiveProgram[]; // in the Backup Drive, each as it was just before it would have been Destroyed (#571)
   interface_skill: number;
   net_actions_remaining: number;
   encounter_log: string[];

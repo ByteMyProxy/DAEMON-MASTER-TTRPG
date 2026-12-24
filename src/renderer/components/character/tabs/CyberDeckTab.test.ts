@@ -17,7 +17,7 @@ import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { DECK_ERRORS } from '@shared/netrunning/deck';
-import { SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_DEFENDER, SYN_PROGRAM_HARDWARE } from '@shared/data/__fixtures__/syntheticCatalog';
+import { SYN_HARDWARE, SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_DEFENDER, SYN_PROGRAM_HARDWARE } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,7 +42,7 @@ const render = (props: { campaignId?: string; characterId?: string } = { campaig
 
 beforeEach(() => {
   vi.clearAllMocks();
-  setCatalogSnapshot({ programs: [DECK, SYN_PROGRAM_DEFENDER, SYN_PROGRAM_HARDWARE] } as never);
+  setCatalogSnapshot({ programs: [DECK, SYN_PROGRAM_DEFENDER, SYN_PROGRAM_HARDWARE, SYN_HARDWARE.drive, SYN_HARDWARE.lock] } as never);
   vi.mocked(apiClient.get).mockImplementation(async (url: string) => (url.endsWith('/items') ? { items } : { balance: 0 }));
   useInventoryStore.setState({ items: [] } as never);
   host = document.createElement('div');
@@ -119,5 +119,40 @@ describe('CyberDeck tab', () => {
     expect(text()).toContain(WALL);
     expect(text()).not.toContain('Rope');
     expect(host.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('a Backup Drive: what it holds, putting it back, and what uninstalling costs (#571)', async () => {
+    items = [row('d', DECK.name), row('b', SYN_HARDWARE.drive.name, { installed_on: 'd' }), row('w', WALL, { saved_on: 'b' })];
+    post.mockResolvedValue({});
+    await render();
+    expect(text()).toContain(`The Backup Drive saved: ${WALL}`);
+    expect(text()).toContain('Uninstalling it erases 1 saved program');
+    expect(button('Install')).toBeUndefined();
+    items = [items[0], items[1], row('w', WALL, { installed_on: 'd' })];
+    await click('Put back (Meat Action)');
+    expect(post.mock.calls).toEqual([['/api/netrunning/restore-programs/c', {}]]);
+    expect(text()).not.toContain('The Backup Drive saved');
+  });
+
+  it('a lock that answers to somebody else: nothing can be changed, only picked (#571)', async () => {
+    items = [row('d', DECK.name), row('l', SYN_HARDWARE.lock.name, { installed_on: 'd', locked_to: 'other' }), row('w', WALL)];
+    await render();
+    expect(text()).toContain(DECK_ERRORS.DECK_LOCKED);
+    expect(button('Install') ?? button('Uninstall')).toBeUndefined();
+    post.mockResolvedValueOnce({ unlocked: false, dv: 14, roll: { total: 9 } });
+    await click('Pick the lock (Electronics/Security Tech)');
+    expect(post.mock.calls).toEqual([['/api/netrunning/unlock-deck/c', { deck: 'd' }]]);
+    expect(text()).toContain('9 against DV 14: the lock holds');
+    post.mockResolvedValueOnce({ unlocked: true, dv: 14, roll: { total: 15 } });
+    items = [items[0], row('l', SYN_HARDWARE.lock.name, { installed_on: 'd', locked_to: 'x' }), items[2]];
+    await click('Pick the lock (Electronics/Security Tech)');
+    expect(text()).toContain('the lock now answers to you');
+    expect(button('Install')).toBeDefined();
+  });
+
+  it('a worn Bodyweight Suit is mentioned', async () => {
+    items = [row('d', DECK.name), row('s', 'Bodyweight Suit', { is_set: true }, { item_category: 'armor', item_key: 'armor:Bodyweight Suit', equipped: 1 })];
+    await render();
+    expect(text()).toContain('Bodyweight Suit has room');
   });
 });

@@ -130,23 +130,29 @@ describe('deriveActivePrograms', () => {
   it("['Sword','Ghost','Zetatech']", () => {
     expect(deriveActivePrograms(['Sword', 'Ghost', 'Zetatech'], n => catalog.get(n))).toEqual({
       programs: [{ id: 'p1', name: 'Sword', type: 'attacker', active: false, rez: null, slots: 1, status: 'ready' }],
+      hardware: [],
       unknown: 1,
     });
   });
   it("empty lookup, ['Sword','Ghost','Zetatech']", () => {
-    expect(deriveActivePrograms(['Sword', 'Ghost', 'Zetatech'], () => undefined)).toEqual({ programs: [], unknown: 3 });
+    expect(deriveActivePrograms(['Sword', 'Ghost', 'Zetatech'], () => undefined)).toEqual({ programs: [], hardware: [], unknown: 3 });
   });
   it('black_ice catalog entry maps to type attacker', () => {
     const ice: NetrunnerProgram = { name: 'Asp', type: 'black_ice', cost: 100, slot_cost: 2, stats: { per: 4, spd: 6, atk: 2, def: 2, rez: 15 } };
     expect(deriveActivePrograms(['Asp'], () => ice).programs[0].type).toBe('attacker');
   });
+  it('hardware is no program (#571)', () => {
+    const box = { name: 'Box', type: 'hardware', cost: 100, slot_cost: 2 } as NetrunnerProgram;
+    expect(deriveActivePrograms([{ name: 'Box', item_id: 'r1' }], () => box)).toEqual({ programs: [], hardware: [{ name: 'Box', slots: 2, item_id: 'r1' }], unknown: 0 });
+  });
   it('[]', () => {
-    expect(deriveActivePrograms([], n => catalog.get(n))).toEqual({ programs: [], unknown: 0 });
+    expect(deriveActivePrograms([], n => catalog.get(n))).toEqual({ programs: [], hardware: [], unknown: 0 });
   });
   it('a #258 example (template) program is not loaded: it counts as unknown', () => {
     const example: NetrunnerProgram = { name: '[EXAMPLE] Program', type: 'attacker', cost: 50, slot_cost: 1, stats: { atk: 2, def: 0, rez: 0 }, source: 'template' };
     expect(deriveActivePrograms(['[EXAMPLE] Program', 'Sword'], n => (n === 'Sword' ? sword : example))).toEqual({
       programs: [{ id: 'p1', name: 'Sword', type: 'attacker', active: false, rez: null, slots: 1, status: 'ready' }],
+      hardware: [],
       unknown: 1,
     });
   });

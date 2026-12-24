@@ -1,7 +1,8 @@
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, type CatalogCategory } from '../../shared/types/gamedata.js';
+import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
-import { CORE_FASHION_STYLES, COSTED_CATEGORIES, canonicalCyberarmDeckName, isBodyweightSuit } from '../services/extractorRules.js';
+import { CORE_FASHION_STYLES, COSTED_CATEGORIES, canonicalCyberarmDeckName } from '../services/extractorRules.js';
 
 /** #475: a stored weapon `damage` that is not plain dice (bounded, anchored). */
 const WEAPON_DICE_RE = /^\d{1,2}d\d{1,2}$/i;

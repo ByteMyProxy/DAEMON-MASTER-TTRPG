@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { NetrunningService } from '../services/netrunning/NetrunningService.js';
 import { ValidationError } from '../../shared/errors.js';
+import { isValidUUID } from '../../shared/utils/uuid.js';
 import { ICE_ID_RE } from '../../shared/types/netrun.js';
 import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta } from '../../shared/types/netrun.js';
 
@@ -357,6 +358,30 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       }
       const state = await service.updatePursuit(campaignId, name, pursuing, ice_id);
       res.json({ netrun_state: state });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /restore-programs/:campaignId - what the Backup Drive holds goes back on the deck (a Meat Action, #571)
+  router.post('/restore-programs/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      res.json(await service.restorePrograms(campaignId));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /unlock-deck/:campaignId - one check against somebody else's DNA Lock, rolled here (#571)
+  router.post('/unlock-deck/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { deck } = req.body as { deck?: unknown };
+      if (typeof deck !== 'string' || !isValidUUID(deck)) throw new ValidationError('Invalid cyberdeck ID format');
+      res.json(await service.unlockDeck(campaignId, deck));
     } catch (error) {
       next(error);
     }
