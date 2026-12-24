@@ -40,7 +40,7 @@ describe('ProgramLoadout', () => {
     show([program('p1', { status: 'rezzed', type: 'booster' }), program('p2', { type: 'booster' })]);
     expect(buttons().map((b) => b.textContent)).toEqual(['OFF', 'REZ']);
     act(() => { buttons()[0].click(); buttons()[1].click(); });
-    expect(onSwitch.mock.calls).toEqual([['p1', false], ['p2', true]]);
+    expect(onSwitch.mock.calls).toEqual([['p1', false, undefined], ['p2', true, undefined]]);
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
   });
@@ -55,15 +55,17 @@ describe('ProgramLoadout', () => {
 
   it('own Black ICE is sent at the enemy the runner aims at, or lies in wait, and says what it does (#578)', () => {
     const own = (id: string, over: Partial<ActiveProgram> = {}) => program(id, { name: '[EXAMPLE] Hound', type: 'black_ice', slots: 2, ...over });
-    const draw = (programs: ActiveProgram[], prey: { name: string } | null, fighting = false) => act(() => {
+    const draw = (programs: ActiveProgram[], prey: { id: string; name: string } | null, fighting = false) => act(() => {
       root.render(createElement(ProgramLoadout, {
-        programs, prey, fighting, enemyName: (id: string) => (id === 'ice-0-1' ? '[EXAMPLE] Raven' : undefined), blocked: null, onSwitch, slotsUsed: 0, totalSlots: 7,
+        programs, preyOf: () => prey, fighting, enemyName: (id: string) => (id === 'ice-0-1' ? '[EXAMPLE] Raven' : undefined), blocked: null, onSwitch, slotsUsed: 0, totalSlots: 7,
       }));
     });
     draw([own('p1')], null);
     expect([buttons()[0].textContent, buttons()[0].title]).toEqual(['LURK', 'Let it lie in wait on this floor (1 NET Action)']);
-    draw([own('p1')], { name: '[EXAMPLE] Raven' });
+    draw([own('p1')], { id: 'ice-0-1', name: '[EXAMPLE] Raven' });
     expect([buttons()[0].textContent, buttons()[0].title]).toEqual(['SEND', 'Send it at [EXAMPLE] Raven (1 NET Action)']);
+    act(() => { buttons()[0].click(); });
+    expect(onSwitch).toHaveBeenLastCalledWith('p1', true, 'ice-0-1');
     draw([
       own('p1', { status: 'rezzed', lies_on: '3a' }), own('p2', { status: 'rezzed', sent: { target: 'ice-0-1', met: 2 } }),
       own('p3', { status: 'rezzed', sent: { target: 'ice-9-9', met: 1 } }),
@@ -74,18 +76,18 @@ describe('ProgramLoadout', () => {
 
   it('own Black ICE that the server would refuse says why: no enemy in a fight, or a hunter of Netrunners (#578)', () => {
     setCatalogSnapshot({ programs: [SYN_ICE.killer, SYN_ICE.wisp] } as never);
-    const draw = (name: string, prey: { name: string } | null, fighting: boolean) => {
+    const draw = (name: string, prey: { id: string; name: string } | null, fighting: boolean) => {
       act(() => {
         root.render(createElement(TooltipProvider, null, createElement(ProgramLoadout, {
-          programs: [program('p1', { name, type: 'black_ice' })], prey, fighting, blocked: null, onSwitch, slotsUsed: 0, totalSlots: 7,
+          programs: [program('p1', { name, type: 'black_ice' })], preyOf: () => prey, fighting, blocked: null, onSwitch, slotsUsed: 0, totalSlots: 7,
         })));
       });
       return [buttons()[0].textContent, buttons()[0].disabled ? buttons()[0].title : null];
     };
-    const foe = { name: '[EXAMPLE] Raven' };
+    const foe = { id: 'ice-0-1', name: '[EXAMPLE] Raven' };
     expect(draw(SYN_ICE.killer.name, null, true)).toEqual(['SEND', NETRUN_ERRORS.ICE_NEEDS_TARGET]);
     expect(draw(SYN_ICE.killer.name, foe, true)).toEqual(['SEND', null]);
-    expect(draw(SYN_ICE.wisp.name, foe, false)).toEqual(['SEND', NETRUN_ERRORS.ICE_PERSONNEL]);
+    expect(draw(SYN_ICE.wisp.name, null, true)).toEqual(['SEND', NETRUN_ERRORS.ICE_PERSONNEL]);
     expect(draw(SYN_ICE.wisp.name, null, false)).toEqual(['LURK', null]);
     setCatalogSnapshot({});
   });

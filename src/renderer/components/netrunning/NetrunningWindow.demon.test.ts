@@ -121,19 +121,38 @@ describe('an enemy Netrunner in the window (#579)', () => {
     expect(posted()).toEqual([['ice-action', { iceId: 'runner-1', action: 'zap' }]]);
   });
 
-  it('is picked by HP, and own Black ICE still goes at the program', async () => {
-    await show(dive({ netrunners: [VEX], programs: [{ id: 'p1', name: '[EXAMPLE] Hound', type: 'black_ice', active: false, status: 'ready', rez: { current: 9, max: 9 } }] as never }));
-    api.post.mockResolvedValue({ netrun_state: dive({ netrunners: [VEX] }) });
+  const row = (name: string, cls: string, effect: string) => ({ name, type: 'black_ice', class: `${cls} Black ICE`, effect, stats: { per: 1, spd: 1, atk: 1, def: 1, rez: 9 }, cost: 100, availability: 'premium', slot_cost: 2 });
+  const withRows = () => {
+    setCatalogSnapshot({ programs: [row('[EXAMPLE] Hound', 'Anti-Program', 'Does 2d6 REZ to a Program.'), row('[EXAMPLE] Biter', 'Anti-Personnel', 'Bites.')] } as never);
+    useCatalogStore.setState({ snapshotVersion: 'test' });
+  };
+  const copy = (id: string, name: string) => ({ id, name, type: 'black_ice', active: false, status: 'ready', rez: { current: 9, max: 9 } });
+
+  it('is picked by HP, and own Black ICE is sent at them; a hunter of Netrunners finds them by itself (#580)', async () => {
+    withRows();
+    const programs = [copy('p1', '[EXAMPLE] Hound'), copy('p2', '[EXAMPLE] Biter')] as never;
+    await show(dive({ netrunners: [VEX], programs }));
+    api.post.mockResolvedValue({ netrun_state: dive({ netrunners: [VEX], programs }) });
+    const sends = () => [...document.querySelectorAll('button')].filter((b) => /^SEND$/.test(b.textContent!.trim()));
+    await act(async () => { sends()[1].click(); });
     await act(async () => { button(/^\[EXAMPLE\] Vex 22\/30$/).click(); });
-    await act(async () => { button(/^SEND$/).click(); });
-    expect(posted()).toEqual([['rezz-program', { programId: 'p1', iceId: 'ice-0-0' }]]);
+    await act(async () => { sends()[0].click(); });
+    expect(posted()).toEqual([['rezz-program', { programId: 'p2', iceId: 'runner-1' }], ['rezz-program', { programId: 'p1', iceId: 'runner-1' }]]);
   });
 
-  it('alone they are a fight in which own Black ICE has nobody to go after', async () => {
-    setCatalogSnapshot({ programs: [{ name: '[EXAMPLE] Hound', type: 'black_ice', class: 'Anti-Program Black ICE', effect: 'Does 2d6 REZ to a Program.', stats: { per: 1, spd: 1, atk: 1, def: 1, rez: 9 }, cost: 1 }] } as never);
-    useCatalogStore.setState({ snapshotVersion: 'test' });
-    await show(alone({ programs: [{ id: 'p1', name: '[EXAMPLE] Hound', type: 'black_ice', active: false, status: 'ready', rez: { current: 9, max: 9 } }] as never }));
-    expect(button(/^SEND$/)).toMatchObject({ disabled: true, title: NETRUN_ERRORS.ICE_NEEDS_TARGET });
+  it('shows what holds and hurts them, and their hardware (#580)', async () => {
+    await show(alone({ turn_number: 2, netrunners: [{ ...VEX, hardware: ['[EXAMPLE] Attic'], status_effects: [
+      { type: 'cyberdeck_fire', value: 2, source: 'p1' }, { type: 'movement_locked', value: 1, expires_turn: 4, source: 'p2' }, { type: 'net_actions_penalty', value: 1, source: 'p3' },
+    ], timed_penalties: [{ stat: 'REF', value: 3, source: 'x', label: '[EXAMPLE] Wither' }] }] }));
+    for (const part of ['[EXAMPLE] Attic', 'Cyberdeck on fire: 2 HP', 'Held: no safe Jack Out', 'REF -3 ([EXAMPLE] Wither)']) expect(document.body.textContent).toContain(part);
+  });
+
+  it('alone they are a fight: own Black ICE is sent at them; with no Netrunner about, a hunter of Netrunners has no prey', async () => {
+    withRows();
+    await show(alone({ programs: [copy('p1', '[EXAMPLE] Biter')] as never }));
+    expect(button(/^SEND$/).disabled).toBe(false);
+    await show(dive({ programs: [copy('p1', '[EXAMPLE] Biter')] as never }));
+    expect(button(/^SEND$/)).toMatchObject({ disabled: true, title: NETRUN_ERRORS.ICE_PERSONNEL });
   });
 
   it('one who is out is no target', async () => {

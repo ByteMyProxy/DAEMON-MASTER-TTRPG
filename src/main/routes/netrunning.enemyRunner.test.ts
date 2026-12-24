@@ -15,7 +15,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe('POST /netrunner', () => {
   it('passes the known fields on and answers with the run', async () => {
-    const body = { name: '[EXAMPLE] Vex', interface: 4, hp: 30, programs: ['[EXAMPLE] Bite'], combatantId: ROW };
+    const body = { name: '[EXAMPLE] Vex', interface: 4, hp: 30, programs: ['[EXAMPLE] Bite'], hardware: ['[EXAMPLE] Attic'], combatantId: ROW };
     const res = await enter({ ...body, status: 'out' });
     expect([res.status, res.body]).toEqual([201, { netrun_state: { active: true } }]);
     expect(netrunningService.placeRunner).toHaveBeenCalledWith(CAMPAIGN, body);
@@ -26,6 +26,7 @@ describe('POST /netrunner', () => {
     {}, { name: 7 }, { name: 'x'.repeat(101) },
     ...[0, 11, 2.5, '4', null].map((v) => ({ name: 'V', interface: v })), ...[0, 201, '30', null].map((hp) => ({ name: 'V', hp })),
     ...['Bite', [7], ['x'.repeat(101)], Array(21).fill('a'), null].map((programs) => ({ name: 'V', programs })),
+    ...['Attic', [7], Array(11).fill('a'), null].map((hardware) => ({ name: 'V', hardware })),
     { name: 'V', combatantId: 'runner-1' }, { name: 'V', combatantId: [ROW] }, { name: 'V', combatantId: null },
   ])('refuses %j', async (body) => {
     expect((await enter(body)).status).toBe(400);
@@ -40,7 +41,9 @@ describe('POST /netrunner', () => {
 it('DELETE /netrunner takes the id of a Netrunner only', async () => {
   const res = await request(app).delete(`/api/netrunning/netrunner/${CAMPAIGN}/runner-2`);
   expect([res.status, res.body]).toEqual([200, { netrun_state: { active: true } }]);
-  expect(netrunningService.removeRunner).toHaveBeenCalledWith(CAMPAIGN, 'runner-2');
+  expect(netrunningService.removeRunner).toHaveBeenCalledWith(CAMPAIGN, 'runner-2', { safe: true });
+  await request(app).delete(`/api/netrunning/netrunner/${CAMPAIGN}/runner-2?safe=false`);
+  expect(netrunningService.removeRunner).toHaveBeenLastCalledWith(CAMPAIGN, 'runner-2', { safe: false });
   for (const id of ['ice-0-1', 'runner-x', 'runner-1%0A']) expect((await request(app).delete(`/api/netrunning/netrunner/${CAMPAIGN}/${id}`)).status).toBe(400);
-  expect(netrunningService.removeRunner).toHaveBeenCalledTimes(1);
+  expect(netrunningService.removeRunner).toHaveBeenCalledTimes(2);
 });

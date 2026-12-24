@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { ActiveProgram } from '@shared/types/netrun'
 import type { PlayerRollBlock } from '@shared/types/chat'
-import { NETRUN_ERRORS, depthDelta, foeHealth, isDemon, isRunner, netActionsForRank, slideFloors, type Foe } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, depthDelta, foeHealth, isDemon, isLocked, isRunner, netActionsForRank, slideFloors, type Foe } from '@shared/netrunning/rules'
 import { iceAttackProblem, iceClass, type IceClass } from '@shared/netrunning/programEffects'
+import { timedPenaltyLines } from '@shared/combat/timedPenalties'
 import { getBlackICEByType, getProgramByName } from '@shared/data/GameDataLoader'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useCatalogStore } from '@/state/catalogStore'
@@ -71,6 +72,15 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
     : attackers.length === 0 ? 'No Attacker in the deck.'
     : iceAttackProblem(attackers[0], getProgramByName, runner ?? undefined)
   const running = runner?.programs.filter((p) => p.status === 'rezzed') ?? []
+  const effects = runner?.status_effects ?? []
+  const fewer = effects.reduce((sum, e) => (e.type === 'net_actions_penalty' ? sum + e.value : sum), 0)
+  const fire = effects.find((e) => e.type === 'cyberdeck_fire')
+  const conditions = !runner ? [] : [
+    ...(fire ? [`Cyberdeck on fire: ${fire.value} HP at the end of their Turn`] : []),
+    ...(isLocked({ status_effects: effects, turn_number: state?.turn_number ?? 0 }) ? ['Held: no safe Jack Out'] : []),
+    ...(fewer > 0 ? [`${fewer} NET Action${fewer > 1 ? 's' : ''} fewer on their next Turn`] : []),
+    ...timedPenaltyLines(runner.timed_penalties ?? []),
+  ]
   const atkOf = (p: ActiveProgram) => getProgramByName(p.name)?.stats?.atk ?? 0
 
   function fight(using: ActiveProgram | 'zap') {
@@ -168,6 +178,15 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
             <div className="text-[11px] text-[#CC00FF] font-['JetBrains_Mono',monospace] mb-3">
               Running: {running.map((p) => `${p.name}${p.rez ? ` ${p.rez.current}/${p.rez.max}` : ''}`).join(', ')}
             </div>
+          )}
+
+          {runner?.hardware && runner.hardware.length > 0 && (
+            <div className="text-[11px] text-[#8BBFD4] font-['JetBrains_Mono',monospace] mb-3">Hardware: {runner.hardware.join(', ')}</div>
+          )}
+          {conditions.length > 0 && (
+            <ul aria-label="Conditions" className="text-[11px] text-[#FF6B00] font-['JetBrains_Mono',monospace] mb-3">
+              {conditions.map((c, i) => <li key={i}>{c}</li>)}
+            </ul>
           )}
 
           {/* Effects */}

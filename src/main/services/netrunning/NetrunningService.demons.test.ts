@@ -141,14 +141,14 @@ describe('in the Initiative Queue', () => {
     const state = await service.jackIn(id, 'net', undefined, seq(9, 1)); // the Skunk's ambush only
     expect(state.encounter_log).toContain(`DEMON: ${GREMLIN.name} knows you are here`);
     expect(state.encounter_log.join()).not.toMatch(/AMBUSH: .*Gremlin/);
-    expect(iceQueue(state.floors, 10)).toEqual([{ id: 'ice-0-0', name: 'Skunk', initiative: 12 }, { id: 'demon-1', name: GREMLIN.name, initiative: 11 }]);
+    expect(iceQueue(state, 10)).toEqual([{ id: 'ice-0-0', name: 'Skunk', initiative: 12 }, { id: 'demon-1', name: GREMLIN.name, initiative: 11 }]);
     expect(await hp(id)).toBe(40);
   });
 
   it('ICE that is made to chase the runner is above it too', async () => {
     const id = await dive({}, gremlin(), { ice: [node('skunk')] });
     const { floors } = await service.updatePursuit(id, 'Skunk', true);
-    expect(iceQueue(floors, null).map((r) => r.name)).toEqual(['Skunk', GREMLIN.name]);
+    expect(iceQueue({ floors, programs: [] }, null).map((r) => r.name)).toEqual(['Skunk', GREMLIN.name]);
   });
 
   it('every Round it Zaps once per NET Action, from another floor and through a closed Password', async () => {
@@ -216,7 +216,7 @@ describe('fighting it', () => {
     const hit = await service.attackICE(id, 'zap', undefined, seq(9, 2, 3)); // the only target
     expect(hit).toMatchObject({ success: true, damage: 3, ice_status: 'derezzed' });
     expect(await demonOf(id)).toMatchObject({ status: 'derezzed', rez: { current: 0, max: 12 } });
-    expect(iceQueue(hit.netrun.floors, 10)).toEqual([]);
+    expect(iceQueue(hit.netrun, 10)).toEqual([]);
     expect((await service.endTurn(id, seq())).active).toBe(true);
     await refused(service.attackICE(id, 'zap', 'demon-1'), NETRUN_ERRORS.NO_ICE);
     // The Architecture resets when the runner leaves
@@ -259,6 +259,6 @@ describe('fighting it', () => {
     await service.jackOutSafe(id);
     const again = await service.jackIn(id, 'net');
     expect(again.floors[1].demon).toMatchObject({ status: 'derezzed' });
-    expect(iceQueue(again.floors, 10)).toEqual([]);
+    expect(iceQueue(again, 10)).toEqual([]);
   });
 });

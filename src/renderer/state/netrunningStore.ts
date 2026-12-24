@@ -8,6 +8,8 @@ import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRol
 import type { ActiveProgram, ICENode, NetrunState, NetFloor, NetRating, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE, isFoeId, isRunnerId } from '@shared/types/netrun';
 import { activeRunners, isDemon, isRunner, slideFloors, type Foe, type ProgramTarget } from '@shared/netrunning/rules';
+import { readPersonnelEffect } from '@shared/netrunning/programEffects';
+import { getProgramByName } from '@shared/data/GameDataLoader';
 import { isFloorAbility, type FloorAbility } from '@shared/netrunning/abilities';
 import { useDiceStore } from '@/state/diceStore';
 import type { PlayerRollBlock } from '@shared/types/chat';
@@ -249,6 +251,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.state);
       refreshPlayerHp(campaignId); // an ambush can hurt
+      await refreshEncounter(campaignId); // so can own Black ICE in wait there, an enemy Netrunner (#580)
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -301,7 +304,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/ice-action/${campaignId}`,
         { iceId: ice.id, ...(using === 'zap' ? { action: 'zap' } : { action: 'attack', programId: using.id, programName: using.name }) },
       );
-      const label = `${using === 'zap' ? 'Zap' : using.name} vs ${ice.name} ${isDemon(ice) || (isRunner(ice) && using === 'zap') ? 'Interface' : 'DEF'}`;
+      const label = `${using === 'zap' ? 'Zap' : using.name} vs ${ice.name} ${isDemon(ice) || (isRunner(ice) && (using === 'zap' || readPersonnelEffect(getProgramByName(using.name)) !== null)) ? 'Interface' : 'DEF'}`;
       const { block } = playerRollFromServer(result.roll, label, netrun_state.interface_rank);
       applyDive(campaignId, netrun_state, { lastRoll: { ...block, dv: result.iceRoll, hit: result.success } });
       if (isRunner(ice)) await refreshEncounter(campaignId);
@@ -319,6 +322,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       const { block } = playerRollFromServer(result.roll, `Slide vs ${ice.name} PER`, netrun_state.interface_rank);
       applyDive(campaignId, netrun_state, { lastRoll: { ...block, dv: result.iceRoll, hit: result.success } });
       refreshPlayerHp(campaignId); // an ambush can wait on the next floor
+      await refreshEncounter(campaignId);
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -624,23 +628,25 @@ export async function dispatchNetrunAction(
       }, 'ice_combat');
       await store.fetchState(campaignId);
       if (action === 'slide') refreshPlayerHp(campaignId);
-      if (isRunnerId(ice_id)) await refreshEncounter(campaignId);
+      await refreshEncounter(campaignId);
       break;
     }
     case 'netrunner_enters': {
-      const { name, interface: rank, hp, programs, combatant_id } = parsed.payload;
+      const { name, interface: rank, hp, programs, hardware, combatant_id } = parsed.payload;
       await postFence(`netrunner/${campaignId}`, {
-        name, ...(rank == null ? {} : { interface: rank }), ...(hp == null ? {} : { hp }), ...(programs == null ? {} : { programs }), ...(combatant_id == null ? {} : { combatantId: combatant_id }),
+        name, ...(rank == null ? {} : { interface: rank }), ...(hp == null ? {} : { hp }), ...(programs == null ? {} : { programs }), ...(hardware == null ? {} : { hardware }), ...(combatant_id == null ? {} : { combatantId: combatant_id }),
       }, 'netrunner_enters');
       await store.fetchState(campaignId);
+      await refreshEncounter(campaignId); // own Black ICE in wait can hit them at once
       break;
     }
     case 'netrunner_leaves': {
-      const { id, name } = parsed.payload;
+      const { id, name, safe } = parsed.payload;
       const gone = activeRunners(netState?.netrunners).find((r) => (isRunnerId(id) ? r.id === id : r.name.toLowerCase() === String(name).trim().toLowerCase()));
       if (!gone) console.warn('[netrunning] netrunner_leaves: no such Netrunner in this run');
-      else await postFence(`netrunner/${campaignId}/${gone.id}`, undefined, 'netrunner_leaves', 'delete');
+      else await postFence(`netrunner/${campaignId}/${gone.id}${safe === false ? '?safe=false' : ''}`, undefined, 'netrunner_leaves', 'delete');
       await store.fetchState(campaignId);
+      await refreshEncounter(campaignId);
       break;
     }
     case 'password_known': {

@@ -181,6 +181,9 @@ export class DatabaseService {
     if (currentVersion < 47) {
       this.migrateToV47();
     }
+    if (currentVersion < 48) {
+      this.migrateToV48();
+    }
   }
 
   private migrateToV14(): void {
@@ -1583,6 +1586,15 @@ export class DatabaseService {
         for (const row of added) insert.run(row);
       }
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(47);
+    })();
+  }
+
+  /** #580: STATs of an NPC lowered for an hour (`readTimedPenalties`); NULL = none. */
+  private migrateToV48(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'timed_penalties')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN timed_penalties TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(48);
     })();
   }
 

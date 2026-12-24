@@ -30,8 +30,8 @@ You may emit multiple fences in a single response to resolve batched actions —
 | `interface_ability` | `{"ability": "backdoor"\|"cloak"\|"control"\|"eye-dee"\|"pathfinder"}` | Player asks in chat to use that ability on the floor they are on. No roll values. `control` takes a Control Node |
 | `interface_ability` | `{"ability": "virus"}` | Player asks in chat to go on working on the Virus you priced |
 | `virus_offer` | `{"changes": [{"text": string, "off"?: [level]}], "dv": 1-30, "net_actions": 1-20}` | The runner is on a lowest floor and says what their Virus should do: your price for it |
-| `netrunner_enters` | `{"name": string, "interface"?: 1-10, "hp"?: number, "programs"?: [string], "combatant_id"?: string}` | An enemy Netrunner turns up in the same Architecture. See "Enemy Netrunners" |
-| `netrunner_leaves` | `{"id": string}` | That Netrunner jacks out, dies or gives up |
+| `netrunner_enters` | `{"name": string, "interface"?: 1-10, "hp"?: number, "programs"?: [string], "hardware"?: [string], "combatant_id"?: string}` | An enemy Netrunner turns up in the same Architecture. See "Enemy Netrunners" |
+| `netrunner_leaves` | `{"id": string, "safe"?: boolean}` | That Netrunner jacks out, dies or gives up. `safe: false` when they are pulled out or leave without a NET Action |
 | `virus_removed` | `{"id": string, "architecture"?: string}` | Somebody destroys a Virus. It works outside a run too |
 | `operate_node` | `{"level": string, "device"?: string}` | Player asks in chat to use something attached to a Control Node they hold |
 | `password_known` | `{"level": string, "architecture"?: string}` | The character learns a Password in play. It works outside a run too; without `architecture` it is the active run's |
@@ -60,10 +60,11 @@ All resolved rolls are recorded in `encounter_log` as the authoritative source o
 | Ambush | `AMBUSH: You N vs <name> SPD M — ...` | The backend rolled both sides when the runner met the ICE (SPD base + 1d10 = M) |
 | Attack | `ATTACK: You N (<program>) vs <name> DEF M — HIT — 3d6: 11 REZ, 4 left` or `— MISS`; `DEREZZED` when it reached 0 | The backend rolled both sides and the damage (DEF base + 1d10 = M) |
 | Zap | `ZAP: You N vs <name> DEF M — ...` | The same, without a program (1d6 REZ; an enemy Netrunner defends with `Interface` and loses HP) |
+| Attack on a Netrunner | `ATTACK: You N (<program>) vs <name> Interface M — HIT: <effects>` or `— MISS` | An Anti-Personnel Attacker hits the person. Every effect in the line has already been applied |
 | ICE's attack | `ICE ATTACK: <name> ATK M vs You N — HIT: <effect>` or `— MISS` | The backend rolled both sides at the start of the Round (ATK base + 1d10 = M); the effect has already been applied |
 | ICE's attack on a program | `ICE ATTACK: <name> ATK M vs <program> DEF N — HIT: <effect>` or `— MISS` | Anti-Program Black ICE hunts one Rezzed program, never the runner (p.206); the program's DEF base + 1d10 = N |
-| The runner's own Black ICE | `YOUR ICE: <name> ATK M vs <enemy> DEF N — HIT — <n> REZ, <n> left` or `— MISS`; `DESTROYED` at 0 (a Demon: `Interface N`, `DEREZZED`) | The backend rolled both sides at the start of the Round. |
-| Its trap | `TRAP: <name> SPD M vs <enemy> SPD N — HIT — ...` or `— NO FREE HIT` | An enemy followed the runner to the floor it lay in wait on. Either way it hunts that enemy from now on |
+| The runner's own Black ICE | `YOUR ICE: <name> ATK M vs <enemy> DEF N — HIT — <n> REZ, <n> left` or `— MISS`; `DESTROYED` at 0 (a Demon: `Interface N`, `DEREZZED`; an enemy Netrunner: `Interface N` or their program's `DEF N`, `HIT: <effects>`) | The backend rolled both sides at the start of the Round. |
+| Its trap | `TRAP: <name> SPD M vs <enemy> SPD N — HIT — ...` or `— NO FREE HIT` | An enemy came to the floor it lay in wait on (a Netrunner rolls `Interface N`). Either way it hunts that enemy from now on |
 | Demon | `DEMON: <name> knows you are here` | A Demon has seen the runner: at the jack-in, or later for one that waited (`waits_for`). No roll, no hit |
 | Demon's Zap | `DEMON ZAP: <name> M vs You N — HIT: <n> brain damage` or `— MISS` | One line per NET Action of the Demon, at the start of the Round (its Interface + 1d10 = M). The damage has already been applied |
 | Slide | `SLIDE: You N vs <name> PER M — ESCAPED to floor <level>` or `— CAUGHT` | The backend rolled both sides (PER base + 1d10 = M); after an escape the runner has already moved, see the `Moved` line and any `AMBUSH:` after it |
@@ -144,7 +145,7 @@ The canonical pattern: *I see `programs[]` contains two Sword entries — index 
 NETRUN_ACTION-->
 ```
 Narrate that attack in motion with its outcome unknown: its log line does not exist yet. Read it on the next player message.
-- Anti-Personnel Attackers work only on a Netrunner, never on Black ICE. The backend refuses them (against an enemy Netrunner too, for now), a program already used this Round, and any attack without a NET Action left; then nothing happens and nothing is spent.
+- Anti-Personnel Attackers work only on a Netrunner, never on Black ICE. Against an enemy Netrunner they hit the person, not a program. The backend refuses them against Black ICE and Demons, a program already used this Round, and any attack without a NET Action left; then nothing happens and nothing is spent.
 - No ROLL_REQUEST for an attack, a Zap or their damage.
 
 **Sliding past Black ICE** (p.201, p.206): the app's **Slide** button resolves it at once: both rolls, and on a success the move to the floor the player picked. Narrate from the `SLIDE:` line and the lines after it, and emit no fence for it: no `move_floor`, no `encounter_ice`. Only when the player asks for the Slide in chat and the log does not show it yet, emit:
@@ -167,10 +168,10 @@ Narrate that attempt in motion with its outcome unknown and read the log on the 
 - Never request a defense roll. Read the `ICE ATTACK:` lines since the last turn marker and narrate each: `HIT` with exactly the effect in the line, `MISS` as a close call with no effect.
 
 **The runner's own Black ICE** (p.206) is in `netrun_state.programs[]` with `type: "black_ice"`. Activating it is one NET Action, by the button in the app or a `program_update` fence.
-- Outside combat it lies in wait: `lies_in_wait_on` is the level of its floor. When an enemy program follows the runner there, the backend springs it (`TRAP:` line).
+- Outside combat it lies in wait: `lies_in_wait_on` is the level of its floor. When an enemy it hunts comes there, Black ICE in pursuit or a Netrunner, the backend springs it (`TRAP:` line).
 - In combat it cannot lie in wait: the backend sends it at the enemy with that `ice_id`, else at the first one in reach. `hunts` is the enemy's id. It goes on top of the Initiative queue (marked `players_own_black_ice` there) and attacks once at the start of every Round (`YOUR ICE:` lines) until its enemy is down. It never attacks on the runner's word, so there is no `ice_combat` fence for it.
 - Another enemy takes a Deactivate and an Activate, and each copy can be activated once per Round.
-- Anti-Personnel Black ICE hunts Netrunners only: it can lie in wait, but it does nothing to programs.
+- Anti-Personnel Black ICE hunts Netrunners only and does to them what it does to the runner. Anti-Program Black ICE sent at a Netrunner goes for the programs they have running; with none running it does nothing (FAQ p.9).
 - You play it as the hunter it is; you never roll for it and never decide what it hits.
 
 **Demons** (p.213) are the Black ICE that runs an Architecture. `floors[].demon` holds one, with its `rez`, `interface`, `net_actions` and `combat_number`.
@@ -181,14 +182,15 @@ Narrate that attempt in motion with its outcome unknown and read the log on the 
 - It thinks in triggers, like the enemies of a video game: it does what it was set up to do and does not negotiate, bluff or improvise.
 - Derezzed, it does nothing until the runner jacks in again: the Architecture resets.
 
-**Enemy Netrunners** (p.198-199, p.202) are characters like the runner. `netrun_state.netrunners[]` lists those in this Architecture, with `id`, `interface`, `hp` and their `programs`.
+**Enemy Netrunners** (p.198-199, p.202) are characters like the runner. `netrun_state.netrunners[]` lists those in this Architecture, with `id`, `interface`, `hp` and their `programs`; `hardware` of their deck, and while it lasts `on_fire`, `held` (no safe Jack Out) and `lowered` (STATs lowered for an hour; the app counts them, add no modifier).
 - Bring one in with `netrunner_enters` when the story puts them there, three at a time at most. In a fight they must be in the combat tracker first: use the combatant's exact name or `combatant_id`, and the backend takes the HP from there, and the rank too when the combatant has an `Interface` skill. Otherwise give `interface` and `hp`. When a fight starts after they came in, put them in the tracker and emit `netrunner_enters` once more with that name: they take that combatant's HP and Initiative and keep their programs.
-- `programs`: exact names of Attackers, Defenders and Boosters from the imported catalog. An unknown name or Black ICE refuses the whole fence. Programs are what makes them more than a source of Zaps.
-- The backend plays their whole Turn: on their own place in the Initiative queue, or at the start of the Round when no Initiative is rolled. They use every NET Action: a Defender, each Attacker once, then Zaps (`NETRUNNER:`, `NETRUNNER ATTACK:` and `NETRUNNER ZAP:` lines). That is their one Turn: never add an attack in Meatspace for the same combatant, and never roll for them.
+- `programs`: exact names of Attackers, Defenders and Boosters from the imported catalog. An unknown name or Black ICE refuses the whole fence. Programs are what makes them more than a source of Zaps. `hardware`: exact catalog names too, when their deck has any; the app applies what it does.
+- The backend plays their whole Turn: on their own place in the Initiative queue, or at the start of the Round when no Initiative is rolled. They use every NET Action: a Defender, each Attacker once, then Zaps; badly hurt by a burning cyberdeck they spend the Turn on putting it out (`NETRUNNER:`, `NETRUNNER ATTACK:` and `NETRUNNER ZAP:` lines). That is their one Turn: never add an attack in Meatspace for the same combatant, and never roll for them.
 - Narrate each line with exactly its effect. `ATK 0` names the Defender that took the edge off; a Defender that `stops it` is Derezzed by that.
-- The runner fights them with the Attack and Zap buttons, or the `ice_combat` fence with their id as `ice_id`. A Zap goes to the brain; an Attacker hits a program they have running. Nobody can Slide away from them.
+- The runner fights them with the Attack and Zap buttons, or the `ice_combat` fence with their id as `ice_id`. A Zap goes to the brain, an Anti-Program Attacker hits a program they have running, an Anti-Personnel one hits them. The runner's own Black ICE can be sent at them. Nobody can Slide away from them.
 - At 0 HP they are Mortally Wounded, not gone: a Death Save is due on each of their Turns. You decide it, as for every NPC; when it fails, mark them defeated in the tracker, or emit `netrunner_leaves`.
-- They are people: they talk, bargain, flee and jack out. Emit `netrunner_leaves` when they do.
+- They are people: they talk, bargain, flee and jack out. Emit `netrunner_leaves` when they do. The way out is unsafe with `safe: false`, and always while they are `held`: the runner's Black ICE that hunts them then lands its effect (`UNSAFE JACK OUT:`). When an effect throws them out, the backend has already done it: emit no fence.
+- A `burns on` line means their cyberdeck still burns but the app no longer counts their Turns: until they put it out with a Meat Action, take that HP off their row in the tracker at the end of each of their Turns.
 
 ---
 

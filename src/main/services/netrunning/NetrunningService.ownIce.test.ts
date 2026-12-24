@@ -105,7 +105,7 @@ describe('out of combat it lies in wait', () => {
     expect(netrun.net_actions_remaining).toBe(2);
     expect(ofIce(netrun)).toEqual(['YOUR ICE: Killer lies in wait on floor 0 (1 NET action used)']);
     expect(ofIce(await service.endTurn(id, seq()))).toHaveLength(1);
-    expect(iceQueue((await run(id)).floors, null, (await run(id)).programs)).toEqual([]);
+    expect(iceQueue(await run(id), null)).toEqual([]);
   });
 
   it('Anti-Personnel Black ICE can lie in wait too, but enemy Black ICE never springs it', async () => {
@@ -199,7 +199,7 @@ describe('in combat it is sent at an enemy', () => {
     expect(program).toMatchObject({ sent: { target: raven, met: 2 } });
     expect(program.lies_on).toBeUndefined();
     expect(ofIce(netrun)).toEqual(['YOUR ICE: Killer is sent at Raven (1 NET action used)']);
-    expect(iceQueue(netrun.floors, 10, netrun.programs)).toEqual([
+    expect(iceQueue(netrun, 10)).toEqual([
       { id: 'p1', name: 'Killer', initiative: 12, own: true }, { id: raven, name: 'Raven', initiative: 11 },
     ]);
     // Its hit takes the Raven (REZ 12) down before that acts: no more dice
@@ -210,7 +210,7 @@ describe('in combat it is sent at an enemy', () => {
     // Nothing left to hunt: it runs on, idle
     expect(ofIce(await service.endTurn(id, seq()))).toHaveLength(2);
     expect((await copyOf(id)).status).toBe('rezzed');
-    expect(iceQueue(s.floors, 10, s.programs)).toEqual([]);
+    expect(iceQueue(s, 10)).toEqual([]);
   });
 
   it('a tie misses', async () => {

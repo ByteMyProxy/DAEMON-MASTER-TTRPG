@@ -151,7 +151,7 @@ describe('in a run', () => {
 
   it('both Black ICE of a floor are met, and both attack at the top of the Round', async () => {
     await inside();
-    expect(iceQueue((await run()).floors, 10).map((r) => r.initiative)).toEqual([12, 11]);
+    expect(iceQueue(await run(), 10).map((r) => r.initiative)).toEqual([12, 11]);
     await service.endTurn(id, seq(9, 1, 9, 1));
     expect((await run()).encounter_log.filter((l) => l.startsWith('ICE ATTACK')).length).toBe(2);
   });
@@ -176,7 +176,7 @@ describe('in a run', () => {
     now = await run();
     expect(now.floors[4].demon).toMatchObject({ met: 3 });
     expect(now.floors[4].demon!.waits_for).toBeUndefined();
-    expect(iceQueue(now.floors, null)[0].name).toBe(GREMLIN.name);
+    expect(iceQueue(now, null)[0].name).toBe(GREMLIN.name);
     await service.navigateToFloor(id, 4, seq());
     expect((await run()).encounter_log.filter((l) => l.startsWith('DEMON:')).length).toBe(1);
   });

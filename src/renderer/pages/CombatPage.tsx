@@ -221,7 +221,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const npcBaseStat = attacker?.stats[statName];
   const statValue = isPlayerAttacker && status?.effective_stats
     ? status.effective_stats[statName] ?? undefined
-    : npcBaseStat !== undefined && attacker ? effectiveStat(statName, npcBaseStat, { armorPenalty: attacker.armor_penalty }) : undefined;
+    : npcBaseStat !== undefined && attacker ? effectiveStat(statName, npcBaseStat, { armorPenalty: attacker.armor_penalty, timed: attacker.timed_penalties }) : undefined;
   // Not in the catalog and no stored damage: the player types it
   const rowDamageMissing = weaponFacts !== undefined && weaponFacts.damage === undefined && !noDamage;
   const damage = isPlayerAttacker && !usesBody
@@ -1261,7 +1261,7 @@ export function InitiativeTracker({
   const ice = useMemo(() => {
     if (!encounter || !dive?.active) return [];
     const rolled = rows.flatMap((r) => r.initiative ?? []);
-    return iceQueue(dive.floors, rolled.length > 0 ? Math.max(...rolled) : null, dive.programs, unrolledRunners(dive.netrunners, encounter.combatants));
+    return iceQueue(dive, rolled.length > 0 ? Math.max(...rolled) : null, unrolledRunners(dive.netrunners, encounter.combatants));
   }, [encounter, dive, rows]);
   const rollBlocker = rollInitiativeBlocker(encounter !== null, rows);
   const player = rows.find((r) => r.kind === 'player');

@@ -406,7 +406,7 @@ describe('parseNpcDialog', () => {
 
 describe('npcAttackLine (#649)', () => {
   const npc = (extra: Partial<CombatantView>): CombatantView => ({
-    stats: { REF: 6, DEX: 7 }, armor_penalty: 0,
+    stats: { REF: 6, DEX: 7 }, armor_penalty: 0, timed_penalties: [],
     weapons: { ranged: { quality: 'poor', jammed: true }, melee: { quality: 'excellent', jammed: false } }, ...extra,
   }) as CombatantView;
 
@@ -417,6 +417,12 @@ describe('npcAttackLine (#649)', () => {
   it('unarmed attacks show no weapon; nothing to say is an empty line', () => {
     expect(npcAttackLine(npc({ armor_penalty: -2 }), 'brawling')).toBe('DEX 5 (7, armor -2)');
     expect(npcAttackLine(npc({}), 'brawling')).toBe('');
+  });
+  it('a STAT lowered for an hour is shown with its cause, alone or with the armor (#580)', () => {
+    const timed_penalties = [{ stat: 'REF' as const, value: 3, source: 'net/p1', label: '[EXAMPLE] Wither' }];
+    expect(npcAttackLine(npc({ timed_penalties }), 'ranged')).toBe('REF 3 (6, [EXAMPLE] Wither -3) · Poor weapon · Jammed');
+    expect(npcAttackLine(npc({ timed_penalties, armor_penalty: -2 }), 'ranged')).toContain('REF 1 (6, [EXAMPLE] Wither -3, armor -2)');
+    expect(npcAttackLine(npc({ timed_penalties }), 'brawling')).toBe('');
   });
 });
 

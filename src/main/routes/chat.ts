@@ -1,4 +1,4 @@
-import { activeRunners, iceQueue, isBurning, passwordCloses, unrolledRunners } from '../../shared/netrunning/rules.js';
+import { activeRunners, iceQueue, isBurning, isLocked, passwordCloses, unrolledRunners } from '../../shared/netrunning/rules.js';
 import { DEFAULT_NET_RATING, type NetrunState } from '../../shared/types/netrun.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
@@ -66,7 +66,7 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string, run: P
     const queue: Array<{ name: string; initiative: number | null; defeated: boolean; players_own_black_ice?: true }> = [];
     // #562: Black ICE the runner has met is on top of the queue
     const rolled = view.combatants.flatMap((c) => c.initiative ?? []);
-    for (const ice of view.round === null ? [] : iceQueue(run.floors, rolled.length > 0 ? Math.max(...rolled) : null, run.programs, unrolledRunners(run.netrunners, view.combatants)).slice(0, ICE_QUEUE_MAX)) {
+    for (const ice of view.round === null ? [] : iceQueue(run, rolled.length > 0 ? Math.max(...rolled) : null, unrolledRunners(run.netrunners, view.combatants)).slice(0, ICE_QUEUE_MAX)) {
       queue.push({ name: combatName(ice.name), initiative: ice.initiative, defeated: false, ...(ice.own ? { players_own_black_ice: true as const } : {}) });
     }
     for (const id of view.order.slice(0, COMBAT_QUEUE_MAX)) {
@@ -319,8 +319,13 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         id, name, type, status, rez, ...(used_this_round ? { used_this_round: true } : {}), ...(used_this_run ? { used_this_run: true } : {}),
         ...(lies_on !== undefined ? { lies_in_wait_on: lies_on } : {}), ...(sent ? { hunts: sent.target } : {}),
       })),
-      ...(enemies.length > 0 ? { netrunners: enemies.map(({ id, name, interface: rank, hp, programs }) => ({
+      ...(enemies.length > 0 ? { netrunners: enemies.map(({ id, name, interface: rank, hp, programs, hardware, status_effects = [], timed_penalties }) => ({
         id, name, interface: rank, hp, programs: programs.map((p) => ({ name: p.name, status: p.status, ...(p.rez ? { rez: p.rez } : {}) })),
+        // #580
+        ...(hardware?.length ? { hardware } : {}),
+        ...(status_effects.some((e) => e.type === 'cyberdeck_fire') ? { on_fire: true } : {}),
+        ...(isLocked({ status_effects, turn_number: netrunState.turn_number }) ? { held: true } : {}),
+        ...(timed_penalties?.length ? { lowered: timedPenaltiesForGM(timed_penalties) } : {}),
       })) } : {}),
       ...(netrunState.hardware?.length ? { hardware: netrunState.hardware.map((h) => h.name) } : {}),
       ...(netrunState.saved_programs?.length ? { saved_programs: netrunState.saved_programs.map((p) => p.name) } : {}),

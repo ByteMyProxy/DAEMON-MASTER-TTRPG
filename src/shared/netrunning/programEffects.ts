@@ -8,7 +8,7 @@ import { TIMED_STATS, type TimedStat } from '../combat/timedPenalties.js';
 import type { NetrunnerProgram } from '../types/gamedata.js';
 import { MODIFIER_LIMITS, cleanModifierLabel } from '../dice/modifiers.js';
 import { programNameKey } from '../types/gamedata.js';
-import { NETRUN_ERRORS, attackerReady } from './rules.js';
+import { NETRUN_ERRORS, attackerReady, isRunner, type Foe } from './rules.js';
 
 export const INTERFACE_ABILITIES = ['backdoor', 'cloak', 'control', 'eye-dee', 'pathfinder', 'virus', 'zap'] as const;
 export type InterfaceAbility = (typeof INTERFACE_ABILITIES)[number];
@@ -136,22 +136,32 @@ export function iceReadable(row: NetrunnerProgram | undefined | null): boolean {
   return kind === 'anti-personnel' || (kind === 'anti-program' && attackDice(row, false) !== null);
 }
 
+/** Whom own Black ICE can be sent at (Core PDF p.206, FAQ p.9): Anti-Personnel only at a Netrunner, Anti-Program at anybody. */
+export const iceHunts = (row: NetrunnerProgram | undefined | null, foe: Foe): boolean => iceClass(row) !== 'anti-personnel' || isRunner(foe);
+
 /**
- * Why own Black ICE cannot be activated now, or null (#578, Core PDF p.206). Outside combat it lies in wait; in combat it needs an
- * enemy to go after, and Anti-Personnel Black ICE cannot be sent at an enemy Netrunner yet (#580).
+ * Why own Black ICE cannot be activated now, or null (#578, Core PDF p.206). Outside combat it lies in wait; in combat (`fighting`,
+ * any enemy in reach included) it needs an enemy it hunts.
  */
-export function ownIceProblem(row: NetrunnerProgram | undefined | null, hasTarget: boolean, fighting: boolean): string | null {
-  if (!hasTarget && !fighting) return null;
-  if (iceClass(row) === 'anti-personnel') return NETRUN_ERRORS.ICE_PERSONNEL;
-  return hasTarget ? null : NETRUN_ERRORS.ICE_NEEDS_TARGET;
+export function ownIceProblem(row: NetrunnerProgram | undefined | null, hasPrey: boolean, fighting: boolean): string | null {
+  if (hasPrey || !fighting) return null;
+  return iceClass(row) === 'anti-personnel' ? NETRUN_ERRORS.ICE_PERSONNEL : NETRUN_ERRORS.ICE_NEEDS_TARGET;
 }
+
+/** The installed programs a Poison Flatline picks from: running or not, never Black ICE (Core PDF p.369). */
+export const wipeable = (programs: readonly ActiveProgram[]): ActiveProgram[] => programs.filter((p) => p.type !== 'black_ice' && p.status !== 'destroyed');
+
+/** An Anti-Personnel Attacker that would do nothing at all to the owner of these programs. */
+export const nothingToWipe = (effect: PersonnelEffect, programs: readonly ActiveProgram[]): boolean =>
+  Object.keys(effect).join() === 'destroysProgram' && wipeable(programs).length === 0;
 
 /** The program of an enemy Netrunner that an Attacker hits: the first one running whose DEF is known. */
 export const programOf = (runner: EnemyRunner, lookup: ProgramLookup): ActiveProgram | undefined =>
   runner.programs.find((p) => p.status === 'rezzed' && Number.isInteger(lookup(p.name)?.stats?.def));
 
 /**
- * Why a copy cannot attack now, or null (Core PDF p.202, p.204): Black ICE, or a program of the enemy Netrunner `runner`.
+ * Why a copy cannot attack now, or null (Core PDF p.202, p.204): Black ICE, or the enemy Netrunner `runner`: a program of theirs,
+ * or with an Anti-Personnel Attacker themselves (#580).
  * Its class, ATK and dice come from the catalog; a gap there is a refusal, never a made-up number (#252). Own Black ICE is not
  * an Attacker (#578).
  */
@@ -159,7 +169,11 @@ export function iceAttackProblem(p: ActiveProgram, lookup: ProgramLookup, runner
   const row = lookup(p.name);
   if (p.type !== 'attacker' || (row && row.type !== 'attacker')) return NETRUN_ERRORS.NOT_ATTACKER;
   if (!attackerReady(p)) return NETRUN_ERRORS.NO_ATTACKER;
-  if (/\banti-personnel\b/i.test(row?.class ?? '')) return runner ? NETRUN_ERRORS.RUNNER_PERSONNEL : NETRUN_ERRORS.ANTI_PERSONNEL;
+  if (/\banti-personnel\b/i.test(row?.class ?? '')) {
+    if (!runner) return NETRUN_ERRORS.ANTI_PERSONNEL;
+    if (!attackerReadable(row)) return NETRUN_ERRORS.ATTACK_UNKNOWN;
+    return nothingToWipe(readPersonnelEffect(row)!, runner.programs) ? NETRUN_ERRORS.RUNNER_NO_WIPE : null;
+  }
   if (runner && !programOf(runner, lookup)) return NETRUN_ERRORS.RUNNER_NO_PROGRAM;
   return Number.isInteger(row?.stats?.atk) && attackDice(row, !runner) ? null : NETRUN_ERRORS.ATTACK_UNKNOWN;
 }

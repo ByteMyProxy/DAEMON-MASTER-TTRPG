@@ -118,6 +118,8 @@ export interface CombatantView {
   defeated: boolean;
   /** The worst worn-armor penalty (-10..0): the player's from the inventory, an NPC's as entered (#649). `stats` are unlowered. */
   armor_penalty: number;
+  /** #580: an NPC's STATs lowered for an hour. The player's are on the character: always empty here. */
+  timed_penalties: TimedPenalty[];
   /** #649: NPC weapon quality and jam; null for the player, whose weapons are inventory rows. */
   weapons: NpcWeapons | null;
   /** REF >= 8 after the armor penalty (FAQ p.13): the combatant may dodge ranged attacks. */

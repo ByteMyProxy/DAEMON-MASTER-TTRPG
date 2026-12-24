@@ -136,13 +136,16 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     vi.spyOn(netrunningService, 'getNetrunStatus').mockResolvedValue({
       active: true, current_floor: 0, floor_count: 1, terminal_floor_levels: [], turn_number: 1, interface_rank: 4, net_actions_remaining: 3, net_actions_per_turn: 3,
       brain_damage: 0, pursuing_ice: [], status_effects: [], encounter_log: [], scouted_floors: [], visited_floors: [0], floors: [{ level: '1', floor_type: 'empty', ice: [] }],
-      programs: [], netrunners: [runner('runner-1'), runner('runner-2', { status: 'out' })],
+      programs: [], netrunners: [runner('runner-1'), runner('runner-2', { status: 'out' }), runner('runner-3', {
+        hardware: ['[EXAMPLE] Attic'], timed_penalties: [{ stat: 'REF', value: 2, source: 'net/p1', label: '[EXAMPLE] Wither' }],
+        status_effects: [{ type: 'cyberdeck_fire', value: 2, source: 'p1' }, { type: 'movement_locked', value: 1, expires_turn: 4, source: 'p2' }],
+      })],
     } as unknown as NetrunState);
     const { world } = await send(cId);
     expect((world.combat as { queue: object[] }).queue[0]).toEqual({ name: '[EXAMPLE] runner-1', initiative: expect.any(Number), defeated: false });
     expect((world.netrun_state as NetrunState).netrunners).toEqual([{
       id: 'runner-1', name: '[EXAMPLE] runner-1', interface: 4, hp: { current: 5, max: 30 }, programs: [{ name: '[EXAMPLE] Wall', status: 'rezzed', rez: { current: 3, max: 7 } }],
-    }]);
+    }, expect.objectContaining({ id: 'runner-3', hardware: ['[EXAMPLE] Attic'], on_fire: true, held: true, lowered: [{ stat: 'REF', value: 2, label: '[EXAMPLE] Wither' }] })]);
   });
 
   it('the queue is capped at 30 entries and names at 100 code points', async () => {

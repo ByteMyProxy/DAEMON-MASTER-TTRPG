@@ -388,8 +388,10 @@ export function npcAttackLine(c: CombatantView, kind: AttackKind): string {
   const parts: string[] = [];
   const stat = attackStatName(kind);
   const base = c.stats[stat];
-  if (base !== undefined && c.armor_penalty !== 0) {
-    parts.push(`${stat} ${effectiveStat(stat, base, { armorPenalty: c.armor_penalty })} (${base}, armor ${c.armor_penalty})`);
+  const lowered = c.timed_penalties.filter((p) => p.stat === stat).map((p) => `${p.label} -${p.value}`); // #580
+  const why = [...lowered, ...(c.armor_penalty === 0 ? [] : [`armor ${c.armor_penalty}`])];
+  if (base !== undefined && why.length > 0) {
+    parts.push(`${stat} ${effectiveStat(stat, base, { armorPenalty: c.armor_penalty, timed: c.timed_penalties })} (${base}, ${why.join(', ')})`);
   }
   const weapon = npcWeaponFor(c, kind);
   if (weapon && weapon.quality !== 'standard') parts.push(`${QUALITY_LABELS[weapon.quality]} weapon`);

@@ -1,3 +1,4 @@
+import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
 import { DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS, RUNNER_ID_PATTERN } from '../types/netrun.js';
 import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
@@ -40,6 +41,37 @@ const NET_PROGRAM = {
 };
 
 /** A stored Interface Check (#574): a fumble with wounds goes below 0, a critical with Boosters far above any DV. */
+const STATUS_EFFECTS = {
+  type: 'array' as const,
+  maxItems: 20,
+  items: {
+    type: 'object' as const,
+    required: ['type', 'value', 'source'] as const,
+    properties: {
+      type: { type: 'string' as const, enum: ['cyberdeck_fire', 'movement_locked', 'slide_penalty', 'net_actions_penalty', 'stat_penalty'] },
+      value: { type: 'number' as const },
+      expires_turn: { type: 'number' as const, minimum: 0 },
+      source: { type: 'string' as const, maxLength: 100 }
+    },
+    additionalProperties: false
+  }
+};
+/** STATs of an enemy Netrunner lowered for an hour (`readTimedPenalties`, #580). */
+const TIMED_PENALTIES = {
+  type: 'array' as const,
+  maxItems: MAX_TIMED_PENALTIES,
+  items: {
+    type: 'object' as const,
+    required: ['stat', 'value', 'source', 'label'] as const,
+    properties: {
+      stat: { type: 'string' as const, enum: [...TIMED_STATS] },
+      value: { type: 'integer' as const, minimum: 1, maximum: 6 },
+      source: { type: 'string' as const, maxLength: 300 },
+      label: { type: 'string' as const, maxLength: 100 }
+    },
+    additionalProperties: false
+  }
+};
 const CHECK_TOTAL = { type: 'integer' as const, minimum: -100, maximum: 100 };
 const VIRUS_CHANGES = {
   type: 'array' as const,
@@ -289,7 +321,10 @@ export const WorldStateSchema = {
                 properties: { encounter: { type: 'string' as const, maxLength: 60 }, id: { type: 'string' as const, maxLength: 60 } },
                 additionalProperties: false
               },
-              acted: { type: 'string' as const, maxLength: 60 }
+              acted: { type: 'string' as const, maxLength: 60 },
+              hardware: { type: 'array' as const, maxItems: 10, items: { type: 'string' as const, maxLength: 100 } },
+              status_effects: STATUS_EFFECTS,
+              timed_penalties: TIMED_PENALTIES
             },
             additionalProperties: false
           }
@@ -323,21 +358,7 @@ export const WorldStateSchema = {
         visited_floors: { type: 'array' as const, items: { type: 'number' as const, minimum: 0, maximum: 100 }, maxItems: 20 },
         net_actions_per_turn: { type: 'number' as const, minimum: 1, maximum: 10 },
         turn_number: { type: 'number' as const, minimum: 0, maximum: 10000 },
-        status_effects: {
-          type: 'array' as const,
-          maxItems: 20,
-          items: {
-            type: 'object' as const,
-            required: ['type', 'value', 'source'] as const,
-            properties: {
-              type: { type: 'string' as const, enum: ['cyberdeck_fire', 'movement_locked', 'slide_penalty', 'net_actions_penalty', 'stat_penalty'] },
-              value: { type: 'number' as const },
-              expires_turn: { type: 'number' as const, minimum: 0 },
-              source: { type: 'string' as const, maxLength: 100 }
-            },
-            additionalProperties: false
-          }
-        },
+        status_effects: STATUS_EFFECTS,
         interface_rank: { type: 'number' as const, minimum: 1, maximum: 10 },
         blind_in_meatspace: { type: 'boolean' as const },
         turn_action: { type: 'string' as const, enum: ['net', 'meat'] },

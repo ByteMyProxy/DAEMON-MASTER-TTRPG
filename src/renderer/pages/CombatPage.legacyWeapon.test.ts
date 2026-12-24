@@ -32,7 +32,7 @@ const GLOVE = { name: '[EXAMPLE] Spark Glove', type: 'exotic', cost: 60, availab
 const combatant = (id: string, kind: 'player' | 'npc'): CombatantView => ({
   id, kind, name: `[EXAMPLE] ${kind}`, npc_id: null, sort: 1, hp: { current: 20, max: 20 },
   armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } }, stats: { REF: 6, DEX: 6, BODY: 6 }, skills: {},
-  critical_injuries: [], death_save_penalty: 0, armor_penalty: 0,
+  critical_injuries: [], death_save_penalty: 0, armor_penalty: 0, timed_penalties: [],
   weapons: kind === 'player' ? null : { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } },
   defeated: false, can_dodge: false, initiative: null, initiative_roll: null,
 });
