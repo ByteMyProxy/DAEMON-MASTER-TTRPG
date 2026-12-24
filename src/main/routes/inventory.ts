@@ -12,6 +12,7 @@ import {
   validateCyberwareInstall,
   validateCyberwareUninstall,
   validateCyberwareHlRoll,
+  validateDeckInstall,
   validateHumanityTherapy,
   validateCyberwareDestroy,
   validateCyberwareRepair,
@@ -75,7 +76,7 @@ router.post('/:characterId/checkout', (req: Request, res: Response, next: NextFu
 });
 
 // POST /api/inventory/:characterId/sell
-router.post('/:characterId/sell', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/sell', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!validateSell(req.body)) {
@@ -83,6 +84,7 @@ router.post('/:characterId/sell', (req: Request, res: Response, next: NextFuncti
     }
     const { inventoryId } = req.body as { inventoryId: string };
     const svc = (req as ServiceRequest).services;
+    await svc.combatService.assertNotInRun(req.params.characterId, inventoryId);
     const result = svc.inventoryService.sellItem(req.params.characterId, inventoryId);
     res.json(result);
   } catch (error) { next(error); }
@@ -132,6 +134,27 @@ router.post('/:characterId/cyberware/:inventoryId/hl-roll', (req: Request, res: 
     const { side, host } = req.body as { side?: 'left' | 'right'; host?: string };
     const svc = (req as ServiceRequest).services;
     res.json(svc.inventoryService.rollHumanityLossForInstall(req.params.characterId, req.params.inventoryId, side, host));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/programs/:inventoryId/install — on a cyberdeck; takes an hour (#567)
+router.post('/:characterId/programs/:inventoryId/install', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateDeckInstall(req.body)) throw new ValidationError(formatInventoryValidationErrors(validateDeckInstall.errors));
+    const { deckId } = req.body as { deckId: string };
+    if (!isValidUUID(deckId)) throw new ValidationError('Invalid cyberdeck ID format');
+    res.json((req as ServiceRequest).services.inventoryService.installProgram(req.params.characterId, req.params.inventoryId, deckId));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/programs/:inventoryId/uninstall — off its cyberdeck; takes an hour (#567)
+router.post('/:characterId/programs/:inventoryId/uninstall', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    res.json((req as ServiceRequest).services.inventoryService.uninstallProgram(req.params.characterId, req.params.inventoryId));
   } catch (error) { next(error); }
 });
 

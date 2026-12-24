@@ -10,7 +10,7 @@ import {
   getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments, getVehicles, getRoleTemplates,
 } from '@shared/data/GameDataLoader';
 import {
-  resolveCreationPurchases, creationBudget, creationCharge, creationTotals, creationQty, kitMissing, patronInstallMissing, patronSpent,
+  armDecksMissing, resolveCreationPurchases, creationBudget, creationCharge, creationTotals, creationQty, kitMissing, patronInstallMissing, patronSpent,
   UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
   type CreationLookup,
 } from '@shared/data/creationPurchases';
@@ -75,6 +75,8 @@ export interface EquipmentBudget {
   patronInstallMissing?: boolean;
   /** #486: a chosen kit item has no row in the build; the server refuses the create. */
   kitMissing?: true;
+  /** #567: a Cyberarm's Cyberdeck option without a deck to go in it. */
+  armDeckMissing?: true;
 }
 
 /**
@@ -194,6 +196,7 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
     ...(charge.spill > 0 ? { spill: charge.spill } : {}),
     ...(payload.patron ? { patronSpent: patronSpent(purchases), patronInstallMissing: patronInstallMissing(purchases) } : {}),
     ...(perRoomNames.size > 0 ? { perRoom: true as const } : {}),
+    ...(armDecksMissing(purchases) > 0 ? { armDeckMissing: true as const } : {}),
     ...(kitMissing(purchases, kit) ? { kitMissing: true as const } : {}),
   };
 }
@@ -208,6 +211,8 @@ export function fashionMoneyLeft(state: WizardState, budget: EquipmentBudget): n
   const money = wizardMoney(state);
   return money.fashion - budget.fashionSpent + money.equipment - budget.spent;
 }
+
+export const ARM_DECK_TEXT = 'The Cyberdeck option of a Cyberarm needs a cyberdeck to go in it: add one, or remove the option';
 
 export const KIT_MISSING_TEXT = 'The catalog has no complete starting kit for this role. Re-extract the Core Rulebook in Sourcebooks, or use the Complete Package';
 
@@ -363,6 +368,9 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   for (let i = 0; i < prereqProblems; i += 1) {
     warnings.push({ field: 'cyberware', message: CYBERWARE_PREREQ_ERROR, severity: 'error' });
   }
+
+  // h4) #567: a cyberdeck in a Cyberarm needs the deck itself (Core PDF p.365).
+  if (budget.armDeckMissing) warnings.push({ field: 'cyberware', message: ARM_DECK_TEXT, severity: 'error' });
 
   // i) Selections the current catalog does not list (count only: names are catalog/user text).
   // Info only, so an empty or partial catalog never blocks Finish.

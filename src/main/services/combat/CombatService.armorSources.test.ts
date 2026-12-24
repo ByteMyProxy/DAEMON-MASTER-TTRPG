@@ -224,6 +224,7 @@ describe('CombatService armor sources (#270)', () => {
     expect(repaired).toEqual({ location: 'body', sp_before: 10, sp_after: 11 });
     expect(readState(campaignId).character?.armor?.body_sp).toEqual({ current: 11, max: 11 });
 
+    service.encounters.end(campaignId); // no day passes in a fight (#567)
     const rested = await service.rest(campaignId);
     expect(rested.armor_recovered).toEqual([]);
   });

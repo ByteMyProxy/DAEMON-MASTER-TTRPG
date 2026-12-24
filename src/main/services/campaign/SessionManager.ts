@@ -12,6 +12,7 @@ import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelop
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotInventory, SnapshotNpcState } from '../../../shared/types/session.js';
 import { getDataDir } from '../../utils/dataDir.js';
+import { legacyDeckLinks, type LinkRow } from '../../../shared/netrunning/deck.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
@@ -87,6 +88,21 @@ function restoredInstallColumns(item: Record<string, unknown>, version: number):
     return { item, equipped: 0, slot: null };
   }
   return { item, equipped, slot: null };
+}
+
+/** #567: programs of a snapshot from before deck links go on their deck, and a link to a deck that is not there is dropped. */
+function linkDecks(rows: RestoredItem[]): RestoredItem[] {
+  const { changed, added } = legacyDeckLinks(
+    rows.filter((r) => r.item.item_category === 'programs' && typeof r.item.item_data === 'string')
+      .map((r) => ({ ...r.item, equipped: r.equipped }) as unknown as LinkRow),
+    uuidv4,
+  );
+  const byId = new Map(changed.map((r) => [r.id, r]));
+  const restored = (item: LinkRow): RestoredItem => ({ item: item as unknown as Record<string, unknown>, equipped: item.equipped === 1 ? 1 : 0, slot: null });
+  return [...rows.map((r) => {
+    const link = byId.get(r.item.id as string);
+    return link ? restored(link) : r;
+  }), ...added.map(restored)];
 }
 
 /**
@@ -553,9 +569,9 @@ export class SessionManager {
           db.prepare('DELETE FROM character_transactions WHERE character_id = ?').run(characterId);
           db.prepare('DELETE FROM character_wishlist WHERE character_id = ?').run(characterId);
 
-          const restoredItems = dedupeEquippedArmor(
+          const restoredItems = linkDecks(dedupeEquippedArmor(
             (items as Record<string, unknown>[]).map(item => restoredInstallColumns(item, envelope.snapshot_version))
-          );
+          ));
           const insertItem = db.prepare(
             'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           );

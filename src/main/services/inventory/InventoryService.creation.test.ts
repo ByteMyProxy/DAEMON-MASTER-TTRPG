@@ -12,7 +12,7 @@ import { ValidationError } from '../../../shared/errors.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS } from '../../../shared/schemas/moneyLimits.js';
 import { VEHICLE_ERRORS } from '../../../shared/data/vehicles.js';
 import {
-  SYNTHETIC_CORE, SYN_AMMO, SYN_VEHICLE, SYN_ATTACHMENT, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_WEAPON_MELEE_LIGHT,
+  SYNTHETIC_CORE, SYN_AMMO, SYN_VEHICLE, SYN_ATTACHMENT, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_CYBERDECK, SYN_WEAPON_MELEE_LIGHT,
   writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
@@ -344,5 +344,49 @@ describe('seedFromCreation: cyberware STAT minimum (#477, R-S4)', () => {
     const c = await cm.create({ data: makeChar({ stats: legalStats({ BODY: 2 }), cyberware: [{ name: KIT.name, type: 'borgware', humanity_cost: 2, active: true }] }) });
     const kit = inv.getInventory(c.id).find(r => r.item_name === KIT.name)!;
     expect(kit.equipped).toBe(1);
+  });
+});
+
+describe('what is on the deck at creation (#567)', () => {
+  const ARM = { name: 'Cyberarm', type: 'cyberlimbs', humanity_loss: '1d6', cost: 100, install: 'clinic', foundational: true, slots_provided: 4, limb_type: 'arm' };
+  const OPTION = { name: 'Cyberdeck', type: 'cyberlimbs', humanity_loss: '1d6', cost: 100, install: 'clinic', requires: 'Cyberarm', slot_cost: 3, limb_type: 'arm' };
+  const DECK = { ...SYN_PROGRAM_CYBERDECK, cost: 100, slots: 2 };
+  const DEMON = { name: '[EXAMPLE] Imp', type: 'demon', cost: 10, availability: 'cheap', effect: 'Invented.' };
+  const armed = [
+    { name: 'Cyberarm', type: 'cyberlimbs', humanity_cost: 3, active: true, location: 'left' },
+    { name: 'Cyberdeck', type: 'cyberlimbs', humanity_cost: 3, active: true, installed_in: 'Cyberarm:left' },
+  ] as never;
+  const create = async (over: Partial<CyberpunkCharacter>) => {
+    writeSyntheticCore(expansionsDir, {
+      cyberware: [...SYNTHETIC_CORE.cyberware, ARM, OPTION], programs: [...SYNTHETIC_CORE.programs.filter((p) => p.name !== DECK.name), DECK, DEMON],
+    } as never);
+    gds.reloadGameData();
+    const rows = inv.getInventory((await cm.create({ data: makeChar(over) })).id);
+    const of = (name: string, category = 'programs') => rows.filter((r) => r.item_name === name && r.item_category === category);
+    return { of, on: (r: { item_data: string }) => (JSON.parse(r.item_data) as { installed_on?: string }).installed_on };
+  };
+  const glimmers = (n: number) => Array.from({ length: n }, () => program(SYN_PROGRAM_BOOSTER.name));
+
+  it('programs go on the first deck while they fit, ready to use; a Demon never', async () => {
+    const { of, on } = await create({ gear: [program(DEMON.name), program(DECK.name), ...glimmers(3)] });
+    const [deck] = of(DECK.name);
+    expect(deck.equipped).toBe(1);
+    expect(of(SYN_PROGRAM_BOOSTER.name).map((r) => [r.equipped, on(r)]).sort()).toEqual([[0, undefined], [1, deck.id], [1, deck.id]]);
+    expect(of(SYN_PROGRAM_BOOSTER.name).some((r) => r.item_data.includes('deck_job'))).toBe(false);
+    expect(of(DEMON.name)[0].equipped).toBe(0);
+  });
+
+  it('a Cyberarm option takes the deck in and gives one more slot', async () => {
+    const { of, on } = await create({ cyberware: armed, gear: [program(DECK.name), ...glimmers(3)] });
+    const [deck] = of(DECK.name);
+    expect(JSON.parse(deck.item_data)).toMatchObject({ in_cyberarm: 'left' });
+    expect(of('Cyberdeck', 'cyberware')[0]).toMatchObject({ equipped: 1, slot: 'left' });
+    expect(of(SYN_PROGRAM_BOOSTER.name).map(on)).toEqual([deck.id, deck.id, deck.id]);
+  });
+
+  it('without a deck the option is bought but not installed', async () => {
+    const { of } = await create({ cyberware: armed });
+    expect(of('Cyberdeck', 'cyberware')[0]).toMatchObject({ equipped: 0, slot: null });
+    expect(of('Cyberarm', 'cyberware')[0]).toMatchObject({ equipped: 1, slot: 'left' });
   });
 });

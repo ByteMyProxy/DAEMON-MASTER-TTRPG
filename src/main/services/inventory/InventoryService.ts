@@ -7,7 +7,7 @@ import { validCost } from '../../../shared/data/catalogGuards.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import {
-  cashPaid, creationBudget, creationCharge, creationTotals, exceedsCreationBudget, installedHumanityLoss, kitMissing, loadDeck,
+  cashPaid, creationBudget, creationCharge, creationTotals, exceedsCreationBudget, installedHumanityLoss, kitMissing, linkArmDecks, loadDeck,
   patronInstallMissing, patronSpent, resolveCreationPurchases,
 } from '../../../shared/data/creationPurchases.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
@@ -40,6 +40,11 @@ import { derivedVitals, shiftHp, type BodyEffects, type Vitals } from '../../../
 import { inventoryBodyEffects, raisedStats } from '../../../shared/data/bodyEffects.js';
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
+import {
+  DECK_ERRORS, deckData, deckJobs, deckSide, installOf, installProblem, isArmDeckOption, ownedDecks, pickDeckForArm,
+  type DeckJob, type DeckRow, type ProgramOf,
+} from '../../../shared/netrunning/deck.js';
+import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
@@ -76,11 +81,21 @@ const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
   requirement_unreadable: "This cyberware's requirements could not be read",
 };
 
+/** The catalog program an inventory row resolves to, by its key only (S2: never by name; an `unpriced:` key never resolves). */
+export const catalogProgramOf = (gameData: GameDataService): ProgramOf => (row) => {
+  const hit = gameData.getItemByKey(row.item_key);
+  return hit?.catalogCategory === 'programs' ? hit.item as unknown as NetrunnerProgram : undefined;
+};
+
 function assertItemDataCap(json: string): void {
   if (exceedsItemDataCap(json)) {
     throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
   }
 }
+
+/** The arms whose Cyberdeck option is among the cyberware taken out. */
+const armDeckSides = (states: readonly { id: string; name: string; side: Side | null }[], ids: readonly string[]): (Side | null)[] =>
+  states.filter((s) => ids.includes(s.id) && isArmDeckOption(s.name)).map((s) => s.side);
 
 /** Parsed cyberware item_data as a plain object, else the fixed 400. */
 function parseCyberwareData(json: string): Record<string, unknown> {
@@ -158,7 +173,7 @@ export interface InventoryItem {
   purchase_price: number | null;
   acquired_at: string;
   equipped: 0 | 1;
-  slot?: string | null;
+  slot: string | null;
 }
 
 /** One armor SP change written by ablateArmor / recoverCyberwareArmor / repairWornArmor (#270). */
@@ -344,6 +359,7 @@ export class InventoryService {
             purchase_price: r.cost,
             acquired_at: now,
             equipped: 0,
+            slot: null,
           };
           this.db.getDatabase().prepare(`
             INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
@@ -380,6 +396,10 @@ export class InventoryService {
       // #288: selling an installed foundation would orphan its options.
       if (item.item_category === 'cyberware' && item.equipped === 1) {
         throw new ValidationError('Uninstall cyberware before selling');
+      }
+      if (item.item_category === 'programs') {
+        if (deckSide(item) !== null) throw new ValidationError(DECK_ERRORS.ARM_SALE);
+        this.freePrograms(characterId, item.id);
       }
 
       // CP:R RAW: sell at full purchase price × quantity. NULL purchase_price defaults to 0.
@@ -431,6 +451,10 @@ export class InventoryService {
     // #474 A5: attachments are fitted in the Gear epic; until then they are never equipped (equip and unequip alike).
     if (item.item_category === 'weapon-attachments') {
       throw new ValidationError(ATTACHMENT_ERRORS.EQUIP);
+    }
+    // #567: what is on a cyberdeck is written only by installProgram/uninstallProgram; a deck itself can be equipped
+    if (item.item_category === 'programs' && (equipped || installOf(item)) && !this.isDeckRow(item)) {
+      throw new ValidationError(DECK_ERRORS.USE_THE_TAB);
     }
 
     const unequipped: InventoryItem[] = [];
@@ -507,6 +531,122 @@ export class InventoryService {
     })();
 
     return result;
+  }
+
+  // ── Cyberdeck: what is installed on it (#567) ──────────────────────────────
+
+  private isDeckRow(row: InventoryItem): boolean {
+    return (catalogProgramOf(this.gameDataService)(row)?.type ?? ownValue(parseJsonObject(row.item_data), 'type')) === 'cyberdeck';
+  }
+
+  /** `item_data` keys the server added itself may pass the size cap: freeing or finishing never fails. */
+  private setDeckRow(characterId: string, id: string, equipped: 0 | 1, itemData: string): void {
+    this.db.getDatabase().prepare('UPDATE character_inventory SET equipped = ?, slot = NULL, item_data = ? WHERE id = ? AND character_id = ?')
+      .run(equipped, itemData, id, characterId);
+  }
+
+  /** Takes one copy out of a stack into its own row (the given row keeps one). Same price per purchase. */
+  private splitStack(characterId: string, row: InventoryItem): void {
+    if (row.quantity <= 1) return;
+    this.db.getDatabase().prepare(`
+      INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      SELECT ?, character_id, item_key, item_name, item_category, item_data, quantity - 1, purchase_price, acquired_at, 0, NULL
+      FROM character_inventory WHERE id = ? AND character_id = ?
+    `).run(uuidv4(), row.id, characterId);
+    this.db.getDatabase().prepare('UPDATE character_inventory SET quantity = 1 WHERE id = ? AND character_id = ?').run(row.id, characterId);
+  }
+
+  private freePrograms(characterId: string, deckId: string): void {
+    for (const row of this.getInventory(characterId)) {
+      if (row.item_category === 'programs' && installOf(row)?.deck === deckId) this.setDeckRow(characterId, row.id, 0, deckData(row.item_data));
+    }
+  }
+
+  private ownedProgramRow(rows: readonly InventoryItem[], inventoryId: string): InventoryItem {
+    const row = rows.find((r) => r.id === inventoryId);
+    if (!row) throw new NotFoundError('Inventory item');
+    if (row.item_category !== 'programs' || this.isDeckRow(row)) throw new ValidationError(DECK_ERRORS.NOT_IN_CATALOG);
+    return row;
+  }
+
+  /** The hour of an install or uninstall starts, after the ones already under way. A character outside a campaign has no clock: done at once. */
+  private startJob(characterId: string, rows: readonly InventoryItem[], kind: DeckJob['kind']): DeckJob | undefined {
+    if (this.campaignOf(characterId) === null) return undefined;
+    return { kind, order: (deckJobs(rows).at(-1)?.job.order ?? 0) + 1 };
+  }
+
+  /**
+   * Installs one copy of a program, Black ICE or piece of hardware on an owned deck (Core PDF p.202, p.205, p.209): it takes
+   * its slots now and can be used when the hour has passed. Calling off an open uninstall is free.
+   */
+  installProgram(characterId: string, inventoryId: string, deckId: string): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const rows = this.getInventory(characterId);
+      const row = this.ownedProgramRow(rows, inventoryId);
+      const programOf = catalogProgramOf(this.gameDataService);
+      const deck = ownedDecks(rows, programOf, cachedCyberwareLookup(this.gameDataService.getCyberware())).find((d) => d.row.id === deckId);
+      if (!deck) throw new NotFoundError('Cyberdeck');
+      const at = installOf(row);
+      if (at?.deck === deckId && at.job?.kind === 'uninstall') {
+        this.setDeckRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deckId }));
+        return { items: this.getInventory(characterId) };
+      }
+      const problem = installProblem(row, deck, rows, programOf);
+      if (problem) throw new ValidationError(problem);
+      const job = this.startJob(characterId, rows, 'install');
+      const itemData = deckData(row.item_data, { installed_on: deckId, ...(job && { deck_job: job }) });
+      assertItemDataCap(itemData);
+      this.splitStack(characterId, row);
+      this.setDeckRow(characterId, row.id, 1, itemData);
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  /** Takes an installed copy off its deck: it keeps its slots until the hour has passed. Calling off an open install is free. */
+  uninstallProgram(characterId: string, inventoryId: string): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const rows = this.getInventory(characterId);
+      const row = this.ownedProgramRow(rows, inventoryId);
+      const at = installOf(row);
+      if (!at) throw new ValidationError(DECK_ERRORS.NOT_INSTALLED);
+      const job = at.job?.kind === 'install' ? undefined : at.job ?? this.startJob(characterId, rows, 'uninstall');
+      if (job) this.setDeckRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: at.deck, deck_job: job }));
+      else this.setDeckRow(characterId, row.id, 0, deckData(row.item_data));
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  /** Hours pass: one piece is installed or removed per hour, the oldest first. Synchronous; the caller decides that time can pass. */
+  passDeckHours(characterId: string, hours: number): { name: string; kind: DeckJob['kind'] }[] {
+    return this.db.getDatabase().transaction(() => deckJobs(this.getInventory(characterId)).slice(0, hours).map(({ row, job }) => {
+      this.finishJob(characterId, row, job);
+      return { name: row.item_name, kind: job.kind };
+    }))();
+  }
+
+  private finishJob(characterId: string, row: DeckRow, job: DeckJob): void {
+    const deck = installOf(row)?.deck;
+    if (job.kind === 'install' && deck !== undefined) this.setDeckRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deck }));
+    else this.setDeckRow(characterId, row.id, 0, deckData(row.item_data));
+  }
+
+  /** The loose deck a Cyberarm's Cyberdeck option takes in (Core PDF p.365: the user provides it); undefined for other cyberware. */
+  private deckForArm(characterId: string, inventoryId: string): InventoryItem | undefined {
+    const state = this.cyberwareStates(characterId).find((s) => s.id === inventoryId);
+    if (!state || !isArmDeckOption(state.name)) return undefined;
+    const deck = pickDeckForArm(ownedDecks(this.getInventory(characterId), catalogProgramOf(this.gameDataService), cachedCyberwareLookup(this.gameDataService.getCyberware())));
+    if ('error' in deck) throw new ValidationError(deck.error);
+    return deck.row;
+  }
+
+  /** Taking the option out of the arm breaks the deck in it; what was on the deck is recovered (Core PDF p.365). */
+  private breakArmDecks(characterId: string, sides: readonly (Side | null)[]): void {
+    for (const side of sides) {
+      const deck = this.getInventory(characterId).find((r) => r.item_category === 'programs' && side !== null && deckSide(r) === side);
+      if (!deck) continue;
+      this.freePrograms(characterId, deck.id);
+      this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(deck.id, characterId);
+    }
   }
 
   // ── Cyberware install (#288) ───────────────────────────────────────────────
@@ -669,6 +809,7 @@ export class InventoryService {
       const opts: InstallOptions = host === undefined ? { stats } : { host, stats };
       const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side, opts);
       if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
+      this.deckForArm(characterId, inventoryId);
       const { parsed, key } = this.resolveHumanityLoss(item, makeHumanityLossLookup(this.gameDataService.getCyberware()));
       if (!parsed.dice) return { needs_choice: false, average: parsed.average };
 
@@ -708,6 +849,7 @@ export class InventoryService {
       const opts: InstallOptions = host === undefined ? { stats } : { host, stats };
       const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side, opts);
       if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
+      const armDeck = this.deckForArm(characterId, inventoryId);
       const hlLookup = makeHumanityLossLookup(this.gameDataService.getCyberware());
       const { parsed, key } = this.resolveHumanityLoss(item, hlLookup);
 
@@ -748,6 +890,12 @@ export class InventoryService {
       this.db.getDatabase()
         .prepare('UPDATE character_inventory SET equipped = 1, slot = ?, item_data = ? WHERE id = ? AND character_id = ?')
         .run(check.side, itemJson, inventoryId, characterId);
+      if (armDeck && check.side !== null) {
+        this.splitStack(characterId, armDeck);
+        const inArm = JSON.stringify({ ...parseJsonObject(armDeck.item_data), in_cyberarm: check.side });
+        assertItemDataCap(inArm);
+        this.db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?').run(inArm, armDeck.id, characterId);
+      }
       const maxAfter = this.characterMaxHumanity(characterId, character.baseEmp, hlLookup);
       const before = character.humanity;
       // #294: an install that costs Humanity never leaves it above the new maximum (min(humanity - HL, max));
@@ -812,7 +960,9 @@ export class InventoryService {
     return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       if (item.equipped !== 1) return { uninstalled: [] };
-      const ids = uninstallCascade(this.cyberwareStates(characterId), inventoryId);
+      const states = this.cyberwareStates(characterId);
+      const ids = uninstallCascade(states, inventoryId);
+      this.breakArmDecks(characterId, armDeckSides(states, ids));
       const placeholders = ids.map(() => '?').join(', ');
       this.db.getDatabase()
         .prepare(`UPDATE character_inventory SET equipped = 0, slot = NULL WHERE character_id = ? AND id IN (${placeholders})`)
@@ -889,6 +1039,7 @@ export class InventoryService {
       if (balance < MEDICAL_GRADE_COST) throw new ValidationError('Insufficient funds');
 
       const ids = uninstallCascade(states, inventoryId).filter(id => id !== inventoryId);
+      this.breakArmDecks(characterId, armDeckSides(states, ids));
       const nowIso = new Date(this.now()).toISOString();
       const itemJson = medicalGradeItemJson(data, nowIso);
       assertItemDataCap(itemJson);
@@ -1370,9 +1521,9 @@ export class InventoryService {
 
       const guided = mode === 'catalog' && guidedMethod(data.creation_method) !== undefined;
       const roleItems = guided ? this.startingKit(data) : [];
-      const purchases = loadDeck(resolveCreationPurchases(
+      const purchases = loadDeck(linkArmDecks(resolveCreationPurchases(
         data, key => this.gameDataService.getItemByKey(key), cachedCyberwareLookup(this.gameDataService.getCyberware()), roleItems,
-      ));
+      )));
       if (purchases.length > CREATION_MAX_ROWS) throw new ValidationError(CREATION_ERRORS.TOO_MANY_ITEMS);
       if (mode === 'catalog' && data.patron && patronInstallMissing(purchases)) throw new ValidationError(CREATION_ERRORS.PATRON);
       if (kitMissing(purchases, roleItems)) throw new ValidationError(CREATION_ERRORS.KIT);
@@ -1396,10 +1547,12 @@ export class InventoryService {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       const paid = cashPaid(purchases, budget);
+      const ids = purchases.map(() => uuidv4());
       for (const [i, p] of purchases.entries()) {
         // #474: purchase_price is per purchase; quantity counts purchases (ammunition lots).
         const storedPrice = mode === 'payload' ? null : paid[i];
-        insert.run(uuidv4(), characterId, p.key, p.name, p.category, p.itemJson, p.quantity, storedPrice, now, p.equipped, p.slot);
+        const itemJson = p.onDeck === undefined ? p.itemJson : deckData(p.itemJson, { installed_on: ids[p.onDeck] });
+        insert.run(ids[i], characterId, p.key, p.name, p.category, itemJson, p.quantity, storedPrice, now, p.equipped, p.slot);
       }
 
       // Record a seed transaction
@@ -1448,8 +1601,13 @@ export class InventoryService {
       // the copy keeps the same valid placement. acquired_at is copied unchanged.
       items.sort((a, b) => (a.acquired_at !== b.acquired_at ? (a.acquired_at < b.acquired_at ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const newIds = items.map(() => uuidv4()).sort();
+      const idOf = new Map(items.map((item, i) => [item.id, newIds[i]]));
       items.forEach((item, i) => {
-        insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price, item.slot, item.equipped, item.acquired_at);
+        // #567: the copy's programs are on the copy's deck, and the hours of open installs have passed
+        const at = item.item_category === 'programs' && item.item_data !== null ? installOf({ equipped: item.equipped, item_data: item.item_data }) : null;
+        const deck = at && at.job?.kind !== 'uninstall' ? idOf.get(at.deck) : undefined;
+        const [itemData, equipped] = at ? [deckData(item.item_data!, deck === undefined ? {} : { installed_on: deck }), deck === undefined ? 0 : 1] : [item.item_data, item.equipped];
+        insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, itemData, item.quantity, item.purchase_price, item.slot, equipped, item.acquired_at);
       });
 
       // Copy balance

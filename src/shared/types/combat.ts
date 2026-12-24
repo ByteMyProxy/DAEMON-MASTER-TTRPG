@@ -242,6 +242,13 @@ export interface RestResult {
   armor_recovered?: ArmorSpChange[];
 }
 
+/** `POST /api/game/pass-time` (#567). */
+export interface PassTimeResult {
+  hours: number;
+  /** Programs and hardware whose install or removal got done. */
+  deck_jobs: { name: string; kind: 'install' | 'uninstall' }[];
+}
+
 export interface StabilizeResult {
   success: boolean;
   roll: number;

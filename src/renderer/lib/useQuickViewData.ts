@@ -7,6 +7,7 @@ import { useNetrunningStore } from '@/state/netrunningStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { useSessionStore } from '@/state/sessionStore';
+import type { NetrunState } from '@shared/types/netrun';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { CombatStatus } from '@shared/types/combat';
 import type { CorpoHeatState, ReputationState } from '@shared/types/session';
@@ -50,6 +51,8 @@ async function load(campaignId: string): Promise<QuickViewData> {
   };
 }
 
+const destroyed = (s: { state: NetrunState | null }): number => s.state?.programs?.filter((p) => p.status === 'destroyed').length ?? 0;
+
 /**
  * The active campaign's character for the quick view (#55): its own requests, never the shared `characterStore` or
  * `inventoryStore`, which may hold the character of another open sheet. Those stores only say when to read again.
@@ -73,7 +76,7 @@ export function useQuickViewData(campaignId: string | null): { data: QuickViewDa
       useCharacterStore.subscribe((s, p) => { if (s.activeCharacter !== p.activeCharacter) refresh(); }),
       usePlayerIpStore.subscribe((s, p) => { if (s.history !== p.history) refresh(); }),
       useReputationStore.subscribe((s, p) => { if (s.status !== p.status) refresh(); }),
-      useNetrunningStore.subscribe((s, p) => { if (s.loadout !== p.loadout) refresh(); }),
+      useNetrunningStore.subscribe((s, p) => { if (destroyed(s) !== destroyed(p)) refresh(); }), // gone from the inventory too (#566)
     ];
     return () => {
       offs.forEach((off) => off());

@@ -1,4 +1,5 @@
 import { boosterTerms } from '../../../shared/netrunning/programEffects.js';
+import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
 import type { InterfaceAbility } from '../../../shared/netrunning/programEffects.js';
 import path from 'path';
 import Ajv from 'ajv';
@@ -20,6 +21,7 @@ import type {
   AttackResolution,
   TreatInjuryResult,
   RestResult,
+  PassTimeResult,
   StabilizeResult,
   CombatantView,
   DefenseResolution,
@@ -1208,6 +1210,7 @@ export class CombatService {
       wsPath,
       (state) => {
         if (!state.character) throw new ValidationError('No character in campaign');
+        this.assertTimeCanPass(campaignId, state);
         const character = state.character;
 
         const reverted: RestResult['reverted'] = [];
@@ -1248,6 +1251,7 @@ export class CombatService {
           const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
           if (characterId) result.armor_recovered = this.inventoryService.recoverCyberwareArmor(characterId);
         }
+        this.hoursPass(campaignId, Infinity); // a day is over, pushed or not
         return next;
       },
       DEFAULT_WORLD_STATE,
@@ -1255,6 +1259,44 @@ export class CombatService {
     );
 
     return result!;
+  }
+
+  /** #567: the deck of a run and what is loaded on it cannot be sold before Jack Out. */
+  async assertNotInRun(characterId: string, inventoryId: string): Promise<void> {
+    const campaignId = this.inventoryService.campaignOf(characterId);
+    if (campaignId === null) return;
+    const run = (await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir)).netrun_state;
+    if (!run?.active || run.runner_id !== characterId) return;
+    if (run.deck === inventoryId || run.programs.some((p) => p.item_id === inventoryId)) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN);
+  }
+
+  /** Neither an hour nor a day passes while jacked in or in combat (#567). */
+  private assertTimeCanPass(campaignId: string, state: WorldState): void {
+    if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.TIME_IN_RUN);
+    if (this.encounters.getActive(campaignId)) throw new ConflictError(DECK_ERRORS.TIME_IN_COMBAT);
+  }
+
+  /** What passing hours do. The one place for it: a rest and `passTime` come here. */
+  private hoursPass(campaignId: string, hours: number): Pick<PassTimeResult, 'deck_jobs'> {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    return { deck_jobs: characterId ? this.inventoryService.passDeckHours(characterId, hours) : [] };
+  }
+
+  /** #567: the player says that hours pass (the app has no clock). Not while jacked in or in combat. */
+  async passTime(campaignId: string, hours: number): Promise<PassTimeResult> {
+    await this.validateCampaign(campaignId);
+    let result: PassTimeResult = { hours, deck_jobs: [] };
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => {
+        this.assertTimeCanPass(campaignId, state);
+        result = { hours, ...this.hoursPass(campaignId, hours) };
+        return state;
+      },
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+    return result;
   }
 
   /**

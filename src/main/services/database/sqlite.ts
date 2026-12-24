@@ -6,6 +6,7 @@ import { getDataDir } from '../../utils/dataDir.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { legacyDeckLinks, type LinkRow } from '../../../shared/netrunning/deck.js';
 import { currentLuck } from '../../../shared/rules/luck.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 
@@ -176,6 +177,9 @@ export class DatabaseService {
     }
     if (currentVersion < 46) {
       this.migrateToV46();
+    }
+    if (currentVersion < 47) {
+      this.migrateToV47();
     }
   }
 
@@ -1560,6 +1564,25 @@ export class DatabaseService {
         if (json.length <= MAX_CHARACTER_DATA_LENGTH) update.run(json, row.id); // else absent, which also means full
       }
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(46);
+    })();
+  }
+
+  /** #567: an installed program is linked to its deck (`legacyDeckLinks`); before, only `equipped` said it was on one. */
+  private migrateToV47(): void {
+    this.db.transaction(() => {
+      const owners = this.db.prepare("SELECT DISTINCT character_id AS id FROM character_inventory WHERE item_category = 'programs'").all() as Array<{ id: string }>;
+      const select = this.db.prepare("SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'programs'");
+      const update = this.db.prepare('UPDATE character_inventory SET item_data = ?, equipped = ?, quantity = ? WHERE id = ?');
+      const insert = this.db.prepare(`
+        INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+        VALUES (@id, @character_id, @item_key, @item_name, @item_category, @item_data, @quantity, @purchase_price, @acquired_at, @equipped, @slot)
+      `);
+      for (const { id } of owners) {
+        const { changed, added } = legacyDeckLinks(select.all(id) as LinkRow[], uuidv4);
+        for (const row of changed) update.run(row.item_data, row.equipped, row.quantity, row.id);
+        for (const row of added) insert.run(row);
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(47);
     })();
   }
 

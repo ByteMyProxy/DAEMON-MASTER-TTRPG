@@ -18,10 +18,11 @@ interface ProgramLoadoutProps {
   busy?: boolean
   onSwitch: (id: string, on: boolean) => void
   slotsUsed: number
-  totalSlots: number
+  /** Absent when the deck's slots are not known (a run from before #567). */
+  totalSlots?: number
 }
 
-export function ProgramLoadout({ programs, blocked, busy, onSwitch, slotsUsed, totalSlots = 7 }: ProgramLoadoutProps) {
+export function ProgramLoadout({ programs, blocked, busy, onSwitch, slotsUsed, totalSlots }: ProgramLoadoutProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -29,7 +30,7 @@ export function ProgramLoadout({ programs, blocked, busy, onSwitch, slotsUsed, t
       transition={{ duration: 0.4, delay: 0.1 }}
       className="bg-[#0B1826] border border-[#152233] rounded-sm overflow-hidden"
     >
-      <PanelHeader label="Program Loadout" accent={`${slotsUsed} / ${totalSlots} SLOTS`} />
+      <PanelHeader label="Program Loadout" accent={totalSlots === undefined ? `${slotsUsed} SLOTS USED` : `${slotsUsed} / ${totalSlots} SLOTS`} />
       <div className="p-1 flex flex-col gap-px">
         {programs.map((prog, i) => (
           <motion.div
@@ -51,7 +52,7 @@ export function ProgramLoadout({ programs, blocked, busy, onSwitch, slotsUsed, t
 
       {/* Slot usage bar */}
       <div className="px-2 py-1.5 border-t border-[#152233] flex gap-[2px]">
-        {Array.from({ length: totalSlots }).map((_, i) => (
+        {Array.from({ length: totalSlots ?? 0 }).map((_, i) => (
           <div
             key={i}
             className="h-[4px] flex-1 rounded-[1px]"

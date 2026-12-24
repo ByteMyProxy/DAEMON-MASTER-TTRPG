@@ -34,7 +34,7 @@ const PLUGS = kitRow('cyberware', 'Interface Plugs', { requires: 'Neural Link', 
 const GOGGLES = kitRow('gear', 'Virtuality Goggles');
 const KIT = [LINK, PLUGS, GOGGLES];
 const deckRow = (name: string, equipped = 0) =>
-  ({ item_key: `programs:${name}`, item_name: name, item_category: 'programs', item_data: JSON.stringify({ name, type: 'cyberdeck' }), equipped });
+  ({ id: `row ${name}`, item_key: `programs:${name}`, item_name: name, item_category: 'programs', item_data: JSON.stringify({ name, type: 'cyberdeck' }), equipped });
 
 describe('jack-in window deck (#658)', () => {
   let container: HTMLElement;
@@ -78,7 +78,7 @@ describe('jack-in window deck (#658)', () => {
     expect(get).toHaveBeenCalledWith(`/api/inventory/${CHAR}/items`);
     await pickArchitecture();
     await dive();
-    expect(jackIn.mock.calls).toEqual([[CAMP, 'net-1', NEW]]);
+    expect(jackIn.mock.calls).toEqual([[CAMP, 'net-1', `row ${NEW}`]]);
   });
 
   it('two decks: the equipped one is preselected and the other can be picked', async () => {
@@ -88,7 +88,7 @@ describe('jack-in window deck (#658)', () => {
     await dive();
     await act(async () => { button(OLD).click(); });
     await dive();
-    expect(jackIn.mock.calls.map((c) => (c as unknown[])[2])).toEqual([NEW, OLD]);
+    expect(jackIn.mock.calls.map((c) => (c as unknown[])[2])).toEqual([`row ${NEW}`, `row ${OLD}`]);
   });
 
   it.each([
@@ -134,7 +134,7 @@ describe('jack-in window deck (#658)', () => {
     expect(button('Start Dive').disabled).toBe(false);
   });
 
-  it('after a failed request the dive is allowed without a deck name', async () => {
+  it('after a failed request the dive is allowed without a deck', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     inventory = async () => { throw new Error('boom [EXAMPLE] detail'); };
     await mount();

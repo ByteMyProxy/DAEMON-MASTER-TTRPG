@@ -216,12 +216,9 @@ describe('#476 Demon table', () => {
     ]);
   });
 
-  it('netrunning unchanged: deriveActivePrograms gives the same entry with and without demon_stats', () => {
+  it('netrunning unchanged: a Demon is never on a deck, with or without demon_stats (#567)', () => {
     const base: NetrunnerProgram = { name: 'Gremlin', type: 'demon', cost: 1000, availability: 'very_expensive' };
     const withStats: NetrunnerProgram = { ...base, demon_stats: GREMLIN_STATS };
-    const a = deriveActivePrograms(['Gremlin'], () => base);
-    const b = deriveActivePrograms(['Gremlin'], () => withStats);
-    expect(b).toEqual(a);
-    expect(b.programs[0]).toMatchObject({ type: 'attacker', rez: null, slots: 1 });
+    for (const row of [base, withStats]) expect(deriveActivePrograms(['Gremlin'], () => row)).toEqual({ programs: [], unknown: 0 });
   });
 });

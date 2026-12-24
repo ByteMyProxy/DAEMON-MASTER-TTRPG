@@ -244,6 +244,7 @@ export class CampaignManager {
         (state) => {
           state.character = character;
           delete state.netrun_state; // #566: a run belongs to the character that jacked in; its hits take programs away
+          delete state.cyberdeck_loadout;
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
@@ -281,6 +282,7 @@ export class CampaignManager {
           (state) => {
             state.character = null;
             delete state.netrun_state;
+            delete state.cyberdeck_loadout;
             return state;
           },
           CampaignManager.DEFAULT_WORLD_STATE,
@@ -329,6 +331,7 @@ export class CampaignManager {
         (state) => {
           state.character = null;
           delete state.netrun_state;
+          delete state.cyberdeck_loadout;
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,

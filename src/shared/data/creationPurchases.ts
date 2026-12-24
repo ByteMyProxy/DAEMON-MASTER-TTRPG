@@ -23,6 +23,8 @@ import { isPatronInstall } from './patron.js';
 import { guidedMethod } from './creationMethods.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { humanityLossAverage } from '../rules/humanity.js';
+import { deckSlots, isArmDeckOption, slotCostOf } from '../netrunning/deck.js';
+import type { NetrunnerProgram } from '../types/gamedata.js';
 import type { KitItem } from './roleKits.js';
 import type { CharacterArmor, CyberpunkCharacter, GearItem } from '../types/character.js';
 
@@ -54,6 +56,10 @@ export interface ResolvedPurchase {
   kitQuantity?: number;
   /** #483: eb of this row (all its purchases) a patron pays; absent = none. */
   patronPaid?: number;
+  /** #567: the index of the deck this program or hardware is installed on. */
+  onDeck?: number;
+  /** #567: a deck built into this Cyberarm. */
+  inArm?: 'left' | 'right';
 }
 
 /** The fixed 400 for a wizard shield the catalog does not list (the create is refused, never dropped). */
@@ -419,31 +425,56 @@ export function patronSpent(purchases: readonly ResolvedPurchase[]): number {
   return Math.min(sum, PATRON_CYBERWARE_BUDGET); // fractional prices can add up to a hair over
 }
 
-/** deckView defaults: a program takes 1 slot, a deck has 7. */
-const DEFAULT_SLOT_COST = 1;
-const DEFAULT_DECK_SLOTS = 7;
-const slotCount = (v: unknown, fallback: number): number =>
-  (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 20 ? (v as number) : fallback);
-
 const isProgramsRow = (p: ResolvedPurchase): boolean => p.category === 'programs' && p.catalogItem !== null;
 const isDeck = (p: ResolvedPurchase): boolean => isProgramsRow(p) && p.catalogItem!.type === 'cyberdeck';
 
+/** A Cyberdeck option bought for a Cyberarm that has no deck to go in it. */
+const isArmDeck = (p: ResolvedPurchase): boolean =>
+  p.category === 'cyberware' && p.equipped === 1 && p.slot !== null && p.catalogItem !== null && isArmDeckOption(catalogName(p.catalogItem, p.name));
+
+/**
+ * #567: each installed Cyberdeck option takes in the next deck bought (Core PDF p.365: the user provides it). An option
+ * without a deck is bought but not installed. Returns a new array.
+ */
+export function linkArmDecks(purchases: readonly ResolvedPurchase[]): ResolvedPurchase[] {
+  const out = purchases.slice();
+  const free = out.flatMap((p, i) => (isDeck(p) ? [i] : []));
+  out.forEach((p, i) => {
+    if (!isArmDeck(p)) return;
+    const deck = free.shift();
+    if (deck === undefined) {
+      out[i] = { ...p, equipped: 0, slot: null };
+      return;
+    }
+    const inArm = p.slot as 'left' | 'right';
+    out[deck] = { ...out[deck], inArm, itemJson: JSON.stringify({ ...parsed(out[deck].itemJson), in_cyberarm: inArm }) };
+  });
+  return out;
+}
+
+/** Installed Cyberdeck options that have no deck to go in them (the wizard asks for one). */
+export function armDecksMissing(purchases: readonly ResolvedPurchase[]): number {
+  return Math.max(0, purchases.filter(isArmDeck).length - purchases.filter(isDeck).length);
+}
+
 /**
  * The first catalog deck bought is equipped; then catalog programs and hardware (not decks, not unpriced), in payload
- * order, are equipped while they fit its slots (p.197, p.209). With no deck nothing is loaded. Returns a new array.
+ * order, are installed on it while they fit its slots (p.197, p.209), one more in a Cyberarm (p.365). A Demon never
+ * fits (p.205). With no deck, or one without slot data, nothing is loaded. Returns a new array.
  */
 export function loadDeck(purchases: readonly ResolvedPurchase[]): ResolvedPurchase[] {
   const deckIndex = purchases.findIndex(isDeck);
   if (deckIndex === -1) return purchases.slice();
-  const slots = slotCount(purchases[deckIndex].catalogItem!.slots, DEFAULT_DECK_SLOTS);
+  const deck = purchases[deckIndex];
+  const slots = deckSlots(deck.catalogItem as unknown as NetrunnerProgram, deck.inArm !== undefined) ?? 0;
   let used = 0;
   return purchases.map((p, i) => {
     if (i === deckIndex) return { ...p, equipped: 1 };
-    if (!isProgramsRow(p) || isDeck(p)) return p;
-    const cost = slotCount(p.catalogItem!.slot_cost, DEFAULT_SLOT_COST);
+    if (!isProgramsRow(p) || isDeck(p) || p.catalogItem!.type === 'demon') return p;
+    const cost = slotCostOf(p.catalogItem!);
     if (used + cost > slots) return p;
     used += cost;
-    return { ...p, equipped: 1 };
+    return { ...p, equipped: 1, onDeck: deckIndex };
   });
 }
 

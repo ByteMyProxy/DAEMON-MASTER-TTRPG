@@ -7,7 +7,7 @@ import { useWindowManagerStore } from '@/state/windowManagerStore'
 import { getProgramByName, getNetrunnerPrograms, getBlackICE, getCyberware } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { useInventoryRows } from '@/lib/useInventoryRows'
-import { ownedDecks } from '@/components/character/tabs/deckView'
+import { jackInDecks } from '@/components/character/tabs/deckView'
 import { architectureFollowUp } from '@/state/netrunErrors'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
@@ -40,7 +40,7 @@ export function ArchitectureGeneratorWindow() {
   const characterId = useCharacterStore((s) => s.campaignCharacterId ?? s.sourceCharacterId)
   const { rows, status: rowsStatus } = useInventoryRows(characterId)
   const cyberdecks = useMemo(
-    () => ownedDecks(rowsStatus === 'idle' ? undefined : rows, gear, getProgramByName),
+    () => jackInDecks(rowsStatus === 'idle' ? undefined : rows, gear, getProgramByName, cachedCyberwareLookup(getCyberware())),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
     [gear, rows, rowsStatus, catalogVersion],
   )
@@ -72,7 +72,7 @@ export function ArchitectureGeneratorWindow() {
   const [selectedArchitecture, setSelectedArchitecture] = useState('')
   const [pickedDeck, setPickedDeck] = useState<string>('')
   // A pick that is no longer owned is dropped; without decks no name is sent and the server decides.
-  const selectedDeck = cyberdecks.includes(pickedDeck) ? pickedDeck : cyberdecks[0]
+  const selectedDeck = (cyberdecks.find((d) => d.id === pickedDeck) ?? cyberdecks[0])?.id
 
   useEffect(() => {
     if (campaignId) void fetchArchitectures(campaignId)
@@ -304,16 +304,16 @@ export function ArchitectureGeneratorWindow() {
             <div className="flex flex-wrap gap-1">
               {cyberdecks.map((deck) => (
                 <button
-                  key={deck}
-                  onClick={() => setPickedDeck(deck)}
+                  key={deck.id}
+                  onClick={() => setPickedDeck(deck.id)}
                   className="px-2 py-1 text-[11px] rounded-sm border transition-colors font-['Rajdhani',sans-serif]"
                   style={{
-                    borderColor: selectedDeck === deck ? '#00BFFF' : '#152233',
-                    color: selectedDeck === deck ? '#00BFFF' : '#4A7A9A',
-                    backgroundColor: selectedDeck === deck ? 'rgba(0,191,255,0.08)' : 'transparent',
+                    borderColor: selectedDeck === deck.id ? '#00BFFF' : '#152233',
+                    color: selectedDeck === deck.id ? '#00BFFF' : '#4A7A9A',
+                    backgroundColor: selectedDeck === deck.id ? 'rgba(0,191,255,0.08)' : 'transparent',
                   }}
                 >
-                  {deck}
+                  {deck.label}
                 </button>
               ))}
             </div>

@@ -1,5 +1,5 @@
 // #473 Phase 4: jack-in loads the deck and programs a character bought at creation (or at the Market) from the
-// inventory, but only `programs` rows whose `programs:<name>` key resolves (S2, S3), with the fallback deck rule (A4).
+// inventory, but only `programs` rows whose `programs:<name>` key resolves (S2, S3), and only what is installed on the deck it uses (#567).
 // Real SQLite + CharacterManager + InventoryService + CampaignManager over the synthetic catalog ([EXAMPLE] rows only)
 // in this file's DATA_DIR.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -8,6 +8,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { NetrunningService } from './NetrunningService.js';
 import { installKit } from './__fixtures__/dive.js';
+import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
 import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { CharacterManager } from '../character/CharacterManager.js';
@@ -15,10 +16,8 @@ import { InventoryService } from '../inventory/InventoryService.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { getDataDir } from '../../utils/dataDir.js';
-import { updateJson } from '../../utils/json.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import type { NetFloor } from '../../../shared/types/netrun.js';
-import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import {
   SYNTHETIC_CORE, SYN_PROGRAM_ATTACKER_DUAL, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_DEFENDER,
@@ -82,12 +81,17 @@ async function createAndAssign(data: CyberpunkCharacter, beforeAssign?: (library
 }
 
 /** A Market-shape inventory row (checkout inserts equipped 0; the test sets the flag it needs). */
-function insertRow(characterId: string, category: string, name: string, equipped: 0 | 1, key = `${category}:${name}`): void {
+function insertRow(characterId: string, category: string, name: string, equipped: 0 | 1, key = `${category}:${name}`, on?: string): string {
+  const id = uuidv4();
   db.getDatabase().prepare(`
     INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
     VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, NULL)
-  `).run(uuidv4(), characterId, key, name, category, JSON.stringify({ name }), new Date().toISOString(), equipped);
+  `).run(id, characterId, key, name, category, JSON.stringify({ name, ...(on && { installed_on: on }) }), new Date().toISOString(), equipped);
+  return id;
 }
+
+/** A program installed on a deck (#567). */
+const install = (characterId: string, name: string, deckId: string, key?: string) => insertRow(characterId, 'programs', name, 1, key, deckId);
 
 const setEquipped = (characterId: string, name: string) =>
   db.getDatabase().prepare('UPDATE character_inventory SET equipped = 1 WHERE character_id = ? AND item_name = ?').run(characterId, name);
@@ -140,103 +144,100 @@ describe('jack-in after character creation (#473)', () => {
   });
 });
 
-describe('jack-in fallback deck rule (A4)', () => {
-  it('a Market-bought single deck (equipped 0) with equipped programs and no loadout still loads them', async () => {
+describe('the deck a jack-in uses and what it loads (#567)', () => {
+  const owner = async () => {
     const { campaignId, charId } = await createAndAssign(makeChar());
-    insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 0);
-    insertRow(charId, 'programs', 'Glimmerscan', 1);
+    return { campaignId, charId };
+  };
+
+  it('loads what is installed on the single deck; an owned program that is not installed stays out', async () => {
+    const { campaignId, charId } = await owner();
+    const deck = insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 0);
+    const row = install(charId, 'Glimmerscan', deck);
     insertRow(charId, 'programs', 'Lattice Wall', 0);
-    expect(await programNames(campaignId)).toEqual(['Glimmerscan']);
+    insertRow(charId, 'programs', 'Spikefork', 1); // equipped, on no deck
+    const run = await service.jackIn(campaignId, ARCH);
+    expect(run).toMatchObject({ deck, deck_slots: SYN_PROGRAM_CYBERDECK.slots, programs: [{ name: 'Glimmerscan', item_id: row }] });
   });
 
   it('no deck owned: refused', async () => {
-    const { campaignId, charId } = await createAndAssign(makeChar());
+    const { campaignId, charId } = await owner();
     insertRow(charId, 'programs', 'Glimmerscan', 1);
     await refusedDeck(campaignId);
   });
 
-  it('two decks: the unequipped one passed as deckName gets []; the equipped one (named or alone equipped) loads', async () => {
-    const { campaignId, charId } = await createAndAssign(makeChar());
-    insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 1);
-    insertRow(charId, 'programs', SPARE_DECK.name, 0);
-    insertRow(charId, 'programs', 'Glimmerscan', 1);
-    expect(await programNames(campaignId, SPARE_DECK.name)).toEqual([]);
-    expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual(['Glimmerscan']);
+  it('two decks: each loads its own programs, by row id or name; the equipped one is the default', async () => {
+    const { campaignId, charId } = await owner();
+    const a = insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 1);
+    const b = insertRow(charId, 'programs', SPARE_DECK.name, 0);
+    install(charId, 'Glimmerscan', a);
+    install(charId, 'Lattice Wall', b);
     expect(await programNames(campaignId)).toEqual(['Glimmerscan']);
+    expect(await programNames(campaignId, SPARE_DECK.name)).toEqual(['Lattice Wall']);
+    expect(await programNames(campaignId, b)).toEqual(['Lattice Wall']);
+    expect(await programNames(campaignId, a)).toEqual(['Glimmerscan']);
   });
 
-  it('two unequipped decks and no deckName: refused', async () => {
-    const { campaignId, charId } = await createAndAssign(makeChar());
+  it('two unequipped decks and no choice: refused', async () => {
+    const { campaignId, charId } = await owner();
     insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 0);
     insertRow(charId, 'programs', SPARE_DECK.name, 0);
-    insertRow(charId, 'programs', 'Glimmerscan', 1);
     await refusedDeck(campaignId);
   });
 
-  it('a loadout entry does not load an unpriced row by the name of a catalog program', async () => {
-    const { campaignId, charId } = await createAndAssign(makeChar({ gear: [program(SYN_PROGRAM_CYBERDECK.name)] }));
-    insertRow(charId, 'programs', 'Spikefork', 1, 'unpriced:programs:Spikefork');
-    await updateJson<WorldState>(
-      path.join(root, 'campaigns', campaignId, 'world-state.json'),
-      (state) => ({ ...state, cyberdeck_loadout: [{ deck: SYN_PROGRAM_CYBERDECK.name, programs: ['Spikefork'] }] }),
-      {} as WorldState,
-      root,
-    );
+  it('two decks of one name are told apart by the row id', async () => {
+    const { campaignId, charId } = await owner();
+    const first = insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 0);
+    const second = insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 1);
+    install(charId, 'Glimmerscan', second);
+    expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual(['Glimmerscan']); // the equipped one
+    expect(await programNames(campaignId, first)).toEqual([]);
+  });
+
+  it('a deck that was sold cannot be used, by id or name', async () => {
+    const { campaignId, charId } = await owner();
+    const sold = insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 1);
+    install(charId, 'Glimmerscan', sold);
+    inv.sellItem(charId, sold);
+    await refusedDeck(campaignId, sold);
+    const fresh = insertRow(charId, 'programs', SPARE_DECK.name, 0);
+    await refusedDeck(campaignId, SYN_PROGRAM_CYBERDECK.name);
+    expect(await programNames(campaignId, fresh)).toEqual([]); // moving a program costs its hour
+  });
+
+  it('a copy whose hour has not passed is not loaded, one being uninstalled neither', async () => {
+    const { campaignId, charId } = await owner();
+    const deck = insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 1);
+    const wall = insertRow(charId, 'programs', 'Lattice Wall', 0);
+    const scan = install(charId, 'Glimmerscan', deck);
+    inv.installProgram(charId, wall, deck);
+    expect(await programNames(campaignId)).toEqual(['Glimmerscan']);
+    inv.uninstallProgram(charId, scan);
+    expect(await programNames(campaignId)).toEqual([]);
+    inv.passDeckHours(charId, 1);
+    expect(await programNames(campaignId)).toEqual(['Lattice Wall']);
+  });
+
+  it('an unpriced row is not loaded by the name of a catalog program', async () => {
+    const { campaignId, charId } = await owner();
+    const deck = insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 1);
+    install(charId, 'Spikefork', deck, 'unpriced:programs:Spikefork');
     expect(await programNames(campaignId)).toEqual([]);
   });
 
-  it('a loadout entry for the deck wins over the equipped programs, until a program in it is sold', async () => {
-    const { campaignId, charId } = await createAndAssign(makeChar({
-      gear: [program(SYN_PROGRAM_CYBERDECK.name), program('Glimmerscan'), program('Lattice Wall')],
-    }));
-    insertRow(charId, 'programs', 'Spikefork', 0);
-    expect(inv.getInventory(charId).filter(r => r.item_category === 'programs' && r.equipped === 1)).toHaveLength(3);
-    await updateJson<WorldState>(
-      path.join(root, 'campaigns', campaignId, 'world-state.json'),
-      (state) => ({ ...state, cyberdeck_loadout: [{ deck: SYN_PROGRAM_CYBERDECK.name, programs: ['Spikefork'] }] }),
-      {} as WorldState,
-      root,
-    );
-    expect(await programNames(campaignId)).toEqual(['Spikefork']);
-    expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual(['Spikefork']);
-    db.getDatabase().prepare('DELETE FROM character_inventory WHERE character_id = ? AND item_name = ?').run(charId, 'Spikefork');
-    expect(await programNames(campaignId)).toEqual([]);
+  it('a deck filled past its slots before #567 loads only what fits', async () => {
+    const { campaignId, charId } = await owner();
+    const deck = insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 1);
+    for (let i = 0; i < SYN_PROGRAM_CYBERDECK.slots + 2; i++) install(charId, 'Glimmerscan', deck);
+    expect(await programNames(campaignId)).toHaveLength(SYN_PROGRAM_CYBERDECK.slots);
   });
 
-  // #658: updateLoadout never removes a sold deck's entry, so the inventory decides which entry may be used.
-  describe('a loadout entry of a deck that was sold', () => {
-    const soldDeck = async () => {
-      const { campaignId, charId } = await createAndAssign(makeChar({ gear: [program(SYN_PROGRAM_CYBERDECK.name), program('Glimmerscan')] }));
-      await updateJson<WorldState>(
-        path.join(root, 'campaigns', campaignId, 'world-state.json'),
-        (state) => ({ ...state, cyberdeck_loadout: [{ deck: SYN_PROGRAM_CYBERDECK.name, programs: ['Spikefork'] }] }),
-        {} as WorldState,
-        root,
-      );
-      db.getDatabase().prepare('DELETE FROM character_inventory WHERE character_id = ? AND item_name = ?').run(charId, SYN_PROGRAM_CYBERDECK.name);
-      return { campaignId, charId };
-    };
-
-    it('is not used, unnamed or named: no deck, no jack-in', async () => {
-      const { campaignId } = await soldDeck();
-      await refusedDeck(campaignId);
-      await refusedDeck(campaignId, SYN_PROGRAM_CYBERDECK.name);
-    });
-
-    it('a newly bought deck runs the equipped programs instead', async () => {
-      const { campaignId, charId } = await soldDeck();
-      insertRow(charId, 'programs', SPARE_DECK.name, 0);
-      expect(await programNames(campaignId)).toEqual(['Glimmerscan']);
-      expect(await programNames(campaignId, SPARE_DECK.name)).toEqual(['Glimmerscan']);
-      await refusedDeck(campaignId, SYN_PROGRAM_CYBERDECK.name);
-    });
-  });
-
-  it('two copies of one deck, the later one equipped: the equipped copy is used (#658)', async () => {
-    const { campaignId, charId } = await createAndAssign(makeChar());
-    insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 0);
+  it('a deck without slot data in the catalog cannot be used (#252)', async () => {
+    const { campaignId, charId } = await owner();
     insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 1);
-    insertRow(charId, 'programs', 'Glimmerscan', 1);
-    expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual(['Glimmerscan']);
+    const { slots: _slots, ...bare } = SYN_PROGRAM_CYBERDECK;
+    writeSyntheticCore(expansionsDir, { programs: [...SYNTHETIC_CORE.programs.filter((p) => p.name !== bare.name), bare] as never });
+    gds.reloadGameData();
+    await expect(service.jackIn(campaignId, ARCH)).rejects.toMatchObject({ statusCode: 409, message: DECK_ERRORS.NO_SLOT_DATA });
   });
 });

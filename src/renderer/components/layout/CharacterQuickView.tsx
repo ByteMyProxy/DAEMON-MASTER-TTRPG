@@ -14,15 +14,16 @@ import { useInventoryRows, type InventoryRow } from '@/lib/useInventoryRows';
 import { useQuickViewData, type QuickViewData } from '@/lib/useQuickViewData';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { coreGateState } from '@/components/onboarding/featureGate';
-import { effectiveDeckLoadout, ownedDecks } from '@/components/character/tabs/deckView';
+import { programOfRow, toDeckRows } from '@/components/character/tabs/deckView';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
-import { getProgramByName } from '@shared/data/GameDataLoader';
+import { getCyberware, getProgramByName } from '@shared/data/GameDataLoader';
+import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall';
+import { deckLabel, loadedRows, ownedDecks, pickDeck } from '@shared/netrunning/deck';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { RestResult } from '@shared/types/combat';
-import type { CyberdeckLoadout } from '@shared/types/session';
 
 /** Which extra section the focused window asks for (#55); other windows show none. */
 function sectionFor(componentKey: string | undefined): 'combat' | 'netrun' | 'campaign' | null {
@@ -98,25 +99,17 @@ function CombatSection({ data }: { data: QuickViewData }) {
   );
 }
 
-function NetrunSection({ data, character, rows, rowsReady, version }: {
-  data: QuickViewData; character: CyberpunkCharacter; rows: InventoryRow[]; rowsReady: boolean; version: number;
-}) {
-  const [loadout, setLoadout] = useState<CyberdeckLoadout[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    apiClient.get<{ loadout: CyberdeckLoadout[] }>(`/api/netrunning/loadout/${encodeURIComponent(data.campaignId)}`)
-      .then((r) => { if (!cancelled) setLoadout(r.loadout); })
-      .catch(() => { if (!cancelled) setLoadout([]); });
-    return () => { cancelled = true; };
-  }, [data.campaignId, version]);
+function NetrunSection({ character, rows, rowsReady }: { character: CyberpunkCharacter; rows: InventoryRow[]; rowsReady: boolean }) {
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const { deck, programs } = useMemo(() => {
-    const decks = ownedDecks(rows, character.gear, getProgramByName);
-    const name = decks[0];
-    if (!name) return { deck: null, programs: [] };
-    const equipped = rows.some((r) => r.item_name === name && r.equipped === 1);
-    return { deck: name, programs: effectiveDeckLoadout(loadout, name, equipped, decks.length, rows, getProgramByName) };
-  }, [rows, character.gear, loadout, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+    const own = toDeckRows(rows);
+    const programOf = programOfRow(getProgramByName);
+    const decks = ownedDecks(own, programOf, cachedCyberwareLookup(getCyberware()));
+    const picked = pickDeck(decks);
+    return picked
+      ? { deck: deckLabel(picked), programs: loadedRows(own, picked, programOf).map((r) => r.item_name) }
+      : { deck: decks.length > 1 ? 'Several, none equipped' : null, programs: [] };
+  }, [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Section title="Netrunning">
       <dl>
@@ -248,7 +241,7 @@ function Details({ data, character, version }: { data: QuickViewData; character:
 
       {section === 'combat' && <CombatSection data={data} />}
       {section === 'netrun' && (
-        <NetrunSection data={data} character={character} rows={inventory.rows} rowsReady={inventory.status === 'ready'} version={version} />
+        <NetrunSection character={character} rows={inventory.rows} rowsReady={inventory.status === 'ready'} />
       )}
       {section === 'campaign' && <CampaignSection data={data} />}
 
