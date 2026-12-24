@@ -160,6 +160,22 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
             const slideBlocked = slideReason !== undefined
             return (
               <div className="mb-3">
+                {showFloorPicker && !slideBlocked && state && (
+                  <div className="mb-1.5 flex flex-wrap items-center gap-1.5 rounded-sm border border-[#FF6B00]/30 bg-[#0D1F36] p-2">
+                    <span className="text-[10px] text-[#FF6B00]/80 font-['Rajdhani',sans-serif] tracking-[0.1em]">Slide to</span>
+                    {floors.map((i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => slide(i)}
+                        disabled={busy}
+                        className="disabled:opacity-50 px-2 py-1 text-[11px] font-semibold border border-[#FF6B00]/50 text-[#FF6B00] rounded-sm hover:bg-[#FF6B00]/10 transition-colors font-['Rajdhani',sans-serif]"
+                      >
+                        {depthDelta(state.floors, i, state.current_floor) < 0 ? 'Up' : 'Down'} to floor {state.floors[i].level}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-3 gap-1.5 mb-1.5">
                   {showAttackerPicker ? (
                     <div className="bg-[#0D1F36] border border-[#FF2040]/30 rounded-sm p-2 flex flex-col gap-1">
@@ -217,22 +233,6 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
                     </div>
                   </button>
                 </div>
-                {showFloorPicker && !slideBlocked && state && (
-                  <div className="mb-1.5 flex flex-wrap items-center gap-1.5 rounded-sm border border-[#FF6B00]/30 bg-[#0D1F36] p-2">
-                    <span className="text-[10px] text-[#FF6B00]/80 font-['Rajdhani',sans-serif] tracking-[0.1em]">Slide to</span>
-                    {floors.map((i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => slide(i)}
-                        disabled={busy}
-                        className="disabled:opacity-50 px-2 py-1 text-[11px] font-semibold border border-[#FF6B00]/50 text-[#FF6B00] rounded-sm hover:bg-[#FF6B00]/10 transition-colors font-['Rajdhani',sans-serif]"
-                      >
-                        {depthDelta(state.floors, i, state.current_floor) < 0 ? 'Up' : 'Down'} to floor {state.floors[i].level}
-                      </button>
-                    ))}
-                  </div>
-                )}
                 <div className="text-[10px] text-[#4A7A9A] font-['JetBrains_Mono',monospace] text-center">
                   It attacks by itself at the start of every Round
                 </div>
