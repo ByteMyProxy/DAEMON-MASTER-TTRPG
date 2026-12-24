@@ -509,7 +509,7 @@ export function parseAllGenerateArchitectureFences(
       const sanitizedName = rawName.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_-]/g, '');
       if (!sanitizedName || sanitizedName.length > 100) continue;
       if (difficulty === undefined) continue;
-      // Fold owner into context (prepended) so the LLM generator knows the ICE fingerprint
+      // Fold owner into context (prepended) so Files and Control Nodes are fitted to them
       const rawOwner = typeof parsed['owner'] === 'string' ? parsed['owner'].slice(0, 200) : null;
       const rawContext = parsed['context'];
       const baseContext = typeof rawContext === 'string' ? rawContext.slice(0, 800) : null;

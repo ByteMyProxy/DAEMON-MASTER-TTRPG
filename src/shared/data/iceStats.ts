@@ -7,6 +7,10 @@
 export const BLACK_ICE_DATA_MISSING_ERROR =
   'Black ICE data is missing from the catalog. Import or re-extract the Core Rulebook in Sourcebooks to run this architecture.';
 
+/** Fixed-text refusal to build an Architecture without the rulebook's own tables (HTTP 409, #575). */
+export const NET_TABLES_MISSING_ERROR =
+  'The NET Architecture tables are missing from the catalog. Import or re-extract the Core Rulebook in Sourcebooks to generate an architecture.';
+
 type Rec = Record<string, unknown>;
 
 function isRec(v: unknown): v is Rec {

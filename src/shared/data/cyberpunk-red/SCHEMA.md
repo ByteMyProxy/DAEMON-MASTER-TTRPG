@@ -369,7 +369,7 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 | `rank` | integer 1-10 | `difficulty` only | The Interface rank with a fighting chance |
 | `risky_rank` | integer 1-10 | No | `difficulty` only: this rank or lower may die in there; absent where the book prints none |
 | `roll` | integer | `lobby` 1-6, `body` 3-18 | The die result |
-| `text` | string | `lobby`, `body` | What the floor holds, as printed, at most 100 characters |
+| `text` | string | `lobby`, `body` | What the floor holds, as printed, at most 100 characters; read by `readFloorEntry` when an Architecture is rolled (#575) |
 | `source` | string | No | Set by `GameDataService` at load |
 
 - **No LLM**: `parseNetArchitectureTables` (`src/main/services/netTables.ts`) takes a table by its exact header. A missing row, column or cell, or a cell of another form leaves the whole table out.

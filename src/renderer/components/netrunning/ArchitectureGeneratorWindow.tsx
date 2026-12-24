@@ -11,11 +11,12 @@ import { jackInDecks, programOfRow, toDeckRows } from '@/components/character/ta
 import { architectureFollowUp } from '@/state/netrunErrors'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
-import { BLACK_ICE_DATA_MISSING_ERROR, catalogIceStatsComplete } from '@shared/data/iceStats'
+import { catalogIceStatsComplete } from '@shared/data/iceStats'
 
 import { DEFAULT_NET_RATING, ICE_TYPES, NET_RATINGS, type NetRating } from '@shared/types/netrun'
 import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall'
 import { DECK_ERRORS, loadedRows, ownedDecks } from '@shared/netrunning/deck'
+import { readNetTables } from '@shared/netrunning/architecture'
 import { accessRangeM, foreignLocks } from '@shared/netrunning/hardware'
 import { BLIND_IN_MEATSPACE, NETRUN_ERRORS, interfaceRank, netActionsForRank, netrunningKit } from '@shared/netrunning/rules'
 
@@ -27,7 +28,7 @@ export function ArchitectureGeneratorWindow() {
     jackIn, generateArchitecture, fetchArchitectures, deleteArchitecture,
     architectureList, generatedFloors,
     pendingArchitectureName, setPendingArchitectureName,
-    loading, error, iceDataMissing, clearError,
+    loading, error, dataMissing, clearError,
   } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
   const character = useCharacterStore((s) => s.activeCharacter)
@@ -50,10 +51,11 @@ export function ArchitectureGeneratorWindow() {
     [rows, rowsStatus, catalogVersion],
   )
   // Usable Black ICE only: a runnable type with all five stats (matches the backend checks)
-  const { programRows, usableIce, ratings } = useMemo(
+  const { programRows, usableIce, netRows, ratings } = useMemo(
     () => ({
       programRows: getNetrunnerPrograms(),
       usableIce: getBlackICE().filter(r => VALID_ICE_TYPES.includes(r.name.toLowerCase()) && catalogIceStatsComplete(r.stats)),
+      netRows: getNetArchitecture(),
       ratings: getNetArchitecture().filter(r => r.kind === 'difficulty'),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog reads
@@ -137,6 +139,11 @@ export function ArchitectureGeneratorWindow() {
           availability={catalogAvailability(catalogStatus, catalogVersion, usableIce)}
           label="Black ICE"
           detail="Architectures cannot be generated or run until Black ICE is in the catalog."
+        />
+        <CatalogNotice
+          availability={catalogAvailability(catalogStatus, catalogVersion, readNetTables(netRows, difficulty) ? netRows : [])}
+          label="NET Architecture tables"
+          detail="Architectures cannot be generated until these tables are in the catalog. If the Core Rulebook is already imported, re-extract it."
         />
 
         {/* Saved Architectures */}
@@ -297,13 +304,13 @@ export function ArchitectureGeneratorWindow() {
           )}
         </AnimatePresence>
 
-        {/* Error: the Black ICE refusal shows the renderer's own fixed text, never the server string */}
-        {error && iceDataMissing && (
+        {/* Error: a refusal for missing rulebook data shows the renderer's own fixed text, never the server string */}
+        {error && dataMissing && (
           <div role="status" className="border border-l-2 border-warning/50 border-l-warning bg-surface-raised px-3 py-2 font-mono text-xs text-warning">
-            {BLACK_ICE_DATA_MISSING_ERROR}
+            {dataMissing}
           </div>
         )}
-        {error && !iceDataMissing && (
+        {error && !dataMissing && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}

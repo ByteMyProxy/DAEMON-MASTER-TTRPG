@@ -373,17 +373,14 @@ describe('ICE identity and pursuit (#369)', () => {
       expect(status.floors[2].ice.map((n) => n.id)).toEqual(['ice-2-0']);
     });
 
-    it('L6: generate mode ignores an id in the LLM output', async () => {
+    it('L6: rolled Black ICE gets its ids from its place, whatever the LLM answers', async () => {
       const { campaign } = await createCampaign();
       vi.mocked(mockLLMClient.complete).mockResolvedValueOnce({
-        text: JSON.stringify([{
-          level: '0', floor_type: 'black_ice', description: 'Gate',
-          ice: [{ type: 'skunk', name: 'Skunk', status: 'active', id: 'ice-9-9', per: 1, spd: 1, atk: 1, def: 1, rez: { current: 5, max: 5 } }],
-        }]),
+        text: JSON.stringify([{ level: '1', file: 'x', ice: [{ type: 'skunk', id: 'ice-9-9' }] }]),
       } as Awaited<ReturnType<LLMClient['complete']>>);
-      const floors = await service.generateArchitecture(campaign.id, 'standard');
-      expect(floors[0].description).toBe('Gate'); // the LLM output was used, not the template fallback
-      expect(floors[0].ice.map((n) => n.id)).toEqual(['ice-0-0']);
+      const faces = [1, 4]; // Lobby: File, Raven
+      const floors = await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, 2, () => faces.shift()!);
+      expect(floors).toMatchObject([{ files: ['x'], ice: [] }, { ice: [{ id: 'ice-1-0', type: 'raven' }] }]);
     });
 
     it('L7: once pursuit ends the stored list is empty, so a reload does not re-flag a same-name node', async () => {

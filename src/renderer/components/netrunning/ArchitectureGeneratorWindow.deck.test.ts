@@ -10,7 +10,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
-import { apiClient } from '@/lib/api';
+import { ApiError, apiClient } from '@/lib/api';
+import { useCatalogStore } from '@/state/catalogStore';
+import { BLACK_ICE_DATA_MISSING_ERROR, NET_TABLES_MISSING_ERROR } from '@shared/data/iceStats';
 import { ArchitectureGeneratorWindow } from './ArchitectureGeneratorWindow';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_HARDWARE, SYN_NET_ARCHITECTURE, SYN_PROGRAM_CYBERDECK } from '@shared/data/__fixtures__/syntheticCatalog';
@@ -59,6 +61,32 @@ describe('jack-in window deck (#658)', () => {
     const advice = container.querySelector('[data-testid="rating-advice"]')!.textContent;
     expect(advice).toContain(`rank ${row.rank}`);
     expect(advice).toContain(`rank ${row.risky_rank}`);
+  });
+
+  it('#575: says that the tables are missing, also when one row of the chosen rating is', async () => {
+    const notice = () => container.textContent!.includes('No NET Architecture tables in the catalog yet');
+    const show = async (rows: readonly unknown[]) => {
+      act(() => { root.unmount(); });
+      root = createRoot(container);
+      setCatalogSnapshot({ 'net-architecture': rows } as never);
+      useCatalogStore.setState((c) => ({ status: 'ready', snapshotVersion: `${c.snapshotVersion}+` }));
+      await mount();
+    };
+    await show([]);
+    expect(notice()).toBe(true);
+    await show(SYN_NET_ARCHITECTURE);
+    expect(notice()).toBe(false);
+    await show(SYN_NET_ARCHITECTURE.filter((r) => r.name !== 'advanced floor, roll 8'));
+    expect(notice()).toBe(false);
+    await act(async () => { button('advanced').click(); });
+    expect(notice()).toBe(true);
+  });
+
+  it.each([NET_TABLES_MISSING_ERROR, BLACK_ICE_DATA_MISSING_ERROR])('#575: a refusal for missing data shows its fixed text: %.30s', async (text) => {
+    (apiClient.post as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new ApiError(409, text));
+    await mount();
+    await act(async () => { expect(await useNetrunningStore.getState().generateArchitecture(CAMP, 'x', 'basic')).toEqual({ ok: false, dataMissing: true }); });
+    expect([...container.querySelectorAll('[role="status"]')].map((e) => e.textContent)).toContain(text);
   });
 
   beforeEach(() => {
