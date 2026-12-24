@@ -116,7 +116,9 @@ describe('GM [WORLD STATE].combat (#469)', () => {
       programs: [program('p1', { sent: { target: 'ice-0-0', met: 2 } }), program('p2', { lies_on: '3a' })],
     } as unknown as NetrunState);
     const { world } = await send(cId);
-    expect((world.combat as { queue: { name: string }[] }).queue.slice(0, 2).map((q) => q.name)).toEqual(["[EXAMPLE] p1 (the player's own Black ICE)", '[EXAMPLE] Foe']);
+    expect((world.combat as { queue: object[] }).queue.slice(0, 2)).toEqual([
+      expect.objectContaining({ name: '[EXAMPLE] p1', players_own_black_ice: true }), { name: '[EXAMPLE] Foe', initiative: expect.any(Number), defeated: false },
+    ]);
     expect((world.netrun_state as NetrunState).programs).toEqual([
       expect.objectContaining({ id: 'p1', type: 'black_ice', hunts: 'ice-0-0' }), expect.objectContaining({ id: 'p2', lies_in_wait_on: '3a' }),
     ]);

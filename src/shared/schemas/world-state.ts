@@ -32,7 +32,7 @@ const NET_PROGRAM = {
     sent: {
       type: 'object' as const,
       required: ['target', 'met'] as const,
-      properties: { target: { type: 'string' as const, maxLength: 40 }, met: { type: 'integer' as const, minimum: 1 } },
+      properties: { target: { type: 'string' as const, maxLength: 40 }, met: { type: 'integer' as const, minimum: 1, maximum: 100000 } },
       additionalProperties: false
     }
   },

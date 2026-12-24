@@ -171,6 +171,15 @@ describe('a trap springs', () => {
     expect(ofIce(s).at(-1)).toContain('vs Raven');
   });
 
+  it('at the top of a Round too, when an enemy came in pursuit without the runner moving; it acts in that Round already', async () => {
+    const id = await dive([{}, { ice: [node('skunk')] }], own('p1', KILLER, { status: 'rezzed', lies_on: '0' }));
+    await setRun(id, { floors: (await run(id)).floors.map((f) => ({ ...f, ice: f.ice.map((i) => ({ ...i, pursuing: true, met: 1 })) })) });
+    // The trap (a tie: no free hit), then its own Turn, then the Skunk's
+    const s = await service.endTurn(id, seq(1, 7, 2, 9, 9, 2));
+    expect(ofIce(s)).toEqual([expect.stringMatching(/^TRAP: .* NO FREE HIT$/), expect.stringMatching(/^YOUR ICE: .* MISS$/)]);
+    expect((await copyOf(id)).sent).toBeDefined();
+  });
+
   it('a row that is gone from the catalog: a line in the log, and the move goes on', async () => {
     const id = await dive([{}, { ice: [node('skunk')] }], own('p1'));
     await service.rezzProgram(id, { id: 'p1' });

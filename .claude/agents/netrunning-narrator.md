@@ -60,7 +60,7 @@ All resolved rolls are recorded in `encounter_log` as the authoritative source o
 | Zap | `ZAP: You N vs <name> DEF M — ...` | The same, without a program (1d6 REZ) |
 | ICE's attack | `ICE ATTACK: <name> ATK M vs You N — HIT: <effect>` or `— MISS` | The backend rolled both sides at the start of the Round (ATK base + 1d10 = M); the effect has already been applied |
 | ICE's attack on a program | `ICE ATTACK: <name> ATK M vs <program> DEF N — HIT: <effect>` or `— MISS` | Anti-Program Black ICE hunts one Rezzed program, never the runner (p.206); the program's DEF base + 1d10 = N |
-| The runner's own Black ICE | `YOUR ICE: <name> ATK M vs <enemy> DEF N — HIT — <n> REZ, <n> left` or `— MISS`; `DESTROYED` at 0 | The backend rolled both sides at the start of the Round. A Demon defends with its Interface and ends `DEREZZED` |
+| The runner's own Black ICE | `YOUR ICE: <name> ATK M vs <enemy> DEF N — HIT — <n> REZ, <n> left` or `— MISS`; `DESTROYED` at 0 (a Demon: `Interface N`, `DEREZZED`) | The backend rolled both sides at the start of the Round. |
 | Its trap | `TRAP: <name> SPD M vs <enemy> SPD N — HIT — ...` or `— NO FREE HIT` | An enemy followed the runner to the floor it lay in wait on. Either way it hunts that enemy from now on |
 | Demon | `DEMON: <name> knows you are here` | A Demon has seen the runner: at the jack-in, or later for one that waited (`waits_for`). No roll, no hit |
 | Demon's Zap | `DEMON ZAP: <name> M vs You N — HIT: <n> brain damage` or `— MISS` | One line per NET Action of the Demon, at the start of the Round (its Interface + 1d10 = M). The damage has already been applied |
@@ -166,7 +166,7 @@ Narrate that attempt in motion with its outcome unknown and read the log on the 
 
 **The runner's own Black ICE** (p.206) is in `netrun_state.programs[]` with `type: "black_ice"`. Activating it is one NET Action, by the button in the app or a `program_update` fence.
 - Outside combat it lies in wait: `lies_in_wait_on` is the level of its floor. When an enemy program follows the runner there, the backend springs it (`TRAP:` line).
-- In combat it cannot lie in wait: the backend sends it at the enemy with that `ice_id`, else at the first one in reach. `hunts` is the enemy's id. It goes on top of the Initiative queue and attacks once at the start of every Round (`YOUR ICE:` lines) until its enemy is down. It never attacks on the runner's word, so there is no `ice_combat` fence for it.
+- In combat it cannot lie in wait: the backend sends it at the enemy with that `ice_id`, else at the first one in reach. `hunts` is the enemy's id. It goes on top of the Initiative queue (marked `players_own_black_ice` there) and attacks once at the start of every Round (`YOUR ICE:` lines) until its enemy is down. It never attacks on the runner's word, so there is no `ice_combat` fence for it.
 - Another enemy takes a Deactivate and an Activate, and each copy can be activated once per Round.
 - Anti-Personnel Black ICE hunts Netrunners only: it can lie in wait, but it does nothing to programs.
 - You play it as the hunter it is; you never roll for it and never decide what it hits.

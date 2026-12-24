@@ -63,11 +63,11 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string, run: P
     if (view === null) return { time: 'Roleplaying Time' };
     const byId = new Map(view.combatants.map((c) => [c.id, c]));
     const active = view.active_combatant_id !== null ? byId.get(view.active_combatant_id) : undefined;
-    const queue: Array<{ name: string; initiative: number | null; defeated: boolean }> = [];
+    const queue: Array<{ name: string; initiative: number | null; defeated: boolean; players_own_black_ice?: true }> = [];
     // #562: Black ICE the runner has met is on top of the queue
     const rolled = view.combatants.flatMap((c) => c.initiative ?? []);
     for (const ice of view.round === null ? [] : iceQueue(run.floors, rolled.length > 0 ? Math.max(...rolled) : null, run.programs).slice(0, ICE_QUEUE_MAX)) {
-      queue.push({ name: combatName(ice.own ? `${ice.name} (the player's own Black ICE)` : ice.name), initiative: ice.initiative, defeated: false });
+      queue.push({ name: combatName(ice.name), initiative: ice.initiative, defeated: false, ...(ice.own ? { players_own_black_ice: true as const } : {}) });
     }
     for (const id of view.order.slice(0, COMBAT_QUEUE_MAX)) {
       const c = byId.get(id);

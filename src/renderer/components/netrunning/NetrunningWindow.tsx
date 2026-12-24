@@ -4,7 +4,7 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { runnerWaits, useCombatStore } from '@/state/combatStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { NETRUN_ERRORS, encounteredIce, foesInReach, isDemon, isLocked, standingFoe } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, encounteredIce, foesInReach, huntingIce, isDemon, isLocked, standingFoe } from '@shared/netrunning/rules'
 import { DiveStatusBar } from './DiveStatusBar'
 import { FireNotice } from './FireNotice'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
@@ -26,6 +26,7 @@ export function NetrunningWindow() {
   const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, restorePrograms, loading, error } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
   const waiting = useCombatStore(runnerWaits)
+  const rolled = useCombatStore((s) => (s.encounter?.round ?? null) !== null)
   const [showJackOutModal, setShowJackOutModal] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [pickedFoe, setPickedFoe] = useState<string>()
@@ -173,6 +174,7 @@ export function NetrunningWindow() {
             blocked={netBlocked}
             busy={loading}
             prey={target}
+            fighting={rolled || huntingIce(state.programs, state.floors).length > 0}
             enemyName={(id) => standingFoe(state.floors, id)?.name}
             onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on, target?.id) }}
             slotsUsed={slotsUsed}

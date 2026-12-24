@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { motion } from 'framer-motion'
 import type { ActiveProgram } from '@shared/types/netrun'
 import { NETRUN_ERRORS, activationProblem, deactivationProblem } from '@shared/netrunning/rules'
+import { ownIceProblem } from '@shared/netrunning/programEffects'
 import { getProgramByName } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { ProgramTooltip } from '@/components/character/create/ItemTooltip'
@@ -62,22 +63,25 @@ interface ProgramRowProps {
   busy?: boolean
   /** The enemy own Black ICE would be sent at (#578); null: it lies in wait. */
   prey?: { id?: string; name: string } | null
+  /** Combat goes on, so own Black ICE cannot lie in wait. */
+  fighting?: boolean
   /** The enemy it hunts now, by its `sent` target. */
   hunted?: string
   onSwitch: (on: boolean) => void
 }
 
-export function ProgramRow({ program, programs, blocked, busy, prey, hunted, onSwitch }: ProgramRowProps) {
+export function ProgramRow({ program, programs, blocked, busy, prey, fighting = false, hunted, onSwitch }: ProgramRowProps) {
   const typeColor = TYPE_COLORS.get(program.type) ?? '#8BBFD4'
   const typeBadge = TYPE_BADGES.get(program.type) ?? 'HW'
   const statusColor = STATUS_COLORS.get(program.status ?? 'ready') ?? '#8BBFD4'
   const isDestroyed = program.status === 'destroyed'
   const activation = activationProblem(program, programs)
   const canDeactivate = deactivationProblem(program) === null
-  const reason = blocked ?? (canDeactivate ? null : activation)
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
   // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
   const catalogEntry = useMemo(() => getProgramByName(program.name), [program.name, catalogVersion])
+  const sendProblem = program.type === 'black_ice' ? ownIceProblem(catalogEntry, Boolean(prey), fighting) : null
+  const reason = blocked ?? (canDeactivate ? null : activation ?? sendProblem)
 
   return (
     <div
@@ -117,7 +121,7 @@ export function ProgramRow({ program, programs, blocked, busy, prey, hunted, onS
       </span>
 
       {program.type === 'black_ice' && program.status === 'rezzed' && (
-        <span className="text-[10px] text-[#8BBFD4] basis-full">
+        <span className="text-[10px] text-[#8BBFD4] basis-full order-last">
           {program.lies_on !== undefined ? `Lies in wait on floor ${program.lies_on}` : hunted ? `Hunts ${hunted}` : 'Its target is down: switch it off, then on again for another'}
         </span>
       )}
@@ -135,7 +139,7 @@ export function ProgramRow({ program, programs, blocked, busy, prey, hunted, onS
           className="text-[9px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm shrink-0 border transition-[filter] enabled:hover:brightness-150 disabled:opacity-40"
           style={{ color: typeColor, borderColor: `${typeColor}50`, backgroundColor: `${typeColor}10` }}
         >
-          {canDeactivate ? 'OFF' : program.type !== 'black_ice' ? 'REZ' : prey ? 'SEND' : 'LURK'}
+          {canDeactivate ? 'OFF' : program.type !== 'black_ice' ? 'REZ' : prey || fighting ? 'SEND' : 'LURK'}
         </button>
       )}
     </div>

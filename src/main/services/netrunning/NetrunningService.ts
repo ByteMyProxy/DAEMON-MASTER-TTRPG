@@ -26,7 +26,7 @@ import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from 
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
 import { sumModifiers, type RollModifier } from '../../../shared/dice/modifiers.js';
 import type { GameDataService } from '../GameDataService.js';
-import { attackDice, boosterTerms, type InterfaceAbility, brainArmor, iceAttackProblem, iceClass, iceReadable, readProgramEffect, type DamageDice } from '../../../shared/netrunning/programEffects.js';
+import { attackDice, boosterTerms, type InterfaceAbility, brainArmor, iceAttackProblem, iceClass, iceReadable, ownIceProblem, readProgramEffect, type DamageDice } from '../../../shared/netrunning/programEffects.js';
 import {
   FILE_DATA_MAX, FILE_VALUES, RUNNER, abilityProblem, controlDv, isFileValue, isStoredTotal, lowestFloors, mergeViruses, operateProblem, pathfinderSees, plainText, readViruses, withViruses,
   type FloorAbility,
@@ -1288,13 +1288,13 @@ Every File and Control Node needs a reason to exist in this place.`;
     const row = this.program(p.name);
     if (!iceReadable(row) || !catalogIceStatsComplete(row?.stats)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     const reach = foesInReach(run.floors, run.current_floor);
-    if (reach.length === 0 && this.turnPoint(campaignId) === null && huntingIce(run.programs, run.floors).length === 0) {
+    const fighting = this.turnPoint(campaignId) !== null || huntingIce(run.programs, run.floors).length > 0;
+    const problem = ownIceProblem(row, reach.length > 0, fighting);
+    if (problem) throw new ConflictError(problem);
+    if (reach.length === 0) {
       const { level } = run.floors[run.current_floor];
       return { set: { lies_on: level }, log: `YOUR ICE: ${p.name} lies in wait on floor ${level}` };
     }
-    // Until the NET holds enemy Netrunners (#579)
-    if (iceClass(row) === 'anti-personnel') throw new ConflictError(NETRUN_ERRORS.ICE_PERSONNEL);
-    if (reach.length === 0) throw new ConflictError(NETRUN_ERRORS.ICE_NEEDS_TARGET);
     const foe = this.targetFoe(run, iceId);
     return { set: { sent: { target: foe.id, met: topMet(run.floors, run.programs) + 1 } }, log: `YOUR ICE: ${p.name} is sent at ${foe.name}` };
   }

@@ -26,6 +26,8 @@ interface ProgramLoadoutProps {
   busy?: boolean
   /** The enemy the runner aims at: own Black ICE is sent at it (#578). */
   prey?: { id?: string; name: string } | null
+  /** Combat goes on, so own Black ICE cannot lie in wait. */
+  fighting?: boolean
   /** The name of an enemy that still runs, by its id. */
   enemyName?: (id: string) => string | undefined
   onSwitch: (id: string, on: boolean) => void
@@ -34,7 +36,7 @@ interface ProgramLoadoutProps {
   totalSlots?: number
 }
 
-export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlocked, onRestore, blocked, busy, prey, enemyName, onSwitch, slotsUsed, totalSlots }: ProgramLoadoutProps) {
+export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlocked, onRestore, blocked, busy, prey, fighting, enemyName, onSwitch, slotsUsed, totalSlots }: ProgramLoadoutProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -57,6 +59,7 @@ export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlo
               blocked={blocked}
               busy={busy}
               prey={prey}
+              fighting={fighting}
               hunted={prog.sent && enemyName?.(prog.sent.target)}
               onSwitch={(on) => { if (prog.id) onSwitch(prog.id, on) }}
             />
