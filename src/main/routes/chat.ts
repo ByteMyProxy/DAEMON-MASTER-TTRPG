@@ -324,6 +324,11 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(archHistory ? { dive_history: archHistory } : {}),
       };
     })() : null;
+    // #568: what happened in a run that ended since the GM last spoke, once
+    const lastGm = history.filter((m) => m.role === 'assistant').at(-1);
+    const netrunEnded = netrunState && !netrunState.active && lastGm
+      ? await svc.netrunningService.endedSince(campaignId, netrunState, lastGm.created_at).catch(() => null)
+      : null;
     // NPC context injection — inject compact summaries for AI GM awareness
     let npcContext: NpcGMSummary[] = [];
     try {
@@ -445,6 +450,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(activeNpcContexts.length > 0 ? { active_npcs: activeNpcContexts } : {}),
       ...(architectureList.length > 0  ? { net_architectures: architectureList } : {}),
       ...(netrunCompact                 ? { netrun_state: netrunCompact }    : {}),
+      ...(netrunEnded                   ? { netrun_ended: netrunEnded }      : {}),
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
       ...(beatChart                    ? { beat_chart: beatChart }           : {}),

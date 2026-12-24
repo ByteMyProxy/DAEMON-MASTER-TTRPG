@@ -163,4 +163,23 @@ describe('the tracker and the run share the Turn', () => {
     expect(world.combat.queue[0].name).toBe(SYN_ICE.skunk.name);
     expect(JSON.stringify(world)).toContain('"turn_action":"meat"');
   });
+
+  it('a run that ended since its last message: the end of the log, once (#568)', async () => {
+    const s = await scene();
+    vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => ({
+      promise: new Promise((resolve) => { setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); }); }), abort: vi.fn(),
+    }));
+    const build = vi.spyOn(chatService, 'buildSystemPrompt');
+    const session = (await request(app).post('/api/sessions/start').send({ campaign_id: s.id })).body.id as string;
+    const say = async () => {
+      build.mockClear();
+      await request(app).post(`/api/chat/${s.id}/message`).send({ session_id: session, content: 'What now?' });
+      await new Promise((r) => setTimeout(r, 5));
+      return (JSON.parse(build.mock.calls[0][3] as string) as { netrun_ended?: { outcome: string; log: string[] } }).netrun_ended;
+    };
+    expect(await say()).toBeUndefined();
+    await netrunningService.jackOutUnsafe(s.id);
+    expect(await say()).toMatchObject({ outcome: 'unsafe', log: expect.arrayContaining(['Jacked out (unsafe).']) });
+    expect(await say()).toBeUndefined();
+  });
 });

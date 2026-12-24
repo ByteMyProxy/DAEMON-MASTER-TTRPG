@@ -1753,6 +1753,12 @@ Return ONLY the JSON array, no markdown fences.`;
     );
   }
 
+  /** The end of a run's log when the run ended after `since` (ISO), for the GM; else null. */
+  async endedSince(campaignId: string, run: NetrunState, since: string): Promise<{ outcome: DiveLogEntry['outcome']; log: string[] } | null> {
+    const last = run.architecture_name && (await this.loadArchitectureFile(campaignId, run.architecture_name))?.dive_logs.at(-1);
+    return last && Date.parse(last.date) > Date.parse(since) ? { outcome: last.outcome, log: last.raw_log_tail.slice(-10) } : null;
+  }
+
   async getDiveHistory(campaignId: string, architectureName: string): Promise<{
     last_visit: string;
     dive_count: number;

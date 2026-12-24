@@ -212,8 +212,8 @@ When the player's message indicates they want to disconnect from the NET — e.g
 
 - A safe Jack Out costs 1 NET Action; with none left it is refused and has to wait for the next Turn
 - With a NET Action left, a Jack Out is safe whatever Black ICE is around or in pursuit (p.199) → emit `safe: true`
-- Only when the player chooses to leave without a NET Action, or is pulled out or out of range of the access point → emit `safe: false`. The backend then applies the effect of every Black ICE met in this run that is not Derezzed, without a roll, and logs each as `UNSAFE JACK OUT:`. Warn the player before they choose it; never invent or repeat those effects
-- When a Giant throws the runner out, the backend has already ended the run and applied everything. Emit no fence; narrate it from the log
+- Only when the player chooses to leave without a NET Action, or is pulled out or out of range of the access point → emit `safe: false`. The backend then applies the effect of every Black ICE met in this run that is not Derezzed, without a roll, and logs each as `UNSAFE JACK OUT:` (you get those lines as `[WORLD STATE].netrun_ended` with the next message). Warn the player before they choose it; never invent or repeat those effects
+- When a Giant throws the runner out, the backend has already ended the run and applied everything. Emit no fence; narrate it from `netrun_ended`
 
 ```
 <!--NETRUN_ACTION
