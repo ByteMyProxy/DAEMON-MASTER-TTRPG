@@ -7,9 +7,10 @@ import { NET_ARCHITECTURE_LIMITS } from '../data/catalogGuards.js';
 import { NET_BODY_ROLL, NET_LOBBY_ROLLS, type NetArchitectureRow } from '../types/gamedata.js';
 import { ICE_TYPES, type FloorType, type ICEType, type NetRating } from '../types/netrun.js';
 
+type FixedFloor = Extract<FloorType, 'file' | 'password' | 'control_node'>;
 /** What one table entry puts on a floor. `text` is the entry as printed. */
 export type FloorEntry = { text: string } & (
-  | { floor_type: Extract<FloorType, 'file' | 'password' | 'control_node'>; dv: number; ice?: undefined }
+  | { floor_type: FixedFloor; dv: number; ice?: undefined }
   | { floor_type: Extract<FloorType, 'black_ice'>; ice: ICEType[]; dv?: undefined }
 );
 export interface NetTables { lobby: FloorEntry[]; body: FloorEntry[] }
@@ -19,14 +20,13 @@ export type RolledFloor = FloorEntry & { level: string };
 const MAX_ICE = 10;
 const MAX_ENTRY_CHARS = 100;
 const MAX_REROLLS = 100;
-const FIXED = { file: 'file', password: 'password', 'control node': 'control_node' } as const;
 
 /** Reads a table cell: `File DVn`, `Password DVn`, `Control Node DVn`, or Black ICE like `X`, `X xN`, `X, Y`. Null: anything else (#252). */
 export function readFloorEntry(text: string): FloorEntry | null {
   if (text.length > MAX_ENTRY_CHARS) return null;
   const [, kind, dv] = /^(file|password|control node) DV ?(\d{1,2})$/i.exec(text.trim()) ?? [];
   if (kind !== undefined) {
-    return Number(dv) >= NET_ARCHITECTURE_LIMITS.dvMin && Number(dv) <= NET_ARCHITECTURE_LIMITS.dvMax ? { text, floor_type: FIXED[kind.toLowerCase() as keyof typeof FIXED], dv: Number(dv) } : null;
+    return Number(dv) >= NET_ARCHITECTURE_LIMITS.dvMin && Number(dv) <= NET_ARCHITECTURE_LIMITS.dvMax ? { text, floor_type: kind.toLowerCase().replace(' ', '_') as FixedFloor, dv: Number(dv) } : null;
   }
   const ice: ICEType[] = [];
   for (const part of text.split(',')) {
