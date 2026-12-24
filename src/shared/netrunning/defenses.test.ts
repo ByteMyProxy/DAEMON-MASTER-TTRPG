@@ -1,5 +1,5 @@
 import type { DefenseState, DemonNode, NetFloor } from '../types/netrun.js';
-import { controllerOf, counterProblem, defenseProblem, demonFor, orderProblem, readDefenses, releaseNodes, spotFor, spotNow, DEFENSE_ERRORS } from './defenses.js';
+import { controllerOf, counterProblem, defensePool, defenseProblem, demonFor, orderProblem, readDefenses, releaseNodes, spotFor, spotNow, DEFENSE_ERRORS } from './defenses.js';
 import { RUNNER } from './abilities.js';
 
 const demon = (at: number, over: Partial<DemonNode> = {}): DemonNode =>
@@ -77,6 +77,15 @@ describe('what a Defense does', () => {
     expect(counterProblem(state({ counter_dv: undefined }), 'nobody')).toBe(DEFENSE_ERRORS.NO_DV);
     expect(counterProblem(state({ destroyed: true }), 'nobody')).toBe(DEFENSE_ERRORS.DESTROYED);
   });
+});
+
+it('a fixed weapon never defends itself, whoever runs it; a trap is no fighter (p.215)', () => {
+  const row = { combatant: { id: 'row' } } as Partial<DefenseState>;
+  expect(defensePool({ defenses: [state(row)] }, 'row')).toEqual({ by: 'nobody', still: true });
+  expect(defensePool({ defenses: [state({ ...row, countered: true })] }, 'row')).toEqual({ by: 'nobody', still: true });
+  expect(defensePool({ defenses: [state({ ...row, kind: 'active' })] }, 'row')).toEqual({ by: 'nobody' });
+  expect(defensePool({ defenses: [state({ ...row, kind: 'environmental' })] }, 'row')).toBeNull();
+  expect(defensePool({ defenses: [state(row)] }, 'other')).toBeNull();
 });
 
 describe('the place in the Initiative queue (FAQ p.4)', () => {

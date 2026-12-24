@@ -2,7 +2,7 @@
  * What the Defense tables of the player's rulebook say about one Defense (#582, Core PDF p.214-217, p.374-376), read from the
  * catalog row's printed text at use time. What cannot be read is missing, never guessed (#252). Pure: server and UI.
  */
-import { readAmmoEffect, type AmmoEffect } from '../combat/ammoEffects.js';
+import { readAmmoEffect, readResist, type AmmoEffect, type ResistedDamage } from '../combat/ammoEffects.js';
 import { weaponRowFacts } from '../combat/derivedStats.js';
 import { meaningNameKey, type Ammunition, type NetArchitectureRow, type NetDefenseRow, type Weapon } from '../types/gamedata.js';
 
@@ -53,6 +53,11 @@ export function readDefenseRow(row: Pick<NetDefenseRow, 'description' | 'data'>)
   };
 }
 
+/** One that attacks everybody of flesh in its area at once (#583, Core PDF p.215): what each of them has to resist, else null. */
+export function readArea(row: Pick<NetDefenseRow, 'kind' | 'description' | 'data'>): ResistedDamage | null {
+  return row.kind === 'emplaced' && readDefenseRow(row).options.length === 0 ? readResist(row.description) : null;
+}
+
 export interface ArmLookup { weapons: readonly Weapon[]; ammunition: readonly Ammunition[] }
 
 /** One weapon of a Defense as it can be used. `problem`: why it cannot attack. */
@@ -94,8 +99,21 @@ export function readArm(option: string, lookup: ArmLookup): DefenseArm {
   return ammo ? { ...base, skill: facts.skill, rounds: Number(loaded[2]), ammo: ammo.name, effect: readAmmoEffect(ammo.effect) } : unreadable;
 }
 
+/**
+ * What an import may give a Defense, as its row lists it. Most Ranged Weapons can be a turret (Core PDF p.215), so one whose row has a list
+ * can also carry another the catalog can read.
+ */
+export function carriedOption(row: NetDefenseRow, wanted: string, lookup: ArmLookup): string | undefined {
+  const name = wanted.trim();
+  const { options } = loadoutOptions(row, lookup);
+  const listed = options.find((o) => words(o) === words(name));
+  if (listed !== undefined || row.kind !== 'emplaced' || readDefenseRow(row).choose === 0 || name.length > 100) return listed;
+  return readArm(name, lookup).kind === 'ranged' ? name : undefined;
+}
+
 /** What a Defense can carry: the printed list, else the one catalog weapon its description names (the longest name wins). */
-export function loadoutOptions(row: Pick<NetDefenseRow, 'description' | 'data'>, lookup: ArmLookup): { choose: number; options: string[] } {
+export function loadoutOptions(row: Pick<NetDefenseRow, 'kind' | 'description' | 'data'>, lookup: ArmLookup): { choose: number; options: string[] } {
+  if (row.kind === 'environmental' || readArea(row)) return { choose: 0, options: [] };
   const { choose, options } = readDefenseRow(row);
   if (options.length > 0) return { choose, options };
   const text = ` ${words(row.description)} `;

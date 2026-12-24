@@ -8,7 +8,8 @@ import { RUNNER, plainText } from './abilities.js';
 
 export const MAX_DEFENSES_PER_NODE = 5;
 export const MAX_DEFENSE_WEAPONS = 5;
-export const DEFENSE_SAID_MAX = 300;
+/** Long enough for an attack on everybody in an area. */
+export const DEFENSE_SAID_MAX = 3000;
 /** The world-state schema's maximum of Defenses in play (invented). */
 export const MAX_DEFENSES = 40;
 export const DEFENSE_ID_RE = /^def-\d{1,3}-\d$/;
@@ -34,6 +35,7 @@ export const DEFENSE_ERRORS = {
   NO_DV: 'The DV to counter that Defense is unknown.',
   NOT_READY: 'No attack of that Defense is due: whoever controls it has to use it first.',
   NO_WEAPON: 'That Defense has no such weapon that can still attack.',
+  NO_AREA: 'That Defense attacks one target at a time. Give its target, not targets.',
   ROW: 'That combatant cannot be the Defense: it is the player, a Netrunner, another Defense, or has no HP.',
 } as const;
 
@@ -81,12 +83,13 @@ export function combatNumberOf(d: Pick<DefenseState, 'architecture' | 'level' | 
 }
 
 /** With what a drone defends itself (#582, Core PDF p.213-214): the Demon's Combat Number, the Skills of the character who runs it, or nothing. */
-export type DefensePool = { by: 'demon'; combat_number?: number } | { by: 'character' } | { by: 'nobody' };
+export type DefensePool = { by: 'demon'; combat_number?: number } | { by: 'character' } | { by: 'nobody'; still?: true };
 
-/** That of a combatant, or null when it is no drone. */
+/** That of a combatant, or null when it is no Defense that fights. An emplaced one is `still`: it never dodges, whoever runs it (p.215). */
 export function defensePool(world: { defenses?: readonly DefenseState[]; netrun_state?: RunView | null }, combatantId: string): DefensePool | null {
-  const d = world.defenses?.find((e) => e.kind === 'active' && e.combatant?.id === combatantId);
+  const d = world.defenses?.find((e) => e.kind !== 'environmental' && e.combatant?.id === combatantId);
   if (!d) return null;
+  if (d.kind === 'emplaced') return { by: 'nobody', still: true };
   const controller = controllerOf(d, world.netrun_state);
   if (defenseProblem(d, controller) !== null) return { by: 'nobody' };
   return controller === 'demon' ? { by: 'demon', combat_number: combatNumberOf(d, world.netrun_state) } : { by: 'character' };

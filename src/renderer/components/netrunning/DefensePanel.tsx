@@ -50,7 +50,7 @@ export function DefensePanel({ campaignId }: { campaignId: string }) {
           ))}
           {d.weapons && <span className="w-full break-words">{d.weapons.map((w) => (w.ammo === undefined ? w.name : `${w.name} (${w.ammo} left)`)).join(', ')}</span>}
           {d.said && <span className="w-full break-words text-[#D4EEF8]">{d.said}</span>}
-          {d.ready && <span className="w-full">Make its attack in the Attack form of the Combat window: choose it as the attacker.</span>}
+          {d.ready && <span className="w-full">{d.area ? 'Tell the GM in chat who is in its area.' : 'Make its attack in the Attack form of the Combat window: choose it as the attacker.'}</span>}
         </div>
       ))}
       {defenses.some((d) => d.can_counter) && <p>Countering takes Electronics/Security Tech and minutes of work, so not during a run or a fight. After a failure, try again only when your chances have improved.</p>}

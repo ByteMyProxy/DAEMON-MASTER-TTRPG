@@ -131,3 +131,18 @@ describe('a drone (#582)', () => {
     expect(get.mock.calls.some(([u]) => (u as string).includes('/combat-status/'))).toBe(true);
   });
 });
+
+describe('a fixed weapon (#583)', () => {
+  it('one that hits everybody in its area is settled through the GM, not the Attack form', async () => {
+    answer = [view({ name: '[EXAMPLE] Fog', controller: 'agent', area: true, ready: 'agent' })];
+    await render(createElement(DefensePanel, { campaignId: A }));
+    expect(host.textContent).toContain('Tell the GM in chat who is in its area.');
+    expect(host.textContent).not.toContain('choose it as the attacker');
+  });
+
+  it('the fence says who is in the area', async () => {
+    post.mockResolvedValue({});
+    await dispatchNetrunAction(A, { action: 'defense_state', payload: { defense: 'def-1-0', triggered: true, targets: ['V', 'Guard'] } });
+    expect(post.mock.calls).toEqual([[`/api/netrunning/defense/${A}`, { defense: 'def-1-0', triggered: true, targets: ['V', 'Guard'] }]]);
+  });
+});

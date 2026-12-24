@@ -1,6 +1,6 @@
 // #582 (Core PDF p.214-217, p.344-346, p.374-376): what a Defense row says, read at use time. Invented rows only.
 import { describe, it, expect } from 'vitest';
-import { defenseRow, loadoutOptions, readArm, readDefenseRow, ARM_PROBLEMS } from './defenseStats.js';
+import { carriedOption, defenseRow, loadoutOptions, readArea, readArm, readDefenseRow, ARM_PROBLEMS } from './defenseStats.js';
 import { readAmmoEffect, readResist } from '../combat/ammoEffects.js';
 import { SYN_AMMO, SYN_DEFENSES, SYN_NET_ARCHITECTURE, SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL } from '../data/__fixtures__/syntheticCatalog.js';
 import type { Ammunition, NetArchitectureRow, NetDefenseRow, Weapon } from '../types/gamedata.js';
@@ -56,6 +56,29 @@ describe('readArm', () => {
     expect(loadoutOptions(WALKER, LOOKUP)).toMatchObject({ choose: 2 });
     expect(loadoutOptions(SWARM, LOOKUP)).toEqual({ choose: 1, options: ['Practice Cleaver'] });
     expect(loadoutOptions(FLOOR, LOOKUP)).toEqual({ choose: 0, options: [] });
+  });
+});
+
+describe('fixed weapons (#583)', () => {
+  const [SIDEARM, SAW] = ['Training Sidearm with 6 Practice Rounds', 'Practice Cleaver'];
+  const FOG = { name: '[EXAMPLE] Fog', kind: 'emplaced', data: 'DV12 to counter', description: 'Its attack hits everybody in the room at once, who must beat a DV13 Example Skill/ Other Check. Whoever fails is dealt 2d6 damage directly to their HP.' } as unknown as NetDefenseRow;
+
+  it('most Ranged Weapons the catalog can read can be one; a blade or an unknown name only from the list', () => {
+    expect(carriedOption(GUN, SIDEARM, LOOKUP)).toBe(SIDEARM);
+    for (const bad of [SAW, 'Unknown Gun with 3 Practice Rounds', 'Training Sidearm', `${SIDEARM}${' '.repeat(3)}${'x'.repeat(100)}`]) expect(carriedOption(GUN, bad, LOOKUP), bad).toBeUndefined();
+  });
+
+  it('a drone, one without a list and one with an area carry only what their own row says', () => {
+    expect(carriedOption(WALKER, SIDEARM, LOOKUP)).toBeUndefined();
+    expect(carriedOption(WALKER, ' practice cleaver ', LOOKUP)).toBe(SAW);
+    expect(carriedOption(SWARM, SIDEARM, LOOKUP)).toBeUndefined();
+    expect(carriedOption(FOG, SIDEARM, LOOKUP)).toBeUndefined();
+  });
+
+  it('an area one says what everybody in it resists, the space after the slash left out; it has no weapon', () => {
+    expect(readArea(FOG)).toEqual({ dv: 13, skill: 'Example Skill/Other', dice: { count: 2, sides: 6 } });
+    expect(loadoutOptions({ ...FOG, description: `${FOG.description} Practice Cleaver` }, LOOKUP)).toEqual({ choose: 0, options: [] });
+    for (const row of [WALKER, GUN, SWARM, { ...FOG, kind: 'environmental' as const }, { ...FOG, description: 'It fogs.' }]) expect(readArea(row)).toBeNull();
   });
 });
 

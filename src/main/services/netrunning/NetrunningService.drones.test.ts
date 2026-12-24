@@ -156,7 +156,7 @@ describe('coming into play', () => {
     expect((await service.loadArchitecture(id, 'lab'))![1].defenses).toMatchObject([{ kind: 'active', weapons: [BLADE, GUN] }, { kind: 'emplaced' }]);
     for (const bad of [
       { name: '[EXAMPLE] Unknown' }, { name: WALKER, kind: 'emplaced' }, walker('Laser Whip'), walker(GUN, GUN), walker(GUN, BLADE, 'Observation camera'),
-      { name: WALKER, weapons: [] }, { name: WALKER, weapons: 'x' }, { name: '[EXAMPLE] Fixed Gun', weapons: ['Training Sidearm with 6 Practice Rounds'] },
+      { name: WALKER, weapons: [] }, { name: WALKER, weapons: 'x' },
       { name: 'My own', kind: 'active', weapons: [GUN] },
     ]) await expect(lab(node([bad])), JSON.stringify(bad)).rejects.toMatchObject({ statusCode: 400 });
   });
