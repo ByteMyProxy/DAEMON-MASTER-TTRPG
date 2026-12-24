@@ -312,7 +312,7 @@ export class SessionManager {
         'SELECT id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot FROM character_inventory WHERE character_id = ?'
       ).all(charId) as unknown[];
       const transactions = db.prepare(
-        'SELECT id, character_id, type, amount, balance_after, description, item_ids, created_at FROM character_transactions WHERE character_id = ? ORDER BY created_at ASC'
+        'SELECT id, character_id, type, amount, balance_after, description, item_ids, created_at FROM character_transactions WHERE character_id = ? ORDER BY created_at ASC, rowid ASC'
       ).all(charId) as unknown[];
       const wishlist = db.prepare(
         'SELECT id, character_id, item_key, item_name, item_data, added_at FROM character_wishlist WHERE character_id = ?'

@@ -120,6 +120,9 @@ function syncGMContext(state: NetrunState | null): void {
     // gm_context cap, dropping the entire slice and preventing getNetrunningPersona() from
     // being called (so DIVE_LOG / NETRUN_ACTION fence docs never reach the GM).
     useGMContextStore.getState().registerContext('netrunning', { active: true });
+  } else if (useNetrunningStore.getState().architectureList.length > 0) {
+    // Without a run the GM still needs the rules once there are Architectures: they can be built, scanned or entered
+    useGMContextStore.getState().registerContext('netrunning', { active: false });
   } else {
     useGMContextStore.getState().unregisterContext('netrunning');
   }
@@ -203,10 +206,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       const data = await apiClient.get<{ architectures: ArchitectureListEntry[] }>(`/api/netrunning/${campaignId}/architectures-meta`);
       if (isOtherCampaign(campaignId)) return;
       set({ architectureList: data.architectures });
-      // Pre-load narrator so GM knows GENERATE_ARCHITECTURE spec before any dive starts
-      if (data.architectures.length > 0) {
-        useGMContextStore.getState().registerContext('netrunning', { active: false });
-      }
+      syncGMContext(useNetrunningStore.getState().state);
     } catch {
       // non-critical — silently ignore
     }
@@ -792,7 +792,8 @@ export async function dispatchNetrunAction(
 useCampaignStore.subscribe((s, prev) => {
   const id = s.activeCampaign?.id;
   if (id === prev.activeCampaign?.id) return;
-  useNetrunningStore.setState({ ...NO_CAMPAIGN });
-  syncGMContext(null);
-  if (id) void useNetrunningStore.getState().fetchState(id);
+  const clear = () => { useNetrunningStore.setState({ ...NO_CAMPAIGN }); syncGMContext(null); };
+  clear();
+  // Closed again while its run was being read: `isOtherCampaign` cannot tell without an open campaign
+  if (id) void useNetrunningStore.getState().fetchState(id).then(() => { if (!useCampaignStore.getState().activeCampaign) clear(); });
 });

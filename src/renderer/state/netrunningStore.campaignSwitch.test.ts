@@ -13,6 +13,7 @@ import { apiClient } from '@/lib/api';
 import { useCampaignStore } from './campaignStore';
 import { useCombatStore } from './combatStore';
 import { useDiceStore } from './diceStore';
+import { useGMContextStore } from './gmContextStore';
 import { dispatchNetrunAction, useNetrunningStore } from './netrunningStore';
 import type { Campaign } from '@shared/types/campaign';
 import type { NetrunState } from '@shared/types/netrun';
@@ -118,8 +119,34 @@ describe('another campaign is opened (epic #586 final review)', () => {
     useNetrunningStore.setState({ state: theirs as never });
     activate(NOW);
     await dispatchNetrunAction(NOW, { action: 'netrunner_leaves', payload: { name: '[EXAMPLE] Vex' } });
-    await dispatchNetrunAction(NOW, { action: 'move_floor', payload: { direction: 'up' } });
+    await dispatchNetrunAction(NOW, { action: 'move_floor', payload: { level: '1' } });
     expect(posted()).toEqual([]);
+  });
+
+  it('the GM keeps the netrunning rules while the campaign has Architectures, whichever answer comes last', async () => {
+    const known = () => useGMContextStore.getState().contexts;
+    let status = (_: unknown) => {};
+    api.get.mockImplementation((url: string) => (url.includes('status') ? new Promise((r) => { status = r; }) : Promise.resolve({ architectures: [{ name: 'net' }] })));
+    activate(NOW);
+    await store().fetchArchitectures(NOW);
+    status({ state: null });
+    await vi.waitFor(() => expect(store().loading).toBe(false));
+    expect(known()).toMatchObject({ netrunning: { active: false } });
+    useNetrunningStore.setState({ state: { active: true, floors: [] } as never });
+    await store().fetchArchitectures(NOW);
+    expect(known()).toMatchObject({ netrunning: { active: true } });
+    useCampaignStore.setState({ activeCampaign: null });
+    expect(known()).not.toHaveProperty('netrunning');
+  });
+
+  it('a campaign closed while its run was being read leaves nothing behind', async () => {
+    let answerIt = (_: unknown) => {};
+    api.get.mockImplementation(() => new Promise((r) => { answerIt = r; }));
+    activate(NOW);
+    useCampaignStore.setState({ activeCampaign: null });
+    answerIt({ state: theirs });
+    await new Promise((r) => setTimeout(r));
+    expect(store()).toMatchObject(EMPTY);
   });
 
   it('no campaign open: the store is empty and asks nothing', () => {

@@ -22,6 +22,11 @@ describe('GENERATE_ARCHITECTURE', () => {
     expect(parsed[0]).not.toHaveProperty('floor_count'); // the server rolls 3d6
   });
 
+  it('at most three Architectures come out of one message', () => {
+    const message = [1, 2, 3, 4, 5].map((n) => fence({ name: `net-${n}`, difficulty: 'basic' })).join('\n');
+    expect(parseAllGenerateArchitectureFences(message).map((f) => f.name)).toEqual(['net-1', 'net-2', 'net-3']);
+  });
+
   it('a layout that cannot be used is dropped with its fence, never rolled instead (#577)', () => {
     const floors = (value: unknown) => parseAllGenerateArchitectureFences(fence({ name: 'Tower', difficulty: 'basic', floors: value }));
     expect(floors([{ type: 'empty' }])[0].floors).toHaveLength(1);
