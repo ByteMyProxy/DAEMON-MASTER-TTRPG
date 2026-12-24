@@ -258,6 +258,12 @@ describe('Backup Drive', () => {
     expect(names((await service.navigateToFloor(id, 1, strikes())).saved_programs)).toEqual([WALL]);
     expect((await world(id)).cyberdeck_loadout![0].programs).toContain(WALL);
     await fresh(id);
+    // The list is full, but one of its copies is Destroyed
+    const { programs, saved_programs } = await run(id);
+    await setRun(id, { programs: Array.from({ length: 20 }, (_, i) => ({ ...saved_programs![0], id: `p${i + 30}`, slots: 0, status: i === 0 ? 'destroyed' as const : 'ready' as const })) });
+    expect((await service.restorePrograms(id)).restored).toEqual([WALL]);
+    await setRun(id, { programs, saved_programs });
+    await fresh(id);
     expect(names((await service.restorePrograms(id)).state!.programs)).toEqual([WALL]);
   });
 });

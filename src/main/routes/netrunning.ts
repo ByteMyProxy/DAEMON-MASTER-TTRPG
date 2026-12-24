@@ -174,20 +174,6 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     });
   }
 
-  // POST /end-dive/:campaignId - End dive
-  router.post('/end-dive/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { campaignId } = req.params;
-      validateCampaignId(campaignId);
-
-      // deepcode ignore PT: campaignId is UUID-validated (line 145); validatePath() enforces directory containment in service
-      const state = await service.endDive(campaignId);
-      res.json({ state });
-    } catch (error) {
-      next(error);
-    }
-  });
-
   // GET /status/:campaignId - Current netrun state
   router.get('/status/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {

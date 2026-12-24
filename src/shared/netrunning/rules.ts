@@ -18,6 +18,7 @@ export const NETRUN_ERRORS = {
   NET_TAKEN: 'You used NET Actions this Turn, so you have no Meat Action.',
   BLIND_MEAT: 'Without goggles you are Unconscious in Meatspace until you Jack Out.',
   ALREADY_IN: 'You are already jacked in. Jack out first.',
+  DELETE_IN_RUN: 'You are jacked in to this Architecture. Jack out before you delete it.',
   DECK_SWITCH: 'Switching cyberdecks is a Meat Action, and this Turn went to NET Actions.',
   PROGRAM_KIND: 'Only Boosters, Defenders and your own Black ICE are activated by hand. An Attacker runs when you attack with it.',
   PROGRAM_DESTROYED: 'That program is Destroyed.',

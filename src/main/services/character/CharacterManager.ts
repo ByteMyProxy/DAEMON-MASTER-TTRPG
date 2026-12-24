@@ -276,8 +276,9 @@ export class CharacterManager {
     })();
   }
 
+  /** Library characters only: a campaign's own copy goes with `unassignCharacter`, which clears its run and sheet too. */
   async delete(id: string): Promise<void> {
-    const stmt = this.db.getDatabase().prepare('DELETE FROM characters WHERE id = ?');
+    const stmt = this.db.getDatabase().prepare('DELETE FROM characters WHERE id = ? AND campaign_id IS NULL');
     const result = stmt.run(id);
     if (result.changes === 0) throw new NotFoundError('Character');
   }

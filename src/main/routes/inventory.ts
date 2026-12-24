@@ -182,6 +182,7 @@ router.post('/:characterId/cyberware/:inventoryId/uninstall', async (req: Reques
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareUninstall.errors));
     }
     const svc = (req as ServiceRequest).services;
+    await svc.combatService.assertNoSurgeryInRun(req.params.characterId);
     const result = svc.inventoryService.uninstallCyberware(req.params.characterId, req.params.inventoryId);
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
     res.json(result);
@@ -227,6 +228,7 @@ router.post('/:characterId/cyberware/:inventoryId/medical-grade', async (req: Re
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareMedicalGrade.errors));
     }
     const svc = (req as ServiceRequest).services;
+    await svc.combatService.assertNoSurgeryInRun(req.params.characterId);
     const result = svc.inventoryService.replaceWithMedicalGrade(req.params.characterId, req.params.inventoryId);
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
     res.json(result);

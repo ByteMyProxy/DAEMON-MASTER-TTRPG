@@ -206,10 +206,9 @@ describe('a known Password', () => {
     const id = await atPassword();
     await Promise.all([
       service.updateArchitectureNotes(id, 'net', '[EXAMPLE] note'), service.passwordKnown(id, '2', 'net'), service.jackOutUnsafe(id),
-      service.updateArchitecture(id, 'net', [{ level: '3', description: '[EXAMPLE] vault' }]),
     ]);
     await vi.waitFor(async () => expect(await service.loadArchitectureFile(id, 'net')).toMatchObject({
-      player_notes: '[EXAMPLE] note', dive_logs: [{ outcome: 'unsafe' }], floors: [{}, { password_known: true }, { description: '[EXAMPLE] vault' }],
+      player_notes: '[EXAMPLE] note', dive_logs: [{ outcome: 'unsafe' }], floors: [{}, { password_known: true }, {}],
     }));
   });
 
@@ -218,6 +217,32 @@ describe('a known Password', () => {
     await Promise.all([service.updateArchitectureNotes(id, 'net', '[EXAMPLE] note'), service.deleteArchitecture(id, 'net')]).catch(() => undefined);
     await vi.waitFor(async () => expect(await service.listArchitectures(id)).toEqual([]));
     await expect(service.deleteArchitecture(id, 'net')).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('the Architecture of the run cannot be deleted before Jack Out', async () => {
+    const id = await atPassword();
+    await refused(service.deleteArchitecture(id, 'net'), NETRUN_ERRORS.DELETE_IN_RUN);
+    await service.jackOutUnsafe(id);
+    await service.deleteArchitecture(id, 'net');
+    expect(await service.listArchitectures(id)).toEqual([]);
+  });
+
+  it('a file that went missing during a run is not made again at Jack Out', async () => {
+    const id = await atPassword();
+    fs.rmSync(path.join(dir, 'campaigns', id, 'net-architectures', 'net.json')); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture ids
+    expect((await service.jackOutUnsafe(id)).active).toBe(false);
+    expect(await service.listArchitectures(id)).toEqual([]);
+  });
+
+  it('the dive log and the loot log of a long run keep their newest entries', async () => {
+    const id = await atPassword();
+    const entry = { type: 'file_copy' as const, floor: '1', turn: 1, detail: '[EXAMPLE] old', success: true };
+    const loot = { turn: 1, floor: '1', type: 'data_file' as const, target: 'a', summary: '[EXAMPLE] old', value_tier: null, hot: false };
+    await setRun(id, { current_dive_log: Array(200).fill(entry), current_loot_log: Array(100).fill(loot) });
+    const logged = await service.addDiveLogEntry(id, { ...entry, detail: '[EXAMPLE] new' });
+    expect([logged.current_dive_log.length, logged.current_dive_log.at(-1)!.detail]).toEqual([200, '[EXAMPLE] new']);
+    const looted = await service.addLootEntry(id, { ...loot, summary: '[EXAMPLE] new' });
+    expect([looted.current_loot_log!.length, looted.current_loot_log!.at(-1)!.summary]).toEqual([100, '[EXAMPLE] new']);
   });
 
   it('an older file whose labels lie above the entry is read as a plain line, so its Password bars the way', async () => {

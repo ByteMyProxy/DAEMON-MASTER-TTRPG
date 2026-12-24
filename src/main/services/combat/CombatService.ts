@@ -11,6 +11,7 @@ import { ValidationError, NotFoundError, ConflictError } from '../../../shared/e
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { Skill, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
+import type { NetrunState } from '../../../shared/types/netrun.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type {
   CombatResult,
@@ -1533,12 +1534,23 @@ export class CombatService {
     return result!;
   }
 
+  /** The active run of this character. */
+  private async runOf(characterId: string): Promise<NetrunState | null> {
+    const campaignId = this.inventoryService.campaignOf(characterId);
+    if (campaignId === null) return null;
+    const run = (await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir)).netrun_state;
+    return run?.active && run.runner_id === characterId ? run : null;
+  }
+
+  /** No cyberware comes out in a run: the deck in the arm would go with it, or the Neural Link. */
+  async assertNoSurgeryInRun(characterId: string): Promise<void> {
+    if (await this.runOf(characterId)) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);
+  }
+
   /** #567: the deck of a run and what is loaded on it cannot be sold before Jack Out. */
   async assertNotInRun(characterId: string, inventoryId: string): Promise<void> {
-    const campaignId = this.inventoryService.campaignOf(characterId);
-    if (campaignId === null) return;
-    const run = (await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir)).netrun_state;
-    if (!run?.active || run.runner_id !== characterId) return;
+    const run = await this.runOf(characterId);
+    if (!run) return;
     if (run.deck === inventoryId || [...run.programs, ...(run.hardware ?? [])].some((p) => p.item_id === inventoryId)) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN);
   }
 

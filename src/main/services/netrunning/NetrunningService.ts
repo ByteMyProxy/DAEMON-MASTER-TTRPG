@@ -621,7 +621,7 @@ export class NetrunningService {
       const { choose } = row ? loadoutOptions(row, this.armLookup()) : { choose: 0 };
       const weapons = row && Array.isArray(d.weapons) && d.weapons.length <= choose ? (d.weapons as unknown[]).map((w) => (typeof w === 'string' ? carriedOption(row, w, this.armLookup()) : undefined)) : [];
       if (weapons.length === 0 || weapons.includes(undefined) || new Set(weapons).size < weapons.length) {
-        throw new ValidationError(`floors[${at}]: weapons must be different options that the Defense's own row in the rulebook lists, no more than it carries`);
+        throw new ValidationError(`floors[${at}]: weapons must be different ones that the rulebook lets this Defense carry, no more than it can hold`);
       }
       return { ...d, kind: row?.kind, weapons };
     });
@@ -925,27 +925,6 @@ Every File and Control Node needs a reason to exist in this place.`;
     const archFile = await this.loadArchitectureFile(campaignId, name);
     if (!archFile) return null;
     return archFile.floors;
-  }
-
-  async updateArchitecture(
-    campaignId: string,
-    name: string,
-    changes: Partial<NetFloor>[]
-  ): Promise<NetFloor[]> {
-    await this.validateCampaign(campaignId);
-    name = this.validateArchitectureName(name);
-
-    let updated: NetFloor[] = [];
-    await this.editArchitecture(campaignId, name, (old) => {
-      if (!old) throw new NotFoundError('Architecture');
-      // Merge changes by level
-      updated = old.floors.map((floor) => {
-        const change = changes.find((c) => c.level === floor.level);
-        return change ? { ...floor, ...change } : floor;
-      });
-      return { ...old, floors: updated };
-    });
-    return updated;
   }
 
   /**
@@ -1724,36 +1703,6 @@ Every File and Control Node needs a reason to exist in this place.`;
     return { program, netrun };
   }
 
-  async endDive(campaignId: string): Promise<NetrunState> {
-    await this.validateCampaign(campaignId);
-
-    const wsPath = this.getWorldStatePath(campaignId);
-    let finalState: NetrunState | undefined;
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const netrun = this.getNetrun(state);
-
-        finalState = {
-          ...netrun,
-          ...this.ended(campaignId),
-          encounter_log: [...netrun.encounter_log, 'Dive ended', ...stillBurning(netrun)],
-        };
-
-        return this.validateAndWrite({ ...state, netrun_state: finalState });
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-
-    if (!finalState) {
-      throw new Error('Failed to end dive');
-    }
-
-    return finalState;
-  }
-
   async getNetrunStatus(campaignId: string): Promise<NetrunState | null> {
     await this.validateCampaign(campaignId);
 
@@ -1787,6 +1736,9 @@ Every File and Control Node needs a reason to exist in this place.`;
     await this.validateCampaign(campaignId);
     name = this.validateArchitectureName(name);
 
+    // The Virus, notes and dive log of the run belong in this file at Jack Out
+    const run = await this.getNetrunStatus(campaignId);
+    if (run?.active && run.architecture_name === name) throw new ConflictError(NETRUN_ERRORS.DELETE_IN_RUN);
     const archPath = this.getArchitecturePath(campaignId, name);
     try {
       await removeJson(archPath, this.dataDir);
@@ -3457,8 +3409,9 @@ Every File and Control Node needs a reason to exist in this place.`;
     const saved = run?.saved_programs ?? [];
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     if (!characterId) {
-      const used = [...(run?.programs ?? []).filter((p) => p.status !== 'destroyed'), ...(run?.hardware ?? [])].reduce((sum, p) => sum + (p.slots ?? 1), 0);
-      const back = whileTheyFit(saved.slice(0, MAX_PROGRAMS - (run?.programs.length ?? 0)), (run?.deck_slots ?? Infinity) - used, (p) => p.slots ?? 1);
+      const left = (run?.programs ?? []).filter((p) => p.status !== 'destroyed');
+      const used = [...left, ...(run?.hardware ?? [])].reduce((sum, p) => sum + (p.slots ?? 1), 0);
+      const back = whileTheyFit(saved.slice(0, MAX_PROGRAMS - left.length), (run?.deck_slots ?? Infinity) - used, (p) => p.slots ?? 1);
       if (back.length === 0) throw new ConflictError(saved.length === 0 ? NETRUN_ERRORS.NOTHING_SAVED : DECK_ERRORS.NO_ROOM);
       return { names: back.map((p) => p.name), back };
     }
@@ -3715,9 +3668,10 @@ Every File and Control Node needs a reason to exist in this place.`;
     if (planted && netrun.architecture_name) {
       const mine = planted;
       try {
-        await this.editArchitecture(campaignId, this.validateArchitectureName(netrun.architecture_name), (old) => ({
-          ...(old ?? { floors: [], dive_logs: [], player_notes: '' }), viruses: mergeViruses(old?.viruses, [mine]),
-        }));
+        await this.editArchitecture(campaignId, this.validateArchitectureName(netrun.architecture_name), (old) => {
+          if (!old) throw new NotFoundError('Architecture');
+          return { ...old, viruses: mergeViruses(old.viruses, [mine]) };
+        });
         netrun = await this.changeIfActive(campaignId, (run) => ({
           ...run, viruses: run.viruses?.map(({ unsaved, ...v }) => (unsaved && v.id !== mine.id ? { ...v, unsaved } : v)),
         })) ?? netrun;
@@ -3871,21 +3825,6 @@ Every File and Control Node needs a reason to exist in this place.`;
     return updatedState;
   }
 
-  async restoreState(campaignId: string, netrunState: NetrunState): Promise<void> {
-    await this.validateCampaign(campaignId);
-    const wsPath = this.getWorldStatePath(campaignId);
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const normalized = this.normalizeNetrunState(netrunState as unknown as Record<string, unknown>);
-        return this.validateAndWrite({ ...state, netrun_state: normalized });
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-  }
-
   /** The end of a run's log when the run ended after `since` (ISO), for the GM; else null. */
   async endedSince(campaignId: string, run: NetrunState, since: string): Promise<{ outcome: DiveLogEntry['outcome']; log: string[] } | null> {
     const last = run.architecture_name && (await this.loadArchitectureFile(campaignId, run.architecture_name))?.dive_logs.at(-1);
@@ -3965,17 +3904,21 @@ Every File and Control Node needs a reason to exist in this place.`;
       const DIVE_LOG_CAP = 10;
       await this.validateCampaign(campaignId);
       const left = (ended.viruses ?? []).map(({ unsaved, ...v }) => ({ unsaved, virus: { ...v, ...(ended.cloak_dv === undefined ? {} : { cloak: ended.cloak_dv }) } }));
-      await this.editArchitecture(campaignId, this.validateArchitectureName(ended.architecture_name), (old) => ({
-        ...(old ?? { floors: [], player_notes: '' }),
-        // The Cloak of this run hides its Viruses (Core PDF p.200). One that is not in the file any more was destroyed, or its
-        // floors were built anew: only one that was never written is added
-        ...(left.length > 0 ? { viruses: mergeViruses(
-          old?.viruses?.map((v) => left.find((l) => l.virus.id === v.id)?.virus ?? v), left.filter((l) => l.unsaved).map((l) => l.virus),
-        ) } : {}),
-        dive_logs: [...(old?.dive_logs ?? []), entry].slice(-DIVE_LOG_CAP),
-      }));
+      await this.editArchitecture(campaignId, this.validateArchitectureName(ended.architecture_name), (old) => {
+        if (!old) throw new NotFoundError('Architecture'); // deleted: a file without floors would come back in its place
+        return {
+          ...old,
+          // The Cloak of this run hides its Viruses (Core PDF p.200). One that is not in the file any more was destroyed, or its
+          // floors were built anew: only one that was never written is added
+          ...(left.length > 0 ? { viruses: mergeViruses(
+            old.viruses?.map((v) => left.find((l) => l.virus.id === v.id)?.virus ?? v), left.filter((l) => l.unsaved).map((l) => l.virus),
+          ) } : {}),
+          dive_logs: [...(old.dive_logs ?? []), entry].slice(-DIVE_LOG_CAP),
+        };
+      });
       await this.refreshRunBy(campaignId, this.validateArchitectureName(ended.architecture_name)); // its Demon is back in charge
     } catch (err) {
+      if (err instanceof NotFoundError) return;
       // Non-critical: dive log persistence failure should not break jack-out
       console.error('[NetrunningService] finalizeDiveLog error:', err);
     }
@@ -4052,7 +3995,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const netrun = this.getNetrun(state);
       const updated: NetrunState = {
         ...netrun,
-        current_dive_log: [...(netrun.current_dive_log ?? []), entry],
+        current_dive_log: [...(netrun.current_dive_log ?? []), entry].slice(-DIVE_LOG_MAX),
       };
       updatedState = updated;
       return this.validateAndWrite({ ...state, netrun_state: updated });
@@ -4069,7 +4012,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const netrun = this.getNetrun(state);
       const updated: NetrunState = {
         ...netrun,
-        current_loot_log: [...(netrun.current_loot_log ?? []), entry],
+        current_loot_log: [...(netrun.current_loot_log ?? []), entry].slice(-LOOT_LOG_MAX),
       };
       updatedState = updated;
       return this.validateAndWrite({ ...state, netrun_state: updated });

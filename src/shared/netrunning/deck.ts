@@ -29,6 +29,7 @@ export const DECK_ERRORS = {
   UNLOCK_IN_RUN: 'Jack out before you work on a lock',
   ARM_SALE: 'A cyberdeck built into a Cyberarm cannot be sold',
   SALE_IN_RUN: 'It is in use: jack out before you sell it',
+  SURGERY_IN_RUN: 'Jack out before anyone works on your cyberware',
   TIME_IN_RUN: 'Jack out before time can pass',
   TIME_IN_COMBAT: 'End the combat before time can pass',
   TIME_ON_FIRE: 'Put out the fire before time can pass',
