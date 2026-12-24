@@ -10,7 +10,7 @@ import { EncounterService } from '../combat/EncounterService.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import type { LLMClient } from '../llm/LLMClient.js';
-import { __queueSize, readJson, writeJsonAtomic } from '../../utils/json.js';
+import { __queueSize, readJson, updateJson, writeJsonAtomic } from '../../utils/json.js';
 import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
 import { SYNTHETIC_CORE, SYN_ICE, SYN_PROGRAM_BOOSTER, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -177,7 +177,7 @@ describe('Anti-Program Black ICE (FAQ p.9)', () => {
 describe('one Turn, one kind of Action (Core PDF p.198)', () => {
   it('after a NET Action there is no Meat Action, and the refused act never runs', async () => {
     const id = await dive([]);
-    await service.resolveInterfaceAbility(id, 'pathfinder', 12, 10);
+    await service.useAbility(id, 'cloak');
     const act = vi.fn();
     await refused(service.meatAction(id, act), NETRUN_ERRORS.NET_TAKEN);
     await refused(service.takeMeatAction(id), NETRUN_ERRORS.NET_TAKEN);
@@ -188,7 +188,7 @@ describe('one Turn, one kind of Action (Core PDF p.198)', () => {
     const id = await dive([]);
     expect(await service.meatAction(id, () => 'shot')).toBe('shot');
     expect(await run(id)).toMatchObject({ turn_action: 'meat', net_actions_remaining: 0 });
-    await refused(service.resolveInterfaceAbility(id, 'pathfinder', 12, 10), NETRUN_ERRORS.MEAT_TAKEN);
+    await refused(service.useAbility(id, 'cloak'), NETRUN_ERRORS.MEAT_TAKEN);
     await refused(service.jackOutSafe(id), NETRUN_ERRORS.MEAT_TAKEN);
     const lines = (await run(id)).encounter_log.length;
     await service.takeMeatAction(id);
@@ -231,7 +231,7 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     const id = await dive([]);
     fight(id, true);
     const before = await run(id);
-    await refused(service.resolveInterfaceAbility(id, 'pathfinder', 12, 10), NETRUN_ERRORS.NOT_YOUR_TURN);
+    await refused(service.useAbility(id, 'cloak'), NETRUN_ERRORS.NOT_YOUR_TURN);
     await refused(service.takeMeatAction(id), NETRUN_ERRORS.NOT_YOUR_TURN);
     await refused(service.endTurn(id), NETRUN_ERRORS.NOT_YOUR_TURN);
     expect(await run(id)).toEqual(before);
@@ -240,7 +240,7 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
   it('End Turn passes the queue on; the budget comes back with the next Round, not before', async () => {
     const id = await dive([]);
     const { npc } = fight(id);
-    await service.resolveInterfaceAbility(id, 'pathfinder', 12, 10);
+    await service.useAbility(id, 'cloak');
     const ended = await service.endTurn(id);
     expect(encounters.getActive(id)).toMatchObject({ round: 1, active_combatant_id: npc });
     expect(ended).toMatchObject({ turn_number: 1, net_actions_remaining: 2 });
@@ -269,7 +269,7 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
   ])('the last other combatant is %s on its own Turn: that also starts a Round', async (_name, gone) => {
     const id = await dive([]);
     const { npc } = fight(id);
-    await service.resolveInterfaceAbility(id, 'pathfinder', 12, 10);
+    await service.useAbility(id, 'cloak');
     await service.endTurn(id);
     await service.withTurn(id, () => gone(id, npc));
     expect(encounters.getActive(id)!.round).toBe(2);
@@ -301,7 +301,7 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
 
   it('a NET Action cannot slip in while the Meat Action runs', async () => {
     const id = await dive([]);
-    await service.meatAction(id, () => refused(service.resolveInterfaceAbility(id, 'pathfinder', 12, 10), NETRUN_ERRORS.MEAT_TAKEN));
+    await service.meatAction(id, () => refused(service.useAbility(id, 'cloak'), NETRUN_ERRORS.MEAT_TAKEN));
     expect((await run(id)).turn_action).toBe('meat');
   });
 
@@ -378,5 +378,21 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     await refused(service.jackIn(id, 'net'), NETRUN_ERRORS.NOT_YOUR_TURN);
     nextTurn(id)();
     expect((await service.jackIn(id, 'net')).net_actions_remaining).toBe(2);
+  });
+
+  it('#574: a Control Node operated this Turn stays used after jacking out and in again; the next Round frees it', async () => {
+    const id = await dive([]);
+    fight(id);
+    await service.saveArchitecture(id, 'other', [{ level: '1', floor_type: 'empty', ice: [] }]);
+    const file = path.join(dir, 'campaigns', id, 'world-state.json');
+    const { level } = (await run(id)).floors[0];
+    await updateJson<WorldState>(file, (s) => ({ ...s, netrun_state: { ...s.netrun_state!, turn_action: 'net' as const, nodes_used: [`net/${level}`] } }), {} as WorldState, dir);
+    await service.jackOutUnsafe(id);
+    expect((await service.jackIn(id, 'other')).floors[0].operated).toBeUndefined();
+    await service.jackOutUnsafe(id); // a detour through another Architecture does not free it
+    expect((await service.jackIn(id, 'net ')).floors[0].operated).toBe(true);
+    nextTurn(id)();
+    await service.withTurn(id, nextTurn(id));
+    expect((await run(id)).floors[0].operated).toBeUndefined();
   });
 });

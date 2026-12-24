@@ -24,3 +24,18 @@ describe('summarizeFloor (#395)', () => {
     expect(summarizeFloor(f)).toBe('Files: 2 | Controls: 1');
   });
 });
+
+describe('summarizeFloor: Files and Control Nodes (#574)', () => {
+  const of = (over: Partial<NetFloor>) => summarizeFloor({ level: '1', floor_type: 'file', ice: [], ...over });
+  it('a File shows what it holds once it is identified, not before', () => {
+    const file = { files: ['[EXAMPLE] Ledger'], data: '[EXAMPLE] names' };
+    expect(of(file)).toBe('Files: 1');
+    expect(of({ ...file, identified: true })).toBe('[EXAMPLE] Ledger: [EXAMPLE] names');
+    expect(of({ identified: true })).toBe('File: the GM tells you');
+  });
+  it('a Control Node says who holds it, or that it is out of order', () => {
+    expect(of({ control: { by: 'runner', check: 9 }, controls: ['a', 'b'] })).toBe('YOURS | Controls: 2');
+    expect(of({ control: { by: '[EXAMPLE] Rival', check: 9 } })).toBe('held by [EXAMPLE] Rival');
+    expect(of({ broken: true })).toBe('OUT OF ORDER');
+  });
+});

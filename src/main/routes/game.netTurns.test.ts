@@ -67,7 +67,7 @@ describe('an attack is the Meat Action of a jacked-in character', () => {
 
   it('after a NET Action it is refused and nobody is hurt', async () => {
     const s = await scene();
-    await netrunningService.resolveInterfaceAbility(s.id, 'pathfinder', 12, 10);
+    await netrunningService.useAbility(s.id, 'cloak');
     const before = encounterService.getActive(s.id);
     const res = await attack(s, s.player, s.npc);
     expect(res.status).toBe(409);
@@ -133,7 +133,7 @@ describe('the tracker and the run share the Turn', () => {
 
   it('next-turn past the end of the Round gives the NET Actions back', async () => {
     const s = await scene();
-    await netrunningService.resolveInterfaceAbility(s.id, 'pathfinder', 12, 10);
+    await netrunningService.useAbility(s.id, 'cloak');
     expect((await next(s.id)).status).toBe(200);
     expect(await run(s.id)).toMatchObject({ turn_number: 1, net_actions_remaining: 2 });
     expect((await next(s.id)).body.encounter.round).toBe(2);
@@ -142,7 +142,7 @@ describe('the tracker and the run share the Turn', () => {
 
   it.each(['patch', 'delete'] as const)('%s of the last NPC on its Turn does the same', async (method) => {
     const s = await scene();
-    await netrunningService.resolveInterfaceAbility(s.id, 'pathfinder', 12, 10);
+    await netrunningService.useAbility(s.id, 'cloak');
     await next(s.id);
     const res = await request(app)[method](`/api/game/encounter/${s.id}/combatants/${s.npc}`).send(method === 'patch' ? { defeated: true } : undefined);
     expect(res.status).toBe(method === 'patch' ? 200 : 204);

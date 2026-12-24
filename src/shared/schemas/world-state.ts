@@ -28,6 +28,23 @@ const NET_PROGRAM = {
   additionalProperties: false
 };
 
+/** A stored Interface Check (#574): a fumble with wounds goes below 0, a critical with Boosters far above any DV. */
+const CHECK_TOTAL = { type: 'integer' as const, minimum: -100, maximum: 100 };
+const VIRUS_CHANGES = {
+  type: 'array' as const,
+  minItems: 1,
+  maxItems: 2,
+  items: {
+    type: 'object' as const,
+    required: ['text'] as const,
+    properties: {
+      text: { type: 'string' as const, maxLength: 200 },
+      off: { type: 'array' as const, maxItems: 20, items: { type: 'string' as const, maxLength: 10 } }
+    },
+    additionalProperties: false
+  }
+};
+
 export const WorldStateSchema = {
   type: 'object' as const,
   properties: {
@@ -153,6 +170,17 @@ export const WorldStateSchema = {
               description: { type: 'string' as const, maxLength: 500 },
               dv: { type: 'integer' as const, minimum: 1, maximum: 30 },
               opened: { type: 'boolean' as const },
+              data: { type: 'string' as const, maxLength: 300 },
+              value: { type: 'string' as const, enum: ['none', 'street', 'fixer', 'corpo', 'critical'] },
+              identified: { type: 'boolean' as const },
+              operated: { type: 'boolean' as const },
+              broken: { type: 'boolean' as const },
+              control: {
+                type: 'object' as const,
+                required: ['by', 'check'] as const,
+                properties: { by: { type: 'string' as const, maxLength: 100 }, check: CHECK_TOTAL },
+                additionalProperties: false
+              },
               ice: {
                 type: 'array' as const,
                 maxItems: 200, // 20 floors of 10: Slides can gather pursuers on one floor
@@ -256,6 +284,36 @@ export const WorldStateSchema = {
         deck_slots: { type: 'number' as const, minimum: 0, maximum: 30 },
         runner_id: { type: 'string' as const, maxLength: 60 },
         slide_failed_this_turn: { type: 'boolean' as const },
+        nodes_used: { type: 'array' as const, maxItems: 20, items: { type: 'string' as const, maxLength: 120 } },
+        cloak_dv: CHECK_TOTAL,
+        virus: {
+          type: 'object' as const,
+          required: ['changes', 'dv', 'cost', 'spent'] as const,
+          properties: {
+            changes: VIRUS_CHANGES,
+            dv: { type: 'integer' as const, minimum: 1, maximum: 30 },
+            cost: { type: 'integer' as const, minimum: 1, maximum: 20 },
+            spent: { type: 'integer' as const, minimum: 0, maximum: 20 }
+          },
+          additionalProperties: false
+        },
+        viruses: {
+          type: 'array' as const,
+          maxItems: 20,
+          items: {
+            type: 'object' as const,
+            required: ['id', 'changes', 'dv', 'date'] as const,
+            properties: {
+              id: { type: 'string' as const, maxLength: 60 },
+              changes: VIRUS_CHANGES,
+              dv: CHECK_TOTAL,
+              date: { type: 'string' as const, maxLength: 40 },
+              cloak: CHECK_TOTAL,
+              unsaved: { type: 'boolean' as const }
+            },
+            additionalProperties: false
+          }
+        },
         current_dive_log: {
           type: 'array' as const,
           maxItems: 200,

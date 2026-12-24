@@ -4,7 +4,10 @@ import { NET_RATING_ERROR, NetrunningService } from '../services/netrunning/Netr
 import { ValidationError } from '../../shared/errors.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import { ICE_ID_RE, isNetRating } from '../../shared/types/netrun.js';
+import { VIRUS_LIMITS, isFloorAbility, readVirusOffer } from '../../shared/netrunning/abilities.js';
 import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta, NetRating } from '../../shared/types/netrun.js';
+
+const SERVER_ROLLS = 'The server rolls this check';
 
 export function createNetrunningRouter(service: NetrunningService): Router {
   const router = Router();
@@ -329,20 +332,6 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
-  // POST /abilities/backdoor/:campaignId - one try at the Password on the runner's floor, rolled here (#573)
-  router.post('/abilities/backdoor/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { campaignId } = req.params;
-      validateCampaignId(campaignId);
-      const { playerRoll, targetRoll } = (req.body ?? {}) as Record<string, unknown>;
-      if (playerRoll !== undefined || targetRoll !== undefined) throw new ValidationError('The server rolls a Backdoor check');
-      const { netrun, ...result } = await service.backdoor(campaignId);
-      res.json({ result, netrun_state: netrun });
-    } catch (error) {
-      next(error);
-    }
-  });
-
   // POST /password-known/:campaignId - the GM says the runner knows a Password (`password_known` fence, #573)
   router.post('/password-known/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -358,19 +347,92 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
-  // POST /abilities/:ability/:campaignId - Resolve interface ability
+  // POST /virus/offer/:campaignId - the GM's price for a Virus (`virus_offer` fence, #574)
+  router.post('/virus/offer/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const offer = readVirusOffer((req.body ?? {}) as Record<string, unknown>);
+      if (!offer) throw new ValidationError('Invalid Virus');
+      res.json({ netrun_state: await service.offerVirus(campaignId, offer) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /virus/work/:campaignId - NET Actions into the Virus; the last one brings the check, rolled here (#574)
+  router.post('/virus/work/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { net_actions, playerRoll, targetRoll } = (req.body ?? {}) as Record<string, unknown>;
+      if (playerRoll !== undefined || targetRoll !== undefined) throw new ValidationError(SERVER_ROLLS);
+      if (net_actions !== undefined && !(Number.isInteger(net_actions) && (net_actions as number) >= 1 && (net_actions as number) <= VIRUS_LIMITS.cost)) {
+        throw new ValidationError('net_actions must be a whole number between 1 and 20');
+      }
+      const { netrun, ...result } = await service.workOnVirus(campaignId, net_actions as number | undefined);
+      res.json({ result, netrun_state: netrun });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /virus/drop/:campaignId - gives up the Virus being worked on
+  router.post('/virus/drop/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      res.json({ netrun_state: await service.dropVirus(campaignId) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /virus/remove/:campaignId - somebody destroyed one (`virus_removed` fence), with or without a run
+  router.post('/virus/remove/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { id, architecture } = (req.body ?? {}) as Record<string, unknown>;
+      validateString(id, 'Virus id', 60);
+      if (architecture !== undefined) validateString(architecture, 'Architecture', 100);
+      const { architecture: name, state } = await service.removeVirus(campaignId, id, architecture);
+      res.json({ architecture: name, netrun_state: state });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /operate-node/:campaignId - one thing attached to a Control Node the runner holds, no roll (#574)
+  router.post('/operate-node/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { level, device } = (req.body ?? {}) as Record<string, unknown>;
+      validateString(level, 'Level', 10);
+      if (device !== undefined) validateString(device, 'Device', 200);
+      res.json({ netrun_state: await service.operateNode(campaignId, level, device) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /abilities/:ability/:campaignId - an Interface Ability, rolled here; `interface_check` is the GM's own check
   router.post('/abilities/:ability/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId, ability } = req.params;
       validateCampaignId(campaignId);
-      const VALID_ABILITIES = ['interface_check', 'eye-dee', 'virus', 'pathfinder', 'cloak', 'control'] as const;
-      if (!VALID_ABILITIES.includes(ability as typeof VALID_ABILITIES[number])) {
-        return res.status(400).json({ error: 'Invalid ability' });
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      if (ability === 'interface_check') {
+        const playerRoll = validateTotal(body.playerRoll, 'playerRoll', CHECK_TOTAL);
+        const targetRoll = validateTotal(body.targetRoll, 'targetRoll', CHECK_TOTAL);
+        res.json(await service.resolveInterfaceCheck(campaignId, playerRoll, targetRoll));
+        return;
       }
-      const playerRoll = validateTotal(req.body.playerRoll, 'playerRoll', CHECK_TOTAL);
-      const targetRoll = validateTotal(req.body.targetRoll, 'targetRoll', CHECK_TOTAL);
-      const result = await service.resolveInterfaceAbility(campaignId, ability, playerRoll, targetRoll);
-      res.json(result);
+      if (!isFloorAbility(ability)) return res.status(400).json({ error: 'Invalid ability' });
+      if (body.playerRoll !== undefined || body.targetRoll !== undefined) throw new ValidationError(SERVER_ROLLS);
+      const { netrun, ...result } = await service.useAbility(campaignId, ability);
+      res.json({ result, netrun_state: netrun });
     } catch (error) {
       next(error);
     }
@@ -446,9 +508,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       validateCampaignId(req.params.campaignId);
       const body = req.body as Record<string, unknown>;
       const VALID_KEY_ACTION_TYPES = new Set<string>([
-        'camera_bypass', 'file_copy', 'file_modify', 'control_triggered',
-        'virus_planted', 'cloak_roll', 'backdoor_created',
-        'ice_derezzed', 'ice_bypassed', 'eye_dee_used', 'pathfinder_used',
+        'camera_bypass', 'file_copy', 'file_modify', 'ice_derezzed', 'ice_bypassed', // the server writes the others itself (#574)
       ]);
       if (typeof body['type'] !== 'string' || !VALID_KEY_ACTION_TYPES.has(body['type'])) {
         throw new ValidationError('Invalid key action type');
@@ -463,9 +523,6 @@ export function createNetrunningRouter(service: NetrunningService): Router {
         turn: Number.isFinite(rawTurnDl) && rawTurnDl >= 0 ? Math.trunc(rawTurnDl) : 0,
         detail,
         success: Boolean(body['success']),
-        ...(typeof body['dv'] === 'number' && Number.isFinite(body['dv'])
-          && body['dv'] >= 0 && (body['dv'] as number) <= 30
-          ? { dv: body['dv'] as number } : {}),
       };
       const state = await service.addDiveLogEntry(req.params.campaignId, entry);
       res.json({ ok: true, current_dive_log_length: state.current_dive_log.length });

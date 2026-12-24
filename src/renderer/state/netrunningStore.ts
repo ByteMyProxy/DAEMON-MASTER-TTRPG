@@ -8,6 +8,7 @@ import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRol
 import type { ActiveProgram, ICENode, NetrunState, NetFloor, NetRating, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE } from '@shared/types/netrun';
 import { slideFloors, type ProgramTarget } from '@shared/netrunning/rules';
+import { isFloorAbility, type FloorAbility } from '@shared/netrunning/abilities';
 import { useDiceStore } from '@/state/diceStore';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import { isIceDataMissingError, type ArchitectureOutcome } from './netrunErrors';
@@ -18,8 +19,15 @@ export interface ScanReport { total: number; architectures: { name: string; disp
 /** The GM gets the netrunning rules with this card even without a run: the chat looks for "scan" in the text. */
 export const SCANNER_LABEL = 'Scanner — Interface (Meat Action)';
 
-/** Its result reads OPEN or IT HOLDS (`RollFeedback`). */
-export const BACKDOOR_LABEL = 'Backdoor vs Password';
+/** How the roll of an ability is named, and what a success and a failure are called (`RollFeedback`); none: it cannot fail. */
+export const ABILITY_ROLLS: Record<FloorAbility | 'virus', { label: string; outcome?: readonly [string, string] }> = {
+  backdoor: { label: 'Backdoor vs Password', outcome: ['OPEN', 'IT HOLDS'] },
+  cloak: { label: 'Cloak' },
+  control: { label: 'Control vs Control Node', outcome: ['TAKEN', 'IT RESISTS'] },
+  'eye-dee': { label: 'Eye-Dee vs File', outcome: ['IDENTIFIED', 'UNKNOWN'] },
+  pathfinder: { label: 'Pathfinder' },
+  virus: { label: 'Virus', outcome: ['PLANTED', 'FAILED'] },
+};
 
 interface NetrunningState {
   lastScan: ScanReport | null;
@@ -43,14 +51,19 @@ interface NetrunningState {
   jackOut: (campaignId: string, safe: boolean) => Promise<void>;
   navigateToFloor: (campaignId: string, targetIndex: number) => Promise<void>;
   endTurn: (campaignId: string) => Promise<void>;
-  /** False when the server refused the check or the dive could not be re-read. */
-  resolveAbility: (campaignId: string, ability: string, playerRoll: number, targetRoll: number) => Promise<boolean>;
+  /** The GM's own Interface Check: their DV against the player's roll. */
+  resolveCheck: (campaignId: string, playerRoll: number, targetRoll: number) => Promise<void>;
   /** One attack on Black ICE, rolled by the server (#565). */
   fightIce: (campaignId: string, using: ActiveProgram | 'zap', ice: ICENode) => Promise<void>;
   /** #572: a Slide past one Black ICE to a floor of `slideFloors`; the server rolls both sides and moves the runner. */
   slideIce: (campaignId: string, ice: ICENode, floor: number) => Promise<void>;
-  /** #573: one try at the closed Password on this floor, rolled by the server. */
-  backdoor: (campaignId: string) => Promise<void>;
+  /** #573, #574: one Interface Ability on the runner's floor, rolled by the server. */
+  tryAbility: (campaignId: string, ability: FloorAbility) => Promise<void>;
+  /** One thing attached to a Control Node the runner holds; without a `device` the node itself. */
+  operateNode: (campaignId: string, level: string, device?: string) => Promise<void>;
+  /** NET Actions into the Virus the GM priced: all that are left, or `netActions`. */
+  workOnVirus: (campaignId: string, netActions?: number) => Promise<void>;
+  dropVirus: (campaignId: string) => Promise<void>;
   scan: (campaignId: string) => Promise<void>;
   takeMeatAction: (campaignId: string) => Promise<void>;
   switchProgram: (campaignId: string, target: ProgramTarget, on: boolean) => Promise<void>;
@@ -101,6 +114,33 @@ function settle(campaignId: string, patch: Partial<NetrunningState>): void {
 function applyDive(campaignId: string, state: NetrunState | null, extra: Partial<NetrunningState> = {}): void {
   settle(campaignId, { state, scanError: null, ...extra }); // a refused Scanner check was about the dive before
   if (!isOtherCampaign(campaignId)) syncGMContext(state);
+}
+
+/** One request that answers with the run. `rolled`: the ability whose roll comes with it; its DV stays the GM's. */
+async function act(campaignId: string, path: string, body: Record<string, unknown>, rolled?: keyof typeof ABILITY_ROLLS): Promise<void> {
+  useNetrunningStore.setState({ loading: true, error: null, iceDataMissing: false });
+  try {
+    const { result, netrun_state } = await apiClient.post<{ result?: { success?: boolean; roll?: ServerRollResponse }; netrun_state: NetrunState }>(
+      `/api/netrunning/${path}/${campaignId}`, body,
+    );
+    if (!rolled || !result?.roll) return applyDive(campaignId, netrun_state); // a Virus that takes longer has no roll yet
+    const { label, outcome } = ABILITY_ROLLS[rolled];
+    const { block } = playerRollFromServer(result.roll, label, netrun_state.interface_rank);
+    applyDive(campaignId, netrun_state, { lastRoll: { ...block, ...(outcome ? { hit: result.success } : {}) } });
+  } catch (err) {
+    settle(campaignId, { error: String(err) });
+  }
+}
+
+/** Posts one GM fence; a refusal is a fixed line in the console, so the GM's other fences still run. */
+async function postFence(path: string, body: unknown, name: string): Promise<boolean> {
+  try {
+    await apiClient.post(`/api/netrunning/${path}`, body);
+    return true;
+  } catch {
+    console.warn(`[netrunning] ${name} refused`);
+    return false;
+  }
 }
 
 export const useNetrunningStore = create<NetrunningState>((set) => ({
@@ -238,22 +278,14 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  resolveAbility: async (campaignId, ability, playerRoll, targetRoll) => {
+  resolveCheck: async (campaignId, playerRoll, targetRoll) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
-      await apiClient.post<{ success: boolean; log: string }>(
-        `/api/netrunning/abilities/${ability}/${campaignId}`,
-        { playerRoll, targetRoll }
-      );
-      // Refresh state after ability resolves
-      const data = await apiClient.get<{ state: NetrunState | null }>(
-        `/api/netrunning/status/${campaignId}`
-      );
+      await apiClient.post(`/api/netrunning/abilities/interface_check/${campaignId}`, { playerRoll, targetRoll });
+      const data = await apiClient.get<{ state: NetrunState | null }>(`/api/netrunning/status/${campaignId}`);
       applyDive(campaignId, data.state);
-      return true;
     } catch (err) {
       settle(campaignId, { error: String(err) });
-      return false;
     }
   },
 
@@ -286,18 +318,10 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  backdoor: async (campaignId) => {
-    set({ loading: true, error: null, iceDataMissing: false });
-    try {
-      const { result, netrun_state } = await apiClient.post<{ result: { success: boolean; roll: ServerRollResponse }; netrun_state: NetrunState }>(
-        `/api/netrunning/abilities/backdoor/${campaignId}`, {},
-      );
-      const { block } = playerRollFromServer(result.roll, BACKDOOR_LABEL, netrun_state.interface_rank);
-      applyDive(campaignId, netrun_state, { lastRoll: { ...block, hit: result.success } }); // the DV stays the GM's
-    } catch (err) {
-      settle(campaignId, { error: String(err) });
-    }
-  },
+  tryAbility: (campaignId, ability) => act(campaignId, `abilities/${ability}`, {}, ability),
+  operateNode: (campaignId, level, device) => act(campaignId, 'operate-node', { level, ...(device === undefined ? {} : { device }) }),
+  workOnVirus: (campaignId, netActions) => act(campaignId, 'virus/work', netActions === undefined ? {} : { net_actions: netActions }, 'virus'),
+  dropVirus: (campaignId) => act(campaignId, 'virus/drop', {}),
 
   scan: async (campaignId) => {
     set({ loading: true, scanError: null, lastScan: null });
@@ -388,15 +412,6 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 }));
 
-/** Post one ICE fence (#652). A refusal is logged as fixed text, so the GM's other fences still run. */
-async function postIceFence(campaignId: string, body: unknown): Promise<void> {
-  try {
-    await apiClient.post(`/api/netrunning/ice-action/${campaignId}`, body);
-  } catch {
-    console.warn('[netrunning] ice_combat refused');
-  }
-}
-
 // #562: the combat tracker can end the runner's Turn, start a Round (Black ICE acts) or take the Meat Action
 useCombatStore.subscribe((now, before) => {
   const campaignId = useCampaignStore.getState().activeCampaign?.id;
@@ -417,7 +432,7 @@ export async function dispatchNetrunAction(
   campaignId: string,
   parsed: { action: string; payload: Record<string, unknown> },
 ): Promise<void> {
-  const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known'] as const;
+  const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known', 'virus_offer', 'virus_removed', 'operate_node'] as const;
   type ValidAction = typeof VALID_ACTIONS[number];
 
   if (!VALID_ACTIONS.includes(parsed.action as ValidAction)) {
@@ -473,9 +488,9 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'interface_ability': {
-      if (parsed.payload?.ability === 'scanner' || parsed.payload?.ability === 'backdoor') break; // the server rolls them (#572, #573)
-      const VALID_ABILITIES = ['cloak', 'control', 'eye-dee', 'pathfinder', 'virus', 'interface_check'];
-      if (!VALID_ABILITIES.includes(parsed.payload?.ability as string)) {
+      const ability = parsed.payload?.ability;
+      if (ability === 'scanner' || ability === 'virus' || isFloorAbility(ability)) break; // the server rolls them (#572-#574)
+      if (ability !== 'interface_check') {
         console.warn('[netrunning] interface_ability: payload.ability must be a valid ability key');
         return;
       }
@@ -489,6 +504,24 @@ export async function dispatchNetrunAction(
       }
       break;
     }
+    case 'virus_offer':
+      if (typeof parsed.payload !== 'object' || parsed.payload === null) {
+        console.warn('[netrunning] virus_offer: payload must be an object');
+        return;
+      }
+      break; // the server reads the rest
+    case 'virus_removed':
+      if (typeof parsed.payload?.id !== 'string') {
+        console.warn('[netrunning] virus_removed: payload.id must be a string');
+        return;
+      }
+      break;
+    case 'operate_node':
+      if (typeof parsed.payload?.level !== 'string') {
+        console.warn('[netrunning] operate_node: payload.level must be a string');
+        return;
+      }
+      break;
     case 'password_known':
       if (typeof parsed.payload?.level !== 'string') {
         console.warn('[netrunning] password_known: payload.level must be a string');
@@ -501,8 +534,8 @@ export async function dispatchNetrunAction(
   const store = useNetrunningStore.getState();
   const netState = store.state;
   const scanning = parsed.action === 'interface_ability' && parsed.payload.ability === 'scanner';
-  // A Scanner check and a Password learned in play need no run
-  if (!netState?.active && !scanning && parsed.action !== 'password_known') return;
+  // A Scanner check, a Password learned in play and a Virus somebody destroys need no run
+  if (!netState?.active && !scanning && parsed.action !== 'password_known' && parsed.action !== 'virus_removed') return;
 
   // Every request goes to the GM message's own campaign; once another campaign is active the fence does nothing.
   if (!campaignId || useCampaignStore.getState().activeCampaign?.id !== campaignId) return;
@@ -562,37 +595,46 @@ export async function dispatchNetrunAction(
         console.warn('[netrunning] ice_combat: payload.level must be a floor next to the runner');
         return;
       }
-      await postIceFence(campaignId, action === 'slide' ? { action, ...(floor !== undefined ? { floor } : {}), ...(isIceId(ice_id) ? { iceId: ice_id } : {}) } : {
+      await postFence(`ice-action/${campaignId}`, action === 'slide' ? { action, ...(floor !== undefined ? { floor } : {}), ...(isIceId(ice_id) ? { iceId: ice_id } : {}) } : {
         action,
         ...(typeof program_name === 'string' ? { programName: program_name } : {}),
         ...(typeof program_id === 'string' ? { programId: program_id } : {}),
         ...(isIceId(ice_id) ? { iceId: ice_id } : {}),
-      });
+      }, 'ice_combat');
       await store.fetchState(campaignId);
       if (action === 'slide') refreshPlayerHp(campaignId);
       break;
     }
     case 'password_known': {
       const { level, architecture } = parsed.payload;
-      try {
-        await apiClient.post(`/api/netrunning/password-known/${campaignId}`, { level, ...(typeof architecture === 'string' ? { architecture } : {}) });
-      } catch {
-        console.warn('[netrunning] password_known refused');
-        break;
-      }
+      if (!await postFence(`password-known/${campaignId}`, { level, ...(typeof architecture === 'string' ? { architecture } : {}) }, 'password_known')) break;
       if (netState?.active) await store.fetchState(campaignId);
       await store.fetchArchitectures(campaignId);
       break;
     }
+    case 'virus_removed': {
+      const { id, architecture } = parsed.payload;
+      if (!await postFence(`virus/remove/${campaignId}`, { id, ...(typeof architecture === 'string' ? { architecture } : {}) }, 'virus_removed')) break;
+      if (netState?.active) await store.fetchState(campaignId);
+      await store.fetchArchitectures(campaignId);
+      break;
+    }
+    case 'virus_offer': {
+      const { changes, dv, net_actions } = parsed.payload;
+      await postFence(`virus/offer/${campaignId}`, { changes, dv, net_actions }, 'virus_offer');
+      await store.fetchState(campaignId);
+      break;
+    }
+    case 'operate_node': {
+      const { level, device } = parsed.payload;
+      await store.operateNode(campaignId, level as string, typeof device === 'string' ? device : undefined);
+      break;
+    }
     case 'interface_ability': {
-      const ability = parsed.payload?.ability as string;
-      if (ability === 'backdoor') {
-        await store.backdoor(campaignId);
-        break;
-      }
-      const playerRoll = parsed.payload?.player_roll as number;
-      const targetRoll = parsed.payload?.target_roll as number;
-      await store.resolveAbility(campaignId, ability, playerRoll, targetRoll);
+      const { ability, player_roll, target_roll } = parsed.payload;
+      if (isFloorAbility(ability)) await store.tryAbility(campaignId, ability);
+      else if (ability === 'virus') await store.workOnVirus(campaignId);
+      else await store.resolveCheck(campaignId, player_roll as number, target_roll as number);
       break;
     }
   }

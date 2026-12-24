@@ -193,9 +193,7 @@ describe('NetrunningService', () => {
       const dive = await freshDive(service, TEST_DIR, campaign.id, 'branch-net');
       expect(dive.floor_count).toBe(4);
       expect(dive.floors).toHaveLength(4);
-      // Characterisation of the current rule (last element is terminal), not a spec: both 2a and 2b
-      // could arguably be terminal. Update if branch terminals are ever modelled.
-      expect(dive.terminal_floor_levels).toEqual(['2b']);
+      expect(dive.terminal_floor_levels).toEqual(['2a', '2b']); // both are the lowest (#574)
     });
 
     it('template fallback honours floor_count', async () => {
@@ -534,12 +532,12 @@ describe('NetrunningService', () => {
       expect(result.log).toContain('CAUGHT');
     });
 
-    it('Interface Ability: 12 vs DV 12 => fail; 13 vs 12 => success', async () => {
+    it('an Interface Check of the GM: 12 vs DV 12 => fail; 13 vs 12 => success', async () => {
       const campaign = await diveWithIce();
-      const tie = await service.resolveInterfaceAbility(campaign.id, 'cloak', 12, 12);
+      const tie = await service.resolveInterfaceCheck(campaign.id, 12, 12);
       expect(tie.success).toBe(false);
-      expect(tie.log).toContain('failed');
-      const beat = await service.resolveInterfaceAbility(campaign.id, 'cloak', 13, 12);
+      expect(tie.log).toContain('FAILED');
+      const beat = await service.resolveInterfaceCheck(campaign.id, 13, 12);
       expect(beat.success).toBe(true);
     });
   });
