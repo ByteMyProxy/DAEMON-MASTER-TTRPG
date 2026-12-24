@@ -81,7 +81,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1">
+          <div className="space-y-1 col-span-2">
             <label className="text-xs text-muted-foreground" id="drone-weapon-label">Weapon</label>
             <Select value={weapon?.name ?? ''} onValueChange={setWeaponName}>
               <SelectTrigger aria-labelledby="drone-weapon-label"><SelectValue placeholder="None" /></SelectTrigger>
@@ -102,7 +102,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
           </div>
           {ranged && (
             <div className="space-y-1">
-              <label className="text-xs text-muted-foreground" htmlFor="drone-dv">Target DV, from where it stands</label>
+              <label className="text-xs text-muted-foreground" htmlFor="drone-dv">DV to hit</label>
               <Input id="drone-dv" value={dv} onChange={(e) => setDv(e.target.value)} maxLength={2} placeholder="15" />
             </div>
           )}

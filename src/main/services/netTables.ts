@@ -60,6 +60,8 @@ const DEFENSE_HEADER = ['type', 'description', 'defaulttrigger', 'data'];
 /** Docling pads every cell to the widest one of its column, so these rows are long; the cells have their own caps (the guard). */
 const DEFENSE_LINE_MAX_CHARS = 16_384;
 const DEFENSE_TABLE_MAX_LINES = 42;
+/** Of one document; the Core Rulebook has 18. */
+const MAX_DEFENSE_ROWS = 60;
 
 const tableCells = (line: string): string[] => splitCells(line).map((c) => c.replace(/\s+/g, ' '));
 
@@ -105,7 +107,7 @@ export function parseNetArchitectureTables(markdown: string): NetArchitectureRow
     if (section && isDefenseHeader(table[0])) {
       for (const row of defenseRows(table, section)) {
         const key = meaningNameKey(row.name);
-        if (!defenses.has(key)) defenses.set(key, row);
+        if (!defenses.has(key) && defenses.size < MAX_DEFENSE_ROWS) defenses.set(key, row);
       }
       continue;
     }

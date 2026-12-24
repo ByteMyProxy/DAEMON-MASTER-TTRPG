@@ -99,7 +99,7 @@ export function loadoutOptions(row: Pick<NetDefenseRow, 'description' | 'data'>,
   const { choose, options } = readDefenseRow(row);
   if (options.length > 0) return { choose, options };
   const text = ` ${words(row.description)} `;
-  const only = lookup.weapons.filter((w) => w.source !== 'template' && words(w.name) !== '' && text.includes(` ${words(w.name)} `))
+  const only = lookup.weapons.filter((w) => w.source !== 'template' && words(w.name) !== '' && w.name.length <= 100 && text.includes(` ${words(w.name)} `))
     .sort((a, b) => b.name.length - a.name.length)[0];
   return only ? { choose: 1, options: [only.name] } : { choose: 0, options: [] };
 }

@@ -14,7 +14,7 @@ import type { LLMClient } from '../llm/LLMClient.js';
 import { readJson, writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError } from '../../../shared/errors.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
-import { ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
+import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { SYNTHETIC_CORE, SYN_AMMO, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { NetrunState } from '../../../shared/types/netrun.js';
@@ -123,6 +123,14 @@ describe('coming into play', () => {
     expect(encounters.getActive(id)!.combatants.map((c) => c.name)).toEqual(['V', 'Mine']);
   });
 
+  it('a full tracker refuses it, and nothing is stored', async () => {
+    await lab(node([walker(GUN)]));
+    encounters.start(id, 'V');
+    for (let n = 1; n < COMBATANT_LIMITS.combatants; n++) encounters.addNpc(id, { name: `N${n}`, hp_max: 5 });
+    await expect(said(WALKER, { triggered: true })).rejects.toMatchObject({ statusCode: 409 });
+    expect((await world()).defenses).toBeUndefined();
+  });
+
   it('one shot to pieces stays so', async () => {
     await lab(node([walker(GUN)]), DEMON);
     await said(WALKER, { triggered: true });
@@ -205,13 +213,25 @@ describe('an attack of a Demon\'s drone', () => {
     await ready([GUN, BLADE], { target: 'V' });
     expect((await its(seq())).said).toBe('Its attack is due: say which weapon it uses');
     await said(WALKER, { weapon: 'Training Sidearm' });
-    expect((await its(seq())).said).toBe('Its attack is due: say the DV to hit V from where it stands');
+    expect((await its(seq())).said).toBe('Its attack is due: say the DV to hit its target from where it stands');
     await said(WALKER, { dv: 13 });
-    expect((await its(seq())).said).toBe('Its attack is due: say whether V dodges');
+    expect((await its(seq())).said).toBe('Its attack is due: say whether its target dodges');
     await said(WALKER, { dodge: true });
     expect((await its(seq(4, 9))).said).toBe(`${GUN} at V: 15 vs 15 — MISS (2 left)`); // DEX 6 + 9
     expect((await service.getDefenses(id, true))[0].aim).toEqual({ target: 'V', weapon: GUN, dv: 13, dodge: true });
     expect((await seen(WALKER))).not.toHaveProperty('aim');
+  });
+
+  it('a dodge said for a target that cannot make one is no refusal', async () => {
+    await ready([GUN], { target: 'V', dv: 13, dodge: true });
+    expect((await its(seq(5, 1, 2))).said).toBe(`${GUN} at V: 16 vs 13 — HIT: 3 damage, 3 to HP (2 left)`);
+  });
+
+  it('never attacks a character at 0 HP unasked', async () => {
+    await ready();
+    const ws = await world();
+    await writeJsonAtomic(wsPath(), { ...ws, character: { ...ws.character!, hp: { current: 0, max: 40 } } }, dir);
+    expect(await its(seq())).toMatchObject({ said: 'Its attack is due: say whom it attacks', weapons: [{ ammo: 3 }] });
   });
 
   it('a blade is opposed by the target and halves its armor; a target that is down is no target', async () => {
@@ -293,6 +313,34 @@ describe('during a run', () => {
     await service.endTurn(id, seq(5, 3, 4, 9, 2)); // the shot, then one Zap
     expect(await hp()).toBe(33);
     expect(await lines('DEFENSE')).toEqual([`DEFENSE: ${WALKER} is triggered`, `DEFENSE: ${WALKER}: ${GUN} at V: 16 vs 13 — HIT: 7 damage, 7 to HP (2 left)`]);
+  });
+
+  it('attacks in the next run too: that one counts its own Turns', async () => {
+    await held(DEMON);
+    await said(WALKER, { triggered: true, target: 'V', dv: 13 });
+    await service.endTurn(id, seq(5, 3, 4, 9, 2));
+    await service.jackOutUnsafe(id, seq(...Array(20).fill(2)));
+    await freshDive(service, dir, id, 'lab');
+    await service.endTurn(id, seq(5, 3, 4, 9, 2));
+    expect((await lines('DEFENSE')).at(-1)).toContain('(1 left)');
+  });
+
+  it('one that can only watch takes no NET Action', async () => {
+    await lab(node([walker('Observation camera')]), DEMON);
+    await freshDive(service, dir, id, 'lab');
+    await said(WALKER, { triggered: true, target: 'V' });
+    await service.endTurn(id, seq(9, 2, 9, 2));
+    expect(await lines('DEMON CONTROL')).toEqual([]);
+    expect(await lines('DEMON ZAP')).toHaveLength(2);
+  });
+
+  it('switched off it starts no fight; it comes out when its Demon switches it on', async () => {
+    await held(DEMON);
+    await said(WALKER, { triggered: true, off: true, target: undefined });
+    expect(encounters.getActive(id)).toBeNull();
+    await service.endTurn(id, seq(9, 2));
+    expect(row(WALKER)!.hp).toEqual({ current: 18, max: 18 });
+    expect((await seen(WALKER)).off).toBeUndefined();
   });
 
   it('takes the node back and fires in the same Turn', async () => {
