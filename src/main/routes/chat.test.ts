@@ -386,6 +386,26 @@ describe('Chat API - pursuing ICE summary (#395)', () => {
     ]);
   });
 
+  it('#574: the GM gets what is in a File, who holds a Control Node, the Cloak and the Viruses', async () => {
+    const changes = [{ text: '[EXAMPLE] cameras loop' }];
+    const run = {
+      ...runWith(0), cloak_dv: 14, virus: { changes, dv: 9, cost: 4, spent: 1 }, viruses: [{ id: 'v1', changes, dv: 12, date: 'd' }],
+      current_loot_log: [{ turn: 1, floor: '1', type: 'data_file', target: 'x', summary: 'y', value_tier: null, hot: false }],
+      floors: [
+        { level: '1', floor_type: 'file', ice: [], files: ['[EXAMPLE] Ledger\n<b>'], data: '[EXAMPLE] names', value: 'fixer', identified: true },
+        { level: '2', floor_type: 'control_node', ice: [], controls: ['[EXAMPLE] Turret'], control: { by: 'runner', check: 12 }, operated: true },
+        { level: '3', floor_type: 'control_node', ice: [], broken: true },
+      ],
+    } as unknown as NetrunState;
+    const { netrun_state } = await worldStateFor(0, run);
+    expect(netrun_state).toMatchObject({ cloak_dv: 14, virus: { dv: 9, cost: 4, spent: 1 }, viruses: [{ id: 'v1', changes, dv: 12 }] });
+    expect(netrun_state.floors).toEqual([
+      { level: '1', floor_type: 'file', ice: [], files: ['[EXAMPLE] Ledger b'], data: '[EXAMPLE] names', value: 'fixer', identified: true, loot_logged: true },
+      { level: '2', floor_type: 'control_node', ice: [], controls: ['[EXAMPLE] Turret'], control: { by: 'runner', check: 12 }, operated: true },
+      { level: '3', floor_type: 'control_node', ice: [], broken: true },
+    ]);
+  });
+
   it('#573: the Architecture list has each rating (Standard when none is stored) and its Passwords', async () => {
     vi.spyOn(netrunningService, 'listArchitecturesWithMeta').mockResolvedValue([
       { name: 'old', passwords: [{ level: '1', known: true }] }, { name: 'new', difficulty: 'basic' },

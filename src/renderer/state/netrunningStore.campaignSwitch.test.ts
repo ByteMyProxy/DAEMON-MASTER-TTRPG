@@ -44,7 +44,11 @@ const actions: [string, () => Promise<unknown>][] = [
   ['jackOut', () => store().jackOut(LEFT, false)],
   ['slideIce', () => store().slideIce(LEFT, { id: 'ice-0-0', name: '[EXAMPLE] Hound' } as never, 1)],
   ['scan', () => store().scan(LEFT)],
-  ['backdoor', () => store().backdoor(LEFT)],
+  ['backdoor', () => store().tryAbility(LEFT, 'backdoor')],
+  ['operateNode', () => store().operateNode(LEFT, '1')],
+  ['workOnVirus', () => store().workOnVirus(LEFT)],
+  ['dropVirus', () => store().dropVirus(LEFT)],
+  ['resolveCheck', () => store().resolveCheck(LEFT, 9, 5)],
   ['password_known', () => dispatchNetrunAction(LEFT, { action: 'password_known', payload: { level: '1' } })],
 ];
 const outcomes: [string, () => Promise<unknown>][] = [

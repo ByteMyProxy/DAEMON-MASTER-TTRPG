@@ -8,7 +8,7 @@ import { getBlackICEByType, getProgramByName } from '@shared/data/GameDataLoader
 import { useCampaignStore } from '@/state/campaignStore'
 import { useCatalogStore } from '@/state/catalogStore'
 import { RollFeedback } from './RollFeedback'
-import { BACKDOOR_LABEL, useNetrunningStore } from '@/state/netrunningStore'
+import { ABILITY_ROLLS, useNetrunningStore } from '@/state/netrunningStore'
 
 function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: number; color?: string }) {
   const pct = max > 0 ? (current / max) * 100 : 0
@@ -45,8 +45,8 @@ const ICE_CLASS_COLORS: Record<IceClass, string> = {
   'anti-program': '#00BFFF',
 }
 
-const outcomeOf = (label: string): [string, string] | undefined => (
-  label === BACKDOOR_LABEL ? ['OPEN', 'IT HOLDS'] : label.startsWith('Slide vs ') ? ['ESCAPED', 'CAUGHT'] : undefined
+const outcomeOf = (label: string): readonly [string, string] | undefined => (
+  label.startsWith('Slide vs ') ? ['ESCAPED', 'CAUGHT'] : Object.values(ABILITY_ROLLS).find((a) => a.label === label)?.outcome
 )
 
 export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEncounterPanelProps) {

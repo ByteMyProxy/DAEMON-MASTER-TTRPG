@@ -378,6 +378,14 @@ export function ArchitectureDetail({ campaignId, name, archFile, onNotesChange }
         )}
       </div>
 
+      {(archFile.viruses?.length ?? 0) > 0 && (
+        <section aria-label="Viruses" className="shrink-0 border-b border-[#152233] px-4 py-2 text-[11px] text-[#00FF94] font-['JetBrains_Mono',monospace]">
+          {archFile.viruses!.map((v) => (
+            <p key={v.id} className="break-words">Virus: {v.changes.map((c) => c.text).join('; ')} <span className="text-[#4A7A9A]">(DV {v.dv} to destroy)</span></p>
+          ))}
+        </section>
+      )}
+
       {/* LOG / INTEL tabs */}
       <div className="flex shrink-0 border-b border-[#152233]" style={{ background: '#0B1826' }}>
         {([

@@ -221,7 +221,7 @@ export function stripRollRequestFence(text: string): string {
 }
 
 const NETRUN_ACTION_RE = /<!--NETRUN_ACTION[\s\n]+([\s\S]*?)[\s\n]+NETRUN_ACTION-->/;
-const VALID_NETRUN_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known'] as const;
+const VALID_NETRUN_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known', 'virus_offer', 'virus_removed', 'operate_node'] as const;
 type NetrunActionType = typeof VALID_NETRUN_ACTIONS[number];
 
 export function parseNetrunActionFence(text: string): { action: string; payload: Record<string, unknown> } | null {

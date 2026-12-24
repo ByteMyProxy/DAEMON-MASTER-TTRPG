@@ -22,6 +22,7 @@ import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
 import { ROLL_EXPRESSION_RE } from '../../shared/dice/expression.js';
 import { capCodePoints, stripInvisible } from '../../shared/utils/displayText.js';
+import { plainText } from '../../shared/netrunning/abilities.js';
 import { publicErrorMessage } from '../utils/publicError.js';
 
 const router = Router();
@@ -320,7 +321,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(netrunState.saved_programs?.length ? { saved_programs: netrunState.saved_programs.map((p) => p.name) } : {}),
       access_range_m: accessRangeM(netrunState.hardware, (name) => svc.gameDataService.getProgramByName(name)),
       difficulty: netrunState.difficulty ?? DEFAULT_NET_RATING,
-      floors: netrunState.floors.map(({ level, floor_type, ice, files, controls }, i) => ({
+      ...(netrunState.cloak_dv === undefined ? {} : { cloak_dv: netrunState.cloak_dv }),
+      ...(netrunState.virus ? { virus: netrunState.virus } : {}),
+      ...(netrunState.viruses?.length ? { viruses: netrunState.viruses.map(({ id, changes, dv }) => ({ id, changes, dv })) } : {}),
+      floors: netrunState.floors.map(({ level, floor_type, ice, files, controls, data, value, identified, control, operated, broken }, i) => ({
         level, floor_type,
         // #573: the GM knows the DVs, the player does not
         ...(floorDvs[i] === undefined ? {} : { dv: floorDvs[i] }),
@@ -329,8 +333,12 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ice: ice.map(({ id, name, type, status, rez, per, spd, atk, def, pursuing }) => ({
           id, name, type, status, rez, per, spd, atk, def, ...(pursuing ? { pursuing: true } : {}),
         })),
-        ...(files?.length ? { files: files.length } : {}),
-        ...(controls?.length ? { controls: controls.length } : {}),
+        ...(files?.length ? { files: files.map((f) => plainText(f, 100)) } : {}),
+        ...(controls?.length ? { controls: controls.map((c) => plainText(c, 200)) } : {}),
+        // #574: what the GM needs to tell of a File and a Control Node
+        ...(data ? { data } : {}), ...(value ? { value } : {}), ...(identified ? { identified } : {}),
+        ...(netrunState.current_loot_log?.some((l) => l.floor === level) ? { loot_logged: true } : {}),
+        ...(control ? { control } : {}), ...(operated ? { operated } : {}), ...(broken ? { broken } : {}),
       })),
       encounter_log: netrunState.encounter_log.slice(-20),
       ...(archHistory ? { dive_history: archHistory } : {}),

@@ -30,11 +30,15 @@ function countCategory(log: string[], cat: Exclude<FilterTab, 'all'>): number {
   return log.filter(e => !isTurnDivider(e) && getCategory(e) === cat).length
 }
 
+/** How an Interface Ability ends in the log. */
+const WON = /— (OPEN|TAKEN|IDENTIFIED|PLANTED)$/
+const LOST = /— (IT HOLDS|IT RESISTS|IT STAYS A MYSTERY|IT DOES NOT TAKE)$/
+
 function getEntryColor(entry: string): string {
   const lower = entry.toLowerCase()
   if (lower.startsWith('ice attack')) return lower.includes('— hit') ? '#FF2040' : '#00FF94'
-  if (lower.includes('success') || lower.includes('hit') || lower.endsWith('— open')) return '#00FF94'
-  if (lower.includes('damage') || lower.includes('destroyed') || lower.includes('failed') || lower.includes('miss') || lower.endsWith('— it holds')) return '#FF2040'
+  if (lower.includes('success') || lower.includes('hit') || WON.test(entry)) return '#00FF94'
+  if (lower.includes('damage') || lower.includes('destroyed') || lower.includes('failed') || lower.includes('miss') || LOST.test(entry)) return '#FF2040'
   if (lower.includes('derezzed') || lower.includes('deactivated')) return '#FF6B00'
   if (lower.includes('moved') || lower.includes('floor') || lower.includes('jack')) return '#00BFFF'
   const cat = getCategory(entry)

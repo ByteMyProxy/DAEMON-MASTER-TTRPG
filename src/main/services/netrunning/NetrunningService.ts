@@ -19,13 +19,17 @@ import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { SkillRollResponse } from '../../../shared/types/combat.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isNetRating } from '../../../shared/types/netrun.js';
-import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry, NetRating } from '../../../shared/types/netrun.js';
+import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, PlantedVirus, VirusOffer, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry, NetRating } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
 import { sumModifiers, type RollModifier } from '../../../shared/dice/modifiers.js';
 import type { GameDataService } from '../GameDataService.js';
-import { attackDice, boosterTerms, brainArmor, iceAttackProblem, iceClass, iceReadable, readProgramEffect, type DamageDice } from '../../../shared/netrunning/programEffects.js';
+import { attackDice, boosterTerms, type InterfaceAbility, brainArmor, iceAttackProblem, iceClass, iceReadable, readProgramEffect, type DamageDice } from '../../../shared/netrunning/programEffects.js';
+import {
+  FILE_DATA_MAX, RUNNER, abilityProblem, controlDv, isFileValue, isStoredTotal, lowestFloors, mergeViruses, operateProblem, pathfinderSees, plainText, readViruses, withViruses,
+  type FloorAbility,
+} from '../../../shared/netrunning/abilities.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
 import { CombatService } from '../combat/CombatService.js';
@@ -40,7 +44,9 @@ import {
 } from '../../../shared/netrunning/rules.js';
 
 export const NET_RATING_ERROR = `difficulty must be one of: ${NET_RATINGS.join(', ')}`;
-export const PASSWORD_WHERE_ERROR = 'Name the Architecture: no run is active.';
+export const ARCHITECTURE_WHERE_ERROR = 'Name the Architecture: no run is active.';
+export const DEVICE_ERROR = 'That is not attached to this Control Node.';
+export const VIRUS_FLOOR_ERROR = 'off must name floors of this Architecture.';
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
 export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload the run.';
 
@@ -49,7 +55,8 @@ const ZAP_DICE: DamageDice = { count: 1, sides: 6 };
 
 type ServerRoll = PoolResult & { modifier: number; applied_modifiers: RollModifier[] };
 
-export interface BackdoorResult {
+/** One Interface Check the server rolled. */
+export interface AbilityResult {
   success: boolean;
   log: string;
   roll: ServerRoll;
@@ -117,6 +124,8 @@ const MEAT_LOG = 'MEAT ACTION: no NET Actions this Turn';
 /** What a Backup Drive takes in (Core PDF p.209), by catalog type. */
 const SAVABLE: ReadonlySet<string | undefined> = new Set(['attacker', 'defender', 'booster']);
 const LOCK_SKILL = 'Electronics/Security Tech';
+/** The schema's `current_loot_log` maximum. */
+const LOOT_LOG_MAX = 100;
 const FIRE_OUT_LOG = 'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)';
 
 const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
@@ -340,6 +349,9 @@ export class NetrunningService {
         ...(mode === 'load' && Number.isInteger(floor.dv) && (floor.dv as number) >= 1 && (floor.dv as number) <= 30 ? { dv: floor.dv as number } : {}),
         ...(mode === 'load' && inRun && floor.opened === true ? { opened: true as const } : {}),
         ...(mode === 'load' && !inRun && floor.password_known === true ? { password_known: true as const } : {}),
+        ...(floor.floor_type === 'file' && typeof floor.data === 'string' && plainText(floor.data, FILE_DATA_MAX) ? { data: plainText(floor.data, FILE_DATA_MAX) } : {}),
+        ...(floor.floor_type === 'file' && isFileValue(floor.value) ? { value: floor.value } : {}),
+        ...(mode === 'load' && inRun ? this.runMarks(floor) : {}),
         ice,
         files: Array.isArray(floor.files) ? (floor.files as unknown[]).filter((f): f is string => typeof f === 'string') : [],
         controls: Array.isArray(floor.controls) ? (floor.controls as unknown[]).filter((c): c is string => typeof c === 'string') : [],
@@ -349,6 +361,17 @@ export class NetrunningService {
     const labels = new Set(floors.map((f) => f.level));
     const usable = inRun || (labels.size === floors.length && floors.every((f, i) => f.level.length <= FLOOR_LABEL_MAX && (i === 0 || depthDelta(floors, i, 0) > 0)));
     return usable ? floors : floors.map((f, i) => ({ ...f, level: String(i) }));
+  }
+
+  /** What a run marks on a File or a Control Node (#574); a file or the model never carries it. */
+  private runMarks({ identified, operated, broken, control }: Record<string, unknown>): Partial<NetFloor> {
+    const { by, check } = (typeof control === 'object' && control !== null ? control : {}) as Record<string, unknown>;
+    return {
+      ...(identified === true ? { identified: true } : {}),
+      ...(operated === true ? { operated: true } : {}),
+      ...(broken === true ? { broken: true } : {}),
+      ...(typeof by === 'string' && by.length <= 100 && isStoredTotal(check) ? { control: { by, check } } : {}),
+    };
   }
 
   /** Derived pursuit list (#369): one name per flagged active node, in floor order, the first 20 (#395: pursuitSummary). */
@@ -410,7 +433,11 @@ export class NetrunningService {
       }
       if (type === 'file') {
         if (!name) throw new ValidationError(`floors[${i}]: file floor requires a name`);
-        return { level: String(i + 1), floor_type: 'file' as FloorType, ice: [], files: [name], controls: [] };
+        const { data, value } = floor;
+        if (data !== undefined && typeof data !== 'string') throw new ValidationError(`floors[${i}]: data must be a string`);
+        if (value !== undefined && !isFileValue(value)) throw new ValidationError(`floors[${i}]: value must be none, street, fixer, corpo or critical`);
+        const text = plainText(data ?? '', FILE_DATA_MAX);
+        return { level: String(i + 1), floor_type: 'file' as FloorType, ice: [], files: [name], controls: [], ...(text ? { data: text } : {}), ...(value ? { value } : {}) };
       }
       if (type === 'control_node') {
         return { level: String(i + 1), floor_type: 'control_node' as FloorType, ice: [], files: [], controls: [] };
@@ -476,7 +503,7 @@ export class NetrunningService {
       status_effects: (state.status_effects ?? []).filter((e) => e.type !== 'stat_penalty'),
       interface_rank: state.interface_rank ?? 1,
       floor_count: (raw as Record<string, unknown>).floor_count as number ?? floors.length,
-      terminal_floor_levels: (raw as Record<string, unknown>).terminal_floor_levels as string[] ?? (floors.length > 0 ? [floors[floors.length - 1].level] : []),
+      terminal_floor_levels: lowestFloors(floors).map((i) => floors[i].level),
     };
   }
 
@@ -566,8 +593,10 @@ Each NetFloor must have:
 - floor_type: one of password, file, control_node, black_ice, demon, empty
 - description: string (max 500 chars)
 - ice: array of ICE nodes
-- files: optional array of strings
-- controls: optional array of strings
+- files: optional array of strings; on a "file" floor the name of the one File
+- controls: optional array of strings; on a "control_node" floor the things attached to it
+- data: on a "file" floor only: what the File holds and what it is worth (max 300 characters)
+- value: on a "file" floor only: who would pay for it, one of none, street, fixer, corpo, critical ("none" for a worthless dummy)
 
 ICE nodes MUST use ONLY these canonical Cyberpunk Red ICE types (exact lowercase strings) for the "type" field:
   ${usable.join(', ')}
@@ -689,6 +718,7 @@ Return ONLY the JSON array, no markdown fences.`;
     return {
       ...(archFile.meta !== undefined ? { meta: archFile.meta } : {}),
       ...(isNetRating(archFile.difficulty) ? { difficulty: archFile.difficulty } : {}),
+      ...(archFile.viruses === undefined ? {} : { viruses: readViruses(archFile.viruses) }),
       floors: this.normalizeFloors((Array.isArray(archFile.floors) ? archFile.floors : []) as unknown as Array<Record<string, unknown>>),
       dive_logs: (archFile.dive_logs ?? []).map(entry => ({
         ...entry,
@@ -1424,6 +1454,7 @@ Return ONLY the JSON array, no markdown fences.`;
     const turn = netrun.turn_number + 1;
     let next: NetrunState = {
       ...netrun,
+      floors: netrun.floors.map(({ operated: _operated, ...f }) => f),
       turn_number: turn,
       turn_action: undefined,
       turn_key: this.turnPoint(campaignId)?.key,
@@ -1743,7 +1774,7 @@ Return ONLY the JSON array, no markdown fences.`;
     const file = await this.loadArchitectureFile(campaignId, architectureId);
     if (!file) throw new NotFoundError('Architecture');
     // A Password the runner knows is open from the start (Core PDF p.200)
-    const floors = file.floors.map(({ password_known, ...f }): NetFloor => (password_known ? { ...f, opened: true } : f));
+    const floors = withViruses(file.floors.map(({ password_known, ...f }): NetFloor => (password_known ? { ...f, opened: true } : f)), file.viruses ?? []);
     this.assertIceUsable(floors);
     const wsPath = this.getWorldStatePath(campaignId);
     let updatedState: NetrunState | undefined;
@@ -1771,14 +1802,16 @@ Return ONLY the JSON array, no markdown fences.`;
         const settled = burning && this.settleOwedTurn(campaignId, state, burning);
         const tally = (settled ?? state.netrun_state)?.brain_damage ?? 0;
         const { programs, hardware, saved } = this.loadDeck(load);
+        // A Control Node works once per Turn, however often the runner comes back in it (Core PDF p.200)
+        const operated = new Set(back?.architecture_name === architectureId ? back.floors.filter((f) => f.operated).map((f) => f.level) : []);
         const netrun: NetrunState = {
           active: true,
           architecture_name: architectureId,
           ...(file.difficulty ? { difficulty: file.difficulty } : {}),
           current_floor: 0,
           floor_count: floors.length,
-          terminal_floor_levels: floors.length > 0 ? [floors[floors.length - 1].level] : [],
-          floors: this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>, 'load', 'skunk', true),
+          terminal_floor_levels: lowestFloors(floors).map((i) => floors[i].level),
+          floors: this.normalizeFloors(floors.map((f) => (operated.has(f.level) ? { ...f, operated: true } : f)) as unknown as Array<Record<string, unknown>>, 'load', 'skunk', true),
           programs: usedCopies(programs, kept ?? []),
           hardware,
           ...(saved.length > 0 ? { saved_programs: saved } : {}),
@@ -1974,36 +2007,209 @@ Return ONLY the JSON array, no markdown fences.`;
     return floorDv(floor, run.difficulty, this.gameDataService.getNetArchitecture());
   }
 
+  /** One Interface Check: Interface + Rezzed Boosters + wounds + 1d10. Whoever calls it has spent the NET Actions. */
+  private check(run: NetrunState, state: WorldState, ability: InterfaceAbility, rng?: RngFn): ServerRoll {
+    const terms = [...boosterTerms(run.programs, ability, this.program), ...this.combatService.woundTerms(state)];
+    const modifier = sumModifiers(terms);
+    return { ...rollPool(0, run.interface_rank, modifier, rng), modifier, applied_modifiers: terms };
+  }
+
+  /** The run with one more entry in its dive log. */
+  private noted(run: NetrunState, type: KeyAction['type'], floor: string, detail: string, success = true): Pick<NetrunState, 'current_dive_log'> {
+    const entry: KeyAction = { type, floor, turn: run.turn_number, detail: detail.slice(0, 500), success };
+    return { current_dive_log: [...(run.current_dive_log ?? []), entry].slice(-DIVE_LOG_MAX) };
+  }
+
   /**
-   * #573: one Backdoor try at the closed Password on this floor (Core PDF p.200), one NET Action: Interface + Backdoor
-   * Boosters + 1d10 against its DV; a tie fails. The way down stays open until the Jack Out. The answer never says the DV.
+   * #573, #574: one Interface Ability that acts on the Architecture (Core PDF p.200-201): a NET Action and one check, rolled
+   * here; a tie with a DV fails. What it cannot act on is refused first and costs nothing. The answer never says a DV.
    */
-  async backdoor(campaignId: string, rng?: RngFn): Promise<BackdoorResult> {
-    let result!: Omit<BackdoorResult, 'netrun'>;
+  async useAbility(campaignId: string, ability: FloorAbility, rng?: RngFn): Promise<AbilityResult> {
+    let result!: Omit<AbilityResult, 'netrun'>;
     const netrun = await this.change(campaignId, (run, state) => {
-      const floor = run.floors[run.current_floor];
-      if (!passwordCloses(floor)) throw new ConflictError(NETRUN_ERRORS.NO_PASSWORD);
-      const dv = this.floorDvOf(run, floor);
-      if (dv === undefined) throw new ConflictError(NETRUN_ERRORS.DV_UNKNOWN);
-      const spent = this.spend(campaignId, run);
-      const terms = [...boosterTerms(run.programs, 'backdoor', this.program), ...this.combatService.woundTerms(state)];
-      const modifier = sumModifiers(terms);
-      const roll = rollPool(0, run.interface_rank, modifier, rng);
-      const success = checkAgainstDV(roll.total, dv);
-      const log = `BACKDOOR: You ${roll.total} on floor ${floor.level} — ${success ? 'OPEN' : 'IT HOLDS'}`;
-      result = { success, log, roll: { ...roll, modifier, applied_modifiers: terms } };
-      const opened: KeyAction = { type: 'backdoor_created', floor: floor.level, turn: run.turn_number, detail: `Password on floor ${floor.level} opened with Backdoor`, success: true };
-      return {
-        ...run,
-        ...spent,
-        encounter_log: [...run.encounter_log, log],
-        ...(success ? {
-          floors: run.floors.map((f, i) => (i === run.current_floor ? { ...f, opened: true as const } : f)),
-          current_dive_log: [...(run.current_dive_log ?? []), opened].slice(-DIVE_LOG_MAX),
-        } : {}),
-      };
+      const problem = abilityProblem(run, ability, (f) => this.floorDvOf(run, f));
+      if (problem) throw new ConflictError(problem);
+      const spent = { ...run, ...this.spend(campaignId, run) };
+      const roll = this.check(run, state, ability, rng);
+      const { success, log, change } = this.abilityEffect(spent, ability, roll.total);
+      result = { success, log, roll };
+      return { ...spent, ...change, encounter_log: [...run.encounter_log, log] };
     });
     return { ...result, netrun };
+  }
+
+  private abilityEffect(run: NetrunState, ability: FloorAbility, total: number): { success: boolean; log: string; change: Partial<NetrunState> } {
+    const floor = run.floors[run.current_floor];
+    const dvOf = (f: NetFloor) => this.floorDvOf(run, f);
+    const beats = (dv: number | undefined) => dv !== undefined && checkAgainstDV(total, dv);
+    const marked = (marks: Partial<NetFloor>) => ({ floors: run.floors.map((f, i) => (i === run.current_floor ? { ...f, ...marks } : f)) });
+    const noted = (type: KeyAction['type'], detail: string, success = true) => this.noted(run, type, floor.level, detail, success);
+    switch (ability) {
+      case 'backdoor': {
+        const success = beats(dvOf(floor));
+        return {
+          success, log: `BACKDOOR: You ${total} on floor ${floor.level} — ${success ? 'OPEN' : 'IT HOLDS'}`,
+          change: success ? { ...marked({ opened: true }), ...noted('backdoor_created', `Password on floor ${floor.level} opened with Backdoor`) } : {},
+        };
+      }
+      case 'cloak':
+        return { success: true, log: `CLOAK: You ${total} — your traces are hidden`, change: { cloak_dv: total, ...noted('cloak_roll', `Traces hidden, Cloak ${total}`) } };
+      case 'pathfinder': {
+        const seen = pathfinderSees(run, total, dvOf).map((i) => run.floors[i].level);
+        const what = seen.length > 0 ? `you see floor${seen.length > 1 ? 's' : ''} ${seen.join(', ')}` : 'you see nothing further down';
+        return {
+          success: true, log: `PATHFINDER: You ${total} — ${what}`,
+          change: { scouted_floors: [...new Set([...run.scouted_floors, ...seen])].slice(0, 20), ...noted('pathfinder_used', `Pathfinder ${total}: ${what}`) },
+        };
+      }
+      case 'control': {
+        const success = beats(controlDv(floor, dvOf));
+        return {
+          success, log: `CONTROL: You ${total} on floor ${floor.level} — ${success ? 'TAKEN' : 'IT RESISTS'}`,
+          change: { ...(success ? marked({ control: { by: RUNNER, check: total } }) : {}), ...noted('control_triggered', `Control Node on floor ${floor.level} ${success ? 'taken' : 'not taken'}`, success) },
+        };
+      }
+      case 'eye-dee': {
+        const success = beats(dvOf(floor));
+        const target = floor.files?.[0] ?? 'File';
+        // Kept here, so it reaches the Journal even when the runner jacks out before the GM speaks
+        const loot: LootEntry | undefined = success && floor.data && floor.value !== 'none'
+          ? { turn: run.turn_number, floor: floor.level, type: 'data_file', target, summary: floor.data, value_tier: floor.value ?? null, hot: false } : undefined;
+        return {
+          success, log: `EYE-DEE: You ${total} on floor ${floor.level} — ${success ? 'IDENTIFIED' : 'IT STAYS A MYSTERY'}`,
+          change: {
+            ...(success ? marked({ identified: true }) : {}),
+            ...(loot ? { current_loot_log: [...(run.current_loot_log ?? []), loot].slice(-LOOT_LOG_MAX) } : {}),
+            ...noted('eye_dee_used', success ? `${target}: ${floor.data ?? 'identified'}` : `${target}: not identified`, success),
+          },
+        };
+      }
+    }
+  }
+
+  /**
+   * #574: uses a thing attached to a Control Node the runner holds, from any floor: a NET Action, no roll, each node once per
+   * Turn (Core PDF p.200).
+   */
+  operateNode(campaignId: string, level: string, device?: string): Promise<NetrunState> {
+    return this.change(campaignId, (run) => {
+      const at = run.floors.findIndex((f) => f.level === level);
+      const floor = run.floors[at];
+      const problem = operateProblem(floor);
+      if (problem) throw new ConflictError(problem);
+      // The GM reads the names cleaned
+      if (device !== undefined && !floor.controls?.some((c) => c === device || plainText(c, 200) === device)) throw new ValidationError(DEVICE_ERROR);
+      const what = `You operate ${device ?? 'the Control Node'} on floor ${level}`;
+      return {
+        ...run,
+        ...this.spend(campaignId, run),
+        floors: run.floors.map((f, i) => (i === at ? { ...f, operated: true as const } : f)),
+        encounter_log: [...run.encounter_log, `CONTROL: ${what}`],
+        ...this.noted(run, 'control_triggered', level, what),
+      };
+    });
+  }
+
+  /** #574: the GM's price for the Virus the runner wants to leave (`virus_offer` fence, Core PDF p.201). */
+  offerVirus(campaignId: string, offer: Omit<VirusOffer, 'spent'>): Promise<NetrunState> {
+    return this.change(campaignId, (run) => {
+      if (run.virus && run.virus.spent > 0) throw new ConflictError(NETRUN_ERRORS.VIRUS_IN_WORK);
+      const problem = abilityProblem({ ...run, virus: { ...offer, spent: 0 } }, 'virus', () => undefined);
+      if (problem) throw new ConflictError(problem);
+      if (offer.changes.some((c) => c.off?.some((level) => !run.floors.some((f) => f.level === level)))) throw new ValidationError(VIRUS_FLOOR_ERROR);
+      return { ...run, virus: { ...offer, spent: 0 }, encounter_log: [...run.encounter_log, `VIRUS: It takes ${offer.cost} NET Action${offer.cost === 1 ? '' : 's'}, then your check`] };
+    });
+  }
+
+  /** Gives up the Virus being worked on: what went into it is lost. */
+  dropVirus(campaignId: string): Promise<NetrunState> {
+    return this.change(campaignId, (run) => {
+      if (!run.virus) throw new ConflictError(NETRUN_ERRORS.NO_VIRUS);
+      return { ...run, virus: undefined, encounter_log: [...run.encounter_log, 'VIRUS: You drop it'] };
+    });
+  }
+
+  /**
+   * #574: puts NET Actions into the Virus (all that are left, or `netActions`), over as many Turns as it takes. The last one
+   * brings the check against the GM's DV: a tie fails, and then everything has to be paid again (Core PDF p.201). A Virus
+   * that works is the one change that outlives the run.
+   */
+  async workOnVirus(campaignId: string, netActions?: number, rng?: RngFn): Promise<Partial<AbilityResult> & Pick<AbilityResult, 'log' | 'netrun'>> {
+    let result!: Omit<AbilityResult, 'netrun' | 'success' | 'roll'> & Partial<AbilityResult>;
+    let planted: PlantedVirus | undefined;
+    const netrun = await this.change(campaignId, (run, state) => {
+      const problem = abilityProblem(run, 'virus', () => undefined);
+      if (problem) throw new ConflictError(problem);
+      const virus = run.virus!;
+      const now = Math.max(1, Math.min(run.net_actions_remaining, virus.cost - virus.spent, netActions ?? Infinity));
+      const spent = { ...run, ...this.spend(campaignId, run, now) };
+      const paid = virus.spent + now;
+      if (paid < virus.cost) {
+        result = { log: `VIRUS: ${paid} of ${virus.cost} NET Actions done` };
+        return { ...spent, virus: { ...virus, spent: paid }, encounter_log: [...run.encounter_log, result.log] };
+      }
+      const roll = this.check(run, state, 'virus', rng);
+      const success = checkAgainstDV(roll.total, virus.dv);
+      const level = run.floors[run.current_floor].level;
+      const log = `VIRUS: You ${roll.total} — ${success ? 'PLANTED' : 'IT DOES NOT TAKE'}`;
+      const what = virus.changes.map((c) => c.text).join('; ');
+      result = { success, log, roll };
+      const next = { ...spent, encounter_log: [...run.encounter_log, log], ...this.noted(run, 'virus_planted', level, what, success) };
+      if (!success) return { ...next, virus: { ...virus, spent: 0 } };
+      planted = { id: randomUUID(), changes: virus.changes, dv: roll.total, date: new Date().toISOString() };
+      const floors = withViruses(run.floors, [planted]);
+      const quiet = floors.flatMap((f) => f.ice).filter((i) => i.status === 'derezzed');
+      const status_effects = quiet.reduce((effects, ice) => withoutEffectsOf(effects, { ...ice, id: this.nodeId(ice) }), run.status_effects);
+      return { ...next, floors, status_effects, pursuing_ice: this.pursuingNames(floors), virus: undefined, viruses: mergeViruses(run.viruses, [planted]) };
+    });
+    if (planted && netrun.architecture_name) {
+      const mine = planted;
+      // A failed write is made good at Jack Out (`finalizeDiveLog`)
+      await this.editArchitecture(campaignId, this.validateArchitectureName(netrun.architecture_name), (old) => ({
+        ...(old ?? { floors: [], dive_logs: [], player_notes: '' }), viruses: mergeViruses(old?.viruses, [mine]),
+      })).catch(() => console.error('[netrunning] a Virus was not written to its Architecture yet'));
+    }
+    return { ...result, netrun };
+  }
+
+  /** The Architecture a GM fence means: the one it names, else the active run's. `run` only when that run is in it. */
+  private async whichArchitecture(campaignId: string, architecture?: string): Promise<{ name: string; now: NetrunState | null; run?: NetrunState }> {
+    const now = await this.getNetrunStatus(campaignId);
+    const inRun = now?.active && now.architecture_name ? this.validateArchitectureName(now.architecture_name) : undefined;
+    const name = architecture === undefined ? inRun : this.validateArchitectureName(architecture);
+    if (name === undefined) throw new ValidationError(ARCHITECTURE_WHERE_ERROR);
+    return { name, now, ...(now && inRun === name ? { run: now } : {}) };
+  }
+
+  /** `step` on the active run; when that has ended meanwhile, the run as it is now. */
+  private async changeIfActive(campaignId: string, step: (run: NetrunState) => NetrunState): Promise<NetrunState | null> {
+    return this.change(campaignId, step).catch(async (error: unknown) => {
+      const now = await this.getNetrunStatus(campaignId);
+      if (now?.active) throw error;
+      return now;
+    });
+  }
+
+  /**
+   * #574: somebody beat the DV of a Virus (`virus_removed` fence): it leaves the Architecture. What it switched off in a run
+   * that is going on stays off until the Jack Out.
+   */
+  async removeVirus(campaignId: string, id: string, architecture?: string): Promise<{ architecture: string; state: NetrunState | null }> {
+    const { name, now, run } = await this.whichArchitecture(campaignId, architecture);
+    const without = (list: readonly PlantedVirus[] = []) => list.filter((v) => v.id !== id);
+    let found = false;
+    const state = run?.viruses?.some((v) => v.id === id) ? await this.changeIfActive(campaignId, (r) => {
+      if (r.architecture_name !== run.architecture_name || !r.viruses?.some((v) => v.id === id)) return r;
+      found = true;
+      return { ...r, viruses: without(r.viruses), encounter_log: [...r.encounter_log, 'VIRUS: One of yours is destroyed'] };
+    }) : now;
+    await this.editArchitecture(campaignId, name, (old) => {
+      if (!old) throw new NotFoundError('Architecture');
+      found ||= old.viruses?.some((v) => v.id === id) === true;
+      if (!found) throw new NotFoundError('Virus');
+      return { ...old, viruses: without(old.viruses) };
+    });
+    return { architecture: name, state };
   }
 
   /**
@@ -2011,10 +2217,7 @@ Return ONLY the JSON array, no markdown fences.`;
    * every run of that Architecture, the active one included. Without `architecture` it is the active run's.
    */
   async passwordKnown(campaignId: string, level: string, architecture?: string): Promise<{ architecture: string; state: NetrunState | null }> {
-    const run = await this.getNetrunStatus(campaignId);
-    const inRun = run?.active && run.architecture_name ? this.validateArchitectureName(run.architecture_name) : undefined;
-    const name = architecture === undefined ? inRun : this.validateArchitectureName(architecture);
-    if (name === undefined) throw new ValidationError(PASSWORD_WHERE_ERROR);
+    const { name, now: before, run } = await this.whichArchitecture(campaignId, architecture);
 
     const isIt = (f: Pick<NetFloor, 'level' | 'floor_type'>) => f.floor_type === 'password' && f.level === level;
     await this.editArchitecture(campaignId, name, (old) => {
@@ -2023,8 +2226,8 @@ Return ONLY the JSON array, no markdown fences.`;
       return { ...old, floors: old.floors.map((f) => (isIt(f) ? { ...f, password_known: true as const } : f)) };
     });
 
-    if (inRun !== name || !run) return { architecture: name, state: run };
-    const state = await this.change(campaignId, (now) => {
+    if (!run) return { architecture: name, state: before };
+    const state = await this.changeIfActive(campaignId, (now) => {
       // The runner may have jacked in elsewhere meanwhile
       if (now.architecture_name !== run.architecture_name || !now.floors.some((f) => isIt(f) && passwordCloses(f))) return now;
       return {
@@ -2032,56 +2235,16 @@ Return ONLY the JSON array, no markdown fences.`;
         floors: now.floors.map((f) => (isIt(f) ? { ...f, opened: true as const } : f)),
         encounter_log: [...now.encounter_log, `PASSWORD: You know the one on floor ${level} — OPEN`],
       };
-    }).catch(async (error: unknown) => {
-      // The run ended meanwhile: the Password is stored all the same
-      const now = await this.getNetrunStatus(campaignId);
-      if (now?.active) throw error;
-      return now;
     });
     return { architecture: name, state };
   }
 
-  async resolveInterfaceAbility(
-    campaignId: string,
-    ability: string,
-    playerRoll: number,
-    targetRoll: number
-  ): Promise<{ success: boolean; log: string }> {
-    await this.validateCampaign(campaignId);
-    const wsPath = this.getWorldStatePath(campaignId);
-    // Interface Abilities are Checks against a DV: a tie fails
-    const success = checkAgainstDV(playerRoll, targetRoll);
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const netrun = this.getNetrun(state);
-        const ABILITY_LABELS: Record<string, string> = {
-          cloak: 'CLOAK', control: 'CONTROL', 'eye-dee': 'EYE-DEE',
-          pathfinder: 'PATHFINDER', virus: 'VIRUS', interface_check: 'INTERFACE',
-        };
-        const abilityLabel = ABILITY_LABELS[ability] ?? ability.toUpperCase();
-        const log = `${abilityLabel}: Player ${playerRoll} vs DV ${targetRoll} — ${success ? 'SUCCESS' : 'FAILED'}`;
-
-        // Pathfinder success: reveal all floor levels in scouted_floors
-        const scoutedFloors = (ability === 'pathfinder' && success)
-          ? netrun.floors.map((f) => String(f.level))
-          : netrun.scouted_floors;
-
-        const updated = {
-          ...netrun,
-          // One NET Action each; the GM sets what a Virus costs beyond that (p.202, #574)
-          ...this.spend(campaignId, netrun),
-          scouted_floors: scoutedFloors,
-          encounter_log: [...netrun.encounter_log, log],
-        };
-        return this.validateAndWrite({ ...state, netrun_state: updated });
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-
-    return { success, log: `${ability}: ${success ? 'success' : 'failed'} (${playerRoll} vs ${targetRoll})` };
+  /** An Interface Check of the GM's own making: their DV against the player's roll, one NET Action. A tie fails. */
+  async resolveInterfaceCheck(campaignId: string, playerRoll: number, dv: number): Promise<{ success: boolean; log: string }> {
+    const success = checkAgainstDV(playerRoll, dv);
+    const log = `INTERFACE: Player ${playerRoll} vs DV ${dv} — ${success ? 'SUCCESS' : 'FAILED'}`;
+    await this.change(campaignId, (run) => ({ ...run, ...this.spend(campaignId, run), encounter_log: [...run.encounter_log, log] }));
+    return { success, log };
   }
 
   /**
@@ -2175,6 +2338,7 @@ Return ONLY the JSON array, no markdown fences.`;
     last_visit: string;
     dive_count: number;
     last_outcome: 'safe' | 'unsafe' | 'abandoned';
+    active_cloak_dv: number | null;
     cumulative_key_actions: Pick<KeyAction, 'type' | 'floor' | 'detail'>[];
   } | null> {
     const archFile = await this.loadArchitectureFile(campaignId, architectureName);
@@ -2197,6 +2361,7 @@ Return ONLY the JSON array, no markdown fences.`;
       last_visit: last.date,
       dive_count: logs.length,
       last_outcome: last.outcome,
+      active_cloak_dv: last.active_cloak_dv ?? null,
       cumulative_key_actions: [...seen.values()].slice(0, 10),
     };
   }
@@ -2208,11 +2373,6 @@ Return ONLY the JSON array, no markdown fences.`;
   ): Promise<void> {
     if (!ended.architecture_name) return;
     try {
-      const lastCloakRoll = ended.current_dive_log
-        .filter((a) => a.type === 'cloak_roll' && a.success)
-        .at(-1);
-      const active_cloak_dv = lastCloakRoll?.dv ?? null;
-
       const entry: DiveLogEntry = {
         date: new Date().toISOString(),
         turn_count: ended.turn_number,
@@ -2220,7 +2380,7 @@ Return ONLY the JSON array, no markdown fences.`;
         brain_damage_taken: Math.max(0, ended.brain_damage - (ended.brain_damage_before ?? ended.brain_damage)),
         key_actions: ended.current_dive_log,
         loot_log: ended.current_loot_log ?? [],
-        active_cloak_dv,
+        active_cloak_dv: ended.cloak_dv ?? null,
         raw_log_tail: ended.encounter_log.slice(-20),
       };
 
@@ -2252,6 +2412,7 @@ Return ONLY the JSON array, no markdown fences.`;
       await this.validateCampaign(campaignId);
       await this.editArchitecture(campaignId, this.validateArchitectureName(ended.architecture_name), (old) => ({
         ...(old ?? { floors: [], player_notes: '' }),
+        ...(ended.viruses?.length ? { viruses: mergeViruses(old?.viruses, ended.viruses) } : {}),
         dive_logs: [...(old?.dive_logs ?? []), entry].slice(-DIVE_LOG_CAP),
       }));
     } catch (err) {
@@ -2287,6 +2448,8 @@ Return ONLY the JSON array, no markdown fences.`;
           ...(archFile?.meta?.location        ? { location: archFile.meta.location }              : {}),
           ...(archFile?.difficulty            ? { difficulty: archFile.difficulty }               : {}),
           ...(passwords.length > 0            ? { passwords }                                     : {}),
+          ...(last                            ? { cloak_dv: last.active_cloak_dv ?? null }        : {}),
+          ...(archFile?.viruses?.length ? { viruses: archFile.viruses.slice(-5).map((v) => ({ id: v.id, changes: v.changes.map((c) => c.text), dv: v.dv })) } : {}),
           dive_count: logs.length,
           last_visit: last?.date ?? null,
           last_outcome: last?.outcome ?? null,

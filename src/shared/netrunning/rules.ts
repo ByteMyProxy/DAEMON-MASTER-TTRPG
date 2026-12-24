@@ -39,6 +39,17 @@ export const NETRUN_ERRORS = {
   NOT_ADJACENT: 'You move one floor at a time, along your branch.',
   PASSWORD_CLOSED: 'A closed Password bars the way down. Use Backdoor, or find out the Password.',
   NO_PASSWORD: 'There is no closed Password on this floor.',
+  NOTHING_BELOW: 'There is nothing further down from here.',
+  NO_FILE: 'There is no File on this floor.',
+  FILE_KNOWN: 'You already know what this File is.',
+  NO_NODE: 'There is no Control Node on this floor.',
+  NODE_HELD: 'You already hold this Control Node.',
+  NODE_NOT_HELD: 'You do not hold that Control Node.',
+  NODE_USED: 'That Control Node was already used this Turn.',
+  NODE_BROKEN: 'A Virus keeps this Control Node from working.',
+  NO_VIRUS: 'Tell the GM what the Virus should do. The GM sets its DV and what it costs.',
+  NOT_LOWEST: 'A Virus can only be left on the lowest floor.',
+  VIRUS_IN_WORK: 'You are still working on another Virus. Finish it or drop it.',
   DV_UNKNOWN: 'The DV of this floor is unknown: import the Core Rulebook, or extract it again.',
   NO_FIRE: 'Your cyberdeck is not on fire.',
   MEAT_USED: 'You already took your Meat Action this Turn.',
@@ -145,7 +156,7 @@ export function depthDelta(floors: readonly NetFloor[], to: number, from: number
  * above it at all when no branch fits. Where branches meet again a floor hangs from each of them. A floor with nothing
  * above it hangs from the entry, so every floor can be reached.
  */
-function floorLinks(floors: readonly NetFloor[]): number[][] {
+export function floorLinks(floors: readonly NetFloor[]): number[][] {
   const all = places(floors);
   return all.map(({ depth, branch }, i) => {
     const above = all.map((p, at) => ({ ...p, at })).filter((p) => p.depth < depth);

@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { NetrunningService, NET_RATING_ERROR, PASSWORD_WHERE_ERROR } from './NetrunningService.js';
+import { NetrunningService, NET_RATING_ERROR, ARCHITECTURE_WHERE_ERROR } from './NetrunningService.js';
 import { freshDive } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { CombatService } from '../combat/CombatService.js';
@@ -96,7 +96,7 @@ describe('moving', () => {
 describe('Backdoor', () => {
   it('beats the DV: the way down is open, one NET Action is spent, the dive log has it, the answer never says the DV', async () => {
     const id = await atPassword();
-    const r = await service.backdoor(id, d10(6));
+    const r = await service.useAbility(id, 'backdoor', d10(6));
     expect(r).toMatchObject({ success: true, log: 'BACKDOOR: You 10 on floor 2 — OPEN', roll: { total: 10, modifier: 0, applied_modifiers: [] } });
     expect(JSON.stringify([r.log, r.roll])).not.toContain('dv');
     expect(r.netrun).toMatchObject({ net_actions_remaining: 2, floors: [{}, { opened: true }, {}] });
@@ -109,11 +109,11 @@ describe('Backdoor', () => {
 
   it('a tie holds: the NET Action is gone and the way stays shut', async () => {
     const id = await atPassword();
-    const r = await service.backdoor(id, d10(5));
+    const r = await service.useAbility(id, 'backdoor', d10(5));
     expect(r).toMatchObject({ success: false, log: 'BACKDOOR: You 9 on floor 2 — IT HOLDS', netrun: { net_actions_remaining: 2 } });
     expect(r.netrun.current_dive_log ?? []).toEqual([]);
     await refused(service.moveFloor(id, 'up'), NETRUN_ERRORS.PASSWORD_CLOSED);
-    expect((await service.backdoor(id, d10(6))).success).toBe(true); // another NET Action, another try
+    expect((await service.useAbility(id, 'backdoor', d10(6))).success).toBe(true); // another NET Action, another try
   });
 
   it('Rezzed Boosters and wounds count', async () => {
@@ -122,7 +122,7 @@ describe('Backdoor', () => {
     const booster: ActiveProgram = { id: 'p1', name: SYN_PROGRAM_BOOSTER.name, type: 'booster', active: true, status: 'rezzed', rez: { current: 6, max: 6 }, slots: 1 };
     await setRun(id, { programs: [booster] });
     await setWorld(id, { character: { ...SHEET, hp: { current: 10, max: 60 } } as never });
-    const r = await service.backdoor(id, d10(5));
+    const r = await service.useAbility(id, 'backdoor', d10(5));
     expect(r.roll.applied_modifiers.map((t) => [t.source, t.value])).toEqual([['program', 3], ['wound', -2]]);
     expect(r).toMatchObject({ success: true, roll: { total: 10, modifier: 1 } });
   });
@@ -130,33 +130,33 @@ describe('Backdoor', () => {
   it('refusals cost nothing: no Password here, already open, no DV, no NET Action', async () => {
     const id = await campaign();
     await freshDive(service, dir, id, 'net');
-    await refused(service.backdoor(id, d10(9)), NETRUN_ERRORS.NO_PASSWORD);
+    await refused(service.useAbility(id, 'backdoor', d10(9)), NETRUN_ERRORS.NO_PASSWORD);
     await service.moveFloor(id, 'up');
-    await service.backdoor(id, d10(9));
-    await refused(service.backdoor(id, d10(9)), NETRUN_ERRORS.NO_PASSWORD);
+    await service.useAbility(id, 'backdoor', d10(9));
+    await refused(service.useAbility(id, 'backdoor', d10(9)), NETRUN_ERRORS.NO_PASSWORD);
     expect((await run(id)).net_actions_remaining).toBe(2);
     await setRun(id, { net_actions_remaining: 0, floors: TOWER });
-    await refused(service.backdoor(id, d10(9)), NETRUN_ERRORS.NO_NET_ACTIONS);
+    await refused(service.useAbility(id, 'backdoor', d10(9)), NETRUN_ERRORS.NO_NET_ACTIONS);
     expect((await run(id)).floors[1].opened).toBeUndefined();
   });
 
   it('a Password without its own DV takes it from the rating (Standard when there is none); without the table it is refused', async () => {
     const plain = [floor('1'), floor('2', { floor_type: 'password' }), floor('3')];
     const hard = await atPassword(plain, { difficulty: 'uncommon' });
-    expect((await service.backdoor(hard, d10(SYN_NET_DV.uncommon - RANK))).success).toBe(false);
+    expect((await service.useAbility(hard, 'backdoor', d10(SYN_NET_DV.uncommon - RANK))).success).toBe(false);
     expect((await run(hard)).difficulty).toBe('uncommon');
     const old = await atPassword(plain);
-    expect((await service.backdoor(old, d10(SYN_NET_DV.standard - RANK + 1))).success).toBe(true);
+    expect((await service.useAbility(old, 'backdoor', d10(SYN_NET_DV.standard - RANK + 1))).success).toBe(true);
 
     restart({ 'net-architecture': SYN_NET_ARCHITECTURE.filter((r) => r.kind !== 'difficulty') });
     const none = await atPassword(plain);
-    await refused(service.backdoor(none, d10(9)), NETRUN_ERRORS.DV_UNKNOWN);
+    await refused(service.useAbility(none, 'backdoor', d10(9)), NETRUN_ERRORS.DV_UNKNOWN);
     expect((await run(none)).net_actions_remaining).toBe(3);
   });
 
   it('the next run finds the Password closed again', async () => {
     const id = await atPassword();
-    await service.backdoor(id, d10(9));
+    await service.useAbility(id, 'backdoor', d10(9));
     await service.jackOutUnsafe(id);
     expect((await service.loadArchitecture(id, 'net'))![1].opened).toBeUndefined();
     const again = await freshDive(service, dir, id, 'net');
@@ -199,7 +199,7 @@ describe('a known Password', () => {
   it('refuses an unknown floor, a floor that is no Password, an unknown Architecture, and no Architecture outside a run', async () => {
     const id = await campaign();
     for (const [level, name] of [['9', 'net'], ['1', 'net'], ['2', 'nowhere']]) await expect(service.passwordKnown(id, level, name)).rejects.toMatchObject({ statusCode: 404 });
-    await refused(service.passwordKnown(id, '2'), PASSWORD_WHERE_ERROR, 400);
+    await refused(service.passwordKnown(id, '2'), ARCHITECTURE_WHERE_ERROR, 400);
   });
 
   it('told while the notes and a dive log are written: nothing is lost', async () => {

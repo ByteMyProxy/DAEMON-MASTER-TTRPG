@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { app, netrunningService } from '../server.js';
+import { FLOOR_ABILITIES } from '../../shared/netrunning/abilities.js';
 
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
 const CHECK = 'playerRoll must be a whole number between -40 and 60';
@@ -16,7 +17,7 @@ let ability: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   slide = vi.spyOn(netrunningService, 'slidePastICE').mockResolvedValue({ ...RESULT, netrun: RUN });
   attack = vi.spyOn(netrunningService, 'attackICE').mockResolvedValue({ ...RESULT, roll: {} as never, netrun: RUN });
-  ability = vi.spyOn(netrunningService, 'resolveInterfaceAbility').mockResolvedValue({} as never);
+  ability = vi.spyOn(netrunningService, 'resolveInterfaceCheck').mockResolvedValue({} as never);
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -46,13 +47,56 @@ describe('netrunning playerRoll bounds (#652)', () => {
     expect(ability).not.toHaveBeenCalled();
   });
 
-  it('#573: Backdoor is rolled here: a total or a DV in the body is refused', async () => {
-    const backdoor = vi.spyOn(netrunningService, 'backdoor').mockResolvedValue({ success: true, log: 'x', roll: { total: 9 }, netrun: RUN } as never);
-    expect((await post('abilities/backdoor', {})).body).toEqual({ result: { success: true, log: 'x', roll: { total: 9 } }, netrun_state: RUN });
-    for (const body of [{ playerRoll: 60 }, { targetRoll: 1 }, { playerRoll: null }]) expect((await post('abilities/backdoor', body)).status).toBe(400);
-    expect(backdoor.mock.calls).toEqual([[CAMPAIGN]]);
+  it('#573, #574: the Interface Abilities are rolled here: a total or a DV in the body is refused', async () => {
+    const use = vi.spyOn(netrunningService, 'useAbility').mockResolvedValue({ success: true, log: 'x', roll: { total: 9 }, netrun: RUN } as never);
+    for (const name of FLOOR_ABILITIES) {
+      expect((await post(`abilities/${name}`, {})).body).toEqual({ result: { success: true, log: 'x', roll: { total: 9 } }, netrun_state: RUN });
+      expect(use).toHaveBeenLastCalledWith(CAMPAIGN, name);
+      for (const body of [{ playerRoll: 60 }, { targetRoll: 1 }, { playerRoll: null }]) {
+        const res = await post(`abilities/${name}`, body);
+        expect([res.status, res.body]).toEqual([400, { error: 'The server rolls this check' }]);
+      }
+    }
+    expect(use).toHaveBeenCalledTimes(FLOOR_ABILITIES.length);
     expect((await request(app).post('/api/netrunning/abilities/backdoor/nope').send({})).status).toBe(400);
+    for (const name of ['zap', 'virus', 'constructor']) expect((await post(`abilities/${name}`, {})).status).toBe(400);
     expect(ability).not.toHaveBeenCalled();
+  });
+
+  it('#574: a Virus: a malformed price, amount or id is refused before the service', async () => {
+    const offerVirus = vi.spyOn(netrunningService, 'offerVirus').mockResolvedValue(RUN);
+    const workOnVirus = vi.spyOn(netrunningService, 'workOnVirus').mockResolvedValue({ log: 'x', netrun: RUN });
+    const removeVirus = vi.spyOn(netrunningService, 'removeVirus').mockResolvedValue({ architecture: 'net', state: null });
+    const good = { changes: [{ text: '[EXAMPLE] cameras loop', off: ['2'] }], dv: 9, net_actions: 4 };
+    expect((await post('virus/offer', { ...good, extra: 1 })).body).toEqual({ netrun_state: RUN });
+    expect(offerVirus.mock.calls).toEqual([[CAMPAIGN, { changes: good.changes, dv: 9, cost: 4 }]]);
+    for (const bad of [{ dv: 0 }, { dv: 31 }, { net_actions: 21 }, { net_actions: 1.5 }, { changes: [] }, { changes: 'x' }, { changes: Array(3).fill(good.changes[0]) }]) {
+      expect((await post('virus/offer', { ...good, ...bad })).body).toEqual({ error: 'Invalid Virus' });
+    }
+    expect((await post('virus/work', {})).body).toEqual({ result: { log: 'x' }, netrun_state: RUN });
+    await post('virus/work', { net_actions: 2 });
+    for (const bad of [{ net_actions: 0 }, { net_actions: '2' }, { net_actions: null }, { playerRoll: 9 }]) expect((await post('virus/work', bad)).status).toBe(400);
+    expect(workOnVirus.mock.calls).toEqual([[CAMPAIGN, undefined], [CAMPAIGN, 2]]);
+    expect((await post('virus/remove', { id: 'v1', architecture: 'net' })).body).toEqual({ architecture: 'net', netrun_state: null });
+    for (const bad of [{}, { id: 5 }, { id: 'x'.repeat(61) }, { id: 'v1', architecture: 5 }]) expect((await post('virus/remove', bad)).status).toBe(400);
+    expect(removeVirus).toHaveBeenCalledTimes(1);
+  });
+
+  it('#574: a Control Node is operated by its floor, with or without a named device', async () => {
+    const operate = vi.spyOn(netrunningService, 'operateNode').mockResolvedValue(RUN);
+    expect((await post('operate-node', { level: '3', device: '[EXAMPLE] Turret' })).body).toEqual({ netrun_state: RUN });
+    await post('operate-node', { level: '3' });
+    for (const bad of [{}, { level: 3 }, { level: '3', device: 4 }]) expect((await post('operate-node', bad)).status).toBe(400);
+    expect(operate.mock.calls).toEqual([[CAMPAIGN, '3', '[EXAMPLE] Turret'], [CAMPAIGN, '3', undefined]]);
+  });
+
+  it('#574: the GM cannot write what the server logs itself', async () => {
+    const add = vi.spyOn(netrunningService, 'addDiveLogEntry').mockResolvedValue({ current_dive_log: [] } as never);
+    const log = (type: string) => request(app).post(`/api/netrunning/${CAMPAIGN}/dive-log`).send({ type, floor: '1', turn: 1, detail: 'x', success: true, dv: 30 });
+    for (const type of ['cloak_roll', 'virus_planted', 'eye_dee_used', 'pathfinder_used', 'control_triggered', 'backdoor_created']) expect((await log(type)).status).toBe(400);
+    expect((await log('file_copy')).status).toBe(200);
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add.mock.calls[0][1]).not.toHaveProperty('dv');
   });
 
   it('#573: a known Password names its floor and, outside a run, its Architecture', async () => {
@@ -86,7 +130,7 @@ describe('netrunning playerRoll bounds (#652)', () => {
   });
 
   it.each([-41, 61, 2.5, null, '7'])('a check total of %j is refused', async (playerRoll) => {
-    for (const [path, extra] of [['abilities/cloak', { targetRoll: 5 }]] as const) {
+    for (const [path, extra] of [['abilities/interface_check', { targetRoll: 5 }]] as const) {
       const res = await post(path, { ...extra, playerRoll });
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ error: CHECK });
@@ -113,10 +157,10 @@ describe('netrunning playerRoll bounds (#652)', () => {
     expect(ability).not.toHaveBeenCalled();
   });
 
-  it('abilities take a negative total; a bad targetRoll is refused', async () => {
-    expect((await post('abilities/cloak', { playerRoll: -3, targetRoll: 12 })).status).toBe(200);
-    expect(ability).toHaveBeenLastCalledWith(CAMPAIGN, 'cloak', -3, 12);
-    const bad = await post('abilities/cloak', { playerRoll: 5, targetRoll: 61 });
+  it('an Interface Check of the GM takes a negative total; a bad targetRoll is refused', async () => {
+    expect((await post('abilities/interface_check', { playerRoll: -3, targetRoll: 12 })).status).toBe(200);
+    expect(ability).toHaveBeenLastCalledWith(CAMPAIGN, -3, 12);
+    const bad = await post('abilities/interface_check', { playerRoll: 5, targetRoll: 61 });
     expect(bad.status).toBe(400);
     expect(bad.body).toEqual({ error: 'targetRoll must be a whole number between -40 and 60' });
   });

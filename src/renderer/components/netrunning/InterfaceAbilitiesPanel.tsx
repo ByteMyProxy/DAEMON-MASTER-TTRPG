@@ -1,13 +1,16 @@
 import { motion } from 'framer-motion'
-import { useInterfaceRollStore } from '@/state/interfaceRollStore'
-import { NETRUN_ERRORS, floorDv, iceInReach, passwordCloses } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, floorDv, iceInReach } from '@shared/netrunning/rules'
+import { abilityProblem } from '@shared/netrunning/abilities'
+import type { NetFloor } from '@shared/types/netrun'
 import { boosterTerms, type InterfaceAbility } from '@shared/netrunning/programEffects'
 import { sumModifiers } from '@shared/dice/modifiers'
 import { getNetArchitecture, getProgramByName } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useCampaignStore } from '@/state/campaignStore'
+import { ControlledNodes } from './ControlledNodes'
 import { ScannerButton } from './ScannerButton'
+import { VirusProgress } from './VirusProgress'
 
 function PanelHeader({ label, accent }: { label: string; accent?: string }) {
   return (
@@ -20,9 +23,9 @@ function PanelHeader({ label, accent }: { label: string; accent?: string }) {
 
 const ABILITIES = [
   { id: 'backdoor', name: 'Backdoor', desc: 'Break through Passwords and obstructions', actions: 1, formula: 'Interface vs Password DV' },
-  { id: 'cloak', name: 'Cloak', desc: 'Hide traces of actions and any Virus left', actions: 1, formula: 'Interface vs DV' },
-  { id: 'control', name: 'Control', desc: 'Operate a Control Node (cameras, drones, etc.)', actions: 1, formula: 'Interface vs Node DV' },
-  { id: 'eye-dee', name: 'Eye-Dee', desc: 'Identify found data and its value', actions: 1, formula: 'Interface vs DV' },
+  { id: 'cloak', name: 'Cloak', desc: 'Hide traces of actions and any Virus left', actions: 1, formula: 'Interface' },
+  { id: 'control', name: 'Control', desc: 'Take the Control Node on this floor (cameras, drones, etc.)', actions: 1, formula: 'Interface vs Node DV' },
+  { id: 'eye-dee', name: 'Eye-Dee', desc: 'Identify found data and its value', actions: 1, formula: 'Interface vs File DV' },
   { id: 'pathfinder', name: 'Pathfinder', desc: 'See as many floors ahead as your check, up to an obstruction it does not beat', actions: 1, formula: 'Interface' },
   { id: 'virus', name: 'Virus', desc: 'On the lowest floor: leave up to 2 lasting changes. The GM sets the DV and the NET Actions', actions: '1+', formula: 'Interface vs GM DV' },
   { id: 'zap', name: 'Zap', desc: 'Deal 1d6 REZ damage to a Program or enemy Netrunner', actions: 1, formula: 'Interface vs DEF+d10' },
@@ -35,41 +38,27 @@ interface InterfaceAbilitiesPanelProps {
 }
 
 export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: InterfaceAbilitiesPanelProps) {
-  const roll = useInterfaceRollStore((s) => s.roll)
-  const busy = useInterfaceRollStore((s) => s.busy)
-  const error = useInterfaceRollStore((s) => s.error)
   const programs = useNetrunningStore((s) => s.state?.programs) ?? []
-  const spent = useNetrunningStore((s) => (s.state?.net_actions_remaining ?? 0) < 1)
   const run = useNetrunningStore((s) => s.state)
-  const fighting = useNetrunningStore((s) => s.loading)
+  const busy = useNetrunningStore((s) => s.loading)
   const fightIce = useNetrunningStore((s) => s.fightIce)
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id)
-  const backdoor = useNetrunningStore((s) => s.backdoor)
-  const floor = run?.floors[run.current_floor]
+  const tryAbility = useNetrunningStore((s) => s.tryAbility)
+  const workOnVirus = useNetrunningStore((s) => s.workOnVirus)
   const target = run ? iceInReach(run.floors, run.current_floor)[0] : undefined
 
   // The server adds the Rezzed Boosters to the roll (#564); the badge reads the same catalog text
   useCatalogStore((c) => c.snapshotVersion)
   const boosterBonus = (ability: InterfaceAbility) => sumModifiers(boosterTerms(programs, ability, getProgramByName))
 
-  // Why an ability the server resolves itself cannot be used here
-  const refusal = (id: InterfaceAbility) => {
-    if (id === 'zap') return target ? undefined : NETRUN_ERRORS.NO_ICE
-    if (id !== 'backdoor') return undefined
-    if (!floor || !passwordCloses(floor)) return NETRUN_ERRORS.NO_PASSWORD
-    return floorDv(floor, run?.difficulty, getNetArchitecture()) === undefined ? NETRUN_ERRORS.DV_UNKNOWN : undefined
-  }
+  const dvOf = (floor: NetFloor) => floorDv(floor, run?.difficulty, getNetArchitecture())
+  const spent = (run?.net_actions_remaining ?? 0) < 1 ? NETRUN_ERRORS.NO_NET_ACTIONS : null
 
-  function handleAbility({ id, name }: (typeof ABILITIES)[number]) {
-    if (id === 'backdoor') {
-      if (campaignId) void backdoor(campaignId)
-      return
-    }
-    if (id === 'zap') {
-      if (campaignId && target) void fightIce(campaignId, 'zap', target)
-      return
-    }
-    void roll({ label: `${name} — Interface`, rank: interfaceRank, ability: id })
+  function handleAbility(id: InterfaceAbility) {
+    if (!campaignId) return
+    if (id === 'virus') void workOnVirus(campaignId)
+    else if (id !== 'zap') void tryAbility(campaignId, id)
+    else if (target) void fightIce(campaignId, 'zap', target)
   }
 
   return (
@@ -84,13 +73,13 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: I
         <ScannerButton campaignId={campaignId ?? ''} blocked={meatBlocked} />
         {ABILITIES.map((ability, i) => {
           const bonus = boosterBonus(ability.id)
-          const blocked = spent ? NETRUN_ERRORS.NO_NET_ACTIONS : refusal(ability.id)
+          const blocked = spent ?? (run && abilityProblem(run, ability.id, dvOf))
           return (
             <motion.button
               key={ability.name}
-              onClick={() => handleAbility(ability)}
-              disabled={busy || fighting || blocked !== undefined}
-              title={blocked}
+              onClick={() => handleAbility(ability.id)}
+              disabled={busy || blocked !== null}
+              title={blocked ?? undefined}
               initial={{ opacity: 0, x: -4 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.2, delay: i * 0.03 }}
@@ -132,7 +121,8 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: I
             </motion.button>
           )
         })}
-        {error && <div role="alert" className="px-2 py-1 text-[11px] text-[#FF2040]">{error}</div>}
+        {run && campaignId && <VirusProgress campaignId={campaignId} run={run} busy={busy} blocked={spent} />}
+        {run && campaignId && <ControlledNodes campaignId={campaignId} run={run} busy={busy} blocked={spent} />}
       </div>
     </motion.div>
   )

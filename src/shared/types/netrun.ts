@@ -35,8 +35,31 @@ export interface NetFloor {
   controls?: string[];
   dv?: number;                // its own DV (1-30); without one the Architecture's rating decides (`floorDv`)
   password_known?: true;      // file only: the runner knows this Password, so every run finds it open
+  data?: string;              // a File: what it is and what it is worth, the GM's until it is identified (<= 300)
+  value?: FileValue;          // a File: who would pay for it; `none` for a dummy
+  // Run only, so a Jack Out resets them (Core PDF p.199):
+  identified?: true;          // Eye-Dee succeeded
+  control?: { by: string; check: number }; // who holds a Control Node (`RUNNER`: the character) and the check it takes to wrest it
+  operated?: true;            // a Control Node works once per Turn (Core PDF p.200)
+  broken?: true;              // a Control Node a Virus keeps from working
   opened?: true;              // run only: this Password no longer blocks the way (Core PDF p.199: a Jack Out resets it)
 }
+
+export type FileValue = LootValueTier | 'none';
+
+/** One change a Virus makes. `off`: the floors whose Black ICE and Control Node it disables; anything else is story. */
+export interface VirusChange { text: string; off?: string[] }
+
+/** What the GM asks for the Virus the runner wants to leave (Core PDF p.201). */
+export interface VirusOffer {
+  changes: VirusChange[];
+  dv: number;
+  cost: number;   // NET Actions, over as many Turns as it takes
+  spent: number;
+}
+
+/** A Virus in an Architecture: the one thing that outlives the run. `dv` destroys it: the check that made it. */
+export interface PlantedVirus { id: string; changes: VirusChange[]; dv: number; date: string }
 
 export interface ICENode {
   name: string;
@@ -84,7 +107,7 @@ export interface NetrunState {
   difficulty?: NetRating;        // the rating of the Architecture; absent: DEFAULT_NET_RATING
   current_floor: number;
   floor_count: number;           // total number of floors (NOT a floor number)
-  terminal_floor_levels: string[]; // level string(s) of the deepest floor(s) — Virus placement target
+  terminal_floor_levels: string[]; // the lowest floors, derived (`lowestFloors`): where a Virus can be left
   floors: NetFloor[];
   programs: ActiveProgram[];
   hardware?: NetHardware[];
@@ -110,6 +133,9 @@ export interface NetrunState {
   // interface_skill is unused since #652 (kept for stored dives); interface_rank is the role rank every check rolls with
   blind_in_meatspace?: boolean       // no Virtuality Goggles: as good as Unconscious in Meatspace until Jack Out (Core PDF p.198)
   slide_failed_this_turn?: boolean   // a Slide was tried this Turn, whatever came of it
+  cloak_dv?: number;                  // the last Cloak check: the DV for another Netrunner to find what was done here
+  virus?: VirusOffer;                 // the one being worked on
+  viruses?: PlantedVirus[];           // left in this run; the Architecture file keeps them
   current_dive_log: KeyAction[];      // buffered in-progress dive; finalized to architecture file on jack-out
   current_loot_log: LootEntry[];     // buffered intel/loot for this dive; flushed to DiveLogEntry.loot_log on jack-out
 }
@@ -132,7 +158,7 @@ export interface KeyAction {
   turn: number;
   detail: string;      // GM narrative text: "Copied 'Financial Transfer Auth' on Floor 2"
   success: boolean;
-  dv?: number;         // numeric DV for cloak_roll entries (avoids parsing from detail string)
+  dv?: number;         // only in logs from before #574 (`NetrunState.cloak_dv`)
 }
 
 export type LootValueTier = 'street' | 'fixer' | 'corpo' | 'critical';
@@ -169,6 +195,7 @@ export interface ArchitectureFile {
   meta?: ArchitectureMeta;
   difficulty?: NetRating;    // absent on files from before #573: DEFAULT_NET_RATING
   floors: NetFloor[];
+  viruses?: PlantedVirus[];  // gone when the floors are generated or imported anew
   dive_logs: DiveLogEntry[];
   player_notes: string;      // markdown, free-form, per-architecture
 }
@@ -181,6 +208,9 @@ export interface ArchitectureListEntry {
   difficulty?: NetRating;
   /** For the GM, who decides which Password the runner knows. */
   passwords?: { level: string; known: boolean }[];
+  /** The Cloak of the last run: the DV to find its traces; null: they are found without a check. Absent without a run. */
+  cloak_dv?: number | null;
+  viruses?: { id: string; changes: string[]; dv: number }[];
   dive_count: number;
   last_visit: string | null;
   last_outcome: 'safe' | 'unsafe' | 'abandoned' | null;

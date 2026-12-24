@@ -14,7 +14,6 @@ import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { InterfaceAbilitiesPanel } from './InterfaceAbilitiesPanel';
 import { ICEEncounterPanel } from './ICEEncounterPanel';
-import { useInterfaceRollStore } from '@/state/interfaceRollStore';
 import { useCombatStore } from '@/state/combatStore';
 import { NETRUN_KEYWORDS } from '@/lib/chatDispatch';
 import { dispatchNetrunAction, SCANNER_LABEL, useNetrunningStore } from '@/state/netrunningStore';
@@ -60,7 +59,6 @@ beforeEach(() => {
   useCampaignStore.setState({ activeCampaign: { id: A } as Campaign });
   useDiceStore.setState({ pendingRoll: null });
   useNetrunningStore.setState({ state: dive(), loading: false, error: null, lastRoll: null, lastScan: null, scanError: null });
-  useInterfaceRollStore.setState({ busy: false, error: null });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -122,11 +120,50 @@ describe('netrunning panels (#652)', () => {
     });
   });
 
-  it('an ability posts a role roll and the chip is the server block with its wound term', async () => {
-    api.post.mockResolvedValue(ANSWER);
+  it('#574: every ability is one server roll and injects no chip', async () => {
+    api.post.mockResolvedValue({ result: { success: true, log: 'x', roll: ANSWER }, netrun_state: dive() });
     await click('Cloak');
-    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, skill: 6, campaign_id: A, interface_ability: 'cloak' }, expect.any(AbortSignal));
-    expect(pending()).toMatchObject({ label: 'Cloak — Interface', total: 9, stat: 0, skill: 6, modifiers: [WOUND] });
+    expect(api.post.mock.calls).toEqual([[`/api/netrunning/abilities/cloak/${A}`, {}]]);
+    expect(useNetrunningStore.getState().lastRoll).toMatchObject({ label: 'Cloak', total: 9, modifiers: [WOUND] });
+    expect(useNetrunningStore.getState().lastRoll).not.toHaveProperty('hit');
+    expect(pending()).toBeNull();
+  });
+
+  it('#574: an ability with nothing to act on here is disabled and says why', () => {
+    const why = (name: string) => { const b = buttons(name).find((e) => e.textContent!.startsWith(name))!; return [b.disabled, b.title]; };
+    expect(why('Eye-Dee')).toEqual([true, NETRUN_ERRORS.NO_FILE]);
+    expect(why('Control')).toEqual([true, NETRUN_ERRORS.NO_NODE]);
+    expect(why('Pathfinder')).toEqual([true, NETRUN_ERRORS.NOTHING_BELOW]);
+    expect(why('Virus')).toEqual([true, NETRUN_ERRORS.NO_VIRUS]);
+    expect(why('Cloak')).toEqual([false, '']);
+  });
+
+  it('#574: a held Control Node has one button per device, none after its use this Turn', async () => {
+    const node = (over = {}) => [{ level: '1', floor_type: 'control_node', ice: [], controls: ['[EXAMPLE] Turret', '[EXAMPLE] Door'], control: { by: 'runner', check: 12 }, ...over }] as never;
+    act(() => useNetrunningStore.setState({ state: dive({ floors: node() }) }));
+    api.post.mockResolvedValue({ netrun_state: dive({ floors: node({ operated: true }) }) });
+    await click('Turret');
+    expect(api.post.mock.calls).toEqual([[`/api/netrunning/operate-node/${A}`, { level: '1', device: '[EXAMPLE] Turret' }]]);
+    expect(buttons('Door')[0].title).toBe(NETRUN_ERRORS.NODE_USED);
+    act(() => useNetrunningStore.setState({ state: dive({ floors: node({ controls: [], control: { by: '[EXAMPLE] Rival', check: 9 } }) }) }));
+    expect(buttons('Operate')).toEqual([]);
+  });
+
+  it('#574: a priced Virus shows what it does and its progress, never the DV; work and drop post', async () => {
+    const virus = { changes: [{ text: '[EXAMPLE] the lights go pink' }], dv: 27, cost: 5, spent: 2 };
+    act(() => useNetrunningStore.setState({ state: dive({ virus }) }));
+    const box = container.querySelector('[aria-label="Virus"]')!;
+    expect(box.textContent).toContain('the lights go pink');
+    expect(box.textContent).toContain('2 of 5 NET Actions done');
+    expect(container.textContent).not.toContain('27');
+    api.post.mockResolvedValue({ result: { log: 'x' }, netrun_state: dive({ virus: { ...virus, spent: 3 } }) });
+    await click('Work 1');
+    expect(useNetrunningStore.getState().lastRoll).toBeNull(); // not finished: no roll yet
+    await click('Work all');
+    api.post.mockResolvedValue({ netrun_state: dive() });
+    await click('Drop');
+    expect(api.post.mock.calls).toEqual([[`/api/netrunning/virus/work/${A}`, { net_actions: 1 }], [`/api/netrunning/virus/work/${A}`, {}], [`/api/netrunning/virus/drop/${A}`, {}]]);
+    expect(container.querySelector('[aria-label="Virus"]')).toBeNull();
   });
 
   it('#564: the badge shows a Rezzed Booster by its catalog text, on its own ability only', () => {
@@ -278,51 +315,13 @@ describe('netrunning panels (#652)', () => {
     });
   });
 
-  it('a refusal shows once and the next roll clears it', async () => {
-    api.post.mockRejectedValueOnce(new ApiError(400, '[EXAMPLE] refused'));
-    await click('Cloak');
-    expect([...container.querySelectorAll('[role="alert"]')].map((e) => e.textContent)).toEqual(['[EXAMPLE] refused']);
-    expect(pending()).toBeNull();
-    api.post.mockRejectedValueOnce(new Error('socket detail'));
-    await click('Cloak');
-    expect(container.querySelector('[role="alert"]')!.textContent).toBe('Roll failed');
-    api.post.mockResolvedValueOnce(ANSWER);
-    await click('Cloak');
-    expect(container.querySelector('[role="alert"]')).toBeNull();
-  });
-
-  it('a refusal does not follow the player to another campaign', async () => {
-    api.post.mockRejectedValueOnce(new ApiError(400, '[EXAMPLE] refused'));
-    await click('Cloak');
-    act(() => useCampaignStore.setState({ activeCampaign: { id: B } as Campaign }));
-    expect(container.querySelector('[role="alert"]')).toBeNull();
-  });
-
-  it('one request at a time', async () => {
-    const answer = deferred<typeof ANSWER>();
+  it('#574: one request at a time', async () => {
+    const answer = deferred<unknown>();
     api.post.mockReturnValue(answer.promise);
-    act(() => { buttons('Cloak')[0].click(); buttons('Virus')[0].click(); });
-    expect(rollBodies()).toHaveLength(1);
-    expect(buttons('Virus')[0].disabled).toBe(true);
-    await act(async () => { answer.resolve(ANSWER); });
-    expect(buttons('Virus')[0].disabled).toBe(false);
-  });
-
-  it('an answer after a campaign switch is dropped; one after closing the window is kept', async () => {
-    const first = deferred<typeof ANSWER>();
-    api.post.mockReturnValueOnce(first.promise);
     act(() => { buttons('Cloak')[0].click(); });
-    act(() => useCampaignStore.setState({ activeCampaign: { id: B } as Campaign }));
-    await act(async () => { first.resolve(ANSWER); });
-    expect(pending()).toBeNull();
-    expect(useInterfaceRollStore.getState().busy).toBe(false);
-
-    const second = deferred<typeof ANSWER>();
-    api.post.mockReturnValueOnce(second.promise);
-    act(() => { buttons('Cloak')[0].click(); });
-    act(() => { root.render(null); });
-    await act(async () => { second.resolve(ANSWER); });
-    expect(pending()?.total).toBe(9);
+    expect(buttons('Cloak')[0].disabled).toBe(true);
+    await act(async () => { answer.resolve({ result: { success: true, log: 'x', roll: ANSWER }, netrun_state: dive() }); });
+    expect(buttons('Cloak')[0].disabled).toBe(false);
   });
 });
 
@@ -388,7 +387,12 @@ describe('GM netrun fences (#652)', () => {
 
   it.each([
     ['ice_combat', { action: 'zap' }, 'ZAP: You 9'],
-    ['interface_ability', { ability: 'cloak', player_roll: 9, target_roll: 5 }, 'CLOAK: SUCCESS'],
+    ['interface_ability', { ability: 'interface_check', player_roll: 9, target_roll: 5 }, 'INTERFACE: Player 9'],
+    ['interface_ability', { ability: 'cloak' }, 'CLOAK: You 9'],
+    ['interface_ability', { ability: 'virus' }, 'VIRUS: You 9'],
+    ['virus_offer', { changes: [], dv: 9, net_actions: 2 }, 'VIRUS: It takes 2'],
+    ['virus_removed', { id: 'v1' }, 'VIRUS: One of yours'],
+    ['operate_node', { level: '1' }, 'CONTROL: You operate'],
     ['interface_ability', { ability: 'backdoor' }, 'BACKDOOR: You 9'],
     ['password_known', { level: '1' }, 'PASSWORD: You know'],
     ['end_turn', {}, ''],
@@ -401,10 +405,27 @@ describe('GM netrun fences (#652)', () => {
       useNetrunningStore.setState({ state: other });
     };
     api.get.mockImplementation(async () => { switched(); return { state: late }; });
-    api.post.mockImplementation(async () => { if (action === 'end_turn' || payload.ability === 'backdoor') switched(); return { netrun_state: late, result: { success: true, roll: ANSWER } }; });
+    api.post.mockImplementation(async () => { if (['end_turn', 'operate_node'].includes(action) || (action === 'interface_ability' && payload.ability !== 'interface_check')) switched(); return { netrun_state: late, result: { success: true, roll: ANSWER } }; });
     await dispatchNetrunAction(A, { action, payload });
     expect(useNetrunningStore.getState()).toMatchObject({ state: other, loading: false });
     expect(pending()).toBeNull();
+  });
+
+  it('#574: the ability, Virus and Control Node fences carry the intent only', async () => {
+    api.get.mockResolvedValue({ state: dive(), architectures: [] });
+    api.post.mockResolvedValue({ result: { success: true, log: 'x', roll: ANSWER }, netrun_state: dive() });
+    const changes = [{ text: '[EXAMPLE] cameras loop' }];
+    await dispatchNetrunAction(A, { action: 'interface_ability', payload: { ability: 'eye-dee', player_roll: 60, target_roll: 1 } });
+    await dispatchNetrunAction(A, { action: 'interface_ability', payload: { ability: 'virus', player_roll: 60, target_roll: 1 } });
+    await dispatchNetrunAction(A, { action: 'interface_ability', payload: { ability: 'interface_check', player_roll: 9, target_roll: 5 } });
+    await dispatchNetrunAction(A, { action: 'virus_offer', payload: { changes, dv: 9, net_actions: 4, extra: 1 } });
+    await dispatchNetrunAction(A, { action: 'operate_node', payload: { level: '1', device: '[EXAMPLE] Turret' } });
+    useNetrunningStore.setState({ state: null }); // destroyed between runs
+    await dispatchNetrunAction(A, { action: 'virus_removed', payload: { id: 'v1', architecture: 'net' } });
+    expect(api.post.mock.calls).toEqual([
+      ['abilities/eye-dee', {}], ['virus/work', {}], ['abilities/interface_check', { playerRoll: 9, targetRoll: 5 }], ['virus/offer', { changes, dv: 9, net_actions: 4 }],
+      ['operate-node', { level: '1', device: '[EXAMPLE] Turret' }], ['virus/remove', { id: 'v1', architecture: 'net' }],
+    ].map(([p, body]) => [`/api/netrunning/${p as string}/${A}`, body]));
   });
 
   it('a refused ice_combat post re-reads the dive, injects no chip and does not reject', async () => {
