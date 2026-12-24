@@ -21,12 +21,12 @@ import type { NetrunState } from '@shared/types/netrun';
 const npc = {
   id: 'n', kind: 'npc', name: '[EXAMPLE] Ganger', npc_id: null, sort: 1, hp: { current: 20, max: 20 },
   armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } }, stats: { REF: 6 }, skills: {}, critical_injuries: [],
-  death_save_penalty: 0, armor_penalty: 0, weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } },
+  death_save_penalty: 0, armor_penalty: 0, timed_penalties: [], weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } },
   defeated: false, can_dodge: false, initiative: 12, initiative_roll: null,
 };
 const encounter = { id: 'e', campaign_id: 'c', round: 1, active_combatant_id: 'n', turn_version: 1, order: ['n'], combatants: [npc] } as unknown as EncounterView;
 const dive = (active: boolean) => ({
-  active, floors: [{ ice: [{ id: 'i1', name: '[EXAMPLE] Hound', status: 'active', met: 1 }, { id: 'i2', name: '[EXAMPLE] Unseen', status: 'active' }] }],
+  active, programs: [], floors: [{ ice: [{ id: 'i1', name: '[EXAMPLE] Hound', status: 'active', met: 1 }, { id: 'i2', name: '[EXAMPLE] Unseen', status: 'active' }] }],
 }) as unknown as NetrunState;
 
 function Harness() {
@@ -67,7 +67,7 @@ describe('Black ICE in the tracker', () => {
   });
 
   it('calls a Demon a Demon (#576)', () => {
-    const state = { active: true, floors: [{ ice: [], demon: { id: 'demon-0', name: '[EXAMPLE] Gremlin', status: 'active', met: 1 } }] } as unknown as NetrunState;
+    const state = { active: true, programs: [], floors: [{ ice: [], demon: { id: 'demon-0', name: '[EXAMPLE] Gremlin', status: 'active', met: 1 } }] } as unknown as NetrunState;
     act(() => { useNetrunningStore.setState({ state }); root.render(createElement(Harness)); });
     expect(rows()).toEqual(['13[EXAMPLE] GremlinDemon']);
   });

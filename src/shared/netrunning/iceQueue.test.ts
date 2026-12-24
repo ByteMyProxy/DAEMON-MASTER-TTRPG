@@ -7,11 +7,11 @@ const floors = [{ ice: [ice('a', 2), ice('gone', 4, 'derezzed'), ice('unseen')] 
 
 describe('iceQueue (#562, Core PDF p.206)', () => {
   it('met, active ICE above the highest Initiative, the last one met on top', () => {
-    expect(iceQueue(floors, 15).map((r) => [r.id, r.initiative])).toEqual([['c', 18], ['a', 17], ['b', 16]]);
+    expect(iceQueue({ floors, programs: [] }, 15).map((r) => [r.id, r.initiative])).toEqual([['c', 18], ['a', 17], ['b', 16]]);
   });
   it('before the roll only the order is known; no ICE, no rows', () => {
-    expect(iceQueue(floors, null).map((r) => r.initiative)).toEqual([null, null, null]);
-    expect(iceQueue([], 15)).toEqual([]);
+    expect(iceQueue({ floors, programs: [] }, null).map((r) => r.initiative)).toEqual([null, null, null]);
+    expect(iceQueue({ floors: [], programs: [] }, 15)).toEqual([]);
   });
 });
 
@@ -47,7 +47,7 @@ describe('enemy Netrunners (#579)', () => {
     const all = [runner(1), runner(2, { combatant: { encounter: 'e', id: 'x' } }), runner(3, { combatant: { encounter: 'e', id: 'y' } })];
     const left = unrolledRunners(all, [{ id: 'x', initiative: 12 }, { id: 'y', initiative: null }]);
     expect(left.map((r) => r.id)).toEqual(['runner-1', 'runner-3']);
-    expect(iceQueue(floors, 15, [], left).map((r) => r.id)).toEqual(['runner-3', 'runner-1', 'c', 'a', 'b']);
+    expect(iceQueue({ floors, programs: [] }, 15, left).map((r) => r.id)).toEqual(['runner-3', 'runner-1', 'c', 'a', 'b']);
   });
   it('have an id of their own kind', () => {
     expect(['runner-1', 'runner-123456'].every(isFoeId)).toBe(true);

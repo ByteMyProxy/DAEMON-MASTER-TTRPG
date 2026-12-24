@@ -786,7 +786,7 @@ export class CombatService {
     // #649: an NPC's STATs after its row's armor penalty (echoed only when it has one)
     const npcStat = (view: CombatantView, name: 'REF' | 'DEX'): number | null => {
       const base = view.stats[name];
-      return base === undefined ? null : effectiveStat(name, base, { armorPenalty: view.armor_penalty });
+      return base === undefined ? null : effectiveStat(name, base, { armorPenalty: view.armor_penalty, timed: view.timed_penalties });
     };
     const npcPenalty = (view: CombatantView) => view.armor_penalty !== 0 ? view.armor_penalty : undefined;
     const npcSide = (view: CombatantView): Side => ({
@@ -1073,10 +1073,10 @@ export class CombatService {
     });
   }
 
-  /** #579: brain damage to an NPC of the active encounter, inside the caller's transaction. Returns the HP left. */
-  brainHitNpc(campaignId: string, combatantId: string, amount: number): number {
+  /** #579: damage in the NET to an NPC of the active encounter (`direct`: a burning cyberdeck), inside the caller's transaction. Returns the HP left. */
+  netHitNpc(campaignId: string, combatantId: string, amount: number, kind: 'brain' | 'direct'): number {
     return this.encounters.withActiveNpc(campaignId, combatantId, (target) => {
-      const { out, update } = this.npcHit(target, { kind: 'brain', damage: { amount } });
+      const { out, update } = this.npcHit(target, { kind, damage: { amount } });
       return { result: out.hpAfter, update };
     });
   }

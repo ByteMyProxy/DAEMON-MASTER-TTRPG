@@ -116,6 +116,27 @@ const QUALITY_TERM = { source: 'quality', label: 'Excellent Quality', value: 1 }
 const HANDGUN = { stats: { REF: 6, DEX: 6 }, skills: { Handgun: 4, 'Melee Weapon': 4, Brawling: 4 } };
 const weaponsOf = (campaignId: string, encounterId: string, id: string) => encounters.getCombatant(campaignId, encounterId, id).weapons!;
 
+describe('STATs lowered for an hour (#580, Core PDF p.369)', () => {
+  const low = (stat: 'REF' | 'DEX', value: number) => ({ stat, value, source: 'net/p1', label: '[EXAMPLE] Wither' });
+  it('count for the attack, the dodge and a later Initiative of an NPC, minimum 1, then the armor', async () => {
+    const id = await setup();
+    const { id: enc } = encounterOf(id);
+    const npc = ganger(id, HANDGUN);
+    const target = ganger(id, { name: '[EXAMPLE] Target', stats: { REF: 9, DEX: 8 } });
+    expect(target.can_dodge).toBe(true);
+    encounters.lowerNpc(id, enc, npc.id, [low('REF', 2)]);
+    encounters.lowerNpc(id, enc, target.id, [low('REF', 2), low('DEX', 3)]);
+    // REF 6 - 2 + Handgun 4 + 5
+    expect((await service.resolveAttack(id, req(enc, npc.id, target.id, { dv: 20 }), seq([5]))).attack.rollResult).toBe(13);
+    // DEX 6 + 4 + 2 against DEX 8 - 3 + 9
+    expect((await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([2, 9]))).defense).toMatchObject({ total: 14 });
+    expect(encounters.getCombatant(id, enc, target.id)).toMatchObject({ can_dodge: false, stats: { REF: 9, DEX: 8 } });
+    encounters.lowerNpc(id, enc, npc.id, [low('REF', 6)]); // the same source: the higher value, never below 1
+    const rolled = encounters.rollInitiative(id, { playerRef: 5, playerTerms: [], playerArmorPenalty: 0 }, seq([5, 5, 5]));
+    expect(rolled.combatants.find((c) => c.id === npc.id)!.initiative_roll!.ref).toBe(1);
+  });
+});
+
 describe('NPC weapon quality (#649)', () => {
   it('an Excellent NPC weapon adds +1: REF 6 + 4 + 5 + 1 = 16; brawling and the other kind get none', async () => {
     const id = await setup();

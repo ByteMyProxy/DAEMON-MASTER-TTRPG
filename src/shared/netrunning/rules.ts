@@ -29,7 +29,7 @@ export const NETRUN_ERRORS = {
   NO_ATTACKER: 'No copy of that program can attack this Round.',
   NOT_ATTACKER: 'That program is not an Attacker.',
   ANTI_PERSONNEL: 'That Attacker works only on a Netrunner, not on Black ICE.',
-  RUNNER_PERSONNEL: 'Anti-Personnel Attackers cannot be run against an enemy Netrunner yet. Zap them.',
+  RUNNER_NO_WIPE: 'That Netrunner has no program left that this Attacker could destroy.',
   RUNNER_NO_PROGRAM: 'That Netrunner has no program running that this Attacker could hit.',
   RUNNER_SLIDE: 'You can only Slide away from Black ICE, not from a Netrunner.',
   RUNNER_HERE: 'That Netrunner is already in this Architecture.',
@@ -38,10 +38,11 @@ export const NETRUN_ERRORS = {
   RUNNER_NAMES: 'Several combatants have that name. Pick one of them.',
   RUNNER_TRACKER: 'Initiative is rolled: first give this Netrunner a place in the combat tracker, with an Initiative.',
   RUNNER_PROGRAM: 'An enemy Netrunner can only be given Attackers, Defenders and Boosters.',
+  RUNNER_HARDWARE: 'That is not a piece of cyberdeck hardware.',
   ATTACK_UNKNOWN: 'The imported rulebook data does not say what that attack does.',
   NO_ICE: 'There is no active Black ICE here to act against.',
-  ICE_NEEDS_TARGET: 'In combat your Black ICE cannot lie in wait, and there is no Black ICE or Demon in reach to send it at.',
-  ICE_PERSONNEL: 'That Black ICE hunts only Netrunners, and there is none here that it can be sent at.',
+  ICE_NEEDS_TARGET: 'In combat your Black ICE cannot lie in wait, and there is no enemy in reach to send it at.',
+  ICE_PERSONNEL: 'That Black ICE hunts only Netrunners, so it needs one as its target.',
   DEMON_SLIDE: 'Nobody slides away from a Demon: it always knows where you are.',
   SLIDE_USED: 'You can only try to Slide once per Turn.',
   SLIDE_FLOOR: 'A Slide takes you to a floor next to this one.',
@@ -140,6 +141,7 @@ export const foeHealth = (foe: Foe): { current: number; max: number } => (isRunn
 /** At most this many enemy Netrunners act at once; the run remembers more that are out. Invented limits. */
 export const MAX_RUNNERS = 3;
 export const MAX_STORED_RUNNERS = 10;
+export const MAX_RUNNER_HARDWARE = 10;
 export const activeRunners = (netrunners: readonly EnemyRunner[] = []): EnemyRunner[] => netrunners.filter((r) => r.status === 'active');
 
 /**
@@ -272,20 +274,23 @@ export function isBurning(run: Partial<Pick<NetrunState, 'status_effects' | 'run
     && (run.runner_id === undefined || run.runner_id === characterId);
 }
 
+/** Everybody of a run who can have a place in the Initiative Queue. */
+export type RunCast = Pick<NetrunState, 'floors' | 'programs' | 'netrunners'>;
+
 /** The enemy with this id while it still runs, wherever it is: one the runner slid past is hunted all the same (#578). */
-export function standingFoe(floors: readonly NetFloor[], id: string): ICENode | DemonNode | undefined {
-  return floors.flatMap((f): (ICENode | DemonNode)[] => (f.demon ? [...f.ice, f.demon] : f.ice))
+export function standingFoe({ floors, netrunners }: Omit<RunCast, 'programs'>, id: string): Foe | undefined {
+  return [...floors.flatMap((f): Foe[] => (f.demon ? [...f.ice, f.demon] : f.ice)), ...(netrunners ?? [])]
     .find((i) => i.id === id && (i.status === 'active' || i.status === 'bypassed'));
 }
 
 /** The runner's own Black ICE that hunts an enemy and so takes Turns (#578, Core PDF p.206). */
-export function huntingIce(programs: readonly ActiveProgram[], floors: readonly NetFloor[]): (ActiveProgram & Required<Pick<ActiveProgram, 'sent'>>)[] {
-  return programs.filter((p): p is ActiveProgram & Required<Pick<ActiveProgram, 'sent'>> =>
-    p.status === 'rezzed' && p.sent !== undefined && standingFoe(floors, p.sent.target) !== undefined);
+export function huntingIce(run: RunCast): (ActiveProgram & Required<Pick<ActiveProgram, 'sent'>>)[] {
+  return run.programs.filter((p): p is ActiveProgram & Required<Pick<ActiveProgram, 'sent'>> =>
+    p.status === 'rezzed' && p.sent !== undefined && standingFoe(run, p.sent.target) !== undefined);
 }
 
 /** The place of the last one that entered the queue in this run, the runner's own Black ICE included; 0: none yet. */
-export function topMet({ floors, programs, netrunners = [] }: Pick<NetrunState, 'floors' | 'programs' | 'netrunners'>): number {
+export function topMet({ floors, programs, netrunners = [] }: RunCast): number {
   return Math.max(0, ...floors.flatMap((f): (ICENode | DemonNode)[] => (f.demon ? [...f.ice, f.demon] : f.ice)).map((i) => i.met ?? 0),
     ...programs.map((p) => p.sent?.met ?? 0), ...netrunners.map((r) => r.met));
 }
@@ -304,13 +309,11 @@ export interface IceQueueRow { id: string; name: string; initiative: number | nu
  * is sent at an enemy (#578).
  * `highest` is the highest rolled Initiative (null: not rolled, only the order is known). `runners`: `unrolledRunners`.
  */
-export function iceQueue(
-  floors: readonly NetFloor[], highest: number | null, programs: readonly ActiveProgram[] = [], runners: readonly EnemyRunner[] = [],
-): IceQueueRow[] {
+export function iceQueue(run: RunCast, highest: number | null, runners: readonly EnemyRunner[] = []): IceQueueRow[] {
   const met = [
-    ...[...floors.flatMap((f): Foe[] => f.ice), ...activeDemons(floors), ...runners]
+    ...[...run.floors.flatMap((f): Foe[] => f.ice), ...activeDemons(run.floors), ...runners]
       .filter((i) => i.status === 'active' && i.met !== undefined).map((i) => ({ id: i.id, name: i.name, met: i.met ?? 0 })),
-    ...huntingIce(programs, floors).map((p) => ({ id: p.id, name: p.name, met: p.sent.met, own: true as const })),
+    ...huntingIce(run).map((p) => ({ id: p.id, name: p.name, met: p.sent.met, own: true as const })),
   ].sort((a, b) => b.met - a.met);
   return met.map(({ met: _met, ...i }, at) => ({ ...i, id: i.id ?? `${i.name}-${at}`, initiative: highest === null ? null : highest + met.length - at }));
 }

@@ -4,7 +4,10 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { runnerWaits, useCombatStore } from '@/state/combatStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { NETRUN_ERRORS, activeRunners, encounteredIce, foesInReach, huntingIce, isDemon, isLocked, isRunner, standingFoe } from '@shared/netrunning/rules'
+import { useCatalogStore } from '@/state/catalogStore'
+import { getProgramByName } from '@shared/data/GameDataLoader'
+import { iceHunts } from '@shared/netrunning/programEffects'
+import { NETRUN_ERRORS, encounteredIce, foesInReach, huntingIce, isDemon, isLocked, isRunner, standingFoe } from '@shared/netrunning/rules'
 import { DiveStatusBar } from './DiveStatusBar'
 import { FireNotice } from './FireNotice'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
@@ -55,6 +58,8 @@ export function NetrunningWindow() {
     return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
   }
 
+  useCatalogStore((c) => c.snapshotVersion) // whom own Black ICE hunts is read from the catalog
+
   const handleEndTurn = () => {
     if (campaignId) void endTurn(campaignId)
   }
@@ -98,8 +103,11 @@ export function NetrunningWindow() {
 
   const foes = foesInReach(state.floors, state.current_floor, state.netrunners)
   const target = foes.find((f) => f.id === pickedFoe) ?? foes[0] ?? null
-  // Own Black ICE is sent at Black ICE or a Demon, never at a Netrunner
-  const prey = target && !isRunner(target) ? target : foes.find((f) => !isRunner(f)) ?? null
+  /** Whom own Black ICE of this name would be sent at: the picked enemy when it hunts such a one, else the first it does. */
+  const preyOf = (name: string) => {
+    const row = getProgramByName(name)
+    return target && iceHunts(row, target) ? target : foes.find((f) => iceHunts(row, f)) ?? null
+  }
 
   // Calculate program slots
   const slotsUsed = state.programs.reduce((sum, p) => sum + (p.status === 'destroyed' ? 0 : p.slots ?? 1), 0)
@@ -175,10 +183,10 @@ export function NetrunningWindow() {
             onRestore={() => { if (campaignId) void restorePrograms(campaignId) }}
             blocked={netBlocked}
             busy={loading}
-            prey={prey}
-            fighting={rolled || activeRunners(state.netrunners).length > 0 || huntingIce(state.programs, state.floors).length > 0}
-            enemyName={(id) => standingFoe(state.floors, id)?.name}
-            onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on, prey?.id) }}
+            preyOf={preyOf}
+            fighting={rolled || foes.length > 0 || huntingIce(state).length > 0}
+            enemyName={(id) => standingFoe(state, id)?.name}
+            onSwitch={(id, on, preyId) => { if (campaignId) void switchProgram(campaignId, { id }, on, preyId) }}
             slotsUsed={slotsUsed}
             totalSlots={state.deck_slots}
           />

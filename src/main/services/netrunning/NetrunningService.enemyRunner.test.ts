@@ -13,7 +13,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import { readJson, writeJsonAtomic } from '../../utils/json.js';
-import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
+import { NETRUN_ERRORS, iceQueue } from '../../../shared/netrunning/rules.js';
 import { SYNTHETIC_CORE, SYN_HARDWARE, SYN_ICE, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { ActiveProgram, ICENode, NetFloor, NetrunState } from '../../../shared/types/netrun.js';
@@ -475,11 +475,10 @@ describe('the runner strikes back', () => {
     expect((await enemy(id)).hp.current).toBe(25);
   });
 
-  it('an Attacker needs a program of theirs to hit; Anti-Personnel is refused for free', async () => {
-    const id = await dive([mine('p1', N.saw, { status: 'ready' }), mine('p2', N.bite, { status: 'ready' })]);
+  it('an Anti-Program Attacker needs a program of theirs to hit', async () => {
+    const id = await dive([mine('p1', N.saw, { status: 'ready' })]);
     await place(id, [N.shield]);
     await refused(service.attackICE(id, { id: 'p1' }, 'runner-1', seq()), NETRUN_ERRORS.RUNNER_NO_PROGRAM);
-    await refused(service.attackICE(id, { id: 'p2' }, 'runner-1', seq()), NETRUN_ERRORS.RUNNER_PERSONNEL);
     expect((await run(id)).net_actions_remaining).toBe(3);
     await service.endTurn(id, seq(9, 2)); // they run it
     const { log, netrun } = await service.attackICE(id, { id: 'p1' }, 'runner-1', seq(9, 2, 4, 4));
@@ -487,11 +486,10 @@ describe('the runner strikes back', () => {
     expect(netrun.netrunners![0].programs[0]).toMatchObject({ status: 'derezzed', rez: { current: 0 } });
   });
 
-  it('nobody slides away from them, and own Black ICE is not sent at them', async () => {
-    const id = await dive([mine('p1', SYN_ICE.killer.name, { type: 'black_ice', status: 'ready' })]);
+  it('nobody slides away from them', async () => {
+    const id = await dive();
     await place(id);
     await refused(service.slidePastICE(id, { iceId: 'runner-1' }, seq()), NETRUN_ERRORS.RUNNER_SLIDE);
-    await refused(service.rezzProgram(id, { id: 'p1' }), NETRUN_ERRORS.ICE_NEEDS_TARGET);
     expect((await run(id)).net_actions_remaining).toBe(3);
   });
 
@@ -501,5 +499,310 @@ describe('the runner strikes back', () => {
     await place(id);
     expect((await service.attackICE(id, 'zap', undefined, seq(9, 2, 1))).log).toContain('vs Skunk DEF');
     expect((await service.attackICE(id, 'zap', 'runner-1', seq(9, 2, 1))).log).toContain(`vs ${VEX} Interface`);
+  });
+});
+
+// #580: the runner's Anti-Personnel Attackers and own Black ICE do to an enemy Netrunner what they do to the runner (Core PDF p.202-209)
+const p1 = (name: string) => mine('p1', name, { status: 'ready' });
+const strike = (id: string, ...dice: number[]) => service.attackICE(id, { id: 'p1' }, 'runner-1', seq(9, 2, ...dice));
+/** Their programs, all running. */
+const theyRun = async (id: string) =>
+  setRun(id, { netrunners: (await run(id)).netrunners!.map((r) => ({ ...r, programs: r.programs.map((p) => ({ ...p, status: 'rezzed' as const })) })) });
+/** Ready to attack again in the same Turn. */
+const again = async (id: string) =>
+  setRun(id, { net_actions_remaining: 3, programs: (await run(id)).programs.map((p) => ({ ...p, status: 'ready' as const, used_this_round: undefined })) });
+const MISSES = [9, 2, 9, 2]; // two Zaps of rank 1
+
+describe('Anti-Personnel Attackers against them (#580)', () => {
+  it('brain damage, and a NET Action fewer on their next Turn only', async () => {
+    const id = await dive([p1(N.bite)]);
+    await place(id, [], { interface: 4 });
+    const { log, success, damage, netrun } = await strike(id, 3);
+    expect(log).toMatch(/^ATTACK: You 15 \(\[EXAMPLE\] Bite\) vs \[EXAMPLE\] Vex Interface 6 — HIT: 3 brain damage/);
+    expect([success, damage, netrun.netrunners![0].hp.current, netrun.net_actions_remaining, netrun.programs[0].status]).toEqual([true, 3, 27, 2, 'spent']);
+    const s = await service.endTurn(id, seq(...MISSES));
+    expect(said(s)[1]).toBe(`NETRUNNER: ${VEX} has 1 NET Action fewer this Turn (min 2)`);
+    expect(said(await service.endTurn(id, seq(...MISSES, 9, 2)), 'NETRUNNER ZAP')).toHaveLength(5);
+  });
+
+  it('a tie misses and still uses up the copy; an unreadable text is refused for free', async () => {
+    const id = await dive([p1(N.bite), mine('p2', N.riddle, { status: 'ready' })]);
+    await place(id, [], { interface: 4 });
+    const { log, netrun } = await service.attackICE(id, { id: 'p1' }, 'runner-1', seq(2, 4));
+    expect(log).toContain('vs [EXAMPLE] Vex Interface 8 — MISS');
+    expect([netrun.net_actions_remaining, netrun.programs[0].status, netrun.netrunners![0].hp.current]).toEqual([2, 'spent', 30]);
+    await refused(service.attackICE(id, { id: 'p2' }, 'runner-1', seq()), NETRUN_ERRORS.ATTACK_UNKNOWN);
+    expect((await run(id)).net_actions_remaining).toBe(2);
+  });
+
+  it('a fire burns when their Turn ends, once however often it is lit, until they are hurt enough to put it out', async () => {
+    const id = await dive([p1(N.blaze)]);
+    await place(id);
+    await strike(id, 2, 3);
+    await again(id);
+    expect((await strike(id, 1, 1)).netrun.netrunners![0]).toMatchObject({ hp: { current: 23 }, status_effects: [{ type: 'cyberdeck_fire', value: 2 }] });
+    const s = await service.endTurn(id, seq(...MISSES));
+    expect(said(s).at(-1)).toBe(`NETRUNNER: ${VEX} burns with their cyberdeck: 2 damage, 21 HP left`);
+    await setRun(id, { netrunners: [{ ...(await enemy(id)), hp: { current: 9, max: 30 } }] });
+    const out = await service.endTurn(id, seq());
+    expect(said(out).at(-1)).toBe(`NETRUNNER: ${VEX} puts out their burning cyberdeck (Meat Action)`);
+    expect(out.netrunners![0]).toMatchObject({ hp: { current: 9 }, status_effects: [] });
+  });
+
+  it('the GM is told when it burns on without the run, theirs or the runner\'s', async () => {
+    const id = await dive([p1(N.blaze)]);
+    await place(id);
+    await strike(id, 2, 3);
+    expect((await service.removeRunner(id, 'runner-1')).encounter_log.at(-1)).toContain(`${VEX}'s cyberdeck burns on: 2 HP`);
+    await place(id);
+    await again(id);
+    await service.attackICE(id, { id: 'p1' }, 'runner-2', seq(9, 2, 2, 3));
+    await setRun(id, { net_actions_remaining: 1 });
+    expect((await service.jackOutSafe(id)).encounter_log.filter((l) => l.includes('burns on'))).toHaveLength(2);
+  });
+
+  it('lowered STATs are on their combatant: attack, dodge and Initiative of the fight use them', async () => {
+    const id = await dive([p1(N.wither)]);
+    const vex = fight(id, 'player');
+    await service.placeRunner(id, { name: VEX });
+    await strike(id, 1, 5, 2);
+    const row = encounters.getActive(id)!.combatants.find((c) => c.id === vex)!;
+    expect(row.timed_penalties.map((p) => [p.stat, p.value, p.label])).toEqual([['INT', 1, N.wither], ['REF', 5, N.wither], ['DEX', 2, N.wither]]);
+    expect(row.stats.REF).toBe(7); // the sheet stays
+    expect((await enemy(id)).timed_penalties).toHaveLength(3);
+    await again(id);
+    await strike(id, 2, 3, 2); // the same copy: the higher value stays
+    expect((await enemy(id)).timed_penalties!.map((p) => p.value)).toEqual([2, 5, 2]);
+  });
+
+  it('lowered before they had a combatant: the row gets it when they are tied to it', async () => {
+    const id = await dive([p1(N.wither)]);
+    await place(id);
+    await strike(id, 1, 4, 2);
+    const vex = fight(id, 'player');
+    await service.placeRunner(id, { name: VEX });
+    expect(encounters.getActive(id)!.combatants.find((c) => c.id === vex)!.timed_penalties.map((p) => p.value)).toEqual([1, 4, 2]);
+  });
+
+  it('held they have no safe way out until it is over', async () => {
+    const id = await dive([p1(N.glue)]);
+    await place(id);
+    await strike(id, 1);
+    expect((await enemy(id)).status_effects).toMatchObject([{ type: 'movement_locked' }]);
+    const ws = await world(id);
+    expect((await service.removeRunner(id, 'runner-1')).encounter_log.at(-1)).toContain('unsafe Jack Out');
+    await writeJsonAtomic(wsPath(id), ws, dir);
+    for (let i = 0; i < 3; i++) await service.endTurn(id, seq(...MISSES));
+    expect((await enemy(id)).status_effects).toEqual([]);
+    expect((await service.removeRunner(id, 'runner-1')).encounter_log.at(-1)).toBe(`NETRUNNER: ${VEX} is out of the Architecture`);
+  });
+
+  it.each([['player', 1], ['vex', 2]] as const)('with the %s first the effects count from their next Turn, in Round %i', async (first, turn) => {
+    const id = await dive([p1(N.glue), mine('p2', N.bite, { status: 'ready' })]);
+    fight(id, first, { Interface: 4 });
+    await service.placeRunner(id, { name: VEX });
+    if (first === 'vex') await next(id, seq());
+    await strike(id, 1); // for one Round
+    await service.attackICE(id, { id: 'p2' }, 'runner-1', seq(9, 2, 3));
+    expect((await enemy(id)).status_effects).toMatchObject([{ type: 'movement_locked', expires_turn: turn + 1 }, { type: 'net_actions_penalty' }]);
+    await next(id, seq(...MISSES)); // two Zaps instead of three
+    expect(await run(id)).toMatchObject({ turn_number: turn });
+    expect((await enemy(id)).status_effects).toMatchObject([{ type: 'movement_locked' }]);
+    await next(id, seq());
+    if (first === 'vex') await next(id, seq(...MISSES, 9, 2));
+    expect((await enemy(id)).status_effects).toEqual([]);
+  });
+
+  it('a destroyed program; their Backup Drive takes it away instead; with none installed the attack is refused for free', async () => {
+    const id = await dive([p1(N.wipe)]);
+    await place(id, [N.shield]);
+    const { netrun, log } = await strike(id, 0);
+    expect(log).toContain(`HIT: Destroyed ${N.shield}`);
+    expect(netrun.netrunners![0].programs.map((p) => p.status)).toEqual(['destroyed']);
+    await again(id);
+    await refused(strike(id), NETRUN_ERRORS.RUNNER_NO_WIPE);
+    expect((await run(id)).net_actions_remaining).toBe(3);
+    await service.removeRunner(id, 'runner-1');
+    await place(id, [N.shield], { hardware: [SYN_HARDWARE.drive.name] });
+    const saved = await service.attackICE(id, { id: 'p1' }, 'runner-2', seq(9, 2, 0));
+    expect(saved.log).toContain(`${N.shield} is saved in their ${SYN_HARDWARE.drive.name}`);
+    expect(saved.netrun.netrunners!.at(-1)!.programs).toEqual([]);
+  });
+
+  it('thrown out they are out, their combatant stays; a KRASH Barrier holds them, insulation keeps the deck cold', async () => {
+    const id = await dive([p1(N.boot)]);
+    const vex = fight(id, 'player');
+    await service.placeRunner(id, { name: VEX });
+    expect((await strike(id)).netrun.netrunners![0]).toMatchObject({ status: 'out', hp: { current: 30 } });
+    expect(await enemy(id)).toMatchObject({ status: 'out' });
+    expect(encounters.getActive(id)!.combatants.find((c) => c.id === vex)).toMatchObject({ defeated: false });
+    const other = await dive([p1(N.boot), mine('p2', N.blaze, { status: 'ready' })]);
+    await place(other, [], { hardware: [SYN_HARDWARE.barrier.name, SYN_HARDWARE.insulated.name] });
+    const held = await strike(other);
+    expect(held.log).toContain(`${SYN_HARDWARE.barrier.name}: no forced Jack Out`);
+    expect(held.netrun.netrunners![0].status).toBe('active');
+    const cold = await service.attackICE(other, { id: 'p2' }, 'runner-1', seq(9, 2, 2, 3));
+    expect(cold.log).toContain('does not catch fire');
+    expect(cold.netrun.netrunners![0]).toMatchObject({ hp: { current: 25 } });
+    expect(cold.netrun.netrunners![0].status_effects ?? []).toEqual([]);
+  });
+
+  it('their Flak, Shield and Armor count', async () => {
+    const id = await dive([p1(N.bite)]);
+    await place(id, [N.flak]);
+    await theyRun(id);
+    expect((await strike(id, 3)).log).toContain(`You 13 (${N.bite}, ATK 0: ${N.flak})`);
+    const two = await dive([p1(N.bite)]);
+    await place(two, [N.shield]);
+    await theyRun(two);
+    const stopped = await strike(two, 6);
+    expect(stopped.log).toContain(`${N.shield} stops it and is Derezzed`);
+    expect(stopped.netrun.netrunners![0]).toMatchObject({ hp: { current: 30 }, programs: [{ status: 'derezzed' }] });
+    const three = await dive([p1(N.bite)]);
+    await place(three, [N.armor]);
+    await theyRun(three);
+    expect((await strike(three, 6)).netrun.netrunners![0].hp.current).toBe(28);
+  });
+
+  it('hardware comes from the catalog', async () => {
+    const id = await dive();
+    await refused(place(id, [], { hardware: [N.bite] }), NETRUN_ERRORS.RUNNER_HARDWARE);
+    await expect(place(id, [], { hardware: ['[EXAMPLE] Unknown'] })).rejects.toMatchObject({ statusCode: 404 });
+    expect((await place(id, [], { hardware: [SYN_HARDWARE.drive.name] })).netrunners![0].hardware).toEqual([SYN_HARDWARE.drive.name]);
+  });
+});
+
+describe('own Black ICE against them (#580, Core PDF p.206-208, FAQ p.9)', () => {
+  const hound = (type: keyof typeof SYN_ICE, over: Partial<ActiveProgram> = {}) => mine('p1', SYN_ICE[type].name, { type: 'black_ice', status: 'ready', ...over });
+  const ofIce = (s: NetrunState) => s.encounter_log.filter((l) => /^(YOUR ICE|TRAP|UNSAFE)/.test(l));
+  /** Sent at them; at the top of the Round it hits, then they Zap and miss. */
+  const sentAt = async (type: keyof typeof SYN_ICE, dice: number[], { programs = [] as string[], zaps = true } = {}) => {
+    const id = await dive([hound(type)]);
+    await place(id, programs);
+    const { netrun } = await service.rezzProgram(id, { id: 'p1' });
+    expect(netrun.programs[0].sent).toEqual({ target: 'runner-1', met: 2 });
+    const rng = seq(9, 2, ...dice, ...(zaps ? MISSES : []));
+    const s = await service.endTurn(id, rng);
+    expect(rng.left()).toBe(0);
+    return { id, s, them: s.netrunners![0], line: ofIce(s).at(-1)! };
+  };
+
+  it('Raven, Wisp, Hellhound: brain damage, fewer NET Actions, a fire in the same Round', async () => {
+    const raven = await sentAt('raven', [3]);
+    expect(raven.line).toMatch(new RegExp(`^YOUR ICE: Raven ATK 11 vs \\[EXAMPLE\\] Vex Interface 3 — HIT`));
+    expect(raven.them.hp.current).toBe(27);
+    const wisp = await sentAt('wisp', [4]);
+    expect(wisp.them.hp.current).toBe(26);
+    expect(said(wisp.s)).toContain(`NETRUNNER: ${VEX} has 1 NET Action fewer this Turn (min 2)`);
+    expect((await sentAt('hellhound', [2, 2])).them).toMatchObject({ hp: { current: 24 }, status_effects: [{ type: 'cyberdeck_fire' }] });
+  });
+
+  it('Scorpion, Liche, Asp, Skunk: lowered STATs, a destroyed program, and nothing to slide from', async () => {
+    expect((await sentAt('scorpion', [5])).them.timed_penalties).toMatchObject([{ stat: 'MOVE', value: 5 }]);
+    expect((await sentAt('liche', [1, 2, 3])).them.timed_penalties).toMatchObject([{ stat: 'INT', value: 1 }, { stat: 'REF', value: 2 }, { stat: 'DEX', value: 3 }]);
+    expect((await sentAt('asp', [0], { programs: [N.shield] })).them.programs).toMatchObject([{ status: 'destroyed' }]);
+    expect((await sentAt('skunk', [])).them).toMatchObject({ hp: { current: 30 }, status: 'active' });
+  });
+
+  it('Kraken holds them for their Turn; Giant throws them out before it', async () => {
+    const kraken = await sentAt('kraken', [1, 2, 3]);
+    expect(kraken.them).toMatchObject({ hp: { current: 24 }, status_effects: [{ type: 'movement_locked' }] });
+    const giant = await sentAt('giant', [1, 2, 3], { zaps: false });
+    expect(giant.them).toMatchObject({ hp: { current: 24 }, status: 'out' });
+    expect(iceQueue(giant.s, null)).toEqual([]);
+  });
+
+  it('Anti-Program Black ICE destroys a running program, and finds nothing when none runs', async () => {
+    const idle = await dive([hound('killer')]);
+    await place(idle);
+    await service.rezzProgram(idle, { id: 'p1' });
+    expect(ofIce(await service.endTurn(idle, seq(...MISSES))).at(-1)).toContain('finds no program of');
+    const id = await dive([hound('killer')]);
+    await place(id, [N.shield]);
+    await theyRun(id);
+    await service.rezzProgram(id, { id: 'p1' });
+    const s = await service.endTurn(id, seq(0, 9, 2, 6, 6, ...MISSES));
+    expect(ofIce(s).at(-1)).toContain(`vs ${VEX}'s ${N.shield} DEF 5 — HIT`);
+    expect(s.netrunners![0].programs[0]).toMatchObject({ status: 'destroyed' });
+  });
+
+  it('a hunter of Netrunners finds them past Black ICE, and is not sent at Black ICE when asked to', async () => {
+    const skunk: ICENode = { name: SYN_ICE.skunk.name, type: 'skunk', status: 'active', ...synIceNodeStats('skunk') };
+    const id = await dive([hound('wisp')], {}, [{ ice: [skunk] }]);
+    await refused(service.rezzProgram(id, { id: 'p1' }), NETRUN_ERRORS.ICE_PERSONNEL);
+    await place(id);
+    const near = (await run(id)).floors[0].ice[0].id!;
+    await refused(service.rezzProgram(id, { id: 'p1' }, near), NETRUN_ERRORS.ICE_PERSONNEL);
+    expect((await run(id)).net_actions_remaining).toBe(3);
+    expect((await service.rezzProgram(id, { id: 'p1' })).program.sent!.target).toBe('runner-1');
+  });
+
+  it('in wait on the floor it springs on one who comes in, and hunts them from then on', async () => {
+    const id = await dive([hound('wisp', { status: 'rezzed', lies_on: '0' })]);
+    const s = await service.placeRunner(id, { name: VEX, interface: 1, hp: 30 }, seq(9, 2, 4));
+    expect(ofIce(s)[0]).toMatch(/^TRAP: Wisp SPD 14 vs \[EXAMPLE\] Vex Interface 3 — HIT/);
+    expect(s.netrunners![0].hp.current).toBe(26);
+    expect(s.programs[0]).toMatchObject({ sent: { target: 'runner-1' } });
+    expect(s.programs[0].lies_on).toBeUndefined();
+    const other = await dive([hound('wisp', { status: 'rezzed', lies_on: '0' })]);
+    const seen = await service.placeRunner(other, { name: VEX, interface: 3, hp: 30 }, seq(2, 4)); // 7 against 7
+    expect(ofIce(seen)[0]).toContain('NO FREE HIT');
+  });
+
+  it('Anti-Program Black ICE in wait springs only once they run a program', async () => {
+    const id = await dive([hound('killer', { status: 'rezzed', lies_on: '0' })]);
+    await place(id, [N.shield]);
+    expect(ofIce(await run(id))).toEqual([]);
+    await service.endTurn(id, seq(9, 2)); // the Shield runs, one Zap
+    const s = await service.endTurn(id, seq(9, 2, 0, 1, 1, 0, 2, 9, ...MISSES)); // the trap hits for 2, then its own Turn misses
+    expect(ofIce(s)[0]).toMatch(/^TRAP: Killer SPD 18 .*HIT/);
+    expect(s.netrunners![0].programs[0].rez!.current).toBe(5);
+  });
+
+  it('jacking out unsafely they take what hunts them once, at 0 HP too; safely nothing', async () => {
+    const hunted = async (over: object = {}) => {
+      const id = await dive([hound('wisp')]);
+      await place(id, [], over);
+      await service.rezzProgram(id, { id: 'p1' });
+      return id;
+    };
+    const s = await service.removeRunner(await hunted(), 'runner-1', { safe: false }, seq(5));
+    expect(ofIce(s).at(-1)).toMatch(/^UNSAFE JACK OUT: \[EXAMPLE\] Vex/);
+    expect(s.netrunners![0]).toMatchObject({ status: 'out', hp: { current: 25 } });
+    expect(ofIce(await service.removeRunner(await hunted(), 'runner-1', {}, seq()))).toHaveLength(1);
+    const dying = await hunted(); // Mortally Wounded is alive: the book makes no exception
+    await setRun(dying, { netrunners: [{ ...(await enemy(dying)), hp: { current: 0, max: 30 } }] });
+    expect(ofIce(await service.removeRunner(dying, 'runner-1', { safe: false }, seq(5))).at(-1)).toMatch(/^UNSAFE JACK OUT/);
+  });
+
+  it('a stored fire with an unusable value never blocks a Turn, and ending the run says who still burns', async () => {
+    const id = await dive([]);
+    await place(id, [], { hp: 30 });
+    const burning = async (value: number) => setRun(id, { netrunners: [{ ...(await enemy(id)), status_effects: [{ type: 'cyberdeck_fire', source: 's', value }] }] });
+    await burning(2.5);
+    const s = await service.endTurn(id, seq(...MISSES, ...MISSES, ...MISSES));
+    expect(s.netrunners![0].hp.current).toBe(28);
+    expect((await service.endDive(id)).encounter_log.at(-1)).toContain('burns on');
+  });
+
+  it('a combatant takes it on their row, also when it throws them out', async () => {
+    const id = await dive([hound('giant')]);
+    const vex = fight(id, 'player');
+    await service.placeRunner(id, { name: VEX });
+    await service.rezzProgram(id, { id: 'p1' });
+    expect(iceQueue(await run(id), 16)).toEqual([expect.objectContaining({ id: 'p1', initiative: 17, own: true })]);
+    await next(id, seq(...MISSES));
+    await next(id, seq(9, 2, 1, 2, 3)); // Round 2: the Giant acts first
+    expect(encounters.getActive(id)!.combatants.find((c) => c.id === vex)!.hp.current).toBe(24);
+    expect(await enemy(id)).toMatchObject({ status: 'out' });
+    await next(id, seq()); // no Turn in the NET any more
+  });
+
+  it('a catalog row that goes missing during the run is a line in the log', async () => {
+    const id = await dive([hound('wisp')]);
+    await place(id);
+    await service.rezzProgram(id, { id: 'p1' });
+    vi.spyOn(gds, 'getProgramByName').mockReturnValue(undefined);
+    expect(ofIce(await service.endTurn(id, seq(...MISSES))).at(-1)).toContain('data is missing');
   });
 });

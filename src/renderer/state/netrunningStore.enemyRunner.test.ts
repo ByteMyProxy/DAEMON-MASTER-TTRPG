@@ -35,11 +35,11 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe('fences', () => {
   it('netrunner_enters posts only what the GM gave', async () => {
-    await dispatchNetrunAction(A, { action: 'netrunner_enters', payload: { name: 'V', interface: 4, hp: 30, programs: ['P'], combatant_id: 'c1' } });
+    await dispatchNetrunAction(A, { action: 'netrunner_enters', payload: { name: 'V', interface: 4, hp: 30, programs: ['P'], hardware: ['H'], combatant_id: 'c1' } });
     await dispatchNetrunAction(A, { action: 'netrunner_enters', payload: { name: 'V', hp: null } });
     await dispatchNetrunAction(A, { action: 'netrunner_enters', payload: { name: 7 } });
     expect(api.post.mock.calls).toEqual([
-      [`/api/netrunning/netrunner/${A}`, { name: 'V', interface: 4, hp: 30, programs: ['P'], combatantId: 'c1' }], [`/api/netrunning/netrunner/${A}`, { name: 'V' }],
+      [`/api/netrunning/netrunner/${A}`, { name: 'V', interface: 4, hp: 30, programs: ['P'], hardware: ['H'], combatantId: 'c1' }], [`/api/netrunning/netrunner/${A}`, { name: 'V' }],
     ]);
     expect(reads('netrunning/status')).toBe(2);
   });
@@ -50,6 +50,10 @@ describe('fences', () => {
     expect(api.delete.mock.calls.map(([url]) => url)).toEqual(Array(2).fill(`/api/netrunning/netrunner/${A}/runner-1`));
     for (const payload of [{ id: 'runner-9' }, { id: '../x' }, { name: 'x' }, {}]) await dispatchNetrunAction(A, { action: 'netrunner_leaves', payload });
     expect(api.delete).toHaveBeenCalledTimes(2);
+    useCombatStore.setState({ encounter: encounter(30) });
+    await dispatchNetrunAction(A, { action: 'netrunner_leaves', payload: { id: 'runner-1', safe: false } });
+    expect(api.delete.mock.calls.at(-1)![0]).toBe(`/api/netrunning/netrunner/${A}/runner-1?safe=false`);
+    expect(reads('/api/game/encounter')).toBeGreaterThan(0); // what they took on the way out is on their row
   });
 });
 

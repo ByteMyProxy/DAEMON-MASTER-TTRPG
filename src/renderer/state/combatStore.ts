@@ -5,6 +5,7 @@ import type {
   TreatInjuryResult, RestResult, StabilizeResult, ShieldRepairResult, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
 import { initiativeRef } from '@shared/combat/rules';
+import { timedPenaltyLines } from '@shared/combat/timedPenalties';
 import { TURN_ERRORS } from '@shared/combat/combatants';
 import type { AttackKind } from '@shared/combat/rules';
 import type { RequestTerm } from '@shared/dice/modifiers';
@@ -82,6 +83,8 @@ export interface QueueRow {
   isActive: boolean;
   /** Unrolled and without a REF: Initiative cannot be rolled until the GM adds one. */
   refMissing: boolean;
+  /** #580: STATs of an NPC lowered for an hour. */
+  lowered: string[];
 }
 
 /**
@@ -101,6 +104,7 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     hp: c.hp ?? { current: 0, max: 0 },
     isActive: c.id === view.active_combatant_id,
     refMissing: c.initiative === null && initiativeRef(c.stats) === null,
+    lowered: timedPenaltyLines(c.timed_penalties ?? []),
   });
   const out: QueueRow[] = [];
   const seen = new Set<string>();

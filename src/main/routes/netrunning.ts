@@ -4,7 +4,7 @@ import { NET_RATING_ERROR, NetrunningService } from '../services/netrunning/Netr
 import { ValidationError } from '../../shared/errors.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import { ICE_ID_RE, isFoeId, isNetRating, isRunnerId } from '../../shared/types/netrun.js';
-import { INTERFACE_RANK_MAX, MAX_PROGRAMS } from '../../shared/netrunning/rules.js';
+import { INTERFACE_RANK_MAX, MAX_PROGRAMS, MAX_RUNNER_HARDWARE } from '../../shared/netrunning/rules.js';
 import { COMBATANT_LIMITS } from '../../shared/combat/combatants.js';
 import { VIRUS_LIMITS, isFloorAbility, readVirusOffer } from '../../shared/netrunning/abilities.js';
 import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta, NetRating } from '../../shared/types/netrun.js';
@@ -357,7 +357,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
-      const { name, interface: rank, hp, programs, combatantId } = (req.body ?? {}) as Record<string, unknown>;
+      const { name, interface: rank, hp, programs, hardware, combatantId } = (req.body ?? {}) as Record<string, unknown>;
       validateString(name, 'Name', 100);
       const within = (value: unknown, label: string, max: number): number | undefined => {
         if (value === undefined) return undefined;
@@ -367,24 +367,27 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const interfaceRank = within(rank, 'interface', INTERFACE_RANK_MAX);
       const hitPoints = within(hp, 'hp', COMBATANT_LIMITS.hpMax[1]);
       if (combatantId !== undefined && !(typeof combatantId === 'string' && isValidUUID(combatantId))) throw new ValidationError('Invalid combatant');
-      if (programs !== undefined) {
-        if (!Array.isArray(programs) || programs.length > MAX_PROGRAMS) throw new ValidationError(`programs must be a list of at most ${MAX_PROGRAMS} names`);
-        programs.forEach((p) => validateString(p, 'Program name', 100));
-      }
-      const state = await service.placeRunner(campaignId, { name, interface: interfaceRank, hp: hitPoints, programs, combatantId });
+      const names = (value: unknown, label: string, max: number): string[] | undefined => {
+        if (value === undefined) return undefined;
+        if (!Array.isArray(value) || value.length > max) throw new ValidationError(`${label} must be a list of at most ${max} names`);
+        return value.map((n) => { validateString(n, `${label} name`, 100); return n as string; });
+      };
+      const state = await service.placeRunner(campaignId, {
+        name, interface: interfaceRank, hp: hitPoints, programs: names(programs, 'programs', MAX_PROGRAMS), hardware: names(hardware, 'hardware', MAX_RUNNER_HARDWARE), combatantId,
+      });
       res.status(201).json({ netrun_state: state });
     } catch (error) {
       next(error);
     }
   });
 
-  // DELETE /netrunner/:campaignId/:runnerId - they jacked out, died or were left behind (`netrunner_leaves` fence)
+  // DELETE /netrunner/:campaignId/:runnerId - they jacked out (?safe=false: unsafely), died or were left behind (`netrunner_leaves` fence)
   router.delete('/netrunner/:campaignId/:runnerId', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId, runnerId } = req.params;
       validateCampaignId(campaignId);
       if (!isRunnerId(runnerId)) throw new ValidationError('Invalid Netrunner id');
-      res.json({ netrun_state: await service.removeRunner(campaignId, runnerId) });
+      res.json({ netrun_state: await service.removeRunner(campaignId, runnerId, { safe: req.query.safe !== 'false' }) });
     } catch (error) {
       next(error);
     }

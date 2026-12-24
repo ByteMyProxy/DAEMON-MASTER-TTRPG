@@ -1,3 +1,4 @@
+import type { TimedPenalty } from '../combat/timedPenalties.js';
 // ICE Classification (Cyberpunk Red) — RAG/PDF-verified:
 // Anti-Personnel ICE: targets Netrunner's brain/stats (Raven, Wisp, Scorpion, Asp, Skunk, Hellhound, Liche, Kraken, Giant)
 // Anti-Program ICE: targets cyberdeck programs (Dragon, Killer, Sabertooth)
@@ -135,6 +136,9 @@ export interface EnemyRunner {
   met: number;                                  // the place in the Initiative Queue without an Initiative of their own
   combatant?: { encounter: string; id: string }; // their row in the combat tracker
   acted?: string;                               // the Round they took their Turn in
+  hardware?: string[];                          // what is built into their cyberdeck (#580)
+  status_effects?: NetStatusEffect[];           // a burning deck, a hold, fewer NET Actions
+  timed_penalties?: TimedPenalty[];             // STATs lowered for an hour; the combatant's own while `combatant` is set
 }
 
 /** A piece of cyberdeck hardware in a run (#571): never a program, so nothing in the NET can hit it. */

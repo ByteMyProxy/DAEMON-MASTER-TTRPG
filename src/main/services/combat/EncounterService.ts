@@ -29,6 +29,7 @@ import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '..
 import type { QueueEntry } from '../../../shared/combat/rules.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
 import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
+import { addTimedPenalties, readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { defaultRng, rollPool } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import { sumModifiers } from '../../../shared/dice/modifiers.js';
@@ -65,6 +66,7 @@ interface CombatantRow {
   initiative_roll: unknown;
   weapons: unknown;
   armor_penalty: unknown;
+  timed_penalties: unknown;
 }
 
 /** The active encounter's turn state as stored (`active` raw, possibly naming no row). */
@@ -151,10 +153,16 @@ function mergeWeapons(stored: NpcWeapons, input: Partial<Record<NpcWeaponKind, W
 /** #649: stored penalty, an integer -10..0; anything else reads as 0. */
 const readArmorPenalty = (v: unknown): number => isIntIn(v, ARMOR_PENALTY_RANGE[0], ARMOR_PENALTY_RANGE[1]) ? v : 0;
 
-/** #649: an NPC's Initiative REF after its armor penalty, or null without a usable REF (never a default). */
-function npcRef(view: Pick<CombatantView, 'stats' | 'armor_penalty'>): number | null {
+/** #580: STATs lowered for an hour, NULL for none. */
+function readTimed(json: unknown): TimedPenalty[] {
+  if (typeof json !== 'string') return [];
+  try { return readTimedPenalties(JSON.parse(json)); } catch { return []; }
+}
+
+/** #649: an NPC's Initiative REF after what lowers it, or null without a usable REF (never a default). */
+function npcRef(view: Pick<CombatantView, 'stats' | 'armor_penalty' | 'timed_penalties'>): number | null {
   const ref = initiativeRef(view.stats);
-  return ref === null ? null : effectiveStat('REF', ref, { armorPenalty: view.armor_penalty });
+  return ref === null ? null : effectiveStat('REF', ref, { armorPenalty: view.armor_penalty, timed: view.timed_penalties });
 }
 
 /** Stored injuries: objects only (as CombatService.getInjuries), at most 22. */
@@ -231,6 +239,7 @@ function toView(row: CombatantRow): CombatantView {
   const stats = cleanCombatantStats(parseJsonObject(row.stats));
   const ref = stats.REF;
   const armorPenalty = readArmorPenalty(row.armor_penalty);
+  const timed = row.kind === 'player' ? [] : readTimed(row.timed_penalties);
   return {
     id: row.id,
     kind: row.kind === 'player' ? 'player' : 'npc',
@@ -245,8 +254,9 @@ function toView(row: CombatantRow): CombatantView {
     death_save_penalty: clampInt(row.death_save_penalty, 0, MAX_RUNNING_PENALTY),
     defeated: row.defeated === 1,
     armor_penalty: armorPenalty,
+    timed_penalties: timed,
     weapons: row.kind === 'player' ? null : readWeapons(row.weapons),
-    can_dodge: ref !== undefined && effectiveStat('REF', ref, { armorPenalty }) >= DODGE_MIN_REF,
+    can_dodge: ref !== undefined && effectiveStat('REF', ref, { armorPenalty, timed }) >= DODGE_MIN_REF,
     initiative: isInitiativeValue(row.initiative) ? row.initiative : null,
     initiative_roll: readInitiativeRoll(row.initiative_roll),
   };
@@ -288,7 +298,7 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 }
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
-  c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty`;
+  c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -384,6 +394,15 @@ export class EncounterService {
     const row = this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c WHERE c.id = ? AND c.encounter_id = ? AND c.kind = 'npc'`)
       .get(id, encounterId) as CombatantRow | undefined;
     return { active: encounter.status === 'active', npc: row ? toView(row) : null };
+  }
+
+  /** #580: lowers STATs of an NPC for an hour. A rolled Initiative stays as it is. Synchronous, inside the caller's transaction. */
+  lowerNpc(campaignId: string, encounterId: string, id: string, added: readonly TimedPenalty[]): void {
+    this.requireActive(campaignId, encounterId);
+    const row = this.combatantRow(campaignId, encounterId, id);
+    if (!row || row.kind !== 'npc') throw new NotFoundError('Combatant');
+    this.db.prepare("UPDATE encounter_combatants SET timed_penalties = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'")
+      .run(JSON.stringify(addTimedPenalties(readTimed(row.timed_penalties), added)), row.id, row.encounter_id);
   }
 
   /** 404 `Encounter` unless `encounterId` is this campaign's active encounter (an ended or foreign one included). */

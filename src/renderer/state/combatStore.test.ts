@@ -67,6 +67,9 @@ describe('queueRows (#469)', () => {
     expect(rows[0].tie_breaks).toEqual([7]);
     expect(rows[3]).toMatchObject({ initiative: null, refMissing: true, kind: 'npc' });
     expect(rows.slice(0, 3).every((r) => !r.refMissing)).toBe(true);
+    expect(rows[3].lowered).toEqual([]);
+    const hurt = { ...view, combatants: view.combatants.map((c) => ({ ...c, timed_penalties: [{ stat: 'DEX' as const, value: 3, source: 's', label: '[EXAMPLE] Scrub' }] })) };
+    expect(queueRows(hurt)[3].lowered).toEqual(['DEX -3 ([EXAMPLE] Scrub)']);
     expect(queueRows(null)).toEqual([]);
   });
 

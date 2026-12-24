@@ -88,7 +88,7 @@ export interface EffectiveStatContext {
   humanity?: number | null;
   /** BODY effects of the installed, working cyberware (#487). */
   body?: readonly BodyEffect[];
-  /** STATs lowered for an hour (#570); never for an NPC. */
+  /** STATs lowered for an hour (#570, an NPC's #580). */
   timed?: readonly TimedPenalty[];
 }
 

@@ -24,19 +24,19 @@ interface ProgramLoadoutProps {
   /** Why no NET Action can be spent now, or null. */
   blocked: string | null
   busy?: boolean
-  /** The enemy the runner aims at: own Black ICE is sent at it (#578). */
-  prey?: { id?: string; name: string } | null
+  /** Whom own Black ICE of this name would be sent at (#578, #580); null: nobody in reach that it hunts. */
+  preyOf?: (name: string) => { id?: string; name: string } | null
   /** Combat goes on, so own Black ICE cannot lie in wait. */
   fighting?: boolean
   /** The name of an enemy that still runs, by its id. */
   enemyName?: (id: string) => string | undefined
-  onSwitch: (id: string, on: boolean) => void
+  onSwitch: (id: string, on: boolean, preyId?: string) => void
   slotsUsed: number
   /** Absent when the deck's slots are not known (a run from before #567). */
   totalSlots?: number
 }
 
-export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlocked, onRestore, blocked, busy, prey, fighting, enemyName, onSwitch, slotsUsed, totalSlots }: ProgramLoadoutProps) {
+export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlocked, onRestore, blocked, busy, preyOf, fighting, enemyName, onSwitch, slotsUsed, totalSlots }: ProgramLoadoutProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -46,7 +46,9 @@ export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlo
     >
       <PanelHeader label="Program Loadout" accent={totalSlots === undefined ? `${slotsUsed} SLOTS USED` : `${slotsUsed} / ${totalSlots} SLOTS`} />
       <div className="p-1 flex flex-col gap-px">
-        {programs.map((prog, i) => (
+        {programs.map((prog, i) => {
+          const prey = prog.type === 'black_ice' ? preyOf?.(prog.name) : null
+          return (
           <motion.div
             key={prog.id ?? i}
             initial={{ opacity: 0, x: -4 }}
@@ -61,10 +63,11 @@ export function ProgramLoadout({ programs, hardware = [], saved = [], restoreBlo
               prey={prey}
               fighting={fighting}
               hunted={prog.sent && enemyName?.(prog.sent.target)}
-              onSwitch={(on) => { if (prog.id) onSwitch(prog.id, on) }}
+              onSwitch={(on) => { if (prog.id) onSwitch(prog.id, on, prey?.id) }}
             />
           </motion.div>
-        ))}
+          )
+        })}
         {hardware.map((h, i) => (
           <div key={h.item_id ?? `${h.name}-${i}`} className="px-2 py-1 text-[11px] text-[#8BBFD4]">
             <div className="flex justify-between gap-2">

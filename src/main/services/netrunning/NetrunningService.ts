@@ -27,7 +27,7 @@ import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
 import { sumModifiers, type RollModifier } from '../../../shared/dice/modifiers.js';
 import type { GameDataService } from '../GameDataService.js';
 import {
-  attackDice, attackerReadable, boosterTerms, type InterfaceAbility, brainArmor, defenderThat, iceAttackProblem, iceClass, iceReadable, ownIceProblem, programOf, readPersonnelEffect, readProgramEffect,
+  attackDice, attackerReadable, boosterTerms, type InterfaceAbility, brainArmor, defenderThat, iceAttackProblem, iceClass, iceHunts, iceReadable, nothingToWipe, ownIceProblem, programOf, readPersonnelEffect, readProgramEffect, wipeable,
   type DamageDice,
 } from '../../../shared/netrunning/programEffects.js';
 import {
@@ -46,7 +46,7 @@ import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js'
 import {
   INTERFACE_RANK_MAX, NETRUN_ERRORS, activationProblem, atRest, deactivationProblem, depthDelta, encounteredIce, floorDv, floorLinks, foesInReach, freshForRound, interfaceRank, isBurning, isDemon, isLocked, moveProblem, netActionsForRank,
   passwordCloses, slideFloors, stepFloor,
-  MAX_PROGRAMS, MAX_RUNNERS, MAX_STORED_RUNNERS, activeRunners, attackerReady, isRunner, unrolledRunners, huntingIce, standingFoe, topMet, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type Foe, type ProgramTarget,
+  MAX_PROGRAMS, MAX_RUNNERS, MAX_STORED_RUNNERS, activeRunners, attackerReady, isRunner, unrolledRunners, huntingIce, standingFoe, topMet, type RunCast, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type Foe, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
 export const NET_RATING_ERROR = `difficulty must be one of: ${NET_RATINGS.join(', ')}`;
@@ -79,6 +79,7 @@ export interface RunnerInput {
   /** Only without a combatant. */
   hp?: number;
   programs?: string[];
+  hardware?: string[];
   combatantId?: string;
 }
 
@@ -134,6 +135,19 @@ function capEffects(effects: NetStatusEffect[]): NetStatusEffect[] {
   if (effects.length <= MAX_STATUS_EFFECTS) return effects;
   return [...effects].sort((a, b) => EFFECT_RANK.indexOf(a.type) - EFFECT_RANK.indexOf(b.type)).slice(0, MAX_STATUS_EFFECTS);
 }
+
+const isFire = (e: NetStatusEffect): boolean => e.type === 'cyberdeck_fire';
+
+/** The run as an enemy Netrunner's own programs would have it: for effect code that both sides share (#580). */
+const asTheirs = (run: NetrunState, { programs }: EnemyRunner): NetrunState => ({ ...run, programs });
+
+const picker = (rng: RngFn = defaultRng) => <T>(list: readonly T[]): T => list[rng(0, list.length - 1)];
+
+/** Enemy Netrunners whose cyberdeck burns on when the run no longer counts their Turns: the GM does from here (Core PDF p.369). */
+const stillBurning = ({ netrunners }: Pick<NetrunState, 'netrunners'>): string[] => activeRunners(netrunners).flatMap((r) => {
+  const fire = r.status_effects?.find(isFire);
+  return fire ? [`NETRUNNER: ${r.name}'s cyberdeck burns on: ${fire.value} HP at the end of each of their Turns until a Meat Action puts it out`] : [];
+});
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -212,6 +226,11 @@ export class NetrunningService {
     this.combatService = combatService;
   }
 
+  /** An amount every damage function takes: an integer 0-1000; a stored effect may hold anything. */
+  private static hitAmount(raw: number): number {
+    return Number.isFinite(raw) ? Math.min(MAX_HIT_AMOUNT, Math.max(0, Math.trunc(raw))) : 0;
+  }
+
   /**
    * #472: one dive hit on the player's HP (Black ICE brain damage, cyberdeck fire), inside the caller's `updateJson`
    * updater (synchronous, so HP, the tally, the log and the effects share one write). The amount is normalised (trunc,
@@ -220,7 +239,7 @@ export class NetrunningService {
    * Brain damage and fire never ablate, so there is no `finalize()`.
    */
   private hurt(campaignId: string, state: WorldState, rawAmount: number, kind: 'brain' | 'direct', log: string[], programs: readonly ActiveProgram[] = []): number {
-    let amount = Number.isFinite(rawAmount) ? Math.min(MAX_HIT_AMOUNT, Math.max(0, Math.trunc(rawAmount))) : 0;
+    let amount = NetrunningService.hitAmount(rawAmount);
     const armor = kind === 'brain' && amount > 0 ? brainArmor(programs, this.program) : null;
     if (armor) {
       const left = Math.max(0, amount - armor.value);
@@ -861,53 +880,95 @@ Every File and Control Node needs a reason to exist in this place.`;
       };
       if (caught) next = this.landHit(campaignId, state, next, ice, next.turn_number + 1, undefined, rng); // in the runner's own Turn
     }
-    return this.springTraps(next, rng);
-  }
-
-  /** What the runner's own Black ICE rolls with, from its catalog row; undefined: a gap there, so it does nothing (#252). */
-  private ownIceFacts(p: ActiveProgram): { spd: number; atk: number; dice: DamageDice } | undefined {
-    const row = this.program(p.name);
-    const dice = iceClass(row) === 'anti-program' ? attackDice(row, true) : null;
-    return dice && catalogIceStatsComplete(row?.stats) ? { spd: row!.stats!.spd!, atk: row!.stats!.atk!, dice } : undefined;
+    return this.springTraps(campaignId, next, rng);
   }
 
   /**
-   * #578: the runner's own Anti-Program Black ICE lying in wait on this floor meets an enemy program that comes to it (Core PDF
-   * p.206, FAQ p.9): enemy Black ICE that chases the runner here, the last one met first. SPD + 1d10 against its SPD + 1d10: a
-   * higher total is a hit at once. Either way it hunts that enemy from then on, on top of the queue.
+   * The runner's own Black ICE as its catalog row has it, and its dice against Black ICE and Demons (Anti-Program only);
+   * undefined: a gap there, so it does nothing (#252).
    */
-  private springTraps(netrun: NetrunState, rng?: RngFn): NetrunState {
+  private ownIceFacts(p: ActiveProgram): { node: NormalizedICENode & { id: string }; dice: DamageDice | null } | undefined {
+    const row = this.program(p.name);
+    if (!row || !p.id || !iceReadable(row) || !catalogIceStatsComplete(row.stats)) return undefined;
+    const { per, spd, atk, def, rez } = row.stats as Record<'per' | 'spd' | 'atk' | 'def' | 'rez', number>;
+    return {
+      node: { id: p.id, name: p.name, type: row.name.toLowerCase() as ICEType, status: 'active', per, spd, atk, def, rez: { current: rez, max: rez } },
+      dice: iceClass(row) === 'anti-program' ? attackDice(row, true) : null,
+    };
+  }
+
+  /**
+   * Whom Black ICE in wait on this floor meets: Anti-Program ICE an enemy program that comes to it, so Black ICE in pursuit or else a
+   * Netrunner with a program running (FAQ p.9); Anti-Personnel ICE any enemy Netrunner. The last one met first.
+   */
+  private trapPrey(run: NetrunState, own: ActiveProgram): ICENode | EnemyRunner | undefined {
+    const last = <T extends { met?: number }>(list: T[]): T[] => [...list].sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
+    const runners = last(activeRunners(run.netrunners));
+    if (iceClass(this.program(own.name)) === 'anti-personnel') return runners[0];
+    return last(run.floors.flatMap((f) => f.ice).filter(isPursuer))[0] ?? runners.find((r) => this.runningPrograms(asTheirs(run, r)).length > 0);
+  }
+
+  /**
+   * #578: the runner's own Black ICE lying in wait on this floor meets an enemy (`trapPrey`, Core PDF p.206). SPD + 1d10 against
+   * the SPD of Black ICE or the Interface of a Netrunner (#580), + 1d10: a higher total is a hit at once. Either way it hunts that
+   * enemy from then on, on top of the queue. `top`: at the top of a Round.
+   */
+  private springTraps(campaignId: string, netrun: NetrunState, rng?: RngFn, top = false): NetrunState {
     let next = netrun;
     const level = netrun.floors[netrun.current_floor]?.level;
     for (const { id } of netrun.programs.filter((p) => p.status === 'rezzed' && p.lies_on !== undefined && p.lies_on === level)) {
       if (!next.active) break;
       const own = next.programs.find((p) => p.id === id)!;
-      const prey = next.floors.flatMap((f) => f.ice).filter(isPursuer).sort((a, b) => (b.met ?? 0) - (a.met ?? 0))[0];
+      const prey = this.trapPrey(next, own);
+      if (!prey) continue;
       const facts = this.ownIceFacts(own);
-      if (!prey || (facts === undefined && iceClass(this.program(own.name)) === 'anti-personnel')) continue;
-      if (!facts || !iceStatsComplete(prey)) {
+      if (!facts || (!isRunner(prey) && !(facts.dice && iceStatsComplete(prey)))) {
         next = { ...next, encounter_log: [...next.encounter_log, `TRAP: ${own.name} does nothing, its data is missing from the catalog`] };
         continue;
       }
-      const [mine, theirs] = [facts.spd + rollD10(rng), prey.spd + rollD10(rng)];
-      const log = `TRAP: ${own.name} SPD ${mine} vs ${prey.name} SPD ${theirs} — `;
-      const sent = { ...atRest(own), sent: { target: this.nodeId(prey), met: topMet(next) + 1 } };
+      const mine = facts.node.spd + rollD10(rng);
+      const theirs = isRunner(prey) ? this.runnerRoll(prey, 0, rng) : prey.spd! + rollD10(rng);
+      const log = `TRAP: ${own.name} SPD ${mine} vs ${prey.name} ${isRunner(prey) ? 'Interface' : 'SPD'} ${theirs} — `;
+      const sent = { ...atRest(own), sent: { target: isRunner(prey) ? prey.id : this.nodeId(prey), met: topMet(next) + 1 } };
       next = { ...next, programs: next.programs.map((p) => (p.id === id ? sent : p)) };
-      next = mine > theirs ? this.ownIceHit(next, prey, facts.dice, log, rng)
-        : { ...next, encounter_log: [...next.encounter_log, `${log}NO FREE HIT`] };
+      if (mine <= theirs) next = { ...next, encounter_log: [...next.encounter_log, `${log}NO FREE HIT`] };
+      else next = isRunner(prey) ? this.ownIceEffect(campaignId, next, facts.node, prey, `${log}HIT`, top, rng) : this.ownIceHit(next, prey, facts.dice!, log, rng);
     }
     return next;
   }
 
-  /** #578: the Turn of the runner's own Black ICE: ATK + 1d10 against DEF (a Demon: Interface) + 1d10; a tie misses. */
-  private ownIceTurn(netrun: NetrunState, own: ActiveProgram, foe: ICENode | DemonNode, rng?: RngFn): NetrunState {
+  /**
+   * #578: the Turn of the runner's own Black ICE, at the top of a Round: ATK + 1d10 against DEF (a Demon: Interface) + 1d10; a tie
+   * misses. Of a Netrunner (#580) Anti-Personnel ICE goes for the person and their Interface, Anti-Program ICE for a running program.
+   */
+  private ownIceTurn(campaignId: string, netrun: NetrunState, own: ActiveProgram, foe: Foe, rng?: RngFn): NetrunState {
     const note = (text: string): NetrunState => ({ ...netrun, encounter_log: [...netrun.encounter_log, `YOUR ICE: ${own.name} ${text}`] });
     const facts = this.ownIceFacts(own);
-    if (!facts || (!isDemon(foe) && !iceStatsComplete(foe))) return note('does nothing, its data is missing from the catalog');
-    const mine = facts.atk + rollD10(rng);
+    const gap = () => note('does nothing, its data is missing from the catalog');
+    if (!facts) return gap();
+    if (isRunner(foe)) {
+      const hunted = iceClass(this.program(own.name)) === 'anti-program' ? this.runningProgram(asTheirs(netrun, foe), rng) : null;
+      if (hunted === undefined) return note(`finds no program of ${foe.name} running, nothing to attack`);
+      const def = hunted && this.program(hunted.name)?.stats?.def;
+      if (hunted && typeof def !== 'number') return note(`does nothing, the data of ${hunted.name} is missing from the catalog`);
+      const attack = facts.node.atk + rollD10(rng);
+      const defence = typeof def === 'number' ? def + rollD10(rng) : this.runnerRoll(foe, 0, rng);
+      const line = `ATK ${attack} vs ${foe.name}${hunted ? `'s ${hunted.name} DEF` : ' Interface'} ${defence} — `;
+      return attack > defence ? this.ownIceEffect(campaignId, netrun, facts.node, foe, `YOUR ICE: ${own.name} ${line}HIT`, true, rng, hunted?.id) : note(`${line}MISS`);
+    }
+    if (!facts.dice || (!isDemon(foe) && !iceStatsComplete(foe))) return gap();
+    const mine = facts.node.atk + rollD10(rng);
     const theirs = (isDemon(foe) ? foe.interface : foe.def) + rollD10(rng);
     const line = `ATK ${mine} vs ${foe.name} ${isDemon(foe) ? 'Interface' : 'DEF'} ${theirs} — `;
     return mine > theirs ? this.ownIceHit(netrun, foe, facts.dice, `YOUR ICE: ${own.name} ${line}`, rng) : note(`${line}MISS`);
+  }
+
+  /** #580: what the runner's own Black ICE does to an enemy Netrunner: the same effect it has on the runner (Core PDF p.206-208). */
+  private ownIceEffect(
+    campaignId: string, netrun: NetrunState, ice: NormalizedICENode & { id: string }, enemy: EnemyRunner, prefix: string, top: boolean, rng?: RngFn, targetId?: string,
+  ): NetrunState {
+    const hit = this.applyICEHitEffect(ice, asTheirs(netrun, enemy), this.enemyNextTurn(campaignId, netrun, enemy, top), rng, targetId);
+    return this.applyHitToRunner(campaignId, netrun, enemy.id, hit, ice, prefix, rng);
   }
 
   /** The dice of own Black ICE off an enemy's REZ. At 0 a program is Destroyed (Core PDF p.206); a Demon is Derezzed (p.213). */
@@ -950,7 +1011,7 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   /** Puts a node on top of the queue: one above the last one met. One that was met already keeps its place unless `again`. */
-  private withMet(run: Pick<NetrunState, 'floors' | 'programs' | 'netrunners'>, id: string, again = false): NetFloor[] {
+  private withMet(run: RunCast, id: string, again = false): NetFloor[] {
     const top = topMet(run);
     return run.floors.map((f) => ({ ...f, ice: f.ice.map((ic) => ic.id === id && (again || ic.met === undefined) ? { ...ic, met: top + 1 } : ic) }));
   }
@@ -1022,7 +1083,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    * can force another exit.
    */
   private leaveUnsafely(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn, thrownOutBy?: string): NetrunState {
-    let next: NetrunState = { ...netrun, ...this.ended(campaignId), encounter_log: [...netrun.encounter_log, 'Jacked out (unsafe).'] };
+    let next: NetrunState = { ...netrun, ...this.ended(campaignId), encounter_log: [...netrun.encounter_log, 'Jacked out (unsafe).', ...stillBurning(netrun)] };
     for (const ice of encounteredIce(netrun.floors)) {
       if (ice.id !== thrownOutBy) next = this.landHit(campaignId, state, next, ice, next.turn_number + 1, 'UNSAFE JACK OUT', rng);
     }
@@ -1152,7 +1213,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         // 3d6 brain damage; until the end of the next Turn no way down and no safe Jack Out
         rawBrainDmg = rollNd6(3);
         newStatusEffects.push({ type: 'movement_locked', value: 1, expires_turn: nextTurn + 1, source });
-        logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — no deeper floor and no safe Jack Out until the end of your next Turn`);
+        logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — no deeper floor and no safe Jack Out until the end of the next Turn`);
         break;
       }
       case 'giant': {
@@ -1198,7 +1259,8 @@ Every File and Control Node needs a reason to exist in this place.`;
       const refused = program && problem(program);
       if (refused) throw new ConflictError(refused);
       const row = program && this.program(program.name);
-      const dice = program ? attackDice(row, !enemy)! : ZAP_DICE;
+      const effect = enemy ? readPersonnelEffect(row) : null; // Anti-Personnel (#580): no damage dice of its own here
+      const dice = program && !effect ? attackDice(row, !enemy)! : ZAP_DICE;
       const spent = this.spend(campaignId, run);
 
       const flak = enemy && program ? defenderThat(enemy.programs, 'flak', this.program) : undefined;
@@ -1209,18 +1271,19 @@ Every File and Control Node needs a reason to exist in this place.`;
       ];
       const modifier = sumModifiers(terms);
       const roll = rollPool(0, run.interface_rank, modifier, rng);
-      const prey = enemy && program ? programOf(enemy, this.program)! : undefined;
+      const prey = enemy && program && !effect ? programOf(enemy, this.program)! : undefined;
       const iceRoll = prey ? this.program(prey.name)!.stats!.def! + rollD10(rng)
         : isRunner(foe) ? this.runnerRoll(foe, 0, rng)
         : (isDemon(foe) ? foe.interface : foe.def) + rollD10(rng);
       const success = roll.total > iceRoll;
-      const damage = success ? rollDice(dice.count, dice.sides, rng).total : undefined;
-      const hit = isRunner(foe) ? this.hitRunner(campaignId, run, foe, damage ?? 0, prey) : this.hitFoe(run, foe, damage ?? 0);
-      const log = `${program ? 'ATTACK' : 'ZAP'}: You ${roll.total}${program ? ` (${program.name}${flak ? `, ATK 0: ${flak.name}` : ''})` : ''} vs ${foe.name}${prey ? `'s ${prey.name}` : ''} ${
-        prey || (!isDemon(foe) && !isRunner(foe)) ? 'DEF' : 'Interface'} ${iceRoll} — `
-        + (success ? `HIT — ${dice.count}d${dice.sides}: ${hit.log}` : 'MISS');
+      const damage = success && !effect ? rollDice(dice.count, dice.sides, rng).total : undefined;
+      const line = `${program ? 'ATTACK' : 'ZAP'}: You ${roll.total}${program ? ` (${program.name}${flak ? `, ATK 0: ${flak.name}` : ''})` : ''} vs ${foe.name}${prey ? `'s ${prey.name}` : ''} ${
+        prey || (!isDemon(foe) && !isRunner(foe)) ? 'DEF' : 'Interface'} ${iceRoll} — `;
+      const effected = enemy && program && row && effect && success ? this.runPersonnel(campaignId, run, enemy, program, row, `${line}HIT`, rng) : null;
+      const hit = effected ?? (isRunner(foe) ? this.hitRunner(campaignId, run, foe, damage ?? 0, prey) : this.hitFoe(run, foe, damage ?? 0));
+      const log = effected?.log ?? line + (success ? `HIT — ${dice.count}d${dice.sides}: ${hit.log}` : 'MISS');
       result = {
-        success, damage, ice_status: success ? hit.down : undefined, log, iceRoll, playerTotal: roll.total,
+        success, damage: effected ? effected.damage : damage, ice_status: success ? hit.down : undefined, log, iceRoll, playerTotal: roll.total,
         roll: { ...roll, modifier, applied_modifiers: terms },
       };
 
@@ -1229,10 +1292,21 @@ Every File and Control Node needs a reason to exist in this place.`;
         ...spent,
         // An Attacker is used up for the Round, hit or miss
         programs: run.programs.map((p) => p === program ? this.used({ ...p, status: 'spent' }) : p),
-        encounter_log: [...run.encounter_log, log],
+        encounter_log: effected ? effected.run.encounter_log : [...run.encounter_log, log],
       };
     });
     return { ...result, netrun };
+  }
+
+  /** #580: a hit with an Anti-Personnel Attacker on an enemy Netrunner. The first new log line says what it did. */
+  private runPersonnel(
+    campaignId: string, run: NetrunState, enemy: EnemyRunner, { id, name }: ActiveProgram, row: NetrunnerProgram, prefix: string, rng?: RngFn,
+  ): { run: NetrunState; log: string; damage?: number; down?: undefined } {
+    const source = { id: id ?? name, name };
+    const hit = this.personnelHit(asTheirs(run, enemy), row, source.id, this.enemyNextTurn(campaignId, run, enemy), picker(rng), rng);
+    const after = this.applyHitToRunner(campaignId, run, enemy.id, hit, source, prefix, rng);
+    const lost = enemy.hp.current - (after.netrunners?.find((r) => r.id === enemy.id)?.hp.current ?? enemy.hp.current);
+    return { run: after, log: after.encounter_log[run.encounter_log.length], ...(lost > 0 ? { damage: lost } : {}) };
   }
 
   /** What damage does to Black ICE or a Demon. */
@@ -1251,13 +1325,103 @@ Every File and Control Node needs a reason to exist in this place.`;
       const { program, log } = this.wornDown(prey, damage);
       return { run: this.withRunner(run, foe.id, { programs: foe.programs.map((p) => (p === prey ? program : p)) }), log };
     }
-    const armor = brainArmor(foe.programs, this.program);
-    const dealt = Math.max(0, damage - (armor?.value ?? 0));
-    const current = foe.combatant && dealt > 0 ? this.combatService.brainHitNpc(campaignId, foe.combatant.id, dealt) : Math.max(0, foe.hp.current - dealt);
+    const { run: after, dealt, armor, left } = this.hurtRunner(campaignId, run, foe, damage, 'brain');
+    return { run: after, log: `${dealt} brain damage${armor ? ` (${armor})` : ''}, ${left}` };
+  }
+
+  /** Damage to the HP of an enemy Netrunner, a combatant's in the tracker: to the brain, lowered by their running Armor, or `direct` from a fire. */
+  private hurtRunner(campaignId: string, run: NetrunState, foe: EnemyRunner, rawAmount: number, kind: 'brain' | 'direct'): { run: NetrunState; dealt: number; armor?: string; left: string } {
+    const amount = NetrunningService.hitAmount(rawAmount);
+    const armor = kind === 'brain' ? brainArmor(foe.programs, this.program) : null;
+    const dealt = Math.max(0, amount - (armor?.value ?? 0));
+    const current = foe.combatant && dealt > 0 ? this.combatService.netHitNpc(campaignId, foe.combatant.id, dealt, kind) : Math.max(0, foe.hp.current - dealt);
     return {
-      run: this.withRunner(run, foe.id, { hp: { ...foe.hp, current } }),
-      log: `${dealt} brain damage${armor ? ` (${armor.name}: ${damage} → ${dealt})` : ''}, ${current} HP left${current === 0 ? ` — ${foe.name} is Mortally Wounded` : ''}`,
+      run: this.withRunner(run, foe.id, { hp: { ...foe.hp, current } }), dealt,
+      ...(armor ? { armor: `${armor.name}: ${amount} → ${dealt}` } : {}),
+      left: `${current} HP left${current === 0 ? ` — ${foe.name} is Mortally Wounded` : ''}`,
     };
+  }
+
+  /**
+   * #580: `applyHit` for an enemy Netrunner: one hit of an Anti-Personnel Attacker or of the runner's own Black ICE. Their hardware and
+   * Armor prevent the same (Core PDF p.204, p.209). Lowered STATs are on their combatant when they have one. They never Slide, so a
+   * Skunk's penalty is only said.
+   */
+  private applyHitToRunner(
+    campaignId: string, run: NetrunState, id: string, hit: Hit, source: { id: string; name: string }, prefix: string, rng?: RngFn,
+  ): NetrunState {
+    const enemy = run.netrunners!.find((r) => r.id === id)!;
+    const log = [...hit.logLines];
+    const built = (enemy.hardware ?? []).map((name) => ({ name }));
+    const drive = pieceThat(built, 'saves', this.program);
+    const programs = hit.updatedPrograms.filter((p, i) => {
+      if (!drive || p.status !== 'destroyed' || enemy.programs[i].status === 'destroyed' || !SAVABLE.has(p.type)) return true;
+      log.push(`${p.name} is saved in their ${drive.name}`); // off the deck: they do not put it back in this run
+      return false;
+    });
+    let next = this.withRunner(run, id, { programs });
+    if (hit.lowered.length > 0) {
+      const lowered = hit.lowered.map((l) => ({ ...l, source: `${run.architecture_name}/${source.id}`, label: source.name }));
+      if (enemy.combatant) this.encounters.lowerNpc(campaignId, enemy.combatant.encounter, enemy.combatant.id, lowered);
+      next = this.withRunner(next, id, { timed_penalties: addTimedPenalties(enemy.timed_penalties, lowered) });
+    }
+    if (hit.brainDmg > 0) {
+      const hurt = this.hurtRunner(campaignId, next, { ...enemy, programs }, hit.brainDmg, 'brain');
+      next = hurt.run;
+      log.push(...(hurt.armor ? [hurt.armor] : []), hurt.left);
+    }
+    const before = enemy.status_effects ?? [];
+    const insulation = hit.statusEffects.some(isFire) ? pieceThat(built, 'insulated', this.program) : undefined;
+    if (insulation) log.push(`${insulation.name}: the cyberdeck does not catch fire`);
+    const effects = hit.statusEffects.filter((e) => e.type !== 'slide_penalty' && !(isFire(e) && (insulation || before.some(isFire))));
+    if (effects.length > 0) next = this.withRunner(next, id, { status_effects: capEffects(mergeHitEffects(before, effects)) });
+    const thrownOut = hit.forceJackOut && enemy.status === 'active';
+    const barrier = thrownOut ? pieceThat(built, 'stays', this.program) : undefined;
+    if (barrier) log.push(`${barrier.name}: no forced Jack Out`);
+    next = { ...next, encounter_log: [...next.encounter_log, `${prefix}: ${log.join(' | ')}`] };
+    return thrownOut && !barrier ? this.runnerLeaves(campaignId, next, id, false, rng, source.id) : next;
+  }
+
+  /**
+   * An enemy Netrunner is out of the Architecture. Unsafely (Core PDF p.199, p.370), every one of the runner's Black ICE they met that
+   * still runs lands its effect once, without a roll, the last one met first; `thrownOutBy` already did. Their combatant stays in the
+   * tracker and is let go last, so that these effects still reach it.
+   */
+  private runnerLeaves(campaignId: string, run: NetrunState, id: string, safe: boolean, rng?: RngFn, thrownOutBy?: string): NetrunState {
+    const gone = run.netrunners!.find((r) => r.id === id)!;
+    let next = this.withRunner(run, id, { status: 'out' });
+    next = { ...next, encounter_log: [...next.encounter_log, `NETRUNNER: ${gone.name} ${safe ? 'is out of the Architecture' : 'is out of the Architecture (unsafe Jack Out)'}`] };
+    const met = safe ? [] : next.programs
+      .filter((p) => p.status === 'rezzed' && p.sent?.target === id && p.id !== thrownOutBy).sort((a, b) => b.sent!.met - a.sent!.met);
+    for (const own of met) {
+      const facts = this.ownIceFacts(own);
+      const them = next.netrunners!.find((r) => r.id === id)!;
+      next = facts ? this.ownIceEffect(campaignId, next, facts.node, them, `UNSAFE JACK OUT: ${gone.name}`, false, rng)
+        : { ...next, encounter_log: [...next.encounter_log, `YOUR ICE: ${own.name} does nothing, its data is missing from the catalog`] };
+    }
+    const burns = stillBurning({ netrunners: next.netrunners!.filter((r) => r.id === id).map((r) => ({ ...r, status: 'active' as const })) });
+    return {
+      ...next,
+      netrunners: next.netrunners!.map(({ combatant, ...r }) => (r.id === id ? r : { ...r, ...(combatant ? { combatant } : {}) })),
+      encounter_log: [...next.encounter_log, ...burns],
+    };
+  }
+
+  /**
+   * The number of an enemy Netrunner's next Turn: this Round's while it is still to come, else the next. `top`: at the top of a
+   * Round, before those without an Initiative act.
+   */
+  private enemyNextTurn(campaignId: string, { turn_number }: NetrunState, { acted, combatant }: EnemyRunner, top = false): number {
+    if (acted === this.roundKey(campaignId, turn_number)) return turn_number + 1;
+    const view = this.encounters.getActive(campaignId);
+    const place = combatant ? view?.order.indexOf(combatant.id) ?? -1 : -1;
+    const now = view?.active_combatant_id ? view.order.indexOf(view.active_combatant_id) : -1;
+    return (place > now || (top && (place === -1 || place === now))) ? turn_number : turn_number + 1;
+  }
+
+  /** The Round a Turn of an enemy Netrunner belongs to. */
+  private roundKey(campaignId: string, turn: number): string {
+    return this.turnPoint(campaignId)?.key ?? `turn:${turn}`;
   }
 
   /** A program after an Attacker's damage: at 0 REZ it is Derezzed, never Destroyed (Core PDF p.202). */
@@ -1353,21 +1517,21 @@ Every File and Control Node needs a reason to exist in this place.`;
    * #578: what the runner's own Black ICE does once activated (Core PDF p.206). Outside combat it lies in wait on this floor. In
    * combat it cannot: it is sent at an enemy and goes on top of the queue. Another enemy takes a Deactivate and an Activate.
    */
-  private iceOrder(campaignId: string, whole: NetrunState, p: ActiveProgram, iceId?: string): { set: Partial<ActiveProgram>; log: string } {
+  private iceOrder(campaignId: string, run: NetrunState, p: ActiveProgram, iceId?: string): { set: Partial<ActiveProgram>; log: string } {
     const row = this.program(p.name);
     if (!iceReadable(row) || !catalogIceStatsComplete(row?.stats)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
-    // It cannot be sent at an enemy Netrunner (#580), but one is a fight all the same
-    const { netrunners, ...run } = whole;
-    const reach = foesInReach(run.floors, run.current_floor);
-    const fighting = this.turnPoint(campaignId) !== null || activeRunners(netrunners).length > 0 || huntingIce(run.programs, run.floors).length > 0;
-    const problem = ownIceProblem(row, reach.length > 0, fighting);
+    const reach = foesInReach(run.floors, run.current_floor, run.netrunners);
+    const picked = reach.length > 0 && iceId !== undefined ? this.targetFoe(run, iceId) : undefined;
+    const prey = picked ? (iceHunts(row, picked) ? picked : undefined) : reach.find((f) => iceHunts(row, f));
+    const fighting = this.turnPoint(campaignId) !== null || reach.length > 0 || huntingIce(run).length > 0;
+    const problem = ownIceProblem(row, prey !== undefined, fighting);
     if (problem) throw new ConflictError(problem);
-    if (reach.length === 0) {
+    if (!prey) {
       const { level } = run.floors[run.current_floor];
       return { set: { lies_on: level }, log: `YOUR ICE: ${p.name} lies in wait on floor ${level}` };
     }
-    const foe = this.targetFoe(run, iceId);
-    return { set: { sent: { target: foe.id, met: topMet(whole) + 1 } }, log: `YOUR ICE: ${p.name} is sent at ${foe.name}` };
+    const foe = this.targetFoe(run, prey.id);
+    return { set: { sent: { target: foe.id, met: topMet(run) + 1 } }, log: `YOUR ICE: ${p.name} is sent at ${foe.name}` };
   }
 
   private used(p: ActiveProgram): ActiveProgram {
@@ -1421,7 +1585,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         finalState = {
           ...netrun,
           ...this.ended(campaignId),
-          encounter_log: [...netrun.encounter_log, 'Dive ended'],
+          encounter_log: [...netrun.encounter_log, 'Dive ended', ...stillBurning(netrun)],
         };
 
         return this.validateAndWrite({ ...state, netrun_state: finalState });
@@ -1632,20 +1796,23 @@ Every File and Control Node needs a reason to exist in this place.`;
       nodes_used: undefined,
       // #387: expire before the hits, so a new hit never revives an old entry
       status_effects: netrun.status_effects.filter((e) => e.expires_turn === undefined || e.expires_turn > turn),
+      // A hold on an enemy Netrunner is over as well; fewer NET Actions wait for their Turn
+      netrunners: netrun.netrunners?.map((r) => (r.status_effects
+        ? { ...r, status_effects: r.status_effects.filter((e) => e.type !== 'movement_locked' || e.expires_turn === undefined || e.expires_turn > turn) } : r)),
     };
-    next = this.springTraps(next, rng);
+    next = this.springTraps(campaignId, next, rng, true);
     // Every one on the floor or in pursuit acts once (RAW, no cap), so does a Demon anywhere, the runner's own Black ICE that
     // hunts (#578) and a Netrunner without an Initiative (#579), the last one met first. One that went down before its Turn does not act.
     const view = this.encounters.getActive(campaignId);
     const queue = [
       ...[...foesInReach(next.floors, next.current_floor), ...unrolledRunners(next.netrunners, view?.combatants ?? [])].map(({ id, met = 0 }) => ({ id, met, own: false })),
-      ...huntingIce(next.programs, next.floors).map(({ id, sent }) => ({ id, met: sent.met, own: true })),
+      ...huntingIce(next).map(({ id, sent }) => ({ id, met: sent.met, own: true })),
     ].sort((a, b) => b.met - a.met);
     for (const { id, own } of queue) {
       if (!next.active) break;
       if (own) {
-        const mine = huntingIce(next.programs, next.floors).find((p) => p.id === id);
-        if (mine) next = this.ownIceTurn(next, mine, standingFoe(next.floors, mine.sent.target)!, rng);
+        const mine = huntingIce(next).find((p) => p.id === id);
+        if (mine) next = this.ownIceTurn(campaignId, next, mine, standingFoe(next, mine.sent.target)!, rng);
         continue;
       }
       const foe = foesInReach(next.floors, next.current_floor, next.netrunners).find((f) => f.id === id);
@@ -1723,7 +1890,7 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   /**
-   * The run with the HP and state its enemy Netrunners have in the combat tracker, which owns them while the fight lasts. A row
+   * The run with the HP, lowered STATs and state its enemy Netrunners have in the combat tracker, which owns them while the fight lasts. A row
    * taken out of it is out of the NET. When the fight is over they go on with the HP they had.
    */
   private withRows(campaignId: string, run: NetrunState): NetrunState {
@@ -1736,8 +1903,9 @@ Every File and Control Node needs a reason to exist in this place.`;
         const found = this.encounters.npcOf(campaignId, combatant.encounter, combatant.id);
         if (!found?.npc) return found?.active ? { ...free, status: 'out' } : free;
         const hp = found.npc.hp ?? r.hp;
-        if (found.active) return { ...r, hp, status: found.npc.defeated ? 'out' : 'active' };
-        return { ...free, hp, status: found.npc.defeated ? 'out' : r.status };
+        const timed_penalties = found.npc.timed_penalties.length > 0 ? found.npc.timed_penalties : undefined;
+        if (found.active) return { ...r, hp, timed_penalties, status: found.npc.defeated ? 'out' : 'active' };
+        return { ...free, hp, timed_penalties, status: found.npc.defeated ? 'out' : r.status };
       }),
     };
   }
@@ -1749,21 +1917,29 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /**
    * An enemy Netrunner's Turn: every NET Action of their rank. The first starts a Defender when one is ready, then each ready
-   * Attacker is run once, and what is left goes to Zaps. Once per Round, whatever moves the queue. A gap in the catalog is a log
+   * Attacker is run once, and what is left goes to Zaps. A burning cyberdeck (#580) hurts when the Turn ends; once it has them Seriously
+   * Wounded they spend the whole Turn on putting it out. Once per Round, whatever moves the queue. A gap in the catalog is a log
    * line, never an error, so the queue goes on.
    */
   private runnerTurn(campaignId: string, state: WorldState, netrun: NetrunState, id: string, rng?: RngFn): NetrunState {
-    const key = this.turnPoint(campaignId)?.key ?? `turn:${netrun.turn_number}`;
+    const key = this.roundKey(campaignId, netrun.turn_number);
     const me = (run: NetrunState) => activeRunners(run.netrunners).find((r) => r.id === id);
     const first = me(netrun);
     if (!first || first.acted === key) return netrun;
     const note = (run: NetrunState, text: string): NetrunState => ({ ...run, encounter_log: [...run.encounter_log, `NETRUNNER: ${first.name} ${text}`] });
-    let next = this.withRunner(netrun, id, { acted: key, programs: first.programs.map(freshForRound) });
+    const effects = first.status_effects ?? [];
+    const fewer = effects.reduce((sum, e) => (e.type === 'net_actions_penalty' ? sum + e.value : sum), 0);
+    const lasting = effects.filter((e) => e.type !== 'net_actions_penalty'); // it was for this Turn
+    let next = this.withRunner(netrun, id, { acted: key, programs: first.programs.map(freshForRound), ...(fewer > 0 ? { status_effects: lasting } : {}) });
     if (first.hp.current === 0) next = note(next, 'is Mortally Wounded: a Death Save is due, and the GM takes them out if it fails');
     const useless = first.programs.filter((p) => p.type === 'attacker' && !attackerReadable(this.program(p.name))).map((p) => p.name);
     if (useless.length > 0) next = note(next, `cannot run ${useless.join(', ')}: the data is missing from the catalog`);
+    if (lasting.some(isFire) && first.hp.current > 0 && this.combatService.woundTermsFor(first.hp).length > 0) {
+      return note(this.withRunner(next, id, { status_effects: lasting.filter((e) => !isFire(e)) }), 'puts out their burning cyberdeck (Meat Action)');
+    }
+    if (fewer > 0) next = note(next, `has ${fewer} NET Action${fewer > 1 ? 's' : ''} fewer this Turn (min 2)`);
     const nextTurn = this.nextTurnAfter(campaignId, next, first);
-    for (let i = 0; i < netActionsForRank(first.interface) && next.active; i++) {
+    for (let i = 0; i < Math.max(2, netActionsForRank(first.interface) - fewer) && next.active; i++) {
       const now = me(next);
       if (!now) break;
       const defender = i > 0 ? undefined : now.programs.find((p) => {
@@ -1776,6 +1952,12 @@ Every File and Control Node needs a reason to exist in this place.`;
         next = note(this.withRunner(next, id, { programs: now.programs.map((p) => (p === defender ? running : p)) }), `runs ${defender.name}`);
       } else if (attacker) next = this.runnerAttack(campaignId, state, next, now, attacker, nextTurn, rng);
       else next = this.zapAtYou(campaignId, state, next, `NETRUNNER ZAP: ${now.name}`, () => this.runnerRoll(now, 0, rng), rng);
+    }
+    const burning = next.active ? me(next) : undefined;
+    const fire = burning?.status_effects?.find(isFire);
+    if (burning && fire) {
+      const hurt = this.hurtRunner(campaignId, next, burning, fire.value, 'direct');
+      next = note(hurt.run, `burns with their cyberdeck: ${hurt.dealt} damage, ${hurt.left}`);
     }
     // Acting before the runner's Turn of this Round, they can cost it NET Actions (Vrizzbolt)
     return next.active && nextTurn === next.turn_number && next.turn_action === undefined ? { ...next, net_actions_remaining: NetrunningService.budget(next).left } : next;
@@ -1791,14 +1973,9 @@ Every File and Control Node needs a reason to exist in this place.`;
   /** What an enemy Attacker can hit: the runner (`[]`), or their running programs with a known DEF. Null: nothing. */
   private preyOf(run: NetrunState, attacker: ActiveProgram): ActiveProgram[] | null {
     const effect = readPersonnelEffect(this.program(attacker.name));
-    if (effect) return Object.keys(effect).join() === 'destroysProgram' && this.wipeable(run).length === 0 ? null : [];
+    if (effect) return nothingToWipe(effect, run.programs) ? null : [];
     const prey = this.runningPrograms(run).filter((p) => Number.isInteger(this.program(p.name)?.stats?.def) && attackDice(this.program(attacker.name), p.type === 'black_ice'));
     return prey.length > 0 ? prey : null;
-  }
-
-  /** The installed programs a Poison Flatline picks from: running or not, never Black ICE (Core PDF p.369). */
-  private wipeable({ programs }: NetrunState): ActiveProgram[] {
-    return programs.filter((p) => p.type !== 'black_ice' && p.status !== 'destroyed');
   }
 
   /**
@@ -1807,7 +1984,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    */
   private runnerAttack(campaignId: string, state: WorldState, netrun: NetrunState, me: EnemyRunner, attacker: ActiveProgram, nextTurn: number, rng?: RngFn): NetrunState {
     const row = this.program(attacker.name)!;
-    const pick = <T>(list: readonly T[]): T => list[(rng ?? defaultRng)(0, list.length - 1)];
+    const pick = picker(rng);
     const flak = defenderThat(netrun.programs, 'flak', this.program);
     const candidates = this.preyOf(netrun, attacker) ?? [];
     const target = candidates.length > 0 ? pick(candidates) : undefined;
@@ -1825,8 +2002,8 @@ Every File and Control Node needs a reason to exist in this place.`;
     return this.applyHit(campaignId, state, spent, this.personnelHit(spent, row, source.id, nextTurn, pick, rng), source, `${line}HIT`, rng);
   }
 
-  /** What an Anti-Personnel Attacker does to the runner (Core PDF p.369), read from its catalog text. */
-  private personnelHit(run: NetrunState, row: NetrunnerProgram, source: string, nextTurn: number, pick: <T>(list: readonly T[]) => T, rng?: RngFn): Hit {
+  /** What an Anti-Personnel Attacker does to a Netrunner with these programs (Core PDF p.369), read from its catalog text. */
+  private personnelHit(run: Pick<NetrunState, 'programs'>, row: NetrunnerProgram, source: string, nextTurn: number, pick: <T>(list: readonly T[]) => T, rng?: RngFn): Hit {
     const effect = readPersonnelEffect(row) ?? {};
     const hit: Hit = { brainDmg: 0, logLines: [], statusEffects: [], updatedPrograms: run.programs, forceJackOut: effect.ejects === true, lowered: [] };
     const roll = ({ count, sides }: DamageDice) => rollDice(count, sides, rng).total;
@@ -1857,9 +2034,9 @@ Every File and Control Node needs a reason to exist in this place.`;
       hit.lowered = effect.lowers.map((stat) => ({ stat, value: rollD6(rng) }));
       hit.logLines.push(`${hit.lowered.map((l) => `${l.stat} -${l.value}`).join(', ')} for 1 hour`);
     }
-    const wipeable = effect.destroysProgram ? this.wipeable(run) : [];
-    if (wipeable.length > 0) {
-      const target = pick(wipeable);
+    const victims = effect.destroysProgram ? wipeable(run.programs) : [];
+    if (victims.length > 0) {
+      const target = pick(victims);
       hit.updatedPrograms = hit.updatedPrograms.map((p) => (p.id === target.id ? { ...p, status: 'destroyed' } : p));
       hit.logLines.push(`Destroyed ${target.name}`);
     }
@@ -1870,10 +2047,11 @@ Every File and Control Node needs a reason to exist in this place.`;
   /**
    * #579: the GM puts an enemy Netrunner into the run. One who is in the combat tracker (by id, else by name) is that combatant:
    * same HP, own Turn in the queue, and their `Interface` skill is the rank. Programs come from the catalog. One who was here
-   * before the fight is tied to their combatant the same way and keeps their programs.
+   * before the fight is tied to their combatant the same way and keeps their programs. Own Black ICE in wait here springs on them (#580).
    */
-  async placeRunner(campaignId: string, input: RunnerInput): Promise<NetrunState> {
+  async placeRunner(campaignId: string, input: RunnerInput, rng?: RngFn): Promise<NetrunState> {
     const programs = this.runnerPrograms(input.programs ?? []);
+    const hardware = this.runnerHardware(input.hardware ?? []);
     return this.change(campaignId, (run) => {
       const here = run.netrunners ?? [];
       const view = this.encounters.getActive(campaignId);
@@ -1890,20 +2068,22 @@ Every File and Control Node needs a reason to exist in this place.`;
       const hp = row?.hp ?? (input.hp === undefined ? undefined : { current: input.hp, max: input.hp });
       if (!hp) throw new ValidationError('hp is needed for a Netrunner who is not in the combat tracker');
       const combatant = row && view ? { encounter: view.id, id: row.id } : undefined;
-      if (known) {
-        return { ...this.withRunner(run, known.id, { interface: rank, hp, combatant }), encounter_log: [...run.encounter_log, `NETRUNNER: ${name} has a place in the combat tracker`] };
+      if (known && row && view) {
+        const lowered = known.timed_penalties ?? [];
+        if (lowered.length > 0) this.encounters.lowerNpc(campaignId, view.id, row.id, lowered); // the row has them from now on
+        return { ...this.withRunner(run, known.id, { interface: rank, hp, combatant, timed_penalties: addTimedPenalties(row.timed_penalties, lowered) }), encounter_log: [...run.encounter_log, `NETRUNNER: ${name} has a place in the combat tracker`] };
       }
       const id = `runner-${Math.max(0, ...here.map((r) => Number(r.id.slice('runner-'.length)))) + 1}`;
       const added: EnemyRunner = {
         id, name, interface: rank, hp, programs, status: 'active', met: topMet(run) + 1,
-        ...(combatant ? { combatant } : {}),
+        ...(combatant ? { combatant } : {}), ...(hardware.length > 0 ? { hardware } : {}),
       };
       let over = here.length + 1 - MAX_STORED_RUNNERS;
-      return {
+      return this.springTraps(campaignId, {
         ...run,
         netrunners: [...here.filter((r) => r.status === 'active' || over-- <= 0), added],
         encounter_log: [...run.encounter_log, `NETRUNNER: ${name} is in the Architecture`],
-      };
+      }, rng);
     });
   }
 
@@ -1933,16 +2113,21 @@ Every File and Control Node needs a reason to exist in this place.`;
     return this.derivePrograms(names).programs;
   }
 
-  /** The enemy Netrunner is gone: jacked out, dead or left behind. Their combatant stays in the tracker. */
-  async removeRunner(campaignId: string, id: string): Promise<NetrunState> {
+  private runnerHardware(names: readonly string[]): string[] {
+    return names.map((name) => {
+      const row = this.program(name);
+      if (!row || row.source === 'template') throw new NotFoundError('Hardware');
+      if (row.type !== 'hardware') throw new ConflictError(NETRUN_ERRORS.RUNNER_HARDWARE);
+      return row.name;
+    });
+  }
+
+  /** The enemy Netrunner is gone: jacked out, dead or left behind. While something holds them (#580) there is no safe Jack Out. */
+  async removeRunner(campaignId: string, id: string, { safe = true }: { safe?: boolean } = {}, rng?: RngFn): Promise<NetrunState> {
     return this.change(campaignId, (run) => {
       const gone = activeRunners(run.netrunners).find((r) => r.id === id);
       if (!gone) throw new NotFoundError('Netrunner');
-      return {
-        ...run,
-        netrunners: run.netrunners?.map(({ combatant, ...r }) => (r.id === id ? { ...r, status: 'out' } : { ...r, ...(combatant ? { combatant } : {}) })),
-        encounter_log: [...run.encounter_log, `NETRUNNER: ${gone.name} is out of the Architecture`],
-      };
+      return this.runnerLeaves(campaignId, run, id, safe && !isLocked({ status_effects: gone.status_effects ?? [], turn_number: run.turn_number }), rng);
     });
   }
 
@@ -2316,7 +2501,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       if (isLocked(netrun)) throw new ConflictError(NETRUN_ERRORS.LOCKED_IN);
       return {
         ...netrun, ...this.spend(campaignId, netrun), ...this.ended(campaignId),
-        encounter_log: [...netrun.encounter_log, 'Safely jacked out (1 NET Action).'],
+        encounter_log: [...netrun.encounter_log, 'Safely jacked out (1 NET Action).', ...stillBurning(netrun)],
       };
     }, 'safe');
   }

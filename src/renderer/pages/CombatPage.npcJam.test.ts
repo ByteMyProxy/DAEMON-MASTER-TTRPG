@@ -29,7 +29,7 @@ function npc(id: string, extra: Partial<CombatantView> = {}): CombatantView {
   return {
     id, kind: 'npc', name: `[EXAMPLE] ${id.slice(0, 1)}`, npc_id: null, sort: 1, hp: { current: 20, max: 20 },
     armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } }, stats: { REF: 6, DEX: 6 }, skills: {},
-    critical_injuries: [], death_save_penalty: 0, armor_penalty: 0,
+    critical_injuries: [], death_save_penalty: 0, armor_penalty: 0, timed_penalties: [],
     weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } },
     defeated: false, can_dodge: false, initiative: null, initiative_roll: null, ...extra,
   };
