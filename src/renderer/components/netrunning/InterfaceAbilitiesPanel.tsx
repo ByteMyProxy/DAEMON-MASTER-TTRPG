@@ -1,9 +1,9 @@
 import { motion } from 'framer-motion'
 import { useInterfaceRollStore } from '@/state/interfaceRollStore'
-import { NETRUN_ERRORS, iceInReach } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, floorDv, iceInReach, passwordCloses } from '@shared/netrunning/rules'
 import { boosterTerms, type InterfaceAbility } from '@shared/netrunning/programEffects'
 import { sumModifiers } from '@shared/dice/modifiers'
-import { getProgramByName } from '@shared/data/GameDataLoader'
+import { getNetArchitecture, getProgramByName } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useCampaignStore } from '@/state/campaignStore'
@@ -44,13 +44,27 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: I
   const fighting = useNetrunningStore((s) => s.loading)
   const fightIce = useNetrunningStore((s) => s.fightIce)
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id)
+  const backdoor = useNetrunningStore((s) => s.backdoor)
+  const floor = run?.floors[run.current_floor]
   const target = run ? iceInReach(run.floors, run.current_floor)[0] : undefined
 
   // The server adds the Rezzed Boosters to the roll (#564); the badge reads the same catalog text
   useCatalogStore((c) => c.snapshotVersion)
   const boosterBonus = (ability: InterfaceAbility) => sumModifiers(boosterTerms(programs, ability, getProgramByName))
 
+  // Why an ability the server resolves itself cannot be used here
+  const refusal = (id: InterfaceAbility) => {
+    if (id === 'zap') return target ? undefined : NETRUN_ERRORS.NO_ICE
+    if (id !== 'backdoor') return undefined
+    if (!floor || !passwordCloses(floor)) return NETRUN_ERRORS.NO_PASSWORD
+    return floorDv(floor, run?.difficulty, getNetArchitecture()) === undefined ? NETRUN_ERRORS.DV_UNKNOWN : undefined
+  }
+
   function handleAbility({ id, name }: (typeof ABILITIES)[number]) {
+    if (id === 'backdoor') {
+      if (campaignId) void backdoor(campaignId)
+      return
+    }
     if (id === 'zap') {
       if (campaignId && target) void fightIce(campaignId, 'zap', target)
       return
@@ -70,7 +84,7 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: I
         <ScannerButton campaignId={campaignId ?? ''} blocked={meatBlocked} />
         {ABILITIES.map((ability, i) => {
           const bonus = boosterBonus(ability.id)
-          const blocked = spent ? NETRUN_ERRORS.NO_NET_ACTIONS : ability.id === 'zap' && !target ? NETRUN_ERRORS.NO_ICE : undefined
+          const blocked = spent ? NETRUN_ERRORS.NO_NET_ACTIONS : refusal(ability.id)
           return (
             <motion.button
               key={ability.name}

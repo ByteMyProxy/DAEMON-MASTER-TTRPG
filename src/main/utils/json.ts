@@ -93,6 +93,11 @@ export async function replaceJson<T>(filePath: string, data: T, allowedDir: stri
   await enqueue(filePath, allowedDir, () => writeJsonAtomic(filePath, data, allowedDir));
 }
 
+/** Deletes a file that `updateJson` also writes, in the same queue, so an update already running cannot bring it back. */
+export async function removeJson(filePath: string, allowedDir: string = getDataDir()): Promise<void> {
+  await enqueue(filePath, allowedDir, () => fs.unlink(filePath));
+}
+
 async function enqueue(filePath: string, allowedDir: string, task: () => Promise<void>): Promise<void> {
   validatePath(filePath, allowedDir);
   const key = path.resolve(filePath); // nosemgrep: path-join-resolve-traversal -- queue key only; validatePath above confines filePath to allowedDir

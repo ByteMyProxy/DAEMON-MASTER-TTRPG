@@ -203,7 +203,7 @@ describe('catalog key helpers', () => {
     expect(precedenceKey('critical-injuries', LOST_EYE)).toBe('head|2');
     expect(precedenceKey('skills', { name: 'Martial Arts' })).toBe('martial arts');
     expect(precedenceKey('weapons', { name: 'Very Heavy Pistol' })).toBeUndefined();
-    expect(PRECEDENCE_CATEGORIES).toEqual(['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates']);
+    expect(PRECEDENCE_CATEGORIES).toEqual(['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture']);
     // #468: situational modifiers use dedupNameKey(name)
     expect(precedenceKey('situational-modifiers', { name: '  [EXAMPLE]   Thick FOG ' })).toBe('[example] thick fog');
   });

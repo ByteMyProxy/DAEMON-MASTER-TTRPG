@@ -368,6 +368,34 @@ describe('Chat API - pursuing ICE summary (#395)', () => {
     expect((ws.netrun_state.encounter_log as string[])[0]).toBe('line 5');
   });
 
+  it('#573: the GM gets the rating, the DV of each floor that has one, and whether a Password is open', async () => {
+    const run = {
+      ...runWith(0), difficulty: 'advanced',
+      floors: [
+        { level: '1', floor_type: 'password', dv: 7, opened: true, ice: [] },
+        { level: '2', floor_type: 'password', dv: 9, ice: [] },
+        { level: '3', floor_type: 'empty', ice: [] },
+      ],
+    } as unknown as NetrunState;
+    const { netrun_state } = await worldStateFor(0, run);
+    expect(netrun_state.difficulty).toBe('advanced');
+    expect(netrun_state.floors).toEqual([
+      { level: '1', floor_type: 'password', dv: 7, opened: true, ice: [] },
+      { level: '2', floor_type: 'password', dv: 9, opened: false, ice: [] },
+      { level: '3', floor_type: 'empty', ice: [] },
+    ]);
+  });
+
+  it('#573: the Architecture list has each rating (Standard when none is stored) and its Passwords', async () => {
+    vi.spyOn(netrunningService, 'listArchitecturesWithMeta').mockResolvedValue([
+      { name: 'old', passwords: [{ level: '1', known: true }] }, { name: 'new', difficulty: 'basic' },
+    ] as never);
+    const ws = await worldStateFor(0) as unknown as { net_architectures: unknown };
+    expect(ws.net_architectures).toEqual([
+      { name: 'old', difficulty: 'standard', passwords: [{ level: '1', known: true }] }, { name: 'new', difficulty: 'basic' },
+    ]);
+  });
+
   it('3 pursuers: no pursuing_ice_more key', async () => {
     const ws = await worldStateFor(3);
     expect(ws.netrun_state.pursuing_ice).toEqual(['Example ICE 1', 'Example ICE 2', 'Example ICE 3']);

@@ -15,6 +15,13 @@ export type ICEStatus = typeof ICE_STATUSES[number];
 export const ICE_ID_PATTERN = '^ice-[0-9]{1,3}-[0-9]{1,3}(-[0-9]{1,4})?$';
 export const ICE_ID_RE = new RegExp(ICE_ID_PATTERN);
 
+/** Difficulty Rating of a NET Architecture (Core PDF p.211). The numbers behind it are catalog rows, never constants. */
+export const NET_RATINGS = ['basic', 'standard', 'uncommon', 'advanced'] as const;
+export type NetRating = typeof NET_RATINGS[number];
+/** The rating of an Architecture that was saved without one: the rulebook's starting point (Core PDF p.211). */
+export const DEFAULT_NET_RATING: NetRating = 'standard';
+export const isNetRating = (v: unknown): v is NetRating => (NET_RATINGS as readonly unknown[]).includes(v);
+
 export type ProgramType = 'booster' | 'defender' | 'attacker' | 'anti_program' | 'anti_personnel' | 'hardware';
 
 export type FloorType = 'password' | 'file' | 'control_node' | 'black_ice' | 'demon' | 'empty';
@@ -26,6 +33,9 @@ export interface NetFloor {
   ice: ICENode[];
   files?: string[];
   controls?: string[];
+  dv?: number;                // its own DV (1-30); without one the Architecture's rating decides (`floorDv`)
+  password_known?: true;      // file only: the runner knows this Password, so every run finds it open
+  opened?: true;              // run only: this Password no longer blocks the way (Core PDF p.199: a Jack Out resets it)
 }
 
 export interface ICENode {
@@ -71,6 +81,7 @@ export interface NetHardware {
 export interface NetrunState {
   active: boolean;
   architecture_name?: string;
+  difficulty?: NetRating;        // the rating of the Architecture; absent: DEFAULT_NET_RATING
   current_floor: number;
   floor_count: number;           // total number of floors (NOT a floor number)
   terminal_floor_levels: string[]; // level string(s) of the deepest floor(s) — Virus placement target
@@ -156,6 +167,7 @@ export interface ArchitectureMeta {
 
 export interface ArchitectureFile {
   meta?: ArchitectureMeta;
+  difficulty?: NetRating;    // absent on files from before #573: DEFAULT_NET_RATING
   floors: NetFloor[];
   dive_logs: DiveLogEntry[];
   player_notes: string;      // markdown, free-form, per-architecture
@@ -166,6 +178,9 @@ export interface ArchitectureListEntry {
   display?: string;         // node_name if set
   associated_npc?: string;
   location?: string;
+  difficulty?: NetRating;
+  /** For the GM, who decides which Password the runner knows. */
+  passwords?: { level: string; known: boolean }[];
   dive_count: number;
   last_visit: string | null;
   last_outcome: 'safe' | 'unsafe' | 'abandoned' | null;

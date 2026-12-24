@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { NetrunningService } from '../services/netrunning/NetrunningService.js';
+import { NET_RATING_ERROR, NetrunningService } from '../services/netrunning/NetrunningService.js';
 import { ValidationError } from '../../shared/errors.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
-import { ICE_ID_RE } from '../../shared/types/netrun.js';
-import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta } from '../../shared/types/netrun.js';
+import { ICE_ID_RE, isNetRating } from '../../shared/types/netrun.js';
+import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta, NetRating } from '../../shared/types/netrun.js';
 
 export function createNetrunningRouter(service: NetrunningService): Router {
   const router = Router();
@@ -33,10 +33,8 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     return value;
   }
 
-  function validateDifficulty(difficulty: unknown): asserts difficulty is number {
-    if (typeof difficulty !== 'number' || difficulty < 1 || difficulty > 10 || !Number.isInteger(difficulty)) {
-      throw new ValidationError('Difficulty must be an integer between 1 and 10');
-    }
+  function validateDifficulty(difficulty: unknown): asserts difficulty is NetRating {
+    if (!isNetRating(difficulty)) throw new ValidationError(NET_RATING_ERROR);
   }
 
   function validateString(value: unknown, name: string, maxLength: number): asserts value is string {
@@ -229,7 +227,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
 
-      const { name, floors, arch_meta } = req.body;
+      const { name, floors, arch_meta, difficulty } = req.body;
 
       // B6: name must be a non-empty string
       if (typeof name !== 'string' || name.trim().length === 0) {
@@ -240,6 +238,8 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       if (!Array.isArray(floors) || floors.length === 0) {
         throw new ValidationError('floors must be a non-empty array');
       }
+
+      if (difficulty !== undefined) validateDifficulty(difficulty);
 
       // Validate optional arch_meta fields
       let validatedMeta: ArchitectureMeta | undefined;
@@ -262,7 +262,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
         }
       }
 
-      await service.importArchitecture(campaignId, name.trim(), floors, validatedMeta);
+      await service.importArchitecture(campaignId, name.trim(), floors, validatedMeta, difficulty);
       res.json({ success: true });
     } catch (error) {
       next(error);
@@ -329,12 +329,41 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
+  // POST /abilities/backdoor/:campaignId - one try at the Password on the runner's floor, rolled here (#573)
+  router.post('/abilities/backdoor/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { playerRoll, targetRoll } = (req.body ?? {}) as Record<string, unknown>;
+      if (playerRoll !== undefined || targetRoll !== undefined) throw new ValidationError('The server rolls a Backdoor check');
+      const { netrun, ...result } = await service.backdoor(campaignId);
+      res.json({ result, netrun_state: netrun });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /password-known/:campaignId - the GM says the runner knows a Password (`password_known` fence, #573)
+  router.post('/password-known/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { level, architecture } = (req.body ?? {}) as Record<string, unknown>;
+      validateString(level, 'Level', 10);
+      if (architecture !== undefined) validateString(architecture, 'Architecture', 100);
+      const { architecture: name, state } = await service.passwordKnown(campaignId, level, architecture);
+      res.json({ architecture: name, netrun_state: state });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // POST /abilities/:ability/:campaignId - Resolve interface ability
   router.post('/abilities/:ability/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId, ability } = req.params;
       validateCampaignId(campaignId);
-      const VALID_ABILITIES = ['interface_check', 'backdoor', 'eye-dee', 'virus', 'pathfinder', 'cloak', 'control'] as const;
+      const VALID_ABILITIES = ['interface_check', 'eye-dee', 'virus', 'pathfinder', 'cloak', 'control'] as const;
       if (!VALID_ABILITIES.includes(ability as typeof VALID_ABILITIES[number])) {
         return res.status(400).json({ error: 'Invalid ability' });
       }

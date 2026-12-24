@@ -255,7 +255,7 @@ describe('Scanner', () => {
     const id = await campaign(['1']);
     fight(id);
     const both = await Promise.allSettled([service.scan(id, seq(7)), service.scan(id, seq(7))]);
-    expect(both.map((b) => b.status)).toEqual(['fulfilled', 'rejected']);
+    expect(both.map((b) => b.status).sort()).toEqual(['fulfilled', 'rejected']); // either one may be first
     await refused(service.scan(id, seq()), NETRUN_ERRORS.MEAT_USED);
     await refused(service.jackIn(id, 'net'), NETRUN_ERRORS.MEAT_TAKEN);
     await passTurn(id);

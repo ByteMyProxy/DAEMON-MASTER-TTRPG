@@ -1,5 +1,5 @@
 import { CATALOG_CATEGORIES } from '../types/gamedata.js';
-import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, SituationalModifier, RoleTemplate, Vehicle, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, SituationalModifier, NetArchitectureRow, RoleTemplate, Vehicle, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 
 import { CATALOG_VALIDATORS } from './catalogGuards.js';
 import { normalizeCriticalInjuries } from './criticalInjuries.js';
@@ -31,6 +31,7 @@ function emptySnapshot(): Snapshot {
     weapons: [], armor: [], cyberware: [], gear: [], fashion: [], programs: [], vehicles: [],
     skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [], lifepath: [],
     'situational-modifiers': [], 'role-templates': [],
+    'net-architecture': [],
   };
 }
 
@@ -169,6 +170,11 @@ export function getSituationalModifiers(): SituationalModifier[] {
 /** #484: role templates of the guided creation methods, from the player's Core Rulebook; [] until it is imported. */
 export function getRoleTemplates(): RoleTemplate[] {
   return read('role-templates').filter(r => r.source !== 'template');
+}
+
+/** #573: difficulty, Lobby and Body rows of NET Architectures, from the player's Core Rulebook; [] until it is imported. */
+export function getNetArchitecture(): NetArchitectureRow[] {
+  return read('net-architecture').filter(r => r.source !== 'template');
 }
 
 export function getWeaponAttachments(): WeaponAttachment[] {

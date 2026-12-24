@@ -13,7 +13,7 @@ import type { Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { ArchitectureGeneratorWindow } from './ArchitectureGeneratorWindow';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
-import { SYN_HARDWARE, SYN_PROGRAM_CYBERDECK } from '@shared/data/__fixtures__/syntheticCatalog';
+import { SYN_HARDWARE, SYN_NET_ARCHITECTURE, SYN_PROGRAM_CYBERDECK } from '@shared/data/__fixtures__/syntheticCatalog';
 import { DECK_ERRORS } from '@shared/netrunning/deck';
 import { BLIND_IN_MEATSPACE, NETRUN_ERRORS } from '@shared/netrunning/rules';
 import { useCampaignStore } from '@/state/campaignStore';
@@ -44,8 +44,22 @@ describe('jack-in window deck (#658)', () => {
 
   const mount = async () => { await act(async () => { root.render(createElement(ArchitectureGeneratorWindow)); }); };
   const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent!.trim().endsWith(text)) as HTMLButtonElement;
-  const pickArchitecture = async () => { await act(async () => { button('net-1').click(); }); };
+  const pickArchitecture = async () => { await act(async () => { container.querySelector<HTMLButtonElement>('[title^="Select net-1"]')!.click(); }); };
   const dive = async () => { await act(async () => { button('Start Dive').click(); }); };
+
+  it('#573: the rating shows the rank the imported table suggests, and nothing without that table', async () => {
+    await mount();
+    expect(container.querySelector('[data-testid="rating-advice"]')).toBeNull();
+    act(() => { root.unmount(); });
+    root = createRoot(container);
+    setCatalogSnapshot({ 'net-architecture': SYN_NET_ARCHITECTURE } as never);
+    await mount();
+    await act(async () => { button('advanced').click(); });
+    const row = SYN_NET_ARCHITECTURE.find((r) => r.kind === 'difficulty' && r.rating === 'advanced') as { rank: number; risky_rank: number };
+    const advice = container.querySelector('[data-testid="rating-advice"]')!.textContent;
+    expect(advice).toContain(`rank ${row.rank}`);
+    expect(advice).toContain(`rank ${row.risky_rank}`);
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();

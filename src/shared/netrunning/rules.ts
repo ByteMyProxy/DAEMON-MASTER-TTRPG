@@ -1,6 +1,6 @@
 /** Interface rank, NET Action budget and jack-in kit (Core Rulebook PDF p.33, p.148, p.197-199). Pure; server and renderer. */
-import { programNameKey } from '../types/gamedata.js';
-import type { ActiveProgram, ICENode, NetFloor, NetrunState } from '../types/netrun.js';
+import { programNameKey, type NetArchitectureRow } from '../types/gamedata.js';
+import { DEFAULT_NET_RATING, type ActiveProgram, type ICENode, type NetFloor, type NetRating, type NetrunState } from '../types/netrun.js';
 import { isPursuer } from '../data/pursuit.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
@@ -36,6 +36,10 @@ export const NETRUN_ERRORS = {
   SLIDE_NOWHERE: 'There is no floor you could Slide to.',
   LOCKED_DOWN: 'A Kraken holds you: no deeper floor until the end of your next Turn. The way back up is open.',
   LOCKED_IN: 'A Kraken holds you: no safe Jack Out until the end of your next Turn. An unsafe exit still works.',
+  NOT_ADJACENT: 'You move one floor at a time, along your branch.',
+  PASSWORD_CLOSED: 'A closed Password bars the way down. Use Backdoor, or find out the Password.',
+  NO_PASSWORD: 'There is no closed Password on this floor.',
+  DV_UNKNOWN: 'The DV of this floor is unknown: import the Core Rulebook, or extract it again.',
   NO_FIRE: 'Your cyberdeck is not on fire.',
   MEAT_USED: 'You already took your Meat Action this Turn.',
   NOTHING_SAVED: 'There is nothing in the Backup Drive.',
@@ -113,14 +117,84 @@ export function encounteredIce(floors: readonly NetFloor[]): ICENode[] {
     .sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
 }
 
+type Place = { depth: number; branch: string };
+
 /**
- * How many levels floor `to` lies below floor `from` (negative: above). A level is its leading number ("3a" is 3); when one
- * of the two has none, their places in the list decide.
+ * Where each label lies: "3a" is depth 3 on branch "a". A label without a number lies one below the entry before it, on no
+ * branch of its own.
  */
+function places(floors: readonly NetFloor[]): Place[] {
+  const out: Place[] = [];
+  for (const { level } of floors) {
+    const [, digits, rest] = /^(\d+)(.*)$/s.exec(String(level ?? '').trim()) ?? [];
+    out.push(digits === undefined
+      ? { depth: (out.at(-1)?.depth ?? -1) + 1, branch: '' }
+      : { depth: Number(digits), branch: rest.toLowerCase().replace(/[^a-z0-9]/g, '') });
+  }
+  return out;
+}
+
+/** How many levels floor `to` lies below floor `from` (negative: above). */
 export function depthDelta(floors: readonly NetFloor[], to: number, from: number): number {
-  const level = (i: number) => /^\d+/.exec(floors[i]?.level ?? '')?.[0];
-  const [a, b] = [level(to), level(from)];
-  return a !== undefined && b !== undefined ? Number(a) - Number(b) : to - from;
+  const all = places(floors);
+  return (all[to]?.depth ?? 0) - (all[from]?.depth ?? 0);
+}
+
+/**
+ * The floors each floor hangs from: the nearest depth above it on its own branch ("3a" from "2", never "4a" from "3b"), or
+ * above it at all when no branch fits. Where branches meet again a floor hangs from each of them. A floor with nothing
+ * above it hangs from the entry, so every floor can be reached.
+ */
+function floorLinks(floors: readonly NetFloor[]): number[][] {
+  const all = places(floors);
+  return all.map(({ depth, branch }, i) => {
+    const above = all.map((p, at) => ({ ...p, at })).filter((p) => p.depth < depth);
+    const fitting = above.filter((p) => branch.startsWith(p.branch) || p.branch.startsWith(branch));
+    const reach = fitting.length > 0 ? fitting : above;
+    const next = Math.max(...reach.map((p) => p.depth));
+    const near = reach.filter((p) => p.depth === next);
+    const own = near.filter((p) => branch.startsWith(p.branch));
+    const longest = Math.max(...own.map((p) => p.branch.length));
+    const links = own.length > 0 ? own.filter((p) => p.branch.length === longest) : near;
+    return links.length > 0 ? links.map((p) => p.at) : i === 0 ? [] : [0];
+  });
+}
+
+/** The floors one step away, in list order. */
+function floorsNextTo(floors: readonly NetFloor[], from: number): number[] {
+  const links = floorLinks(floors);
+  return floors.map((_, i) => i).filter((i) => i !== from && (links[i].includes(from) || links[from]?.includes(i)));
+}
+
+export type RunPlace = Pick<NetrunState, 'floors' | 'current_floor' | 'status_effects' | 'turn_number'>;
+
+/** A Password the runner has neither opened nor known bars every floor that is not above it (Core PDF p.199, p.210). */
+export function passwordCloses(floor: Pick<NetFloor, 'floor_type' | 'opened'> | undefined): boolean {
+  return floor?.floor_type === 'password' && floor.opened !== true;
+}
+
+/** Why the runner cannot move to floor `to`, or null. One floor at a time (Core PDF p.210). */
+export function moveProblem(run: RunPlace, to: number): string | null {
+  const down = depthDelta(run.floors, to, run.current_floor) >= 0; // a side branch is reached by going down
+  if (down && isLocked(run)) return NETRUN_ERRORS.LOCKED_DOWN;
+  if (!floorsNextTo(run.floors, run.current_floor).includes(to)) return NETRUN_ERRORS.NOT_ADJACENT;
+  return down && passwordCloses(run.floors[run.current_floor]) ? NETRUN_ERRORS.PASSWORD_CLOSED : null;
+}
+
+/** The first floor next door that lies above, or below. */
+export function stepFloor({ floors, current_floor }: Pick<RunPlace, 'floors' | 'current_floor'>, below: boolean): number | undefined {
+  return floorsNextTo(floors, current_floor).find((i) => (depthDelta(floors, i, current_floor) >= 0) === below);
+}
+
+/**
+ * The DV of a Password, File or Control Node (Core PDF p.211): its own, else the one its Architecture's rating gives in the
+ * imported rulebook. Undefined: not such a floor, or the book's table is not in the catalog (never a made-up number, #252).
+ */
+export function floorDv(floor: NetFloor, rating: NetRating | undefined, rows: readonly NetArchitectureRow[]): number | undefined {
+  if (floor.floor_type !== 'password' && floor.floor_type !== 'file' && floor.floor_type !== 'control_node') return undefined;
+  if (floor.dv !== undefined) return floor.dv;
+  for (const r of rows) if (r.kind === 'difficulty' && r.rating === (rating ?? DEFAULT_NET_RATING)) return r.dv;
+  return undefined;
 }
 
 /** A Kraken's hit still holds the runner: no deeper floor and no safe Jack Out (Core PDF p.208). */
@@ -129,18 +203,14 @@ export function isLocked({ status_effects, turn_number }: Pick<NetrunState, 'sta
 }
 
 /**
- * The floors a Slide can end on (Core PDF p.201): the nearest ones above and below, by their place in the list. A Kraken
- * leaves only the way up. The first one is the default: back the way the runner came, else up, else down.
+ * The floors a Slide can end on (Core PDF p.201): the ones the runner could move to. The first one is the default: back the
+ * way the runner came, else up, else down.
  */
-export function slideFloors(run: Pick<NetrunState, 'floors' | 'current_floor' | 'visited_floors' | 'status_effects' | 'turn_number'>): number[] {
-  const steps = run.floors.map((_, i) => ({ i, step: depthDelta(run.floors, i, run.current_floor) }));
-  const nearest = (side: typeof steps) => {
-    const next = Math.min(...side.map((s) => Math.abs(s.step)));
-    return side.filter((s) => Math.abs(s.step) === next).map((s) => s.i);
-  };
-  const up = nearest(steps.filter((s) => s.step < 0));
+export function slideFloors(run: RunPlace & Pick<NetrunState, 'visited_floors'>): number[] {
+  const open = floorsNextTo(run.floors, run.current_floor).filter((i) => moveProblem(run, i) === null);
+  const up = open.filter((i) => depthDelta(run.floors, i, run.current_floor) < 0);
   const seen = (i: number) => (run.visited_floors.includes(i) ? 0 : 1);
-  return [...up.sort((a, b) => seen(a) - seen(b)), ...(isLocked(run) ? [] : nearest(steps.filter((s) => s.step > 0)))];
+  return [...up.sort((a, b) => seen(a) - seen(b)), ...open.filter((i) => !up.includes(i))];
 }
 
 /**

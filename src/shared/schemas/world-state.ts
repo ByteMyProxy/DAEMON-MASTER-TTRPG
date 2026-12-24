@@ -1,4 +1,4 @@
-import { ICE_ID_PATTERN } from '../types/netrun.js';
+import { ICE_ID_PATTERN, NET_RATINGS } from '../types/netrun.js';
 import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
 
 /** One program copy of a run: loaded, or in the Backup Drive (#571). */
@@ -137,6 +137,7 @@ export const WorldStateSchema = {
       properties: {
         active: { type: 'boolean' as const },
         architecture_name: { type: 'string' as const, maxLength: 200 },
+        difficulty: { type: 'string' as const, enum: NET_RATINGS },
         current_floor: { type: 'number' as const, minimum: 0, maximum: 20 },
         floor_count: { type: 'number' as const, minimum: 1, maximum: 20 },
         terminal_floor_levels: { type: 'array' as const, items: { type: 'string' as const, maxLength: 10 }, maxItems: 20 },
@@ -150,6 +151,8 @@ export const WorldStateSchema = {
               level: { type: 'string' as const, maxLength: 10 },
               floor_type: { type: 'string' as const, enum: ['password', 'file', 'control_node', 'black_ice', 'demon', 'empty'] },
               description: { type: 'string' as const, maxLength: 500 },
+              dv: { type: 'integer' as const, minimum: 1, maximum: 30 },
+              opened: { type: 'boolean' as const },
               ice: {
                 type: 'array' as const,
                 maxItems: 200, // 20 floors of 10: Slides can gather pursuers on one floor

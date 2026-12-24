@@ -8,7 +8,7 @@ import { getBlackICEByType, getProgramByName } from '@shared/data/GameDataLoader
 import { useCampaignStore } from '@/state/campaignStore'
 import { useCatalogStore } from '@/state/catalogStore'
 import { RollFeedback } from './RollFeedback'
-import { useNetrunningStore } from '@/state/netrunningStore'
+import { BACKDOOR_LABEL, useNetrunningStore } from '@/state/netrunningStore'
 
 function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: number; color?: string }) {
   const pct = max > 0 ? (current / max) * 100 : 0
@@ -44,6 +44,10 @@ const ICE_CLASS_COLORS: Record<IceClass, string> = {
   'anti-personnel': '#FF6B00',
   'anti-program': '#00BFFF',
 }
+
+const outcomeOf = (label: string): [string, string] | undefined => (
+  label === BACKDOOR_LABEL ? ['OPEN', 'IT HOLDS'] : label.startsWith('Slide vs ') ? ['ESCAPED', 'CAUGHT'] : undefined
+)
 
 export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEncounterPanelProps) {
   const { state, fightIce, slideIce, loading: busy } = useNetrunningStore()
@@ -244,7 +248,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
       )}
 
       {/* Stays after the roll that took the last ICE out */}
-      {lastRoll && <div className="px-3 pb-3"><RollFeedback block={lastRoll} outcome={lastRoll.label.startsWith('Slide vs ') ? ['ESCAPED', 'CAUGHT'] : undefined} /></div>}
+      {lastRoll && <div className="px-3 pb-3"><RollFeedback block={lastRoll} outcome={outcomeOf(lastRoll.label)} /></div>}
     </motion.div>
   )
 }

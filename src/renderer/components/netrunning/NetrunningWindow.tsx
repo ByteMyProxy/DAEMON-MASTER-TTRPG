@@ -159,10 +159,8 @@ export function NetrunningWindow() {
         {/* Left column */}
         <div className="w-[260px] shrink-0 flex flex-col gap-2 p-2 overflow-y-auto border-r border-[#152233]">
           <FloorList
-            floors={state.floors}
-            currentFloor={state.current_floor}
-            visitedFloors={state.visited_floors ?? [state.current_floor]}
-            scoutedFloors={state.scouted_floors}
+            run={state}
+            busy={loading}
             onNavigate={(idx) => { if (campaignId) void navigateToFloor(campaignId, idx) }}
           />
           <ProgramLoadout

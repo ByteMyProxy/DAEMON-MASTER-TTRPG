@@ -3,7 +3,7 @@ import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
-import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
+import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram, NetArchitectureRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
 import { RESERVED_SOURCE_NAMES } from '../../shared/data/reservedSourceNames.js';
@@ -698,6 +698,11 @@ export class GameDataService {
   /** #484: role templates of the guided creation methods; hand-made template rows never count. */
   getRoleTemplates(): RoleTemplate[] {
     return (this.getAll()['role-templates'] as RoleTemplate[]).filter(r => r.source !== 'template');
+  }
+
+  /** #573: difficulty, Lobby and Body rows of NET Architectures; hand-made template rows never count. */
+  getNetArchitecture(): NetArchitectureRow[] {
+    return (this.getAll()['net-architecture'] as NetArchitectureRow[]).filter(r => r.source !== 'template');
   }
 
   getProgramByName(name: string): NetrunnerProgram | undefined {

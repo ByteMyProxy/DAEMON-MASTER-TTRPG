@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
-import { GameDataExtractor, UPGRADE_VERSION } from './GameDataExtractor.js';
+import { GameDataExtractor } from './GameDataExtractor.js';
 import { parseRoleKitTables, parseRoleSkillTables, parseRoleStatTables } from './roleTemplates.js';
 import { chunkHasEvidence } from './extractorRules.js';
 import { getDataDir } from '../utils/dataDir.js';
@@ -302,14 +302,13 @@ describe('role-templates extraction', () => {
   });
 
   it('UPGRADE_VERSION 9 to 11 re-extract only this category, for a Core file without its entry, its skill lists or its kits', () => {
-    expect(UPGRADE_VERSION).toBe(11);
-    const before = { [CAT]: [{ kind: 'stats' }], extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, [CAT]: {}, upgrade_version: 9 } };
+        const before = { [CAT]: [{ kind: 'stats' }], extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, [CAT]: {}, upgrade_version: 9 } };
     expect(upgradeCategories(before, 10, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories(before, 10, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }] }, 11, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }] }, 11, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }, { kind: 'kit-weapons' }] }, 11, 'cyberpunk-red')).toEqual([]);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, upgrade_version: 8 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, upgrade_version: 8 };
     expect(upgradeCategories({ extraction_metadata: meta }, 9, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 9, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 9, 'cyberpunk-red')).toEqual([]);

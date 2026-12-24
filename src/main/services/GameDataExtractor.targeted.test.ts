@@ -148,7 +148,7 @@ describe('targeted re-extract (real fs)', () => {
   // #358: the upgrade stamp is written only when the run covers what the file still needs (existingExpansion() has no
   // lifepath entry, so it predates #260 and needs ['lifepath']).
   it('(#358) a skills-only run on a pre-#260 file keeps it unstamped; a lifepath run and a full run stamp it', async () => {
-    expect(UPGRADE_VERSION).toBe(11);
+    expect(UPGRADE_VERSION).toBe(12);
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     await extract(['skills']);
     expect((await readOutput()).extraction_metadata).not.toHaveProperty('upgrade_version');
@@ -233,7 +233,7 @@ describe('targeted re-extract (real fs)', () => {
       Object.assign(file.extraction_metadata, {
         fashion: { status: 'success', count: 1 }, vehicles: { status: 'success', count: 1 },
         programs: { status: 'success', count: 1 }, lifepath: { status: 'success', count: 0 },
-        'situational-modifiers': { status: 'success', count: 0 }, 'role-templates': { status: 'success', count: 0 }, upgrade_version: 7,
+        'situational-modifiers': { status: 'success', count: 0 }, 'role-templates': { status: 'success', count: 0 }, 'net-architecture': { status: 'success', count: 0 }, upgrade_version: 7,
       });
       return file;
     };
@@ -337,7 +337,7 @@ describe('targeted re-extract (real fs)', () => {
       // #468: a Core file that already has its situational-modifiers and role-templates entries (else the upgrade also needs them)
       Object.assign(file.extraction_metadata, {
         programs: { status: 'success', count: 2 }, lifepath: { status: 'success', count: 0 },
-        'situational-modifiers': { status: 'success', count: 0 }, 'role-templates': { status: 'success', count: 0 },
+        'situational-modifiers': { status: 'success', count: 0 }, 'role-templates': { status: 'success', count: 0 }, 'net-architecture': { status: 'success', count: 0 },
       });
       return file;
     };

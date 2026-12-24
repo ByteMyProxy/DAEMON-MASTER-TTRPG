@@ -321,10 +321,10 @@ describe('strandedDoneStatus', () => {
 describe('phaseBSplit (#260 T1-A8)', () => {
   const ELEVEN = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles', 'skills', 'critical-injuries', 'ammunition', 'weapon-attachments'];
 
-  it('a pre-lifepath file with 11 success entries resumes lifepath (and, since #468 and #484, situational-modifiers and role-templates) only', () => {
+  it('a pre-lifepath file with 11 success entries resumes lifepath (and, the later situational-modifiers, role-templates and net-architecture) only', () => {
     const meta = Object.fromEntries(ELEVEN.map(c => [c, { status: 'success', count: 0 }]));
     const { done, pending } = phaseBSplit(meta);
-    expect(pending).toEqual(['lifepath', 'situational-modifiers', 'role-templates']);
+    expect(pending).toEqual(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture']);
     expect([...done].sort()).toEqual([...ELEVEN].sort());
   });
 

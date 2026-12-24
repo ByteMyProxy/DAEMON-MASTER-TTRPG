@@ -1,4 +1,5 @@
 import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock, IpMomentFencePayload } from '@shared/types/chat';
+import { NET_RATINGS, type NetRating } from '@shared/types/netrun';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES, sanitizeGmModifiers, sumModifiers } from '@shared/dice/modifiers';
 import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 import type { RollModifier } from '@shared/dice/modifiers';
@@ -220,7 +221,7 @@ export function stripRollRequestFence(text: string): string {
 }
 
 const NETRUN_ACTION_RE = /<!--NETRUN_ACTION[\s\n]+([\s\S]*?)[\s\n]+NETRUN_ACTION-->/;
-const VALID_NETRUN_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability'] as const;
+const VALID_NETRUN_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known'] as const;
 type NetrunActionType = typeof VALID_NETRUN_ACTIONS[number];
 
 export function parseNetrunActionFence(text: string): { action: string; payload: Record<string, unknown> } | null {
@@ -463,9 +464,19 @@ export function stripNpcUpdateFence(text: string): string {
 }
 
 // --- GENERATE_ARCHITECTURE fence ---
+/**
+ * A Difficulty Rating word, or the 1-10 number older GM messages in the conversation still use (the numbers the generator
+ * window sent for the four words until #573).
+ */
+export function ratingFrom(value: unknown): NetRating | undefined {
+  if (typeof value === 'string') return NET_RATINGS.find((r) => r === value.trim().toLowerCase());
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 10) return undefined;
+  return value <= 3 ? 'basic' : value <= 5 ? 'standard' : value <= 7 ? 'uncommon' : 'advanced';
+}
+
 export interface GenerateArchitectureFencePayload {
   name: string;
-  difficulty: number;
+  difficulty: NetRating;
   context?: string;
   floor_count?: number;
   /** Display label separate from the slug — shown in UI, stored in file meta */
@@ -492,17 +503,12 @@ export function parseAllGenerateArchitectureFences(
       // Accept canonical fields or common GM aliases (node_name, security_tier).
       // Only canonical fields are forwarded to generateArchitecture(); extra keys are ignored.
       const rawName = parsed['name'] ?? parsed['node_name'];
-      const rawDifficulty = parsed['difficulty'] ?? parsed['security_tier'];
+      const difficulty = ratingFrom(parsed['difficulty'] ?? parsed['security_tier']);
       if (typeof rawName !== 'string' || !rawName.trim()) continue;
       // Sanitize name: spaces → underscores, strip chars invalid for architecture names
       const sanitizedName = rawName.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_-]/g, '');
       if (!sanitizedName || sanitizedName.length > 100) continue;
-      if (
-        typeof rawDifficulty !== 'number' ||
-        !Number.isInteger(rawDifficulty) ||
-        rawDifficulty < 1 ||
-        rawDifficulty > 10
-      ) continue;
+      if (difficulty === undefined) continue;
       // Fold owner into context (prepended) so the LLM generator knows the ICE fingerprint
       const rawOwner = typeof parsed['owner'] === 'string' ? parsed['owner'].slice(0, 200) : null;
       const rawContext = parsed['context'];
@@ -548,7 +554,7 @@ export function parseAllGenerateArchitectureFences(
 
       results.push({
         name: sanitizedName,
-        difficulty: rawDifficulty,
+        difficulty,
         ...(context !== undefined ? { context } : {}),
         ...(floor_count !== undefined ? { floor_count } : {}),
         ...(node_name !== undefined ? { node_name } : {}),

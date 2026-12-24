@@ -5,7 +5,7 @@
 import type { CatalogCategory } from '@shared/types/gamedata';
 import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture';
 
 export type RecordColumn = {
   header: string;
@@ -64,6 +64,12 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
       const list = rec.rows ?? rec.skills ?? rec.text;
       return typeof list === 'string' ? list : Array.isArray(list) ? String(list.length) : '';
     } },
+  ]],
+  ['net-architecture', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Holds', field: 'text', tone: 'text', text: rec => (rec.kind === 'difficulty'
+      ? `DV ${rec.dv}, Interface ${rec.rank}${rec.risky_rank === undefined ? '' : ` (risky at ${rec.risky_rank} or less)`}`
+      : typeof rec.text === 'string' ? rec.text : '') },
   ]],
 ]);
 

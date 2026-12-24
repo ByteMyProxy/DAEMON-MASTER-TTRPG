@@ -6,8 +6,9 @@
 // VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
 // free-form values can never become prototype-named map keys (SEC-4, F1).
 import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
-import { LIFEPATH_SLUG_RE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
+import { isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
 import { iceStatInRange } from './iceStats.js';
 import { normSkillName } from '../rules/improvement.js';
@@ -480,6 +481,30 @@ function isRoleTemplate(i: unknown): i is CatalogItemMap['role-templates'] {
     (i.source === undefined || typeof i.source === 'string');
 }
 
+const NET_ARCHITECTURE_KEYS: ReadonlyMap<unknown, ReadonlySet<string>> = new Map([
+  ['difficulty', new Set(['name', 'kind', 'source', 'rating', 'dv', 'rank', 'risky_rank'])],
+  ['lobby', new Set(['name', 'kind', 'source', 'roll', 'text'])],
+  ['body', new Set(['name', 'kind', 'source', 'rating', 'roll', 'text'])],
+]);
+/** #573: caps of a NET Architecture row (invented; the book's values stay well inside them). */
+export const NET_ARCHITECTURE_LIMITS = { dvMin: 1, dvMax: 30, rankMax: 10, textMax: 100 } as const;
+
+// #573: own keys are an allowlist per kind, as for role templates.
+function isNetArchitectureRow(i: unknown): i is CatalogItemMap['net-architecture'] {
+  if (!isRec(i)) return false;
+  const keys = NET_ARCHITECTURE_KEYS.get(i.kind);
+  const L = NET_ARCHITECTURE_LIMITS;
+  if (!keys || !Object.keys(i).every(k => keys.has(k))) return false;
+  if (!keyStr(i.name, 200) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  if (i.kind !== 'lobby' && !isNetRating(i.rating)) return false;
+  if (i.kind === 'difficulty') {
+    return intIn(i.dv, L.dvMin, L.dvMax) && intIn(i.rank, 1, L.rankMax) &&
+      (i.risky_rank === undefined || intIn(i.risky_rank, 1, L.rankMax));
+  }
+  return keyStr(i.text, L.textMax) &&
+    (i.kind === 'lobby' ? intIn(i.roll, 1, NET_LOBBY_ROLLS) : intIn(i.roll, NET_BODY_ROLL.min, NET_BODY_ROLL.max));
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -495,4 +520,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   lifepath: isLifepathEntry,
   'situational-modifiers': isSituationalModifier,
   'role-templates': isRoleTemplate,
+  'net-architecture': isNetArchitectureRow,
 };

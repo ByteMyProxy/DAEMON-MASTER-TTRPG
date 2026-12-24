@@ -13,7 +13,7 @@ import { apiClient } from '@/lib/api';
 import { useCampaignStore } from './campaignStore';
 import { useCombatStore } from './combatStore';
 import { useDiceStore } from './diceStore';
-import { useNetrunningStore } from './netrunningStore';
+import { dispatchNetrunAction, useNetrunningStore } from './netrunningStore';
 import type { Campaign } from '@shared/types/campaign';
 import type { NetrunState } from '@shared/types/netrun';
 
@@ -44,9 +44,11 @@ const actions: [string, () => Promise<unknown>][] = [
   ['jackOut', () => store().jackOut(LEFT, false)],
   ['slideIce', () => store().slideIce(LEFT, { id: 'ice-0-0', name: '[EXAMPLE] Hound' } as never, 1)],
   ['scan', () => store().scan(LEFT)],
+  ['backdoor', () => store().backdoor(LEFT)],
+  ['password_known', () => dispatchNetrunAction(LEFT, { action: 'password_known', payload: { level: '1' } })],
 ];
 const outcomes: [string, () => Promise<unknown>][] = [
-  ['generateArchitecture', () => store().generateArchitecture(LEFT, { name: 'arch' } as never)],
+  ['generateArchitecture', () => store().generateArchitecture(LEFT, 'arch', 'standard')],
   ['importArchitecture', () => store().importArchitecture(LEFT, 'arch', [])],
 ];
 

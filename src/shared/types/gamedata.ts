@@ -1,4 +1,5 @@
 import type { CharacterStats, CyberpunkRole } from './character.js';
+import type { NetRating } from './netrun.js';
 import type { AMMO_TYPES, MELEE_CLASSES } from '../data/catalogGuards.js';
 
 export type MeleeClass = typeof MELEE_CLASSES[number];
@@ -373,6 +374,37 @@ export const ROLE_STAT_ROLLS = 10;
 /** Skills of a role's list (Core Rulebook PDF p.89). */
 export const ROLE_SKILL_COUNT = 20;
 
+/** Rolls of the Lobby table (1d6) and the Body table (3d6), Core Rulebook PDF p.212. */
+export const NET_LOBBY_ROLLS = 6;
+export const NET_BODY_ROLL = { min: 3, max: 18 } as const;
+
+interface NetArchitectureBase {
+  name: string;           // set in code, unique per row (it is the correction key)
+  source?: string;        // Expansion slug; set by GameDataService at load
+}
+
+/** Core PDF p.211: the DV of every Password, File and Control Node, and the Interface rank it suits. */
+export interface NetDifficultyRow extends NetArchitectureBase {
+  kind: 'difficulty';
+  rating: NetRating;
+  dv: number;
+  rank: number;           // a fair fight
+  risky_rank?: number;    // this rank or lower may die in there; absent when the book prints none
+}
+
+/** What a roll puts on one of the first two floors, as printed. */
+export interface NetLobbyRow extends NetArchitectureBase { kind: 'lobby'; roll: number; text: string }
+
+/** What a roll puts on a deeper floor, per rating, as printed. */
+export interface NetBodyRow extends NetArchitectureBase { kind: 'body'; rating: NetRating; roll: number; text: string }
+
+/**
+ * #573: the tables that build a NET Architecture (Core Rulebook PDF p.211-212), extracted at import from the player's
+ * PDF, each table whole or not at all. Mirrors NET_ARCHITECTURE_SCHEMA in GameDataExtractor.ts. Not purchasable.
+ */
+export type NetArchitectureRow = NetDifficultyRow | NetLobbyRow | NetBodyRow;
+export const NET_ARCHITECTURE_KINDS = ['difficulty', 'lobby', 'body'] as const satisfies readonly NetArchitectureRow['kind'][];
+
 /** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
 export interface Vehicle {
   name: string;
@@ -410,6 +442,8 @@ export const CATALOG_CATEGORIES = [
   'situational-modifiers',
   // #484: role templates of the guided creation methods (Core PDF p.74-78); not purchasable
   'role-templates',
+  // #573: difficulty, Lobby and Body tables of NET Architectures (Core PDF p.211-212); not purchasable
+  'net-architecture',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -429,6 +463,7 @@ export interface CatalogItemMap {
   lifepath: LifepathEntry;
   'situational-modifiers': SituationalModifier;
   'role-templates': RoleTemplate;
+  'net-architecture': NetArchitectureRow;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -441,7 +476,7 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture'] as const satisfies readonly CatalogCategory[];
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -523,7 +558,7 @@ export function catalogItemKey(category: CatalogCategory, item: unknown): string
 
 /**
  * Precedence key: `location|roll` for critical injuries, lowercase name for skills, `table|roll_min` for lifepath,
- * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), `role|kind` for role templates (#484), undefined for other categories.
+ * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), `role|kind` for role templates (#484), `kind|rating|roll` for NET Architecture tables (#573), undefined for other categories.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
@@ -534,6 +569,10 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   if (category === 'skills') return typeof item.name === 'string' ? item.name.toLowerCase() : undefined;
   if (category === 'programs') return typeof item.name === 'string' ? programNameKey(item.name) : undefined;
   if (category === 'situational-modifiers') return typeof item.name === 'string' ? dedupNameKey(item.name) : undefined;
+  if (category === 'net-architecture') {
+    const part = (v: unknown): string => (typeof v === 'string' || isKeyPart(v) ? String(v) : '');
+    return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
+  }
   if (category === 'role-templates') {
     return typeof item.role === 'string' && typeof item.kind === 'string' ? `${item.role}|${item.kind}` : undefined;
   }

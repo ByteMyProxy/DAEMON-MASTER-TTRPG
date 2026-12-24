@@ -356,6 +356,27 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **Precedence**: the first source per `role|kind` wins.
 - **Existing installs**: `UPGRADE_VERSION` 9 re-extracts this category for the Core Rulebook when its file has no `role-templates` metadata entry, and version 10 when it has STAT rows but no skill rows, version 11 when it has no kit rows (no LLM call).
 
+## NET Architecture (`net-architecture`, extracted, #573)
+
+**No rows ship.** The three tables that build a NET Architecture (Core Rulebook PDF p.211-212) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getNetArchitecture()` in `GameDataService` (server) and `GameDataLoader` (renderer).
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `name` | string | Yes | Set in code, unique per row (the correction key) |
+| `kind` | string | Yes | `difficulty`, `lobby` or `body` (`NET_ARCHITECTURE_KINDS`) |
+| `rating` | string | `difficulty`, `body` | `basic`, `standard`, `uncommon` or `advanced` (`NET_RATINGS`) |
+| `dv` | integer 1-30 | `difficulty` only | The DV of every Password, File and Control Node of that rating |
+| `rank` | integer 1-10 | `difficulty` only | The Interface rank with a fighting chance |
+| `risky_rank` | integer 1-10 | No | `difficulty` only: this rank or lower may die in there; absent where the book prints none |
+| `roll` | integer | `lobby` 1-6, `body` 3-18 | The die result |
+| `text` | string | `lobby`, `body` | What the floor holds, as printed, at most 100 characters |
+| `source` | string | No | Set by `GameDataService` at load |
+
+- **No LLM**: `parseNetArchitectureTables` (`src/main/services/netTables.ts`) takes a table by its exact header. A missing row, column or cell, or a cell of another form leaves the whole table out.
+- **Completeness (Core only)**: fewer than 74 rows (4 + 6 + 64) gives `status: suspicious`.
+- **Precedence**: the first source per `kind|rating|roll` wins.
+- **Existing installs**: `UPGRADE_VERSION` 12 re-extracts this category for the Core Rulebook when its file has no `net-architecture` metadata entry (no LLM call).
+
 ---
 
 ## Usage in Production
@@ -375,7 +396,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers` and `role-templates`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates` and `net-architecture`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.
