@@ -17,6 +17,7 @@ import type { RequestTerm } from '@shared/dice/modifiers';
 import { isDefenseOrder, type DefenseOrder } from '@shared/netrunning/defenses';
 import { useDiceStore } from '@/state/diceStore';
 import type { PlayerRollBlock } from '@shared/types/chat';
+import { SHOP_ERRORS, type ShopFloor } from '@shared/netrunning/architecturePrice';
 import { missingDataText, type ArchitectureOutcome } from './netrunErrors';
 
 /** The last Scanner check and what the GM has placed; which of it was found is the GM's call. */
@@ -55,6 +56,8 @@ interface NetrunningState {
   fetchArchitectures: (campaignId: string) => Promise<void>;
   generateArchitecture: (campaignId: string, name: string, difficulty: NetRating, context?: string, floor_count?: number) => Promise<ArchitectureOutcome>;
   deleteArchitecture: (campaignId: string, name: string) => Promise<void>;
+  /** #585: buys the design for `total`. Answers null, or the text of the refusal. */
+  buyArchitecture: (campaignId: string, name: string, floors: ShopFloor[], total: number) => Promise<string | null>;
   jackIn: (campaignId: string, architectureId: string, deck?: string) => Promise<void>;
   jackOut: (campaignId: string, safe: boolean) => Promise<void>;
   navigateToFloor: (campaignId: string, targetIndex: number) => Promise<void>;
@@ -134,6 +137,9 @@ async function refreshFight(campaignId: string): Promise<void> {
   await useCombatStore.getState().fetchEncounter(campaignId);
   refreshPlayerHp(campaignId);
 }
+
+/** #585: server texts a refused purchase may show. */
+const PURCHASE_REFUSALS: ReadonlySet<string> = new Set([...Object.values(SHOP_ERRORS), 'Insufficient funds']);
 
 /** Ends a request: an answer or failure for a campaign the player has left only clears `loading` (#652). */
 function settle(campaignId: string, patch: Partial<NetrunningState>): void {
@@ -230,6 +236,19 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       if (isOtherCampaign(campaignId)) return LEFT_CAMPAIGN;
       return { ok: false, dataMissing: dataMissing !== null };
     }
+  },
+
+  buyArchitecture: async (campaignId, name, floors, total) => {
+    set({ loading: true });
+    try {
+      await apiClient.post(`/api/netrunning/buy-architecture/${campaignId}`, { name, floors, total });
+    } catch (err) {
+      settle(campaignId, {});
+      return err instanceof ApiError && PURCHASE_REFUSALS.has(err.message) ? err.message : 'The purchase failed';
+    }
+    await useNetrunningStore.getState().fetchArchitectures(campaignId);
+    settle(campaignId, {});
+    return isOtherCampaign(campaignId) ? 'You have left that campaign' : null;
   },
 
   deleteArchitecture: async (campaignId, name) => {

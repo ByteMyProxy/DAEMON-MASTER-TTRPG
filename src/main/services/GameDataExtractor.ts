@@ -587,14 +587,16 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 13;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses
+export const UPGRADE_VERSION = 14;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
 /** #582: the drones, fixed weapons and traps of the Core Rulebook (PDF p.214-217). */
 const CORE_DEFENSE_COUNT = 18;
-/** #573: the difficulty, Lobby and Body rows of the Core Rulebook, and its Defenses. */
-const CORE_NET_ROW_COUNT = NET_RATINGS.length * (1 + NET_BODY_ROLL.max - NET_BODY_ROLL.min + 1) + NET_LOBBY_ROLLS + CORE_DEFENSE_COUNT;
+/** #585: three bands of floor counts, four DVs of a Password, File or Control Node, four of a Defense (PDF p.218-219). */
+const CORE_NET_PRICE_COUNT = 11;
+/** #573: the difficulty, Lobby and Body rows of the Core Rulebook, its Defenses and its prices. */
+const CORE_NET_ROW_COUNT = NET_RATINGS.length * (1 + NET_BODY_ROLL.max - NET_BODY_ROLL.min + 1) + NET_LOBBY_ROLLS + CORE_DEFENSE_COUNT + CORE_NET_PRICE_COUNT;
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -1492,6 +1494,11 @@ const NET_ARCHITECTURE_SCHEMA = {
     description: { type: 'string', minLength: 1, maxLength: NET_ARCHITECTURE_LIMITS.descriptionMax },
     trigger: { type: 'string', minLength: 1, maxLength: NET_ARCHITECTURE_LIMITS.cellMax },
     data: { type: 'string', minLength: 1, maxLength: NET_ARCHITECTURE_LIMITS.cellMax },
+    min_floors: { type: 'integer', minimum: 1, maximum: NET_ARCHITECTURE_LIMITS.floorsMax },
+    max_floors: { type: 'integer', minimum: 1, maximum: NET_ARCHITECTURE_LIMITS.floorsMax },
+    max_control_nodes: { type: 'integer', minimum: 0, maximum: NET_ARCHITECTURE_LIMITS.floorsMax },
+    portable: { type: 'boolean' },
+    cost: { type: 'integer', minimum: 1, maximum: NET_ARCHITECTURE_LIMITS.costMax },
   },
   additionalProperties: false,
 };

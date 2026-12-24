@@ -1084,7 +1084,7 @@ export class VectorizationService {
         }) });
       }
 
-      // net-architecture (#573): one chunk per table column (kind and rating), at most 16 short lines.
+      // net-architecture (#573): one chunk per table column (kind and rating), at most 16 short lines, and one for the prices (#585).
       if (want('net-architecture')) {
         const rows = real('net-architecture') as unknown as NetArchitectureRow[];
         const chunk = (id: string, title: string, lines: string[]) =>
@@ -1096,6 +1096,11 @@ export class VectorizationService {
           ...chunk('lobby', 'NET Architecture first two floors (the Lobby, roll 1d6)', rows.flatMap(r => (r.kind === 'lobby' ? [`${r.roll}: ${r.text}`] : []))),
           ...NET_RATINGS.flatMap(rating => chunk(`body-${rating}`, `NET Architecture other floors, ${rating} (roll 3d6)`,
             rows.flatMap(r => (r.kind === 'body' && r.rating === rating ? [`${r.roll}: ${r.text}`] : [])))),
+          // #585: what one of the character's own costs
+          ...chunk('prices', 'Buying a NET Architecture: prices', rows.flatMap(r => (r.kind === 'price-floors'
+            ? [`${r.min_floors} to ${r.max_floors} floors: ${r.cost}eb per floor, ${r.portable ? 'portable' : 'not portable'}, ${r.max_control_nodes === undefined ? 'any number of' : `at most ${r.max_control_nodes}`} Control Nodes`]
+            : r.kind === 'price-feature' ? [`Password, File or Control Node with DV${r.dv}: ${r.cost}eb`]
+            : r.kind === 'price-defense' ? [`Defense countered at DV${r.dv}: ${r.cost}eb`] : []))),
           // #582: one chunk per Defense a Control Node can run
           ...rows.filter(isDefenseRow).flatMap(r => chunk(`defense-${meaningNameKey(r.name)}`, `${r.name} (${r.kind} NET Architecture Defense)`,
             [r.description, ...(r.trigger ? [`Default trigger: ${r.trigger}`] : []), r.data])),

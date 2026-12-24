@@ -6,6 +6,7 @@ import { isValidUUID } from '../../shared/utils/uuid.js';
 import { ICE_ID_RE, isFoeId, isNetRating, isRunnerId } from '../../shared/types/netrun.js';
 import { INTERFACE_RANK_MAX, MAX_PROGRAMS, MAX_RUNNER_HARDWARE } from '../../shared/netrunning/rules.js';
 import { COMBATANT_LIMITS } from '../../shared/combat/combatants.js';
+import { SHOP_ERRORS } from '../../shared/netrunning/architecturePrice.js';
 import { DEFENSE_ID_RE, isDefenseOrder } from '../../shared/netrunning/defenses.js';
 import { VIRUS_LIMITS, isFloorAbility, readVirusOffer } from '../../shared/netrunning/abilities.js';
 import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta, NetRating } from '../../shared/types/netrun.js';
@@ -225,6 +226,20 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       // deepcode ignore PT: campaignId is UUID-validated; name string-validated; validatePath() enforces directory containment in service
       await service.deleteArchitecture(campaignId, name);
       res.json({ success: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /buy-architecture/:campaignId - the character buys a NET Architecture (#585): { name, floors, total }
+  router.post('/buy-architecture/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { name, floors, total } = req.body;
+      validateString(name, 'Name', 100);
+      if (!Number.isSafeInteger(total)) throw new ValidationError(SHOP_ERRORS.DESIGN);
+      res.status(201).json(await service.buyArchitecture(campaignId, name, floors, total));
     } catch (error) {
       next(error);
     }

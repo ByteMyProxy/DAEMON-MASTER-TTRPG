@@ -405,13 +405,26 @@ export interface NetDefenseRow extends NetArchitectureBase {
   data: string;           // MOVE, HP, Combat Number, Perception DV, range
 }
 
+/** #585: the price of one floor in an Architecture of that many (Core PDF p.218, p.373). */
+export interface NetPriceFloorsRow extends NetArchitectureBase {
+  kind: 'price-floors';
+  min_floors: number;
+  max_floors: number;
+  portable: boolean;
+  cost: number;               // per floor
+  max_control_nodes?: number; // absent when the book prints none
+}
+
+/** #585: what a Password, File or Control Node costs by its DV, and a Defense by the DV to counter it (p.218-219, p.373-374). */
+export interface NetPriceRow extends NetArchitectureBase { kind: 'price-feature' | 'price-defense'; dv: number; cost: number }
+
 /**
  * #573: the tables that build a NET Architecture (Core Rulebook PDF p.211-212), extracted at import from the player's
- * PDF, each table whole or not at all; #582: the Defenses a Control Node can run, row by row. Mirrors
+ * PDF, each table whole or not at all; #582: the Defenses a Control Node can run, row by row; #585: the price tables. Mirrors
  * NET_ARCHITECTURE_SCHEMA in GameDataExtractor.ts. Not purchasable.
  */
-export type NetArchitectureRow = NetDifficultyRow | NetLobbyRow | NetBodyRow | NetDefenseRow;
-export const NET_ARCHITECTURE_KINDS = ['difficulty', 'lobby', 'body', ...DEFENSE_KINDS] as const satisfies readonly NetArchitectureRow['kind'][];
+export type NetArchitectureRow = NetDifficultyRow | NetLobbyRow | NetBodyRow | NetDefenseRow | NetPriceFloorsRow | NetPriceRow;
+export const NET_ARCHITECTURE_KINDS = ['difficulty', 'lobby', 'body', ...DEFENSE_KINDS, 'price-floors', 'price-feature', 'price-defense'] as const satisfies readonly NetArchitectureRow['kind'][];
 
 /** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
 export interface Vehicle {
@@ -566,7 +579,7 @@ export function catalogItemKey(category: CatalogCategory, item: unknown): string
 
 /**
  * Precedence key: `location|roll` for critical injuries, lowercase name for skills, `table|roll_min` for lifepath,
- * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), `role|kind` for role templates (#484), `kind|rating|roll` for NET Architecture tables (#573), `defense|<name>` for its Defenses (#582), undefined for other categories.
+ * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), `role|kind` for role templates (#484), `kind|rating|roll` for NET Architecture tables (#573), `defense|<name>` for its Defenses (#582), `kind|<first floor count or DV>` for its prices (#585), undefined for other categories.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
@@ -580,6 +593,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   if (category === 'net-architecture') {
     const part = (v: unknown): string => (typeof v === 'string' || isKeyPart(v) ? String(v) : '');
     if ((DEFENSE_KINDS as readonly unknown[]).includes(item.kind)) return typeof item.name === 'string' ? `defense|${meaningNameKey(item.name)}` : undefined;
+    if (typeof item.kind === 'string' && item.kind.startsWith('price-')) return `${item.kind}|${part(item.min_floors ?? item.dv)}`;
     return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
   }
   if (category === 'role-templates') {

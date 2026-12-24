@@ -1,4 +1,4 @@
-// #573: the NET Architecture tables (Core PDF p.211-212), #582: the Defense tables (p.214-217, p.374-376). Invented numbers and texts only, never the book's.
+// #573: the NET Architecture tables (Core PDF p.211-212), #582: the Defense tables (p.214-217, p.374-376), #585: the price tables (p.218-219, p.373-374). Invented numbers and texts only, never the book's.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
@@ -32,6 +32,12 @@ const list = (kind: string, n: number) => Array.from({ length: n }, (_, i) => ro
 const DEFENSES = (['Active', 'Emplaced', 'Environmental'] as const)
   .map((kind, i) => `## ${kind} Defenses\n\n${[...HEAD, ...list(kind, [5, 3, 10][i])].join('\n')}`).join('\n\n');
 const md = (...tables: string[][]) => tables.map((t) => `## [EXAMPLE] heading\n\n${t.join('\n')}`).join('\n\n');
+const BANDS = [
+  '| Number of Floors | Maximum Control Nodes | Portable? | Cost per Floor |', '|---|---|---|---|',
+  '| 2 to 4 | 1 | Yes | 70eb (Cheap) |', '| 5 to 9 | 2 | No | 1,250eb (V. Expensive) |', '| 10 to 12 | N/A | No | 30,000eb (Luxury) |',
+];
+const FEATURES = ['| Netrunner DV to Beat Feature | Cost |', '|---|---|', '| DV5 | 20eb (Cheap) |', '| DV9 | 40eb |', '| DV13 | 1,060eb (Costly) |', '| DV17 | 2,000eb |'];
+const COUNTERS = ['| DV to Counter with Electronics/Security Tech | Price |', '|---|---|', '| DV7 | 110eb (Cheap) |', '| DV11 | 220eb |', '| DV15 | 330eb |', '| DV19 | 440eb |'];
 const kinds = (text: string) => [...new Set(parseNetArchitectureTables(text).map((r) => r.kind))];
 const swap = (t: string[], i: number, line: string) => t.map((l, n) => (n === i ? line : l));
 
@@ -124,14 +130,68 @@ describe('Defense tables (#582)', () => {
   });
 });
 
+describe('price tables (#585)', () => {
+  const FLOORS = [
+    { name: 'NET Architecture of 2 to 4 floors, price per floor', kind: 'price-floors', min_floors: 2, max_floors: 4, portable: true, cost: 70, max_control_nodes: 1 },
+    { name: 'NET Architecture of 5 to 9 floors, price per floor', kind: 'price-floors', min_floors: 5, max_floors: 9, portable: false, cost: 1250, max_control_nodes: 2 },
+    { name: 'NET Architecture of 10 to 12 floors, price per floor', kind: 'price-floors', min_floors: 10, max_floors: 12, portable: false, cost: 30000 },
+  ];
+  const costs = (text: string) => parseNetArchitectureTables(text).map((r) => ('cost' in r ? [r.kind, 'dv' in r ? r.dv : r.min_floors, r.cost] : []));
+
+  it('reads all three, each row unique', () => {
+    const rows = parseNetArchitectureTables(md(COUNTERS, FEATURES, BANDS));
+    expect(rows.slice(0, 3)).toEqual(FLOORS);
+    expect(costs(md(COUNTERS, FEATURES))).toEqual([
+      ['price-feature', 5, 20], ['price-feature', 9, 40], ['price-feature', 13, 1060], ['price-feature', 17, 2000],
+      ['price-defense', 7, 110], ['price-defense', 11, 220], ['price-defense', 15, 330], ['price-defense', 19, 440],
+    ]);
+    expect(rows.every(CATALOG_VALIDATORS[CAT])).toBe(true);
+    expect(new Set(rows.map((r) => catalogItemKey(CAT, r))).size).toBe(11);
+    expect(new Set(rows.map((r) => precedenceKey(CAT, r))).size).toBe(11);
+    expect(kinds(md(swap(COUNTERS, 0, COUNTERS[0].replace('Price', 'Cost'))))).toEqual(['price-defense']);
+  });
+
+  it('cells the converter shifted or merged are read by what they say', () => {
+    const shifted = [...BANDS.slice(0, 2), '| 1 | Yes | | 2 to 4 70eb (Cheap) |', '| 2 | | No | 5 to 9 1,250eb (V. Expensive) |', '| N/A | | No | 10 to 12 30,000eb |'];
+    expect(parseNetArchitectureTables(md(shifted))).toEqual(FLOORS);
+    expect(costs(md(swap(FEATURES, 4, '| 1,060eb (Costly) | DV13 |')))).toEqual(costs(md(FEATURES)));
+  });
+
+  it('a table with a row that is not clear is left out and its other copy is read', () => {
+    const split = swap(BANDS, 3, '| to 9 | 2 | No | 5 1,250eb |');
+    expect(parseNetArchitectureTables(md(split))).toEqual([]);
+    expect(parseNetArchitectureTables(md(split, BANDS))).toEqual(FLOORS);
+  });
+
+  it.each<[string, string[]]>([
+    ['a gap between bands', BANDS.filter((_, i) => i !== 3)], ['a band the wrong way round', swap(BANDS, 2, '| 4 to 2 | 1 | Yes | 70eb |')],
+    ['no maximum', swap(BANDS, 2, '| 2 to 4 | | Yes | 70eb |')], ['two maximums', swap(BANDS, 2, '| 2 to 4 | 1 2 | Yes | 70eb |')],
+    ['nothing about carrying it', swap(BANDS, 2, '| 2 to 4 | 1 | maybe | 70eb |')], ['no price', swap(BANDS, 2, '| 2 to 4 | 1 | Yes | 70 |')],
+    ['a stray cell', swap(BANDS, 2, '| 2 to 4 | 1 | Yes | sale | 70eb |')],
+    ['two prices', swap(BANDS, 2, '| 2 to 4 | 1 | Yes | 70eb 80eb |')], ['a price of nothing', swap(BANDS, 2, '| 2 to 4 | 1 | Yes | 0eb |')],
+    ['a price over the cap', swap(FEATURES, 5, '| DV17 | 1,000,001eb |')], ['a misprinted price', swap(FEATURES, 5, '| DV17 | 1,00eb |')],
+    ['a DV twice', swap(FEATURES, 3, '| DV5 | 40eb |')], ['a DV without its letters', swap(FEATURES, 3, '| 9 | 40eb |')], ['more text in a row', swap(COUNTERS, 3, '| DV11 or so | 220eb |')],
+    ['another table of prices', swap(COUNTERS, 0, '| DV | Price |')],
+  ])('left out: %s', (_name, table) => { expect(parseNetArchitectureTables(md(table))).toEqual([]); });
+
+  it('stays linear on hostile cells', () => {
+    const start = performance.now();
+    parseNetArchitectureTables(md(...Array.from({ length: 200 }, () => [...FEATURES.slice(0, 2), ...['1'.repeat(1900), '('.repeat(1900), '1,'.repeat(950), ' '.repeat(1900)].map((c) => `| ${c} | x |`)])));
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+});
+
 describe('net-architecture guard', () => {
   const [diff, , , , lobby] = parseNetArchitectureTables(md(DIFF, LOBBY));
+  const [band, , , price] = parseNetArchitectureTables(md(BANDS, FEATURES));
   it('accepts the synthetic rows and refuses fields of another kind or out of bounds', () => {
     expect(SYN_NET_ARCHITECTURE.every(CATALOG_VALIDATORS[CAT])).toBe(true);
     for (const bad of [
       { ...diff, dv: 0 }, { ...diff, dv: 8.5 }, { ...diff, rating: 'deadly' }, { ...diff, rank: 11 }, { ...diff, text: 'x' }, { ...diff, risky_rank: 0 },
       { ...SYN_DEFENSES[0], data: '' }, { ...SYN_DEFENSES[0], trigger: 5 }, { ...SYN_DEFENSES[0], dv: 5 }, { ...SYN_DEFENSES[0], description: 'x'.repeat(2001) },
       { ...lobby, roll: 7 }, { ...lobby, rating: 'basic' }, { ...lobby, text: '' }, { ...lobby, kind: 'constructor' }, { ...lobby, name: '__proto__' }, null,
+      { ...band, min_floors: 5 }, { ...band, portable: 'yes' }, { ...band, cost: 0 }, { ...band, max_floors: 31 }, { ...band, max_control_nodes: -1 }, { ...band, dv: 5 },
+      { ...price, cost: 1.5 }, { ...price, dv: undefined }, { ...price, rating: 'basic' }, { ...price, kind: 'price-other' },
     ]) expect(CATALOG_VALIDATORS[CAT](bad), JSON.stringify(bad)).toBe(false);
   });
 });
@@ -163,14 +223,14 @@ describe('net-architecture extraction', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
   it('the Core tables: success, no LLM call; a missing one is suspicious with fixed public texts', async () => {
-    const out = await extract('cyberpunk-red', `${md(DIFF, LOBBY, BODY)}\n\n${DEFENSES}`);
-    expect(out[CAT]).toHaveLength(92);
-    expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 92 });
+    const out = await extract('cyberpunk-red', `${md(DIFF, LOBBY, BODY, BANDS, FEATURES, COUNTERS)}\n\n${DEFENSES}`);
+    expect(out[CAT]).toHaveLength(103);
+    expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 103 });
     const part = await extract('cyberpunk-red', md(DIFF, LOBBY));
     expect((projectStatusMetadata(part.extraction_metadata) as Record<string, any>)[CAT]).toMatchObject({
       status: 'suspicious', count: 10,
       suspicious_reason: 'Core Rulebook NET Architecture tables missing or incomplete',
-      incomplete_reason: '10 of 92 Core Rulebook NET Architecture rows extracted',
+      incomplete_reason: '10 of 103 Core Rulebook NET Architecture rows extracted',
     });
     expect((await extract('cyberpunk-red', '# Empty')).extraction_metadata[CAT].status).toBe('suspicious');
     expect(complete).not.toHaveBeenCalled();
@@ -179,7 +239,7 @@ describe('net-architecture extraction', () => {
   it('another book without the tables is a plain success', async () => {
     const out = await extract('example-supplement', LOBBY.slice(0, 7).join('\n'));
     expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 0 });
-    for (const t of [DIFF, LOBBY, BODY, HEAD]) expect(chunkHasEvidence(CAT, t.join('\n'))).toBe(true);
+    for (const t of [DIFF, LOBBY, BODY, HEAD, BANDS, FEATURES, COUNTERS]) expect(chunkHasEvidence(CAT, t.join('\n'))).toBe(true);
     expect(chunkHasEvidence(CAT, '| Roll | Result |')).toBe(false);
   });
 
@@ -187,15 +247,16 @@ describe('net-architecture extraction', () => {
     expect(extractor().validateItem(CAT, { name: 'x', kind: 'lobby', roll: 9, text: 'x' }).errors).toEqual([NET_ARCHITECTURE_GUARD_ERROR]);
   });
 
-  it('UPGRADE_VERSION 13 re-extracts only this category, for a Core file without its entry or without Defenses', () => {
-    expect(UPGRADE_VERSION).toBe(13);
+  it('UPGRADE_VERSION 14 re-extracts only this category, for a Core file without its entry, without Defenses or without prices', () => {
+    expect(UPGRADE_VERSION).toBe(14);
     const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, upgrade_version: 11 };
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'example-supplement')).toEqual([]);
-    const having = (rows: unknown[], slug = 'cyberpunk-red') => upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} }, [CAT]: rows }, 13, slug);
+    const having = (rows: unknown[], slug = 'cyberpunk-red') => upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} }, [CAT]: rows }, 14, slug);
     expect(having([])).toEqual([]);
     expect(having(SYN_NET_ARCHITECTURE)).toEqual([]);
     expect(having(SYN_NET_ARCHITECTURE.filter((r) => r.kind !== 'active'))).toEqual([CAT]);
+    expect(having(SYN_NET_ARCHITECTURE.filter((r) => r.kind !== 'price-floors'))).toEqual([CAT]);
     expect(having(SYN_NET_ARCHITECTURE.slice(0, 4), 'example-supplement')).toEqual([]);
   });
 });

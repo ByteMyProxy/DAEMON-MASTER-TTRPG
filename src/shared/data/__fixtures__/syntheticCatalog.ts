@@ -314,6 +314,13 @@ export const SYN_DEFENSES = [
     description: 'An invented floor that holds whoever steps on it. DV7 Electronics/Security Tech to counter in 1 minute',
   },
 ];
+/** #585: invented prices. A Defense at DV11 or DV7 can be bought; the bands cover 2 to 13 floors. */
+export const SYN_NET_PRICES = [
+  { name: '[EXAMPLE] 2 to 5 floors', kind: 'price-floors' as const, min_floors: 2, max_floors: 5, portable: true, cost: 70, max_control_nodes: 1 },
+  { name: '[EXAMPLE] 6 to 13 floors', kind: 'price-floors' as const, min_floors: 6, max_floors: 13, portable: false, cost: 90 },
+  ...[[5, 20], [9, 40], [13, 60]].map(([dv, cost]) => ({ name: `[EXAMPLE] feature DV${dv}`, kind: 'price-feature' as const, dv, cost })),
+  ...[[7, 110], [11, 220]].map(([dv, cost]) => ({ name: `[EXAMPLE] defense DV${dv}`, kind: 'price-defense' as const, dv, cost })),
+];
 export const SYN_NET_ARCHITECTURE = [
   ...NET_RATINGS.map((rating, i) => ({
     name: `${rating} NET Architecture`, kind: 'difficulty' as const, rating, dv: SYN_NET_DV[rating], rank: 2 * i + 1,
@@ -330,6 +337,7 @@ export const SYN_NET_ARCHITECTURE = [
     };
   })),
   ...SYN_DEFENSES,
+  ...SYN_NET_PRICES,
 ];
 
 /** The whole synthetic Core catalog. No category is empty. */
