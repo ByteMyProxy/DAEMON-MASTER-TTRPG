@@ -25,6 +25,7 @@ const GREMLIN = demonRow('[EXAMPLE] Gremlin', 5);
 let dir: string;
 let db: DatabaseService;
 let encounters: EncounterService;
+let gds: GameDataService;
 let service: NetrunningService;
 let id: string;
 const wsPath = () => path.join(dir, 'campaigns', id, 'world-state.json'); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture ids
@@ -51,7 +52,7 @@ beforeEach(async () => {
   const campaigns = new CampaignManager(db, dir);
   encounters = new EncounterService(db);
   writeSyntheticCore(path.join(dir, 'expansions'), { programs: [...SYNTHETIC_CORE.programs, GREMLIN, demonRow('[EXAMPLE] Ogre', 9)] as never });
-  const gds = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
+  gds = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
   gds.init();
   service = new NetrunningService(db, campaigns, { complete: vi.fn(), parseJSON: JSON.parse, getProvider: () => 'cli' } as unknown as LLMClient, gds, dir);
   id = (await campaigns.create({ name: '[EXAMPLE] Lab', tone: 'gritty' })).id;
@@ -108,6 +109,14 @@ describe('a Demon and its Control Nodes', () => {
     await setRun({ net_actions_remaining: 3 });
     expect((await service.useAbility(id, 'control', seq(10, 3))).success).toBe(true);
     expect((await run()).floors[1].control).toEqual({ by: 'runner', check: 17 });
+  });
+
+  it('a Demon called like the word for the character does not hand its nodes over', async () => {
+    writeSyntheticCore(path.join(dir, 'expansions'), { programs: [...SYNTHETIC_CORE.programs, demonRow('runner', 5)] as never });
+    gds.reloadGameData();
+    await lab(node(), { type: 'demon', name: 'runner' });
+    await freshDive(service, dir, id, 'lab');
+    expect((await run()).floors[1].control).toMatchObject({ by: 'Demon', demon: 'demon-2' });
   });
 
   it('its check is at least what the node takes, and one out of its league stays free', async () => {
@@ -239,12 +248,14 @@ describe('the GM', () => {
     expect(await service.getDefenses(id)).toEqual([]);
   });
 
-  it('a 41st in play is refused', async () => {
+  it('a 41st in play takes the place of one nothing happened to, else it is refused', async () => {
     await lab(node());
     await said(TURRET.name);
     const ws = await world();
-    await writeJsonAtomic(wsPath(), { ...ws, defenses: Array.from({ length: 40 }, (_, i) => ({ ...ws.defenses![0], architecture: `a${i}` })) }, dir);
-    await refused(said(TURRET.name), DEFENSE_ERRORS.FULL);
+    await writeJsonAtomic(wsPath(), { ...ws, defenses: Array.from({ length: 40 }, (_, i) => ({ ...ws.defenses![0], architecture: `a${i}`, ...(i === 7 ? {} : { off: true as const }) })) }, dir);
+    await said(TURRET.name, { off: true });
+    expect((await world()).defenses!.map((d) => d.architecture)).toEqual([...Array.from({ length: 40 }, (_, i) => `a${i}`).filter((a) => a !== 'a7'), 'lab']);
+    await refused(said(DRONE.name), DEFENSE_ERRORS.FULL);
   });
 });
 

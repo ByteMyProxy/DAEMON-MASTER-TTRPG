@@ -186,6 +186,8 @@ const LOCK_SKILL = 'Electronics/Security Tech';
 const plainNames = (raw: unknown, max: number): string[] => (Array.isArray(raw) ? (raw as unknown[]) : []).slice(0, max).flatMap((n) => (typeof n === 'string' && plainText(n, 100)) || []);
 /** The schema's `current_loot_log` maximum. */
 const LOOT_LOG_MAX = 100;
+/** A Demon's hold on a Control Node. `RUNNER` as holder means the character, so no Demon can have that name there. */
+const demonHold = ({ id, name }: DemonNode, check: number): NonNullable<NetFloor['control']> => ({ by: name === RUNNER ? 'Demon' : name, check, demon: id });
 const orderLine = ({ name }: Pick<Defense, 'name'>, order: DefenseOrder): string => (order === 'use' ? `You use ${name} with your own Skills` : `You switch ${name} ${order}`);
 const FIRE_OUT_LOG = 'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)';
 
@@ -430,7 +432,7 @@ export class NetrunningService {
       ...(identified === true ? { identified: true } : {}),
       ...(operated === true ? { operated: true } : {}),
       ...(broken === true ? { broken: true } : {}),
-      ...(typeof by === 'string' && by.length <= 100 && isStoredTotal(check) ? { control: { by, check, ...(isDemonId(demon) ? { demon } : {}) } } : {}),
+      ...(typeof by === 'string' && [...by].length <= 100 && isStoredTotal(check) ? { control: { by, check, ...(isDemonId(demon) ? { demon } : {}) } } : {}),
     };
   }
 
@@ -1926,7 +1928,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         const taken = checkAgainstDV(check, dv);
         say(`${check} on floor ${floor.level} — ${taken ? 'TAKEN' : 'IT RESISTS'}`);
         if (!taken) continue;
-        run = { ...run, floors: run.floors.map((f) => (f.level === floor.level ? { ...f, control: { by: demon.name, check, demon: demon.id } } : f)) };
+        run = { ...run, floors: run.floors.map((f) => (f.level === floor.level ? { ...f, control: demonHold(demon, check) } : f)) };
       }
       for (const trap of here.filter((d) => d.kind === 'environmental' && !d.off)) say(`holds ${trap.name} on floor ${floor.level}: it acts by itself`);
       const next = orders.find((d) => !d.off) ?? orders[0];
@@ -2376,8 +2378,14 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   private putDefense(state: WorldState, entry: DefenseState): void {
-    const all = state.defenses ?? [];
-    const at = all.findIndex((d) => d.architecture === entry.architecture && d.id === entry.id);
+    const same = (d: DefenseState) => d.architecture === entry.architecture && d.id === entry.id;
+    let all = state.defenses ?? [];
+    // One nothing happened to makes room: it can be brought into play again
+    if (!all.some(same) && all.length >= MAX_DEFENSES) {
+      const idle = all.findIndex((d) => !d.off && !d.countered && !d.triggered && !d.destroyed && !d.combatant);
+      if (idle >= 0) all = all.filter((_, i) => i !== idle);
+    }
+    const at = all.findIndex(same);
     if (at < 0 && all.length >= MAX_DEFENSES) throw new ConflictError(DEFENSE_ERRORS.FULL);
     const { off, countered, triggered, destroyed, run_by, ...rest } = entry;
     // Only what is so is stored
@@ -2820,7 +2828,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     return run.floors.map((f) => {
       const dv = this.floorDvOf(run, f);
       const demon = demonFor(run.floors, f, dv);
-      return demon && dv !== undefined ? { ...f, control: { by: demon.name, check: Math.max(dv + 1, demon.interface + rollD10(rng)), demon: demon.id } } : f;
+      return demon && dv !== undefined ? { ...f, control: demonHold(demon, Math.max(dv + 1, demon.interface + rollD10(rng))) } : f;
     });
   }
 
