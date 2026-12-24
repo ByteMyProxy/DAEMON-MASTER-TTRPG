@@ -213,6 +213,22 @@ describe('a known Password', () => {
     }));
   });
 
+  it('deleting while the notes are written: it stays deleted', async () => {
+    const id = await campaign();
+    await Promise.all([service.updateArchitectureNotes(id, 'net', '[EXAMPLE] note'), service.deleteArchitecture(id, 'net')]).catch(() => undefined);
+    await vi.waitFor(async () => expect(await service.listArchitectures(id)).toEqual([]));
+    await expect(service.deleteArchitecture(id, 'net')).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('an older file whose labels lie above the entry is read as a plain line, so its Password bars the way', async () => {
+    const id = await campaign([floor('3', { floor_type: 'password', dv: 9 }), floor('2'), floor('1')]);
+    await freshDive(service, dir, id, 'net');
+    expect((await run(id)).floors.map((f) => f.level)).toEqual(['0', '1', '2']);
+    await refused(service.moveFloor(id, 'up'), NETRUN_ERRORS.PASSWORD_CLOSED);
+    await service.passwordKnown(id, '0');
+    expect((await service.moveFloor(id, 'up')).current_floor).toBe(1);
+  });
+
   it('told just as the run ends or another one starts: stored, and the other run is left alone', async () => {
     const id = await atPassword();
     await service.saveArchitecture(id, 'other', TOWER);

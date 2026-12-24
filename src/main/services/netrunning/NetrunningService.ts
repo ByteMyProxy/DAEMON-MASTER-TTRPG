@@ -5,7 +5,7 @@ import Ajv from 'ajv';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
-import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils/json.js';
+import { updateJson, readJson, removeJson, writeJsonAtomic, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import {
   DECK_ERRORS, deckData, deckSlots, fitsSuit, installOf, loadedRows, ownedDecks, pickDeck, rowSlotCost, slotsUsed, wearsSuit, whileTheyFit, type DeckRow, type OwnedDeck,
@@ -345,9 +345,9 @@ export class NetrunningService {
         controls: Array.isArray(floor.controls) ? (floor.controls as unknown[]).filter((c): c is string => typeof c === 'string') : [],
       };
     });
-    // The labels decide what lies next to what (#573): a model's unusable ones become a plain line of floors
+    // The labels decide what lies next to what (#573): unusable ones, from a model or an older file, become a plain line of floors
     const labels = new Set(floors.map((f) => f.level));
-    const usable = mode === 'load' || (labels.size === floors.length && floors.every((f, i) => f.level.length <= FLOOR_LABEL_MAX && (i === 0 || depthDelta(floors, i, 0) > 0)));
+    const usable = inRun || (labels.size === floors.length && floors.every((f, i) => f.level.length <= FLOOR_LABEL_MAX && (i === 0 || depthDelta(floors, i, 0) > 0)));
     return usable ? floors : floors.map((f, i) => ({ ...f, level: String(i) }));
   }
 
@@ -1272,7 +1272,7 @@ Return ONLY the JSON array, no markdown fences.`;
 
     const archPath = this.getArchitecturePath(campaignId, name);
     try {
-      await fs.unlink(archPath);
+      await removeJson(archPath, this.dataDir);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         throw new NotFoundError('Architecture');
