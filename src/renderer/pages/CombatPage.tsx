@@ -1448,7 +1448,7 @@ export function InitiativeTracker({
                   {c.initiative ?? '—'}
                 </span>
                 <span
-                  className={`flex-1 min-w-36 font-medium truncate ${c.defeated ? 'line-through' : (!isPlayer ? 'cursor-pointer hover:text-neon-cyan' : '')}`}
+                  className={`flex-1 min-w-36 font-medium break-words ${c.defeated ? 'line-through' : (!isPlayer ? 'cursor-pointer hover:text-neon-cyan' : '')}`}
                   onClick={!isPlayer && !c.defeated ? () => openWindow('world', { npcName: c.name }) : undefined}
                 >
                   {c.name}
