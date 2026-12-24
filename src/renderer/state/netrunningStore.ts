@@ -11,7 +11,7 @@ import { slideFloors, type ProgramTarget } from '@shared/netrunning/rules';
 import { isFloorAbility, type FloorAbility } from '@shared/netrunning/abilities';
 import { useDiceStore } from '@/state/diceStore';
 import type { PlayerRollBlock } from '@shared/types/chat';
-import { isIceDataMissingError, type ArchitectureOutcome } from './netrunErrors';
+import { missingDataText, type ArchitectureOutcome } from './netrunErrors';
 
 /** The last Scanner check and what the GM has placed; which of it was found is the GM's call. */
 export interface ScanReport { total: number; architectures: { name: string; display?: string }[] }
@@ -38,7 +38,8 @@ interface NetrunningState {
   loading: boolean;
   error: string | null;
   /** True when the last failed request was the backend's Black ICE refusal (409). */
-  iceDataMissing: boolean;
+  /** The fixed text when the last refusal was for want of rulebook data. */
+  dataMissing: string | null;
   architectureList: ArchitectureListEntry[];
   generatedFloors: NetFloor[] | null;
   pendingArchitectureName: string | null;
@@ -77,7 +78,7 @@ interface NetrunningState {
 }
 
 /** Outcome of a generate/import whose campaign the player has left: nothing to select or show. */
-const LEFT_CAMPAIGN: ArchitectureOutcome = { ok: false, iceDataMissing: false };
+const LEFT_CAMPAIGN: ArchitectureOutcome = { ok: false, dataMissing: false };
 
 
 /** A GM fence `ice_id` (#369) is used only when it is a valid ICE id. */
@@ -118,7 +119,7 @@ function applyDive(campaignId: string, state: NetrunState | null, extra: Partial
 
 /** One request that answers with the run. `rolled`: the ability whose roll comes with it; its DV stays the GM's. */
 async function act(campaignId: string, path: string, body: Record<string, unknown>, rolled?: keyof typeof ABILITY_ROLLS): Promise<void> {
-  useNetrunningStore.setState({ loading: true, error: null, iceDataMissing: false });
+  useNetrunningStore.setState({ loading: true, error: null, dataMissing: null });
   try {
     const { result, netrun_state } = await apiClient.post<{ result?: { success?: boolean; roll?: ServerRollResponse }; netrun_state: NetrunState }>(
       `/api/netrunning/${path}/${campaignId}`, body,
@@ -148,7 +149,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   lastRoll: null,
   loading: false,
   error: null,
-  iceDataMissing: false,
+  dataMissing: null,
   architectureList: [],
   generatedFloors: null,
   pendingArchitectureName: null,
@@ -171,7 +172,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
 
   generateArchitecture: async (campaignId, name, difficulty, context, floor_count) => {
     console.log('[NET:GENERATE] store: starting generation', { campaignId, name, difficulty, floor_count });
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ floors: NetFloor[] }>(
         `/api/netrunning/generate/${campaignId}`,
@@ -191,10 +192,10 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       return { ok: true };
     } catch (err) {
       console.error('[NET:GENERATE] store: generation error:', err);
-      const iceDataMissing = isIceDataMissingError(err);
-      settle(campaignId, { error: String(err), iceDataMissing });
+      const dataMissing = missingDataText(err);
+      settle(campaignId, { error: String(err), dataMissing });
       if (isOtherCampaign(campaignId)) return LEFT_CAMPAIGN;
-      return { ok: false, iceDataMissing };
+      return { ok: false, dataMissing: dataMissing !== null };
     }
   },
 
@@ -209,7 +210,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   fetchState: async (campaignId) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.get<{ state: NetrunState | null }>(
         `/api/netrunning/status/${campaignId}`
@@ -221,7 +222,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   jackIn: async (campaignId, architectureId, deck) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ netrun_state: NetrunState }>(
         `/api/netrunning/jack-in/${campaignId}`,
@@ -230,12 +231,12 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       applyDive(campaignId, data.netrun_state, { generatedFloors: null });
       refreshPlayerHp(campaignId);
     } catch (err) {
-      settle(campaignId, { error: String(err), iceDataMissing: isIceDataMissingError(err) });
+      settle(campaignId, { error: String(err), dataMissing: missingDataText(err) });
     }
   },
 
   navigateToFloor: async (campaignId, targetIndex) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ state: NetrunState }>(
         `/api/netrunning/navigate/${campaignId}`,
@@ -249,7 +250,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   jackOut: async (campaignId, safe) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ netrun_state: NetrunState }>(
         `/api/netrunning/jack-out/${campaignId}`,
@@ -263,7 +264,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   endTurn: async (campaignId) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ netrun_state: NetrunState }>(
         `/api/netrunning/turn/end/${campaignId}`,
@@ -279,7 +280,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   resolveCheck: async (campaignId, playerRoll, targetRoll) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       await apiClient.post(`/api/netrunning/abilities/interface_check/${campaignId}`, { playerRoll, targetRoll });
       const data = await apiClient.get<{ state: NetrunState | null }>(`/api/netrunning/status/${campaignId}`);
@@ -290,7 +291,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   fightIce: async (campaignId, using, ice) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const { result, netrun_state } = await apiClient.post<{ result: { success: boolean; iceRoll: number; roll: ServerRollResponse }; netrun_state: NetrunState }>(
         `/api/netrunning/ice-action/${campaignId}`,
@@ -305,7 +306,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   slideIce: async (campaignId, ice, floor) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const { result, netrun_state } = await apiClient.post<{ result: { success: boolean; iceRoll: number; roll: ServerRollResponse }; netrun_state: NetrunState }>(
         `/api/netrunning/ice-action/${campaignId}`, { action: 'slide', iceId: ice.id, floor },
@@ -341,7 +342,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   takeMeatAction: async (campaignId) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ state: NetrunState }>(`/api/netrunning/meat-action/${campaignId}`, {});
       applyDive(campaignId, data.state);
@@ -351,7 +352,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   switchProgram: async (campaignId, target, on) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ netrun_state: NetrunState }>(
         `/api/netrunning/${on ? 'rezz' : 'deactivate'}-program/${campaignId}`,
@@ -364,7 +365,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   restorePrograms: async (campaignId) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ state: NetrunState | null }>(`/api/netrunning/restore-programs/${campaignId}`, {});
       applyDive(campaignId, data.state);
@@ -374,7 +375,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   extinguishFire: async (campaignId) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       const data = await apiClient.post<{ state: NetrunState }>(
         `/api/netrunning/extinguish-fire/${campaignId}`,
@@ -388,11 +389,11 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   setLastRoll: (block) => set({ lastRoll: block }),
-  clearError: () => set({ error: null, iceDataMissing: false }),
+  clearError: () => set({ error: null, dataMissing: null }),
   setPendingArchitectureName: (name) => set({ pendingArchitectureName: name }),
 
   importArchitecture: async (campaignId, name, floors, archMeta, difficulty) => {
-    set({ loading: true, error: null, iceDataMissing: false });
+    set({ loading: true, error: null, dataMissing: null });
     try {
       await apiClient.post(
         `/api/netrunning/import/${campaignId}`,
@@ -404,10 +405,10 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       useGMContextStore.getState().registerContext('netrunning', { active: false });
       return { ok: true };
     } catch (err) {
-      const iceDataMissing = isIceDataMissingError(err);
-      settle(campaignId, { error: String(err), iceDataMissing });
+      const dataMissing = missingDataText(err);
+      settle(campaignId, { error: String(err), dataMissing });
       if (isOtherCampaign(campaignId)) return LEFT_CAMPAIGN;
-      return { ok: false, iceDataMissing };
+      return { ok: false, dataMissing: dataMissing !== null };
     }
   },
 }));

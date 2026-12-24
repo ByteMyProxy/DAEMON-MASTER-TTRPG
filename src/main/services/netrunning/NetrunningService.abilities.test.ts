@@ -215,11 +215,16 @@ describe('Eye-Dee', () => {
   });
 
   it('the model may write what a File holds, never that it is known or held', async () => {
-    complete.mockResolvedValue({ text: JSON.stringify([{ ...FILE, level: '0', identified: true, data: 'a<b>\n c', value: 'gold', files: ['a<!--b-->', '<>', 7] }, { ...NODE, level: '1', control: { by: 'runner', check: 9 }, operated: true, broken: true }]) });
+    complete.mockResolvedValue({ text: JSON.stringify([
+      { level: '1', file: 'a<!--b-->', identified: true, data: 'a<b>\n c', value: 'gold' },
+      { level: '2', controls: ['[EXAMPLE] <b>gate', 7], file: 'x', data: 'x', value: 'corpo', control: { by: 'runner', check: 9 }, operated: true, broken: true },
+    ]) });
     const id = await campaign();
-    const floors = await service.generateArchitecture(id, 'standard', undefined, undefined, 2);
-    expect(floors[0]).toMatchObject({ data: 'ab c', files: ['a!--b--'] });
-    for (const [i, key] of [[0, 'identified'], [0, 'value'], [1, 'control'], [1, 'operated'], [1, 'broken']] as const) expect(floors[i]).not.toHaveProperty(key);
+    const faces = [1, 3]; // Lobby: File, Control Node
+    const floors = await service.generateArchitecture(id, 'standard', undefined, undefined, 2, (min) => faces.shift() ?? min);
+    expect(floors[0]).toMatchObject({ floor_type: 'file', data: 'ab c', files: ['a!--b--'] });
+    expect(floors[1]).toEqual({ level: '2', floor_type: 'control_node', dv: 3, ice: [], files: [], controls: ['[EXAMPLE] bgate'] });
+    for (const key of ['identified', 'value']) expect(floors[0]).not.toHaveProperty(key);
   });
 });
 

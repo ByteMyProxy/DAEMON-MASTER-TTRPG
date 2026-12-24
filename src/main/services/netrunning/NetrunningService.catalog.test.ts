@@ -145,53 +145,11 @@ describe('NetrunningService on a partial catalog (only Kraken complete)', () => 
     vi.spyOn(gameData, 'getBlackICEByType').mockImplementation(t => (t.toLowerCase() === 'kraken' ? real(t) : undefined));
   });
 
-  const answer = (ice: Record<string, unknown>[]) =>
-    ({ text: JSON.stringify([{ level: '0', floor_type: 'black_ice', description: 'd', ice }]) });
-
-  it('generateArchitecture prompt type list', async () => {
+  it('#575: generation is refused whatever the dice: the tables name Black ICE without a usable row', async () => {
     const id = await createCampaign();
-    llm.complete.mockResolvedValue(answer([{ type: 'kraken', name: 'Kraken', status: 'active' }]));
-    await service.generateArchitecture(id, 'standard');
-    const systemPrompt = llm.complete.mock.calls[0][0] as string;
-    const lines = systemPrompt.split('\n');
-    const header = lines.findIndex(l => l.startsWith('ICE nodes MUST use ONLY'));
-    expect(lines[header + 1]).toBe('  kraken');
-  });
-
-  it('mocked LLM answer with a Kraken node {per:1,spd:1,atk:1,def:1,rez:{current:3,max:3}}', async () => {
-    const id = await createCampaign();
-    llm.complete.mockResolvedValue(answer([{ type: 'kraken', name: 'Kraken', status: 'active', per: 1, spd: 1, atk: 1, def: 1, rez: { current: 3, max: 3 } }]));
-    const floors = await service.generateArchitecture(id, 'standard');
-    expect(stats(floors[0].ice[0] as unknown as Record<string, unknown>)).toEqual(KRAKEN_STATS);
-  });
-
-  it('mocked LLM answer with a Skunk node (valid type, unusable)', async () => {
-    const id = await createCampaign();
-    llm.complete.mockResolvedValue(answer([{ type: 'skunk', name: 'Skunk', status: 'active' }]));
     await expectRefusal(service.generateArchitecture(id, 'standard', 'arch'));
+    expect(llm.complete).not.toHaveBeenCalled();
     expect(fs.existsSync(archPath(id, 'arch'))).toBe(false);
-  });
-
-  it("mocked LLM answer with type 'basilisk' (not in VALID_ICE_TYPES)", async () => {
-    const id = await createCampaign();
-    llm.complete.mockResolvedValue(answer([{ type: 'basilisk', name: 'Basilisk', status: 'active' }]));
-    await service.generateArchitecture(id, 'standard', 'arch');
-    const saved = await service.loadArchitecture(id, 'arch');
-    expect(saved![0].ice[0].type).toBe('kraken');
-    expect(stats(saved![0].ice[0] as unknown as Record<string, unknown>)).toEqual(KRAKEN_STATS);
-  });
-
-  it('LLM rejects => template fallback', async () => {
-    const id = await createCampaign();
-    llm.complete.mockRejectedValue(new Error('down'));
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const floors = await service.generateArchitecture(id, 'standard');
-    expect(floors[2].floor_type).toBe('black_ice');
-    expect(floors[2].ice).toHaveLength(2);
-    for (const n of floors[2].ice) {
-      expect(n.type).toBe('kraken');
-      expect(stats(n as unknown as Record<string, unknown>)).toEqual(KRAKEN_STATS);
-    }
   });
 
   it("importArchitecture [{type:'ice', name:'Kraken'}]", async () => {
@@ -209,12 +167,8 @@ describe('NetrunningService on a partial catalog (only Kraken complete)', () => 
 });
 
 describe('NetrunningService with the full synthetic Core catalog (GameDataService.init())', () => {
-  it('ICE status: generate forces active; load keeps a known status and coerces an unknown one to active', async () => {
+  it('ICE status: load keeps a known status and coerces an unknown one to active', async () => {
     const id = await createCampaign();
-    llm.complete.mockResolvedValue({ text: JSON.stringify([{ level: '0', floor_type: 'black_ice', ice: [{ type: 'kraken', name: 'Kraken', status: 'derezzed' }] }]) });
-    await service.generateArchitecture(id, 'standard', 'gen');
-    expect((await service.loadArchitecture(id, 'gen'))![0].ice[0].status).toBe('active');
-
     await writeArch(id, 'stored', [
       { type: 'kraken', name: 'Kraken', status: 'bypassed', ...KRAKEN_STATS },
       { type: 'kraken', name: 'Kraken 2', status: 'pwned', ...KRAKEN_STATS },
@@ -232,26 +186,14 @@ describe('NetrunningService with the full synthetic Core catalog (GameDataServic
     expect({ per: n.per, spd: n.spd, atk: n.atk, def: n.def }).toEqual({ per: k.per, spd: k.spd, atk: k.atk, def: k.def });
   });
 
-  it('LLM rejects => template fallback', async () => {
+  it('#575: rolled Black ICE has the stats of its catalog row, with and without the LLM', async () => {
     const id = await createCampaign();
-    llm.complete.mockRejectedValue(new Error('down'));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const floors = await service.generateArchitecture(id, 'standard');
-    expect(floors[2].floor_type).toBe('black_ice');
-    expect(floors[2].ice).toHaveLength(2);
-    for (const n of floors[2].ice) {
-      expect(n.type).toBe('skunk');
-      expect(stats(n as unknown as Record<string, unknown>)).toEqual(SKUNK_STATS);
+    llm.complete.mockRejectedValueOnce(new Error('down')).mockResolvedValue({ text: '[]' });
+    for (let i = 0; i < 2; i++) {
+      const floors = await service.generateArchitecture(id, 'standard', undefined, undefined, 3, (min) => min); // Body 3: Skunk x2
+      expect(floors[2].ice.map((n) => [n.type, n.status, stats(n as unknown as Record<string, unknown>)])).toEqual(Array(2).fill(['skunk', 'active', SKUNK_STATS]));
     }
-  });
-
-  it("mocked LLM answer with type 'basilisk'", async () => {
-    const id = await createCampaign();
-    llm.complete.mockResolvedValue({ text: JSON.stringify([{ level: '0', floor_type: 'black_ice', ice: [{ type: 'basilisk', name: 'B', status: 'active' }] }]) });
-    await service.generateArchitecture(id, 'standard', 'arch');
-    const saved = await service.loadArchitecture(id, 'arch');
-    expect(saved![0].ice[0].type).toBe('skunk');
-    expect(stats(saved![0].ice[0] as unknown as Record<string, unknown>)).toEqual(SKUNK_STATS);
   });
 
   it("importArchitecture [{type:'ice', name:'Kraken'}]", async () => {

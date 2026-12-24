@@ -581,7 +581,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
               console.log('[NET:IMPORT] complete, selecting:', fence.name);
               useNetrunningStore.getState().setPendingArchitectureName(fence.name);
               useWindowManagerStore.getState().openWindow('netrunning');
-            } else if (next === 'ice_notice') {
+            } else if (next === 'data_notice') {
               useWindowManagerStore.getState().openWindow('architectureGenerator');
             }
           })
@@ -598,7 +598,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
               console.log('[NET:GENERATE] complete, selecting:', fence.name);
               useNetrunningStore.getState().setPendingArchitectureName(fence.name);
               useWindowManagerStore.getState().openWindow('netrunning');
-            } else if (next === 'ice_notice') {
+            } else if (next === 'data_notice') {
               useWindowManagerStore.getState().openWindow('architectureGenerator');
             }
           })

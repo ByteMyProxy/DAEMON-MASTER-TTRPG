@@ -261,31 +261,32 @@ describe('a known Password', () => {
 });
 
 describe('generating and importing', () => {
-  it('asks for 3d6 floors, keeps the rating, and takes no DV, open or known Password from the model', async () => {
+  it('3d6 floors, the rating and the rolled DVs are stored; the model can neither set a DV nor open a Password', async () => {
     const id = await campaign();
     complete.mockResolvedValue({ text: JSON.stringify([
-      floor('0'), floor('1', { floor_type: 'password', dv: 2, opened: true, password_known: true }), floor('2'),
+      floor('1', { dv: 1 }), floor('2', { floor_type: 'empty', dv: 2, opened: true, password_known: true }), floor('3'),
     ]) });
-    await service.generateArchitecture(id, 'uncommon', 'gen', undefined, undefined, d10(4));
-    expect(JSON.stringify(complete.mock.calls[0])).toMatch(/\b12\b/);
+    // 3 floors; Lobby 1 (File) and 2 (Password); Body 5 (File)
+    const faces = [1, 1, 1, 1, 2, 1, 1, 3];
+    await service.generateArchitecture(id, 'uncommon', 'gen', undefined, undefined, (min) => faces.shift() ?? min);
     const file = await service.loadArchitectureFile(id, 'gen');
     expect(file!.difficulty).toBe('uncommon');
-    expect(file!.floors.map((f) => f.floor_type)).toEqual(['empty', 'password', 'empty']); // the model's answer, not the fallback
-    expect(JSON.stringify(file!.floors)).not.toMatch(/"dv"|"opened"|"password_known"/);
+    expect(file!.floors.map((f) => [f.floor_type, f.dv])).toEqual([['file', 3], ['password', 5], ['file', SYN_NET_DV.uncommon]]);
+    expect(JSON.stringify(file!.floors)).not.toMatch(/"opened"|"password_known"/);
   });
 
   it.each([
     ['too long', ['the first basement', '2', '3']], ['used twice', ['1', '2', '2']], ['above the entry', ['3', '2', '1']], ['level with the entry', ['1a', '1b', '2']],
-  ])('floor labels %s: the floors become a plain line', async (_, levels) => {
+  ])('floor labels %s in an older file: the floors become a plain line', async (_, levels) => {
     const id = await campaign();
-    complete.mockResolvedValue({ text: JSON.stringify(levels.map((level) => floor(level))) });
-    expect((await service.generateArchitecture(id, 'basic', 'gen')).map((f) => f.level)).toEqual(['0', '1', '2']);
+    await service.saveArchitecture(id, 'old', levels.map((level) => floor(level)));
+    expect((await service.loadArchitecture(id, 'old'))!.map((f) => f.level)).toEqual(['0', '1', '2']);
   });
 
   it('usable branch labels are kept', async () => {
     const id = await campaign();
-    complete.mockResolvedValue({ text: JSON.stringify(['1', '2', '3a', '3b'].map((level) => floor(level))) });
-    expect((await service.generateArchitecture(id, 'basic', 'gen')).map((f) => f.level)).toEqual(['1', '2', '3a', '3b']);
+    await service.saveArchitecture(id, 'old', ['1', '2', '3a', '3b'].map((level) => floor(level)));
+    expect((await service.loadArchitecture(id, 'old'))!.map((f) => f.level)).toEqual(['1', '2', '3a', '3b']);
   });
 
   it('a wrong rating word is refused before the model is asked', async () => {

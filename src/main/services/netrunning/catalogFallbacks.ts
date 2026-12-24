@@ -1,14 +1,11 @@
 /**
  * Pure catalog fallbacks for netrunning (#252). Nothing here invents a number: ICE stats come from the catalog row,
- * then (load mode only) from the node's stored in-range values; a field that resolves from neither is left out.
+ * then from the node's stored in-range values; a field that resolves from neither is left out.
  */
 import { slotCostOf } from '../../../shared/netrunning/deck.js';
 import type { ActiveProgram, ICEType, NetHardware } from '../../../shared/types/netrun.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { iceStatInRange, iceRezMaxInRange } from '../../../shared/data/iceStats.js';
-
-/** 'generate' = fresh LLM or template output (stored stats are ignored); 'load' = saved architecture or run state. */
-export type IceStatsMode = 'generate' | 'load';
 
 export interface ResolvedIceStats {
   per?: number;
@@ -24,10 +21,10 @@ function isRec(v: unknown): v is Rec {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Resolve an ICE node's stats per field: catalog -> (load) stored -> absent. No numeric defaults. */
-export function resolveIceStats(canonical: unknown, stored: Rec | undefined, mode: IceStatsMode): ResolvedIceStats {
+/** Resolve an ICE node's stats per field: catalog -> stored -> absent. No numeric defaults. */
+export function resolveIceStats(canonical: unknown, stored: Rec | undefined): ResolvedIceStats {
   const cat: Rec = isRec(canonical) ? canonical : {};
-  const st: Rec | undefined = mode === 'load' && isRec(stored) ? stored : undefined;
+  const st: Rec | undefined = isRec(stored) ? stored : undefined;
   const out: ResolvedIceStats = {};
 
   const pick = (field: 'per' | 'spd' | 'atk' | 'def'): void => {
@@ -49,7 +46,7 @@ export function resolveIceStats(canonical: unknown, stored: Rec | undefined, mod
   else if (storedRez && iceRezMaxInRange(storedRez.max)) max = storedRez.max;
   if (max === undefined) return out;
 
-  if (mode === 'generate' || !st) {
+  if (!st) {
     out.rez = { current: max, max };
     return out;
   }
@@ -64,11 +61,6 @@ export function resolveIceStats(canonical: unknown, stored: Rec | undefined, mod
     out.rez = { current: current === undefined || current <= 0 ? max : Math.min(current, max), max };
   }
   return out;
-}
-
-/** The preferred ICE type when usable, else the first usable type; undefined when none is usable. */
-export function pickUsableIceType(preferred: ICEType, usable: readonly ICEType[]): ICEType | undefined {
-  return usable.includes(preferred) ? preferred : usable[0];
 }
 
 const PROGRAM_TYPE_MAP: ReadonlyMap<string, ActiveProgram['type']> = new Map<string, ActiveProgram['type']>([

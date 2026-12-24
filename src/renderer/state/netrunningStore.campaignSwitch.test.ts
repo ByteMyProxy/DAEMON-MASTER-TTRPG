@@ -26,7 +26,7 @@ const store = () => useNetrunningStore.getState();
 const before = {
   state: { active: true, brain_damage: 1, floors: [] } as unknown as NetrunState,
   architectureList: [{ name: '[EXAMPLE] Shown' }] as never,
-  generatedFloors: null, error: null, iceDataMissing: false, loading: false, lastRoll: null, lastScan: null, scanError: null,
+  generatedFloors: null, error: null, dataMissing: null, loading: false, lastRoll: null, lastScan: null, scanError: null,
 };
 const dive = { active: true, brain_damage: 9, floors: [] };
 const roll = { d10Roll: 5, total: 9, critical: false, fumble: false, modifier: 0, applied_modifiers: [] };
@@ -84,7 +84,7 @@ describe.each(answers)('%s for a campaign the player has left', (_kind, reply) =
   });
 
   it.each(outcomes)('%s changes nothing and reports nothing to show', async (_name, act) => {
-    expect(await act()).toEqual({ ok: false, iceDataMissing: false });
+    expect(await act()).toEqual({ ok: false, dataMissing: false });
     expect(store()).toMatchObject(before);
   });
 });

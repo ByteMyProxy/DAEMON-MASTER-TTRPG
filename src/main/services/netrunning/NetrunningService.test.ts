@@ -5,6 +5,8 @@ import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
+import { NET_TABLES_MISSING_ERROR } from '../../../shared/data/iceStats.js';
+import { ValidationError } from '../../../shared/errors.js';
 import { writeJsonAtomic } from '../../utils/json.js';
 import fs from 'fs';
 import path from 'path';
@@ -12,7 +14,7 @@ import type { WorldState } from '../../../shared/types/session.js';
 import type { NetFloor } from '../../../shared/types/netrun.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import {
-  SYN_ICE, writeSyntheticCore,
+  SYN_ICE, SYN_NET_ARCHITECTURE, writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 
 // #255: a fresh dir under this file's DATA_DIR per test, seeded with the synthetic Core catalog.
@@ -24,6 +26,7 @@ let db: DatabaseService;
 let campaignManager: CampaignManager;
 let llmClient: LLMClient;
 let service: NetrunningService;
+let gameDataService: GameDataService;
 
 function createSeededRng(values: number[]): RngFn {
   let index = 0;
@@ -71,7 +74,7 @@ beforeEach(() => {
   db = new DatabaseService(path.join(TEST_DIR, 'test.sqlite'));
   campaignManager = new CampaignManager(db, TEST_DIR);
   writeSyntheticCore(path.join(TEST_DIR, 'expansions'));
-  const gameDataService = new GameDataService(undefined, { expansionsDir: path.join(TEST_DIR, 'expansions') });
+  gameDataService = new GameDataService(undefined, { expansionsDir: path.join(TEST_DIR, 'expansions') });
   gameDataService.init();
   service = new NetrunningService(db, campaignManager, mockLLMClient as LLMClient, gameDataService, TEST_DIR);
 });
@@ -84,127 +87,91 @@ afterEach(() => {
 
 describe('NetrunningService', () => {
   describe('generateArchitecture', () => {
-    it('should generate architecture with mocked LLM', async () => {
+    const answer = (value: unknown) => (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({ text: JSON.stringify(value), provider: 'cli' });
+    /** Answers the given faces in turn, then the lowest face for ever. */
+    const faces = (...given: number[]) => (min: number) => given.shift() ?? min;
+
+    it('rolls the floors on the Lobby and Body tables; the LLM only names them (#575)', async () => {
       const campaign = await createCampaign();
+      answer([
+        { level: '1', floor_type: 'black_ice', file: '[EXAMPLE] corporate_data', ice: [{ type: 'dragon' }], dv: 1 },
+        { level: '2', file: 'not on this floor' }, { level: '9', file: 'a floor nobody rolled' },
+      ]);
 
-      const mockResponse: NetFloor[] = [
-        {
-          level: '0',
-          floor_type: 'black_ice',
-          description: 'Entry node with basic security',
-          ice: [
-            {
-              name: 'PASSWORD_01',
-              type: 'wisp',
-              status: 'active',
-              per: 4,
-              spd: 4,
-              atk: 6,
-              def: 5,
-              rez: { current: 10, max: 10 },
-            },
-          ],
-        },
-        {
-          level: '1',
-          floor_type: 'black_ice',
-          description: 'Data vault protected by anti-personnel ICE',
-          ice: [
-            {
-              name: 'SKUNK_01',
-              type: 'skunk',
-              status: 'active',
-              per: 5,
-              spd: 5,
-              atk: 7,
-              def: 6,
-              rez: { current: 15, max: 15 },
-            },
-          ],
-          files: ['corporate_data.db', 'encrypted_comms.log'],
-        },
-      ];
+      // 3 floors; Lobby 1 (File) and 4 (Raven); Body 3 (Skunk x2)
+      const floors = await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, undefined, faces(1, 1, 1, 1, 4, 1, 1, 1));
 
-      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
-        text: JSON.stringify(mockResponse),
-        provider: 'cli',
-      });
-
-      const floors = await service.generateArchitecture(campaign.id, 'standard');
-
-      expect(floors).toHaveLength(2);
-      expect(floors[0].level).toBe('0');
-      expect(floors[0].ice).toHaveLength(1);
-      expect(floors[1].files).toEqual(['corporate_data.db', 'encrypted_comms.log']);
+      expect(floors.map((f) => [f.level, f.floor_type, f.dv, f.ice.map((n) => n.type)])).toEqual([
+        ['1', 'file', 3, []], ['2', 'black_ice', undefined, ['raven']], ['3', 'black_ice', undefined, ['skunk', 'skunk']],
+      ]);
+      expect(floors[0]).toMatchObject({ files: ['[EXAMPLE] corporate_data'] });
     });
 
-    it('should fall back to template generation on LLM failure', async () => {
+    it('tells the LLM about Files and Control Nodes only, never a DV, and asks nothing when there are none', async () => {
       const campaign = await createCampaign();
-
-      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockRejectedValue(
-        new Error('LLM timeout')
-      );
-
-      const floors = await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, 3);
-
-      expect(floors).toHaveLength(3);
-      expect(floors[0].level).toBe('0');
-      expect(floors[2].ice.length).toBeGreaterThan(0);
+      answer([]);
+      await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, 2, faces(4, 5)); // Raven, Asp
+      expect(mockLLMClient.complete).not.toHaveBeenCalled();
+      await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, 3, faces(1, 2)); // File, Password, Skunk x2
+      const [system, user] = (mockLLMClient.complete as ReturnType<typeof vi.fn>).mock.calls[0] as string[];
+      expect(user).toContain('[{"level":"1","holds":"File"}]');
+      expect(system + user).not.toMatch(/DV ?\d|skunk/i);
     });
 
-    // #280: floor_count is only a prompt hint; the model may return a flat or a branched result
-    const mockFloors = (levels: string[]): NetFloor[] =>
-      levels.map((level) => ({
-        level,
-        floor_type: 'empty' as const,
-        description: `Floor ${level}`,
-        ice: [],
-      }));
+    it('a bad name is refused before the LLM is asked; a failed save is not taken for a failed LLM', async () => {
+      const campaign = await createCampaign();
+      answer([]);
+      await expect(service.generateArchitecture(campaign.id, 'standard', '../net')).rejects.toThrow(ValidationError);
+      expect(mockLLMClient.complete).not.toHaveBeenCalled();
+      vi.spyOn(service, 'saveArchitecture').mockRejectedValue(new Error('disk full'));
+      await expect(service.generateArchitecture(campaign.id, 'standard', 'net')).rejects.toThrow('disk full');
+    });
+
+    it.each([['no tables', []], ['a Body table with a gap', SYN_NET_ARCHITECTURE.filter((r) => r.name !== 'standard floor, roll 7')]])('%s: 409 with fixed text, nothing asked or saved', async (_, rows) => {
+      const campaign = await createCampaign();
+      vi.spyOn(gameDataService, 'getNetArchitecture').mockReturnValue(rows as never);
+      const err = await service.generateArchitecture(campaign.id, 'standard', 'net').catch((e: unknown) => e);
+      expect(err).toMatchObject({ statusCode: 409, message: NET_TABLES_MISSING_ERROR });
+      expect(mockLLMClient.complete).not.toHaveBeenCalled();
+      expect(await service.listArchitectures(campaign.id)).toEqual([]);
+    });
+
+    it('keeps the rolled floors when the LLM fails', async () => {
+      const campaign = await createCampaign();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('LLM timeout'));
+
+      const floors = await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, 3, faces(1, 4));
+
+      expect(floors.map((f) => [f.level, f.floor_type])).toEqual([['1', 'file'], ['2', 'black_ice'], ['3', 'black_ice']]);
+      expect(floors[0].files).toEqual([]);
+    });
 
     it('returns a flat 3-floor result and dives with floor_count 3', async () => {
       const campaign = await createCampaign();
-      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
-        text: JSON.stringify(mockFloors(['0', '1', '2'])),
-        provider: 'cli',
-      });
-
+      answer([]);
       const floors = await service.generateArchitecture(campaign.id, 'standard', 'flat-net', undefined, 3);
       expect(floors).toHaveLength(3);
 
       const dive = await freshDive(service, TEST_DIR, campaign.id, 'flat-net');
       expect(dive.floor_count).toBe(3);
       expect(dive.floors).toHaveLength(3);
-      expect(dive.terminal_floor_levels).toEqual(['2']);
+      expect(dive.terminal_floor_levels).toEqual(['3']);
     });
 
-    it('does not trim a branched result: 4 elements for a 3-floor request', async () => {
+    it('rolls branches; the end of the longest one is the only lowest floor (Core PDF p.211)', async () => {
       const campaign = await createCampaign();
-      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
-        text: JSON.stringify(mockFloors(['0', '1', '2a', '2b'])),
-        provider: 'cli',
-      });
-
-      const floors = await service.generateArchitecture(campaign.id, 'standard', 'branch-net', undefined, 3);
-      expect(floors.map((f) => f.level)).toEqual(['0', '1', '2a', '2b']);
+      answer([{ level: '3b' }, { level: '4a' }, { level: '5' }]); // the model's own branches are not read
+      // a branch (7), no second one (6); 4 main floors and 1 on the branch, the sixth goes to the main line; it leaves floor 3
+      const floors = await service.generateArchitecture(campaign.id, 'standard', 'branch-net', undefined, 6, faces(7, 6, 1, 2));
+      expect(floors.map((f) => f.level)).toEqual(['1', '2', '3', '4', '4a', '5']);
 
       const loaded = await service.loadArchitecture(campaign.id, 'branch-net');
-      expect(loaded?.map((f) => f.level)).toEqual(['0', '1', '2a', '2b']);
+      expect(loaded).toEqual(floors);
 
       const dive = await freshDive(service, TEST_DIR, campaign.id, 'branch-net');
-      expect(dive.floor_count).toBe(4);
-      expect(dive.floors).toHaveLength(4);
-      expect(dive.terminal_floor_levels).toEqual(['2a', '2b']); // both are the lowest (#574)
-    });
-
-    it('template fallback honours floor_count', async () => {
-      const campaign = await createCampaign();
-      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('LLM timeout'));
-
-      const floors = await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, 5);
-
-      // The fallback is normalised with catalog ICE stats (#252); this test asserts count and levels only
-      expect(floors).toHaveLength(5);
-      expect(floors.map((f) => f.level)).toEqual(['0', '1', '2', '3', '4']);
+      expect(dive.floor_count).toBe(6);
+      expect(dive.terminal_floor_levels).toEqual(['5']);
     });
 
     it.each([0, 21, 2.5, '5' as unknown as number, NaN])(
@@ -243,7 +210,7 @@ describe('NetrunningService', () => {
       });
 
       const contextWithControlChars = 'Corp\x00database\x1fwith\x07hidden\x7fdata';
-      await service.generateArchitecture(campaign.id, 'standard', undefined, contextWithControlChars);
+      await service.generateArchitecture(campaign.id, 'standard', undefined, contextWithControlChars, 1, faces());
 
       expect(mockLLMClient.complete).toHaveBeenCalled();
       const callArgs = (mockLLMClient.complete as ReturnType<typeof vi.fn>).mock.calls[0];
