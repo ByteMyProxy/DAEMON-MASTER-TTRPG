@@ -587,7 +587,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
           })
           .catch((err: unknown) => { console.error('[NET:IMPORT] import failed:', err); });
       } else {
-        // LLM-generated architecture
+        // Rolled by the server on the rulebook's tables (#575)
         console.log('[NET:GENERATE] dispatching:', { name: fence.name, difficulty: fence.difficulty, floor_count: fence.floor_count, campaignId });
         void useNetrunningStore.getState()
           .generateArchitecture(campaignId, fence.name, fence.difficulty, fence.context, fence.floor_count)

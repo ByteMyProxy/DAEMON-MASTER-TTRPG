@@ -248,8 +248,8 @@ export class NetrunningService {
   }
 
   private sanitizeContext(context: string): string {
-    // SEC-2: Strip control characters and enforce length limit
-    const sanitized = context.replace(/[\x00-\x1f\x7f]/g, '');
+    // SEC-2: Strip control characters and the brackets that could close the prompt's delimiter, enforce length limit
+    const sanitized = context.replace(/[\x00-\x1f\x7f<>]/g, '');
     if (sanitized.length > 1000) {
       throw new ValidationError('Context must be 1000 characters or less');
     }
@@ -588,7 +588,9 @@ Every File and Control Node needs a reason to exist in this place.`;
         const { level, file, data, value, controls } = entry as Record<string, unknown>;
         const floor = open.find((f) => f.level === String(level));
         if (!floor || out.has(floor.level)) continue;
-        out.set(floor.level, floor.floor_type === 'file' ? { files: [file], data, value } : { controls });
+        out.set(floor.level, floor.floor_type === 'file'
+          ? { files: plainNames([file], 1), ...(typeof data === 'string' ? { data } : {}), ...(isFileValue(value) ? { value } : {}) }
+          : { controls: plainNames(controls, 10) });
       }
     } catch {
       console.warn('[netrun] the model gave no usable names; the rolled Architecture is saved without them');

@@ -119,7 +119,7 @@ describe('rollFloors', () => {
 
   it('no Program or Password entry twice in any Architecture', () => {
     for (let seed = 0; seed < 500; seed++) {
-      const once = rollFloors(tables, rollShape(undefined, 20), seeded(seed)).filter((f) => f.floor_type !== 'file' && f.floor_type !== 'control_node');
+      const once = rollFloors(tables, rollShape(seeded(seed + 7), 20), seeded(seed)).filter((f) => f.floor_type !== 'file' && f.floor_type !== 'control_node');
       expect(new Set(texts(once)).size).toBe(once.length);
     }
   });

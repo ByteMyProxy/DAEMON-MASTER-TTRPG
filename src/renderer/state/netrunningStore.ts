@@ -37,7 +37,6 @@ interface NetrunningState {
   lastRoll: PlayerRollBlock | null;
   loading: boolean;
   error: string | null;
-  /** True when the last failed request was the backend's Black ICE refusal (409). */
   /** The fixed text when the last refusal was for want of rulebook data. */
   dataMissing: string | null;
   architectureList: ArchitectureListEntry[];
