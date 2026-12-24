@@ -333,7 +333,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ice: ice.map(({ id, name, type, status, rez, per, spd, atk, def, pursuing }) => ({
           id, name, type, status, rez, per, spd, atk, def, ...(pursuing ? { pursuing: true } : {}),
         })),
-        ...(demon ? { demon: { id: demon.id, name: demon.name, status: demon.status, rez: demon.rez, interface: demon.interface, net_actions: demon.net_actions, combat_number: demon.combat_number } } : {}),
+        ...(demon ? { demon: { id: demon.id, name: demon.name, status: demon.status, rez: demon.rez, interface: demon.interface, net_actions: demon.net_actions, combat_number: demon.combat_number, waits_for: demon.waits_for } } : {}),
         ...(files?.length ? { files: files } : {}),
         ...(controls?.length ? { controls: controls } : {}),
         // #574: what the GM needs to tell of a File and a Control Node

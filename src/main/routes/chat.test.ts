@@ -410,6 +410,9 @@ describe('Chat API - pursuing ICE summary (#395)', () => {
     const demon = { id: 'demon-0', name: '[EXAMPLE] Gremlin', status: 'active', rez: { current: 3, max: 12 }, interface: 5, net_actions: 2, combat_number: 11 };
     const run = { ...runWith(0), floors: [{ level: '1', floor_type: 'demon', ice: [], demon: { ...demon, met: 1 } }] } as unknown as NetrunState;
     expect((await worldStateFor(0, run)).netrun_state.floors).toEqual([{ level: '1', floor_type: 'demon', ice: [], demon }]);
+    const waiting = { ...demon, waits_for: '4b' }; // #577: the GM has to know that it holds back
+    const later = { ...runWith(0), floors: [{ level: '1', floor_type: 'demon', ice: [], demon: waiting }] } as unknown as NetrunState;
+    expect((await worldStateFor(0, later)).netrun_state.floors[0].demon).toEqual(waiting);
   });
 
   it('#573: the Architecture list has each rating (Standard when none is stored) and its Passwords', async () => {

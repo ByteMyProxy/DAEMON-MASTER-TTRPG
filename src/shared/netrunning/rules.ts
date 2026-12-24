@@ -123,8 +123,12 @@ export function iceInReach(floors: readonly NetFloor[], current: number): ICENod
 export type Foe = ICENode | DemonNode;
 export const isDemon = (foe: Foe): foe is DemonNode => 'net_actions' in foe;
 
-/** Every Demon still running. It knows its whole Architecture and no Password stops it (Core PDF p.213), so the floor does not matter. */
-export const activeDemons = (floors: readonly NetFloor[]): DemonNode[] => floors.flatMap((f) => (f.demon?.status === 'active' ? [f.demon] : []));
+/**
+ * Every Demon that acts against the runner. It knows its whole Architecture and no Password stops it (Core PDF p.213), so the
+ * floor does not matter. One that still waits (#577, p.433) is not here, though it runs its Control Nodes.
+ */
+export const activeDemons = (floors: readonly NetFloor[]): DemonNode[] =>
+  floors.flatMap(({ demon }) => (demon?.status === 'active' && demon.waits_for === undefined ? [demon] : []));
 
 /** Everything the runner can fight from a floor. The first is the default target: a Demon only when no Black ICE is there. */
 export const foesInReach = (floors: readonly NetFloor[], current: number): Foe[] => [...iceInReach(floors, current), ...activeDemons(floors)];

@@ -41,7 +41,7 @@ import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/tim
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
-  NETRUN_ERRORS, activationProblem, activeDemons, deactivationProblem, depthDelta, encounteredIce, floorDv, foesInReach, freshForRound, interfaceRank, isBurning, isDemon, isLocked, moveProblem, netActionsForRank,
+  NETRUN_ERRORS, activationProblem, deactivationProblem, depthDelta, encounteredIce, floorDv, floorLinks, foesInReach, freshForRound, interfaceRank, isBurning, isDemon, isLocked, moveProblem, netActionsForRank,
   passwordCloses, slideFloors, stepFloor,
   MAX_PROGRAMS, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type Foe, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
@@ -120,6 +120,18 @@ const ENCOUNTER_LOG_MAX = 1000;
 const DIVE_LOG_MAX = 200;
 /** The world-state schema's and the password-known route's limit. */
 const FLOOR_LABEL_MAX = 10;
+const FLOOR_DV_MAX = 30;
+const isFloorDv = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= FLOOR_DV_MAX;
+
+/** The place of the last enemy met in this run; 0: none yet. */
+const topMet = (floors: readonly NetFloor[]): number => Math.max(0, ...floors.flatMap((f): Foe[] => (f.demon ? [...f.ice, f.demon] : f.ice)).map((i) => i.met ?? 0));
+
+/** #577: what a GM's written-out floor can be, and the label of one. */
+const GM_FLOOR_TYPES: ReadonlyMap<string, FloorType> = new Map<string, FloorType>([
+  ['ice', 'black_ice'], ['demon', 'demon'], ['file', 'file'], ['control_node', 'control_node'], ['password', 'password'], ['empty', 'empty'],
+]);
+const GM_LEVEL_RE = /^[1-9]\d?[a-z]?$/;
+const gmLevel = (v: unknown): string => (typeof v === 'number' || typeof v === 'string' ? String(v).trim().toLowerCase().slice(0, FLOOR_LABEL_MAX) : '');
 const LOG_LINE_MAX = 500;
 /** The schema's `status_effects` maximum. */
 const MAX_STATUS_EFFECTS = 20;
@@ -342,7 +354,7 @@ export class NetrunningService {
         level: String(floor.level ?? '0'),
         floor_type: (floor.floor_type ?? 'empty') as FloorType,
         ...(typeof floor.description === 'string' && floor.description ? { description: floor.description } : {}),
-        ...(Number.isInteger(floor.dv) && (floor.dv as number) >= 1 && (floor.dv as number) <= 30 ? { dv: floor.dv as number } : {}),
+        ...(isFloorDv(floor.dv) ? { dv: floor.dv } : {}),
         ...(inRun && floor.opened === true ? { opened: true as const } : {}),
         ...(!inRun && floor.password_known === true ? { password_known: true as const } : {}),
         ...(floor.floor_type === 'file' && typeof floor.data === 'string' && plainText(floor.data, FILE_DATA_MAX) ? { data: plainText(floor.data, FILE_DATA_MAX) } : {}),
@@ -397,66 +409,95 @@ export class NetrunningService {
    */
   private parseGMFloors(raw: unknown[]): NetFloor[] {
     if (raw.length > 20) throw new ValidationError('floors: max 20 elements');
-    return raw.map((f, i) => {
+    const given = raw.map((f, i) => {
+      if (typeof f !== 'object' || f === null || Array.isArray(f)) throw new ValidationError(`floors[${i}]: must be an object`);
       if (hasDangerousKeys(f)) throw new ValidationError(`floors[${i}]: dangerous keys detected`);
-      const floor = f as Record<string, unknown>;
-      const type = String(floor.type ?? '').toLowerCase();
-      const name = typeof floor.name === 'string' ? floor.name.trim().slice(0, 100) : '';
-      if (type === 'ice') {
-        // GM fence uses { type: "ice", name: "Skunk" } — lowercase name to match VALID_ICE_TYPES
-        const resolved = name.toLowerCase() as ICEType;
-        if (!(VALID_ICE_TYPES as readonly string[]).includes(resolved)) {
-          throw new ValidationError(
-            `floors[${i}]: unknown ICE type "${name}" — must be one of: ${VALID_ICE_TYPES.join(', ')}`
-          );
-        }
-        const canonical = this.gameDataService.getBlackICEByType(resolved);
-        // Catalog stats only (no placeholders); refused before saveArchitecture, so no file is written
-        if (!canonical || !iceReadable(canonical) || !catalogIceStatsComplete(canonical.stats)) {
-          throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
-        }
-        const stats = canonical.stats as { per: number; spd: number; atk: number; def: number; rez: number };
-        const iceNode: ICENode = {
-          type: resolved,
-          name: canonical.name,
-          status: 'active',
-          per: stats.per,
-          spd: stats.spd,
-          atk: stats.atk,
-          def: stats.def,
-          rez: { current: stats.rez, max: stats.rez },
-          effects: [],
-        };
-        return { level: String(i + 1), floor_type: 'black_ice' as FloorType, ice: [iceNode], files: [], controls: [] };
-      }
-      if (type === 'demon') {
-        const rows = this.programRows();
-        const demon = demonRow(rows, name) && readDemon({ name }, i, rows, false);
-        if (!demon && rows.some((r) => r.type === 'demon' && r.demon_stats)) throw new ValidationError(`floors[${i}]: unknown Demon "${name}"`);
-        if (!demon || !demonComplete(demon)) throw new ConflictError(DEMON_DATA_MISSING_ERROR);
-        return { level: String(i + 1), floor_type: 'demon' as FloorType, ice: [], demon, files: [], controls: [] };
-      }
-      if (type === 'file') {
-        if (!name) throw new ValidationError(`floors[${i}]: file floor requires a name`);
-        const { data, value } = floor;
-        if (data !== undefined && typeof data !== 'string') throw new ValidationError(`floors[${i}]: data must be a string`);
-        if (value !== undefined && !isFileValue(value)) throw new ValidationError(`floors[${i}]: value must be none, street, fixer, corpo or critical`);
-        const text = plainText(data ?? '', FILE_DATA_MAX);
-        return { level: String(i + 1), floor_type: 'file' as FloorType, ice: [], files: [name], controls: [], ...(text ? { data: text } : {}), ...(value ? { value } : {}) };
-      }
-      if (type === 'control_node') {
-        return { level: String(i + 1), floor_type: 'control_node' as FloorType, ice: [], files: [], controls: [] };
-      }
-      if (type === 'password') {
-        return { level: String(i + 1), floor_type: 'password' as FloorType, ice: [], files: [], controls: [] };
-      }
-      if (type === 'empty') {
-        return { level: String(i + 1), floor_type: 'empty' as FloorType, ice: [], files: [], controls: [] };
-      }
-      throw new ValidationError(
-        `floors[${i}]: unknown floor type "${type}" — must be ice, demon, file, control_node, password, or empty`
-      );
+      return f as Record<string, unknown>;
     });
+    const levels = this.gmLevels(given);
+    return given.map((floor, i): NetFloor => {
+      const refuse = (text: string) => new ValidationError(`floors[${i}]: ${text}`);
+      const type = String(floor.type ?? '').toLowerCase();
+      const floorType = GM_FLOOR_TYPES.get(type);
+      if (!floorType) throw refuse(`unknown floor type "${type.slice(0, 40)}" — must be ice, demon, file, control_node, password, or empty`);
+      const name = typeof floor.name === 'string' ? floor.name.trim().slice(0, 100) : '';
+      const dv = floor.dv ?? undefined; // the book prints N/A for Black ICE, which a model may copy as null
+      if (dv !== undefined) {
+        if (type !== 'password' && type !== 'file' && type !== 'control_node') throw refuse('only a Password, File or Control Node has a dv');
+        if (!isFloorDv(dv)) throw refuse(`dv must be an integer from 1 to ${FLOOR_DV_MAX}`);
+      }
+      if (type !== 'ice' && floor.names !== undefined) throw refuse('names is for ice only');
+      if (type === 'demon' && floor.demon !== undefined) throw refuse('a demon floor takes the Demon in name, not in demon');
+      const demon = type === 'demon' ? this.gmDemon(name, i) : floor.demon === undefined ? undefined : this.gmDemon(floor.demon, i);
+      if (floor.demon_waits_for !== undefined) {
+        const waits = gmLevel(floor.demon_waits_for);
+        if (!demon) throw refuse('demon_waits_for needs a Demon');
+        if (!levels.includes(waits)) throw refuse('demon_waits_for must be a level of this Architecture');
+        demon.waits_for = waits;
+      }
+      const base = { level: levels[i], floor_type: floorType, ice: [], ...(demon ? { demon } : {}), ...(dv === undefined ? {} : { dv }), files: [], controls: [] };
+      if (type === 'ice') return { ...base, ice: this.gmIce(floor, i) };
+      if (type === 'control_node') return { ...base, controls: name ? [name] : [] };
+      if (type !== 'file') return base;
+      if (!name) throw refuse('file floor requires a name');
+      const { data, value } = floor;
+      if (data !== undefined && typeof data !== 'string') throw refuse('data must be a string');
+      if (value !== undefined && !isFileValue(value)) throw refuse('value must be none, street, fixer, corpo or critical');
+      const text = plainText(data ?? '', FILE_DATA_MAX);
+      return { ...base, files: [name], ...(text ? { data: text } : {}), ...(value ? { value } : {}) };
+    });
+  }
+
+  /** #577: the labels of written-out floors: a plain line without any, else "1", "2"... with branches "3a", "3b" (Core PDF p.211, p.434). */
+  private gmLevels(floors: Record<string, unknown>[]): string[] {
+    const named = floors.filter((f) => f.level !== undefined).length;
+    if (named === 0) return floors.map((_, i) => String(i + 1));
+    if (named < floors.length) throw new ValidationError('floors: give every floor a level, or none');
+    const levels = floors.map((f) => gmLevel(f.level));
+    const links = floorLinks(levels.map((level) => ({ level }) as NetFloor));
+    const depth = (at: number) => parseInt(levels[at], 10);
+    const onBranch = (at: number) => /[a-z]$/.test(levels[at]);
+    levels.forEach((level, i) => {
+      const refuse = (text: string) => new ValidationError(`floors[${i}]: ${text}`);
+      if (!GM_LEVEL_RE.test(level)) throw refuse('level must be a number, with one letter on a branch (3a)');
+      if (levels.indexOf(level) !== i) throw refuse(`level ${level} is there twice`);
+      if (i === 0) {
+        if (level !== '1') throw refuse('the first floor is level 1');
+        return;
+      }
+      if (onBranch(i) && depth(i) < 3) throw refuse('an Architecture branches after the second floor at the earliest');
+      const [above, ...more] = links[i];
+      if (more.length > 0 || depth(above) !== depth(i) - 1 || (!onBranch(i) && onBranch(above))) {
+        throw refuse(`level ${level} needs one floor right above it, on its own branch or the main line`);
+      }
+    });
+    return levels;
+  }
+
+  /** The Black ICE of one written-out floor: `name`, or `names` for several. Catalog stats only, refused before anything is written. */
+  private gmIce({ name, names }: Record<string, unknown>, at: number): ICENode[] {
+    if (names !== undefined && name !== undefined) throw new ValidationError(`floors[${at}]: give name or names, not both`);
+    const list: unknown = names ?? [name];
+    if (!Array.isArray(list) || list.length === 0 || list.length > 10) throw new ValidationError(`floors[${at}]: names must list 1 to 10 Black ICE`);
+    return list.map((entry: unknown) => {
+      const type = (typeof entry === 'string' ? entry.trim().toLowerCase().slice(0, 100) : '') as ICEType;
+      if (!(VALID_ICE_TYPES as readonly string[]).includes(type)) {
+        throw new ValidationError(`floors[${at}]: unknown ICE type "${type}" — must be one of: ${VALID_ICE_TYPES.join(', ')}`);
+      }
+      const canonical = this.gameDataService.getBlackICEByType(type);
+      if (!canonical || !iceReadable(canonical) || !catalogIceStatsComplete(canonical.stats)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
+      const { per, spd, atk, def, rez } = canonical.stats as { per: number; spd: number; atk: number; def: number; rez: number };
+      return { type, name: canonical.name, status: 'active', per, spd, atk, def, rez: { current: rez, max: rez }, effects: [] };
+    });
+  }
+
+  private gmDemon(given: unknown, at: number): DemonNode {
+    const name = typeof given === 'string' ? given.trim().slice(0, 100) : '';
+    const rows = this.programRows();
+    const demon = demonRow(rows, name) && readDemon({ name }, at, rows, false);
+    if (!demon && rows.some((r) => r.type === 'demon' && r.demon_stats)) throw new ValidationError(`floors[${at}]: unknown Demon "${name}"`);
+    if (!demon || !demonComplete(demon)) throw new ConflictError(DEMON_DATA_MISSING_ERROR);
+    return demon;
   }
 
   async importArchitecture(
@@ -778,7 +819,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    * `again`: ids slid past earlier, met for the second time.
    */
   private arrive(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn, again: readonly (string | undefined)[] = []): NetrunState {
-    let next = netrun;
+    let next = this.meetDemons(netrun);
     for (const ice of netrun.floors[netrun.current_floor]?.ice ?? []) {
       if (ice.status !== 'active' || !next.active || (ice.met !== undefined && !again.includes(ice.id))) continue;
       if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
@@ -796,20 +837,26 @@ Every File and Control Node needs a reason to exist in this place.`;
     return next;
   }
 
-  /** #576: a Demon knows at once who enters its Architecture and is in the queue from then on. No roll, no free hit (Core PDF p.213). */
+  /**
+   * #576: a Demon knows at once who enters its Architecture and is in the queue from then on. No roll, no free hit (Core PDF
+   * p.213). One that waits (#577, p.433) joins when the runner reaches the level it waits for, or its own floor.
+   */
   private meetDemons(netrun: NetrunState): NetrunState {
-    const demons = activeDemons(netrun.floors);
+    const here = netrun.floors[netrun.current_floor];
+    const demons = netrun.floors.flatMap(({ demon }) => (demon?.status === 'active' && demon.met === undefined
+      && (demon.waits_for === undefined || demon.waits_for === here.level || demon === here.demon) ? [demon] : []));
     if (demons.length === 0) return netrun;
+    const top = topMet(netrun.floors);
     return {
       ...netrun,
-      floors: netrun.floors.map((f) => (f.demon && demons.includes(f.demon) ? { ...f, demon: { ...f.demon, met: demons.indexOf(f.demon) + 1 } } : f)),
+      floors: netrun.floors.map((f) => (f.demon && demons.includes(f.demon) ? { ...f, demon: { ...f.demon, waits_for: undefined, met: top + demons.indexOf(f.demon) + 1 } } : f)),
       encounter_log: [...netrun.encounter_log, ...demons.map((d) => `DEMON: ${d.name} knows you are here`)],
     };
   }
 
   /** Puts a node on top of the queue: one above the last one met. One that was met already keeps its place unless `again`. */
   private withMet(floors: NetFloor[], id: string, again = false): NetFloor[] {
-    const top = Math.max(0, ...floors.flatMap((f): Foe[] => (f.demon ? [...f.ice, f.demon] : f.ice)).map((i) => i.met ?? 0));
+    const top = topMet(floors);
     return floors.map((f) => ({ ...f, ice: f.ice.map((ic) => ic.id === id && (again || ic.met === undefined) ? { ...ic, met: top + 1 } : ic) }));
   }
 
@@ -1829,7 +1876,7 @@ Every File and Control Node needs a reason to exist in this place.`;
           current_dive_log: [],
           current_loot_log: [],
         };
-        updatedState = this.arrive(campaignId, state, this.meetDemons(netrun), rng);
+        updatedState = this.arrive(campaignId, state, netrun, rng);
         return this.validateAndWrite({ ...state, netrun_state: updatedState });
       })(),
       DEFAULT_WORLD_STATE,
