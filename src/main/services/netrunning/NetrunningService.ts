@@ -124,6 +124,8 @@ const MEAT_LOG = 'MEAT ACTION: no NET Actions this Turn';
 /** What a Backup Drive takes in (Core PDF p.209), by catalog type. */
 const SAVABLE: ReadonlySet<string | undefined> = new Set(['attacker', 'defender', 'booster']);
 const LOCK_SKILL = 'Electronics/Security Tech';
+/** File and device names as the logs, the page and the GM get them; from a model, an import or an older file. */
+const plainNames = (raw: unknown): string[] => (Array.isArray(raw) ? (raw as unknown[]) : []).flatMap((n) => (typeof n === 'string' && plainText(n, 200)) || []);
 /** The schema's `current_loot_log` maximum. */
 const LOOT_LOG_MAX = 100;
 const FIRE_OUT_LOG = 'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)';
@@ -353,8 +355,8 @@ export class NetrunningService {
         ...(floor.floor_type === 'file' && isFileValue(floor.value) ? { value: floor.value } : {}),
         ...(mode === 'load' && inRun ? this.runMarks(floor) : {}),
         ice,
-        files: Array.isArray(floor.files) ? (floor.files as unknown[]).filter((f): f is string => typeof f === 'string') : [],
-        controls: Array.isArray(floor.controls) ? (floor.controls as unknown[]).filter((c): c is string => typeof c === 'string') : [],
+        files: plainNames(floor.files),
+        controls: plainNames(floor.controls),
       };
     });
     // The labels decide what lies next to what (#573): unusable ones, from a model or an older file, become a plain line of floors
@@ -1459,6 +1461,7 @@ Return ONLY the JSON array, no markdown fences.`;
       turn_action: undefined,
       turn_key: this.turnPoint(campaignId)?.key,
       slide_failed_this_turn: false,
+      nodes_used: undefined,
       // #387: expire before the hits, so a new hit never revives an old entry
       status_effects: netrun.status_effects.filter((e) => e.expires_turn === undefined || e.expires_turn > turn),
     };
@@ -1771,6 +1774,7 @@ Return ONLY the JSON array, no markdown fences.`;
   /** `wantedDeck`: the inventory row id or the name of a deck. */
   async jackIn(campaignId: string, architectureId: string, wantedDeck?: string, rng?: RngFn): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
+    architectureId = this.validateArchitectureName(architectureId);
     const file = await this.loadArchitectureFile(campaignId, architectureId);
     if (!file) throw new NotFoundError('Architecture');
     // A Password the runner knows is open from the start (Core PDF p.200)
@@ -1803,7 +1807,7 @@ Return ONLY the JSON array, no markdown fences.`;
         const tally = (settled ?? state.netrun_state)?.brain_damage ?? 0;
         const { programs, hardware, saved } = this.loadDeck(load);
         // A Control Node works once per Turn, however often the runner comes back in it (Core PDF p.200)
-        const operated = new Set(back?.architecture_name === architectureId ? back.floors.filter((f) => f.operated).map((f) => f.level) : []);
+        const used = back?.nodes_used ?? [];
         const netrun: NetrunState = {
           active: true,
           architecture_name: architectureId,
@@ -1811,7 +1815,7 @@ Return ONLY the JSON array, no markdown fences.`;
           current_floor: 0,
           floor_count: floors.length,
           terminal_floor_levels: lowestFloors(floors).map((i) => floors[i].level),
-          floors: this.normalizeFloors(floors.map((f) => (operated.has(f.level) ? { ...f, operated: true } : f)) as unknown as Array<Record<string, unknown>>, 'load', 'skunk', true),
+          floors: this.normalizeFloors(floors.map((f) => (used.includes(`${architectureId}/${f.level}`) ? { ...f, operated: true } : f)) as unknown as Array<Record<string, unknown>>, 'load', 'skunk', true),
           programs: usedCopies(programs, kept ?? []),
           hardware,
           ...(saved.length > 0 ? { saved_programs: saved } : {}),
@@ -1820,6 +1824,7 @@ Return ONLY the JSON array, no markdown fences.`;
           turn_action: 'net',
           turn_key: key,
           ...(back?.slide_failed_this_turn ? { slide_failed_this_turn: true } : {}),
+          ...(used.length > 0 ? { nodes_used: used } : {}),
           deck: load.id,
           ...(load.slots === null ? {} : { deck_slots: load.slots }),
           runner_id: runnerId,
@@ -2097,13 +2102,13 @@ Return ONLY the JSON array, no markdown fences.`;
       const floor = run.floors[at];
       const problem = operateProblem(floor);
       if (problem) throw new ConflictError(problem);
-      // The GM reads the names cleaned
-      if (device !== undefined && !floor.controls?.some((c) => c === device || plainText(c, 200) === device)) throw new ValidationError(DEVICE_ERROR);
+      if (device !== undefined && !floor.controls?.includes(device)) throw new ValidationError(DEVICE_ERROR);
       const what = `You operate ${device ?? 'the Control Node'} on floor ${level}`;
       return {
         ...run,
         ...this.spend(campaignId, run),
         floors: run.floors.map((f, i) => (i === at ? { ...f, operated: true as const } : f)),
+        nodes_used: [...(run.nodes_used ?? []), `${run.architecture_name ?? ''}/${level}`].slice(-20),
         encounter_log: [...run.encounter_log, `CONTROL: ${what}`],
         ...this.noted(run, 'control_triggered', level, what),
       };
@@ -2137,7 +2142,7 @@ Return ONLY the JSON array, no markdown fences.`;
   async workOnVirus(campaignId: string, netActions?: number, rng?: RngFn): Promise<Partial<AbilityResult> & Pick<AbilityResult, 'log' | 'netrun'>> {
     let result!: Omit<AbilityResult, 'netrun' | 'success' | 'roll'> & Partial<AbilityResult>;
     let planted: PlantedVirus | undefined;
-    const netrun = await this.change(campaignId, (run, state) => {
+    let netrun = await this.change(campaignId, (run, state) => {
       const problem = abilityProblem(run, 'virus', () => undefined);
       if (problem) throw new ConflictError(problem);
       const virus = run.virus!;
@@ -2160,14 +2165,21 @@ Return ONLY the JSON array, no markdown fences.`;
       const floors = withViruses(run.floors, [planted]);
       const quiet = floors.flatMap((f) => f.ice).filter((i) => i.status === 'derezzed');
       const status_effects = quiet.reduce((effects, ice) => withoutEffectsOf(effects, { ...ice, id: this.nodeId(ice) }), run.status_effects);
-      return { ...next, floors, status_effects, pursuing_ice: this.pursuingNames(floors), virus: undefined, viruses: mergeViruses(run.viruses, [planted]) };
+      return { ...next, floors, status_effects, pursuing_ice: this.pursuingNames(floors), virus: undefined, viruses: mergeViruses(run.viruses, [{ ...planted, unsaved: true }]) };
     });
     if (planted && netrun.architecture_name) {
       const mine = planted;
-      // A failed write is made good at Jack Out (`finalizeDiveLog`)
-      await this.editArchitecture(campaignId, this.validateArchitectureName(netrun.architecture_name), (old) => ({
-        ...(old ?? { floors: [], dive_logs: [], player_notes: '' }), viruses: mergeViruses(old?.viruses, [mine]),
-      })).catch(() => console.error('[netrunning] a Virus was not written to its Architecture yet'));
+      try {
+        await this.editArchitecture(campaignId, this.validateArchitectureName(netrun.architecture_name), (old) => ({
+          ...(old ?? { floors: [], dive_logs: [], player_notes: '' }), viruses: mergeViruses(old?.viruses, [mine]),
+        }));
+        netrun = await this.changeIfActive(campaignId, (run) => ({
+          ...run, viruses: run.viruses?.map(({ unsaved, ...v }) => (unsaved && v.id !== mine.id ? { ...v, unsaved } : v)),
+        })) ?? netrun;
+      } catch {
+        // Still marked `unsaved`: `finalizeDiveLog` makes it good at Jack Out
+        console.error('[netrunning] a Virus was not written to its Architecture yet');
+      }
     }
     return { ...result, netrun };
   }
@@ -2197,16 +2209,16 @@ Return ONLY the JSON array, no markdown fences.`;
   async removeVirus(campaignId: string, id: string, architecture?: string): Promise<{ architecture: string; state: NetrunState | null }> {
     const { name, now, run } = await this.whichArchitecture(campaignId, architecture);
     const without = (list: readonly PlantedVirus[] = []) => list.filter((v) => v.id !== id);
-    let found = false;
-    const state = run?.viruses?.some((v) => v.id === id) ? await this.changeIfActive(campaignId, (r) => {
-      if (r.architecture_name !== run.architecture_name || !r.viruses?.some((v) => v.id === id)) return r;
-      found = true;
+    const isIt = (v: PlantedVirus) => v.id === id;
+    const stored = await this.loadArchitectureFile(campaignId, name);
+    if (!stored) throw new NotFoundError('Architecture');
+    if (!stored.viruses?.some(isIt) && !run?.viruses?.some(isIt)) throw new NotFoundError('Virus');
+    const state = run?.viruses?.some(isIt) ? await this.changeIfActive(campaignId, (r) => {
+      if (r.architecture_name !== run.architecture_name || !r.viruses?.some(isIt)) return r;
       return { ...r, viruses: without(r.viruses), encounter_log: [...r.encounter_log, 'VIRUS: One of yours is destroyed'] };
     }) : now;
     await this.editArchitecture(campaignId, name, (old) => {
       if (!old) throw new NotFoundError('Architecture');
-      found ||= old.viruses?.some((v) => v.id === id) === true;
-      if (!found) throw new NotFoundError('Virus');
       return { ...old, viruses: without(old.viruses) };
     });
     return { architecture: name, state };
@@ -2391,28 +2403,29 @@ Return ONLY the JSON array, no markdown fences.`;
         const db = this.db.getDatabase();
         const insertIntel = db.prepare(`
           INSERT INTO campaign_intel (id, campaign_id, source, description, source_ref, acquired_at, loot_type, created_at)
-          VALUES (?, ?, 'netrun', ?, ?, ?, ?, ?)
-        `);
+          SELECT @id, @campaign, 'netrun', @description, @sourceRef, @acquired, @type, @now
+          WHERE NOT EXISTS (SELECT 1 FROM campaign_intel WHERE campaign_id = @campaign AND source = 'netrun' AND description = @description AND source_ref = @sourceRef)
+        `); // a File identified again in a later run is known already
         const now = new Date().toISOString();
         const acquiredAt = new Date().toISOString().split('T')[0];
         for (const lootEntry of intelLoot) {
-          insertIntel.run(
-            randomUUID(),
-            campaignId,
-            lootEntry.summary,
-            `${ended.architecture_name} — ${lootEntry.target}`,
-            acquiredAt,
-            lootEntry.type,
-            now,
-          );
+          insertIntel.run({
+            id: randomUUID(), campaign: campaignId, description: lootEntry.summary,
+            sourceRef: `${ended.architecture_name} — ${lootEntry.target}`, acquired: acquiredAt, type: lootEntry.type, now,
+          });
         }
       }
 
       const DIVE_LOG_CAP = 10;
       await this.validateCampaign(campaignId);
+      const left = (ended.viruses ?? []).map(({ unsaved, ...v }) => ({ unsaved, virus: { ...v, ...(ended.cloak_dv === undefined ? {} : { cloak: ended.cloak_dv }) } }));
       await this.editArchitecture(campaignId, this.validateArchitectureName(ended.architecture_name), (old) => ({
         ...(old ?? { floors: [], player_notes: '' }),
-        ...(ended.viruses?.length ? { viruses: mergeViruses(old?.viruses, ended.viruses) } : {}),
+        // The Cloak of this run hides its Viruses (Core PDF p.200). One that is not in the file any more was destroyed, or its
+        // floors were built anew: only one that was never written is added
+        ...(left.length > 0 ? { viruses: mergeViruses(
+          old?.viruses?.map((v) => left.find((l) => l.virus.id === v.id)?.virus ?? v), left.filter((l) => l.unsaved).map((l) => l.virus),
+        ) } : {}),
         dive_logs: [...(old?.dive_logs ?? []), entry].slice(-DIVE_LOG_CAP),
       }));
     } catch (err) {
@@ -2449,7 +2462,7 @@ Return ONLY the JSON array, no markdown fences.`;
           ...(archFile?.difficulty            ? { difficulty: archFile.difficulty }               : {}),
           ...(passwords.length > 0            ? { passwords }                                     : {}),
           ...(last                            ? { cloak_dv: last.active_cloak_dv ?? null }        : {}),
-          ...(archFile?.viruses?.length ? { viruses: archFile.viruses.slice(-5).map((v) => ({ id: v.id, changes: v.changes.map((c) => c.text), dv: v.dv })) } : {}),
+          ...(archFile?.viruses?.length ? { viruses: archFile.viruses.map((v) => ({ id: v.id, changes: v.changes.map((c) => c.text), dv: v.dv, cloak_dv: v.cloak ?? null })) } : {}),
           dive_count: logs.length,
           last_visit: last?.date ?? null,
           last_outcome: last?.outcome ?? null,

@@ -159,6 +159,7 @@ describe('Control', () => {
     await refused(service.operateNode(id, '3', '[EXAMPLE] Fridge'), DEVICE_ERROR, 400);
     const used = await service.operateNode(id, '3', TURRET);
     expect(used).toMatchObject({ net_actions_remaining: 0, floors: [{}, {}, { operated: true, control: { by: 'runner', check: 10 } }, {}] });
+    expect(used.nodes_used).toEqual(['net/3']);
     expect(used.encounter_log.at(-1)).toBe(`CONTROL: You operate ${TURRET} on floor 3`);
     await refused(service.operateNode(id, '3'), NETRUN_ERRORS.NODE_USED);
     await service.endTurn(id);
@@ -197,6 +198,14 @@ describe('Eye-Dee', () => {
     await refused(service.useAbility(id, 'eye-dee'), NETRUN_ERRORS.FILE_KNOWN);
     await service.jackOutUnsafe(id);
     await vi.waitFor(async () => expect((await file(id)).dive_logs[0].loot_log).toHaveLength(1));
+    // Identified again in the next run: known already
+    await freshDive(service, dir, id, 'net');
+    await service.moveFloor(id, 'up');
+    await service.useAbility(id, 'eye-dee', total(10));
+    await service.jackOutUnsafe(id);
+    await vi.waitFor(async () => expect((await file(id)).dive_logs).toHaveLength(2));
+    expect(db.getDatabase().prepare('SELECT description, source_ref FROM campaign_intel WHERE campaign_id = ?').all(id))
+      .toEqual([{ description: '[EXAMPLE] names of buyers', source_ref: 'net — [EXAMPLE] Ledger' }]);
   });
 
   it.each([['a worthless one', { value: 'none' as const }], ['one nobody described', { data: undefined }]])('%s is identified and is no loot', async (_n, over) => {
@@ -206,10 +215,10 @@ describe('Eye-Dee', () => {
   });
 
   it('the model may write what a File holds, never that it is known or held', async () => {
-    complete.mockResolvedValue({ text: JSON.stringify([{ ...FILE, level: '0', identified: true, data: 'a<b>\n c', value: 'gold' }, { ...NODE, level: '1', control: { by: 'runner', check: 9 }, operated: true, broken: true }]) });
+    complete.mockResolvedValue({ text: JSON.stringify([{ ...FILE, level: '0', identified: true, data: 'a<b>\n c', value: 'gold', files: ['a<!--b-->', '<>', 7] }, { ...NODE, level: '1', control: { by: 'runner', check: 9 }, operated: true, broken: true }]) });
     const id = await campaign();
     const floors = await service.generateArchitecture(id, 'standard', undefined, undefined, 2);
-    expect(floors[0]).toMatchObject({ data: 'ab c' });
+    expect(floors[0]).toMatchObject({ data: 'ab c', files: ['a!--b--'] });
     for (const [i, key] of [[0, 'identified'], [0, 'value'], [1, 'control'], [1, 'operated'], [1, 'broken']] as const) expect(floors[i]).not.toHaveProperty(key);
   });
 });
@@ -256,8 +265,8 @@ describe('Virus', () => {
     expect(netrun).toMatchObject({ viruses: [{ dv: 13, changes: OFFER.changes }], floors: [{ ice: [{ status: 'derezzed' }] }, {}, { broken: true }, {}] });
     expect(netrun.virus).toBeUndefined();
     const [stored] = (await file(id)).viruses!;
-    expect(stored).toEqual(netrun.viruses![0]);
-    expect((await service.listArchitecturesWithMeta(id))[0].viruses).toEqual([{ id: stored.id, dv: 13, changes: OFFER.changes.map((c) => c.text) }]);
+    expect(netrun.viruses).toEqual([stored]); // written, so no longer marked `unsaved`
+    expect((await service.listArchitecturesWithMeta(id))[0].viruses).toEqual([{ id: stored.id, dv: 13, changes: OFFER.changes.map((c) => c.text), cloak_dv: null }]);
     await service.jackOutUnsafe(id);
     await vi.waitFor(async () => expect((await file(id)).dive_logs).toHaveLength(1));
     expect((await file(id)).viruses).toHaveLength(1); // written once, not twice
@@ -286,6 +295,7 @@ describe('Virus', () => {
     expect((await file(id)).viruses ?? []).toEqual([]);
     await service.jackOutUnsafe(id);
     await vi.waitFor(async () => expect((await file(id)).viruses).toHaveLength(1));
+    expect((await file(id)).viruses![0]).not.toHaveProperty('unsaved');
   });
 
   it('destroyed during the run it stays gone after the Jack Out', async () => {
@@ -300,13 +310,26 @@ describe('Virus', () => {
     expect((await file(id)).viruses).toEqual([]);
   });
 
-  it('an Architecture built anew under the same name has none', async () => {
+  it.each([['after', true], ['during', false]])('an Architecture built anew %s the run has none', async (_n, outFirst) => {
     const id = await standingOn(3);
     await service.offerVirus(id, { ...OFFER, cost: 1 });
     await service.workOnVirus(id, undefined, total(13));
-    await service.jackOutUnsafe(id);
-    await vi.waitFor(async () => expect((await file(id)).dive_logs).toHaveLength(1));
+    if (outFirst) await service.jackOutUnsafe(id);
     await service.saveArchitecture(id, 'net', SITE);
+    if (!outFirst) await service.jackOutUnsafe(id);
+    await vi.waitFor(async () => expect((await file(id)).dive_logs).toHaveLength(1));
     expect((await file(id)).viruses ?? []).toEqual([]);
+  });
+
+  it('keeps the Cloak of the run that left it, whatever a later run does', async () => {
+    const id = await standingOn(3);
+    await service.offerVirus(id, { ...OFFER, cost: 1 });
+    await service.workOnVirus(id, undefined, total(13));
+    const { roll } = await service.useAbility(id, 'cloak', total(11));
+    await service.jackOutUnsafe(id);
+    await freshDive(service, dir, id, 'net');
+    await service.jackOutUnsafe(id);
+    await vi.waitFor(async () => expect((await file(id)).dive_logs).toHaveLength(2));
+    expect((await service.listArchitecturesWithMeta(id))[0]).toMatchObject({ cloak_dv: null, viruses: [{ cloak_dv: roll.total }] });
   });
 });

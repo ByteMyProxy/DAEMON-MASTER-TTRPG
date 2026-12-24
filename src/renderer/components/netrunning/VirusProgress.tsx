@@ -15,7 +15,7 @@ export function VirusProgress({ campaignId, run, busy, blocked }: Props) {
   const problem = blocked ?? abilityProblem(run, 'virus', () => undefined)
   const off = busy || problem !== null
   return (
-    <section aria-label="Virus" className="mt-1 flex flex-col gap-1 rounded-sm border border-[#152233] px-2 py-1 text-[11px] text-[#8BBFD4]">
+    <section aria-label="Virus" className="mb-1 flex flex-col gap-1 rounded-sm border border-[#152233] px-2 py-1 text-[11px] text-[#8BBFD4]">
       <ul className="list-disc pl-4 break-words">{virus.changes.map((c, i) => <li key={i}>{c.text}</li>)}</ul>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="flex-1">{virus.spent} of {virus.cost} NET Actions done</span>

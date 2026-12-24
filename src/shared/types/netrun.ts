@@ -59,7 +59,11 @@ export interface VirusOffer {
 }
 
 /** A Virus in an Architecture: the one thing that outlives the run. `dv` destroys it: the check that made it. */
-export interface PlantedVirus { id: string; changes: VirusChange[]; dv: number; date: string }
+export interface PlantedVirus {
+  id: string; changes: VirusChange[]; dv: number; date: string;
+  cloak?: number;   // the Cloak check of the run that left it: the DV to find it (p.200); absent: found without a check
+  unsaved?: true;   // run only: not in the Architecture file yet
+}
 
 export interface ICENode {
   name: string;
@@ -132,6 +136,7 @@ export interface NetrunState {
   interface_rank: number              // role rank 1-10, determines net_actions_per_turn and ability rolls
   // interface_skill is unused since #652 (kept for stored dives); interface_rank is the role rank every check rolls with
   blind_in_meatspace?: boolean       // no Virtuality Goggles: as good as Unconscious in Meatspace until Jack Out (Core PDF p.198)
+  nodes_used?: string[]              // Control Nodes operated this Turn, `<architecture>/<level>`: a new run in the same Turn keeps them
   slide_failed_this_turn?: boolean   // a Slide was tried this Turn, whatever came of it
   cloak_dv?: number;                  // the last Cloak check: the DV for another Netrunner to find what was done here
   virus?: VirusOffer;                 // the one being worked on
@@ -210,7 +215,7 @@ export interface ArchitectureListEntry {
   passwords?: { level: string; known: boolean }[];
   /** The Cloak of the last run: the DV to find its traces; null: they are found without a check. Absent without a run. */
   cloak_dv?: number | null;
-  viruses?: { id: string; changes: string[]; dv: number }[];
+  viruses?: { id: string; changes: string[]; dv: number; cloak_dv: number | null }[];
   dive_count: number;
   last_visit: string | null;
   last_outcome: 'safe' | 'unsafe' | 'abandoned' | null;

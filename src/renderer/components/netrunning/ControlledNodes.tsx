@@ -12,7 +12,7 @@ export function ControlledNodes({ campaignId, run, busy, blocked }: Props) {
   const held = run.floors.filter((f) => f.control?.by === RUNNER)
   if (held.length === 0) return null
   return (
-    <section aria-label="Control Nodes you hold" className="mt-1 flex flex-col gap-1 rounded-sm border border-[#152233] px-2 py-1 text-[11px] text-[#8BBFD4]">
+    <section aria-label="Control Nodes you hold" className="mb-1 flex flex-col gap-1 rounded-sm border border-[#152233] px-2 py-1 text-[11px] text-[#8BBFD4]">
       {held.map((floor) => {
         const problem = blocked ?? operateProblem(floor)
         const devices = floor.controls?.length ? [...new Set(floor.controls)] : [undefined]

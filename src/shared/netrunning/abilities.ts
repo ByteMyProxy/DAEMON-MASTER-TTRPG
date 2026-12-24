@@ -1,4 +1,4 @@
-import type { FileValue, NetFloor, NetrunState, PlantedVirus, VirusChange, VirusOffer } from '../types/netrun.js';
+import type { FileValue, ICENode, NetFloor, NetrunState, PlantedVirus, VirusChange, VirusOffer } from '../types/netrun.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import type { InterfaceAbility } from './programEffects.js';
 import { NETRUN_ERRORS, depthDelta, floorLinks, iceInReach, passwordCloses } from './rules.js';
@@ -20,7 +20,8 @@ export const MAX_VIRUSES = 20;
 
 /** One line of text from the GM or the model: no control or invisible characters, no markup. */
 export function plainText(value: string, max: number): string {
-  return capCodePoints(stripInvisible(value.slice(0, max * 8).replace(/\s+/g, ' ').replace(/[<>]/g, '')).trim(), max).trim();
+  // stripInvisible normalises (NFKC), which can make plain angle brackets out of wide ones: they go last
+  return capCodePoints(stripInvisible(value.slice(0, max * 8).replace(/\s+/g, ' ')).replace(/[<>]/g, '').trim(), max).trim();
 }
 
 /** The one or two changes of a Virus from a request or a stored file; null when anything about them is wrong. */
@@ -55,10 +56,10 @@ export function readViruses(raw: unknown): PlantedVirus[] {
   if (!Array.isArray(raw)) return [];
   return (raw as unknown[]).flatMap((entry): PlantedVirus[] => {
     if (typeof entry !== 'object' || entry === null) return [];
-    const { id, changes: stored, dv, date } = entry as Record<string, unknown>;
+    const { id, changes: stored, dv, date, cloak } = entry as Record<string, unknown>;
     const changes = readVirusChanges(stored);
     return changes && typeof id === 'string' && id.length > 0 && id.length <= 60 && isStoredTotal(dv) && typeof date === 'string'
-      ? [{ id, changes, dv, date: date.slice(0, 40) }] : [];
+      ? [{ id, changes, dv, date: date.slice(0, 40), ...(isStoredTotal(cloak) ? { cloak } : {}) }] : [];
   }).slice(-MAX_VIRUSES);
 }
 
@@ -136,14 +137,24 @@ export function pathfinderSees({ floors, current_floor }: Pick<NetrunState, 'flo
   return seen;
 }
 
+/** The floor Black ICE belongs to: its id says so, also after it was slid past on another one. */
+function homeOf(floors: readonly NetFloor[], ice: ICENode, now: NetFloor): string {
+  const at = /^ice-(\d{1,3})-/.exec(ice.id ?? '');
+  return (at && floors[Number(at[1])]?.level) ?? now.level;
+}
+
 /** What the Viruses in an Architecture switch off (Core PDF p.201): Black ICE lies Derezzed, a Control Node malfunctions. */
 export function withViruses(floors: readonly NetFloor[], viruses: readonly { changes: readonly VirusChange[] }[]): NetFloor[] {
   const off = new Set(viruses.flatMap((v) => v.changes.flatMap((c) => c.off ?? [])));
   return floors.map((floor) => {
-    if (!off.has(floor.level)) return floor;
+    const sleeps = (i: ICENode) => i.status !== 'destroyed' && off.has(homeOf(floors, i, floor));
+    const ice = !floor.ice.some(sleeps) ? floor.ice : floor.ice.map((i) => {
+      if (!sleeps(i)) return i;
+      const { pursuing: _pursuing, ...quiet } = i;
+      return { ...quiet, status: 'derezzed' as const, ...(i.rez ? { rez: { ...i.rez, current: 0 } } : {}) };
+    });
+    if (floor.floor_type !== 'control_node' || !off.has(floor.level)) return ice === floor.ice ? floor : { ...floor, ice };
     const { control: _control, ...rest } = floor;
-    const ice = floor.ice.map(({ pursuing: _pursuing, ...i }) => (
-      i.status === 'destroyed' ? i : { ...i, status: 'derezzed' as const, ...(i.rez ? { rez: { ...i.rez, current: 0 } } : {}) }));
-    return { ...rest, ice, ...(floor.floor_type === 'control_node' ? { broken: true as const } : {}) };
+    return { ...rest, ice, broken: true as const };
   });
 }

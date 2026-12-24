@@ -71,6 +71,11 @@ describe('Viruses', () => {
     expect(next[3]).toEqual(floors[3]);
     expect(floors[1].ice[0].status).toBe('active');
   });
+  it('finds Black ICE of its floor also where it was slid to, and leaves a visitor of that floor alone', () => {
+    const ice = (id: string) => ({ id, name: '[EXAMPLE] Hound', status: 'active' }) as unknown as ICENode;
+    const next = withViruses([floor('1'), floor('2', { ice: [ice('ice-2-0')] }), floor('3', { ice: [ice('ice-1-0')] })], [virus('v', ['2'])]);
+    expect(next.map((f) => f.ice.map((i) => i.status))).toEqual([[], ['active'], ['derezzed']]);
+  });
   it('reads a price only when every part is right', () => {
     const good = { changes: [{ text: ' [EXAMPLE]\n<b>doors</b> \u202estay\u0000 shut ', off: ['2', '2'] }], dv: 9, net_actions: 4 };
     expect(readVirusOffer(good)).toEqual({ changes: [{ text: '[EXAMPLE] bdoors/b stay shut', off: ['2'] }], dv: 9, cost: 4 });
@@ -89,5 +94,6 @@ describe('Viruses', () => {
   it('plainText cuts by characters, never through one', () => {
     expect(plainText('😀'.repeat(5), 3)).toBe('😀😀😀');
     expect(plainText('\u200b \n', 10)).toBe('');
+    expect(plainText('\uff1c!--X--\uff1e \ufe64b\ufe65', 50)).toBe('!--X-- b'); // wide brackets become plain ones
   });
 });

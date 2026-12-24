@@ -70,6 +70,8 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: I
     >
       <PanelHeader label="Interface Abilities" accent={`RANK ${interfaceRank}`} />
       <div className="p-1.5 flex flex-col gap-0.5">
+        {run && campaignId && <VirusProgress campaignId={campaignId} run={run} busy={busy} blocked={spent} />}
+        {run && campaignId && <ControlledNodes campaignId={campaignId} run={run} busy={busy} blocked={spent} />}
         <ScannerButton campaignId={campaignId ?? ''} blocked={meatBlocked} />
         {ABILITIES.map((ability, i) => {
           const bonus = boosterBonus(ability.id)
@@ -81,9 +83,10 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: I
               disabled={busy || blocked !== null}
               title={blocked ?? undefined}
               initial={{ opacity: 0, x: -4 }}
-              animate={{ opacity: 1, x: 0 }}
+              // The animation writes the opacity inline, so a disabled class would not show
+              animate={{ opacity: blocked === null ? 1 : 0.45, x: 0 }}
               transition={{ duration: 0.2, delay: i * 0.03 }}
-              className="flex items-center gap-2 px-2 py-1 rounded-sm text-left hover:bg-[#152233]/50 transition-colors group w-full disabled:opacity-50"
+              className="flex items-center gap-2 px-2 py-1 rounded-sm text-left hover:bg-[#152233]/50 transition-colors group w-full"
             >
               {/* Name */}
               <span className="font-['Rajdhani',sans-serif] text-xs font-semibold text-[#D4EEF8] tracking-[0.05em] w-[70px] shrink-0 group-hover:text-[#00BFFF] transition-colors">
@@ -121,8 +124,6 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: I
             </motion.button>
           )
         })}
-        {run && campaignId && <VirusProgress campaignId={campaignId} run={run} busy={busy} blocked={spent} />}
-        {run && campaignId && <ControlledNodes campaignId={campaignId} run={run} busy={busy} blocked={spent} />}
       </div>
     </motion.div>
   )

@@ -284,6 +284,7 @@ export const WorldStateSchema = {
         deck_slots: { type: 'number' as const, minimum: 0, maximum: 30 },
         runner_id: { type: 'string' as const, maxLength: 60 },
         slide_failed_this_turn: { type: 'boolean' as const },
+        nodes_used: { type: 'array' as const, maxItems: 20, items: { type: 'string' as const, maxLength: 120 } },
         cloak_dv: CHECK_TOTAL,
         virus: {
           type: 'object' as const,
@@ -306,7 +307,9 @@ export const WorldStateSchema = {
               id: { type: 'string' as const, maxLength: 60 },
               changes: VIRUS_CHANGES,
               dv: CHECK_TOTAL,
-              date: { type: 'string' as const, maxLength: 40 }
+              date: { type: 'string' as const, maxLength: 40 },
+              cloak: CHECK_TOTAL,
+              unsaved: { type: 'boolean' as const }
             },
             additionalProperties: false
           }

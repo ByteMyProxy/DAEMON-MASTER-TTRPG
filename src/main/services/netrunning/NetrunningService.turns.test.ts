@@ -383,10 +383,14 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
   it('#574: a Control Node operated this Turn stays used after jacking out and in again; the next Round frees it', async () => {
     const id = await dive([]);
     fight(id);
+    await service.saveArchitecture(id, 'other', [{ level: '1', floor_type: 'empty', ice: [] }]);
     const file = path.join(dir, 'campaigns', id, 'world-state.json');
-    await updateJson<WorldState>(file, (s) => ({ ...s, netrun_state: { ...s.netrun_state!, floors: s.netrun_state!.floors.map((f, i) => (i === 0 ? { ...f, operated: true as const } : f)) } }), {} as WorldState, dir);
-    await service.jackOutSafe(id);
-    expect((await service.jackIn(id, 'net')).floors[0].operated).toBe(true);
+    const { level } = (await run(id)).floors[0];
+    await updateJson<WorldState>(file, (s) => ({ ...s, netrun_state: { ...s.netrun_state!, turn_action: 'net' as const, nodes_used: [`net/${level}`] } }), {} as WorldState, dir);
+    await service.jackOutUnsafe(id);
+    expect((await service.jackIn(id, 'other')).floors[0].operated).toBeUndefined();
+    await service.jackOutUnsafe(id); // a detour through another Architecture does not free it
+    expect((await service.jackIn(id, 'net ')).floors[0].operated).toBe(true);
     nextTurn(id)();
     await service.withTurn(id, nextTurn(id));
     expect((await run(id)).floors[0].operated).toBeUndefined();
