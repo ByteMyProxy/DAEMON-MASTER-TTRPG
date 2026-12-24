@@ -194,6 +194,8 @@ describe('the GM places an enemy Netrunner', () => {
     const vex = fight(id, 'player');
     encounters.patch(id, vex, { defeated: true });
     await refused(place(id), NETRUN_ERRORS.RUNNER_ROW);
+    encounters.patch(id, encounters.addNpc(id, { name: 'Odd  <Name>', stats: { REF: 5 }, hp_max: 20 }, seq(5)).id, { defeated: true });
+    await refused(place(id, [], { name: 'Odd  <Name>' }), NETRUN_ERRORS.RUNNER_ROW);
     await refused(place(id, [], { name: SHEET.name }), NETRUN_ERRORS.RUNNER_ROW);
     expect((await run(id)).netrunners).toBeUndefined();
   });

@@ -1916,7 +1916,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       if (!usable(row)) throw new ConflictError(NETRUN_ERRORS.RUNNER_ROW);
       return row;
     }
-    const all = combatants.filter((c) => c.name.trim().toLowerCase() === name.toLowerCase());
+    const all = combatants.filter((c) => plainText(c.name, 100).toLowerCase() === name.toLowerCase());
     const named = all.filter(usable);
     if (all.length > 0 && named.length === 0) throw new ConflictError(NETRUN_ERRORS.RUNNER_ROW);
     if (named.length > 1) throw new ConflictError(NETRUN_ERRORS.RUNNER_NAMES);
