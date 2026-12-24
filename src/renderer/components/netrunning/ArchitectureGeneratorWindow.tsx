@@ -6,7 +6,7 @@ import { useCharacterStore } from '@/state/characterStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
 import { getProgramByName, getNetArchitecture, getNetrunnerPrograms, getBlackICE, getCyberware } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
-import { useInventoryRows } from '@/lib/useInventoryRows'
+import { useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows'
 import { jackInDecks, programOfRow, toDeckRows } from '@/components/character/tabs/deckView'
 import { architectureFollowUp } from '@/state/netrunErrors'
 import { useInventoryStore } from '@/state/inventoryStore'
@@ -40,7 +40,7 @@ export function ArchitectureGeneratorWindow() {
   // #658: the decks owned now, not the ones bought at creation (gear only when the character has no inventory).
   const characterId = useCharacterStore((s) => s.campaignCharacterId ?? s.sourceCharacterId)
   const campaignCharacterId = useCharacterStore((s) => s.campaignCharacterId) // the server sells to this one only (#585)
-  const { rows, status: rowsStatus } = useInventoryRows(characterId)
+  const { rows, status: rowsStatus } = useInventoryRows(characterId, useInventoryVersion())
   const cyberdecks = useMemo(
     () => jackInDecks(rowsStatus === 'idle' ? undefined : rows, gear, getProgramByName, cachedCyberwareLookup(getCyberware())),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read

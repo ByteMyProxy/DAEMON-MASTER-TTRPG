@@ -153,9 +153,9 @@ function parseModifiers(
 // ignored) and applies the armor penalty / Humanity; without `campaign_id` the roll is the old free roll.
 // #471: `dv` is optional (absent -> no `success` in the answer) and `gm` terms are accepted here only (`allowGm`).
 // #652: `role_ability: true` is a role-ability check (Interface, Charismatic Impact, ...): 1d10 + rank (`skill`), no
-// STAT, `program` terms accepted; with a campaign the server adds the wound term.
-// #564: `interface_ability` (role ability of a campaign) also adds the Rezzed Boosters of the active run; then client
-// `program` terms are refused.
+// STAT; with a campaign the server adds the wound term.
+// #564: `interface_ability` (role ability of a campaign) also adds the Rezzed Boosters of the active run.
+// A client `program` term is refused everywhere.
 router.post('/roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;

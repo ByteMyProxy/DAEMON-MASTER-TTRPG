@@ -39,6 +39,8 @@ interface ICEEncounterPanelProps {
   ice: Foe | null
   isPursuing?: boolean
   lastRoll: PlayerRollBlock | null
+  /** Why no NET Action can be spent now, or null. */
+  netBlocked: string | null
 }
 
 const ICE_CLASS_COLORS: Record<IceClass, string> = {
@@ -50,7 +52,7 @@ const outcomeOf = (label: string): readonly [string, string] | undefined => (
   label.startsWith('Slide vs ') ? ['ESCAPED', 'CAUGHT'] : Object.values(ABILITY_ROLLS).find((a) => a.label === label)?.outcome
 )
 
-export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEncounterPanelProps) {
+export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll, netBlocked }: ICEEncounterPanelProps) {
   const { state, fightIce, slideIce, loading: busy } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id)
   useCatalogStore((c) => c.snapshotVersion) // the attack rules read the catalog
@@ -198,9 +200,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
 
           {/* Action buttons */}
           {(() => {
-            const spent = (state?.net_actions_remaining ?? 0) < 1
             const slideTried = state?.slide_failed_this_turn === true
-            const slideReason = demon ? NETRUN_ERRORS.DEMON_SLIDE : runner ? NETRUN_ERRORS.RUNNER_SLIDE : slideTried ? NETRUN_ERRORS.SLIDE_USED : spent ? NETRUN_ERRORS.NO_NET_ACTIONS : floors.length === 0 ? NETRUN_ERRORS.SLIDE_NOWHERE : undefined
+            const slideReason = demon ? NETRUN_ERRORS.DEMON_SLIDE : runner ? NETRUN_ERRORS.RUNNER_SLIDE : slideTried ? NETRUN_ERRORS.SLIDE_USED : netBlocked ?? (floors.length === 0 ? NETRUN_ERRORS.SLIDE_NOWHERE : undefined)
             const slideBlocked = slideReason !== undefined
             return (
               <div className="mb-3">
@@ -230,7 +231,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
                         <button
                           key={p.id}
                           onClick={() => fight(p)}
-                          disabled={busy || spent}
+                          disabled={busy || netBlocked !== null}
                           className="disabled:opacity-50 py-1 px-1.5 text-[10px] text-left font-semibold tracking-[0.08em] border border-[#FF2040]/40 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/10 transition-colors font-['Rajdhani',sans-serif] flex justify-between items-center"
                         >
                           <span>{p.name}</span>
@@ -241,8 +242,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
                   ) : (
                     <button
                       onClick={handleAttackClick}
-                      disabled={busy || spent || noAttacker !== null}
-                      title={spent ? NETRUN_ERRORS.NO_NET_ACTIONS : noAttacker ?? undefined}
+                      disabled={busy || netBlocked !== null || noAttacker !== null}
+                      title={netBlocked ?? noAttacker ?? undefined}
                       className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#FF2040] bg-[#FF2040]/10 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/20 transition-colors font-['Rajdhani',sans-serif]"
                     >
                       <div>Attack</div>
@@ -253,8 +254,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
                   )}
                   <button
                     onClick={() => fight('zap')}
-                    disabled={busy || spent}
-                    title={spent ? NETRUN_ERRORS.NO_NET_ACTIONS : undefined}
+                    disabled={busy || netBlocked !== null}
+                    title={netBlocked ?? undefined}
                     className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00BFFF]/50 text-[#00BFFF] rounded-sm hover:bg-[#00BFFF]/10 transition-colors font-['Rajdhani',sans-serif]"
                   >
                     <div>Zap</div>
@@ -273,7 +274,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
                   >
                     <div>Slide</div>
                     <div className={`text-[9px] font-normal ${slideBlocked ? 'text-[#FF6B00]/25' : 'text-[#FF6B00]/60'}`}>
-                      {kind ? `Not from a ${kind}` : slideTried ? 'Already tried this Turn' : spent ? 'No NET Actions left' : floors.length === 0 ? 'No floor to go to' : 'Interface vs PER+d10'}
+                      {kind ? `Not from a ${kind}` : slideTried ? 'Already tried this Turn' : netBlocked ? 'No NET Action now' : floors.length === 0 ? 'No floor to go to' : 'Interface vs PER+d10'}
                     </div>
                   </button>
                 </div>

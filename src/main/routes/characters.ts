@@ -132,6 +132,7 @@ router.post(
 
       // Assign to campaign (snapshot copy, atomic write); preserve library FK for Market tab
       await svc.campaignManager.assignCharacter(campaignId, character.data, id);
+      await svc.netrunningService.withTurn(campaignId, () => undefined); // the run went with the character: its Defenses have another place in the queue
 
       const duration = Date.now() - startTime;
 

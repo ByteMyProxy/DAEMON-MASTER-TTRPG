@@ -24,12 +24,6 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   }
 
-  function validateDirection(direction: string): asserts direction is 'up' | 'down' {
-    if (direction !== 'up' && direction !== 'down') {
-      throw new ValidationError('Direction must be "up" or "down"');
-    }
-  }
-
   // #652: invented bounds for a player-reported total. A check can fall below 0 (fumble, wound term, penalties).
   const CHECK_TOTAL: readonly [number, number] = [-40, 60];
 
@@ -50,13 +44,28 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   }
 
+  /** The place and owner of an Architecture, known fields only; absent = none. */
+  function readArchMeta(raw: unknown): ArchitectureMeta | undefined {
+    if (raw === undefined) return undefined;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new ValidationError('arch_meta must be an object');
+    const given = raw as Record<string, unknown>;
+    const meta: ArchitectureMeta = {};
+    for (const [field, max] of [['node_name', 100], ['associated_npc', 100], ['location', 200]] as const) {
+      const value = given[field];
+      if (value === undefined) continue;
+      validateString(value, field, max);
+      meta[field] = value;
+    }
+    return meta;
+  }
+
   // POST /generate/:campaignId - Generate architecture
   router.post('/generate/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
 
-      const { difficulty, name, context, floor_count } = req.body;
+      const { difficulty, name, context, floor_count, arch_meta } = req.body;
       validateDifficulty(difficulty);
 
       if (name !== undefined) {
@@ -74,25 +83,8 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       }
 
       // deepcode ignore PT: campaignId is UUID-validated (line 45), name/context string-validated; validatePath() enforces directory containment in service
-      const floors = await service.generateArchitecture(campaignId, difficulty, name, context, floor_count);
+      const floors = await service.generateArchitecture(campaignId, difficulty, name, context, floor_count, undefined, readArchMeta(arch_meta));
       res.json({ floors });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  // POST /move/:campaignId - Move floor
-  router.post('/move/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { campaignId } = req.params;
-      validateCampaignId(campaignId);
-
-      const { direction } = req.body;
-      validateDirection(direction);
-
-      // deepcode ignore PT: campaignId is UUID-validated (line 90), direction is enum-validated; validatePath() enforces directory containment in service
-      const state = await service.moveFloor(campaignId, direction);
-      res.json({ state });
     } catch (error) {
       next(error);
     }
@@ -251,28 +243,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
 
       if (difficulty !== undefined) validateDifficulty(difficulty);
 
-      // Validate optional arch_meta fields
-      let validatedMeta: ArchitectureMeta | undefined;
-      if (arch_meta !== undefined) {
-        if (typeof arch_meta !== 'object' || arch_meta === null || Array.isArray(arch_meta)) {
-          throw new ValidationError('arch_meta must be an object');
-        }
-        validatedMeta = {};
-        if (arch_meta.node_name !== undefined) {
-          validateString(arch_meta.node_name, 'node_name', 100);
-          validatedMeta.node_name = arch_meta.node_name;
-        }
-        if (arch_meta.associated_npc !== undefined) {
-          validateString(arch_meta.associated_npc, 'associated_npc', 100);
-          validatedMeta.associated_npc = arch_meta.associated_npc;
-        }
-        if (arch_meta.location !== undefined) {
-          validateString(arch_meta.location, 'location', 200);
-          validatedMeta.location = arch_meta.location;
-        }
-      }
-
-      await service.importArchitecture(campaignId, name.trim(), floors, validatedMeta, difficulty);
+      await service.importArchitecture(campaignId, name.trim(), floors, readArchMeta(arch_meta), difficulty);
       res.json({ success: true });
     } catch (error) {
       next(error);

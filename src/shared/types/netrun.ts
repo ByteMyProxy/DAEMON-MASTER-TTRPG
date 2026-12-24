@@ -184,7 +184,7 @@ export interface ActiveProgram {
   slots?: number;             // 1 for programs, 2 for Black ICE, varies for hardware
   status?: 'ready' | 'rezzed' | 'deactivated' | 'derezzed' | 'spent' | 'destroyed';
   used_this_run?: boolean;    // a once-per-Netrun copy that was used (Core PDF p.204)
-  used_this_round?: boolean;  // a Booster or Defender activated this Round (Core PDF p.202: once per Round and copy)
+  used_this_round?: boolean;  // activated, or used to attack, this Round (Core PDF p.202: once per Round and copy)
   // The runner's own Black ICE while it runs (#578, Core PDF p.206), one of the two:
   lies_on?: string;                         // the level of the floor it lies in wait on
   sent?: { target: string; met: number };   // the enemy it hunts and its place in the Initiative Queue
@@ -259,7 +259,7 @@ export interface NetStatusEffect {
   type: 'cyberdeck_fire' | 'movement_locked' | 'slide_penalty' | 'net_actions_penalty' | 'stat_penalty'
   value: number          // dmg per turn, penalty amount, etc.
   expires_turn?: number  // undefined = condition-cleared (e.g., Hellhound fire)
-  source: string         // `<ice id>`, `<ice id>:<STAT>`, or a legacy ICE name (#369)
+  source: string         // `<ice id>`, `<runner id>/<program id>` (#579), or a legacy ICE name (#369)
 }
 
 export type KeyActionType =

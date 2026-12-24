@@ -781,6 +781,7 @@ export class NetrunningService {
     context?: string,
     floor_count?: number,
     rng?: RngFn,
+    archMeta?: ArchitectureMeta,
   ): Promise<NetFloor[]> {
     await this.validateCampaign(campaignId);
 
@@ -812,7 +813,7 @@ export class NetrunningService {
       ...dressed.get(level), level, floor_type, dv, ice: (ice ?? []).map((type) => ({ type })),
     })));
 
-    if (name) await this.saveArchitecture(campaignId, name, floors, { difficulty });
+    if (name) await this.saveArchitecture(campaignId, name, floors, { ...(archMeta ? { arch_meta: archMeta } : {}), difficulty });
     return floors;
   }
 
@@ -1238,7 +1239,7 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   /**
-   * The server's own Interface Check, used when the caller sent no total (#652): 1d10 + the role rank + the
+   * The server's own Interface roll (#652): 1d10 + the role rank + the
    * character's wound term (FAQ p.2). No STAT is in the check (Core PDF p.199), so a STAT penalty (Liche) never lowers it.
    */
   private interfaceRoll(state: WorldState, netrun: NetrunState, rng?: RngFn, terms: readonly RollModifier[] = []): number {

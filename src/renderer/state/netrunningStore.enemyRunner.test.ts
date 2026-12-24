@@ -69,7 +69,7 @@ describe('the tracker and the run', () => {
     await vi.waitFor(() => expect(reads('netrunning/status')).toBe(before + 2));
   });
 
-  it('an attack on them re-reads the fight, one on Black ICE does not', async () => {
+  it('an attack re-reads the fight, whoever was hit: a Demon that goes down frees its Defenses (#586)', async () => {
     useCombatStore.setState({ encounter: encounter(30) });
     const roll = { total: 13, d10: 9, applied_modifiers: [], modifier: 0 };
     api.post.mockResolvedValue({ netrun_state: dive(), result: { success: true, iceRoll: 6, playerTotal: 13, roll, log: '' }, success: true, iceRoll: 6, playerTotal: 13, roll, log: '' });
@@ -78,7 +78,34 @@ describe('the tracker and the run', () => {
     expect(useNetrunningStore.getState().error).toBeNull();
     expect(reads('/encounter/')).toBe(before + 1);
     expect(JSON.stringify(useNetrunningStore.getState().lastRoll)).toContain('Vex Interface');
+    useCombatStore.setState({ encounter: encounter(30) });
     await useNetrunningStore.getState().fightIce(A, 'zap', { id: 'ice-0-0', name: 'Near', rez: { current: 1, max: 1 }, def: 1 } as never);
+    expect(reads('/encounter/')).toBe(before + 2);
+  });
+
+  it.each([
+    ['jackIn', () => useNetrunningStore.getState().jackIn(A, 'arch')],
+    ['jackOut', () => useNetrunningStore.getState().jackOut(A, true)],
+    ['tryAbility', () => useNetrunningStore.getState().tryAbility(A, 'control')],
+    ['workOnVirus', () => useNetrunningStore.getState().workOnVirus(A)],
+    ['deleteArchitecture', () => useNetrunningStore.getState().deleteArchitecture(A, 'lab')],
+    ['generateArchitecture', () => useNetrunningStore.getState().generateArchitecture(A, 'lab', 'basic')],
+    ['importArchitecture', () => useNetrunningStore.getState().importArchitecture(A, 'lab', [])],
+    ['virus_removed', () => dispatchNetrunAction(A, { action: 'virus_removed', payload: { id: 'virus-1', architecture: 'lab' } })],
+  ] as const)('%s re-reads the fight: a Defense can have a new controller (#586)', async (_name, go) => {
+    useCombatStore.setState({ encounter: encounter(30) });
+    api.post.mockResolvedValue({ netrun_state: dive(), floors: [] });
+    api.get.mockResolvedValue({ state: dive(), architectures: [] });
+    const before = reads('/encounter/');
+    await go();
     expect(reads('/encounter/')).toBe(before + 1);
+  });
+
+  it('the Architecture list is read again when the run ends, not while it goes on (#586)', async () => {
+    await useNetrunningStore.getState().endTurn(A);
+    expect(reads('architectures-meta')).toBe(0);
+    api.post.mockResolvedValue({ netrun_state: dive({ active: false }) });
+    await useNetrunningStore.getState().jackOut(A, true);
+    expect(reads('architectures-meta')).toBe(1);
   });
 });

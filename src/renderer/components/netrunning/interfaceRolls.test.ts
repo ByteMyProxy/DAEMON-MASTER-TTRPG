@@ -53,6 +53,11 @@ let root: Root;
 const buttons = (text: string) => [...container.querySelectorAll('button')].filter((b) => b.textContent!.includes(text));
 const click = (text: string) => act(async () => { buttons(text)[0].click(); });
 
+const panels = (netBlocked: string | null) => act(() => {
+  root.render(createElement('div', null,
+    createElement(InterfaceAbilitiesPanel, { interfaceRank: 6, netBlocked }),
+    createElement(ICEEncounterPanel, { ice: ICE, lastRoll: null, netBlocked })));
+});
 beforeEach(() => {
   api.get.mockReset();
   api.post.mockReset();
@@ -62,11 +67,7 @@ beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  act(() => {
-    root.render(createElement('div', null,
-      createElement(InterfaceAbilitiesPanel, { interfaceRank: 6 }),
-      createElement(ICEEncounterPanel, { ice: ICE, lastRoll: null })));
-  });
+  panels(null);
 });
 afterEach(() => {
   act(() => { root.unmount(); });
@@ -75,8 +76,8 @@ afterEach(() => {
 });
 
 describe('netrunning panels (#652)', () => {
-  it('#561: without NET Actions left nothing is usable', () => {
-    act(() => useNetrunningStore.setState({ state: dive({ net_actions_remaining: 0 }) }));
+  it('#561: when no NET Action can be spent nothing is usable', () => {
+    panels(NETRUN_ERRORS.NO_NET_ACTIONS);
     for (const b of ['Attack', 'Slide', 'Backdoor', 'Virus', 'Zap']) expect(buttons(b)[0].disabled).toBe(true);
     expect(buttons('Defend')).toEqual([]); // #565: the server rolls the ICE's attack
     expect(buttons('Initiative')).toEqual([]); // #562: the server rolls the ambush
@@ -231,13 +232,13 @@ describe('netrunning panels (#652)', () => {
     ['a fumble without a known result', { fumble: true }, 'FUMBLE'],
   ])('#565: the roll card says what happened, also with no ICE left: %s', (_name, over, badge) => {
     const block = { label: '[EXAMPLE] Attack', total: 9, stat: 0, skill: 6, modifier: 0, d10: 1, crit: false, fumble: false, ...over };
-    act(() => root.render(createElement(ICEEncounterPanel, { ice: null, lastRoll: block as never })));
+    act(() => root.render(createElement(ICEEncounterPanel, { ice: null, lastRoll: block as never, netBlocked: null })));
     expect(container.textContent).toContain('No Active Threat');
     expect(container.textContent!.match(/HIT|MISS|CRITICAL|FUMBLE/g)).toEqual([badge]);
   });
 
   it('#566: the class badge is the catalog\'s; without the row there is none', () => {
-    const show = (type: string) => act(() => root.render(createElement(ICEEncounterPanel, { ice: { ...ICE, type } as ICENode, lastRoll: null })));
+    const show = (type: string) => act(() => root.render(createElement(ICEEncounterPanel, { ice: { ...ICE, type } as ICENode, lastRoll: null, netBlocked: null })));
     setCatalogSnapshot({ programs: [{ ...SYN_ICE.hellhound, class: 'Anti-Program Black ICE' }] } as never);
     act(() => useCatalogStore.setState({ snapshotVersion: 'test-566' }));
     show('hellhound');
@@ -283,7 +284,7 @@ describe('netrunning panels (#652)', () => {
 
     it.each([[true, 'ESCAPED'], [false, 'CAUGHT']])('the roll card of a Slide (%s) says %s', (hit, word) => {
       const block = { label: 'Slide vs [EXAMPLE] Hound PER', total: 9, stat: 0, skill: 6, modifier: 0, d10: 5, crit: false, fumble: false, hit };
-      act(() => root.render(createElement(ICEEncounterPanel, { ice: null, lastRoll: block as never })));
+      act(() => root.render(createElement(ICEEncounterPanel, { ice: null, lastRoll: block as never, netBlocked: null })));
       expect(container.textContent!.match(/HIT|MISS|ESCAPED|CAUGHT/g)).toEqual([word]);
     });
 
@@ -309,7 +310,7 @@ describe('netrunning panels (#652)', () => {
     });
 
     it('Scanner is off with the reason when no Meat Action is possible', () => {
-      act(() => root.render(createElement(InterfaceAbilitiesPanel, { interfaceRank: 6, meatBlocked: '[EXAMPLE] blind' })));
+      act(() => root.render(createElement(InterfaceAbilitiesPanel, { interfaceRank: 6, netBlocked: null, meatBlocked: '[EXAMPLE] blind' })));
       expect(buttons('Scanner')[0]).toMatchObject({ disabled: true, title: '[EXAMPLE] blind' });
       expect(buttons('Cloak')[0].disabled).toBe(false);
     });

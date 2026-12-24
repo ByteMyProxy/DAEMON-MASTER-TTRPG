@@ -202,6 +202,7 @@ export function NetrunningWindow() {
             ice={target}
             isPursuing={target !== null && !isDemon(target) && !isRunner(target) && target.pursuing === true}
             lastRoll={lastRoll}
+            netBlocked={netBlocked}
           />
           <DefensePanel key={campaignId} campaignId={campaignId} />
           <div className="h-px bg-[#152233]" />
@@ -211,6 +212,7 @@ export function NetrunningWindow() {
           />
           <InterfaceAbilitiesPanel
             interfaceRank={state.interface_rank}
+            netBlocked={netBlocked}
             meatBlocked={meatBlocked}
             target={target ?? undefined}
           />

@@ -293,9 +293,10 @@ describe('generating and importing', () => {
     ]) });
     // 3 floors; Lobby 1 (File) and 2 (Password); Body 5 (File)
     const faces = [1, 1, 1, 1, 2, 1, 1, 3];
-    await service.generateArchitecture(id, 'uncommon', 'gen', undefined, undefined, (min) => faces.shift() ?? min);
+    await service.generateArchitecture(id, 'uncommon', 'gen', undefined, undefined, (min) => faces.shift() ?? min, { location: '[EXAMPLE] Bar' });
     const file = await service.loadArchitectureFile(id, 'gen');
     expect(file!.difficulty).toBe('uncommon');
+    expect(file!.meta).toEqual({ location: '[EXAMPLE] Bar' }); // #586
     expect(file!.floors.map((f) => [f.floor_type, f.dv])).toEqual([['file', 3], ['password', 5], ['file', SYN_NET_DV.uncommon]]);
     expect(JSON.stringify(file!.floors)).not.toMatch(/"opened"|"password_known"/);
   });
