@@ -608,7 +608,7 @@ export class SessionManager {
 
       await replaceJson(
         path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
-        envelope.world_state,
+        this.withoutEndedMinutes(snapshot.campaign_id, envelope.world_state),
         this.dataDir
       );
     } else {
@@ -627,10 +627,18 @@ export class SessionManager {
       })();
       await replaceJson(
         path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
-        worldState,
+        this.withoutEndedMinutes(snapshot.campaign_id, worldState),
         this.dataDir
       );
     }
+  }
+
+  /** #584: a Critical Injury for a minute counts in the fight it was dealt in; restored after that fight it is over. */
+  private withoutEndedMinutes(campaignId: string, world: WorldState): WorldState {
+    const injuries = world.character?.critical_injuries;
+    if (!Array.isArray(injuries) || !injuries.some((i) => i?.until)) return world;
+    const fight = this.db.getDatabase().prepare("SELECT id FROM encounters WHERE campaign_id = ? AND status = 'active'").get(campaignId) as { id: string } | undefined;
+    return { ...world, character: { ...world.character!, critical_injuries: injuries.filter((i) => !i?.until || i.until.encounter === fight?.id) } };
   }
 
   async getSession(sessionId: string): Promise<Session | null> {

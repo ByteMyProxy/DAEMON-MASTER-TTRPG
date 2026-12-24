@@ -2439,9 +2439,9 @@ Every File and Control Node needs a reason to exist in this place.`;
     return { result, changed: burning !== null || shocked || defense !== undefined };
   }
 
-  /** The Defense whose Turn it is now. A trap has no Turn (#584), also when the GM gave it a row to be shot at. */
+  /** The Defense whose Turn it is now. A trap never has one (`spotFor`). */
   private static actingDefense(state: WorldState, reached: string | null): DefenseState | undefined {
-    return reached === null ? undefined : state.defenses?.find((d) => d.combatant?.id === reached && d.kind !== 'environmental');
+    return reached === null ? undefined : state.defenses?.find((d) => d.combatant?.id === reached);
   }
 
   /**
@@ -2723,7 +2723,8 @@ Every File and Control Node needs a reason to exist in this place.`;
           const now = (id: string) => (view?.round === null ? state.netrun_state?.active === true && view.combatants.some((c) => c.id === id && c.kind === 'player') : view?.active_combatant_id === id);
           on = [...on, ...hits.filter((h) => !h.check?.passed).map(({ id }) => ({ id, ...(now(id) ? { skip: true as const } : {}) }))];
         }
-        const waits = trap!.again && on.length > 0 && view?.round === null && !state.netrun_state?.active;
+        // In a run the runner's own Turns count from the start
+        const waits = trap!.again && view?.round === null && on.some((o) => !state.netrun_state?.active || view.combatants.some((c) => c.id === o.id && c.kind === 'npc'));
         return [...trapLines(hits, view?.round ?? null), ...(waits ? ['Once Initiative is rolled it hits again at the end of their Turns'] : [])];
       })();
     } catch (err) {
@@ -2963,13 +2964,16 @@ Every File and Control Node needs a reason to exist in this place.`;
         const stale = (input.off !== undefined && input.off !== (old?.off === true)) || input.triggered === false || (input.triggered === true && !old?.triggered);
         const acts = entry.triggered && !entry.off && (trap || ['nobody', 'demon'].includes(controllerOf(entry, state.netrun_state)));
         const ids = (names: readonly string[] | undefined) => names && [...new Set(names.map((t) => this.namedRow(campaignId, t).row.id))];
-        const [caught, gone] = [ids(there), ids(input.off_it) ?? []];
+        const caught = ids(there);
+        // A name that has left the tracker must not keep the others on it
+        const gone = (input.off_it ?? []).flatMap((t) => { try { return ids([t])!; } catch (err) { if (err instanceof NotFoundError) return []; throw err; } });
         const on = (stale ? undefined : entry.on)?.filter((o) => !gone.includes(o.id));
-        if (entry.on && !on?.length && !caught) entry.triggered = undefined; // nobody left on it, or switched
-        if (acts && entry.triggered && !there && !on?.length && (stale || !entry.targets)) entry.said = trap ? TRAP_DUE : AREA_DUE;
-        else if (!acts && stale && (entry.said === AREA_DUE || entry.said === TRAP_DUE)) entry.said = undefined;
         // Whoever stands on it already is hit at the end of their Turn, not once more now
-        const targets = caught ? caught.filter((id) => !gone.includes(id) && !on?.some((o) => o.id === id)) : stale ? undefined : entry.targets?.filter((id) => !gone.includes(id));
+        const named = caught ? caught.filter((id) => !gone.includes(id) && !on?.some((o) => o.id === id)) : stale ? undefined : entry.targets?.filter((id) => !gone.includes(id));
+        const targets = named?.length ? named : undefined;
+        if (entry.on && !on?.length && !targets) entry.triggered = undefined; // nobody left on it, or switched
+        if (acts && entry.triggered && !targets && !on?.length && (stale || !entry.targets)) entry.said = trap ? TRAP_DUE : AREA_DUE;
+        else if (!acts && stale && (entry.said === AREA_DUE || entry.said === TRAP_DUE)) entry.said = undefined;
         entry = {
           ...entry, aim: undefined, targets, on,
           ...(stale ? { perceived: undefined, spikes: undefined } : {}),

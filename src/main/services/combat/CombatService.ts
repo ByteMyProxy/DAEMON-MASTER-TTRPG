@@ -926,7 +926,7 @@ export class CombatService {
   /** The minute is over, or the fight it was counted in: those Critical Injuries are gone. Changes `state`; true when anybody lost one. */
   expireInjuries(campaignId: string, state: WorldState): boolean {
     const view = this.encounters.getActive(campaignId);
-    const stays = ({ until }: ActiveCriticalInjury) => until === undefined || (view?.id === until.encounter && (view.round ?? 0) < until.round);
+    const stays = ({ until }: ActiveCriticalInjury) => !until || (view?.id === until.encounter && (view.round ?? 0) < until.round);
     let changed = false;
     const mine = this.getInjuries(state);
     if (state.character && !mine.every(stays)) {

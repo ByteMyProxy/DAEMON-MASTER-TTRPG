@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { NetrunningService } from './NetrunningService.js';
 import { freshDive } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
@@ -13,6 +14,7 @@ import { GameDataService } from '../GameDataService.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import { readJson, writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError } from '../../../shared/errors.js';
+import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { SYNTHETIC_CORE, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
@@ -111,6 +113,14 @@ const lapTo = async (name: string, rng?: RngFn) => {
   await next(rng);
 };
 
+/** V's sheet with a worn 11 SP jacket from the inventory; `sp`: what is left of it. */
+const linked = () => {
+  const [d, character] = [db.getDatabase(), randomUUID()];
+  d.prepare("INSERT INTO characters (id, name, role, data, campaign_id, created_at, updated_at) VALUES (?, 'V', 'Netrunner', '{}', ?, 'now', 'now')").run(character, id);
+  d.prepare(`INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, acquired_at, equipped, slot)
+    VALUES (?, ?, 'armor:x', '[EXAMPLE] Jacket', 'armor', '{"sp":11,"covers":["body"]}', 1, 'now', 1, 'body')`).run(randomUUID(), character);
+  return { sp: () => (JSON.parse((d.prepare('SELECT item_data FROM character_inventory').get() as { item_data: string }).item_data) as { current_sp?: number }).current_sp ?? 11 };
+};
 const set = (t: { name: string }, targets: string[] | undefined, over: object = {}, rng?: RngFn) => said(t.name, { triggered: true, ...(targets ? { targets } : {}), ...over }, rng);
 beforeEach(async () => { await lab(node([...TRAPS.slice(0, 5)]), node([GLUE])); });
 
@@ -174,6 +184,25 @@ describe('a trap hits whom the GM names', () => {
     expect(await hp()).toBe(30);
     await set(PIT, ['V'], { spikes: true }, seq(9));
     expect(await hp()).toBe(30);
+  });
+
+  it('spikes and seen beams are forgotten when it is switched off and on again', async () => {
+    encounters.start(id, 'V');
+    await said(BEAMS.name, { triggered: true, perceived: true }, seq());
+    await said(BEAMS.name, { off: true }, seq());
+    await said(BEAMS.name, { off: false }, seq());
+    await set(BEAMS, ['V'], {}, seq(1, 1, 1)); // no check
+    expect(await hp()).toBe(37);
+  });
+
+  it('armor in the inventory and an NPC\'s count, and only what wears armor down does', async () => {
+    const jacket = linked();
+    encounters.start(id, 'V');
+    encounters.addNpc(id, { name: 'Guard', stats: { REF: 5 }, hp_max: 20, armor: { body: { current: 4, max: 4 } } });
+    await set(FLOOR, ['V', 'Guard'], {}, seq(6, 6, 3, 2, 2, 2));
+    expect([await hp(), jacket.sp(), row('Guard')!.hp!.current, row('Guard')!.armor]).toMatchObject([36, 11, 18, { body: { current: 4 } }]);
+    await set(RODS, ['V', 'Guard'], {}, seq(3, 3, 3, 4, 2, 2, 2, 2));
+    expect([await hp(), jacket.sp(), row('Guard')!.hp!.current, row('Guard')!.armor]).toMatchObject([34, 10, 14, { body: { current: 3 } }]);
   });
 
   it('takes nobody whose sheet does not say how; the others go on', async () => {
@@ -244,7 +273,7 @@ describe('a floor that goes on', () => {
   it('lets go of who got off, was taken out, or left the tracker; with nobody left it has stopped', async () => {
     const { guard } = await fight();
     await set(FLOOR, ['V', 'Guard'], {}, seq(1, 1, 1, 1, 1, 1));
-    await said(FLOOR.name, { off_it: ['V'] }, seq());
+    await said(FLOOR.name, { off_it: ['Somebody who left', 'V'] }, seq());
     expect(await seen(FLOOR.name)).toMatchObject({ triggered: true, on: ['Guard'] });
     await service.withTurn(id, () => encounters.patch(id, guard, { defeated: true }));
     expect(await on()).toBeUndefined();
@@ -253,6 +282,42 @@ describe('a floor that goes on', () => {
     await said(FLOOR.name, { off_it: ['V'] }, seq());
     expect(await seen(FLOOR.name)).not.toHaveProperty('triggered');
     expect((await seen(FLOOR.name)).said).toBe('V: 3 damage, 3 to HP');
+  });
+
+  it('two of the same name have to be told apart, also by who got off', async () => {
+    const { guard } = await fight();
+    encounters.addNpc(id, { name: 'Guard', stats: { REF: 5 }, hp_max: 20 }, seq(2));
+    await set(FLOOR, [guard], {}, seq(1, 1, 1));
+    await refused(said(FLOOR.name, { off_it: ['Guard'] }, seq()), NETRUN_ERRORS.RUNNER_NAMES);
+    await said(FLOOR.name, { off_it: [guard] }, seq());
+    expect(await on()).toBeUndefined();
+  });
+
+  it('named as caught and as off it in one fence: off it, and nobody is left', async () => {
+    await fight();
+    await set(FLOOR, ['V'], {}, seq(1, 1, 1));
+    await said(FLOOR.name, { targets: ['V'], off_it: ['V'] }, seq());
+    expect(await seen(FLOOR.name)).not.toHaveProperty('triggered');
+    expect(await on()).toBeUndefined();
+    await set(FLOOR, ['V'], { off_it: ['V'] }, seq());
+    expect(await seen(FLOOR.name)).toMatchObject({ triggered: true, said: 'Triggered: say whom it catches' });
+  });
+
+  it('saying it is on when it is does not start it over', async () => {
+    await fight();
+    await set(FLOOR, ['V'], {}, seq(1, 1, 1));
+    await said(FLOOR.name, { off: false }, seq());
+    expect(await seen(FLOOR.name)).toMatchObject({ triggered: true, on: ['V'] });
+  });
+
+  it('somebody whose last Turn ends with being taken out is not hit again', async () => {
+    const { you, guard } = await fight();
+    await set(FLOOR, ['Guard'], {}, seq(1, 1, 1));
+    expect(await next(seq())).toBe('Guard');
+    await service.withTurn(id, () => encounters.patch(id, guard, { defeated: true }), seq());
+    expect(row('Guard')!.hp!.current).toBe(17);
+    expect((await seen(FLOOR.name)).said).toBe('Guard: 3 damage, 3 to HP');
+    expect(encounters.getActive(id)!.active_combatant_id).toBe(you);
   });
 
   it.each([['off', { off: true }], ['triggered false', { triggered: false }]])('%s stops it', async (_name, over) => {
@@ -271,6 +336,7 @@ describe('a floor that goes on', () => {
     const plate = encounters.addNpc(id, { name: 'Plate', hp_max: 9 }).id;
     await set(FLOOR, ['V'], { combatant: 'Plate' }, seq(1, 1, 1));
     expect(await on()).toEqual(['V']);
+    expect(order()).toEqual(['V', 'Guard']); // the row has no Turn
     await service.withTurn(id, () => encounters.patch(id, plate, { hp_current: 0 }));
     expect(await seen(FLOOR.name)).toMatchObject({ destroyed: true });
     expect(await on()).toBeUndefined();
@@ -312,6 +378,36 @@ describe('a floor that goes on', () => {
     await roll();
     await next(seq(1, 1, 1));
     expect(await hp()).toBe(31);
+  });
+
+  it('comes before what acts in the new Round, in a fight with Initiative too', async () => {
+    await lab(node([FLOOR]), DEMON);
+    await freshDive(service, dir, id, 'lab');
+    const { you } = await (async () => { const v = encounters.start(id, 'V').encounter.combatants[0].id; await service.withTurn(id, () => encounters.rollInitiative(id, { playerRef: 8, playerTerms: [] }, seq(8)), seq(9, 2, 9, 2)); return { you: v }; })();
+    expect(encounters.getActive(id)!.active_combatant_id).toBe(you);
+    await set(FLOOR, ['V'], {}, seq(1, 1, 1));
+    await next(seq(9, 2, 9, 2)); // the Turn they stepped on it, then two Zaps that miss
+    await next(seq(1, 1, 1, 9, 2, 9, 2));
+    expect(await hp()).toBe(34);
+  });
+
+  it('stepped on in a run before Initiative: from Round 1 on their first Turn counts', async () => {
+    await freshDive(service, dir, id, 'lab');
+    encounters.start(id, 'V');
+    await set(FLOOR, ['V'], {}, seq(1, 1, 1));
+    await roll(seq(8));
+    await next(seq(1, 1, 1));
+    expect(await hp()).toBe(34);
+  });
+
+  it('in a run without Initiative an NPC waits for it, and it says so', async () => {
+    await freshDive(service, dir, id, 'lab');
+    encounters.start(id, 'V');
+    encounters.addNpc(id, { name: 'Guard', stats: { REF: 5 }, hp_max: 20 });
+    await set(FLOOR, ['V'], {}, seq(1, 1, 1));
+    expect((await seen(FLOOR.name)).said).not.toContain('Initiative');
+    await set(FLOOR, ['Guard'], {}, seq(1, 1, 1));
+    expect((await seen(FLOOR.name)).said).toContain('Once Initiative is rolled');
   });
 
   it('comes before what acts in the new Round', async () => {
@@ -360,6 +456,15 @@ describe('Critical Injuries for a minute', () => {
     await service.endFight(id);
     expect(await injuries()).toEqual([]);
     await refused(service.endFight(id), 'Encounter not found', 404);
+  });
+
+  it('a stored one with an empty end is a lasting one and blocks nothing', async () => {
+    const own = { name: 'Dull Eye', effect: 'x', body_part: 'head' as const, treated: false, until: null };
+    await setCharacter({ critical_injuries: [own] });
+    await fight();
+    await next(seq());
+    await service.endFight(id);
+    expect(await injuries()).toEqual([own]);
   });
 
   it('leave a lasting one alone, stand beside one that is treated, and start anew', async () => {

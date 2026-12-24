@@ -130,6 +130,7 @@ export const TOP_SPOT = 'top';
  * it; else `TOP_SPOT` or the combatant it comes after. `stored`: the place it has; `now`: the one a trigger gives at this moment.
  */
 export function spotFor(d: DefenseState, controller: DefenseController, inRun: boolean, stored: string | null, now: string): string {
+  if (d.kind === 'environmental') return ''; // a trap has no Turn (#584), also with a row to be shot at
   if (!d.triggered || defenseProblem(d, controller) !== null) return '';
   if (controller === 'demon') return inRun ? '' : TOP_SPOT; // in a run it is the Demon that has a Turn
   return controller === 'nobody' ? stored || now : '';
