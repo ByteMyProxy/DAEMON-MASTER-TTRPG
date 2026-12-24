@@ -121,6 +121,10 @@ services:
     image: ghcr.io/huggingface/text-embeddings-inference:120-1.9@sha256:aedf3b34836dc57289583142adcf2b93836cda0736ac8e6ce43691b9c2c67170
     # ACCEPTED RISK: TEI CUDA image requires NVIDIA container runtime which writes device hooks outside /tmp.
     # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding), pinned digest.
+    # The image's entrypoint.sh reads "CUDA Version" from nvidia-smi. Drivers from 620 on print "CUDA UMD Version", so it takes
+    # them for older than CUDA 12.9 and puts its bundled 575 libcuda first: CUDA_ERROR_SYSTEM_DRIVER_MISMATCH, then CPU.
+    # Start the server directly; the bundled library is only for drivers before 575. Re-check on an image bump.
+    entrypoint: ["text-embeddings-router"]
     command: --model-id mixedbread-ai/mxbai-embed-large-v1 --max-client-batch-size 32
     volumes:
       - tei-embed-cache:/data  # HuggingFace model cache — persists across restarts to avoid re-download
@@ -209,6 +213,8 @@ services:
     image: ghcr.io/huggingface/text-embeddings-inference:120-1.9@sha256:aedf3b34836dc57289583142adcf2b93836cda0736ac8e6ce43691b9c2c67170
     # ACCEPTED RISK: TEI CUDA image requires NVIDIA container runtime which writes device hooks outside /tmp.
     # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding), pinned digest.
+    # Not the image's entrypoint.sh: see tei-embed.
+    entrypoint: ["text-embeddings-router"]
     command: --model-id BAAI/bge-reranker-v2-m3 --max-client-batch-size 32
     # PERF: Measured latency — 20 candidates, RTX 3060 12GB: avg 29.7ms, max 31.4ms (10x faster
     # than the 300ms original target which assumed CPU ONNX inference). Issue #66 baseline 2026-03-22.
