@@ -40,7 +40,7 @@ export function readDefenseRow(row: Pick<NetDefenseRow, 'description' | 'data'>)
   const list = CHOOSE_RE.exec(row.description);
   const from = list ? list.index + list[0].length : 0;
   const options = list
-    ? row.description.slice(from, counter && counter.index > from ? counter.index : undefined).split('•').map((o) => o.trim()).filter((o) => o !== '' && o.length <= 100)
+    ? [...new Set(row.description.slice(from, counter && counter.index > from ? counter.index : undefined).split('•').map((o) => o.trim()).filter((o) => o !== '' && o.length <= 100))]
     : [];
   return {
     counter_dv: within(COUNTER_RE, row.description, 30),

@@ -1983,7 +1983,14 @@ Every File and Control Node needs a reason to exist in this place.`;
       if (!next || left === 0) continue;
       left--;
       if (next.off) {
-        this.putDefense(state, this.field(campaignId, state, { ...next, off: undefined }));
+        let on: DefenseState = { ...next, off: undefined };
+        try {
+          on = this.field(campaignId, state, on);
+        } catch (err) { // a full tracker must not stop the queue
+          if (!(err instanceof AppError)) throw err;
+          on = { ...on, said: err.message };
+        }
+        this.putDefense(state, on);
         say(`switches ${next.name} on again on floor ${floor.level}`);
       } else {
         say(`uses ${next.name} on floor ${floor.level}, Combat Number ${demon.combat_number}`);

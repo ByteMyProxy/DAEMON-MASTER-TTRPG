@@ -84,7 +84,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
           <div className="space-y-1 col-span-2">
             <label className="text-xs text-muted-foreground" id="drone-weapon-label">Weapon</label>
             <Select value={weapon?.name ?? ''} onValueChange={setWeaponName}>
-              <SelectTrigger aria-labelledby="drone-weapon-label"><SelectValue placeholder="None" /></SelectTrigger>
+              <SelectTrigger aria-labelledby="drone-weapon-label" className="text-left"><SelectValue placeholder="None" /></SelectTrigger>
               <SelectContent>
                 {weapons.map((w) => <SelectItem key={w.name} value={w.name} disabled={!usable.includes(w)}>{weaponLabel(w)}</SelectItem>)}
               </SelectContent>

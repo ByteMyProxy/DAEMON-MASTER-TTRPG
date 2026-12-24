@@ -343,6 +343,20 @@ describe('during a run', () => {
     expect((await seen(WALKER)).off).toBeUndefined();
   });
 
+  it('a full tracker does not stop the queue when a Demon switches one on; it comes out when there is room', async () => {
+    await held(DEMON);
+    await said(WALKER, { triggered: true, off: true });
+    encounters.start(id, 'V');
+    for (let n = 1; n < COMBATANT_LIMITS.combatants; n++) encounters.addNpc(id, { name: `N${n}`, hp_max: 5 });
+    const turn = (await run()).turn_number;
+    await service.endTurn(id, seq(9, 2));
+    expect((await run()).turn_number).toBe(turn + 1);
+    expect(await seen(WALKER)).toMatchObject({ said: 'Encounter is full' });
+    await service.withTurn(id, () => encounters.remove(id, row('N1')!.id));
+    await said(WALKER, { off: false, target: 'V', dv: 13 });
+    expect(row(WALKER)).toBeDefined();
+  });
+
   it('takes the node back and fires in the same Turn', async () => {
     await held(DEMON);
     await setRun({ floors: (await run()).floors.map((f) => (f.level === '2' ? { ...f, control: { by: 'runner', check: 12 } } : f)) });
