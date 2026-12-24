@@ -281,6 +281,40 @@ describe('a fire after the run (Core PDF p.207)', () => {
     expect(await hp(unused)).toBe(60);
   });
 
+  it('a Turn is burned for once: ended by a fight that starts later, by the fight it was left in, or when that fight is over', async () => {
+    const before = await burnt({ turn_action: 'net' });
+    fight(before);
+    await next(before);
+    await next(before);
+    expect(await hp(before)).toBe(58);
+    await service.extinguishFire(before);
+    expect(await hp(before)).toBe(58);
+
+    const again = await burnt({ turn_action: 'net' });
+    fight(again);
+    await next(again);
+    encounters.end(again);
+    expect((await service.jackIn(again, 'net', undefined, safe())).status_effects).toEqual([FIRE]);
+    expect(await hp(again)).toBe(58);
+
+    const cut = await dive(...START);
+    fight(cut);
+    await setRun(cut, { status_effects: [FIRE], turn_action: 'net' });
+    await service.jackOutUnsafe(cut);
+    encounters.end(cut);
+    await service.extinguishFire(cut);
+    expect(await hp(cut)).toBe(58);
+
+    const late = await dive(...START);
+    fight(late);
+    await setRun(late, { status_effects: [FIRE], turn_action: 'net' });
+    await next(late);
+    await service.jackOutUnsafe(late); // on the other's Turn: the own one has burned already
+    encounters.end(late);
+    await service.extinguishFire(late);
+    expect(await hp(late)).toBe(58);
+  });
+
   it('without goggles the exit is what lets the runner put it out', async () => {
     const id = await burnt({ blind_in_meatspace: true });
     expect(types(await service.extinguishFire(id))).toEqual(['slide_penalty']);

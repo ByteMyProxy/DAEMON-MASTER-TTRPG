@@ -1233,8 +1233,10 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /** A run that ends keeps the Turn it ended in, so jacking in again does not refill the NET Actions. */
-  private ended(campaignId: string): Pick<NetrunState, 'active' | 'turn_key'> {
-    return { active: false, turn_key: this.turnPoint(campaignId)?.key };
+  private ended(campaignId: string): Partial<Pick<NetrunState, 'active' | 'turn_key' | 'turn_action'>> {
+    const turn = this.turnPoint(campaignId);
+    // Left on someone else's Turn: the runner's own one is over and paid for
+    return { active: false, turn_key: turn?.key, ...(turn && !turn.mine ? { turn_action: undefined } : {}) };
   }
 
   /** One change of the active run in one world-state write. A run it ends gets its dive log; only a safe Jack Out passes `safe`. */
@@ -1413,7 +1415,7 @@ Return ONLY the JSON array, no markdown fences.`;
           const step = this.watchTurn(campaignId, act);
           result = step.result;
           const burning = step.turnEnded ? this.burningRun(campaignId, state) : null;
-          return burning ? this.validateAndWrite({ ...state, netrun_state: this.finishTurn(campaignId, state, burning) }) : state;
+          return burning ? this.validateAndWrite({ ...state, netrun_state: this.closeTurn(campaignId, state, burning) }) : state;
         }
         const step = this.throughTurn(campaignId, state, this.getNetrun(state), act, rng);
         result = step.result;
@@ -1434,13 +1436,18 @@ Return ONLY the JSON array, no markdown fences.`;
       ? this.normalizeNetrunState(run as unknown as Record<string, unknown>) : null;
   }
 
+  /** The end of a Turn after the run: the fire burns and that Turn is no longer owed. */
+  private closeTurn(campaignId: string, state: WorldState, ended: NetrunState): NetrunState {
+    return { ...this.finishTurn(campaignId, state, ended), turn_action: undefined };
+  }
+
   /**
-   * Outside combat nobody ends the Turn a runner left in. When NET Actions or a Meat Action were taken in it, the fire burns
-   * for it once, before it can be put out or taken into a new run.
+   * Nobody ends the Turn a runner left in outside combat, or in a fight that is over before it. When NET Actions or a Meat
+   * Action were taken in it, the fire burns for it once, before it can be put out or taken into a new run.
    */
   private settleOwedTurn(campaignId: string, state: WorldState, ended: NetrunState): NetrunState {
-    return ended.turn_key === undefined && ended.turn_action !== undefined
-      ? { ...this.finishTurn(campaignId, state, ended), turn_action: undefined } : ended;
+    const running = ended.turn_key !== undefined && ended.turn_key === this.turnPoint(campaignId)?.key;
+    return ended.turn_action !== undefined && !running ? this.closeTurn(campaignId, state, ended) : ended;
   }
 
   private assertMeatAction(netrun: NetrunState): void {
