@@ -29,7 +29,7 @@ import { EncounterService } from '../combat/EncounterService.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
-  NETRUN_ERRORS, activationProblem, deactivationProblem, freshForRound, iceInReach, interfaceRank, netActionsForRank,
+  NETRUN_ERRORS, activationProblem, deactivationProblem, encounteredIce, freshForRound, iceInReach, interfaceRank, netActionsForRank,
   netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
@@ -62,6 +62,8 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 /** The world-state schema's `encounter_log` maximum. */
 const ENCOUNTER_LOG_MAX = 1000;
 const LOG_LINE_MAX = 500;
+/** The schema's `status_effects` maximum. */
+const MAX_STATUS_EFFECTS = 20;
 const MEAT_LOG = 'MEAT ACTION: no NET Actions this Turn';
 
 const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
@@ -263,9 +265,9 @@ export class NetrunningService {
             type: iceType,
             name: iceName,
             status,
-            // Pursuit lives only in a run state (normalizeNetrunState) and only on an active node
+            // Both live only in a run state (normalizeNetrunState); one slid past was met all the same (#568)
             ...(keepPursuit && iceNode.pursuing === true && status === 'active' ? { pursuing: true } : {}),
-            ...(keepPursuit && Number.isInteger(iceNode.met) && status === 'active' ? { met: iceNode.met as number } : {}),
+            ...(keepPursuit && Number.isInteger(iceNode.met) && (status === 'active' || status === 'bypassed') ? { met: iceNode.met as number } : {}),
             ...(s.per !== undefined ? { per: s.per } : {}),
             ...(s.spd !== undefined ? { spd: s.spd } : {}),
             ...(s.atk !== undefined ? { atk: s.atk } : {}),
@@ -697,9 +699,9 @@ Return ONLY the JSON array, no markdown fences.`;
       throw new ValidationError('Movement locked — Kraken ICE has you pinned until end of next turn');
     }
     const { floors: left, pursuitLog } = this.flagLeftBehind(netrun.floors, netrun.current_floor, floor);
-    const waiting = (left[floor]?.ice ?? []).filter((ice) => ice.status === 'bypassed').map((ice) => ice.name);
+    const waiting = (left[floor]?.ice ?? []).filter((ice) => ice.status === 'bypassed');
     const floors = waiting.length === 0 ? left : left.map((f, i) => i === floor
-      ? { ...f, ice: f.ice.map((ic) => ic.status === 'bypassed' ? { ...ic, status: 'active' as const, met: undefined } : ic) }
+      ? { ...f, ice: f.ice.map((ic) => ic.status === 'bypassed' ? { ...ic, status: 'active' as const } : ic) }
       : f);
     return this.arrive(campaignId, state, {
       ...netrun,
@@ -711,19 +713,20 @@ Return ONLY the JSON array, no markdown fences.`;
         ...netrun.encounter_log,
         `Moved ${floor > netrun.current_floor ? 'up' : 'down'} to floor ${floor}`,
         ...pursuitLog,
-        ...(waiting.length > 0 ? [`ICE re-engages on floor ${floor}: ${waiting.join(', ')}`] : []),
+        ...(waiting.length > 0 ? [`ICE re-engages on floor ${floor}: ${waiting.map((ice) => ice.name).join(', ')}`] : []),
       ],
-    }, rng);
+    }, rng, waiting.map((ice) => ice.id));
   }
 
   /**
    * #562: Black ICE lying in wait on the runner's floor (Core PDF p.206). Interface + Speed + 1d10 against its SPD +
    * 1d10; only a higher ICE total catches the runner, and then its effect lands at once. Either way it enters the queue.
+   * `again`: ids slid past earlier, met for the second time.
    */
-  private arrive(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn): NetrunState {
+  private arrive(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn, again: readonly (string | undefined)[] = []): NetrunState {
     let next = netrun;
     for (const ice of netrun.floors[netrun.current_floor]?.ice ?? []) {
-      if (ice.status !== 'active' || ice.met !== undefined || !next.active) continue;
+      if (ice.status !== 'active' || !next.active || (ice.met !== undefined && !again.includes(ice.id))) continue;
       if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
       const id = this.nodeId(ice);
       const mine = this.interfaceRoll(state, next, rng, boosterTerms(next.programs, 'speed', this.program));
@@ -731,7 +734,7 @@ Return ONLY the JSON array, no markdown fences.`;
       const caught = theirs > mine;
       next = {
         ...next,
-        floors: this.withMet(next.floors, id),
+        floors: this.withMet(next.floors, id, true),
         encounter_log: [...next.encounter_log, `AMBUSH: You ${mine} vs ${ice.name} SPD ${theirs} — ${caught ? 'IT STRIKES FIRST' : 'YOU SEE IT COMING'}`],
       };
       if (caught) next = this.landHit(campaignId, state, next, ice, next.turn_number, undefined, rng);
@@ -739,10 +742,10 @@ Return ONLY the JSON array, no markdown fences.`;
     return next;
   }
 
-  /** Puts a node on top of the queue: one above the last one met. No-op when it was met already. */
-  private withMet(floors: NetFloor[], id: string): NetFloor[] {
+  /** Puts a node on top of the queue: one above the last one met. One that was met already keeps its place unless `again`. */
+  private withMet(floors: NetFloor[], id: string, again = false): NetFloor[] {
     const top = Math.max(0, ...floors.flatMap((f) => f.ice).map((i) => i.met ?? 0));
-    return floors.map((f) => ({ ...f, ice: f.ice.map((ic) => ic.id === id && ic.met === undefined ? { ...ic, met: top + 1 } : ic) }));
+    return floors.map((f) => ({ ...f, ice: f.ice.map((ic) => ic.id === id && (again || ic.met === undefined) ? { ...ic, met: top + 1 } : ic) }));
   }
 
   /**
@@ -756,17 +759,32 @@ Return ONLY the JSON array, no markdown fences.`;
     hit.updatedPrograms.forEach((p, i) => {
       if (p.status === 'destroyed' && netrun.programs[i].status !== 'destroyed') this.loseProgram(campaignId, state, netrun, p);
     });
+    const source = this.nodeId(ice);
     const burning = netrun.status_effects.some((e) => e.type === 'cyberdeck_fire');
     const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines, hit.updatedPrograms);
-    return {
+    const after: NetrunState = {
       ...netrun,
       programs: hit.updatedPrograms,
       brain_damage: NetrunningService.addToTally(netrun.brain_damage, damage),
       status_effects: mergeHitEffects(netrun.status_effects, burning ? hit.statusEffects.filter((e) => e.type !== 'cyberdeck_fire') : hit.statusEffects),
       encounter_log: [...netrun.encounter_log, ...(prefix === undefined ? hit.logLines : [`${prefix}: ${hit.logLines.join(' | ')}`])],
-      // Giant forces an unsafe jack-out
-      ...(hit.forceJackOut ? this.ended(campaignId) : {}),
     };
+    return hit.forceJackOut && netrun.active ? this.leaveUnsafely(campaignId, state, after, rng, source) : after;
+  }
+
+  /**
+   * #568: an unsafe way out, chosen or forced (Core PDF p.199, p.207). Every Black ICE met and not Derezzed applies its
+   * effect once, without a roll; `thrownOutBy` is the Giant that already did. The run is over first, so nothing here
+   * can force another exit.
+   */
+  private leaveUnsafely(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn, thrownOutBy?: string): NetrunState {
+    let next: NetrunState = { ...netrun, ...this.ended(campaignId), encounter_log: [...netrun.encounter_log, 'Jacked out (unsafe).'] };
+    for (const ice of encounteredIce(netrun.floors)) {
+      if (ice.id !== thrownOutBy) next = this.landHit(campaignId, state, next, ice, next.turn_number, 'UNSAFE JACK OUT', rng);
+    }
+    // A full list never keeps the runner in: a fire stays, the rest as far as it fits
+    const fireFirst = [...next.status_effects].sort((a, b) => Number(b.type === 'cyberdeck_fire') - Number(a.type === 'cyberdeck_fire'));
+    return { ...next, status_effects: fireFirst.slice(0, MAX_STATUS_EFFECTS) };
   }
 
   /**
@@ -1000,7 +1018,7 @@ Return ONLY the JSON array, no markdown fences.`;
       const log = `SLIDE: Rolled ${playerTotal}${penalty > 0 ? ` (penalties: slide -${penalty})` : ''} vs ICE PER ${iceRoll} — ${success ? 'ESCAPED' : 'CAUGHT'}`;
       result = { success, log, iceRoll, playerTotal };
       // It lies in wait on the floor it was slid past on, wherever it came from (Core PDF p.206)
-      const waiting: ICENode = { ...ice, status: 'bypassed', pursuing: false, met: undefined };
+      const waiting: ICENode = { ...ice, status: 'bypassed', pursuing: false };
       const home = run.floors.findIndex((f) => f.ice.some((ic) => ic.id === ice.id));
       const floors = !success ? run.floors : run.floors.map((f, i) => home === run.current_floor
         ? { ...f, ice: f.ice.map((ic) => ic.id === ice.id ? waiting : ic) }
@@ -1211,8 +1229,10 @@ Return ONLY the JSON array, no markdown fences.`;
     return { active: false, turn_key: this.turnPoint(campaignId)?.key };
   }
 
-  /** One change of the active run in one world-state write. */
-  private async change(campaignId: string, step: (netrun: NetrunState, state: WorldState) => NetrunState): Promise<NetrunState> {
+  /** One change of the active run in one world-state write. A run it ends gets its dive log; only a safe Jack Out passes `safe`. */
+  private async change(
+    campaignId: string, step: (netrun: NetrunState, state: WorldState) => NetrunState, outcome: 'safe' | 'unsafe' = 'unsafe',
+  ): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
     let updated: NetrunState | undefined;
     await updateJson<WorldState>(
@@ -1226,6 +1246,7 @@ Return ONLY the JSON array, no markdown fences.`;
       this.dataDir
     );
     if (!updated) throw new Error('Failed to update netrun state');
+    if (!updated.active) await this.finalizeDiveLog(campaignId, updated, outcome);
     return updated;
   }
 
@@ -1270,7 +1291,7 @@ Return ONLY the JSON array, no markdown fences.`;
     return {
       ...next,
       programs: next.programs.map(freshForRound),
-      encounter_log: [...next.encounter_log, `--- Turn ${turn} ---`],
+      encounter_log: next.active ? [...next.encounter_log, `--- Turn ${turn} ---`] : next.encounter_log,
     };
   }
 
@@ -1368,6 +1389,7 @@ Return ONLY the JSON array, no markdown fences.`;
    */
   async withTurn<T>(campaignId: string, act: () => T, rng?: RngFn): Promise<T> {
     let result!: T;
+    let left: NetrunState | undefined;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
@@ -1377,11 +1399,13 @@ Return ONLY the JSON array, no markdown fences.`;
         }
         const step = this.throughTurn(campaignId, state, this.getNetrun(state), act, rng);
         result = step.result;
+        if (!step.netrun.active) left = step.netrun;
         return this.validateAndWrite({ ...state, netrun_state: step.netrun });
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
     );
+    if (left) await this.finalizeDiveLog(campaignId, left, 'unsafe');
     return result;
   }
 
@@ -1546,6 +1570,7 @@ Return ONLY the JSON array, no markdown fences.`;
           net_actions_per_turn: netActions,
           encounter_log: ['Jacked in (1 NET Action).'],
           brain_damage: state.netrun_state?.brain_damage ?? 0,
+          brain_damage_before: state.netrun_state?.brain_damage ?? 0,
           pursuing_ice: [],
           scouted_floors: [],
           visited_floors: [0],
@@ -1564,73 +1589,21 @@ Return ONLY the JSON array, no markdown fences.`;
     );
 
     if (!updatedState) throw new ValidationError('Failed to jack in');
+    if (!updatedState.active) await this.finalizeDiveLog(campaignId, updatedState, 'unsafe'); // thrown out at the door
     return updatedState;
   }
 
+  /** With a NET Action a Jack Out is always safe, whatever is on the runner's heels (Core PDF p.199). */
   async jackOutSafe(campaignId: string): Promise<NetrunState> {
-    await this.validateCampaign(campaignId);
-    const wsPath = this.getWorldStatePath(campaignId);
-    let updatedState: NetrunState | undefined;
-    let preJackoutBrainDamage = 0;
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const netrun = this.getNetrun(state);
-        if (netrun.pursuing_ice.length > 0) {
-          throw new ValidationError('Cannot safely jack out with pursuing ICE — use unsafe jack out');
-        }
-        const spent = this.spend(campaignId, netrun);
-        preJackoutBrainDamage = netrun.brain_damage;
-        const ended: NetrunState = {
-          ...netrun, ...spent, ...this.ended(campaignId),
-          encounter_log: [...netrun.encounter_log, 'Safely jacked out (1 NET Action).'],
-        };
-        updatedState = ended;
-        return this.validateAndWrite({ ...state, netrun_state: ended });
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-
-    if (!updatedState) throw new ValidationError('Failed to jack out');
-    await this.finalizeDiveLog(campaignId, updatedState, 'safe', preJackoutBrainDamage);
-    return updatedState;
+    return this.change(campaignId, (netrun) => ({
+      ...netrun, ...this.spend(campaignId, netrun), ...this.ended(campaignId),
+      encounter_log: [...netrun.encounter_log, 'Safely jacked out (1 NET Action).'],
+    }), 'safe');
   }
 
-  async jackOutUnsafe(campaignId: string): Promise<NetrunState> {
-    await this.validateCampaign(campaignId);
-    const wsPath = this.getWorldStatePath(campaignId);
-    let updatedState: NetrunState | undefined;
-    let preJackoutBrainDamage = 0;
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const netrun = this.getNetrun(state);
-        preJackoutBrainDamage = netrun.brain_damage;
-        // Apply all status_effects before ending (Hellhound fire, etc.). #472: fire is direct damage to HP (no SP)
-        const hpLog: string[] = [];
-        const fireDmg = this.hurt(campaignId, state, netrun.status_effects
-          .filter((e) => e.type === 'cyberdeck_fire')
-          .reduce((sum, e) => sum + e.value, 0), 'direct', hpLog);
-        const brainDamage = NetrunningService.addToTally(netrun.brain_damage, fireDmg);
-
-        const logEntries = fireDmg > 0
-          ? [...netrun.encounter_log, `Unsafe jack-out: ${fireDmg} fire damage applied.`, ...hpLog, 'Jacked out.']
-          : [...netrun.encounter_log, 'Jacked out (unsafe).'];
-
-        const ended: NetrunState = { ...netrun, ...this.ended(campaignId), brain_damage: brainDamage, encounter_log: logEntries };
-        updatedState = ended;
-        return this.validateAndWrite({ ...state, netrun_state: ended });
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-
-    if (!updatedState) throw new ValidationError('Failed to jack out');
-    await this.finalizeDiveLog(campaignId, updatedState, 'unsafe', preJackoutBrainDamage);
-    return updatedState;
+  /** Leaving without a Jack Out costs nothing and is unsafe. */
+  async jackOutUnsafe(campaignId: string, rng?: RngFn): Promise<NetrunState> {
+    return this.change(campaignId, (netrun, state) => this.leaveUnsafely(campaignId, state, netrun, rng));
   }
 
   /** Ends the runner's Turn. In combat it passes to the next combatant; else the run's own next Turn starts. */
@@ -1813,8 +1786,7 @@ Return ONLY the JSON array, no markdown fences.`;
   private async finalizeDiveLog(
     campaignId: string,
     ended: NetrunState,
-    outcome: 'safe' | 'unsafe' | 'abandoned',
-    preJackoutBrainDamage: number
+    outcome: 'safe' | 'unsafe',
   ): Promise<void> {
     if (!ended.architecture_name) return;
     try {
@@ -1830,7 +1802,7 @@ Return ONLY the JSON array, no markdown fences.`;
         date: new Date().toISOString(),
         turn_count: ended.turn_number,
         outcome,
-        brain_damage_taken: ended.brain_damage - preJackoutBrainDamage,
+        brain_damage_taken: Math.max(0, ended.brain_damage - (ended.brain_damage_before ?? ended.brain_damage)),
         key_actions: ended.current_dive_log,
         loot_log: ended.current_loot_log ?? [],
         active_cloak_dv,

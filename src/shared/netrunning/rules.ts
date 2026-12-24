@@ -94,6 +94,16 @@ export function iceInReach(floors: readonly NetFloor[], current: number): ICENod
   ];
 }
 
+/**
+ * Black ICE met in this run that still runs, the last one met first: each applies its effect when the runner leaves
+ * unsafely (Core PDF p.199). Sliding past one does not Derez it.
+ */
+export function encounteredIce(floors: readonly NetFloor[]): ICENode[] {
+  return floors.flatMap((f) => f.ice)
+    .filter((i) => isPursuer(i) || (i.met !== undefined && (i.status === 'active' || i.status === 'bypassed')))
+    .sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
+}
+
 /** One Black ICE row of the Initiative Queue. */
 export interface IceQueueRow { id: string; name: string; initiative: number | null }
 

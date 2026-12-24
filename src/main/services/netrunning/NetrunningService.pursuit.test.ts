@@ -177,14 +177,14 @@ describe('ICE identity and pursuit (#369)', () => {
       expect(slides.map((e) => e.source)).toEqual(['ice-0-1', 'ice-0-0']); // the last one met acts first (p.206)
     });
 
-    it('P2: derezzing one pursuer leaves the other pursuing and safe jack-out blocked', async () => {
+    it('P2: derezzing one pursuer leaves the other pursuing, and a safe jack-out works all the same (#568, p.199)', async () => {
       const ctx = await layoutA();
       await zapDown(service, TEST_DIR, ctx.id);
       const netrun = ctx.read().netrun_state as unknown as Netrun & { pursuing_ice: string[] };
       expect(netrun.floors[0].ice[0].status).toBe('derezzed');
       expect(netrun.floors[0].ice[1].pursuing).toBe(true);
       expect(netrun.pursuing_ice).toEqual(['Skunk']);
-      await expect(service.jackOutSafe(ctx.id)).rejects.toThrow('Cannot safely jack out with pursuing ICE');
+      expect((await service.jackOutSafe(ctx.id)).active).toBe(false);
     });
 
     it('P3: moving away flags every active node left behind (one name per node)', async () => {
@@ -618,14 +618,12 @@ describe('ICE identity and pursuit (#369)', () => {
       expect(effectsOf(ctx)).toHaveLength(20);
     });
 
-    it('M4: a capped dive can always be left: unsafe jack-out and end dive succeed; safe jack-out keeps the pursuit rule', async () => {
+    it('M4: a capped dive can always be left: unsafe and safe jack-out and end dive all succeed', async () => {
       const unsafe = await cappedDive(true);
       expect((await service.jackOutUnsafe(unsafe.id)).active).toBe(false);
       const ended = await cappedDive(true);
       expect((await service.endDive(ended.id)).active).toBe(false);
-      const safeBlocked = await cappedDive(true);
-      await expect(service.jackOutSafe(safeBlocked.id)).rejects.toThrow('Cannot safely jack out with pursuing ICE');
-      const safe = await cappedDive(false);
+      const safe = await cappedDive(true);
       expect((await service.jackOutSafe(safe.id)).active).toBe(false);
     });
   });

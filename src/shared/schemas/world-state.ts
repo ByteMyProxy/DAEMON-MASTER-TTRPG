@@ -209,6 +209,7 @@ export const WorldStateSchema = {
           maxItems: 1000
         },
         brain_damage: { type: 'number' as const, minimum: 0, maximum: 1000 },
+        brain_damage_before: { type: 'number' as const, minimum: 0, maximum: 1000 },
         pursuing_ice: { type: 'array' as const, items: { type: 'string' as const, maxLength: 100 }, maxItems: 20 },
         scouted_floors: { type: 'array' as const, items: { type: 'string' as const, maxLength: 10 }, maxItems: 20 },
         visited_floors: { type: 'array' as const, items: { type: 'number' as const, minimum: 0, maximum: 100 }, maxItems: 20 },

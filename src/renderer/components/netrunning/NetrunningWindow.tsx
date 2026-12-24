@@ -4,7 +4,7 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { runnerWaits, useCombatStore } from '@/state/combatStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { NETRUN_ERRORS, iceInReach } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, encounteredIce, iceInReach } from '@shared/netrunning/rules'
 import { DiveStatusBar } from './DiveStatusBar'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
 import { JackOutModal } from './JackOutModal'
@@ -15,6 +15,9 @@ import { EncounterLog } from './EncounterLog'
 import { InterfaceAbilitiesPanel } from './InterfaceAbilitiesPanel'
 
 const SCAN = `repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.08) 2px,rgba(0,0,0,0.08) 4px)`
+
+/** Log lines of the ended run shown until the next jack-in. */
+const LAST_RUN_LINES = 30
 
 export function NetrunningWindow() {
   const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, loading, error } = useNetrunningStore()
@@ -61,6 +64,12 @@ export function NetrunningWindow() {
         <span className="font-['Rajdhani',sans-serif] text-[14px] font-semibold tracking-[0.2em] text-[#4A7A9A] uppercase">
           Not In A Dive
         </span>
+        {state && state.encounter_log.length > 0 && (
+          <div className="w-full max-w-[560px]">
+            {/* What the exit did: Black ICE can hit on the way out (#568) */}
+            <EncounterLog log={state.encounter_log.slice(-LAST_RUN_LINES)} turnNumber={state.turn_number} />
+          </div>
+        )}
         <button
           onClick={() => useWindowManagerStore.getState().openWindow('architectureGenerator')}
           className="px-4 py-2 text-[10px] font-semibold tracking-[0.15em] uppercase border border-[#00BFFF]/50 text-[#00BFFF] rounded-sm hover:bg-[#00BFFF]/10 transition-colors font-['Rajdhani',sans-serif]"
@@ -72,8 +81,7 @@ export function NetrunningWindow() {
   }
 
   // Find active ICE on current floor — current_floor is an array index, not a level string
-  const currentFloorData = state.floors[state.current_floor]
-  const activeIce = currentFloorData?.ice.find((i) => i.status === 'active') ?? null
+  const activeIce = state.floors[state.current_floor]?.ice.find((i) => i.status === 'active') ?? null
   const encounterIce = iceInReach(state.floors, state.current_floor)[0] ?? null
 
   // Calculate program slots
@@ -170,15 +178,8 @@ export function NetrunningWindow() {
       {/* Jack Out Modal */}
       <JackOutModal
         open={showJackOutModal}
-        safeBlockReason={
-          state.net_actions_remaining < 1
-            ? NETRUN_ERRORS.NO_NET_ACTIONS
-          : state.pursuing_ice.length > 0
-            ? 'Pursuit active — Slide to escape or use Emergency Exit'
-            : activeIce !== null
-              ? 'Active ICE on this floor — defeat or Slide past it first'
-              : null
-        }
+        safeBlockReason={netBlocked}
+        hits={encounteredIce(state.floors).map((i) => i.name)}
         onSafe={handleSafeJackOut}
         onUnsafe={handleUnsafeJackOut}
         onCancel={() => setShowJackOutModal(false)}

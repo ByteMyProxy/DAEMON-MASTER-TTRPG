@@ -16,7 +16,7 @@ function isTurnDivider(entry: string): boolean {
 
 function getCategory(entry: string): 'combat' | 'interface' | 'system' {
   const t = entry.toUpperCase()
-  if (/^(ATTACK|ZAP|ICE ATTACK|AMBUSH|DAMAGE|DEFEND|SLIDE)/.test(t)) return 'combat'
+  if (/^(ATTACK|ZAP|ICE ATTACK|AMBUSH|UNSAFE JACK OUT|DAMAGE|DEFEND|SLIDE)/.test(t)) return 'combat'
   if (/^(BACKDOOR|CLOAK|CONTROL|EYE-DEE|PATHFINDER|VIRUS|INTERFACE)/.test(t)) return 'interface'
   return 'system'
 }
