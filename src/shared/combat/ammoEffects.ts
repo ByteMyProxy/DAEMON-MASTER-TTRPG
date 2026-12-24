@@ -25,7 +25,7 @@ const PLAIN_RE = /\bno special features\b/i;
 
 /** A check to resist, and the damage straight to HP for whoever fails it. */
 export function readResist(text: string): ResistedDamage | null {
-  const t = text.slice(0, TEXT_MAX);
+  const t = text.slice(0, TEXT_MAX).replace(/\/ /g, '/'); // the PDF breaks "A/B" after the slash
   const check = CHECK_RE.exec(t);
   const failed = FAILED_RE.exec(t);
   const [dv, count] = [Number(check?.[1]), Number(failed?.[1])];

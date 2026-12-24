@@ -233,8 +233,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     : damageText.trim();
   const attackLabel = isPlayerAttacker && !usesBody ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
   const crackedSkull = hasActiveCrackedSkull(target?.critical_injuries ?? []);
-  // #582: a drone attacks with its own weapons only, and defends as whoever runs it
-  const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.kind === 'active' && d.weapons !== undefined);
+  // #582, #583: a drone or a fixed weapon attacks with its own weapons only
+  const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.weapons !== undefined);
   const canDodge = activeKind === 'ranged' && target !== undefined && targetDodges(target, live, defenses);
   const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
   // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)

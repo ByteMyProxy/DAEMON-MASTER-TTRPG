@@ -169,7 +169,10 @@ function viewWound(view: CombatantView): WoundState | null {
   return view.hp === null ? null : woundState(view.hp.current, view.hp.max);
 }
 
-/** One side of an attack. `combatNumber`: a drone a Demon runs; `helpless`: one nobody runs (#582). */
+/** What an area attack did to one combatant. */
+export interface AreaOutcome { name: string; resist: ResistOutcome; hp_after?: number }
+
+/** One side of an attack. `combatNumber`: a drone a Demon runs; `helpless`: a drone nobody runs, or a fixed weapon (#582, #583). */
 interface DefenderSide {
   view: CombatantView;
   ref: number | null;
@@ -714,10 +717,10 @@ export class CombatService {
     };
   }
 
-  /** An NPC row as the target. A drone (#582) defends as whoever runs it, unless the GM gave its row a DEX of its own. */
+  /** An NPC row as the target. A drone (#582) defends as whoever runs it, unless the GM gave its row a DEX of its own; an emplaced one (#583) stands still. */
   private npcDefender(campaignId: string, state: WorldState, view: CombatantView): DefenderSide {
-    const pool = view.stats.DEX === undefined ? defensePool(state, view.id) : null;
-    if (pool === null) return npcSide(view);
+    const pool = defensePool(state, view.id);
+    if (pool === null || (view.stats.DEX !== undefined && !(pool.by === 'nobody' && pool.still))) return npcSide(view);
     const none: DefenderSide = { view, ref: null, dex: null, skills: skillLookupFromMap({}), wound: null };
     if (pool.by === 'nobody') return { ...none, helpless: true };
     if (pool.by === 'character') return state.character ? this.characterSide(campaignId, state, view) : none;
@@ -829,6 +832,23 @@ export class CombatService {
     return hit === null ? result : { ...result, ...this.land(campaignId, state, target, hit, rng) };
   }
 
+  /**
+   * One attack on everybody of flesh in an area (#583, Core PDF p.215): each makes their own check or takes the dice straight to HP, armor
+   * neither helps nor suffers. One whose sheet cannot say how is left to the GM (`resist` without a total), the others go on.
+   * Synchronous, under the same terms as `defenseStrike`.
+   */
+  areaStrike(campaignId: string, state: WorldState, targets: readonly string[], resist: ResistedDamage, rng?: RngFn): AreaOutcome[] {
+    return [...new Set(targets)].flatMap((id): AreaOutcome[] => {
+      const target = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === id);
+      if (!target || target.defeated || state.defenses?.some((d) => d.combatant?.id === id)) return [];
+      if (target.kind === 'player' ? !state.character : target.hp === null) return [{ name: target.name, resist: { ...resist } }];
+      const outcome = this.resistCheck(campaignId, state, target, resist, rng);
+      if (outcome.damage === undefined) return [{ name: target.name, resist: outcome }];
+      const { hp_after } = this.land(campaignId, state, target, { kind: 'direct', damage: { amount: outcome.damage } }, rng);
+      return [{ name: target.name, resist: outcome, hp_after }];
+    });
+  }
+
   /** The target's own check against what a hit carries (a poison, Core PDF p.345): beaten, nothing happens; else the damage it deals. */
   private resistCheck(campaignId: string, state: WorldState, target: CombatantView, { dv, skill, dice }: ResistedDamage, rng?: RngFn): ResistOutcome {
     const name = (this.gameDataService.getAll().skills as Skill[]).find((s) => s.name.toLowerCase() === skill.toLowerCase())?.stat;
@@ -912,7 +932,7 @@ export class CombatService {
     if (attacker0.kind === 'player' || target0.kind === 'player' || attacker0.defense_spot !== null || target0.defense_spot !== null) {
       const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
       // #582: a drone attacks with its own weapons, through `defenseStrike` only
-      if (state.defenses?.some((d) => d.combatant?.id === attackerId && d.kind === 'active' && d.weapons !== undefined)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
+      if (state.defenses?.some((d) => d.combatant?.id === attackerId && d.weapons !== undefined)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
       npcDefender = (view) => this.npcDefender(campaignId, state, view);
       if (attacker0.kind !== 'player') {
         if (target0.kind !== 'player') CombatService.statOrThrow(attacker0.stats[statName]);

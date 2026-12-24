@@ -481,7 +481,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
-      const { architecture, defense, triggered, off, combatant, target, dv, weapon, dodge } = (req.body ?? {}) as Record<string, unknown>;
+      const { architecture, defense, triggered, off, combatant, target, targets, dv, weapon, dodge } = (req.body ?? {}) as Record<string, unknown>;
       validateString(defense, 'Defense', 100);
       if (architecture !== undefined) validateString(architecture, 'Architecture', 100);
       if (combatant !== undefined) validateString(combatant, 'Combatant', 100);
@@ -489,9 +489,12 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       if (!flag(triggered) || !flag(off) || !flag(dodge)) throw new ValidationError('triggered, off and dodge must be true or false');
       // #582: whom a drone attacks, and how
       if (target !== undefined) validateString(target, 'Target', 100);
+      // #583: everybody in the area of one that attacks them all
+      if (targets !== undefined && !(Array.isArray(targets) && targets.length >= 1 && targets.length <= COMBATANT_LIMITS.combatants)) throw new ValidationError(`targets must list 1 to ${COMBATANT_LIMITS.combatants} combatants`);
+      for (const t of (targets ?? []) as unknown[]) validateString(t, 'Target', 100);
       if (weapon !== undefined) validateString(weapon, 'Weapon', 100);
       if (dv !== undefined && (typeof dv !== 'number' || !Number.isInteger(dv) || dv < 1 || dv > 30)) throw new ValidationError('dv must be an integer from 1 to 30');
-      res.json(await service.setDefense(campaignId, { architecture, defense, triggered, off, combatant, target, dv, weapon, dodge }));
+      res.json(await service.setDefense(campaignId, { architecture, defense, triggered, off, combatant, target, targets: targets as string[] | undefined, dv, weapon, dodge }));
     } catch (error) {
       next(error);
     }

@@ -11,6 +11,7 @@ import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { AttackForm } from '@/pages/CombatPage';
+import { DefenseAttack } from './DefenseAttack';
 import { defenseLogText, resistText, targetDodges } from '@/pages/combatHelpers';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -107,9 +108,28 @@ it('a drone dodges as whoever runs it', () => {
   expect(targetDodges(YOU, all, [])).toBe(true);
 });
 
+describe('a fixed weapon (#583)', () => {
+  const gun = (over: Partial<DefenseView> = {}) => drone({ kind: 'emplaced', controller: 'nobody', ready: 'nobody', ...over });
+  it('nobody controls it: its own Combat Number, at the player first', async () => {
+    await act(async () => {
+      root.render(createElement(DefenseAttack, { campaignId: CAMPAIGN, drone: gun(), attacker: WALKER, targets: [GUARD, YOU], attackerField: null, setLastResult: logged, onAttacked: async () => undefined }));
+    });
+    expect(host.textContent).toContain('It attacks with its own Combat Number.');
+    await type('drone-dv', '13');
+    api.post.mockRejectedValue(new Error('x'));
+    await act(async () => { attackButton().click(); });
+    expect(api.post.mock.calls[0]).toEqual(['/api/game/defense-attack', expect.objectContaining({ combatant_id: 'walker', target_id: 'you', dv: 13 })]);
+  });
+  it('never dodges, also with a REF of 8 on its row', () => {
+    const able = row('walker', { can_dodge: true, stats: { REF: 8, DEX: 8 } });
+    expect(targetDodges(able, [able, YOU], [gun()])).toBe(false);
+    expect(targetDodges(able, [able, YOU], [])).toBe(true);
+  });
+});
+
 it('the lines of the log', () => {
   const attack = { hit: true, dv: 0, rollResult: 9 } as never;
-  expect(defenseLogText({ attack, defense: { mode: 'none' } })).toBe('Defense: none, nobody controls it');
+  expect(defenseLogText({ attack, defense: { mode: 'none' } })).toBe('Defense: none, it cannot defend itself');
   expect(defenseLogText({ attack, defense: { mode: 'dodge', total: 15, d10Roll: 4, stat: 11, skill: 0, combat_number: true } })).toContain('(Combat Number)');
   expect(resistText({})).toBeNull();
   expect(resistText({ resist: { dv: 13, skill: 'Grit', dice: { count: 2, sides: 6 } } })).toBe('Grit DV 13, or 2d6 straight to HP: the GM settles it');

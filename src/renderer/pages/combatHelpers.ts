@@ -422,13 +422,14 @@ export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'>)
   const d = result.defense;
   if (!d) return null;
   if (d.mode === 'dv') return `Defense: DV ${d.dv ?? result.attack.dv}`;
-  if (d.mode === 'none') return 'Defense: none, nobody controls it';
+  if (d.mode === 'none') return 'Defense: none, it cannot defend itself';
   const label = d.mode === 'dodge' ? 'Dodge' : 'Defense';
   return `${label}: ${poolBreakdown(d, d.total)} (${d.combat_number ? 'Combat Number' : 'DEX + Evasion'})`;
 }
 
-/** Whether a target can dodge a shot; a drone without a DEX of its own does it as whoever runs it (#582). */
+/** Whether a target can dodge a shot; a drone without a DEX of its own does it as whoever runs it (#582), an emplaced Defense never (#583). */
 export function targetDodges(target: CombatantView, all: readonly CombatantView[], defenses: readonly DefenseView[]): boolean {
+  if (defenses.some((d) => d.combatant_id === target.id && d.kind === 'emplaced')) return false;
   const drone = target.stats.DEX === undefined ? defenses.find((d) => d.combatant_id === target.id && d.kind === 'active') : undefined;
   if (!drone) return target.can_dodge;
   return drone.problem === undefined && droneDodges(drone.controller, all.some((c) => c.kind === 'player' && c.can_dodge));

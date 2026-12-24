@@ -15,7 +15,7 @@ import { AttackOutcome } from './AttackOutcome';
 
 const weaponLabel = (w: DefenseWeaponView): string => (w.problem ? `${w.name} (${w.problem})` : w.ammo === undefined ? w.name : `${w.name} (${w.ammo} left)`);
 
-/** The Attack form of a drone (#582, Core PDF p.214): its own weapons, and only while an attack is due. The server rolls with the Combat Number or the character's Skills. */
+/** The Attack form of a drone or a fixed weapon (#582, #583, Core PDF p.214-215): its own weapons, and only while an attack is due. The server rolls with the Combat Number or the character's Skills. */
 export function DefenseAttack({ campaignId, drone, attacker, targets, attackerField, setLastResult, onAttacked }: {
   campaignId: string; drone: DefenseView; attacker: CombatantView; targets: CombatantView[]; attackerField: ReactNode;
   setLastResult: (result: CombatResult, logEntry: string) => void; onAttacked: () => Promise<void>;
@@ -35,8 +35,9 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   const weapons = drone.weapons ?? [];
   const usable = weapons.filter((w) => !w.problem && w.ammo !== 0);
   const weapon = usable.find((w) => w.name === weaponName) ?? usable[0];
-  // The player's own drone goes for the others, a Demon's for the player
-  const target = targets.find((c) => c.id === targetId) ?? targets.find((c) => (c.kind === 'player') === (drone.controller === 'demon')) ?? targets[0];
+  const byItself = drone.controller === 'demon' || drone.controller === 'nobody';
+  // The player's own goes for the others, any other for the player
+  const target = targets.find((c) => c.id === targetId) ?? targets.find((c) => (c.kind === 'player') === byItself) ?? targets[0];
   const ranged = weapon?.kind === 'ranged';
   const canDodge = ranged && target !== undefined && targetDodges(target, [attacker, ...targets], defenses);
   const why = drone.problem ?? (weapon ? (drone.ready ? null : DEFENSE_ERRORS.NOT_READY) : DEFENSE_ERRORS.NO_WEAPON);
@@ -108,7 +109,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
           )}
         </div>
         <p className="text-xs text-muted-foreground">
-          {drone.controller === 'demon' ? 'It attacks with the Combat Number of its Demon.' : 'It attacks with your own Skills.'} The server rolls.
+          {drone.controller === 'demon' ? 'It attacks with the Combat Number of its Demon.' : byItself ? 'It attacks with its own Combat Number.' : 'It attacks with your own Skills.'} The server rolls.
         </p>
         <div className="text-xs"><ModifierPicker state={picker} onChange={setPicker} /></div>
         {canDodge && (

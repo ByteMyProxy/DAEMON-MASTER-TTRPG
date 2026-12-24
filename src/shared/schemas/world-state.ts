@@ -217,7 +217,9 @@ export const WorldStateSchema = {
             },
             additionalProperties: false
           },
-          ready: { type: 'string' as const, enum: ['runner', 'demon', 'agent'] as const },
+          targets: { type: 'array' as const, maxItems: COMBATANT_LIMITS.combatants, items: { type: 'string' as const, maxLength: 60 } },
+          fight: { type: 'string' as const, maxLength: 60 },
+          ready: { type: 'string' as const, enum: ['runner', 'demon', 'agent', 'nobody'] as const },
           said: { type: 'string' as const, maxLength: DEFENSE_SAID_MAX },
           acted: { type: 'string' as const, maxLength: 60 },
           off: { type: 'boolean' as const },
