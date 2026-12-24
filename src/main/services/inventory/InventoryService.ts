@@ -401,6 +401,8 @@ export class InventoryService {
       if (item.item_category === 'programs') {
         if (deckSide(item) !== null) throw new ValidationError(DECK_ERRORS.ARM_SALE);
         if (isSaved(item)) throw new ValidationError(DECK_ERRORS.IN_BACKUP);
+        // Selling is no way past a DNA Lock: neither the deck nor what is on it
+        this.assertUnlocked(characterId, this.getInventory(characterId), installOf(item)?.deck ?? item.id);
         this.freePrograms(characterId, item.id);
         this.eraseSaved(characterId, item.id);
       }

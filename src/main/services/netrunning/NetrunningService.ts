@@ -1798,7 +1798,7 @@ Return ONLY the JSON array, no markdown fences.`;
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     if (!characterId) {
       const used = [...(run?.programs ?? []).filter((p) => p.status !== 'destroyed'), ...(run?.hardware ?? [])].reduce((sum, p) => sum + (p.slots ?? 1), 0);
-      const back = whileTheyFit(saved, (run?.deck_slots ?? Infinity) - used, (p) => p.slots ?? 1);
+      const back = whileTheyFit(saved.slice(0, MAX_PROGRAMS - (run?.programs.length ?? 0)), (run?.deck_slots ?? Infinity) - used, (p) => p.slots ?? 1);
       if (back.length === 0) throw new ConflictError(saved.length === 0 ? NETRUN_ERRORS.NOTHING_SAVED : DECK_ERRORS.NO_ROOM);
       return { names: back.map((p) => p.name), back };
     }
@@ -1806,10 +1806,11 @@ Return ONLY the JSON array, no markdown fences.`;
     const programOf = catalogProgramOf(this.gameDataService);
     const decks = this.decksOf(rows).filter((d) => (!run || (run.runner_id === characterId && run.deck === d.row.id)) && foreignLocks(rows, d.row.id, characterId, programOf).length === 0);
     let held = 0;
+    const places = MAX_PROGRAMS - (run?.programs.filter((p) => p.status !== 'destroyed').length ?? 0); // the run's list is bounded
     const put = decks.flatMap((deck) => {
       const here = savedOnDeck(rows, deck.row.id, programOf).filter((r) => programOf(r) !== undefined && (!run || saved.some((p) => p.item_id === r.id)));
       held += here.length;
-      return whileTheyFit(here, (deck.slots ?? 0) - slotsUsed(rows, deck.row.id, programOf), (r) => rowSlotCost(r, programOf)).map((row) => {
+      return whileTheyFit(here.slice(0, places), (deck.slots ?? 0) - slotsUsed(rows, deck.row.id, programOf), (r) => rowSlotCost(r, programOf)).map((row) => {
         this.placeRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deck.row.id }));
         return row;
       });
@@ -1834,15 +1835,23 @@ Return ONLY the JSON array, no markdown fences.`;
       if (found.length === 0) throw new ConflictError(DECK_ERRORS.NOT_LOCKED);
       return found;
     };
-    locks();
-    if ((await this.getNetrunStatus(campaignId))?.active) throw new ConflictError(DECK_ERRORS.UNLOCK_IN_RUN);
-    return this.meatAction(campaignId, async () => {
-      const skill = await this.combatService.playerSkillLevel(campaignId, LOCK_SKILL);
-      const dv = Math.max(...locks().map((row) => readHardware(programOf(row)).lockDv ?? 0));
-      const roll = await this.combatService.characterRoll(campaignId, { statName: 'TECH', skill, dv, terms: [] }, rng);
-      if (roll.success) for (const row of locks()) this.placeRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deckId, locked_to: characterId }));
-      return { unlocked: roll.success === true, dv, roll };
-    });
+    const dv = Math.max(...locks().map((row) => readHardware(programOf(row)).lockDv ?? 0));
+    const skill = await this.combatService.playerSkillLevel(campaignId, LOCK_SKILL);
+    // Rolled before the write; a refusal inside it throws the roll away unseen
+    const roll = await this.combatService.characterRoll(campaignId, { statName: 'TECH', skill, dv, terms: [] }, rng);
+    await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.UNLOCK_IN_RUN);
+        const found = locks();
+        const mark = this.takeOwnMeatAction(campaignId, state);
+        if (roll.success) for (const row of found) this.placeRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deckId, locked_to: characterId }));
+        return this.validateAndWrite({ ...state, ...mark });
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    ));
+    return { unlocked: roll.success === true, dv, roll };
   }
 
   /** Putting out a burning cyberdeck is a Meat Action of its own (Core PDF p.207), jacked in or not. */

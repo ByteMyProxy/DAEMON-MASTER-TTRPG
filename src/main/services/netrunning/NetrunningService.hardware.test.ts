@@ -107,6 +107,18 @@ const meet = async (id: string, d6 = 3) => {
 /** A new Turn: the runner may take a Meat Action again. */
 const fresh = (id: string) => setRun(id, { turn_action: undefined, net_actions_remaining: 3 });
 
+/** A fight in which the character acts first. */
+function fight(id: string): void {
+  encounters.start(id, SHEET.name);
+  encounters.addNpc(id, { name: '[EXAMPLE] Ganger', stats: { REF: 6 }, hp_max: 20 });
+  let i = 0;
+  encounters.rollInitiative(id, { playerRef: 6, playerTerms: [], playerArmorPenalty: 0 }, () => (i++ === 0 ? 9 : 2));
+}
+const passTurn = (id: string) => service.withTurn(id, () => {
+  const v = encounters.getActive(id)!;
+  return encounters.nextTurn(id, { activeId: v.active_combatant_id, version: v.turn_version });
+});
+
 describe('what is on the deck at jack-in', () => {
   it('hardware is not a program, and the piece in a worn suit is marked', async () => {
     const { id, on, add } = await owner('skunk', 'range', 'barrier');
@@ -217,14 +229,10 @@ describe('Backup Drive', () => {
     on(SCAN);
     await meet(id);
     await service.jackOutSafe(id);
-    encounters.start(id, SHEET.name);
-    encounters.addNpc(id, { name: '[EXAMPLE] Ganger', stats: { REF: 6 }, hp_max: 20 });
-    let i = 0;
-    encounters.rollInitiative(id, { playerRef: 6, playerTerms: [], playerArmorPenalty: 0 }, () => (i++ === 0 ? 9 : 2));
+    fight(id);
     expect((await service.restorePrograms(id)).restored).toEqual([WALL]);
     await refused(service.restorePrograms(id), NETRUN_ERRORS.MEAT_USED);
-    const v = encounters.getActive(id)!;
-    await service.withTurn(id, () => encounters.nextTurn(id, { activeId: v.active_combatant_id, version: v.turn_version }));
+    await passTurn(id);
     await refused(service.restorePrograms(id), NETRUN_ERRORS.NOT_YOUR_TURN);
   });
 
@@ -295,6 +303,18 @@ describe('DNA Lock', () => {
     expect(row(lock)).toEqual({ equipped: 1, installed_on: deck, locked_to: who });
     expect((await service.jackIn(id, 'net')).active).toBe(true);
     await refused(service.unlockDeck(id, deck), DECK_ERRORS.NOT_LOCKED);
+  });
+
+  it('in a fight one try is the Meat Action of the character\'s own Turn', async () => {
+    const { id, who, deck, lock } = await locked();
+    fight(id);
+    expect((await service.unlockDeck(id, deck, () => 2)).unlocked).toBe(false);
+    await refused(service.unlockDeck(id, deck, () => 9), NETRUN_ERRORS.MEAT_USED);
+    await passTurn(id);
+    await refused(service.unlockDeck(id, deck, () => 9), NETRUN_ERRORS.NOT_YOUR_TURN);
+    expect(row(lock)).not.toMatchObject({ locked_to: who });
+    await passTurn(id);
+    expect((await service.unlockDeck(id, deck, () => 9)).unlocked).toBe(true);
   });
 
   it('a deck that is not owned, and a run on another deck', async () => {

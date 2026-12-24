@@ -327,6 +327,7 @@ describe('cyberdeck hardware (#571, Core PDF p.209)', () => {
     put(lock, { ...data(lock), locked_to: randomUUID() }, 1);
     expect(() => svc.installProgram(c, buy('Lamp'), deck)).toThrow(DECK_ERRORS.DECK_LOCKED);
     expect(() => svc.uninstallProgram(c, lock)).toThrow(DECK_ERRORS.DECK_LOCKED);
+    for (const id of [deck, lock]) expect(() => svc.sellItem(c, id)).toThrow(DECK_ERRORS.DECK_LOCKED);
   });
 
   it('a purchase never brings a link or an owner along', () => {
