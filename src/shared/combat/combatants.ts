@@ -39,6 +39,8 @@ export const ENCOUNTER_ERRORS = {
   ENCOUNTER_FULL: 'Encounter is full',
   PLAYER_LOCKED: 'The player combatant is edited on the character',
   NO_CHARACTER: 'No character in campaign',
+  DEFENSE_ATTACKS: 'That Defense attacks with its own weapons, when an attack is due',
+  DEFENSE_WEAPON: 'That weapon cannot attack',
 } as const;
 
 /** #470 inventory weapon refusals (fixed text, never row data). */
@@ -150,7 +152,8 @@ export function evasionLevel(skills: SkillLookup): number {
   return skills('Evasion') ?? 0;
 }
 
-export type DefenseMode = 'dv' | 'dodge' | 'opposed';
+/** `none`: a drone nobody runs does nothing against a Melee Attack (#582). */
+export type DefenseMode = 'dv' | 'dodge' | 'opposed' | 'none';
 
 /**
  * How the defender resists: melee kinds are always opposed (`dodge` ignored); ranged beats the DV unless the

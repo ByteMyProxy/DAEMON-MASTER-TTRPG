@@ -295,6 +295,25 @@ export const SYN_KIT_CHOICES = { weapons: [0], outfit: [], cyberware: [] };
  */
 export const SYN_NET_DV = { basic: 5, standard: 9, uncommon: 13, advanced: 17 } as const;
 const SYN_NET_BODY = ['Skunk x2', 'Raven, Killer', 'File', 'Password', 'Wisp', 'Control Node', 'Asp', 'File'];
+/** #582: invented Defenses in the printed form of the three tables; their weapons are synthetic catalog rows. */
+export const SYN_DEFENSES = [
+  {
+    name: '[EXAMPLE] Walker', kind: 'active' as const, trigger: 'Somebody enters the example hall', data: '5 MOVE•18HP',
+    description: 'An invented walker. Equipped with 2 of the following: • Training Sidearm with 3 Practice Rounds • Practice Cleaver • Observation camera DV11 Electronics/Security Tech to counter in 1 minute',
+  },
+  {
+    name: '[EXAMPLE] Swarm', kind: 'active' as const, trigger: 'Somebody enters the example hall', data: '7 MOVE•12HP',
+    description: 'An invented swarm that works as if wielding a Practice Cleaver. DV7 Electronics/Security Tech to counter in 1 minute',
+  },
+  {
+    name: '[EXAMPLE] Fixed Gun', kind: 'emplaced' as const, trigger: 'Somebody enters the example hall', data: 'Combat Number 11•21HP',
+    description: 'An invented gun. Equipped with 1 of the following: • Training Sidearm with 6 Practice Rounds DV11 Electronics/Security Tech to counter in 1 minute',
+  },
+  {
+    name: '[EXAMPLE] Sticky Floor', kind: 'environmental' as const, data: '9HP•Perception DV13 to spot',
+    description: 'An invented floor that holds whoever steps on it. DV7 Electronics/Security Tech to counter in 1 minute',
+  },
+];
 export const SYN_NET_ARCHITECTURE = [
   ...NET_RATINGS.map((rating, i) => ({
     name: `${rating} NET Architecture`, kind: 'difficulty' as const, rating, dv: SYN_NET_DV[rating], rank: 2 * i + 1,
@@ -310,6 +329,7 @@ export const SYN_NET_ARCHITECTURE = [
       text: /^(File|Password|Control Node)$/.test(text) ? `${text} DV${SYN_NET_DV[rating]}` : text,
     };
   })),
+  ...SYN_DEFENSES,
 ];
 
 /** The whole synthetic Core catalog. No category is empty. */

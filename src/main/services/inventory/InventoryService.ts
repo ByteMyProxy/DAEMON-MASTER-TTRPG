@@ -1423,15 +1423,15 @@ export class InventoryService {
     return { inventory_id: entry.row.id, name: entry.row.item_name, sp_before: entry.source.current, sp_after: after };
   }
 
-  /** Damage got through at `loc`: every covering source with SP left loses 1 (Core p.821, p.409). One transaction. */
-  ablateArmor(characterId: string, loc: ArmorLocation): ArmorSpChange[] {
+  /** Damage got through at `loc`: every covering source with SP left loses 1, or `by` (Core p.821, p.409). One transaction. */
+  ablateArmor(characterId: string, loc: ArmorLocation, by = 1): ArmorSpChange[] {
     return this.db.getDatabase().transaction(() => {
       const entries = this.armorSourceRows(characterId);
       const targets = new Set(ablationTargets(entries.map(e => e.source), loc).map(t => t.inventoryId));
       const changes: ArmorSpChange[] = [];
       for (const e of entries) {
         if (!targets.has(e.source.inventoryId)) continue;
-        const change = this.writeCurrentSp(characterId, e, e.source.current - 1);
+        const change = this.writeCurrentSp(characterId, e, e.source.current - by);
         if (change) changes.push(change);
       }
       return changes;

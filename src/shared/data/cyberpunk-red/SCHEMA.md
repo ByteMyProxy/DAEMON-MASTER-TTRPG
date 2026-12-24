@@ -363,19 +363,23 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `name` | string | Yes | Set in code, unique per row (the correction key) |
-| `kind` | string | Yes | `difficulty`, `lobby` or `body` (`NET_ARCHITECTURE_KINDS`) |
+| `kind` | string | Yes | `difficulty`, `lobby` or `body`; or a Defense (#582): `active`, `emplaced`, `environmental` (`NET_ARCHITECTURE_KINDS`) |
 | `rating` | string | `difficulty`, `body` | `basic`, `standard`, `uncommon` or `advanced` (`NET_RATINGS`) |
 | `dv` | integer 1-30 | `difficulty` only | The DV of every Password, File and Control Node of that rating |
 | `rank` | integer 1-10 | `difficulty` only | The Interface rank with a fighting chance |
 | `risky_rank` | integer 1-10 | No | `difficulty` only: this rank or lower may die in there; absent where the book prints none |
 | `roll` | integer | `lobby` 1-6, `body` 3-18 | The die result |
 | `text` | string | `lobby`, `body` | What the floor holds, as printed, at most 100 characters; read by `readFloorEntry` when an Architecture is rolled (#575) |
+| `description` | string | Defenses | As printed: what it is, what it carries, the DV to counter it |
+| `trigger` | string | No | Defenses: the printed default trigger |
+| `data` | string | Defenses | As printed: MOVE, HP, Combat Number, Perception DV |
 | `source` | string | No | Set by `GameDataService` at load |
 
+- **Defenses** (#582, p.214-217, printed again on p.374-376): one row per Defense, its `kind` from the heading above the table, its name as printed, from the first table with a usable row. The texts are read at use time only (`src/shared/netrunning/defenseStats.ts`), so a fix there needs no re-extraction.
 - **No LLM**: `parseNetArchitectureTables` (`src/main/services/netTables.ts`) takes a table by its exact header. A missing row, column or cell, or a cell of another form leaves the whole table out.
-- **Completeness (Core only)**: fewer than 74 rows (4 + 6 + 64) gives `status: suspicious`.
+- **Completeness (Core only)**: fewer than 92 rows (4 + 6 + 64 + 18 Defenses) gives `status: suspicious`.
 - **Precedence**: the first source per `kind|rating|roll` wins.
-- **Existing installs**: `UPGRADE_VERSION` 12 re-extracts this category for the Core Rulebook when its file has no `net-architecture` metadata entry (no LLM call).
+- **Existing installs**: `UPGRADE_VERSION` 12 re-extracts this category for the Core Rulebook when its file has no `net-architecture` metadata entry, 13 when it has rows but no Defense (no LLM call).
 
 ---
 

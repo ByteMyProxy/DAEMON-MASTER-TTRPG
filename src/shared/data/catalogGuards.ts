@@ -8,7 +8,7 @@
 import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 import { LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
-import { isNetRating } from '../types/netrun.js';
+import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
 import { iceStatInRange } from './iceStats.js';
 import { normSkillName } from '../rules/improvement.js';
@@ -485,9 +485,10 @@ const NET_ARCHITECTURE_KEYS: ReadonlyMap<unknown, ReadonlySet<string>> = new Map
   ['difficulty', new Set(['name', 'kind', 'source', 'rating', 'dv', 'rank', 'risky_rank'])],
   ['lobby', new Set(['name', 'kind', 'source', 'roll', 'text'])],
   ['body', new Set(['name', 'kind', 'source', 'rating', 'roll', 'text'])],
+  ...DEFENSE_KINDS.map((kind) => [kind, new Set(['name', 'kind', 'source', 'description', 'trigger', 'data'])] as const),
 ]);
 /** #573: caps of a NET Architecture row (invented; the book's values stay well inside them). */
-export const NET_ARCHITECTURE_LIMITS = { dvMin: 1, dvMax: 30, rankMax: 10, textMax: 100 } as const;
+export const NET_ARCHITECTURE_LIMITS = { dvMin: 1, dvMax: 30, rankMax: 10, textMax: 100, descriptionMax: 2000, cellMax: 500 } as const;
 
 // #573: own keys are an allowlist per kind, as for role templates.
 function isNetArchitectureRow(i: unknown): i is CatalogItemMap['net-architecture'] {
@@ -496,6 +497,9 @@ function isNetArchitectureRow(i: unknown): i is CatalogItemMap['net-architecture
   const L = NET_ARCHITECTURE_LIMITS;
   if (!keys || !Object.keys(i).every(k => keys.has(k))) return false;
   if (!keyStr(i.name, 200) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  if ((DEFENSE_KINDS as readonly unknown[]).includes(i.kind)) {
+    return keyStr(i.description, L.descriptionMax) && keyStr(i.data, L.cellMax) && (i.trigger === undefined || keyStr(i.trigger, L.cellMax));
+  }
   if (i.kind !== 'lobby' && !isNetRating(i.rating)) return false;
   if (i.kind === 'difficulty') {
     return intIn(i.dv, L.dvMin, L.dvMax) && intIn(i.rank, 1, L.rankMax) &&

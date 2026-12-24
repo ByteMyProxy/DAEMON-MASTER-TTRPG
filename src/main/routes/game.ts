@@ -264,6 +264,26 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
   }
 });
 
+// #582: an attack of a drone that is due (Core PDF p.214), with its own weapon. The order was the Action, so this costs none.
+router.post('/defense-attack', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const { weapon, dv, dodge } = body;
+    const campaignId = validateCampaignId(body.campaign_id);
+    const combatantId = validateUuidField(body.combatant_id, 'combatant_id');
+    const targetId = validateUuidField(body.target_id, 'target_id');
+    if (typeof weapon !== 'string' || weapon === '' || weapon.length > 100) throw new ValidationError('weapon must be a string with max 100 characters');
+    if (dv !== undefined && (typeof dv !== 'number' || !Number.isInteger(dv) || dv < 1 || dv > 30)) throw new ValidationError('dv must be an integer from 1 to 30');
+    res.json(await svc.netrunningService.defenseAttack(campaignId, {
+      combatantId, targetId, weapon, dv, dodge: validateOptionalBoolean(dodge, 'dodge') ?? false,
+      location: validateLocation(body.location), modifiers: parseModifiers(body, svc),
+    }));
+  } catch (error) {
+    next(error);
+  }
+});
+
 // 2b. Encounters (#272): the campaign's active encounter and its combatants.
 router.get('/encounter/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
   try {

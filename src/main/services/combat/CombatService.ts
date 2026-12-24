@@ -9,6 +9,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { updateJson, readJson } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
+import type { Skill } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type {
@@ -29,22 +30,25 @@ import type {
   EncounterView,
   ClearJamResult,
   SkillRollResponse,
-  NpcWeaponKind, NpcWeapons,
+  NpcWeaponKind, NpcWeapons, ResistOutcome,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import { rollPool, rollDamage, rollDice, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import {
-  COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, WEAPON_ERRORS, attackSkillLevel, attackStatName,
+  COMBATANT_LIMITS, CPR_STATS, DODGE_MIN_REF, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, WEAPON_ERRORS, attackSkillLevel, attackStatName,
   cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat } from '../../../shared/combat/derivedStats.js';
+import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
+import type { DefenseArm } from '../../../shared/netrunning/defenseStats.js';
+import { defensePool } from '../../../shared/netrunning/defenses.js';
 import { readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { carriedDamage, effectiveBody, healCarried, type BodyEffect } from '../../../shared/rules/derived.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../../shared/combat/damageErrors.js';
 import type { WeaponQuality, WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
-import type { CprStat, SkillLookup } from '../../../shared/combat/combatants.js';
+import type { CprStat, DefenseMode, SkillLookup } from '../../../shared/combat/combatants.js';
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
 import type { NpcHitUpdate } from './EncounterService.js';
@@ -165,6 +169,42 @@ function viewWound(view: CombatantView): WoundState | null {
   return view.hp === null ? null : woundState(view.hp.current, view.hp.max);
 }
 
+/** One side of an attack. `combatNumber`: a drone a Demon runs; `helpless`: one nobody runs (#582). */
+interface DefenderSide {
+  view: CombatantView;
+  ref: number | null;
+  dex: number | null;
+  skills: SkillLookup;
+  wound: WoundState | null;
+  armorPenalty?: number;
+  combatNumber?: number;
+  helpless?: true;
+}
+interface AttackerSide { view: CombatantView; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality }
+type RolledAttack = Pick<CombatResult, 'attack' | 'defense' | 'attacker_id' | 'target_id' | 'target_kind'>;
+
+/** #649: an NPC's STATs after its row's armor penalty (echoed only when it has one). */
+function npcStat(view: CombatantView, name: 'REF' | 'DEX'): number | null {
+  const base = view.stats[name];
+  return base === undefined ? null : effectiveStat(name, base, { armorPenalty: view.armor_penalty, timed: view.timed_penalties });
+}
+const npcPenalty = (view: CombatantView): number | undefined => (view.armor_penalty !== 0 ? view.armor_penalty : undefined);
+const npcSide = (view: CombatantView): DefenderSide => ({
+  view, ref: npcStat(view, 'REF'), dex: npcStat(view, 'DEX'), skills: skillLookupFromMap(view.skills), wound: viewWound(view), armorPenalty: npcPenalty(view),
+});
+
+/** One attack of a drone (#582). Without `combatNumber` the campaign's character makes it. */
+export interface DefenseStrike {
+  combatantId: string;
+  targetId: string;
+  arm: DefenseArm;
+  combatNumber?: number;
+  dv?: number;
+  dodge: boolean;
+  location: 'head' | 'body';
+  modifiers?: RollModifier[];
+}
+
 /** What a hit reads from its target (#272 `applyHit`). */
 export interface HitTarget {
   hp: { current: number; max: number };
@@ -185,6 +225,8 @@ export type HitInput =
     damage: { rolls: number[]; sides: number } | { amount: number };
     location: 'head' | 'body';
     attackKind: AttackKind;
+    /** SP lost when armor ablates: 1, or what the ammunition says (#582, Core PDF p.345). */
+    ablate?: number;
   }
   | { kind: 'direct' | 'brain'; damage: { amount: number } };
 
@@ -196,7 +238,7 @@ export interface HitOutcome {
   deathSavePenaltyAfter: number;
   /** The target was Mortally Wounded and damaged (the running penalty rose). */
   mortal: boolean;
-  /** Damage got through SP: every covering source loses 1. */
+  /** Damage got through SP: every covering source loses 1 (or the hit's `ablate`). */
   ablate: boolean;
   /** Damage reached HP (through SP, or the Critical Injury bonus); the one definition (#472 A7). */
   damaged: boolean;
@@ -210,7 +252,8 @@ export interface PlayerHit {
   stabilizationLost: boolean;
   /**
    * Call exactly once, inside the same `updateJson` updater, right after its final `validateAndWrite` and before
-   * `return`. Inventory-mode attack hits ablate there (a validation throw ablates nothing); a no-op otherwise.
+   * `return`. Inventory-mode attack hits ablate there (a validation throw ablates nothing); a no-op otherwise. A strike of a
+   * Defense (#582) calls it at once: it runs in a SQLite transaction that a throw rolls back.
    */
   finalize: () => void;
 }
@@ -551,7 +594,7 @@ export class CombatService {
     const throughSp = safeNumber(Math.max(0, raw - effectiveSp));
     // Armor ablates only "if you ended up taking any damage"
     const ablate = throughSp > 0;
-    const newSp = ablate ? safeNumber(Math.max(0, currentSp - 1)) : currentSp;
+    const newSp = ablate ? safeNumber(Math.max(0, currentSp - (hit.ablate ?? 1))) : currentSp;
     const aimed = location === 'head';
     const multiplier = aimed ? (this.hasActiveInjury(target.injuries, 'head', 'cracked skull') ? 3 : 2) : 1;
     const penetrating = safeNumber(throughSp * multiplier);
@@ -646,13 +689,179 @@ export class CombatService {
       if (finalized) return;
       finalized = true;
       // Inventory mode: ablate after validation; synchronous, no await since the sources were read. Every covering
-      // source with SP left loses 1.
+      // source with SP left loses 1 (or the hit's `ablate`).
       if (location !== null && inventoryCharacterId !== null && out.ablate) {
-        damage.ablated = this.inventoryService.ablateArmor(inventoryCharacterId, location);
+        damage.ablated = this.inventoryService.ablateArmor(inventoryCharacterId, location, hit.kind === 'attack' ? hit.ablate : undefined);
         damage.sp_after_ablation = effectiveArmorSp(this.inventoryService.getArmorSources(inventoryCharacterId), location).current;
       }
     };
     return { outcome: out, damage, stabilizationLost, finalize };
+  }
+
+  /** A character's side of an attack: STATs after armor, wounds and lowered STATs, and their own Skills (#470, #570). */
+  private characterSide(campaignId: string, state: WorldState, view: CombatantView): DefenderSide {
+    const hp = this.getCharacterHp(state);
+    const wound = woundState(hp.current, hp.max);
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const armorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;
+    const timed = readTimedPenalties(state.character?.timed_penalties);
+    const effective = (name: 'REF' | 'DEX'): number | null => {
+      const base = this.playerStat(state, name);
+      return base === null ? null : effectiveStat(name, base, { armorPenalty, wound, timed });
+    };
+    return {
+      view, ref: effective('REF'), dex: effective('DEX'), skills: skillLookupFromList(this.playerSkillList(campaignId, state)), wound, armorPenalty,
+    };
+  }
+
+  /** An NPC row as the target. A drone (#582) defends as whoever runs it, unless the GM gave its row a DEX of its own. */
+  private npcDefender(campaignId: string, state: WorldState, view: CombatantView): DefenderSide {
+    const pool = view.stats.DEX === undefined ? defensePool(state, view.id) : null;
+    if (pool === null) return npcSide(view);
+    const none: DefenderSide = { view, ref: null, dex: null, skills: skillLookupFromMap({}), wound: null };
+    if (pool.by === 'nobody') return { ...none, helpless: true };
+    if (pool.by === 'character') return state.character ? this.characterSide(campaignId, state, view) : none;
+    return { ...none, combatNumber: pool.combat_number };
+  }
+
+  /** Whether a combatant can dodge a shot now, so somebody has to say if they do (REF 8, a drone as whoever runs it). */
+  canDodge(campaignId: string, state: WorldState, view: CombatantView): boolean {
+    const side = view.kind === 'player' ? this.characterSide(campaignId, state, view) : this.npcDefender(campaignId, state, view);
+    return !side.helpless && (side.combatNumber !== undefined || (side.ref ?? 0) >= DODGE_MIN_REF);
+  }
+
+  /**
+   * The rolls of one attack, shared by every attack (#272, #582): the attacker's d10, then the defender's, both with criticals;
+   * the caller rolls the damage. Synchronous.
+   */
+  private rollAttack(attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'dv' | 'modifiers'>, rng?: RngFn): RolledAttack {
+    const { attackKind } = req;
+    // Nobody runs that drone, so it does nothing to avoid a hit: a Melee Attack lands, a shot only has its DV to beat (#582)
+    const mode: DefenseMode | 'cannot_dodge' | 'stat_missing' = defender.helpless && attackKind !== 'ranged' ? 'none'
+      : defender.helpless ? (req.dodge ? 'cannot_dodge' : 'dv')
+        : defender.combatNumber !== undefined ? (attackKind !== 'ranged' ? 'opposed' : req.dodge ? 'dodge' : 'dv')
+          : defenseMode(attackKind, req.dodge, defender.ref);
+    if (mode === 'cannot_dodge') throw new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
+    if (mode === 'stat_missing') throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+    const opposed = mode === 'opposed' || mode === 'dodge';
+    const own = opposed ? CombatService.statOrThrow(defender.combatNumber ?? defender.dex) : 0;
+    if (mode === 'dv' && req.dv === undefined) throw new ValidationError('dv is required for ranged attacks');
+
+    // #468/#470: provider terms (Aimed Shot, wound, quality) then the request terms; synchronous, inside the unit
+    const aimed = req.location === 'head';
+    const attackTerms = buildAppliedModifiers('attack', {
+      combatant: attacker.view, aimed, attackKind, wound: attacker.wound, weaponQuality: attacker.quality,
+    }, req.modifiers ?? []);
+    const modifier = sumModifiers(attackTerms);
+    const pool = rollPool(attacker.stat, attacker.skill, modifier, rng);
+    let threshold = req.dv ?? 0;
+    let defense: DefenseResolution = mode === 'dv' ? { mode, dv: threshold } : { mode };
+    if (opposed) {
+      const evasion = defender.combatNumber !== undefined ? 0 : evasionLevel(defender.skills);
+      const defenseTerms = buildAppliedModifiers('defense', { combatant: defender.view, aimed, attackKind, wound: defender.wound }, []);
+      const d = rollPool(own, evasion, sumModifiers(defenseTerms), rng);
+      threshold = d.total;
+      defense = {
+        mode, total: d.total, d10Roll: d.d10Roll, explodingD10: d.explodingD10, penaltyD10: d.penaltyD10,
+        stat: own, skill: evasion, applied_modifiers: defenseTerms,
+      };
+      if (defender.combatNumber !== undefined) defense.combat_number = true;
+      if (defender.armorPenalty !== undefined) defense.armor_penalty = defender.armorPenalty;
+    } else if (mode === 'none') threshold = 0;
+    const attack: AttackResolution = {
+      hit: mode === 'none' || checkAgainstDV(pool.total, threshold),
+      rollResult: pool.total,
+      dv: threshold,
+      critical: pool.critical,
+      fumble: pool.fumble,
+      d10Roll: pool.d10Roll,
+      stat: attacker.stat,
+      skill: attacker.skill,
+      modifier,
+      applied_modifiers: attackTerms,
+      explodingD10: pool.explodingD10,
+      penaltyD10: pool.penaltyD10,
+    };
+    if (attacker.armorPenalty !== undefined) attack.armor_penalty = attacker.armorPenalty;
+    return { attack, defense, attacker_id: attacker.view.id, target_id: defender.view.id, target_kind: defender.view.kind };
+  }
+
+  /**
+   * One attack of a drone (#582, Core PDF p.214): its Combat Number, or the Skills of the character who runs it. Synchronous,
+   * inside the caller's `updateJson` updater AND a SQLite transaction; it changes `state.character` and the encounter, so a
+   * caller that catches what this throws restores both. No weapon quality, no wounds of its own; every refusal comes before
+   * the first die.
+   */
+  defenseStrike(campaignId: string, state: WorldState, strike: DefenseStrike, rng?: RngFn): CombatResult {
+    const { arm, location } = strike;
+    if (arm.kind === undefined || arm.damage === undefined || arm.problem !== undefined) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_WEAPON);
+    const { count, sides } = parseWeaponDamage(arm.damage);
+    const encounter = this.encounters.getActive(campaignId);
+    const view = encounter?.combatants.find((c) => c.id === strike.combatantId);
+    const target = encounter?.combatants.find((c) => c.id === strike.targetId);
+    if (!view || !target) throw new NotFoundError('Combatant');
+    if (view.id === target.id) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
+    CombatService.liveOrThrow(view);
+    CombatService.liveOrThrow(target);
+    if (target.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    if (target.kind === 'npc' && target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+
+    let attacker: AttackerSide = { view, stat: strike.combatNumber ?? 0, skill: 0, wound: null };
+    if (strike.combatNumber === undefined) {
+      const own = this.characterSide(campaignId, state, view);
+      const stat = CombatService.statOrThrow(attackStatName(arm.kind) === 'REF' ? own.ref : own.dex);
+      attacker = { view, stat, skill: attackSkillLevel(arm.kind, arm.skill, own.skills), wound: own.wound, armorPenalty: own.armorPenalty };
+    }
+    const defender = target.kind === 'player' ? this.characterSide(campaignId, state, target) : this.npcDefender(campaignId, state, target);
+    const r = this.rollAttack(attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, dv: strike.dv, modifiers: strike.modifiers }, rng);
+
+    const hpBefore = target.kind === 'player' ? this.getCharacterHp(state).current : target.hp!.current;
+    const result: CombatResult = { ...r, hp_before: hpBefore, hp_after: hpBefore, death_save_required: false };
+    if (!r.attack.hit) return result;
+    let hit: HitInput | null = null;
+    if (!arm.effect.noDamage) {
+      const { rolls } = rollDamage(count, sides, rng);
+      hit = { kind: 'attack', damage: { rolls, sides }, location, attackKind: arm.kind, ablate: arm.effect.ablate };
+    } else if (arm.effect.resist && target.defense_spot === null) { // nothing that lives in a Defense
+      result.resist = this.resistCheck(campaignId, state, target, arm.effect.resist, rng);
+      if (result.resist.damage !== undefined) hit = { kind: 'direct', damage: { amount: result.resist.damage } };
+    }
+    return hit === null ? result : { ...result, ...this.land(campaignId, state, target, hit, rng) };
+  }
+
+  /** The target's own check against what a hit carries (a poison, Core PDF p.345): beaten, nothing happens; else the damage it deals. */
+  private resistCheck(campaignId: string, state: WorldState, target: CombatantView, { dv, skill, dice }: ResistedDamage, rng?: RngFn): ResistOutcome {
+    const name = (this.gameDataService.getAll().skills as Skill[]).find((s) => s.name.toLowerCase() === skill.toLowerCase())?.stat;
+    const stat = CPR_STATS.find((s) => s === name);
+    let own: { base: number | null | undefined; skills: SkillLookup; wound: WoundState | null; armorPenalty: number; timed: readonly TimedPenalty[] };
+    if (target.kind === 'player') {
+      const side = this.characterSide(campaignId, state, target);
+      own = {
+        base: stat && this.playerStat(state, stat), skills: side.skills, wound: side.wound, armorPenalty: side.armorPenalty ?? 0,
+        timed: readTimedPenalties(state.character?.timed_penalties),
+      };
+    } else own = { base: stat && target.stats[stat], skills: skillLookupFromMap(target.skills), wound: viewWound(target), armorPenalty: target.armor_penalty, timed: target.timed_penalties };
+    if (!stat || own.base === null || own.base === undefined) return { dv, skill, dice };
+    const terms = buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound }, []);
+    const roll = rollPool(effectiveStat(stat, own.base, own), own.skills(skill) ?? 0, sumModifiers(terms), rng);
+    const passed = checkAgainstDV(roll.total, dv);
+    return { dv, skill, dice, total: roll.total, passed, ...(passed ? {} : { damage: rollDice(dice.count, dice.sides, rng).total }) };
+  }
+
+  /** One hit on any combatant, written at once: only inside a SQLite transaction that a later throw rolls back. */
+  private land(campaignId: string, state: WorldState, target: CombatantView, hit: HitInput, rng?: RngFn): Partial<CombatResult> & { hp_after: number; death_save_required: boolean } {
+    if (target.kind === 'player') {
+      const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
+      applied.finalize();
+      return {
+        damage: applied.damage, hp_after: applied.outcome.hpAfter, critical_injury: applied.outcome.injury,
+        death_save_required: applied.outcome.hpAfter <= 0, ...(applied.stabilizationLost ? { stabilization_lost: true } : {}),
+      };
+    }
+    return this.encounters.withActiveNpc(campaignId, target.id, (row) => {
+      const { out, damage, update } = this.npcHit(row, hit, rng);
+      return { result: { damage, hp_after: out.hpAfter, critical_injury: out.injury, death_save_required: out.hpAfter <= 0 }, update };
+    });
   }
 
   /**
@@ -699,10 +908,17 @@ export class CombatService {
     // transaction; the weapon row is checked here for fast refusals and, like the armor penalty, re-read inside it
     let playerAttack: { baseStat: number; skills: SkillLookup; wound: WoundState; timed: TimedPenalty[] } | null = null;
     let weapon0: AttackWeapon | null = null;
-    if (attacker0.kind === 'player' || target0.kind === 'player') {
+    let npcDefender = npcSide;
+    if (attacker0.kind === 'player' || target0.kind === 'player' || attacker0.defense_spot !== null || target0.defense_spot !== null) {
       const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
-      if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
-      if (attacker0.kind === 'player') {
+      // #582: a drone attacks with its own weapons, through `defenseStrike` only
+      if (state.defenses?.some((d) => d.combatant?.id === attackerId && d.kind === 'active' && d.weapons !== undefined)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
+      npcDefender = (view) => this.npcDefender(campaignId, state, view);
+      if (attacker0.kind !== 'player') {
+        if (target0.kind !== 'player') CombatService.statOrThrow(attacker0.stats[statName]);
+      }
+      if ((attacker0.kind === 'player' || target0.kind === 'player') && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      if (attacker0.kind === 'player' && state.character) {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         if (req.weaponInventoryId !== undefined) {
           if (characterId === null) throw new NotFoundError('Inventory item');
@@ -727,72 +943,9 @@ export class CombatService {
       throw new ValidationError(RANGED_SKILL_ERROR);
     }
 
-    const aimed = location === 'head';
-    const requestTerms = req.modifiers ?? [];
-    type Side = { view: CombatantView; ref: number | null; dex: number | null; skills: SkillLookup; wound: WoundState | null; armorPenalty?: number };
-    type AttackerSide = { view: CombatantView; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality };
-    // Shared by both units: rolls, threshold, damage dice. Returns null dice on a miss.
-    const roll = (attacker: AttackerSide, defender: Side, dmg: { count: number; sides: number }) => {
-      const mode = defenseMode(attackKind, req.dodge, defender.ref);
-      if (mode === 'cannot_dodge') throw new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
-      if (mode === 'stat_missing') throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
-      let defenderDex = 0;
-      if (mode !== 'dv') defenderDex = CombatService.statOrThrow(defender.dex);
-      else if (req.dv === undefined) throw new ValidationError('dv is required for ranged attacks');
-
-      // #468/#470: provider terms (Aimed Shot, wound, quality) then the request terms; synchronous, inside the unit
-      const attackTerms = buildAppliedModifiers('attack', {
-        combatant: attacker.view, aimed, attackKind, wound: attacker.wound, weaponQuality: attacker.quality,
-      }, requestTerms);
-      const modifier = sumModifiers(attackTerms);
-      const pool = rollPool(attacker.stat, attacker.skill, modifier, rng);
-      let threshold: number;
-      let defense: DefenseResolution;
-      if (mode === 'dv') {
-        threshold = req.dv as number;
-        defense = { mode, dv: threshold };
-      } else {
-        const evasion = evasionLevel(defender.skills);
-        const defenseTerms = buildAppliedModifiers('defense', {
-          combatant: defender.view, aimed, attackKind, wound: defender.wound,
-        }, []);
-        const d = rollPool(defenderDex, evasion, sumModifiers(defenseTerms), rng);
-        threshold = d.total;
-        defense = {
-          mode, total: d.total, d10Roll: d.d10Roll, explodingD10: d.explodingD10, penaltyD10: d.penaltyD10,
-          stat: defenderDex, skill: evasion, applied_modifiers: defenseTerms,
-        };
-        if (defender.armorPenalty !== undefined) defense.armor_penalty = defender.armorPenalty;
-      }
-      const hit = checkAgainstDV(pool.total, threshold);
-      const attack: AttackResolution = {
-        hit,
-        rollResult: pool.total,
-        dv: threshold,
-        critical: pool.critical,
-        fumble: pool.fumble,
-        d10Roll: pool.d10Roll,
-        stat: attacker.stat,
-        skill: attacker.skill,
-        modifier,
-        applied_modifiers: attackTerms,
-        explodingD10: pool.explodingD10,
-        penaltyD10: pool.penaltyD10,
-      };
-      if (attacker.armorPenalty !== undefined) attack.armor_penalty = attacker.armorPenalty;
-      const base = { attack, defense, attacker_id: attackerId, target_id: targetId, target_kind: defender.view.kind };
-      return { ...base, dice: hit ? rollDamage(dmg.count, dmg.sides, rng) : null };
-    };
-    // #649: an NPC's STATs after its row's armor penalty (echoed only when it has one)
-    const npcStat = (view: CombatantView, name: 'REF' | 'DEX'): number | null => {
-      const base = view.stats[name];
-      return base === undefined ? null : effectiveStat(name, base, { armorPenalty: view.armor_penalty, timed: view.timed_penalties });
-    };
-    const npcPenalty = (view: CombatantView) => view.armor_penalty !== 0 ? view.armor_penalty : undefined;
-    const npcSide = (view: CombatantView): Side => ({
-      view, ref: npcStat(view, 'REF'), dex: npcStat(view, 'DEX'), skills: skillLookupFromMap(view.skills), wound: viewWound(view),
-      armorPenalty: npcPenalty(view),
-    });
+    const roll = (attacker: AttackerSide, defender: DefenderSide) => this.rollAttack(
+      attacker, defender, { attackKind, location, dodge: req.dodge, dv: req.dv, modifiers: req.modifiers }, rng,
+    );
     const npcAttacker = (view: CombatantView): AttackerSide => ({
       view,
       quality: CombatService.npcWeapon(view, attackKind)?.quality,
@@ -842,7 +995,7 @@ export class CombatService {
         } else {
           side = npcAttacker(attacker);
         }
-        const r = roll(side, npcSide(target), dmg);
+        const r = roll(side, npcDefender(target));
         // A Poor weapon jams on a natural 1, hit or miss (stored before the miss return)
         let jammedId: string | undefined;
         if (weaponRow !== null && weaponRow.weapon.quality === 'poor' && r.attack.fumble === true) {
@@ -860,9 +1013,10 @@ export class CombatService {
           common.jammed_inventory_id = jammedId;
         }
         if (npcJammed) common.weapon_jammed = true;
-        if (!r.dice) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
+        if (!r.attack.hit) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
 
-        const applied = this.npcHit(target, { kind: 'attack', damage: { rolls: r.dice.rolls, sides: dmg.sides }, location, attackKind }, rng);
+        const { rolls } = rollDamage(dmg.count, dmg.sides, rng);
+        const applied = this.npcHit(target, { kind: 'attack', damage: { rolls, sides: dmg.sides }, location, attackKind }, rng);
         const result: CombatResult = {
           ...common,
           damage: applied.damage,
@@ -886,39 +1040,23 @@ export class CombatService {
         CombatService.liveOrThrow(target);
         if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
 
-        // #470: the player defender's DEX and dodge REF after the worst worn-armor penalty; the wound term on defense
         const hp = this.getCharacterHp(state);
-        const wound = woundState(hp.current, hp.max);
-        const defenderCharacterId = this.campaignManager.getCampaignCharacterId(campaignId);
-        const armorPenalty = defenderCharacterId !== null ? this.inventoryService.getArmorPenalty(defenderCharacterId) : 0;
-        const timed = readTimedPenalties(state.character.timed_penalties);
-        const effective = (name: 'REF' | 'DEX'): number | null => {
-          const base = this.playerStat(state, name);
-          return base === null ? null : effectiveStat(name, base, { armorPenalty, wound, timed });
-        };
-        const defender: Side = {
-          view: target,
-          ref: effective('REF'),
-          dex: effective('DEX'),
-          skills: skillLookupFromList(this.playerSkillList(campaignId, state)),
-          wound,
-          armorPenalty,
-        };
         const side = npcAttacker(attacker);
-        const r = roll(side, defender, damage0);
+        const r = roll(side, this.characterSide(campaignId, state, target));
         const common = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
           target_kind: r.target_kind, hp_before: hp.current,
         };
-        if (!r.dice) {
+        if (!r.attack.hit) {
           // A miss changes nothing (updateJson rewrites the same content)
           result = { ...common, hp_after: hp.current, death_save_required: false };
           if (jamNpc(side, r.attack)) result.weapon_jammed = true;
           return state;
         }
 
+        const { rolls } = rollDamage(damage0.count, damage0.sides, rng);
         const applied = this.applyHitToPlayer(
-          campaignId, state, { kind: 'attack', damage: { rolls: r.dice.rolls, sides: damage0.sides }, location, attackKind }, rng,
+          campaignId, state, { kind: 'attack', damage: { rolls, sides: damage0.sides }, location, attackKind }, rng,
         );
         result = {
           ...common,

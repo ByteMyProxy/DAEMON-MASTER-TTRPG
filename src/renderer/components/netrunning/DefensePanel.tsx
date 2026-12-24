@@ -41,17 +41,20 @@ export function DefensePanel({ campaignId }: { campaignId: string }) {
     <section aria-label="Defenses" className="flex flex-col gap-1.5 rounded-sm border border-[#152233] bg-[#0B1826] px-3 py-2 text-xs text-[#8BBFD4]">
       <h3 className="font-['Rajdhani',sans-serif] font-semibold uppercase tracking-[0.15em] text-[#00BFFF]">Defenses</h3>
       {defenses.map((d) => (
-        <div key={`${d.architecture}/${d.id}`} className="flex flex-wrap items-center gap-1.5">
+        <div key={`${d.architecture}/${d.id}`} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <span className="text-[#D4EEF8]">{d.name}</span>
           <span title={d.problem}>{defenseLine(d, d.controller)}</span>
           {d.can_counter && <button type="button" className={BUTTON} disabled={loading || noTime !== undefined} title={noTime} aria-label={`Counter ${d.name}`} onClick={() => void act(d, 'counter')}>Counter</button>}
           {d.controller === 'agent' && DEFENSE_BUTTONS.map(({ order, label }) => orderProblem(d, order) === null && (
             <button key={order} type="button" className={BUTTON} disabled={loading} aria-label={`${label} ${d.name}`} onClick={() => void act(d, order)}>{label}</button>
           ))}
+          {d.weapons && <span className="w-full break-words">{d.weapons.map((w) => (w.ammo === undefined ? w.name : `${w.name} (${w.ammo} left)`)).join(', ')}</span>}
+          {d.said && <span className="w-full break-words text-[#D4EEF8]">{d.said}</span>}
+          {d.ready && <span className="w-full">Make its attack in the Attack form of the Combat window: choose it as the attacker.</span>}
         </div>
       ))}
       {defenses.some((d) => d.can_counter) && <p>Countering takes Electronics/Security Tech and minutes of work, so not during a run or a fight. After a failure, try again only when your chances have improved.</p>}
-      {defenses.some((d) => d.controller === 'agent') && <p>By Agent: an Action, within 6 m of an access point. Tell the GM in chat what you use it on.</p>}
+      {defenses.some((d) => d.controller === 'agent') && <p>By Agent: an Action, within 6 m of an access point. {defenses.some((d) => d.controller === 'agent' && !d.weapons) && 'Tell the GM in chat what you use it on.'}</p>}
       <RollFeedback block={roll} outcome={['COUNTERED', 'IT HOLDS']} />
       {error && <span role="alert" className="text-[#FF2040]">{error}</span>}
     </section>

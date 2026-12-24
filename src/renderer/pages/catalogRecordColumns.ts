@@ -69,7 +69,7 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'Name', field: 'name', tone: 'name' },
     { header: 'Holds', field: 'text', tone: 'text', text: rec => (rec.kind === 'difficulty'
       ? `DV ${rec.dv}, Interface ${rec.rank}${rec.risky_rank === undefined ? '' : ` (risky at ${rec.risky_rank} or less)`}`
-      : typeof rec.text === 'string' ? rec.text : '') },
+      : typeof rec.text === 'string' ? rec.text : typeof rec.data === 'string' ? `${rec.kind} Defense: ${rec.data}` : '') },
   ]],
 ]);
 
