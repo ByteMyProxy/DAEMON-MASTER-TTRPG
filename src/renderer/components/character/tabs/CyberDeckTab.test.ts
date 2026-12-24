@@ -77,6 +77,7 @@ describe('CyberDeck tab', () => {
     items = [items[0], items[1], row('b', WALL, { installed_on: 'd' })];
     await click('1 hour passes');
     expect(post.mock.calls).toEqual([['/api/game/pass-time', { campaign_id: 'c', hours: 1 }]]);
+    expect(vi.mocked(apiClient.get).mock.calls.map(([u]) => u)).toContain('/api/game/combat-status/c'); // an hour also ends a lowered STAT (#570)
     expect(text()).toContain('Removing: 1 hour left');
     expect(button('Uninstall')).toBeDefined();
   });

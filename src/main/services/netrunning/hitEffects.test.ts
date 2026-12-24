@@ -4,13 +4,13 @@ import { describe, it, expect } from 'vitest';
 import { mergeHitEffects } from './hitEffects.js';
 import type { NetStatusEffect } from '../../../shared/types/netrun.js';
 
-const INT = (value: number): NetStatusEffect => ({ type: 'stat_penalty', value, source: 'ice-1-0:INT' });
+const SLIDE = (value: number): NetStatusEffect => ({ type: 'slide_penalty', value, source: 'ice-1-0' });
 
 describe('mergeHitEffects (#387)', () => {
-  it('Liche INT 3 + INT 2 -> 3 (never weaker); then + INT 5 -> 5', () => {
-    const once = mergeHitEffects([INT(3)], [INT(2)]);
-    expect(once).toEqual([INT(3)]);
-    expect(mergeHitEffects(once, [INT(5)])).toEqual([INT(5)]);
+  it('one source: 3 + 2 -> 3 (never weaker); then + 5 -> 5', () => {
+    const once = mergeHitEffects([SLIDE(3)], [SLIDE(2)]);
+    expect(once).toEqual([SLIDE(3)]);
+    expect(mergeHitEffects(once, [SLIDE(5)])).toEqual([SLIDE(5)]);
   });
 
   it('two Skunk sources are both kept; a repeat from one leaves 2 entries of value 2', () => {
@@ -31,17 +31,17 @@ describe('mergeHitEffects (#387)', () => {
   });
 
   it('duplicates inside incoming and inside existing collapse to one entry each', () => {
-    expect(mergeHitEffects([], [INT(2), INT(4)])).toEqual([INT(4)]);
-    expect(mergeHitEffects([INT(4), INT(1)], [])).toEqual([INT(4)]);
+    expect(mergeHitEffects([], [SLIDE(2), SLIDE(4)])).toEqual([SLIDE(4)]);
+    expect(mergeHitEffects([SLIDE(4), SLIDE(1)], [])).toEqual([SLIDE(4)]);
   });
 
   it('first-occurrence order is kept; different types with the same source stay separate; inputs are not mutated', () => {
     const fire: NetStatusEffect = { type: 'cyberdeck_fire', value: 2, source: 'ice-0-0' };
     const slide: NetStatusEffect = { type: 'slide_penalty', value: 2, source: 'ice-0-0' };
-    const existing = [slide, INT(2)];
-    const incoming = [fire, INT(6)];
+    const existing = [slide, SLIDE(2)];
+    const incoming = [fire, SLIDE(6)];
     const before = structuredClone({ existing, incoming });
-    expect(mergeHitEffects(existing, incoming)).toEqual([slide, INT(6), fire]);
+    expect(mergeHitEffects(existing, incoming)).toEqual([slide, SLIDE(6), fire]);
     expect({ existing, incoming }).toEqual(before);
   });
 });

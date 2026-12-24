@@ -300,13 +300,19 @@ describe('inventory weapons and derived STATs (#470)', () => {
 
   it('effectiveStatLine names the base, the armor penalty and the wound', () => {
     const status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> = {
-      effective_stats: { REF: 4, DEX: 2, MOVE: 3, EMP: 5, BODY: 6 }, armor_penalty: -4, wound_state: 'serious', wound_penalty: -2,
+      effective_stats: { INT: 5, REF: 4, DEX: 2, MOVE: 3, EMP: 5, BODY: 6 }, armor_penalty: -4, wound_state: 'serious', wound_penalty: -2,
     };
     expect(effectiveStatLine(status, { REF: 8, DEX: 6, MOVE: 7 }))
       .toBe('REF 4 (8, armor -4) · DEX 2 (6, armor -4) · MOVE 3 (7, armor -4) · Seriously Wounded -2 to Actions');
-    expect(effectiveStatLine({ effective_stats: { REF: 8, DEX: 6, MOVE: null, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'full', wound_penalty: 0 },
+    expect(effectiveStatLine({ effective_stats: { INT: 5, REF: 8, DEX: 6, MOVE: null, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'full', wound_penalty: 0 },
       { REF: 8, DEX: 6 })).toBe('REF 8 · DEX 6');
-    expect(effectiveStatLine({ effective_stats: { REF: 8, DEX: 6, MOVE: 1, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'mortal', wound_penalty: -4 },
+    // #570: only the STAT it lowered names the Black ICE
+    const p = { value: 3, source: 'net/ice-0-0' };
+    expect(effectiveStatLine({ effective_stats: { INT: 5, REF: 8, DEX: 6, MOVE: 4, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'full', wound_penalty: 0,
+      timed_penalties: [{ ...p, stat: 'MOVE', label: '[EXAMPLE] Scorpion' }] }, { REF: 8, DEX: 6, MOVE: 7 })).toBe('REF 8 · DEX 6 · MOVE 4 (7, [EXAMPLE] Scorpion -3)');
+    expect(effectiveStatLine({ effective_stats: { INT: 5, REF: 3, DEX: 6, MOVE: null, EMP: 5, BODY: 6 }, armor_penalty: -2, wound_state: 'full', wound_penalty: 0,
+      timed_penalties: [{ ...p, stat: 'REF', label: '[EXAMPLE] Liche' }] }, { REF: 8, DEX: 8 })).toBe('REF 3 (8, [EXAMPLE] Liche -3, armor -2) · DEX 6 (8, armor -2)');
+    expect(effectiveStatLine({ effective_stats: { INT: 5, REF: 8, DEX: 6, MOVE: 1, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'mortal', wound_penalty: -4 },
       { REF: 8, DEX: 6, MOVE: 4 })).toBe('REF 8 · DEX 6 · MOVE 1 (4, Mortally Wounded) · Mortally Wounded -4 to Actions');
   });
 });

@@ -368,7 +368,7 @@ describe('a fire after the run (Core PDF p.207)', () => {
 
 it('a full effect list never blocks a Turn: the fire, the lock and the NET Action penalty stay', async () => {
   const id = await dive(['1', node('hellhound'), node('kraken'), node('wisp')]);
-  await setRun(id, { status_effects: Array.from({ length: 20 }, (_, i) => ({ type: 'stat_penalty' as const, value: 1, source: `old-${i}:INT` })) });
+  await setRun(id, { status_effects: Array.from({ length: 20 }, (_, i) => ({ type: 'slide_penalty' as const, value: 1, source: `old-${i}` })) });
   const s = await service.endTurn(id, strikes(1));
   expect(s.status_effects).toHaveLength(20);
   expect(types(s).slice(0, 3)).toEqual(['cyberdeck_fire', 'movement_locked', 'net_actions_penalty']);

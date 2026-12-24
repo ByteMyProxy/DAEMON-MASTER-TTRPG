@@ -359,7 +359,7 @@ export function weaponChoiceLabel(w: InventoryWeaponStatus): string {
  * to Actions`. A STAT equal to its base prints alone; a missing effective STAT is left out.
  */
 export function effectiveStatLine(
-  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'>,
+  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties'>>,
   base: Readonly<Partial<Record<'REF' | 'DEX' | 'MOVE', number>>>,
 ): string {
   const parts: string[] = [];
@@ -367,7 +367,8 @@ export function effectiveStatLine(
     const eff = status.effective_stats?.[name];
     if (eff === null || eff === undefined) continue;
     const b = base[name];
-    const why: string[] = [];
+    // #570: each STAT names only what lowered it
+    const why = (status.timed_penalties ?? []).filter((p) => p.stat === name).map((p) => `${p.label} -${p.value}`);
     if (status.armor_penalty !== 0) why.push(`armor ${status.armor_penalty}`);
     if (name === 'MOVE' && status.wound_state === 'mortal') why.push('Mortally Wounded');
     parts.push(b !== undefined && b !== eff ? `${name} ${eff} (${b}, ${why.join(', ')})` : `${name} ${eff}`);

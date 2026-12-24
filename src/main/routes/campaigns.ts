@@ -160,8 +160,9 @@ router.post(
       // The library copy starts fresh: the running Death Save penalty belongs to the campaign's
       // current dying state and is not exported. A legacy `death_save` above BODY (from the old
       // per-failure increment) is clamped to BODY as raised by the working implants (#487).
-      const exported: CyberpunkCharacter & { death_save_penalty?: unknown } = { ...character };
+      const exported: CyberpunkCharacter & { death_save_penalty?: unknown; timed_penalties?: unknown } = { ...character };
       delete exported.death_save_penalty;
+      delete exported.timed_penalties; // #570: an hour of the campaign's own time
       if (typeof exported.death_save === 'number') {
         const body = exported.stats?.BODY;
         const rowId = svc.campaignManager.getCampaignCharacterId(campaignId);
