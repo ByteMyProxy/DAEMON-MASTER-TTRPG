@@ -8,6 +8,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { InventoryService, type InventoryItem } from './InventoryService.js';
 import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
+import { SYN_HARDWARE } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { getDataDir } from '../../utils/dataDir.js';
 
 const CW = { humanity_loss: '1d6', cost: 100, install: 'clinic', type: 'cyberlimbs' };
@@ -21,6 +22,7 @@ const PROGRAMS = [
   { ...P, name: 'Other Deck', type: 'cyberdeck', class: 'Cyberdeck', cost: 200, slots: 4 },
   { ...P, name: 'Lamp', type: 'booster', class: 'Booster', cost: 20, slot_cost: 1, stats: { atk: 0, def: 0, rez: 7 } },
   { ...P, name: 'Hound', type: 'black_ice', class: 'Anti-Personnel Black ICE', cost: 50, slot_cost: 2, stats: { per: 1, spd: 1, atk: 1, def: 1, rez: 9 } },
+  SYN_HARDWARE.drive, SYN_HARDWARE.lock,
 ];
 
 let root: string;
@@ -56,7 +58,7 @@ const buy = (name: string, quantity = 1, who = c, category = 'programs'): string
   svc.checkout(who, [{ itemKey: `${category}:${name}`, quantity }], 'street').items[0].id;
 const all = (who = c) => svc.getInventory(who);
 const row = (id: string): InventoryItem | undefined => all().find((r) => r.id === id);
-const data = (id: string) => JSON.parse(row(id)!.item_data) as { installed_on?: string; deck_job?: { kind: string }; in_cyberarm?: string };
+const data = (id: string) => JSON.parse(row(id)!.item_data) as { installed_on?: string; deck_job?: { kind: string }; in_cyberarm?: string; locked_to?: string; saved_on?: string };
 /** Installed and its hour over. */
 const ready = (id: string, deck: string) => { svc.installProgram(c, id, deck); svc.passDeckHours(c, Infinity); };
 
@@ -251,5 +253,89 @@ describe('a cyberdeck in a Cyberarm (Core PDF p.364-365)', () => {
     svc.uninstallCyberware(c, opt);
     expect(row(deck)).toBeUndefined();
     expect(row(left.deck)).toBeDefined();
+  });
+});
+
+describe('cyberdeck hardware (#571, Core PDF p.209)', () => {
+  const [DRIVE, LOCK] = [SYN_HARDWARE.drive.name, SYN_HARDWARE.lock.name];
+  const put = (id: string, itemData: object, equipped = 0) =>
+    db.getDatabase().prepare('UPDATE character_inventory SET item_data = ?, equipped = ? WHERE id = ?').run(JSON.stringify(itemData), equipped, id);
+  /** A deck whose Backup Drive holds a program. */
+  const saved = () => {
+    const deck = buy('Small Deck');
+    const [drive, lamp] = [buy(DRIVE), buy('Lamp')];
+    ready(drive, deck);
+    put(lamp, { ...data(lamp), saved_on: drive });
+    return { deck, drive, lamp };
+  };
+
+  it('a saved program cannot be sold or installed as it is', () => {
+    const { deck, lamp } = saved();
+    expect(() => svc.sellItem(c, lamp)).toThrow(DECK_ERRORS.IN_BACKUP);
+    expect(() => svc.installProgram(c, lamp, deck)).toThrow(DECK_ERRORS.IN_BACKUP);
+  });
+
+  it('taking the drive out erases it once the hour is over; calling that off does not', () => {
+    const { deck, drive, lamp } = saved();
+    svc.uninstallProgram(c, drive);
+    svc.installProgram(c, drive, deck);
+    svc.passDeckHours(c, 5);
+    expect(row(lamp)).toBeDefined();
+    svc.uninstallProgram(c, drive);
+    expect(row(lamp)).toBeDefined();
+    svc.passDeckHours(c, 1);
+    expect(row(lamp)).toBeUndefined();
+    expect(row(drive)!.equipped).toBe(0);
+  });
+
+  it.each(['deck', 'drive'] as const)('selling the %s erases it too', (what) => {
+    const all3 = saved();
+    svc.sellItem(c, all3[what]);
+    expect(row(all3.lamp)).toBeUndefined();
+  });
+
+  it('a clone\'s drive holds the clone\'s program', () => {
+    const { lamp } = saved();
+    const to = character(true);
+    svc.cloneInventory(c, to);
+    const theirs = all(to);
+    const drive = theirs.find((r) => r.item_name === DRIVE)!;
+    expect(theirs.filter((r) => r.item_name === 'Lamp').map((r) => JSON.parse(r.item_data).saved_on)).toEqual([drive.id]);
+    expect(row(lamp)).toBeDefined();
+  });
+
+  it('a DNA Lock answers to who installed it when its hour is over, or at once outside a campaign', () => {
+    const deck = buy('Small Deck');
+    const lock = buy(LOCK);
+    svc.installProgram(c, lock, deck);
+    expect(data(lock).locked_to).toBeUndefined();
+    svc.passDeckHours(c, 1);
+    expect(data(lock).locked_to).toBe(c);
+    const lamp = buy('Lamp');
+    ready(lamp, deck); // its owner goes on working on the deck
+    expect(data(lamp).installed_on).toBe(deck);
+    const other = character(false);
+    const theirs = buy(LOCK, 1, other);
+    svc.installProgram(other, theirs, buy('Small Deck', 1, other));
+    expect(JSON.parse(all(other).find((r) => r.id === theirs)!.item_data).locked_to).toBe(other);
+  });
+
+  it('nobody else installs or uninstalls anything on that deck, the lock included', () => {
+    const deck = buy('Small Deck');
+    const lock = buy(LOCK);
+    ready(lock, deck);
+    put(lock, { ...data(lock), locked_to: randomUUID() }, 1);
+    expect(() => svc.installProgram(c, buy('Lamp'), deck)).toThrow(DECK_ERRORS.DECK_LOCKED);
+    expect(() => svc.uninstallProgram(c, lock)).toThrow(DECK_ERRORS.DECK_LOCKED);
+    for (const id of [deck, lock]) expect(() => svc.sellItem(c, id)).toThrow(DECK_ERRORS.DECK_LOCKED);
+    // Nor does it go into a cyberarm, where taking the option out would free what is on it
+    svc.installCyberware(c, buy('Cyberarm', 1, c, 'cyberware'), 'left', 'average');
+    expect(() => svc.installCyberware(c, buy('Cyberdeck', 1, c, 'cyberware'), 'left', 'average')).toThrow(DECK_ERRORS.DECK_LOCKED);
+    expect(row(deck)).toBeDefined();
+  });
+
+  it('a purchase never brings a link or an owner along', () => {
+    expect(data(buy(LOCK))).not.toHaveProperty('locked_to');
+    expect(data(buy('Lamp'))).not.toHaveProperty('saved_on');
   });
 });

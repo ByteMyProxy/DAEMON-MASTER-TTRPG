@@ -23,7 +23,7 @@ import { isPatronInstall } from './patron.js';
 import { guidedMethod } from './creationMethods.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { humanityLossAverage } from '../rules/humanity.js';
-import { deckSlots, isArmDeckOption, slotCostOf } from '../netrunning/deck.js';
+import { deckSlots, fitsSuit, isArmDeckOption, slotCostOf, wearsSuit } from '../netrunning/deck.js';
 import type { NetrunnerProgram } from '../types/gamedata.js';
 import type { KitItem } from './roleKits.js';
 import type { CharacterArmor, CyberpunkCharacter, GearItem } from '../types/character.js';
@@ -460,7 +460,7 @@ export function armDecksMissing(purchases: readonly ResolvedPurchase[]): number 
 /**
  * The first catalog deck bought is equipped; then catalog programs and hardware (not decks, not unpriced), in payload
  * order, are installed on it while they fit its slots (p.197, p.209), one more in a Cyberarm (p.365). A Demon never
- * fits (p.205). With no deck, or one without slot data, nothing is loaded. Returns a new array.
+ * fits (p.205). A worn Bodyweight Suit holds one 1-slot piece of hardware (p.350). With no deck, or one without slot data, nothing is loaded. Returns a new array.
  */
 export function loadDeck(purchases: readonly ResolvedPurchase[]): ResolvedPurchase[] {
   const deckIndex = purchases.findIndex(isDeck);
@@ -468,10 +468,13 @@ export function loadDeck(purchases: readonly ResolvedPurchase[]): ResolvedPurcha
   const deck = purchases[deckIndex];
   const slots = deckSlots(deck.catalogItem as unknown as NetrunnerProgram, deck.inArm !== undefined) ?? 0;
   let used = 0;
+  let suit = wearsSuit(purchases.map((p) => ({ item_category: p.category, item_key: p.key, item_name: p.name, item_data: p.itemJson, equipped: p.equipped })));
   return purchases.map((p, i) => {
     if (i === deckIndex) return { ...p, equipped: 1 };
     if (!isProgramsRow(p) || isDeck(p) || p.catalogItem!.type === 'demon') return p;
-    const cost = slotCostOf(p.catalogItem!);
+    const held = suit && fitsSuit(p.catalogItem!);
+    if (held) suit = false;
+    const cost = held ? 0 : slotCostOf(p.catalogItem!);
     if (used + cost > slots) return p;
     used += cost;
     return { ...p, equipped: 1, onDeck: deckIndex };

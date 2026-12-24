@@ -7,15 +7,19 @@ import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
-import { DECK_ERRORS, deckSlots, loadedRows, ownedDecks, pickDeck, whileTheyFit, type DeckRow } from '../../../shared/netrunning/deck.js';
+import {
+  DECK_ERRORS, deckData, deckSlots, fitsSuit, installOf, loadedRows, ownedDecks, pickDeck, rowSlotCost, slotsUsed, wearsSuit, whileTheyFit, type DeckRow, type OwnedDeck,
+} from '../../../shared/netrunning/deck.js';
+import { foreignLocks, pieceThat, readHardware, savedOnDeck } from '../../../shared/netrunning/hardware.js';
 import { catalogProgramOf } from '../inventory/InventoryService.js';
 import { BLACK_ICE_DATA_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete } from '../../../shared/data/iceStats.js';
 import { pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, pickUsableIceType, deriveActivePrograms, type IceStatsMode } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
+import type { SkillRollResponse } from '../../../shared/types/combat.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE } from '../../../shared/types/netrun.js';
-import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
+import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
@@ -31,7 +35,7 @@ import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
   NETRUN_ERRORS, activationProblem, deactivationProblem, depthDelta, encounteredIce, freshForRound, iceInReach, interfaceRank, isBurning, isLocked, netActionsForRank,
-  netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, type ProgramTarget,
+  MAX_PROGRAMS, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
@@ -76,6 +80,9 @@ const LOG_LINE_MAX = 500;
 /** The schema's `status_effects` maximum. */
 const MAX_STATUS_EFFECTS = 20;
 const MEAT_LOG = 'MEAT ACTION: no NET Actions this Turn';
+/** What a Backup Drive takes in (Core PDF p.209), by catalog type. */
+const SAVABLE: ReadonlySet<string | undefined> = new Set(['attacker', 'defender', 'booster']);
+const LOCK_SKILL = 'Electronics/Security Tech';
 const FIRE_OUT_LOG = 'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)';
 
 const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
@@ -404,10 +411,15 @@ export class NetrunningService {
         if (node) node.pursuing = true;
       }
     }
+    // Before #571 hardware was in the list of programs
+    const all = withProgramIds(state.programs ?? []);
+    const moved = all.filter((p) => p.type === 'hardware')
+      .map((p): NetHardware => ({ name: p.name, slots: p.slots ?? 1, ...(p.item_id === undefined ? {} : { item_id: p.item_id }) }));
     return {
       ...state,
       floors,
-      programs: withProgramIds(state.programs ?? []),
+      programs: all.filter((p) => p.type !== 'hardware'),
+      hardware: [...(state.hardware ?? []), ...moved].slice(0, MAX_PROGRAMS),
       brain_damage: state.brain_damage ?? 0,
       pursuing_ice: this.pursuingNames(floors),
       scouted_floors: state.scouted_floors ?? [],
@@ -770,21 +782,36 @@ Return ONLY the JSON array, no markdown fences.`;
     campaignId: string, state: WorldState, netrun: NetrunState, ice: ICENode, nextTurn: number, prefix?: string, rng?: RngFn, targetId?: string,
   ): NetrunState {
     const hit = this.applyICEHitEffect(ice, netrun.programs, nextTurn, rng, targetId);
-    hit.updatedPrograms.forEach((p, i) => {
-      if (p.status === 'destroyed' && netrun.programs[i].status !== 'destroyed') this.loseProgram(campaignId, state, netrun, p);
+    const saved: ActiveProgram[] = [];
+    const programs = hit.updatedPrograms.filter((p, i) => {
+      const before = netrun.programs[i];
+      if (p.status !== 'destroyed' || before.status === 'destroyed') return true;
+      if (this.saveProgram(campaignId, netrun, before)) {
+        saved.push(before);
+        hit.logLines.push(`${p.name} is saved in the Backup Drive`);
+        return false;
+      }
+      this.loseProgram(campaignId, state, netrun, p);
+      return true;
     });
     const source = this.nodeId(ice);
     if (hit.lowered.length > 0) this.lowerStats(state, netrun, ice, source, hit.lowered, hit.logLines);
     const burning = netrun.status_effects.some((e) => e.type === 'cyberdeck_fire');
-    const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines, hit.updatedPrograms);
+    const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines, programs);
+    const insulation = pieceThat(netrun.hardware, 'insulated', this.program);
+    const effects = hit.statusEffects.filter((e) => e.type !== 'cyberdeck_fire' || !(insulation || burning));
+    if (insulation && hit.statusEffects.some((e) => e.type === 'cyberdeck_fire')) hit.logLines.push(`${insulation.name}: the cyberdeck does not catch fire`);
+    const barrier = hit.forceJackOut && netrun.active ? pieceThat(netrun.hardware, 'stays', this.program) : undefined;
+    if (barrier) hit.logLines.push(`${barrier.name}: no forced Jack Out`);
     const after: NetrunState = {
       ...netrun,
-      programs: hit.updatedPrograms,
+      programs,
+      ...(saved.length > 0 ? { saved_programs: [...(netrun.saved_programs ?? []), ...saved] } : {}),
       brain_damage: NetrunningService.addToTally(netrun.brain_damage, damage),
-      status_effects: capEffects(mergeHitEffects(netrun.status_effects, burning ? hit.statusEffects.filter((e) => e.type !== 'cyberdeck_fire') : hit.statusEffects)),
+      status_effects: capEffects(mergeHitEffects(netrun.status_effects, effects)),
       encounter_log: [...netrun.encounter_log, ...(prefix === undefined ? hit.logLines : [`${prefix}: ${hit.logLines.join(' | ')}`])],
     };
-    return hit.forceJackOut && netrun.active ? this.leaveUnsafely(campaignId, state, after, rng, source) : after;
+    return hit.forceJackOut && netrun.active && !barrier ? this.leaveUnsafely(campaignId, state, after, rng, source) : after;
   }
 
   /** #570: a lowered STAT is on the character: it lasts an hour, whatever happens to the run or the Black ICE. Changes `state`. */
@@ -900,7 +927,7 @@ Return ONLY the JSON array, no markdown fences.`;
       }
       case 'asp': {
         // Destroys a random installed program — no brain damage
-        const installed = updatedPrograms.filter(p => p.status !== 'destroyed' && p.type !== 'hardware'); // Derezzed is still installed (p.202)
+        const installed = updatedPrograms.filter(p => p.status !== 'destroyed'); // Derezzed is still installed (p.202)
         if (installed.length > 0) {
           const target = pickRandom(installed);
           updatedPrograms = updatedPrograms.map(p => p.id === target.id ? { ...p, status: 'destroyed' as const } : p);
@@ -1171,10 +1198,10 @@ Return ONLY the JSON array, no markdown fences.`;
     }
   }
 
-  private derivePrograms(items: readonly (string | { name: string; item_id: string })[]): ActiveProgram[] {
-    const { programs, unknown } = deriveActivePrograms(items, n => this.gameDataService.getProgramByName(n));
+  private derivePrograms(items: readonly (string | { name: string; item_id: string })[]): { programs: ActiveProgram[]; hardware: NetHardware[] } {
+    const { programs, hardware, unknown } = deriveActivePrograms(items, n => this.gameDataService.getProgramByName(n));
     if (unknown > 0) console.warn(`[NetrunningService] ${unknown} program(s) not in the catalog; not loaded`);
-    return programs;
+    return { programs, hardware };
   }
 
   /** The catalog program row a `programs:<name>` inventory key resolves to (S2: never by name; `unpriced:` never resolves). */
@@ -1186,15 +1213,36 @@ Return ONLY the JSON array, no markdown fences.`;
   /**
    * #567: the owned deck a character jacks in with (`wanted` is its row id or name, else the single equipped one, else the only
    * one) and what is installed on it. A copy whose hour has not passed is not loaded; nor is what does not fit its slots.
+   * `saved` is what its Backup Drives already hold; `suit`: a worn Bodyweight Suit holds one piece of hardware (#571).
    */
-  private inventoryDeck(rows: readonly DeckRow[], wanted?: string): { id: string; name: string; slots: number; programs: { name: string; item_id: string }[] } {
+  private inventoryDeck(rows: readonly DeckRow[], characterId: string, wanted?: string) {
     const programOf = catalogProgramOf(this.gameDataService);
-    const deck = pickDeck(ownedDecks(rows, programOf, cachedCyberwareLookup(this.gameDataService.getCyberware())), wanted);
+    const deck = pickDeck(this.decksOf(rows), wanted);
     if (!deck) throw new ConflictError(NETRUN_ERRORS.NO_DECK);
+    if (foreignLocks(rows, deck.row.id, characterId, programOf).length > 0) throw new ConflictError(DECK_ERRORS.DECK_LOCKED);
     if (deck.slots === null) throw new ConflictError(DECK_ERRORS.NO_SLOT_DATA);
     // The catalog spelling, so derivePrograms' exact-name lookup finds the row the key resolved to
-    const programs = loadedRows(rows, deck, programOf).map((r) => ({ name: programOf(r)!.name, item_id: r.id }));
-    return { id: deck.row.id, name: deck.row.item_name, slots: deck.slots, programs };
+    const named = (list: readonly DeckRow[]) => list.map((r) => ({ name: programOf(r)!.name, item_id: r.id }));
+    return {
+      id: deck.row.id, name: deck.row.item_name, slots: deck.slots, suit: wearsSuit(rows), programs: named(loadedRows(rows, deck, programOf)),
+      saved: named(savedOnDeck(rows, deck.row.id, programOf).filter((r) => programOf(r) !== undefined).slice(0, MAX_PROGRAMS)),
+    };
+  }
+
+  private decksOf(rows: readonly DeckRow[]): OwnedDeck[] {
+    return ownedDecks(rows, catalogProgramOf(this.gameDataService), cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  /** The inventory rows a run and its deck are about. */
+  private deckRows(characterId: string): DeckRow[] {
+    return this.db.getDatabase()
+      .prepare("SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category IN ('cyberware', 'gear', 'programs', 'armor')")
+      .all(characterId) as DeckRow[];
+  }
+
+  private placeRow(characterId: string, id: string, equipped: 0 | 1, itemData: string): void {
+    this.db.getDatabase().prepare("UPDATE character_inventory SET equipped = ?, slot = NULL, item_data = ? WHERE id = ? AND character_id = ? AND item_category = 'programs'")
+      .run(equipped, itemData, id, characterId);
   }
 
   /**
@@ -1209,12 +1257,10 @@ Return ONLY the JSON array, no markdown fences.`;
     const sheet = interfaceRank(row ? parseJsonObject(row.data) : state.character);
     if ('error' in sheet) throw new ConflictError(sheet.error);
     if (!row) return { runnerId: undefined, rank: sheet.rank, owned: null, seesMeatspace: true };
-    const rows = this.db.getDatabase()
-      .prepare("SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category IN ('cyberware', 'gear', 'programs')")
-      .all(row.id) as DeckRow[];
+    const rows = this.deckRows(row.id);
     const kit = netrunningKit(rows, cachedCyberwareLookup(this.gameDataService.getCyberware()));
     if (kit.error) throw new ConflictError(kit.error);
-    return { runnerId: row.id, rank: sheet.rank, owned: this.inventoryDeck(rows, wantedDeck), seesMeatspace: kit.seesMeatspace };
+    return { runnerId: row.id, rank: sheet.rank, owned: this.inventoryDeck(rows, row.id, wantedDeck), seesMeatspace: kit.seesMeatspace };
   }
 
   /**
@@ -1307,6 +1353,7 @@ Return ONLY the JSON array, no markdown fences.`;
       ...next,
       net_actions_remaining: Math.max(2, next.net_actions_per_turn - penalty),
       programs: next.programs.map(freshForRound),
+      ...(next.saved_programs ? { saved_programs: next.saved_programs.map(freshForRound) } : {}),
       encounter_log: !next.active ? next.encounter_log : [
         ...next.encounter_log,
         ...(penalty > 0 ? [`NET ACTIONS PENALTY: -${penalty} this turn (Wisp effect, min 2)`] : []),
@@ -1336,8 +1383,25 @@ Return ONLY the JSON array, no markdown fences.`;
 
   /** One Rezzed program at random, the prey of Anti-Program Black ICE (Core PDF p.206, FAQ p.9). */
   private runningProgram(programs: readonly ActiveProgram[], rng?: RngFn): ActiveProgram | undefined {
-    const running = programs.filter((p) => p.status === 'rezzed' && p.type !== 'hardware' && (p.rez?.current ?? 0) > 0);
+    const running = programs.filter((p) => p.status === 'rezzed' && (p.rez?.current ?? 0) > 0);
     return running.length > 0 ? running[(rng ?? defaultRng)(0, running.length - 1)] : undefined;
+  }
+
+  /**
+   * #571: a Backup Drive takes in a program at the moment something would Destroy it (Core PDF p.209). Its row stays in the
+   * inventory, off the deck. False: it is lost. Without a character row only the run holds it.
+   */
+  private saveProgram(campaignId: string, netrun: NetrunState, program: ActiveProgram): boolean {
+    const drive = pieceThat(netrun.hardware, 'saves', this.program);
+    if (!drive || !SAVABLE.has(this.program(program.name)?.type) || (netrun.saved_programs?.length ?? 0) >= MAX_PROGRAMS) return false;
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) return true;
+    if (characterId !== netrun.runner_id) return false;
+    const rows = this.deckRows(characterId);
+    const [row, driveRow] = [program.item_id, drive.item_id].map((id) => rows.find((r) => r.id === id));
+    if (!row || !driveRow || installOf(driveRow)?.deck !== netrun.deck) return false;
+    this.placeRow(characterId, row.id, 0, deckData(row.item_data, { saved_on: driveRow.id }));
+    return true;
   }
 
   /**
@@ -1552,13 +1616,22 @@ Return ONLY the JSON array, no markdown fences.`;
     }));
   }
 
-  private fitting(programs: ActiveProgram[], slots: number | null): ActiveProgram[] {
-    return slots === null ? programs : whileTheyFit(programs, slots, (p) => p.slots ?? 1);
+  /** What a jack-in loads, with an id for each copy. The inventory's deck is within its slots already. */
+  private loadDeck(load: { slots: number | null; programs: readonly (string | { name: string; item_id: string })[]; saved?: readonly { name: string; item_id: string }[]; suit?: boolean }) {
+    const inDrive = new Set(load.saved?.map((s) => s.item_id));
+    const all = this.derivePrograms([...load.programs, ...(load.saved ?? [])]);
+    const [saved, programs] = [true, false].map((held) => all.programs.filter((p) => (p.item_id !== undefined && inDrive.has(p.item_id)) === held));
+    if (load.saved === undefined) {
+      const fits = new Set<object>(whileTheyFit([...programs, ...all.hardware], load.slots ?? Infinity, (p) => p.slots ?? 1));
+      return { saved, programs: programs.filter((p) => fits.has(p)), hardware: all.hardware.filter((h) => fits.has(h)) };
+    }
+    const held = load.suit ? all.hardware.find((h) => fitsSuit({ type: 'hardware', slot_cost: h.slots })) : undefined;
+    return { saved, programs, hardware: all.hardware.map((h): NetHardware => (h === held ? { ...h, in_suit: true } : h)) };
   }
 
   /** A campaign without a character row has no inventory: its stored loadout, else the sheet's gear. Slots are null when the deck is unknown. */
   private legacyDeck(
-    state: WorldState, wanted: string | undefined, kept: readonly ActiveProgram[] | undefined,
+    state: WorldState, wanted: string | undefined, kept: readonly { name: string }[] | undefined,
   ): { id: string | undefined; slots: number | null; programs: string[] } {
     const loadout = state.cyberdeck_loadout ?? [];
     const entry = wanted ? loadout.find((d) => d.deck === wanted) : loadout.length === 1 ? loadout[0] : undefined;
@@ -1599,13 +1672,14 @@ Return ONLY the JSON array, no markdown fences.`;
         if (left === null) throw new ConflictError(NETRUN_ERRORS.NO_NET_ACTIONS);
         const back = sameTurn?.turn_action === 'net' && sameTurn.runner_id === runnerId ? sameTurn : undefined;
         const kept = back?.programs.filter((p) => p.status !== 'destroyed');
-        const load = owned ?? this.legacyDeck(state, wantedDeck || undefined, kept);
+        const load = owned ?? this.legacyDeck(state, wantedDeck || undefined, back && [...kept!, ...(back.hardware ?? []), ...(back.saved_programs ?? [])]);
         // Another deck takes a Meat Action (p.198); a run from before #567 has the deck's name, not its id
         if (back && back.deck !== load.id && !(owned && back.deck === owned.name)) throw new ConflictError(NETRUN_ERRORS.DECK_SWITCH);
         // A burning cyberdeck burns on in the new run; every other effect stayed behind (#569)
         const burning = this.burningRun(campaignId, state);
         const settled = burning && this.settleOwedTurn(campaignId, state, burning);
         const tally = (settled ?? state.netrun_state)?.brain_damage ?? 0;
+        const { programs, hardware, saved } = this.loadDeck(load);
         const netrun: NetrunState = {
           active: true,
           architecture_name: architectureId,
@@ -1613,7 +1687,9 @@ Return ONLY the JSON array, no markdown fences.`;
           floor_count: floors.length,
           terminal_floor_levels: floors.length > 0 ? [floors[floors.length - 1].level] : [],
           floors: this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>),
-          programs: usedCopies(this.fitting(this.derivePrograms(load.programs), load.slots), kept ?? []),
+          programs: usedCopies(programs, kept ?? []),
+          hardware,
+          ...(saved.length > 0 ? { saved_programs: saved } : {}),
           interface_skill: state.netrun_state?.interface_skill ?? 0,
           net_actions_remaining: left,
           turn_action: 'net',
@@ -1676,9 +1752,109 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /**
-   * Putting out a burning cyberdeck is a Meat Action of its own (Core PDF p.207), jacked in or not. After the run it needs
-   * the character's Turn only in combat; elsewhere nobody counts Turns.
+   * A Meat Action the app runs itself takes the whole Meat Action of the Turn, jacked in or not (Core PDF p.198). Checked and
+   * noted inside the updater. After the run it needs the character's Turn only in combat; elsewhere nobody counts Turns.
    */
+  private takeOwnMeatAction(campaignId: string, state: WorldState): Pick<WorldState, 'meat_turn_key'> {
+    this.assertTurn(campaignId);
+    const run = state.netrun_state;
+    const key = this.turnPoint(campaignId)?.key;
+    if (run?.active) this.assertMeatAction(run);
+    const taken = run && (run.active || (key !== undefined && run.turn_key === key)) ? run.turn_action : undefined;
+    if (taken === 'net') throw new ConflictError(NETRUN_ERRORS.NET_TAKEN);
+    if (taken === 'meat' || (!run?.active && key !== undefined && state.meat_turn_key === key)) throw new ConflictError(NETRUN_ERRORS.MEAT_USED);
+    return !run?.active && key !== undefined ? { meat_turn_key: key } : {};
+  }
+
+  /**
+   * #571: everything the Backup Drive holds goes back on its deck while there are slots (Core PDF p.209), a Meat Action. In a run
+   * it is the run's deck, and each program is as it was; after it, every deck of the character.
+   */
+  async restorePrograms(campaignId: string): Promise<{ state: NetrunState | null; restored: string[] }> {
+    await this.validateCampaign(campaignId);
+    let answer: { state: NetrunState | null; restored: string[] } | undefined;
+    await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        const mark = this.takeOwnMeatAction(campaignId, state);
+        const run = state.netrun_state?.active ? this.getNetrun(state) : null;
+        const { names, back } = this.putBack(campaignId, run);
+        const next = run && NetrunningService.meatTaken({
+          ...run, programs: withRestored(run.programs, back), saved_programs: run.saved_programs?.filter((p) => !back.includes(p)),
+        }, `RESTORE: ${names.join(', ')} back on the cyberdeck (Meat Action)`);
+        answer = { state: next ?? state.netrun_state ?? null, restored: names };
+        return this.validateAndWrite({ ...state, ...mark, ...(next ? { netrun_state: next } : {}) });
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    ));
+    if (!answer) throw new Error('Failed to restore programs');
+    return answer;
+  }
+
+  /** Puts the saved programs back where there is room, oldest first; 409 when there are none or none fits. */
+  private putBack(campaignId: string, run: NetrunState | null): { names: string[]; back: ActiveProgram[] } {
+    const saved = run?.saved_programs ?? [];
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) {
+      const used = [...(run?.programs ?? []).filter((p) => p.status !== 'destroyed'), ...(run?.hardware ?? [])].reduce((sum, p) => sum + (p.slots ?? 1), 0);
+      const back = whileTheyFit(saved.slice(0, MAX_PROGRAMS - (run?.programs.length ?? 0)), (run?.deck_slots ?? Infinity) - used, (p) => p.slots ?? 1);
+      if (back.length === 0) throw new ConflictError(saved.length === 0 ? NETRUN_ERRORS.NOTHING_SAVED : DECK_ERRORS.NO_ROOM);
+      return { names: back.map((p) => p.name), back };
+    }
+    const rows = this.deckRows(characterId);
+    const programOf = catalogProgramOf(this.gameDataService);
+    const decks = this.decksOf(rows).filter((d) => (!run || (run.runner_id === characterId && run.deck === d.row.id)) && foreignLocks(rows, d.row.id, characterId, programOf).length === 0);
+    let held = 0;
+    const places = MAX_PROGRAMS - (run?.programs.filter((p) => p.status !== 'destroyed').length ?? 0); // the run's list is bounded
+    const put = decks.flatMap((deck) => {
+      const here = savedOnDeck(rows, deck.row.id, programOf).filter((r) => programOf(r) !== undefined && (!run || saved.some((p) => p.item_id === r.id)));
+      held += here.length;
+      return whileTheyFit(here.slice(0, places), (deck.slots ?? 0) - slotsUsed(rows, deck.row.id, programOf), (r) => rowSlotCost(r, programOf)).map((row) => {
+        this.placeRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deck.row.id }));
+        return row;
+      });
+    });
+    if (put.length === 0) throw new ConflictError(held === 0 ? NETRUN_ERRORS.NOTHING_SAVED : DECK_ERRORS.NO_ROOM);
+    return { names: put.map((r) => r.item_name), back: saved.filter((p) => put.some((r) => r.id === p.item_id)) };
+  }
+
+  /**
+   * #571: past a DNA Lock that answers to somebody else, by an Electronics/Security Tech Check against its printed DV (Core
+   * PDF p.209). The lock then answers to this character. In a fight it is the Turn's Meat Action.
+   */
+  async unlockDeck(campaignId: string, deckId: string, rng?: RngFn): Promise<{ unlocked: boolean; dv: number; roll: SkillRollResponse }> {
+    await this.validateCampaign(campaignId);
+    const programOf = catalogProgramOf(this.gameDataService);
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) throw new NotFoundError('Cyberdeck');
+    const locks = (): DeckRow[] => {
+      const rows = this.deckRows(characterId);
+      if (!this.decksOf(rows).some((d) => d.row.id === deckId)) throw new NotFoundError('Cyberdeck');
+      const found = foreignLocks(rows, deckId, characterId, programOf);
+      if (found.length === 0) throw new ConflictError(DECK_ERRORS.NOT_LOCKED);
+      return found;
+    };
+    const dv = Math.max(...locks().map((row) => readHardware(programOf(row)).lockDv ?? 0));
+    const skill = await this.combatService.playerSkillLevel(campaignId, LOCK_SKILL);
+    // Rolled before the write; a refusal inside it throws the roll away unseen
+    const roll = await this.combatService.characterRoll(campaignId, { statName: 'TECH', skill, dv, terms: [] }, rng);
+    await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.UNLOCK_IN_RUN);
+        const found = locks();
+        const mark = this.takeOwnMeatAction(campaignId, state);
+        if (roll.success) for (const row of found) this.placeRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deckId, locked_to: characterId }));
+        return this.validateAndWrite({ ...state, ...mark });
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    ));
+    return { unlocked: roll.success === true, dv, roll };
+  }
+
+  /** Putting out a burning cyberdeck is a Meat Action of its own (Core PDF p.207), jacked in or not. */
   async extinguishFire(campaignId: string): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
     let updated: NetrunState | undefined;
@@ -1687,18 +1863,11 @@ Return ONLY the JSON array, no markdown fences.`;
       (state) => {
         const run = state.netrun_state?.active ? this.getNetrun(state) : this.burningRun(campaignId, state);
         if (!run?.status_effects.some((e) => e.type === 'cyberdeck_fire')) throw new ConflictError(NETRUN_ERRORS.NO_FIRE);
-        this.assertTurn(campaignId);
-        const key = this.turnPoint(campaignId)?.key;
-        const taken = run.active || (key !== undefined && run.turn_key === key) ? run.turn_action : undefined;
-        if (run.active) this.assertMeatAction(run);
-        if (taken === 'net') throw new ConflictError(NETRUN_ERRORS.NET_TAKEN);
-        if (taken === 'meat' || (!run.active && key !== undefined && state.meat_turn_key === key)) throw new ConflictError(NETRUN_ERRORS.MEAT_USED);
+        const mark = this.takeOwnMeatAction(campaignId, state);
         const before = run.active ? run : this.settleOwedTurn(campaignId, state, run);
         const out = { ...before, status_effects: before.status_effects.filter((e) => e.type !== 'cyberdeck_fire') };
         updated = run.active ? NetrunningService.meatTaken(out, FIRE_OUT_LOG) : { ...out, encounter_log: [...out.encounter_log, FIRE_OUT_LOG] };
-        return this.validateAndWrite({
-          ...state, netrun_state: updated, ...(!run.active && key !== undefined ? { meat_turn_key: key } : {}),
-        });
+        return this.validateAndWrite({ ...state, ...mark, netrun_state: updated });
       },
       DEFAULT_WORLD_STATE,
       this.dataDir

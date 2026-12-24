@@ -1270,7 +1270,7 @@ export class CombatService {
     if (campaignId === null) return;
     const run = (await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir)).netrun_state;
     if (!run?.active || run.runner_id !== characterId) return;
-    if (run.deck === inventoryId || run.programs.some((p) => p.item_id === inventoryId)) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN);
+    if (run.deck === inventoryId || [...run.programs, ...(run.hardware ?? [])].some((p) => p.item_id === inventoryId)) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN);
   }
 
   /** Neither an hour nor a day passes while jacked in, in combat (#567) or on fire (#569). */
@@ -1679,6 +1679,12 @@ export class CombatService {
     if (!state.character) return [];
     const hp = this.getCharacterHp(state);
     return buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max) }, []);
+  }
+
+  /** The player's level in a skill, 0 without it (#571). */
+  async playerSkillLevel(campaignId: string, skill: string): Promise<number> {
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    return skillLookupFromList(this.playerSkillList(campaignId, state))(skill) ?? 0;
   }
 
   /**

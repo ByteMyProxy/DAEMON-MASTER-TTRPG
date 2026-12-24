@@ -37,6 +37,8 @@ interface NetrunningState {
   takeMeatAction: (campaignId: string) => Promise<void>;
   switchProgram: (campaignId: string, target: ProgramTarget, on: boolean) => Promise<void>;
   extinguishFire: (campaignId: string) => Promise<void>;
+  /** #571: what the Backup Drive holds goes back on the deck, a Meat Action. */
+  restorePrograms: (campaignId: string) => Promise<void>;
   setLastRoll: (block: PlayerRollBlock | null) => void;
   clearError: () => void;
   setPendingArchitectureName: (name: string | null) => void;
@@ -268,6 +270,16 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         { programId: target.id, programName: target.name }
       );
       applyDive(campaignId, data.netrun_state);
+    } catch (err) {
+      settle(campaignId, { error: String(err) });
+    }
+  },
+
+  restorePrograms: async (campaignId) => {
+    set({ loading: true, error: null, iceDataMissing: false });
+    try {
+      const data = await apiClient.post<{ state: NetrunState | null }>(`/api/netrunning/restore-programs/${campaignId}`, {});
+      applyDive(campaignId, data.state);
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }

@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button'
 import type { CyberpunkCharacter } from '@shared/types/character'
 import { getCyberware, getProgramByName, getNetrunnerPrograms } from '@shared/data/GameDataLoader'
 import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall'
-import { DECK_ERRORS, deckJobs, installOf, installProblem, ownedDecks, pickDeck, slotsUsed, type DeckRow } from '@shared/netrunning/deck'
+import { DECK_ERRORS, deckJobs, installOf, installProblem, isSaved, ownedDecks, pickDeck, savedIn, slotsUsed, wearsSuit, type DeckRow } from '@shared/netrunning/deck'
+import { foreignLocks, savedOnDeck } from '@shared/netrunning/hardware'
 import { apiClient } from '@/lib/api'
 import { useCatalogStore } from '@/state/catalogStore'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
@@ -129,11 +130,13 @@ function EmptyLine({ text }: { text: string }) {
 }
 
 export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTabProps) {
-  const lost = useNetrunningStore((s) => s.state?.programs?.filter((p) => p.status === 'destroyed').length ?? 0) // #566: gone from the deck and the inventory
+  // Gone from the deck in a run: Destroyed (#566) or in the Backup Drive (#571)
+  const lost = useNetrunningStore((s) => `${s.state?.programs?.filter((p) => p.status === 'destroyed').length ?? 0}/${s.state?.saved_programs?.length ?? 0}`)
   const combatStatus = useCombatStore((s) => s.status) // read again after a rest, which finishes the open hours
   const { items: inventoryItems, fetchInventory, installProgram, uninstallProgram } = useInventoryStore()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [lockNote, setLockNote] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
 
   useEffect(() => {
@@ -187,10 +190,13 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
   const programOf = programOfRow(getProgramByName)
   const deck = decks.find((d) => d.row.id === picked) ?? pickDeck(decks) ?? decks[0]
   const jobs = deckJobs(rows)
+  const saved = decks.flatMap((d) => savedOnDeck(rows, d.row.id, programOf))
+  const locked = deck !== undefined && foreignLocks(rows, deck.row.id, characterId, programOf).length > 0
 
   async function run(act: () => Promise<unknown>) {
     setBusy(true)
     setError(null)
+    setLockNote(null)
     try {
       await act()
     } catch (err) {
@@ -205,14 +211,25 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
     await Promise.all([fetchInventory(characterId!), useCombatStore.getState().fetchStatus(campaignId!)])
   })
 
+  const putBack = () => run(async () => {
+    await apiClient.post(`/api/netrunning/restore-programs/${campaignId!}`, {})
+    await Promise.all([fetchInventory(characterId!), useNetrunningStore.getState().fetchState(campaignId!)])
+  })
+  const unlock = () => run(async () => {
+    const { unlocked, dv, roll } = await apiClient.post<{ unlocked: boolean; dv: number; roll: { total: number } }>(`/api/netrunning/unlock-deck/${campaignId!}`, { deck: deck!.row.id })
+    setLockNote(`${roll.total} against DV ${dv}: ${unlocked ? 'the lock now answers to you' : 'the lock holds'}`)
+    if (unlocked) await fetchInventory(characterId!)
+  })
+
   function actionsOf(row: DeckRow) {
+    if (isSaved(row)) return <span className="text-xs text-warning font-mono">In the Backup Drive</span>
     const at = installOf(row)
     const here = at !== null && at.deck === deck?.row.id
     if (at !== null && !here) {
       const other = decks.findIndex((d) => d.row.id === at.deck)
       return <span className="text-xs text-text-muted font-mono">On {labels[other] ?? 'another cyberdeck'}</span>
     }
-    if (!deck) return null
+    if (!deck || locked) return null
     const install = () => void run(() => installProgram(characterId!, row.id, deck.row.id))
     const uninstall = () => void run(() => uninstallProgram(characterId!, row.id))
     if (at?.job) {
@@ -227,9 +244,11 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
         </div>
       )
     }
+    const holds = here ? savedIn(rows, row.id).length : 0
     const problem = here ? null : installProblem(row, deck, rows, programOf)
     return (
       <div className="flex flex-wrap items-center gap-2">
+        {holds > 0 && <span className="text-xs text-warning font-mono">Uninstalling it erases {holds} saved program{holds === 1 ? '' : 's'}</span>}
         {problem && <span className="text-xs text-text-muted font-mono">{problem}</span>}
         <Button size="sm" variant={here ? 'default' : 'outline'} disabled={busy || problem !== null} onClick={here ? uninstall : install} className="h-7 px-3 text-xs rounded-none">
           {here ? 'Uninstall' : 'Install'}
@@ -276,9 +295,28 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
               ? <p role="alert" className="text-xs text-danger font-mono">{DECK_ERRORS.NO_SLOT_DATA}</p>
               : <SlotBar used={slotsUsed(rows, deck.row.id, programOf)} total={deck.slots} />}
             {!deck.usable && <p role="alert" className="text-xs text-danger font-mono">{DECK_ERRORS.DECK_UNUSABLE}</p>}
+            {wearsSuit(rows) && <p className="text-xs text-text-muted font-mono">Your Bodyweight Suit has room for one 1-slot piece of hardware. It takes no slot here.</p>}
+            {locked && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span role="alert" className="text-xs text-danger font-mono">{DECK_ERRORS.DECK_LOCKED}.</span>
+                {campaignId && (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void unlock()} className="h-7 px-3 text-xs rounded-none">
+                    Pick the lock (Electronics/Security Tech)
+                  </Button>
+                )}
+              </div>
+            )}
+            {lockNote && <p role="status" className="text-xs text-text font-mono">{lockNote}</p>}
           </div>
         </ScanPanel>
       ) : <div className="pt-4 flex justify-center"><EmptyLine text="No cyberdeck on record" /></div>}
+
+      {saved.length > 0 && campaignId && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border border-warning/50 px-3 py-2">
+          <span className="text-xs text-warning font-mono">The Backup Drive saved: {saved.map((r) => r.item_name).join(', ')}</span>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void putBack()} className="h-7 px-3 text-xs rounded-none">Put back (Meat Action)</Button>
+        </div>
+      )}
 
       {jobs.length > 0 && campaignId && (
         <div className="flex flex-wrap items-center justify-between gap-2 border border-warning/50 px-3 py-2">

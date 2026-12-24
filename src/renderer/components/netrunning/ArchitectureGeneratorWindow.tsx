@@ -7,7 +7,7 @@ import { useWindowManagerStore } from '@/state/windowManagerStore'
 import { getProgramByName, getNetrunnerPrograms, getBlackICE, getCyberware } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { useInventoryRows } from '@/lib/useInventoryRows'
-import { jackInDecks } from '@/components/character/tabs/deckView'
+import { jackInDecks, programOfRow, toDeckRows } from '@/components/character/tabs/deckView'
 import { architectureFollowUp } from '@/state/netrunErrors'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
@@ -15,6 +15,8 @@ import { BLACK_ICE_DATA_MISSING_ERROR, catalogIceStatsComplete } from '@shared/d
 
 import { ICE_TYPES } from '@shared/types/netrun'
 import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall'
+import { DECK_ERRORS, loadedRows, ownedDecks } from '@shared/netrunning/deck'
+import { accessRangeM, foreignLocks } from '@shared/netrunning/hardware'
 import { BLIND_IN_MEATSPACE, NETRUN_ERRORS, interfaceRank, netActionsForRank, netrunningKit } from '@shared/netrunning/rules'
 
 /** ICE types the backend can run (shared ICE_TYPES); a row of another type never counts as usable. */
@@ -51,8 +53,6 @@ export function ArchitectureGeneratorWindow() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
     [rows, rowsStatus, catalogVersion],
   )
-  const blocked = 'error' in sheet ? sheet.error
-    : kit?.error ?? (kit !== null && cyberdecks.length === 0 ? NETRUN_ERRORS.NO_DECK : null)
   // Usable Black ICE only: a runnable type with all five stats (matches the backend checks)
   const { programRows, usableIce } = useMemo(
     () => ({
@@ -73,6 +73,20 @@ export function ArchitectureGeneratorWindow() {
   const [pickedDeck, setPickedDeck] = useState<string>('')
   // A pick that is no longer owned is dropped; without decks no name is sent and the server decides.
   const selectedDeck = (cyberdecks.find((d) => d.id === pickedDeck) ?? cyberdecks[0])?.id
+  // #571: what the hardware on that deck does before a run
+  const { range, locked } = useMemo(() => {
+    const own = toDeckRows(rows)
+    const programOf = programOfRow(getProgramByName)
+    const deck = ownedDecks(own, programOf, cachedCyberwareLookup(getCyberware())).find((d) => d.row.id === selectedDeck)
+    if (!deck || !characterId) return { range: null, locked: false }
+    return {
+      range: accessRangeM(loadedRows(own, deck, programOf).map((r) => ({ name: r.item_name })), getProgramByName),
+      locked: foreignLocks(own, deck.row.id, characterId, programOf).length > 0,
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog reads
+  }, [rows, selectedDeck, characterId, catalogVersion])
+  const blocked = 'error' in sheet ? sheet.error
+    : kit?.error ?? (kit !== null && cyberdecks.length === 0 ? NETRUN_ERRORS.NO_DECK : locked ? DECK_ERRORS.DECK_LOCKED : null)
 
   useEffect(() => {
     if (campaignId) void fetchArchitectures(campaignId)
@@ -327,6 +341,14 @@ export function ArchitectureGeneratorWindow() {
             {'rank' in sheet ? `${sheet.rank} (${netActionsForRank(sheet.rank)} NET Actions)` : '—'}
           </span>
         </div>
+        {range !== null && (
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-[#4A7A9A] tracking-[0.15em] uppercase font-['Rajdhani',sans-serif] font-semibold">
+              Access Point Range
+            </span>
+            <span data-testid="access-range" className="text-[#D4EEF8]">{range} m</span>
+          </div>
+        )}
         {blocked && <p role="note" className="text-[11px] text-[#FF6B00]">{blocked}</p>}
         {!blocked && kit?.seesMeatspace === false && (
           <p role="note" className="text-[11px] text-[#FF6B00]">{BLIND_IN_MEATSPACE}</p>

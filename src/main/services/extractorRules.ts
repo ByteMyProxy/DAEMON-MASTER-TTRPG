@@ -4,6 +4,7 @@
 // SEC (bounded-regex rule): no open-ended quantifier next to an overlapping class. Line-based regexes run
 // per line through evidenceLineIndices (lines > MAX_EVIDENCE_LINE_CHARS skipped); field regexes run on one
 // field string sliced to FIELD_SLICE chars.
+import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
 import { dedupNameKey, meaningNameKey, precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
 import { AMMO_TYPES, CATALOG_VALIDATORS, COMBAT_PROGRAM_TYPES, VEHICLE_LIMITS, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import type { AmmoType, MeleeClass, WeaponAltFire } from '../../shared/types/gamedata.js';
@@ -267,16 +268,6 @@ function ammoCostUnit(item: Record<string, unknown>): 'per_10_units' | 'per_unit
   const explosiveOnly = types.length > 0 && types.every(t => t === 'grenade' || t === 'rocket');
   if (GRENADE_ROCKET_RE.test(s(item.name)) || explosiveOnly) return 'per_unit';
   return 'per_10_units';
-}
-
-const BODYWEIGHT_NAME_RE = /\bbodyweight[ \t]{0,3}suit\b/i;
-// Supplements print the armor type, e.g. Black Chrome's Lotos Netsuit: "Bodyweight Suit (Body & Head)".
-const BODYWEIGHT_TYPE_RE = /\bbodyweight[ \t]{0,3}suit[ \t]{0,3}\([ \t]{0,3}body[ \t]{0,3}(?:&|and)[ \t]{0,3}head[ \t]{0,3}\)/i;
-
-/** True for a Bodyweight Suit row: by name, or by its printed armor type (#379). */
-export function isBodyweightSuit(o: Record<string, unknown>): boolean {
-  if (BODYWEIGHT_NAME_RE.test(s(o.name))) return true;
-  return [o.category, o.notes, o.description].some(v => BODYWEIGHT_TYPE_RE.test(s(v)));
 }
 
 /**

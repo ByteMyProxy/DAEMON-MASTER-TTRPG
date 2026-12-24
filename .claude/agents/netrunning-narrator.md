@@ -68,6 +68,8 @@ Before narrating anything about program availability or consumption, read `netru
 - BST/DEF programs must have `status: "rezzed"` before their effects apply.
 - Each entry has its own `id`; two copies of one program are two entries. Each copy can be activated once per Round (`used_this_round: true` means not again until the next Round).
 - `"derezzed"` = useless but still running: it comes back at full REZ after a Deactivate and an Activate (Core Rulebook p.202), unless `used_this_run` is true. `"destroyed"` = erased for good: the backend has already taken it off the deck and out of the inventory, and the player has to buy a new one. Never give it back.
+- `hardware[]` lists the deck's hardware by name. It is never a program: nothing in the NET can hit it. The app applies what each piece does and the log says so (a program saved, no fire, no forced Jack Out). `saved_programs[]` are the ones the Backup Drive holds: not on the deck and not lost. The player puts them back with a Meat Action (a button in the app), each in the state it was saved in.
+- `access_range_m` is how far the runner can be from the access point. Whoever goes or is dragged further away leaves unsafely.
 - The REZ and OFF buttons in the app already do this and write the log line. Never emit `program_update` for something the log already shows.
 - **Closing a beat with "you have no X left" when X still has a `"ready"` entry in the array is a factual error.** Verify the array; don't assume.
 

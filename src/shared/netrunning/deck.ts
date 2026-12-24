@@ -2,10 +2,12 @@
  * #567: what is installed on which cyberdeck (Core PDF p.197, p.202, p.205, p.209, p.354, p.365). Pure, shared by the server
  * and the renderer. The inventory row is the only record: a program, Black ICE or hardware row that is on a deck has
  * `equipped = 1` and `item_data.installed_on` (the deck's row id), and `item_data.deck_job` while its hour has not passed.
- * One such row is one copy. A deck built into a cyberarm has `item_data.in_cyberarm` (the side).
+ * One such row is one copy. A deck built into a cyberarm has `item_data.in_cyberarm` (the side). A program a Backup Drive
+ * holds (#571) is on no deck and has `item_data.saved_on` (the drive's row id); a DNA Lock has `item_data.locked_to` (its owner).
  */
 import type { NetrunnerProgram } from '../types/gamedata.js';
 import { isUnpricedKey } from '../data/unpricedKey.js';
+import { isBodyweightSuit } from '../data/bodyweightSuit.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput, type Side } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { ownValue, parseJsonObject } from '../utils/rawObject.js';
@@ -21,6 +23,10 @@ export const DECK_ERRORS = {
   USE_THE_TAB: 'Install programs from the CyberDeck tab',
   ARM_NEEDS_DECK: 'A cyberdeck is needed to install this',
   ARM_WHICH_DECK: 'Equip the cyberdeck that goes into the Cyberarm first',
+  IN_BACKUP: 'It is in the Backup Drive: put it back on the cyberdeck first',
+  DECK_LOCKED: 'The DNA Lock on this cyberdeck does not know you',
+  NOT_LOCKED: 'No DNA Lock keeps you out of this cyberdeck',
+  UNLOCK_IN_RUN: 'Jack out before you work on a lock',
   ARM_SALE: 'A cyberdeck built into a Cyberarm cannot be sold',
   SALE_IN_RUN: 'It is in use: jack out before you sell it',
   TIME_IN_RUN: 'Jack out before time can pass',
@@ -35,7 +41,7 @@ const MAX_ORDER = 1e9;
 /** A run stores at most this many programs (`world-state.ts`). */
 const MAX_LOADED = 20;
 /** The item_data keys only the server writes. */
-export const DECK_KEYS = ['installed_on', 'deck_job', 'in_cyberarm'] as const;
+export const DECK_KEYS = ['installed_on', 'deck_job', 'in_cyberarm', 'saved_on', 'locked_to'] as const;
 
 export interface DeckRow extends CyberwareRowInput {
   item_key: string;
@@ -129,11 +135,30 @@ export function installedOn<R extends DeckRow>(rows: readonly R[], deckId: strin
   });
 }
 
-/** The slot cost of a row: from the catalog, else from what the row stores (an item whose book was turned off keeps its place). */
-export const rowSlotCost = (row: DeckRow, programOf: ProgramOf): number => slotCostOf(programOf(row) ?? parseJsonObject(row.item_data) ?? {});
+/** What a Backup Drive holds, oldest first (#571). */
+export const savedIn = <R extends DeckRow>(rows: readonly R[], driveId: string): R[] =>
+  rows.filter((r) => r.item_category === 'programs' && isSaved(r) && ownValue(parseJsonObject(r.item_data), 'saved_on') === driveId).sort(byAge);
 
-export function slotsUsed(rows: readonly DeckRow[], deckId: string, programOf: ProgramOf): number {
-  return installedOn(rows, deckId).reduce((sum, { row }) => sum + rowSlotCost(row, programOf), 0);
+export const isSaved = (row: Pick<DeckRow, 'item_data' | 'equipped'>): boolean =>
+  row.equipped !== 1 && typeof ownValue(parseJsonObject(row.item_data), 'saved_on') === 'string';
+
+/** A worn Bodyweight Suit has room for one 1-slot piece of hardware (Core PDF p.350), whichever deck is used. */
+export const wearsSuit = (rows: readonly Pick<DeckRow, 'item_category' | 'item_key' | 'item_name' | 'item_data' | 'equipped'>[]): boolean =>
+  rows.some((r) => r.item_category === 'armor' && r.equipped === 1 && !isUnpricedKey(r.item_key)
+    && isBodyweightSuit({ ...parseJsonObject(r.item_data), name: r.item_name }));
+
+/** A piece a Bodyweight Suit can hold. */
+export const fitsSuit = (piece: { type?: unknown; slot_cost?: unknown }): boolean => piece.type === 'hardware' && slotCostOf(piece) === 1;
+
+/** The slot cost of a row: from the catalog, else from what the row stores (an item whose book was turned off keeps its place). */
+export const rowSlotCost = (row: DeckRow, programOf: ProgramOf): number => slotCostOf(pieceOf(row, programOf));
+
+const pieceOf = (row: DeckRow, programOf: ProgramOf): { type?: unknown; slot_cost?: unknown } => programOf(row) ?? parseJsonObject(row.item_data) ?? {};
+
+/** Slots taken on a deck, less the piece of hardware a worn Bodyweight Suit holds. `extra` is one more row, about to be installed. */
+export function slotsUsed(rows: readonly DeckRow[], deckId: string, programOf: ProgramOf, extra?: DeckRow): number {
+  const pieces = [...installedOn(rows, deckId).map(({ row }) => row), ...(extra ? [extra] : [])].map((row) => pieceOf(row, programOf));
+  return pieces.reduce((sum, piece) => sum + slotCostOf(piece), 0) - (wearsSuit(rows) && pieces.some(fitsSuit) ? 1 : 0);
 }
 
 /** Why a row cannot be installed on a deck now, or null. */
@@ -143,8 +168,9 @@ export function installProblem(row: DeckRow, deck: OwnedDeck, rows: readonly Dec
   if (program.type === 'demon') return DECK_ERRORS.DEMON;
   if (!deck.usable) return DECK_ERRORS.DECK_UNUSABLE;
   if (installOf(row)) return DECK_ERRORS.ON_A_DECK;
+  if (isSaved(row)) return DECK_ERRORS.IN_BACKUP;
   if (deck.slots === null) return DECK_ERRORS.NO_SLOT_DATA;
-  return slotsUsed(rows, deck.row.id, programOf) + slotCostOf(program) > deck.slots ? DECK_ERRORS.NO_ROOM : null;
+  return slotsUsed(rows, deck.row.id, programOf, row) > deck.slots ? DECK_ERRORS.NO_ROOM : null;
 }
 
 /** In order, each one that still fits (a deck filled before #567 can hold more than its slots). */
@@ -158,10 +184,17 @@ export function whileTheyFit<T>(items: readonly T[], slots: number, costOf: (ite
   });
 }
 
-/** The rows a jack-in with this deck loads: installed, no open job, known to the catalog, within the slots. */
+/**
+ * The rows a jack-in with this deck loads: installed, no open job, known to the catalog, within the slots. Without the suit
+ * its piece of hardware is over the count, so 1-slot hardware is what stays out first.
+ */
 export function loadedRows<R extends DeckRow>(rows: readonly R[], deck: OwnedDeck<R>, programOf: ProgramOf): R[] {
   if (deck.slots === null) return [];
-  return whileTheyFit(installedOn(rows, deck.row.id), deck.slots, ({ row }) => rowSlotCost(row, programOf))
+  const all = installedOn(rows, deck.row.id);
+  const small = all.filter(({ row }) => fitsSuit(pieceOf(row, programOf)));
+  const held = wearsSuit(rows) ? small[0] : undefined;
+  const fit = new Set(whileTheyFit([...all.filter((e) => !small.includes(e)), ...small], deck.slots, (e) => (e === held ? 0 : rowSlotCost(e.row, programOf))));
+  return all.filter((e) => fit.has(e))
     .filter(({ row, job }) => {
       const program = programOf(row);
       return job === null && program !== undefined && program.type !== 'cyberdeck' && program.type !== 'demon' && program.source !== 'template';
@@ -177,10 +210,32 @@ export function deckJobs<R extends DeckRow>(rows: readonly R[]): { row: R; job: 
   }).sort((a, b) => a.job.order - b.job.order || byAge(a.row, b.row));
 }
 
-/** item_data without the deck keys, or with new ones. */
-export function deckData(itemData: string, set: { installed_on?: string; deck_job?: DeckJob } = {}): string {
-  const { installed_on: _on, deck_job: _job, ...rest } = parseJsonObject(itemData) ?? {};
+/** item_data without the place it was in, or with a new one. The owner of a lock stays. */
+export function deckData(itemData: string, set: { installed_on?: string; deck_job?: DeckJob; saved_on?: string; locked_to?: string } = {}): string {
+  const { installed_on: _on, deck_job: _job, saved_on: _saved, ...rest } = parseJsonObject(itemData) ?? {};
   return JSON.stringify({ ...rest, ...set });
+}
+
+type PlacedRow = Pick<DeckRow, 'item_data' | 'equipped'>;
+
+/**
+ * A program row copied to another character: the copy's programs are on the copy's deck, open installs are done, open
+ * uninstalls too, a lock its owner put in answers to the copy (#571). Null: a Backup Drive holds it that does not come along.
+ */
+export function clonedProgram(
+  row: PlacedRow, rows: readonly { id: string; item_data: string | null; equipped: number }[], idOf: ReadonlyMap<string, string>, fromId: string, toId: string,
+): PlacedRow | null {
+  const deckOf = (r: PlacedRow): string | undefined => {
+    const at = installOf(r);
+    return at && at.job?.kind !== 'uninstall' ? idOf.get(at.deck) : undefined;
+  };
+  const data = parseJsonObject(row.item_data);
+  const deck = deckOf(row);
+  const drive = isSaved(row) ? rows.find((r) => r.id === ownValue(data, 'saved_on')) : undefined;
+  if (isSaved(row) && (!drive || deckOf({ ...drive, item_data: drive.item_data ?? '' }) === undefined)) return null;
+  const place = { ...(deck ? { installed_on: deck } : {}), ...(drive ? { saved_on: idOf.get(drive.id) } : {}), ...(ownValue(data, 'locked_to') === fromId ? { locked_to: toId } : {}) };
+  if (!installOf(row) && Object.keys(place).length === 0) return row;
+  return { equipped: deck ? 1 : 0, item_data: deckData(row.item_data, place) };
 }
 
 export interface LinkRow { id: string; item_category: string; item_data: string; equipped: number; quantity: number; acquired_at: string }

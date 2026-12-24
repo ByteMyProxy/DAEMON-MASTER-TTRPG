@@ -1,7 +1,7 @@
 // #567: slots, install state and the links of older rows. Invented [EXAMPLE] data.
 import { describe, it, expect } from 'vitest';
 import {
-  DECK_ERRORS, deckJobs, deckSlots, installOf, installProblem, legacyDeckLinks, loadedRows, ownedDecks, pickDeck, pickDeckForArm, slotCostOf, slotsUsed,
+  DECK_ERRORS, clonedProgram, deckData, deckJobs, deckSlots, installOf, installProblem, legacyDeckLinks, loadedRows, ownedDecks, pickDeck, pickDeckForArm, savedIn, slotCostOf, slotsUsed,
   type DeckRow, type LinkRow,
 } from './deck';
 import type { NetrunnerProgram } from '../types/gamedata';
@@ -10,6 +10,7 @@ const CATALOG = new Map<string, Partial<NetrunnerProgram>>([
   ['Small', { type: 'cyberdeck', slots: 5 }], ['Mid', { type: 'cyberdeck', slots: 7 }], ['Big', { type: 'cyberdeck', slots: 9 }],
   ['Bare', { type: 'cyberdeck' }],
   ['Prog', { type: 'booster', slot_cost: 1 }], ['Ice', { type: 'black_ice' }], ['Box', { type: 'hardware', slot_cost: 2 }],
+  ['Clip', { type: 'hardware' }],
   ['Imp', { type: 'demon' }], ['Draft', { type: 'booster', source: 'template' }],
 ]);
 const programOf = (r: DeckRow) => CATALOG.get(r.item_name) as NetrunnerProgram | undefined;
@@ -138,5 +139,63 @@ describe('legacyDeckLinks', () => {
     expect(apply([link('d', DECK), link('p', { type: 'demon' }, { equipped: 1 })])[1]).toMatchObject({ equipped: 0, item_data: '{"type":"demon"}' });
     const broken = link('p', 'not json', { equipped: 1 });
     expect(apply([link('d', DECK), broken])[1]).toEqual(broken);
+  });
+});
+
+describe('a worn Bodyweight Suit has room for one 1-slot piece of hardware (#571, Core PDF p.350)', () => {
+  const suit = (over: Partial<DeckRow> = {}) => row('Bodyweight Suit', { is_set: true }, { item_category: 'armor', item_key: 'armor:Bodyweight Suit', equipped: 1, ...over });
+
+  it('takes one such piece off the count: not a program, not a bigger piece, and no second one', () => {
+    const deck = row('Small');
+    const full = [deck, ...Array.from({ length: 5 }, () => on('Prog', deck))];
+    const problem = (name: string, rows: DeckRow[]) => installProblem(row(name), decks(rows)[0], rows, programOf);
+    expect(problem('Clip', full)).toBe(DECK_ERRORS.NO_ROOM);
+    expect(problem('Clip', [...full, suit()])).toBeNull();
+    expect(problem('Clip', [...full, suit({ equipped: 0 })])).toBe(DECK_ERRORS.NO_ROOM);
+    expect(problem('Clip', [...full, suit({ item_key: 'unpriced:armor:Bodyweight Suit' })])).toBe(DECK_ERRORS.NO_ROOM);
+    expect(problem('Prog', [...full, suit()])).toBe(DECK_ERRORS.NO_ROOM);
+    expect(problem('Box', [...full.slice(1), deck, suit()])).toBe(DECK_ERRORS.NO_ROOM);
+    const filled = [...full, on('Clip', deck), suit()];
+    expect(slotsUsed(filled, deck.id, programOf)).toBe(5);
+    expect(problem('Clip', filled)).toBe(DECK_ERRORS.NO_ROOM);
+  });
+
+  it('without the suit that piece is what is not loaded, wherever it is in the order', () => {
+    const deck = row('Small');
+    const rows = [deck, on('Clip', deck), ...Array.from({ length: 5 }, () => on('Prog', deck))];
+    const names = (list: DeckRow[]) => loadedRows(list, decks(list)[0], programOf).map((r) => r.item_name);
+    expect(names(rows)).toEqual(Array(5).fill('Prog'));
+    expect(names([...rows, suit()])).toEqual(['Clip', ...Array(5).fill('Prog')]);
+  });
+});
+
+describe('what a Backup Drive holds (#571)', () => {
+  it('is on no deck, cannot be installed as it is, and is listed oldest first', () => {
+    const deck = row('Small');
+    const drive = on('Box', deck);
+    const saved = [row('Prog', { saved_on: drive.id }), row('Prog', { saved_on: drive.id })];
+    const rows = [deck, drive, saved[1], saved[0], row('Prog')];
+    expect(savedIn(rows, drive.id)).toEqual(saved);
+    expect(installProblem(saved[0], decks(rows)[0], rows, programOf)).toBe(DECK_ERRORS.IN_BACKUP);
+    expect(slotsUsed(rows, deck.id, programOf)).toBe(2);
+    expect(JSON.parse(deckData(saved[0].item_data, { installed_on: 'd' }))).toEqual({ installed_on: 'd' });
+    expect(JSON.parse(deckData('{"locked_to":"me","installed_on":"d"}'))).toEqual({ locked_to: 'me' });
+  });
+
+  it('a copy takes it along only with a drive that is on its deck, and owns the locks its original owned', () => {
+    const [deck, loose] = [row('Small'), row('Box')];
+    const drive = on('Box', deck);
+    const leaving = on('Box', deck, { deck_job: { kind: 'uninstall', order: 1 } });
+    const rows = [deck, loose, drive, leaving];
+    const ids = new Map(rows.map((r) => [r.id, `new-${r.id}`]));
+    const cloned = (r: DeckRow) => {
+      const place = clonedProgram(r, rows, ids, 'me', 'you');
+      return place && [place.equipped, JSON.parse(place.item_data)];
+    };
+    expect(cloned(row('Prog', { saved_on: drive.id }))).toEqual([0, { saved_on: `new-${drive.id}` }]);
+    for (const d of [loose, leaving]) expect(cloned(row('Prog', { saved_on: d.id }))).toBeNull();
+    expect(cloned(on('Box', deck, { locked_to: 'me' }))).toEqual([1, { installed_on: `new-${deck.id}`, locked_to: 'you' }]);
+    expect(cloned(on('Box', deck, { locked_to: 'other' }))).toEqual([1, { installed_on: `new-${deck.id}`, locked_to: 'other' }]);
+    expect(cloned(leaving)).toEqual([0, {}]);
   });
 });

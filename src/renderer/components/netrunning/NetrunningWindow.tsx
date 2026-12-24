@@ -21,7 +21,7 @@ const SCAN = `repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,
 const LAST_RUN_LINES = 30
 
 export function NetrunningWindow() {
-  const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, loading, error } = useNetrunningStore()
+  const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, restorePrograms, loading, error } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
   const waiting = useCombatStore(runnerWaits)
   const [showJackOutModal, setShowJackOutModal] = useState(false)
@@ -95,6 +95,12 @@ export function NetrunningWindow() {
 
   // Calculate program slots
   const slotsUsed = state.programs.reduce((sum, p) => sum + (p.status === 'destroyed' ? 0 : p.slots ?? 1), 0)
+    + (state.hardware ?? []).reduce((sum, h) => sum + (h.in_suit ? 0 : h.slots), 0)
+  const restoreBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
+    : state.blind_in_meatspace ? NETRUN_ERRORS.BLIND_MEAT
+    : state.turn_action === 'net' ? NETRUN_ERRORS.NET_TAKEN
+    : state.turn_action === 'meat' ? NETRUN_ERRORS.MEAT_USED
+    : null
   const netBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
     : state.turn_action === 'meat' ? NETRUN_ERRORS.MEAT_TAKEN
     : state.net_actions_remaining < 1 ? NETRUN_ERRORS.NO_NET_ACTIONS
@@ -157,6 +163,10 @@ export function NetrunningWindow() {
           />
           <ProgramLoadout
             programs={state.programs}
+            hardware={state.hardware}
+            saved={state.saved_programs}
+            restoreBlocked={restoreBlocked}
+            onRestore={() => { if (campaignId) void restorePrograms(campaignId) }}
             blocked={netBlocked}
             busy={loading}
             onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on) }}

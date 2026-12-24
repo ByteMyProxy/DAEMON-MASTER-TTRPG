@@ -219,6 +219,6 @@ describe('#476 Demon table', () => {
   it('netrunning unchanged: a Demon is never on a deck, with or without demon_stats (#567)', () => {
     const base: NetrunnerProgram = { name: 'Gremlin', type: 'demon', cost: 1000, availability: 'very_expensive' };
     const withStats: NetrunnerProgram = { ...base, demon_stats: GREMLIN_STATS };
-    for (const row of [base, withStats]) expect(deriveActivePrograms(['Gremlin'], () => row)).toEqual({ programs: [], unknown: 0 });
+    for (const row of [base, withStats]) expect(deriveActivePrograms(['Gremlin'], () => row)).toEqual({ programs: [], hardware: [], unknown: 0 });
   });
 });
