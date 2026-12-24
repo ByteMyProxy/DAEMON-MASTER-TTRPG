@@ -36,6 +36,7 @@ export const DEFENSE_ERRORS = {
   NOT_READY: 'No attack of that Defense is due: whoever controls it has to use it first.',
   NO_WEAPON: 'That Defense has no such weapon that can still attack.',
   NO_AREA: 'That Defense attacks one target at a time. Give its target, not targets.',
+  NO_EFFECT: 'The rulebook data no longer says what it does: yours to settle.',
   ROW: 'That combatant cannot be the Defense: it is the player, a Netrunner, another Defense, or has no HP.',
 } as const;
 

@@ -693,7 +693,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
   };
 
   // Treatable = not permanently treated (active or quick-fixed)
-  const treatableInjuries = status?.critical_injuries.filter((i) => !i.treated) ?? [];
+  const treatableInjuries = status?.critical_injuries.filter((i) => !i.treated && !i.until) ?? [];
   const injury = treatableInjuries.find((i) => injuryKey(i) === selectedInjury);
   const choice = injury ? treatmentChoice(injury, treatKind, injuryCatalog) : null;
   const treatOptions = choice?.ok ? choice.options : [];
@@ -1710,6 +1710,7 @@ export function CombatPage() {
                         {inj.name}
                       </span>
                       <span className="text-xs text-muted-foreground">({inj.body_part})</span>
+                      {inj.until && <span className="text-xs text-warning">for a minute (until Round {inj.until.round})</span>}
                       <Badge
                         variant="outline"
                         className={`text-xs ${injStatus === 'active' ? 'border-danger text-danger' : injStatus === 'quick-fixed' ? 'border-warning text-warning' : 'border-neon-green text-neon-green'}`}

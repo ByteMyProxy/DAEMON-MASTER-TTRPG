@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
-  injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
+  injuryKey, injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
   armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
   weaponChoices, weaponChoiceLabel, effectiveStatLine, legacyWeaponFacts, legacyWeaponLabel,
   rollInitiativeBlocker, npcAttackLine,
@@ -129,6 +129,11 @@ describe('injury helpers', () => {
     expect(injuryStatus(injury({}))).toBe('active');
     expect(injuryStatus(injury({ quick_fixed: true }))).toBe('quick-fixed');
     expect(injuryStatus(injury({ treated: true }))).toBe('treated');
+  });
+
+  it('one for a minute is not the lasting one of that name (#584)', () => {
+    const until = { encounter: 'e', round: 21 };
+    expect(injuryKey(injury({ until }))).not.toBe(injuryKey(injury({})));
   });
 
   it('Broken Ribs offers Paramedic DV13 for a Quick Fix', () => {

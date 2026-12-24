@@ -480,6 +480,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         lifepath_record: lifepathForGM(character.lifepath_record),
         // #570: rebuilt the same way (undefined: no key)
         timed_penalties: timedPenaltiesForGM(character.timed_penalties),
+        // #584: when a trap's ends, without the id of the fight
+        ...(Array.isArray(character.critical_injuries) ? {
+          critical_injuries: character.critical_injuries.map((i) => (i?.until ? { ...i, until: `until Round ${i.until.round}` } : i)),
+        } : {}),
       },
       inventory: inventoryCompact,
       // #487: the event log is for the sheet; the GM reads the resulting values

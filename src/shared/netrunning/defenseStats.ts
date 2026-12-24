@@ -3,6 +3,7 @@
  * catalog row's printed text at use time. What cannot be read is missing, never guessed (#252). Pure: server and UI.
  */
 import { readAmmoEffect, readResist, type AmmoEffect, type ResistedDamage } from '../combat/ammoEffects.js';
+import type { MELEE_CLASSES } from '../data/catalogGuards.js';
 import { weaponRowFacts } from '../combat/derivedStats.js';
 import { meaningNameKey, type Ammunition, type NetArchitectureRow, type NetDefenseRow, type Weapon } from '../types/gamedata.js';
 
@@ -56,6 +57,57 @@ export function readDefenseRow(row: Pick<NetDefenseRow, 'description' | 'data'>)
 /** One that attacks everybody of flesh in its area at once (#583, Core PDF p.215): what each of them has to resist, else null. */
 export function readArea(row: Pick<NetDefenseRow, 'kind' | 'description' | 'data'>): ResistedDamage | null {
   return row.kind === 'emplaced' && readDefenseRow(row).options.length === 0 ? readResist(row.description) : null;
+}
+
+export type MeleeClass = typeof MELEE_CLASSES[number];
+
+/** What a trap does to whoever it catches (#584, Core PDF p.216-217). */
+export interface TrapEffect {
+  /** Beaten, nothing happens. `ifPerceived`: only somebody who saw it can try. */
+  check?: { dv: number; skill: string; ifPerceived?: true };
+  dice?: { count: number; sides: 6 | 10 };
+  /** Its damage does not wear armor down. */
+  spares?: true;
+  /** It has what hurts only when the GM says so (the spikes of a pit). */
+  maybe?: true;
+  /** It hits again at the end of the target's next Turn and of each one after it. */
+  again?: true;
+  /** It hits like a Melee Weapon of this class. */
+  melee?: MeleeClass;
+  /** Names of the Critical Injuries it causes for a minute. */
+  injuries?: string[];
+}
+
+const TRAP_DICE_RE = /\b(\d{1,2})d(6|10) damage to (?:the target['’]s|their) body\b/i;
+const BY_ARMOR_RE = /\breduced by armor\b/i;
+const SPARES_RE = /\b(?:doesn['’]t|does not) ablate\b/i;
+const AGAIN_RE = /\bagain at the end of their next Turn\b/i;
+const MAYBE_RE = /\bmay have\b/i;
+const MELEE_RE = /\bhit in the body with an? (light|medium|heavy|very heavy) Melee Weapon\b/i;
+const INJURIES_RE = /\bsuffer the ([A-Za-z ,]{1,120}?) Critical Injur(?:y|ies) for the next minute\b/i;
+// The word "Check" tells it from the DV to counter the trap
+const TRAP_CHECK_RE = /\bDV ?(\d{1,2}) {1,3}([A-Z][A-Za-z/ ]{2,40}?) Check\b/;
+
+/** A trap whose effect the server can apply; null: the GM settles what it does. */
+export function readTrap(row: Pick<NetDefenseRow, 'kind' | 'description'>): TrapEffect | null {
+  if (row.kind !== 'environmental') return null;
+  const text = row.description.slice(0, 2000).replace(/\/ /g, '/'); // the PDF breaks "A/B" after the slash
+  const dice = BY_ARMOR_RE.test(text) ? TRAP_DICE_RE.exec(text) : null;
+  const count = Number(dice?.[1]);
+  const melee = MELEE_RE.exec(text)?.[1].toLowerCase().replace(' ', '_');
+  const injuries = INJURIES_RE.exec(text)?.[1].split(/,| and /).map((n) => n.trim()).filter((n) => n !== '');
+  const check = TRAP_CHECK_RE.exec(text);
+  const effect: TrapEffect = {
+    ...(dice && count >= 1 && count <= 20 ? { dice: { count, sides: Number(dice[2]) as 6 | 10 } } : {}),
+    ...(melee ? { melee: melee as MeleeClass } : {}),
+    ...(injuries?.length ? { injuries } : {}),
+  };
+  if (Object.keys(effect).length === 0) return null;
+  return {
+    ...effect,
+    ...(check && Number(check[1]) > 0 ? { check: { dv: Number(check[1]), skill: check[2], ...(/\bif perceived\b/i.test(text) ? { ifPerceived: true as const } : {}) } } : {}),
+    ...(SPARES_RE.test(text) ? { spares: true } : {}), ...(MAYBE_RE.test(text) ? { maybe: true } : {}), ...(AGAIN_RE.test(text) ? { again: true } : {}),
+  };
 }
 
 export interface ArmLookup { weapons: readonly Weapon[]; ammunition: readonly Ammunition[] }

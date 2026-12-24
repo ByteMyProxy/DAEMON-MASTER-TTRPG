@@ -146,3 +146,18 @@ describe('a fixed weapon (#583)', () => {
     expect(post.mock.calls).toEqual([[`/api/netrunning/defense/${A}`, { defense: 'def-1-0', triggered: true, targets: ['V', 'Guard'] }]]);
   });
 });
+
+describe('a trap (#584)', () => {
+  it('shows who still stands on it', async () => {
+    answer = [view({ name: '[EXAMPLE] Floor', kind: 'environmental', controller: 'nobody', on: ['V', 'Guard'] })];
+    await render(createElement(DefensePanel, { campaignId: A }));
+    expect(host.textContent).toContain('Still on it: V, Guard.');
+  });
+
+  it('the fence says whom it caught, what they saw and who got off', async () => {
+    post.mockResolvedValue({});
+    const payload = { defense: 'def-1-0', triggered: true, targets: ['V'], perceived: true, spikes: false, off_it: ['Guard'] };
+    await dispatchNetrunAction(A, { action: 'defense_state', payload });
+    expect(post.mock.calls).toEqual([[`/api/netrunning/defense/${A}`, payload]]);
+  });
+});

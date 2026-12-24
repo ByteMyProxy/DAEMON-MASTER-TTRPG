@@ -26,7 +26,7 @@ it('GET /defenses is the view of the player', async () => {
 
 describe('POST /defense', () => {
   it('passes the known fields on', async () => {
-    const body = { architecture: 'lab', defense: 'def-1-0', triggered: true, off: false, combatant: '[EXAMPLE] Turret', target: 'V', dv: 13, weapon: '[EXAMPLE] Gun', dodge: false, targets: ['V', 'Guard'] };
+    const body = { architecture: 'lab', defense: 'def-1-0', triggered: true, off: false, combatant: '[EXAMPLE] Turret', target: 'V', dv: 13, weapon: '[EXAMPLE] Gun', dodge: false, targets: ['V', 'Guard'], perceived: true, spikes: false, off_it: ['Guard'] };
     const res = await post('defense', { ...body, destroyed: true, countered: true });
     expect([res.status, res.body]).toEqual([200, { architecture: 'lab', defenses: [] }]);
     expect(netrunningService.setDefense).toHaveBeenCalledWith(CAMPAIGN, body);
@@ -36,6 +36,7 @@ describe('POST /defense', () => {
     { defense: 'a', triggered: 'true' }, { defense: 'a', triggered: null }, { defense: 'a', off: 1 }, { defense: 'a', dodge: 1 },
     { defense: 'a', dv: 0 }, { defense: 'a', dv: 31 }, { defense: 'a', dv: '13' }, { defense: 'a', target: 7 }, { defense: 'a', weapon: 'x'.repeat(101) },
     { defense: 'a', targets: [] }, { defense: 'a', targets: 'V' }, { defense: 'a', targets: [7] }, { defense: 'a', targets: ['x'.repeat(101)] }, { defense: 'a', targets: Array(31).fill('V') },
+    { defense: 'a', perceived: 1 }, { defense: 'a', spikes: 'yes' }, { defense: 'a', off_it: [] }, { defense: 'a', off_it: 'V' }, { defense: 'a', off_it: Array(31).fill('V') },
   ])('refuses %j', async (body) => {
     expect((await post('defense', body)).status).toBe(400);
     expect(netrunningService.setDefense).not.toHaveBeenCalled();

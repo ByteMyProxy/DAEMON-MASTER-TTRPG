@@ -169,8 +169,8 @@ export function injuryStatus(injury: ActiveCriticalInjury): InjuryStatus {
   return 'active';
 }
 
-export function injuryKey(injury: Pick<ActiveCriticalInjury, 'name' | 'body_part'>): string {
-  return `${injury.body_part}:${injury.name}`;
+export function injuryKey(injury: Pick<ActiveCriticalInjury, 'name' | 'body_part' | 'until'>): string {
+  return `${injury.body_part}:${injury.name}${injury.until ? ':minute' : ''}`;
 }
 
 /** Stored table text for the kind; old saves without it fall back to the catalog row (same location + name). */

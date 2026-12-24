@@ -9,7 +9,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { updateJson, readJson } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { Skill } from '../../../shared/types/gamedata.js';
+import type { Skill, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type {
@@ -42,7 +42,7 @@ import {
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat } from '../../../shared/combat/derivedStats.js';
 import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
-import type { DefenseArm } from '../../../shared/netrunning/defenseStats.js';
+import type { DefenseArm, TrapEffect } from '../../../shared/netrunning/defenseStats.js';
 import { defensePool } from '../../../shared/netrunning/defenses.js';
 import { readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { carriedDamage, effectiveBody, healCarried, type BodyEffect } from '../../../shared/rules/derived.js';
@@ -86,6 +86,8 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 
 /** 11 body + 11 head table rows. */
 const MAX_STORED_INJURIES = 22;
+/** A Round is about 3 seconds (Core PDF p.127). */
+export const ROUNDS_PER_MINUTE = 20;
 const MAX_INJURY_SAMPLES = 1000;
 const CRITICAL_BONUS_DAMAGE = 5;
 /** Upper bound of a fixed `{ amount }` hit (invented cap, not a rule; guards #472 callers). */
@@ -169,6 +171,14 @@ function viewWound(view: CombatantView): WoundState | null {
   return view.hp === null ? null : woundState(view.hp.current, view.hp.max);
 }
 
+/** What a trap did to one target (#584). `open`: the GM settles it, nothing was rolled for it. */
+export interface TrapOutcome {
+  id: string; name: string; open?: true;
+  check?: { skill: string; dv: number; total: number; passed: boolean };
+  damage?: DamageBreakdown; hp_after?: number; critical_injury?: ActiveCriticalInjury;
+  injuries?: string[];
+}
+
 /** What an area attack did to one combatant. */
 export interface AreaOutcome { name: string; resist: ResistOutcome; hp_after?: number }
 
@@ -228,8 +238,10 @@ export type HitInput =
     damage: { rolls: number[]; sides: number } | { amount: number };
     location: 'head' | 'body';
     attackKind: AttackKind;
-    /** SP lost when armor ablates: 1, or what the ammunition says (#582, Core PDF p.345). */
+    /** SP lost when armor ablates: 1, or what the ammunition says (#582, Core PDF p.345); 0 for a trap that spares it (#584, p.216). */
     ablate?: number;
+    /** #584: a trap's damage is no Attack: no Critical Injury, and nothing more for somebody Mortally Wounded (p.187). */
+    hazard?: true;
   }
   | { kind: 'direct' | 'brain'; damage: { amount: number } };
 
@@ -454,10 +466,14 @@ export class CombatService {
       row = candidates.find(c => (pick -= twoD6Weight(c.roll)) <= 0) ?? candidates[0];
     }
 
+    return CombatService.injuryRecord(row);
+  }
+
+  private static injuryRecord(row: InjuryRow): ActiveCriticalInjury {
     const record: ActiveCriticalInjury = {
       name: row.name.slice(0, 200),
       effect: typeof row.effect === 'string' ? row.effect.slice(0, 500) : '',
-      body_part: location,
+      body_part: row.location,
       treated: false,
       roll: row.roll,
     };
@@ -596,15 +612,15 @@ export class CombatService {
     const effectiveSp = halves ? Math.ceil(currentSp / 2) : currentSp;
     const throughSp = safeNumber(Math.max(0, raw - effectiveSp));
     // Armor ablates only "if you ended up taking any damage"
-    const ablate = throughSp > 0;
+    const ablate = throughSp > 0 && hit.ablate !== 0;
     const newSp = ablate ? safeNumber(Math.max(0, currentSp - (hit.ablate ?? 1))) : currentSp;
     const aimed = location === 'head';
     const multiplier = aimed ? (this.hasActiveInjury(target.injuries, 'head', 'cracked skull') ? 3 : 2) : 1;
     const penetrating = safeNumber(throughSp * multiplier);
 
     const sixes = sides === 6 ? rolls.filter(r => r === 6).length : 0;
-    const critical = sixes >= 2;
-    const mortal = hpBefore <= 0 && (penetrating > 0 || critical);
+    const critical = !hit.hazard && sixes >= 2;
+    const mortal = !hit.hazard && hpBefore <= 0 && (penetrating > 0 || critical);
     const injury = critical || mortal ? this.rollUnheldInjury(location, target.injuries, rng) : undefined;
     // Every Critical Injury deals its Bonus Damage, also the one a Mortally Wounded target suffers (A8)
     const bonus = critical || (mortal && injury !== undefined) ? CRITICAL_BONUS_DAMAGE : 0;
@@ -849,8 +865,91 @@ export class CombatService {
     });
   }
 
+  /**
+   * A trap goes off at everybody it caught (#584, Core PDF p.216-217). Each makes the check that saves them, if there is one, else takes the
+   * dice on the body armor, the hit of a Melee Weapon, or the Critical Injuries. Same terms as `areaStrike`.
+   */
+  trapStrike(
+    campaignId: string, state: WorldState, targets: readonly string[], trap: TrapEffect, { perceived, spikes, rng }: { perceived?: boolean; spikes?: boolean; rng?: RngFn },
+  ): TrapOutcome[] {
+    // Read before anybody rolls: what the rulebook data does not say refuses the whole trap (#252)
+    const weapon = trap.melee === undefined ? undefined : (this.gameDataService.getAll().weapons as Weapon[])
+      .find((w) => w.type === 'melee' && w.melee_class === trap.melee && w.source !== 'template' && typeof w.damage === 'string');
+    if (trap.melee !== undefined && !weapon) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_WEAPON);
+    const rows = (trap.injuries ?? []).map((name) => {
+      const found = this.injuryRows().filter((r) => r.name.toLowerCase() === name.toLowerCase());
+      if (found.length !== 1) throw new ConflictError(ENCOUNTER_ERRORS.TRAP_INJURY);
+      return found[0];
+    });
+    const dice = weapon ? parseWeaponDamage(weapon.damage!) : trap.maybe && !spikes ? undefined : trap.dice;
+    const check = trap.check && (!trap.check.ifPerceived || perceived) ? trap.check : undefined;
+    return [...new Set(targets)].flatMap((id): TrapOutcome[] => {
+      const target = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === id);
+      if (!target || target.defeated || state.defenses?.some((d) => d.combatant?.id === id)) return [];
+      const who = { id, name: target.name };
+      if (target.kind === 'player' ? !state.character : dice !== undefined && target.hp === null) return [{ ...who, open: true }];
+      const rolled = check && this.ownCheck(campaignId, state, target, check, rng);
+      if (rolled === null) return [{ ...who, open: true }];
+      const out: TrapOutcome = { ...who, ...(check && rolled ? { check: { ...check, ...rolled } } : {}) };
+      if (rolled?.passed) return [out];
+      if (dice) {
+        const { damage, hp_after, critical_injury } = this.land(campaignId, state, target, {
+          kind: 'attack', damage: { rolls: rollDice(dice.count, dice.sides, rng).rolls, sides: dice.sides }, location: 'body',
+          ...(weapon ? { attackKind: 'melee' } : { attackKind: 'ranged', hazard: true, ...(trap.spares ? { ablate: 0 } : {}) }),
+        }, rng);
+        Object.assign(out, { damage, hp_after, ...(critical_injury ? { critical_injury } : {}) });
+      }
+      if (rows.length > 0) out.injuries = this.sufferForAMinute(campaignId, state, id, rows);
+      return [out];
+    });
+  }
+
+  /** Critical Injuries for the next minute, 20 Rounds (Core PDF p.127, p.217), without their Bonus Damage. Answers what became of each. */
+  private sufferForAMinute(campaignId: string, state: WorldState, id: string, rows: readonly InjuryRow[]): string[] {
+    const view = this.encounters.getActive(campaignId)!;
+    const target = view.combatants.find((c) => c.id === id)!;
+    const until = { encounter: view.id, round: (view.round ?? 1) + ROUNDS_PER_MINUTE };
+    let list = target.kind === 'player' ? this.getInjuries(state) : target.critical_injuries;
+    const said = rows.map((row) => {
+      const same = (i: ActiveCriticalInjury) => i.body_part === row.location && i.name === row.name.slice(0, 200);
+      if (list.some((i) => same(i) && !i.until && injuryEffectActive(i))) return `${row.name} already`;
+      list = list.filter((i) => !(same(i) && i.until)); // a new minute begins
+      if (list.length >= MAX_STORED_INJURIES) return `${row.name}: no more injuries can be noted`;
+      list = [...list, { ...CombatService.injuryRecord(row), until }];
+      return row.name;
+    });
+    if (target.kind === 'player') state.character = { ...state.character!, critical_injuries: list };
+    else this.encounters.setInjuries(campaignId, id, list);
+    return said;
+  }
+
+  /** The minute is over, or the fight it was counted in: those Critical Injuries are gone. Changes `state`; true when anybody lost one. */
+  expireInjuries(campaignId: string, state: WorldState): boolean {
+    const view = this.encounters.getActive(campaignId);
+    const stays = ({ until }: ActiveCriticalInjury) => until === undefined || (view?.id === until.encounter && (view.round ?? 0) < until.round);
+    let changed = false;
+    const mine = this.getInjuries(state);
+    if (state.character && !mine.every(stays)) {
+      state.character = { ...state.character, critical_injuries: mine.filter(stays) };
+      changed = true;
+    }
+    for (const c of view?.combatants ?? []) {
+      if (c.kind !== 'npc' || c.critical_injuries.every(stays)) continue;
+      this.encounters.setInjuries(campaignId, c.id, c.critical_injuries.filter(stays));
+      changed = true;
+    }
+    return changed;
+  }
+
   /** The target's own check against what a hit carries (a poison, Core PDF p.345): beaten, nothing happens; else the damage it deals. */
   private resistCheck(campaignId: string, state: WorldState, target: CombatantView, { dv, skill, dice }: ResistedDamage, rng?: RngFn): ResistOutcome {
+    const roll = this.ownCheck(campaignId, state, target, { dv, skill }, rng);
+    if (!roll) return { dv, skill, dice };
+    return { dv, skill, dice, ...roll, ...(roll.passed ? {} : { damage: rollDice(dice.count, dice.sides, rng).total }) };
+  }
+
+  /** A combatant's own STAT + Skill + 1d10 against a DV (a tie fails); null when their sheet does not say the STAT (#252). */
+  private ownCheck(campaignId: string, state: WorldState, target: CombatantView, { dv, skill }: { dv: number; skill: string }, rng?: RngFn): { total: number; passed: boolean } | null {
     const name = (this.gameDataService.getAll().skills as Skill[]).find((s) => s.name.toLowerCase() === skill.toLowerCase())?.stat;
     const stat = CPR_STATS.find((s) => s === name);
     let own: { base: number | null | undefined; skills: SkillLookup; wound: WoundState | null; armorPenalty: number; timed: readonly TimedPenalty[] };
@@ -861,11 +960,10 @@ export class CombatService {
         timed: readTimedPenalties(state.character?.timed_penalties),
       };
     } else own = { base: stat && target.stats[stat], skills: skillLookupFromMap(target.skills), wound: viewWound(target), armorPenalty: target.armor_penalty, timed: target.timed_penalties };
-    if (!stat || own.base === null || own.base === undefined) return { dv, skill, dice };
+    if (!stat || own.base === null || own.base === undefined) return null;
     const terms = buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound }, []);
     const roll = rollPool(effectiveStat(stat, own.base, own), own.skills(skill) ?? 0, sumModifiers(terms), rng);
-    const passed = checkAgainstDV(roll.total, dv);
-    return { dv, skill, dice, total: roll.total, passed, ...(passed ? {} : { damage: rollDice(dice.count, dice.sides, rng).total }) };
+    return { total: roll.total, passed: checkAgainstDV(roll.total, dv) };
   }
 
   /** One hit on any combatant, written at once: only inside a SQLite transaction that a later throw rolls back. */
@@ -1309,7 +1407,7 @@ export class CombatService {
         if (!state.character) throw new ValidationError('No character in campaign');
 
         const injury = this.getInjuries(state)
-          .find((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated);
+          .find((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated && !i.until);
         if (!injury) throw new NotFoundError('Injury');
 
         const row = this.catalogInjury(bodyPart, injuryName);
@@ -1453,6 +1551,7 @@ export class CombatService {
   private hoursPass(campaignId: string, state: WorldState, hours: number): Pick<PassTimeResult, 'deck_jobs'> & { next: WorldState } {
     // Time passes in whole hours, and a Liche or Scorpion lowers a STAT for one (#570, Core PDF p.208)
     if (state.character) delete state.character.timed_penalties;
+    this.expireInjuries(campaignId, state); // no fight is on: every minute is over (#584)
     const next = this.validateAndWrite(state);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     return { next, deck_jobs: characterId ? this.inventoryService.passDeckHours(characterId, hours) : [] };

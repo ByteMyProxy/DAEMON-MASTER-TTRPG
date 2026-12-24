@@ -422,6 +422,14 @@ export class EncounterService {
       .run(JSON.stringify(addTimedPenalties(readTimed(row.timed_penalties), added)), row.id, row.encounter_id);
   }
 
+  /** #584: the Critical Injuries of an NPC, and nothing else of the row. Synchronous, inside the caller's transaction. */
+  setInjuries(campaignId: string, id: string, injuries: readonly ActiveCriticalInjury[]): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    if (row.kind !== 'npc') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
+    this.db.prepare("UPDATE encounter_combatants SET critical_injuries = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'")
+      .run(JSON.stringify(injuries.slice(0, MAX_STORED_INJURIES)), row.id, row.encounter_id);
+  }
+
   /**
    * #581: makes an NPC row the row of a Defense at this place in the queue, or an ordinary one again (null). It has no Initiative
    * of its own; when it has the Turn and gives up its place, the Turn moves on. Synchronous, inside the caller's transaction.

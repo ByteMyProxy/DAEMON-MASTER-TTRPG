@@ -38,13 +38,13 @@ import {
   DEFENSE_ERRORS, DEFENSE_SAID_MAX, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, MAX_DEFENSE_WEAPONS, TOP_SPOT, combatNumberOf, controllerOf, counterProblem, defenseProblem, demonFor, holdingDemon, isDefenseKind, orderProblem, readDefenses, releaseNodes, spotFor, spotNow,
   type DefenseOrder,
 } from '../../../shared/netrunning/defenses.js';
-import { carriedOption, defenseRow, isDefenseRow, loadoutOptions, readArea, readArm, readDefenseRow, type ArmLookup, type DefenseArm } from '../../../shared/netrunning/defenseStats.js';
+import { carriedOption, defenseRow, isDefenseRow, loadoutOptions, readArea, readArm, readDefenseRow, readTrap, type ArmLookup, type DefenseArm, type TrapEffect } from '../../../shared/netrunning/defenseStats.js';
 import { ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { demonComplete, demonRow, readDemon } from '../../../shared/netrunning/demons.js';
 import { readNetTables, rollFloors, rollShape, type RolledFloor } from '../../../shared/netrunning/architecture.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
-import { CombatService, type AreaOutcome } from '../combat/CombatService.js';
+import { CombatService, ROUNDS_PER_MINUTE, type AreaOutcome, type TrapOutcome } from '../combat/CombatService.js';
 import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
 import { EncounterService } from '../combat/EncounterService.js';
 import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
@@ -96,8 +96,10 @@ export interface RunnerInput {
 /** What the GM says about a Defense (`defense_state` fence, #581). `defense`: its id or name; `combatant`: the id or name of its row. */
 export interface DefenseInput {
   architecture?: string; defense: string; triggered?: boolean; off?: boolean; combatant?: string;
-  /** #583: everybody in the area of one that attacks them all. */
+  /** #583: everybody in the area of one that attacks them all. #584: whom a trap catches. */
   targets?: string[];
+  /** #584: the targets saw the trap and try to cross; the pit has spikes; who is no longer on it. */
+  perceived?: boolean; spikes?: boolean; off_it?: string[];
   /** #582: whom it attacks (id or name), the DV of a shot from where it stands, with which weapon, whether the target dodges. */
   target?: string; dv?: number; weapon?: string; dodge?: boolean;
 }
@@ -227,6 +229,21 @@ function areaLines(hits: readonly AreaOutcome[]): string[] {
   const open = (h: AreaOutcome) => h.resist.total === undefined;
   return [...hits.filter(open), ...hits.filter((h) => !open(h))].map(({ name, resist, hp_after: hp }) => `${plainText(name, 30)}: ${
     resist.total === undefined ? 'yours to settle' : `${resist.total} — ${resist.passed ? 'RESISTED' : `${resist.damage} to HP${hp === 0 ? ', at 0 HP' : ''}`}`}`);
+}
+const TRAP_DUE = 'Triggered: say whom it catches';
+const TRAP_GM = 'The GM settles what it does';
+/** #584: what a trap did, one line for each; first those the GM has to settle. */
+function trapLines(hits: readonly TrapOutcome[], round: number | null): string[] {
+  if (hits.length === 0) return ['nobody is caught'];
+  return [...hits.filter((h) => h.open), ...hits.filter((h) => !h.open)].map(({ name, open, check, damage, hp_after: hp, critical_injury: injury, injuries }) => {
+    const did: string[] = [];
+    if (damage) did.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP${hp === 0 ? ', at 0 HP' : ''}`);
+    if (injury) did.push(`Critical Injury: ${plainText(injury.name, 60)}`);
+    if (injuries) did.push(`${injuries.map((i) => plainText(i, 60)).join(', ')} for a minute (until Round ${(round ?? 1) + ROUNDS_PER_MINUTE})`);
+    const rolled = check ? `${check.skill} ${check.total} vs DV ${check.dv}: ${check.passed ? 'SAFE' : 'CAUGHT'}` : '';
+    const effect = check?.passed ? '' : did.length > 0 ? did.join(' | ') : 'no damage';
+    return `${plainText(name, 30)}: ${open ? 'yours to settle' : [rolled, effect].filter((s) => s !== '').join(', ')}`;
+  });
 }
 const FIRE_OUT_LOG = 'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)';
 
@@ -2354,8 +2371,8 @@ Every File and Control Node needs a reason to exist in this place.`;
     });
   }
 
-  /** Runs a queue change and says whether it ended the runner's Turn, whether a new Round began, and whose Turn (`reached`) began. */
-  private watchTurn<T>(campaignId: string, act: () => T): { result: T; turnEnded: boolean; newRound: boolean; reached: string | null } {
+  /** Runs a queue change and says whether it ended the runner's Turn, whether a new Round began (`first`: Round 1), whose Turn `ended` and whose (`reached`) began. */
+  private watchTurn<T>(campaignId: string, act: () => T): { result: T; turnEnded: boolean; newRound: boolean; first: boolean; ended: string | null; reached: string | null } {
     const place = () => {
       const view = this.encounters.getActive(campaignId);
       return { round: view?.round ?? 0, active: view?.active_combatant_id ?? null, key: `${view?.id}:${view?.round}:${view?.active_combatant_id}` };
@@ -2364,18 +2381,23 @@ Every File and Control Node needs a reason to exist in this place.`;
     const result = act();
     const [after, is] = [this.turnPoint(campaignId), place()];
     const newRound = is.round > was.round; // rolling Initiative during a run starts Round 1
-    return { result, turnEnded: before?.mine === true && (newRound || !after?.mine), newRound, reached: is.key === was.key ? null : is.active };
+    const moved = is.key !== was.key;
+    return {
+      result, turnEnded: before?.mine === true && (newRound || !after?.mine), newRound, first: newRound && was.round === 0,
+      ended: moved ? was.active : null, reached: moved ? is.active : null,
+    };
   }
 
   /** A queue change during a run: the end of the runner's Turn, a new Round and an enemy Netrunner's Turn are played out in the NET. */
   private throughTurn<T>(campaignId: string, state: WorldState, netrun: NetrunState, act: () => T, rng?: RngFn): { netrun: NetrunState; result: T } {
-    const { result, turnEnded, newRound, reached } = this.watchTurn(campaignId, act);
+    const { result, turnEnded, newRound, first, ended, reached } = this.watchTurn(campaignId, act);
     let next = this.withRows(campaignId, netrun); // after `act`: it may have taken out an enemy Netrunner
     if (turnEnded) next = this.finishTurn(campaignId, state, next);
+    next = this.shock(campaignId, state, next, { ended, first }, rng) ?? next;
     if (newRound) next = this.startRound(campaignId, state, next, rng);
     const enemy = reached === null ? undefined : next.netrunners?.find((r) => r.combatant?.id === reached);
     if (enemy && next.active) next = this.runnerTurn(campaignId, state, next, enemy.id, rng);
-    const defense = reached === null ? undefined : state.defenses?.find((d) => d.combatant?.id === reached);
+    const defense = NetrunningService.actingDefense(state, reached);
     if (defense) {
       if (next.active) next = { ...next, encounter_log: [...next.encounter_log, `DEFENSE: ${defense.name} acts`] };
       next = this.fire(campaignId, state, next, defense, rng) ?? next;
@@ -2406,12 +2428,40 @@ Every File and Control Node needs a reason to exist in this place.`;
       return { result, changed: true };
     }
     // The fire of an ended run still burns at the end of the character's Turn (#569, p.207)
-    const { result, turnEnded, reached } = this.watchTurn(campaignId, act);
+    const { result, turnEnded, first, ended, reached } = this.watchTurn(campaignId, act);
     const burning = turnEnded ? this.burningRun(campaignId, state) : null;
     if (burning) state.netrun_state = this.closeTurn(campaignId, state, burning);
-    const defense = reached === null ? undefined : state.defenses?.find((d) => d.combatant?.id === reached);
+    const were = state.defenses;
+    this.shock(campaignId, state, null, { ended, first }, rng);
+    const shocked = state.defenses !== were;
+    const defense = NetrunningService.actingDefense(state, reached);
     if (defense) this.fire(campaignId, state, null, defense, rng);
-    return { result, changed: burning !== null || defense !== undefined };
+    return { result, changed: burning !== null || shocked || defense !== undefined };
+  }
+
+  /** The Defense whose Turn it is now. A trap has no Turn (#584), also when the GM gave it a row to be shot at. */
+  private static actingDefense(state: WorldState, reached: string | null): DefenseState | undefined {
+    return reached === null ? undefined : state.defenses?.find((d) => d.combatant?.id === reached && d.kind !== 'environmental');
+  }
+
+  /**
+   * #584: whoever still stands on a trap that goes on is hit again at the end of their Turn (Core PDF p.216), before a new Round begins.
+   * With Round 1 the Turns begin: from then on nobody's Turn is left out. Answers the run afterwards, null without one.
+   */
+  private shock(campaignId: string, state: WorldState, run: NetrunState | null, { ended, first }: { ended: string | null; first: boolean }, rng?: RngFn): NetrunState | null {
+    if (run) state.netrun_state = run;
+    const standing = this.encounters.getActive(campaignId)?.combatants.some((c) => c.id === ended && !c.defeated);
+    for (const d of state.defenses ?? []) {
+      const here = standing ? d.on?.find((o) => o.id === ended) : undefined;
+      if (here && !here.skip) this.burst(campaignId, state, { ...d, targets: [here.id] }, rng, true);
+      else if (here || (first && d.on?.some((o) => o.skip))) this.putDefense(state, { ...d, on: d.on!.map((o) => (first || o === here ? { id: o.id } : o)) });
+    }
+    return run && (state.netrun_state ?? null);
+  }
+
+  /** The GM ends the fight. What it left on the Defenses and the Critical Injuries of a minute (#584) are settled in the same write. */
+  async endFight(campaignId: string): Promise<void> {
+    await this.changeWorld(campaignId, () => { this.encounters.end(campaignId); return false; });
   }
 
   /** One write of the world state, with or without a run. `step` changes `state` and says whether it did; nothing changed is not checked. */
@@ -2438,31 +2488,44 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /** The Defenses in play as their combatants are now. Out of the tracker, or the fight over: no longer triggered. */
   private freshDefenses(campaignId: string, state: WorldState): DefenseState[] {
-    return (state.defenses ?? []).map((d): DefenseState => {
+    return (state.defenses ?? []).map((stored): DefenseState => {
+      const d = this.stillOn(campaignId, stored);
       if (!d.combatant) return this.freshArea(campaignId, d);
       const found = this.encounters.npcOf(campaignId, d.combatant.encounter, d.combatant.id);
       const npc = found?.npc;
       const down = npc ? npc.defeated || npc.hp?.current === 0 : d.destroyed === true;
       const hp = npc?.hp?.current ?? d.hp;
       if (found?.active && npc && down === (d.destroyed === true) && hp === d.hp) return d;
-      const { destroyed: _destroyed, ...rest } = d;
+      const { destroyed: _destroyed, ...rest } = down && d.on ? { ...d, on: undefined, triggered: undefined } : d;
       const now: DefenseState = { ...rest, ...(hp === undefined ? {} : { hp }), ...(down ? { destroyed: true } : {}) };
       if (found?.active && npc) return now;
-      const { combatant: _combatant, triggered: _triggered, aim: _aim, targets: _targets, fight: _fight, ready: _ready, ...left } = now;
+      const { combatant: _combatant, triggered: _triggered, aim: _aim, targets: _targets, on: _on, perceived: _perceived, spikes: _spikes, fight: _fight, ready: _ready, ...left } = now;
       return left;
     });
+  }
+
+  /** #584: whoever is out of the fight stands on no trap any more; with nobody left on it, it has stopped. */
+  private stillOn(campaignId: string, d: DefenseState): DefenseState {
+    if (!d.on) return d;
+    const rows = this.encounters.getActive(campaignId)?.combatants;
+    const on = d.on.filter(({ id }) => rows?.some((c) => c.id === id && !c.defeated));
+    if (on.length === d.on.length) return d;
+    const { on: _on, triggered, ...rest } = d;
+    if (on.length > 0) return { ...d, on };
+    return triggered && d.targets ? { ...rest, triggered } : rest;
   }
 
   /** #583: one without a row knows its targets only as long as the fight lasts and they are in it. */
   private freshArea(campaignId: string, d: DefenseState): DefenseState {
     const due = d.targets || d.triggered || d.ready;
-    if ((!due && d.fight === undefined) || (due && !this.areaOf(d))) return d;
+    if ((!due && d.fight === undefined) || (due && !this.catches(d))) return d;
     const view = this.encounters.getActive(campaignId);
-    const { targets: named, triggered, ready, fight, ...idle } = d;
+    const { targets: named, triggered, ready, fight, on, perceived, spikes, ...idle } = d;
     const targets = named?.filter((id) => view?.combatants.some((c) => c.id === id));
     if (!view || (fight !== undefined && fight !== view.id) || !(triggered || ready || targets?.length)) return idle;
     return targets?.length === named?.length ? d
-      : { ...idle, ...(triggered ? { triggered } : {}), ...(ready ? { ready } : {}), ...(fight ? { fight } : {}), ...(targets?.length ? { targets } : {}) };
+      : { ...idle, ...(triggered ? { triggered } : {}), ...(ready ? { ready } : {}), ...(fight ? { fight } : {}), ...(targets?.length ? { targets } : {}), ...(on ? { on } : {}),
+        ...(perceived ? { perceived } : {}), ...(spikes ? { spikes } : {}) };
   }
 
   private putDefense(state: WorldState, entry: DefenseState): void {
@@ -2476,12 +2539,16 @@ Every File and Control Node needs a reason to exist in this place.`;
     }
     const at = all.findIndex(same);
     if (at < 0 && all.length >= MAX_DEFENSES) throw new ConflictError(DEFENSE_ERRORS.FULL);
-    const { off, countered, triggered, destroyed, run_by, run_cn, weapons, aim, targets, fight, ready, said, ...rest } = entry;
+    const { off, countered, triggered: set, destroyed, run_by, run_cn, weapons, aim, targets, on, perceived, spikes, fight, ready, said, ...rest } = entry;
+    // Switched off or destroyed it lets go of whoever stands on it, and waits for a new trigger (#584)
+    const stands = on !== undefined && on.length > 0 && !off && !destroyed && set === true;
+    const triggered = set && !(on?.length && !stands);
     // Only what is so is stored
     const clean: DefenseState = {
       ...rest, ...(run_by === undefined ? {} : { run_by, ...(run_cn === undefined ? {} : { run_cn }) }), ...(off ? { off } : {}), ...(countered ? { countered } : {}),
       ...(triggered ? { triggered } : {}), ...(destroyed ? { destroyed } : {}),
-      ...(weapons ? { weapons } : {}), ...(aim ? { aim } : {}), ...(targets?.length ? { targets } : {}), ...(fight && (triggered || ready || targets?.length) ? { fight } : {}), ...(ready ? { ready } : {}), ...(said ? { said: said.slice(0, DEFENSE_SAID_MAX) } : {}),
+      ...(weapons ? { weapons } : {}), ...(aim ? { aim } : {}), ...(targets?.length ? { targets } : {}), ...(stands ? { on } : {}),
+      ...(perceived && (triggered || targets?.length) ? { perceived } : {}), ...(spikes && (triggered || targets?.length) ? { spikes } : {}), ...(fight && (triggered || ready || targets?.length) ? { fight } : {}), ...(ready ? { ready } : {}), ...(said ? { said: said.slice(0, DEFENSE_SAID_MAX) } : {}),
     };
     state.defenses = at < 0 ? [...all, clean] : all.map((d, i) => (i === at ? clean : d));
   }
@@ -2500,7 +2567,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    * change more, so it goes on until nothing moves. True when it changed `state`.
    */
   private settleDefenses(campaignId: string, state: WorldState, rng?: RngFn): boolean {
-    let changed = false;
+    let changed = this.combatService.expireInjuries(campaignId, state);
     for (let round = 0; round < 10; round++) {
       if (this.keepDefenses(campaignId, state)) changed = true;
       // An attack is due only as long as whoever gave the order can still give it (#582)
@@ -2519,7 +2586,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       if (!view) return changed;
       // One without a row belongs to this fight, not to the next one
       for (const d of state.defenses ?? []) {
-        if (d.fight !== undefined || d.combatant || !(d.triggered || d.ready || d.targets) || !this.areaOf(d)) continue;
+        if (d.fight !== undefined || d.combatant || !(d.triggered || d.ready || d.targets) || !this.catches(d)) continue;
         this.putDefense(state, { ...d, fight: view.id });
         changed = true;
       }
@@ -2608,31 +2675,64 @@ Every File and Control Node needs a reason to exist in this place.`;
     return row?.kind === kind ? readArea(row) : null;
   }
 
+  /** #584: what a trap does, when the rulebook's text says it in a way the app can apply. */
+  private trapOf({ name, kind }: Pick<DefenseState, 'name' | 'kind'>): TrapEffect | null {
+    const row = kind === 'environmental' ? this.catalogDefense(name) : undefined;
+    return row ? readTrap(row) : null;
+  }
+
+  /** One the GM names several targets for: an attack on an area, or a trap. */
+  private catches(d: Pick<DefenseState, 'name' | 'kind'>): boolean {
+    return this.areaOf(d) !== null || this.trapOf(d) !== null;
+  }
+
   /**
    * #583: one that attacks everybody in its area stands in no queue. It goes off as soon as the GM has said who is there: when its
    * attack was ordered, or by itself when it is triggered. Only a Demon in a run needs a NET Action first (`demonDefends`).
    */
   private goesOff(d: DefenseState, state: WorldState): boolean {
-    if (!d.targets?.length || !this.areaOf(d)) return false;
+    if (!d.targets?.length || !this.catches(d)) return false;
     const run = state.netrun_state;
     const controller = controllerOf(d, run);
     if (defenseProblem(d, controller) !== null) return false;
+    if (d.kind === 'environmental') return d.triggered === true; // a trap works by itself, whoever controls it (p.216)
     return d.ready === controller || (d.triggered === true && (controller === 'nobody' || (controller === 'demon' && !(run?.active && run.architecture_name === d.architecture))));
   }
 
-  /** Its one attack; then it is done until somebody sets it off again. Never throws on a refusal, like `fire`. */
-  private burst(campaignId: string, state: WorldState, d: DefenseState, rng?: RngFn): void {
-    const area = this.areaOf(d)!;
+  /**
+   * Its one attack; then it is done until somebody sets it off again, or for a trap that goes on until nobody stands on it (#584; `again`:
+   * another hit on one who does). Never throws on a refusal, like `fire`.
+   */
+  private burst(campaignId: string, state: WorldState, d: DefenseState, rng?: RngFn, again = false): void {
+    const area = this.areaOf(d);
+    const trap = area ? null : this.trapOf(d);
+    const view = this.encounters.getActive(campaignId);
     let lines: string[] = [];
+    let on = d.on ?? [];
     const character = structuredClone(state.character);
     try {
-      lines = this.db.getDatabase().transaction(() => areaLines(this.combatService.areaStrike(campaignId, state, d.targets ?? [], area, rng)))();
+      if (!area && !trap) {
+        on = [];
+        throw new ConflictError(DEFENSE_ERRORS.NO_EFFECT);
+      }
+      lines = this.db.getDatabase().transaction(() => {
+        if (area) return areaLines(this.combatService.areaStrike(campaignId, state, d.targets ?? [], area, rng));
+        const hits = this.combatService.trapStrike(campaignId, state, d.targets ?? [], trap!, { perceived: d.perceived, spikes: d.spikes, rng });
+        if (trap!.again && !again) {
+          // Its next hit is at the end of their next Turn: not of the one they are in
+          const now = (id: string) => (view?.round === null ? state.netrun_state?.active === true && view.combatants.some((c) => c.id === id && c.kind === 'player') : view?.active_combatant_id === id);
+          on = [...on, ...hits.filter((h) => !h.check?.passed).map(({ id }) => ({ id, ...(now(id) ? { skip: true as const } : {}) }))];
+        }
+        const waits = trap!.again && on.length > 0 && view?.round === null && !state.netrun_state?.active;
+        return [...trapLines(hits, view?.round ?? null), ...(waits ? ['Once Initiative is rolled it hits again at the end of their Turns'] : [])];
+      })();
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
       state.character = character;
       lines = [err.message];
     }
-    this.putDefense(state, { ...d, triggered: undefined, targets: undefined, ready: undefined, said: `${area.skill} DV ${area.dv} or ${area.dice.count}d${area.dice.sides} straight to HP. ${lines.join(' | ')}` });
+    const intro = area ? `${area.skill} DV ${area.dv} or ${area.dice.count}d${area.dice.sides} straight to HP. ` : again ? 'Again at the end of their Turn. ' : '';
+    this.putDefense(state, { ...d, triggered: on.length > 0 || undefined, targets: undefined, on, perceived: undefined, spikes: undefined, ready: undefined, said: `${intro}${lines.join(' | ')}` });
     const run = state.netrun_state;
     if (run?.active) state.netrun_state = { ...this.withRows(campaignId, run), encounter_log: [...run.encounter_log, ...lines.map((l) => `DEFENSE: ${d.name}: ${l}`)] };
   }
@@ -2679,11 +2779,12 @@ Every File and Control Node needs a reason to exist in this place.`;
    * fight). The GM's own row for it wins; without a readable row in the rulebook it stays as it is.
    */
   private field(campaignId: string, state: WorldState, entry: DefenseState): DefenseState {
-    const row = entry.kind !== 'environmental' && !entry.combatant && !entry.destroyed && !entry.off && state.character ? this.catalogDefense(entry.name) : undefined;
+    const row = !entry.combatant && !entry.destroyed && !entry.off && state.character ? this.catalogDefense(entry.name) : undefined;
     const max = row && readDefenseRow(row).hp;
     const fight = () => this.encounters.getActive(campaignId) ?? this.encounters.start(campaignId, state.character?.name).encounter;
-    if (row && readArea(row)) fight(); // it has no row of its own, but whom it attacks has
-    if (!max || entry.hp === 0 || (row && readArea(row))) return entry;
+    const catches = this.catches(entry);
+    if (row && catches) fight(); // it has no row of its own, but whom it attacks has
+    if (!max || entry.hp === 0 || catches || entry.kind === 'environmental') return entry;
     const encounter = fight();
     const names = new Set(encounter.combatants.map((c) => c.name.toLowerCase()));
     let name = entry.name;
@@ -2852,17 +2953,30 @@ Every File and Control Node needs a reason to exist in this place.`;
         ...(input.off === undefined ? {} : { off: input.off || undefined }),
         ...(input.triggered === undefined ? {} : { triggered: input.triggered || undefined }),
       };
-      const area = this.areaOf(entry) !== null;
-      if (input.targets !== undefined && !area) throw new ValidationError(DEFENSE_ERRORS.NO_AREA);
+      const trap = entry.kind === 'environmental';
+      const area = this.catches(entry);
+      if (input.targets !== undefined && !area && !trap) throw new ValidationError(DEFENSE_ERRORS.NO_AREA);
       const there = area ? input.targets ?? (input.target === undefined ? undefined : [input.target]) : undefined;
       if (entry.triggered || there) entry = this.field(campaignId, state, entry);
       if (area) {
         // Set off anew, it asks who is there now
-        const stale = input.off !== undefined || input.triggered === false || (input.triggered === true && !old?.triggered);
-        const acts = entry.triggered && !entry.off && ['nobody', 'demon'].includes(controllerOf(entry, state.netrun_state));
-        if (acts && !there && (stale || !entry.targets)) entry.said = AREA_DUE;
-        else if (!acts && stale && entry.said === AREA_DUE) entry.said = undefined;
-        entry = { ...entry, aim: undefined, targets: there ? [...new Set(there.map((t) => this.namedRow(campaignId, t).row.id))] : stale ? undefined : entry.targets };
+        const stale = (input.off !== undefined && input.off !== (old?.off === true)) || input.triggered === false || (input.triggered === true && !old?.triggered);
+        const acts = entry.triggered && !entry.off && (trap || ['nobody', 'demon'].includes(controllerOf(entry, state.netrun_state)));
+        const ids = (names: readonly string[] | undefined) => names && [...new Set(names.map((t) => this.namedRow(campaignId, t).row.id))];
+        const [caught, gone] = [ids(there), ids(input.off_it) ?? []];
+        const on = (stale ? undefined : entry.on)?.filter((o) => !gone.includes(o.id));
+        if (entry.on && !on?.length && !caught) entry.triggered = undefined; // nobody left on it, or switched
+        if (acts && entry.triggered && !there && !on?.length && (stale || !entry.targets)) entry.said = trap ? TRAP_DUE : AREA_DUE;
+        else if (!acts && stale && (entry.said === AREA_DUE || entry.said === TRAP_DUE)) entry.said = undefined;
+        // Whoever stands on it already is hit at the end of their Turn, not once more now
+        const targets = caught ? caught.filter((id) => !gone.includes(id) && !on?.some((o) => o.id === id)) : stale ? undefined : entry.targets?.filter((id) => !gone.includes(id));
+        entry = {
+          ...entry, aim: undefined, targets, on,
+          ...(stale ? { perceived: undefined, spikes: undefined } : {}),
+          ...(trap && input.perceived !== undefined ? { perceived: input.perceived || undefined } : {}), ...(trap && input.spikes !== undefined ? { spikes: input.spikes || undefined } : {}),
+        };
+      } else if (trap) {
+        if (entry.triggered && !entry.off) entry.said = TRAP_GM;
       } else entry.aim = this.aimed(campaignId, entry, input);
       if (input.triggered === false && entry.ready !== 'runner' && entry.ready !== 'agent') entry.ready = undefined;
       const fight = this.encounters.getActive(campaignId);
@@ -2949,9 +3063,10 @@ Every File and Control Node needs a reason to exist in this place.`;
     await this.validateCampaign(campaignId);
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
     const run = state.netrun_state;
-    const rows = forGM ? this.encounters.getActive(campaignId)?.combatants : undefined;
+    const rows = this.encounters.getActive(campaignId)?.combatants;
+    const nameOf = (id: string) => plainText(rows?.find((c) => c.id === id)?.name ?? '', 100);
     return this.freshDefenses(campaignId, state).map((d) => {
-      const { run_by, run_cn, combatant, counter_dv, weapons, aim, targets, fight: _fight, acted: _acted, ...shown } = d;
+      const { run_by, run_cn, combatant, counter_dv, weapons, aim, targets, on, perceived: _perceived, spikes: _spikes, fight: _fight, acted: _acted, ...shown } = d;
       const controller = controllerOf(d, run);
       const problem = defenseProblem(d, controller);
       return {
@@ -2960,8 +3075,8 @@ Every File and Control Node needs a reason to exist in this place.`;
         ...(forGM && counter_dv !== undefined ? { counter_dv } : {}), ...(forGM && controller === 'demon' && run_by !== undefined ? { run_by, ...(run_cn === undefined ? {} : { run_cn }) } : {}),
         ...(weapons ? { weapons: this.arms(d).map((a) => ({ name: plainText(a.name, 100), ...(a.kind ? { kind: a.kind } : {}), ...(a.ammo_left === undefined ? {} : { ammo: a.ammo_left }), ...(a.problem ? { problem: a.problem } : {}) })) } : {}),
         ...(this.areaOf(d) ? { area: true as const } : {}),
-        ...(forGM && targets ? { targets: targets.map((id) => plainText(rows?.find((c) => c.id === id)?.name ?? '', 100)) } : {}),
-        ...(forGM && aim ? { aim: { ...aim, target: plainText(rows?.find((c) => c.id === aim.target)?.name ?? '', 100) } } : {}),
+        ...(forGM && targets ? { targets: targets.map(nameOf) } : {}), ...(on ? { on: on.map(({ id }) => nameOf(id)) } : {}),
+        ...(forGM && aim ? { aim: { ...aim, target: nameOf(aim.target) } } : {}),
       };
     });
   }
@@ -3230,7 +3345,11 @@ Every File and Control Node needs a reason to exist in this place.`;
   async endTurn(campaignId: string, rng?: RngFn): Promise<NetrunState> {
     return this.change(campaignId, (netrun, state) => {
       const turn = this.turnPoint(campaignId);
-      if (turn === null) return this.startRound(campaignId, state, this.finishTurn(campaignId, state, netrun), rng);
+      if (turn === null) {
+        const player = this.encounters.getActive(campaignId)?.combatants.find((c) => c.kind === 'player')?.id ?? null;
+        const ended = this.finishTurn(campaignId, state, netrun);
+        return this.startRound(campaignId, state, this.shock(campaignId, state, ended, { ended: player, first: false }, rng) ?? ended, rng);
+      }
       this.assertTurn(campaignId);
       return this.db.getDatabase().transaction(() =>
         this.throughTurn(campaignId, state, netrun, () => this.encounters.endTurnIfActive(campaignId, turn.playerId), rng).netrun)();

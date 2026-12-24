@@ -40,6 +40,7 @@ export const ENCOUNTER_ERRORS = {
   PLAYER_LOCKED: 'The player combatant is edited on the character',
   NO_CHARACTER: 'No character in campaign',
   DEFENSE_ATTACKS: 'That Defense attacks with its own weapons, when an attack is due',
+  TRAP_INJURY: 'The catalog has no such Critical Injury.',
   DEFENSE_WEAPON: 'That weapon cannot attack',
 } as const;
 
