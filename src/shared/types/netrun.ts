@@ -72,7 +72,8 @@ export interface NetrunState {
   net_actions_remaining: number;
   encounter_log: string[];
   // New fields (added in issue #150)
-  brain_damage: number;
+  brain_damage: number;           // tally over all runs
+  brain_damage_before?: number;   // the tally at jack-in, so the dive log can say what this run cost
   pursuing_ice: string[];         // derived from node flags: one name per pursuing active node (#369)
   scouted_floors: string[];
   visited_floors: number[];  // array indices of floors the player has physically been on

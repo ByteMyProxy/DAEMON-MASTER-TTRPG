@@ -207,12 +207,13 @@ describe('cyberdeck fire and pursuers are saved HP (#472)', () => {
     expect(hpOf(before) - hpOf(after)).toBe(tally);
   });
 
-  it('jackOutUnsafe with fire 2: HP -2, tally +2', async () => {
+  it('an unsafe jack-out is not the end of a Turn: a fire does not burn then (#568, p.207)', async () => {
     const id = await burning(2);
     await service.jackOutUnsafe(id);
     const after = read(id);
-    expect(hpOf(after)).toBe(28);
-    expect(after.netrun_state.brain_damage).toBe(2);
+    expect(hpOf(after)).toBe(30);
+    expect(after.netrun_state.brain_damage).toBe(0);
+    expect(after.netrun_state.status_effects).toHaveLength(1);
   });
 
   it('a saved fire value of 2.5 -> endTurn succeeds, HP -2, tally +2', async () => {
@@ -223,16 +224,10 @@ describe('cyberdeck fire and pursuers are saved HP (#472)', () => {
     expect(after.netrun_state.brain_damage).toBe(2);
   });
 
-  it('a saved fire value of 5000 -> endTurn and jackOutUnsafe succeed, HP 0, tally +1000 (capped)', async () => {
-    let id = await burning(5000);
+  it('a saved fire value of 5000 -> endTurn succeeds, HP 0, tally +1000 (capped)', async () => {
+    const id = await burning(5000);
     await service.endTurn(id);
-    let after = read(id);
-    expect(hpOf(after)).toBe(0);
-    expect(after.netrun_state.brain_damage).toBe(1000);
-
-    id = await burning(5000);
-    await service.jackOutUnsafe(id);
-    after = read(id);
+    const after = read(id);
     expect(hpOf(after)).toBe(0);
     expect(after.netrun_state.brain_damage).toBe(1000);
   });

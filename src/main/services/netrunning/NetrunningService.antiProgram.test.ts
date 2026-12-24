@@ -162,7 +162,7 @@ describe('a Destroyed program is gone for good', () => {
     await freshDive(service, dir, id, 'net');
     await service.navigateToFloor(id, 1, strikes());
     expect((await run(id)).programs[0].status).toBe('destroyed');
-    await service.jackOutUnsafe(id);
+    await service.jackOutSafe(id);
     return (await service.jackIn(id, 'net')).programs.map((p) => p.name);
   }
 

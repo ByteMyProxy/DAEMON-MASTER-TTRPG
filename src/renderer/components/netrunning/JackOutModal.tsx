@@ -3,12 +3,14 @@ import { motion, AnimatePresence } from 'framer-motion'
 interface JackOutModalProps {
   open: boolean
   safeBlockReason?: string | null
+  /** Black ICE that hits on an emergency exit. */
+  hits?: readonly string[]
   onSafe: () => void
   onUnsafe: () => void
   onCancel: () => void
 }
 
-export function JackOutModal({ open, safeBlockReason = null, onSafe, onUnsafe, onCancel }: JackOutModalProps) {
+export function JackOutModal({ open, safeBlockReason = null, hits = [], onSafe, onUnsafe, onCancel }: JackOutModalProps) {
   const safeBlocked = safeBlockReason !== null
   return (
     <AnimatePresence>
@@ -42,7 +44,10 @@ export function JackOutModal({ open, safeBlockReason = null, onSafe, onUnsafe, o
             {/* Body */}
             <div className="p-4">
               <p className="text-[11px] text-[#8BBFD4] font-['JetBrains_Mono',monospace] leading-relaxed mb-4">
-                A safe Jack Out costs one NET Action. An emergency exit costs none, but it is unsafe.
+                A safe Jack Out costs one NET Action. An emergency exit costs none, but every Black ICE you met that is
+                not Derezzed hits you on the way out{hits.length > 0
+                  ? `: ${hits.slice(0, 10).join(', ')}${hits.length > 10 ? ` and ${hits.length - 10} more` : ''}.`
+                  : '. Right now there is none.'}
               </p>
 
               <div className="flex flex-col gap-2">

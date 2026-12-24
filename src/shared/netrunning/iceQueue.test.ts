@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { iceQueue } from './rules';
+import { encounteredIce, iceQueue } from './rules';
 import type { NetFloor } from '../types/netrun';
 
 const ice = (id: string, met?: number, status = 'active') => ({ id, name: `[EXAMPLE] ${id}`, status, met });
@@ -12,5 +12,14 @@ describe('iceQueue (#562, Core PDF p.206)', () => {
   it('before the roll only the order is known; no ICE, no rows', () => {
     expect(iceQueue(floors, null).map((r) => r.initiative)).toEqual([null, null, null]);
     expect(iceQueue([], 15)).toEqual([]);
+  });
+});
+
+describe('encounteredIce (#568, Core PDF p.199)', () => {
+  it('met and not Derezzed, slid past or in pursuit too, the last one met first', () => {
+    const slid = ice('slid', 5, 'bypassed');
+    const chaser = { ...ice('chaser'), pursuing: true };
+    const more = [...floors, { ice: [slid, chaser, ice('never', undefined, 'bypassed'), ice('erased', 6, 'destroyed')] }] as unknown as NetFloor[];
+    expect(encounteredIce(more).map((i) => i.id)).toEqual(['slid', 'c', 'a', 'b', 'chaser']);
   });
 });

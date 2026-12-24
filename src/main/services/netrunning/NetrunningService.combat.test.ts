@@ -234,8 +234,9 @@ describe('Black ICE attacks at the start of a Round (Core PDF p.206)', () => {
     expect(s.encounter_log.at(-2)).toMatch(/^ICE ATTACK: Wisp ATK 12 vs You 6 — HIT: Wisp EFFECT: 5 brain damage/);
   });
 
-  it('once a Giant throws the runner out, nothing else attacks', async () => {
+  it('once a Giant throws the runner out, nothing else attacks; the Wisp met earlier hits without a roll (#568)', async () => {
     const id = await dive([node('wisp'), node('giant')]);
-    expect((await service.endTurn(id, seq(2, 9, 1, 1, 1))).active).toBe(false);
+    expect((await service.endTurn(id, seq(2, 9, 1, 1, 1, 4))).active).toBe(false);
+    expect((await run(id)).brain_damage).toBe(3 + 4);
   });
 });

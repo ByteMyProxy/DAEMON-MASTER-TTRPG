@@ -217,7 +217,8 @@ describe('once per Round and copy', () => {
     await service.attackICE(id, { name: ATTACKER }, undefined, seq(2, 9));
     await service.navigateToFloor(id, 1, seq(2, 9, 0)); // the Asp destroys it
     expect((await run(id)).programs[0].status).toBe('destroyed');
-    await service.jackOutUnsafe(id);
+    await setRun(id, { net_actions_remaining: 2 });
+    await service.jackOutSafe(id); // not past the Asp again (#568)
     expect((await service.jackIn(id, 'net', undefined, seq(9, 2))).programs.map((p) => p.status)).toEqual(['ready']);
   });
 
