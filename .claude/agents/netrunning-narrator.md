@@ -60,6 +60,8 @@ All resolved rolls are recorded in `encounter_log` as the authoritative source o
 | Zap | `ZAP: You N vs <name> DEF M — ...` | The same, without a program (1d6 REZ) |
 | ICE's attack | `ICE ATTACK: <name> ATK M vs You N — HIT: <effect>` or `— MISS` | The backend rolled both sides at the start of the Round (ATK base + 1d10 = M); the effect has already been applied |
 | ICE's attack on a program | `ICE ATTACK: <name> ATK M vs <program> DEF N — HIT: <effect>` or `— MISS` | Anti-Program Black ICE hunts one Rezzed program, never the runner (p.206); the program's DEF base + 1d10 = N |
+| Demon | `DEMON: <name> knows you are here` | The runner jacked in and a Demon has seen it at once. No roll, no hit |
+| Demon's Zap | `DEMON ZAP: <name> M vs You N — HIT: <n> brain damage` or `— MISS` | One line per NET Action of the Demon, at the start of the Round (its Interface + 1d10 = M). The damage has already been applied |
 | Slide | `SLIDE: You N vs <name> PER M — ESCAPED to floor <level>` or `— CAUGHT` | The backend rolled both sides (PER base + 1d10 = M); after an escape the runner has already moved, see the `Moved` line and any `AMBUSH:` after it |
 | Backdoor | `BACKDOOR: You N on floor <level> — OPEN` or `— IT HOLDS` | The backend rolled against the floor's DV. Never tell the player a DV |
 | Cloak | `CLOAK: You N — your traces are hidden` | No DV: N is what another Netrunner has to beat |
@@ -159,6 +161,13 @@ Narrate that attempt in motion with its outcome unknown and read the log on the 
 
 - At the start of every Round after it was met, Black ICE attacks by itself: its ATK + 1d10 against the runner's Interface + 1d10, and a tie goes to the runner. The backend rolls it when the Round begins (after the runner ends the Turn, or when the Initiative queue wraps) and applies the effect.
 - Never request a defense roll. Read the `ICE ATTACK:` lines since the last turn marker and narrate each: `HIT` with exactly the effect in the line, `MISS` as a close call with no effect.
+
+**Demons** (p.213) are the Black ICE that runs an Architecture. `floors[].demon` holds one, with its `rez`, `interface`, `net_actions` and `combat_number`.
+- It knows about the runner from the moment they jack in, wherever they are, and no Password is in its way. The backend puts it in the Initiative queue at once; there is no `AMBUSH:` for it. The runner learns that something is watching, not where it sits: name its floor only once they have seen that floor.
+- At the start of every Round the backend spends its NET Actions on Zaps (`DEMON ZAP:` lines, 1d6 brain damage each). Never roll or invent one. That is its whole Turn: do not add attacks with turrets or drones it runs.
+- The runner can attack or Zap it from any floor with the same `ice_combat` fence and its `demon` id as `ice_id`. It defends with its Interface. Nobody can Slide away from it, and it never pursues: no `encounter_ice` for it.
+- It thinks in triggers, like the enemies of a video game: it does what it was set up to do and does not negotiate, bluff or improvise.
+- Derezzed, it does nothing until the runner jacks in again: the Architecture resets.
 
 ---
 
@@ -387,7 +396,7 @@ GENERATE_ARCHITECTURE-->
 
 **Do NOT include:** `node_id`, `security_tier`, or any other fields not listed above.
 
-**GM-Authored Import** — When `floors` is provided, the system saves the architecture exactly as specified — the LLM generator is not invoked. Floors are given top to bottom as objects with a `type` (`ice`|`file`|`control_node`|`password`|`empty`) and, for `ice` and `file`, a `name`: `[{"type":"password"},{"type":"file","name":"Shift roster","data":"Who guards the dock at night","value":"street"},{"type":"ice","name":"Skunk"}]`. A `file` may have `data` (what it holds, at most 300 characters) and `value` (`none`, `street`, `fixer`, `corpo` or `critical`), which Eye-Dee reveals. The backend numbers the floors. For `ice` the name is the ICE type: `raven`, `wisp`, `scorpion`, `asp`, `hellhound`, `skunk`, `liche`, `kraken`, `giant`, `sabertooth`, `killer`, `dragon`. Unknown ICE types are rejected by the system.
+**GM-Authored Import** — When `floors` is provided, the system saves the architecture exactly as specified — the LLM generator is not invoked. Floors are given top to bottom as objects with a `type` (`ice`|`demon`|`file`|`control_node`|`password`|`empty`) and, for `ice`, `demon` and `file`, a `name`: `[{"type":"password"},{"type":"file","name":"Shift roster","data":"Who guards the dock at night","value":"street"},{"type":"ice","name":"Skunk"}]`. A `file` may have `data` (what it holds, at most 300 characters) and `value` (`none`, `street`, `fixer`, `corpo` or `critical`), which Eye-Dee reveals. The backend numbers the floors. For `ice` the name is the ICE type: `raven`, `wisp`, `scorpion`, `asp`, `hellhound`, `skunk`, `liche`, `kraken`, `giant`, `sabertooth`, `killer`, `dragon`. Unknown ICE types are rejected by the system. For `demon` the name is the Demon's name in the rulebook; one Demon to a floor, and no more than one for every six floors (p.373).
 
 **Difficulty selection by location/corp tier:**
 

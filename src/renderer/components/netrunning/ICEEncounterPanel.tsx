@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import type { ICENode, ActiveProgram } from '@shared/types/netrun'
+import type { ActiveProgram } from '@shared/types/netrun'
 import type { PlayerRollBlock } from '@shared/types/chat'
-import { NETRUN_ERRORS, depthDelta, slideFloors } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, depthDelta, isDemon, slideFloors, type Foe } from '@shared/netrunning/rules'
 import { iceAttackProblem, iceClass, type IceClass } from '@shared/netrunning/programEffects'
 import { getBlackICEByType, getProgramByName } from '@shared/data/GameDataLoader'
 import { useCampaignStore } from '@/state/campaignStore'
@@ -35,7 +35,7 @@ function PanelHeader({ label, accent }: { label: string; accent?: string }) {
 }
 
 interface ICEEncounterPanelProps {
-  ice: ICENode | null
+  ice: Foe | null
   isPursuing?: boolean
   lastRoll: PlayerRollBlock | null
 }
@@ -56,7 +56,11 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
   const [showAttackerPicker, setShowAttackerPicker] = useState(false)
   const [showFloorPicker, setShowFloorPicker] = useState(false)
 
-  const iceKind = ice && iceClass(getBlackICEByType(ice.type))
+  const demon = ice && isDemon(ice) ? ice : null
+  const iceKind = ice && !isDemon(ice) && iceClass(getBlackICEByType(ice.type))
+  const stats: [string, number][] = !ice ? []
+    : isDemon(ice) ? [['Interface', ice.interface], ['NET Actions', ice.net_actions], ['Combat Number', ice.combat_number]]
+    : [['per', ice.per], ['spd', ice.spd], ['atk', ice.atk], ['def', ice.def]]
   const programs = state?.programs ?? []
   const available = programs.filter((p) => iceAttackProblem(p, getProgramByName) === null)
   const attackers = programs.filter((p) => p.type === 'attacker')
@@ -79,7 +83,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
 
   function slide(floor: number) {
     setShowFloorPicker(false)
-    if (campaignId && ice) void slideIce(campaignId, ice, floor)
+    if (campaignId && ice && !isDemon(ice)) void slideIce(campaignId, ice, floor)
   }
 
   function handleSlideClick() {
@@ -116,6 +120,13 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
               >
                 pursuing
               </span>
+            ) : demon ? (
+              <span
+                className="text-[10px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm"
+                style={{ color: '#CC00FF', backgroundColor: '#CC00FF15', border: '1px solid #CC00FF30' }}
+              >
+                Demon
+              </span>
             ) : iceKind && (
               <span
                 className="text-[10px] font-bold tracking-[0.1em] uppercase px-1.5 py-0.5 rounded-sm"
@@ -136,21 +147,21 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
           </div>
 
           {/* Stats grid */}
-          <div className="grid grid-cols-4 gap-2 mb-3">
-            {(['per', 'spd', 'atk', 'def'] as const).map((stat) => (
+          <div className={`grid gap-2 mb-3 ${stats.length === 3 ? 'grid-cols-3' : 'grid-cols-4'}`}>
+            {stats.map(([stat, value]) => (
               <div key={stat} className="text-center">
                 <div className="text-[10px] text-[#4A7A9A] tracking-[0.15em] uppercase font-['Rajdhani',sans-serif]">
                   {stat}
                 </div>
                 <div className="text-[14px] text-[#D4EEF8] font-bold font-['JetBrains_Mono',monospace]">
-                  {ice[stat]}
+                  {value}
                 </div>
               </div>
             ))}
           </div>
 
           {/* Effects */}
-          {ice.effects && ice.effects.length > 0 && (
+          {!isDemon(ice) && ice.effects && ice.effects.length > 0 && (
             <div className="text-[11px] text-[#FF6B00] font-['JetBrains_Mono',monospace] mb-3 italic">
               {ice.effects.join(', ')}
             </div>
@@ -160,7 +171,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
           {(() => {
             const spent = (state?.net_actions_remaining ?? 0) < 1
             const slideTried = state?.slide_failed_this_turn === true
-            const slideReason = slideTried ? NETRUN_ERRORS.SLIDE_USED : spent ? NETRUN_ERRORS.NO_NET_ACTIONS : floors.length === 0 ? NETRUN_ERRORS.SLIDE_NOWHERE : undefined
+            const slideReason = demon ? NETRUN_ERRORS.DEMON_SLIDE : slideTried ? NETRUN_ERRORS.SLIDE_USED : spent ? NETRUN_ERRORS.NO_NET_ACTIONS : floors.length === 0 ? NETRUN_ERRORS.SLIDE_NOWHERE : undefined
             const slideBlocked = slideReason !== undefined
             return (
               <div className="mb-3">
@@ -233,12 +244,12 @@ export function ICEEncounterPanel({ ice, isPursuing = false, lastRoll }: ICEEnco
                   >
                     <div>Slide</div>
                     <div className={`text-[9px] font-normal ${slideBlocked ? 'text-[#FF6B00]/25' : 'text-[#FF6B00]/60'}`}>
-                      {slideTried ? 'Already tried this Turn' : spent ? 'No NET Actions left' : floors.length === 0 ? 'No floor to go to' : 'Interface vs PER+d10'}
+                      {demon ? 'Not from a Demon' : slideTried ? 'Already tried this Turn' : spent ? 'No NET Actions left' : floors.length === 0 ? 'No floor to go to' : 'Interface vs PER+d10'}
                     </div>
                   </button>
                 </div>
                 <div className="text-[10px] text-[#4A7A9A] font-['JetBrains_Mono',monospace] text-center">
-                  It attacks by itself at the start of every Round
+                  {demon ? 'At the start of every Round it Zaps you with its NET Actions, wherever you are' : 'It attacks by itself at the start of every Round'}
                 </div>
               </div>
             )

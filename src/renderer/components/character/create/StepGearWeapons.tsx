@@ -237,10 +237,11 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   }, [programsCatalog, state.sourcebookFilter]);
 
   const groupedPrograms = useMemo(() => {
-    const TYPE_ORDER = ['cyberdeck', 'booster', 'defender', 'attacker', 'black_ice', 'demon', 'hardware'];
+    // No Demons: they live in NET Architectures and fit no cyberdeck (Core PDF p.206, p.219)
+    const TYPE_ORDER = ['cyberdeck', 'booster', 'defender', 'attacker', 'black_ice', 'hardware'];
     const TYPE_LABELS: Record<string, string> = {
       cyberdeck: 'Cyberdecks', booster: 'Boosters', defender: 'Defenders',
-      attacker: 'Attackers', black_ice: 'Black ICE', demon: 'Demons', hardware: 'Hardware',
+      attacker: 'Attackers', black_ice: 'Black ICE', hardware: 'Hardware',
     };
     const groups: { type: string; label: string; items: NetrunnerProgram[] }[] = [];
     for (const t of TYPE_ORDER) {

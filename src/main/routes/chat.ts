@@ -324,7 +324,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(netrunState.cloak_dv === undefined ? {} : { cloak_dv: netrunState.cloak_dv }),
       ...(netrunState.virus ? { virus: netrunState.virus } : {}),
       ...(netrunState.viruses?.length ? { viruses: netrunState.viruses.map(({ id, changes, dv }) => ({ id, changes, dv })) } : {}),
-      floors: netrunState.floors.map(({ level, floor_type, ice, files, controls, data, value, identified, control, operated, broken }, i) => ({
+      floors: netrunState.floors.map(({ level, floor_type, ice, demon, files, controls, data, value, identified, control, operated, broken }, i) => ({
         level, floor_type,
         // #573: the GM knows the DVs, the player does not
         ...(floorDvs[i] === undefined ? {} : { dv: floorDvs[i] }),
@@ -333,6 +333,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ice: ice.map(({ id, name, type, status, rez, per, spd, atk, def, pursuing }) => ({
           id, name, type, status, rez, per, spd, atk, def, ...(pursuing ? { pursuing: true } : {}),
         })),
+        ...(demon ? { demon: { id: demon.id, name: demon.name, status: demon.status, rez: demon.rez, interface: demon.interface, net_actions: demon.net_actions, combat_number: demon.combat_number } } : {}),
         ...(files?.length ? { files: files } : {}),
         ...(controls?.length ? { controls: controls } : {}),
         // #574: what the GM needs to tell of a File and a Control Node

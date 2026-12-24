@@ -1,7 +1,7 @@
 import type { FileValue, ICENode, NetFloor, NetrunState, PlantedVirus, VirusChange, VirusOffer } from '../types/netrun.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import type { InterfaceAbility } from './programEffects.js';
-import { NETRUN_ERRORS, depthDelta, floorLinks, iceInReach, passwordCloses } from './rules.js';
+import { NETRUN_ERRORS, depthDelta, floorLinks, foesInReach, passwordCloses } from './rules.js';
 
 /** The abilities that act on the Architecture with one roll each (Core PDF p.200-201). A Virus has its own steps. */
 export const FLOOR_ABILITIES = ['backdoor', 'cloak', 'control', 'eye-dee', 'pathfinder'] as const;
@@ -84,7 +84,7 @@ export function abilityProblem(run: RunView, ability: InterfaceAbility, dvOf: Dv
   const known = (dv: number | undefined) => (dv === undefined ? NETRUN_ERRORS.DV_UNKNOWN : null);
   switch (ability) {
     case 'cloak': return null;
-    case 'zap': return iceInReach(run.floors, run.current_floor).length > 0 ? null : NETRUN_ERRORS.NO_ICE;
+    case 'zap': return foesInReach(run.floors, run.current_floor).length > 0 ? null : NETRUN_ERRORS.NO_ICE;
     case 'backdoor': return passwordCloses(floor) ? known(dvOf(floor)) : NETRUN_ERRORS.NO_PASSWORD;
     case 'pathfinder': return below(run.floors, run.current_floor).length > 0 ? null : NETRUN_ERRORS.NOTHING_BELOW;
     case 'eye-dee':
@@ -143,7 +143,7 @@ function homeOf(floors: readonly NetFloor[], ice: ICENode, now: NetFloor): strin
   return (at && floors[Number(at[1])]?.level) ?? now.level;
 }
 
-/** What the Viruses in an Architecture switch off (Core PDF p.201): Black ICE lies Derezzed, a Control Node malfunctions. */
+/** What the Viruses in an Architecture switch off (Core PDF p.201): Black ICE and a Demon lie Derezzed, a Control Node malfunctions. */
 export function withViruses(floors: readonly NetFloor[], viruses: readonly { changes: readonly VirusChange[] }[]): NetFloor[] {
   const off = new Set(viruses.flatMap((v) => v.changes.flatMap((c) => c.off ?? [])));
   return floors.map((floor) => {
@@ -153,8 +153,12 @@ export function withViruses(floors: readonly NetFloor[], viruses: readonly { cha
       const { pursuing: _pursuing, ...quiet } = i;
       return { ...quiet, status: 'derezzed' as const, ...(i.rez ? { rez: { ...i.rez, current: 0 } } : {}) };
     });
-    if (floor.floor_type !== 'control_node' || !off.has(floor.level)) return ice === floor.ice ? floor : { ...floor, ice };
-    const { control: _control, ...rest } = floor;
-    return { ...rest, ice, broken: true as const };
+    if (!off.has(floor.level) || (floor.floor_type !== 'control_node' && !floor.demon)) return ice === floor.ice ? floor : { ...floor, ice };
+    const { control, demon, ...rest } = floor;
+    return {
+      ...rest, ice,
+      ...(demon ? { demon: { ...demon, status: 'derezzed' as const, rez: { ...demon.rez, current: 0 } } } : {}),
+      ...(floor.floor_type === 'control_node' ? { broken: true as const } : control && { control }),
+    };
   });
 }

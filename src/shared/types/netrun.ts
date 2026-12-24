@@ -15,6 +15,12 @@ export type ICEStatus = typeof ICE_STATUSES[number];
 export const ICE_ID_PATTERN = '^ice-[0-9]{1,3}-[0-9]{1,3}(-[0-9]{1,4})?$';
 export const ICE_ID_RE = new RegExp(ICE_ID_PATTERN);
 
+/** The Demon of a floor (#576): one at most, so the floor index names it. */
+export const DEMON_ID_PATTERN = '^demon-[0-9]{1,3}$';
+const DEMON_ID_RE = new RegExp(DEMON_ID_PATTERN);
+/** What the runner can fight: Black ICE or a Demon. */
+export const isFoeId = (v: unknown): v is string => typeof v === 'string' && (ICE_ID_RE.test(v) || DEMON_ID_RE.test(v));
+
 /** Difficulty Rating of a NET Architecture (Core PDF p.211). The numbers behind it are catalog rows, never constants. */
 export const NET_RATINGS = ['basic', 'standard', 'uncommon', 'advanced'] as const;
 export type NetRating = typeof NET_RATINGS[number];
@@ -31,6 +37,7 @@ export interface NetFloor {
   floor_type: FloorType;
   description?: string;
   ice: ICENode[];
+  demon?: DemonNode;          // on a floor of its own (`demon`) or beside a Control Node, as in the book's sample (Core PDF p.434)
   files?: string[];
   controls?: string[];
   dv?: number;                // its own DV (1-30); without one the Architecture's rating decides (`floorDv`)
@@ -78,6 +85,18 @@ export interface ICENode {
   id?: string;          // stable per-node id (#369), assigned by NetrunningService.normalizeFloors
   met?: number;         // set once the runner has met it (1, 2, 3... in order): it is in the Initiative Queue (#562)
   pursuing?: boolean;   // source of truth for pursuit (#369); only ever stored as true on an active node in a run state
+}
+
+/** A Demon in an Architecture (Core PDF p.213): no PER, SPD, ATK or DEF, but an Interface and NET Actions of its own. */
+export interface DemonNode {
+  id: string;           // `demon-<floor index>`
+  name: string;
+  status: 'active' | 'derezzed';
+  rez: { current: number; max: number };
+  interface: number;
+  net_actions: number;
+  combat_number: number; // STAT and Skill in one, for the Defenses it runs
+  met?: number;         // run only: its place in the Initiative Queue, as for Black ICE
 }
 
 /** An ICE node after normalization: its id is always set. */

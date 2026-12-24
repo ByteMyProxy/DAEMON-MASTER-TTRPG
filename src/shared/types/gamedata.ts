@@ -171,8 +171,7 @@ export interface Gear {
 }
 
 /**
- * #476 (Core PDF p.373): a Demon's printed stat block. Not `stats` (that is ATK/DEF/REZ), and nothing in netrunning
- * reads it. Caps are invented (DEMON_STAT_LIMITS, catalogGuards.ts).
+ * #476 (Core PDF p.373): a Demon's printed stat block. Not `stats` (that is ATK/DEF/REZ). Caps are invented (DEMON_STAT_LIMITS, catalogGuards.ts).
  */
 export interface DemonStats {
   rez: number;
@@ -198,7 +197,7 @@ export interface NetrunnerProgram {
   effect?: string;           // Effect description
   slots?: number;            // Total option slots provided (cyberdecks only)
   icon?: string;             // Icon description
-  demon_stats?: DemonStats;  // #476: Demon rows only (type 'demon'), from the printed table; not read by netrunning
+  demon_stats?: DemonStats;  // #476: Demon rows only (type 'demon'), from the printed table
   notes?: string;            // Special notes (restrictions, once per Netrun, etc.)
   source?: string;           // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }

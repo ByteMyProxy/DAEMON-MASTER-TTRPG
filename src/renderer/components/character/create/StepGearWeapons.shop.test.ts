@@ -63,6 +63,15 @@ describe('creation shop (#481)', () => {
     expect(text()).toContain('0 / 2550eb');
   });
 
+  it('Demons are not for sale: they fit no cyberdeck (#576)', async () => {
+    const demon = { name: '[EXAMPLE] Gremlin', type: 'demon' as const, cost: 1000, availability: 'very_expensive' as const };
+    await act(async () => { setCatalogSnapshot({ ...SYNTHETIC_CORE, programs: [...SYNTHETIC_CORE.programs, demon] }); useCatalogStore.setState({ snapshotVersion: 'demons' } as never); });
+    await tab('Programs');
+    expect(text()).toContain('Boosters');
+    expect(text()).not.toContain('Demons');
+    expect(text()).not.toContain(demon.name);
+  });
+
   it('ammunition and attachments have their own tabs and lists', async () => {
     await tab('Ammo');
     await click(button(`Add ${SYN_AMMO.name}`));

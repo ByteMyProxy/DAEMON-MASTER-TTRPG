@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { NET_RATING_ERROR, NetrunningService } from '../services/netrunning/NetrunningService.js';
 import { ValidationError } from '../../shared/errors.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
-import { ICE_ID_RE, isNetRating } from '../../shared/types/netrun.js';
+import { ICE_ID_RE, isFoeId, isNetRating } from '../../shared/types/netrun.js';
 import { VIRUS_LIMITS, isFloorAbility, readVirusOffer } from '../../shared/netrunning/abilities.js';
 import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta, NetRating } from '../../shared/types/netrun.js';
 
@@ -112,7 +112,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
-  // POST /ice-action/:campaignId - attack or Zap Black ICE (the server rolls everything, #565), or Slide past it
+  // POST /ice-action/:campaignId - attack or Zap Black ICE or a Demon (the server rolls everything, #565), or Slide past it
   router.post('/ice-action/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
@@ -120,7 +120,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
 
       const { action, programId, programName, iceId, floor, playerRoll } = req.body;
       if (playerRoll !== undefined) throw new ValidationError('The server rolls against Black ICE');
-      if (iceId !== undefined && (typeof iceId !== 'string' || !ICE_ID_RE.test(iceId))) throw new ValidationError('iceId must be a valid ICE id');
+      if (iceId !== undefined && !isFoeId(iceId)) throw new ValidationError('iceId must be a valid ICE id');
       if (action === 'slide') {
         if (floor !== undefined && (!Number.isInteger(floor) || floor < 0)) throw new ValidationError('floor must be a floor index');
         const { netrun, ...result } = await service.slidePastICE(campaignId, { iceId, floor });

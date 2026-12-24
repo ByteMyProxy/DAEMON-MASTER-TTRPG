@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { NETRUN_ERRORS, floorDv, iceInReach } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, floorDv, foesInReach, type Foe } from '@shared/netrunning/rules'
 import { abilityProblem } from '@shared/netrunning/abilities'
 import type { NetFloor } from '@shared/types/netrun'
 import { boosterTerms, type InterfaceAbility } from '@shared/netrunning/programEffects'
@@ -35,9 +35,11 @@ interface InterfaceAbilitiesPanelProps {
   interfaceRank: number
   /** Why no Meat Action is possible now (the Scanner is one). */
   meatBlocked?: string | null
+  /** What a Zap aims at; without it the first one in reach. */
+  target?: Foe
 }
 
-export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: InterfaceAbilitiesPanelProps) {
+export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null, target: aim }: InterfaceAbilitiesPanelProps) {
   const programs = useNetrunningStore((s) => s.state?.programs) ?? []
   const run = useNetrunningStore((s) => s.state)
   const busy = useNetrunningStore((s) => s.loading)
@@ -45,7 +47,7 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null }: I
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id)
   const tryAbility = useNetrunningStore((s) => s.tryAbility)
   const workOnVirus = useNetrunningStore((s) => s.workOnVirus)
-  const target = run ? iceInReach(run.floors, run.current_floor)[0] : undefined
+  const target = aim ?? (run ? foesInReach(run.floors, run.current_floor)[0] : undefined)
 
   // The server adds the Rezzed Boosters to the roll (#564); the badge reads the same catalog text
   useCatalogStore((c) => c.snapshotVersion)

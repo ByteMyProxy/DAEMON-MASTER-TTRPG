@@ -4,7 +4,7 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { runnerWaits, useCombatStore } from '@/state/combatStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { NETRUN_ERRORS, encounteredIce, iceInReach, isLocked } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, encounteredIce, foesInReach, isDemon, isLocked } from '@shared/netrunning/rules'
 import { DiveStatusBar } from './DiveStatusBar'
 import { FireNotice } from './FireNotice'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
@@ -13,6 +13,7 @@ import { FloorList } from './FloorList'
 import { ProgramLoadout } from './ProgramLoadout'
 import { ICEEncounterPanel } from './ICEEncounterPanel'
 import { EncounterLog } from './EncounterLog'
+import { FoePicker } from './FoePicker'
 import { InterfaceAbilitiesPanel } from './InterfaceAbilitiesPanel'
 import { ScannerButton } from './ScannerButton'
 
@@ -27,6 +28,7 @@ export function NetrunningWindow() {
   const waiting = useCombatStore(runnerWaits)
   const [showJackOutModal, setShowJackOutModal] = useState(false)
   const [elapsed, setElapsed] = useState(0)
+  const [pickedFoe, setPickedFoe] = useState<string>()
 
   useEffect(() => {
     if (campaignId) void fetchState(campaignId)
@@ -93,9 +95,8 @@ export function NetrunningWindow() {
     )
   }
 
-  // Find active ICE on current floor — current_floor is an array index, not a level string
-  const activeIce = state.floors[state.current_floor]?.ice.find((i) => i.status === 'active') ?? null
-  const encounterIce = iceInReach(state.floors, state.current_floor)[0] ?? null
+  const foes = foesInReach(state.floors, state.current_floor)
+  const target = foes.find((f) => f.id === pickedFoe) ?? foes[0] ?? null
 
   // Calculate program slots
   const slotsUsed = state.programs.reduce((sum, p) => sum + (p.status === 'destroyed' ? 0 : p.slots ?? 1), 0)
@@ -179,9 +180,10 @@ export function NetrunningWindow() {
 
         {/* Right column */}
         <div className="flex-1 flex flex-col gap-2 p-2 overflow-y-auto">
+          <FoePicker foes={foes} target={target} onPick={setPickedFoe} />
           <ICEEncounterPanel
-            ice={encounterIce}
-            isPursuing={encounterIce !== null && activeIce === null}
+            ice={target}
+            isPursuing={target !== null && !isDemon(target) && target.pursuing === true}
             lastRoll={lastRoll}
           />
           <div className="h-px bg-[#152233]" />
@@ -192,6 +194,7 @@ export function NetrunningWindow() {
           <InterfaceAbilitiesPanel
             interfaceRank={state.interface_rank}
             meatBlocked={meatBlocked}
+            target={target ?? undefined}
           />
         </div>
       </div>

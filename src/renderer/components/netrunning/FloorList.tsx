@@ -24,7 +24,7 @@ interface FloorListProps {
 /** What the runner knows of a floor. `next` is one step away and not seen yet: it can be entered, its contents stay hidden. */
 function floorStatus(run: FloorListProps['run'], i: number, nextDoor: boolean): Status {
   const floor = run.floors[i]
-  const has = (status: string) => floor.ice.some((ice) => ice.status === status)
+  const has = (status: string) => floor.demon?.status === status || floor.ice.some((ice) => ice.status === status)
   const quiet = has('bypassed') ? 'bypassed' : passwordCloses(floor) ? 'revealed' : 'cleared'
   if (i === run.current_floor) return has('active') ? 'active' : quiet
   if (run.visited_floors.includes(i)) return has('active') ? 'revealed' : quiet
