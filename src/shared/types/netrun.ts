@@ -33,6 +33,9 @@ export interface NetFloor {
   ice: ICENode[];
   files?: string[];
   controls?: string[];
+  dv?: number;                // its own DV (1-30); without one the Architecture's rating decides (`floorDv`)
+  password_known?: true;      // file only: the runner knows this Password, so every run finds it open
+  opened?: true;              // run only: this Password no longer blocks the way (Core PDF p.199: a Jack Out resets it)
 }
 
 export interface ICENode {
@@ -78,6 +81,7 @@ export interface NetHardware {
 export interface NetrunState {
   active: boolean;
   architecture_name?: string;
+  difficulty?: NetRating;        // the rating of the Architecture; absent: DEFAULT_NET_RATING
   current_floor: number;
   floor_count: number;           // total number of floors (NOT a floor number)
   terminal_floor_levels: string[]; // level string(s) of the deepest floor(s) — Virus placement target
@@ -163,6 +167,7 @@ export interface ArchitectureMeta {
 
 export interface ArchitectureFile {
   meta?: ArchitectureMeta;
+  difficulty?: NetRating;    // absent on files from before #573: DEFAULT_NET_RATING
   floors: NetFloor[];
   dive_logs: DiveLogEntry[];
   player_notes: string;      // markdown, free-form, per-architecture
@@ -173,6 +178,9 @@ export interface ArchitectureListEntry {
   display?: string;         // node_name if set
   associated_npc?: string;
   location?: string;
+  difficulty?: NetRating;
+  /** For the GM, who decides which Password the runner knows. */
+  passwords?: { level: string; known: boolean }[];
   dive_count: number;
   last_visit: string | null;
   last_outcome: 'safe' | 'unsafe' | 'abandoned' | null;

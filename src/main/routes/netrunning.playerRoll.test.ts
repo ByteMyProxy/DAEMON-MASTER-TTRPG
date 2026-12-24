@@ -46,6 +46,45 @@ describe('netrunning playerRoll bounds (#652)', () => {
     expect(ability).not.toHaveBeenCalled();
   });
 
+  it('#573: Backdoor is rolled here: a total or a DV in the body is refused', async () => {
+    const backdoor = vi.spyOn(netrunningService, 'backdoor').mockResolvedValue({ success: true, log: 'x', roll: { total: 9 }, netrun: RUN } as never);
+    expect((await post('abilities/backdoor', {})).body).toEqual({ result: { success: true, log: 'x', roll: { total: 9 } }, netrun_state: RUN });
+    for (const body of [{ playerRoll: 60 }, { targetRoll: 1 }, { playerRoll: null }]) expect((await post('abilities/backdoor', body)).status).toBe(400);
+    expect(backdoor.mock.calls).toEqual([[CAMPAIGN]]);
+    expect((await request(app).post('/api/netrunning/abilities/backdoor/nope').send({})).status).toBe(400);
+    expect(ability).not.toHaveBeenCalled();
+  });
+
+  it('#573: a known Password names its floor and, outside a run, its Architecture', async () => {
+    const known = vi.spyOn(netrunningService, 'passwordKnown').mockResolvedValue({ architecture: 'net', state: null });
+    expect((await post('password-known', { level: '2', architecture: 'net' })).body).toEqual({ architecture: 'net', netrun_state: null });
+    expect((await post('password-known', { level: '2' })).status).toBe(200);
+    expect(known.mock.calls).toEqual([[CAMPAIGN, '2', 'net'], [CAMPAIGN, '2', undefined]]);
+    known.mockClear();
+    for (const body of [{}, { level: 2 }, { level: 'x'.repeat(11) }, { level: '2', architecture: 7 }, { level: '2', architecture: 'x'.repeat(101) }]) {
+      expect((await post('password-known', body)).status).toBe(400);
+    }
+    expect(known).not.toHaveBeenCalled();
+  });
+
+  it('#573: generating and importing take a rating word, nothing else', async () => {
+    const generate = vi.spyOn(netrunningService, 'generateArchitecture').mockResolvedValue([]);
+    const importing = vi.spyOn(netrunningService, 'importArchitecture').mockResolvedValue();
+    const floors = [{ type: 'file' }];
+    expect((await post('generate', { difficulty: 'uncommon' })).status).toBe(200);
+    expect((await post('import', { name: 'net', floors, difficulty: 'basic' })).status).toBeLessThan(300);
+    expect([generate.mock.calls[0][1], importing.mock.calls[0][4]]).toEqual(['uncommon', 'basic']);
+    generate.mockClear();
+    importing.mockClear();
+    for (const difficulty of [5, 'hard', '__proto__', null]) {
+      expect((await post('generate', { difficulty })).status).toBe(400);
+      expect((await post('import', { name: 'net', floors, difficulty })).status).toBe(400);
+    }
+    expect((await post('generate', {})).status).toBe(400);
+    expect(generate).not.toHaveBeenCalled();
+    expect(importing).not.toHaveBeenCalled();
+  });
+
   it.each([-41, 61, 2.5, null, '7'])('a check total of %j is refused', async (playerRoll) => {
     for (const [path, extra] of [['abilities/cloak', { targetRoll: 5 }]] as const) {
       const res = await post(path, { ...extra, playerRoll });

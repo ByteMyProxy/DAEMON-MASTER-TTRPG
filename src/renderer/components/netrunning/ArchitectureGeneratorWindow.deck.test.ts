@@ -44,7 +44,7 @@ describe('jack-in window deck (#658)', () => {
 
   const mount = async () => { await act(async () => { root.render(createElement(ArchitectureGeneratorWindow)); }); };
   const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent!.trim().endsWith(text)) as HTMLButtonElement;
-  const pickArchitecture = async () => { await act(async () => { button('net-1').click(); }); };
+  const pickArchitecture = async () => { await act(async () => { container.querySelector<HTMLButtonElement>('[title^="Select net-1"]')!.click(); }); };
   const dive = async () => { await act(async () => { button('Start Dive').click(); }); };
 
   beforeEach(() => {

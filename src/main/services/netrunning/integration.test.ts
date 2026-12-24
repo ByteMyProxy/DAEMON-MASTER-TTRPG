@@ -79,10 +79,10 @@ describe.skipIf(!RUN_LIVE)('NetrunningService Integration', () => {
     try {
       const campaign = await createCampaignWithCharacter(campaignManager);
 
-      // Generate architecture with difficulty 3. The floor count is only a prompt hint and branching
+      // Generate architecture of 3 floors. That count is only a prompt hint and branching
       // levels (e.g. 2a/2b) are valid, so assert invariants, never an exact count (#280).
       console.log('Generating architecture with LLM...');
-      const floors = await service.generateArchitecture(campaign.id, 3);
+      const floors = await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, 3);
 
       expect(floors).toBeDefined();
       expect(floors.length).toBeGreaterThanOrEqual(1);

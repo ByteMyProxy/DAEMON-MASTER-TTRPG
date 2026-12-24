@@ -26,9 +26,9 @@ describe('encounteredIce (#568, Core PDF p.199)', () => {
 
 describe('depthDelta and isLocked (#569)', () => {
   const levels = (...l: string[]) => l.map((level) => ({ level })) as unknown as NetFloor[];
-  it('the level number decides, side branches share a depth, and without a number the place in the list does', () => {
+  it('the level number decides, side branches share a depth, and without a number it lies below the entry before', () => {
     const f = levels('1', '2', '3a', '3b', 'Core');
-    expect([depthDelta(f, 1, 0), depthDelta(f, 3, 2), depthDelta(f, 1, 3), depthDelta(f, 4, 2)]).toEqual([1, 0, -1, 2]);
+    expect([depthDelta(f, 1, 0), depthDelta(f, 3, 2), depthDelta(f, 1, 3), depthDelta(f, 4, 2)]).toEqual([1, 0, -1, 1]);
   });
   it('a lock holds before its Turn is reached', () => {
     const at = (turn_number: number) => isLocked({ turn_number, status_effects: [{ type: 'movement_locked', value: 1, expires_turn: 3, source: 'k' }] });

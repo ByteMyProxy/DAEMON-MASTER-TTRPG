@@ -1,5 +1,5 @@
-import { iceQueue, isBurning } from '../../shared/netrunning/rules.js';
-import type { NetFloor } from '../../shared/types/netrun.js';
+import { iceQueue, isBurning, passwordCloses } from '../../shared/netrunning/rules.js';
+import { DEFAULT_NET_RATING, type NetFloor } from '../../shared/types/netrun.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
@@ -262,6 +262,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const rawArchList = await svc.netrunningService.listArchitecturesWithMeta(campaignId).catch(() => []);
     const architectureList = rawArchList.map((a) => ({
       ...a,
+      difficulty: a.difficulty ?? DEFAULT_NET_RATING,
       ...(a.display        ? { display:        stripHtml(a.display)        } : {}),
       ...(a.associated_npc ? { associated_npc: stripHtml(a.associated_npc) } : {}),
       ...(a.location       ? { location:       stripHtml(a.location)       } : {}),
@@ -293,6 +294,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         : null;
 
       const pursuitMore = pursuitSummary(netrunState.floors).more;
+      const floorDvs = netrunState.floors.map((f) => svc.netrunningService.floorDvOf(netrunState, f));
       return {
       available_programs,
       active: netrunState.active,
@@ -317,8 +319,12 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(netrunState.hardware?.length ? { hardware: netrunState.hardware.map((h) => h.name) } : {}),
       ...(netrunState.saved_programs?.length ? { saved_programs: netrunState.saved_programs.map((p) => p.name) } : {}),
       access_range_m: accessRangeM(netrunState.hardware, (name) => svc.gameDataService.getProgramByName(name)),
-      floors: netrunState.floors.map(({ level, floor_type, ice, files, controls }) => ({
+      difficulty: netrunState.difficulty ?? DEFAULT_NET_RATING,
+      floors: netrunState.floors.map(({ level, floor_type, ice, files, controls }, i) => ({
         level, floor_type,
+        // #573: the GM knows the DVs, the player does not
+        ...(floorDvs[i] === undefined ? {} : { dv: floorDvs[i] }),
+        ...(floor_type === 'password' ? { opened: !passwordCloses(netrunState.floors[i]) } : {}),
         // id lets the GM target one of several same-name nodes and read id-keyed status_effects sources (#369)
         ice: ice.map(({ id, name, type, status, rez, per, spd, atk, def, pursuing }) => ({
           id, name, type, status, rez, per, spd, atk, def, ...(pursuing ? { pursuing: true } : {}),

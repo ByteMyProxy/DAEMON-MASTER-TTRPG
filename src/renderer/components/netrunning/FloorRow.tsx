@@ -4,9 +4,12 @@ interface FloorRowProps {
   level: string
   floorType: string
   content: string | null
-  status: 'cleared' | 'revealed' | 'active' | 'scouted' | 'hidden' | 'bypassed'
+  /** `next` is one step away but not seen: its contents stay hidden. */
+  status: 'cleared' | 'revealed' | 'active' | 'scouted' | 'next' | 'bypassed'
+  /** Said once the floor has been seen. */
+  password?: 'OPEN' | 'CLOSED'
   isCurrent?: boolean
-  isNavigable?: boolean
+  /** Given only when the runner can move there now. */
   onClick?: () => void
 }
 
@@ -15,14 +18,14 @@ const STATUS_CONFIG: Record<FloorRowProps['status'], { color: string; label: str
   revealed: { color: '#00BFFF', label: 'REVEALED' },
   active: { color: '#FF2040', label: 'ACTIVE' },
   scouted: { color: '#FF6B00', label: 'SCOUTED' },
-  hidden: { color: '#2A4A5C', label: 'HIDDEN' },
+  next: { color: '#4A7A9A', label: 'NEXT' },
   bypassed: { color: '#FF6B00', label: 'BYPASSED' },
 }
 
-export function FloorRow({ level, floorType, content, status, isCurrent, isNavigable, onClick }: FloorRowProps) {
+export function FloorRow({ level, floorType, content, status, password, isCurrent, onClick }: FloorRowProps) {
   const cfg = STATUS_CONFIG[status]
   const showChrome = isCurrent ?? (status === 'active')
-  const isHidden = status === 'hidden'
+  const isHidden = status === 'next'
   const isScouted = status === 'scouted'
   const isBypassed = status === 'bypassed'
 
@@ -60,7 +63,7 @@ export function FloorRow({ level, floorType, content, status, isCurrent, isNavig
         >
           {isHidden
             ? '\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588'
-            : content ?? '\u2014'}
+            : [password, content].filter(Boolean).join(' | ') || '\u2014'}
         </span>
       </div>
     </>
@@ -75,11 +78,11 @@ export function FloorRow({ level, floorType, content, status, isCurrent, isNavig
       style={{
         borderLeft: showChrome ? `2px solid ${cfg.color}` : '2px solid transparent',
         backgroundColor: showChrome ? `${cfg.color}0A` : 'transparent',
-        outline: isNavigable ? `1px dashed ${cfg.color}80` : 'none',
+        outline: onClick ? `1px dashed ${cfg.color}80` : 'none',
         outlineOffset: '-1px',
       }}
     >
-      {isNavigable ? (
+      {onClick ? (
         // Native button bypasses Framer Motion drag pointer-event capture on the parent window
         <button
           onPointerDown={(e) => e.stopPropagation()}

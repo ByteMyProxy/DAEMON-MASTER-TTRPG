@@ -4,7 +4,7 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useCharacterStore } from '@/state/characterStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { getProgramByName, getNetrunnerPrograms, getBlackICE, getCyberware } from '@shared/data/GameDataLoader'
+import { getProgramByName, getNetArchitecture, getNetrunnerPrograms, getBlackICE, getCyberware } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { useInventoryRows } from '@/lib/useInventoryRows'
 import { jackInDecks, programOfRow, toDeckRows } from '@/components/character/tabs/deckView'
@@ -13,7 +13,7 @@ import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
 import { BLACK_ICE_DATA_MISSING_ERROR, catalogIceStatsComplete } from '@shared/data/iceStats'
 
-import { ICE_TYPES } from '@shared/types/netrun'
+import { DEFAULT_NET_RATING, ICE_TYPES, NET_RATINGS, type NetRating } from '@shared/types/netrun'
 import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall'
 import { DECK_ERRORS, loadedRows, ownedDecks } from '@shared/netrunning/deck'
 import { accessRangeM, foreignLocks } from '@shared/netrunning/hardware'
@@ -21,10 +21,6 @@ import { BLIND_IN_MEATSPACE, NETRUN_ERRORS, interfaceRank, netActionsForRank, ne
 
 /** ICE types the backend can run (shared ICE_TYPES); a row of another type never counts as usable. */
 const VALID_ICE_TYPES: readonly string[] = ICE_TYPES
-
-const DIFFICULTIES = ['BASIC', 'STANDARD', 'UNCOMMON', 'ADVANCED'] as const
-type Difficulty = typeof DIFFICULTIES[number]
-const DIFFICULTY_MAP: Record<Difficulty, number> = { BASIC: 3, STANDARD: 5, UNCOMMON: 7, ADVANCED: 10 }
 
 export function ArchitectureGeneratorWindow() {
   const {
@@ -54,10 +50,11 @@ export function ArchitectureGeneratorWindow() {
     [rows, rowsStatus, catalogVersion],
   )
   // Usable Black ICE only: a runnable type with all five stats (matches the backend checks)
-  const { programRows, usableIce } = useMemo(
+  const { programRows, usableIce, ratings } = useMemo(
     () => ({
       programRows: getNetrunnerPrograms(),
       usableIce: getBlackICE().filter(r => VALID_ICE_TYPES.includes(r.name.toLowerCase()) && catalogIceStatsComplete(r.stats)),
+      ratings: getNetArchitecture().filter(r => r.kind === 'difficulty'),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog reads
     [catalogVersion],
@@ -65,7 +62,8 @@ export function ArchitectureGeneratorWindow() {
 
   // Generate form state
   const [generateName, setGenerateName] = useState('')
-  const [difficulty, setDifficulty] = useState<Difficulty>('STANDARD')
+  const [difficulty, setDifficulty] = useState<NetRating>(DEFAULT_NET_RATING)
+  const advice = ratings.find((r) => r.rating === difficulty)
   const [context, setContext] = useState('')
 
   // Dive state
@@ -108,7 +106,7 @@ export function ArchitectureGeneratorWindow() {
     if (!campaignId || !generateName.trim()) return
     clearError()
     const sanitized = sanitizeName(generateName)
-    const outcome = await generateArchitecture(campaignId, sanitized, DIFFICULTY_MAP[difficulty], context.trim() || undefined)
+    const outcome = await generateArchitecture(campaignId, sanitized, difficulty, context.trim() || undefined)
     // Auto-select the newly generated architecture only when generation succeeded
     if (architectureFollowUp(outcome) !== 'select') return
     setSelectedArchitecture(sanitized)
@@ -158,6 +156,7 @@ export function ArchitectureGeneratorWindow() {
                   <div key={arch.name} className="flex items-center gap-1">
                     <button
                       onClick={() => setSelectedArchitecture(arch.name)}
+                      title={`Select ${arch.name}`}
                       className="flex-1 text-left px-2 py-1.5 rounded-sm text-xs transition-colors"
                       style={{
                         backgroundColor: isSelected ? 'rgba(0,191,255,0.1)' : 'transparent',
@@ -170,8 +169,9 @@ export function ArchitectureGeneratorWindow() {
                           <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: outcomeDot, flexShrink: 0, display: 'inline-block' }} />
                         )}
                         <span className="truncate">{arch.display ?? arch.name}</span>
+                        <span className="ml-auto shrink-0 text-[10px] uppercase tracking-[0.1em] text-[#4A7A9A]">{arch.difficulty ?? DEFAULT_NET_RATING}</span>
                         {arch.dive_count > 0 && (
-                          <span className="ml-auto shrink-0 text-[10px] px-1 rounded-sm" style={{ backgroundColor: 'rgba(0,191,255,0.08)', color: '#4A7A9A' }}>
+                          <span className="shrink-0 text-[10px] px-1 rounded-sm" style={{ backgroundColor: 'rgba(0,191,255,0.08)', color: '#4A7A9A' }}>
                             {arch.dive_count}
                           </span>
                         )}
@@ -221,7 +221,7 @@ export function ArchitectureGeneratorWindow() {
           <div className="mb-2">
             <label className="block text-[11px] text-[#4A7A9A] mb-1">Difficulty</label>
             <div className="flex gap-1">
-              {DIFFICULTIES.map((d) => (
+              {NET_RATINGS.map((d) => (
                 <button
                   key={d}
                   onClick={() => setDifficulty(d)}
@@ -236,6 +236,12 @@ export function ArchitectureGeneratorWindow() {
                 </button>
               ))}
             </div>
+            {/* Core PDF p.211, from the imported rulebook */}
+            {advice && (
+              <p data-testid="rating-advice" className="mt-1 text-[11px] text-[#4A7A9A]">
+                Suggested Interface rank {advice.rank}{advice.risky_rank === undefined ? '' : `. At rank ${advice.risky_rank} or lower it can kill you`}
+              </p>
+            )}
           </div>
 
           <div className="mb-3">

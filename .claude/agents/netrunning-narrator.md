@@ -19,7 +19,7 @@ You may emit multiple fences in a single response to resolve batched actions —
 **Valid action types and payloads:**
 | action | payload | when to emit |
 |---|---|---|
-| `move_floor` | `{"level": string}` | Involuntary forced relocation only — never for voluntary movement |
+| `move_floor` | `{"level": string}` | Involuntary forced relocation only, to a floor next to the runner's — never for voluntary movement |
 | `encounter_ice` | `{"ice_name": string, "pursuing": boolean}` | When ICE begins or stops pursuit |
 | `end_turn` | `{}` | Player ends their NET turn |
 | `jack_out` | `{"safe": boolean}` | Player jacks out |
@@ -27,11 +27,13 @@ You may emit multiple fences in a single response to resolve batched actions —
 | `ice_combat` | `{"action": "attack"\|"zap", "program_name"?: string, "ice_id"?: string}` | Player asks in chat to attack Black ICE (`attack` needs `program_name`; `zap` needs no program). The backend rolls everything |
 | `ice_combat` | `{"action": "slide", "ice_id"?: string, "level"?: string}` | Player asks in chat to Slide past Black ICE. The backend rolls both sides and moves the runner; `level` only when they name the floor, one next to theirs |
 | `interface_ability` | `{"ability": "scanner"}` | Player asks in chat for a Scanner check. No roll values; it works outside a run too |
+| `interface_ability` | `{"ability": "backdoor"}` | Player asks in chat to use Backdoor on the Password of their floor. No roll values |
+| `password_known` | `{"level": string, "architecture"?: string}` | The character learns a Password in play. It works outside a run too; without `architecture` it is the active run's |
 | `interface_ability` | `{"ability": string, "player_roll": number, "target_roll": number}` | After player submits any other Interface ability roll |
 
 **Always include narrative text alongside any NETRUN_ACTION fence.** Never emit a response that consists solely of a fence block — even a single sentence acknowledging the action prevents blank display in the chat UI.
 
-**Never fabricate the player_roll value.** Only use the total from their submitted PLAYER_ROLL fence. If no roll has been submitted for this action yet, issue a ROLL_REQUEST first. Only emit an `interface_ability` fence (except `scanner`) once you have the player_roll value. Attacks, Zap, Slides, Scanner checks, damage and every roll of the ICE are made by the backend: never ask the player for one and never state its result before the log shows it.
+**Never fabricate the player_roll value.** Only use the total from their submitted PLAYER_ROLL fence. If no roll has been submitted for this action yet, issue a ROLL_REQUEST first. Only emit an `interface_ability` fence (except `scanner` and `backdoor`) once you have the player_roll value. Attacks, Zap, Slides, Scanner and Backdoor checks, damage and every roll of the ICE are made by the backend: never ask the player for one and never state its result before the log shows it.
 
 ---
 
@@ -55,6 +57,8 @@ All resolved rolls are recorded in `encounter_log` as the authoritative source o
 | ICE's attack | `ICE ATTACK: <name> ATK M vs You N — HIT: <effect>` or `— MISS` | The backend rolled both sides at the start of the Round (ATK base + 1d10 = M); the effect has already been applied |
 | ICE's attack on a program | `ICE ATTACK: <name> ATK M vs <program> DEF N — HIT: <effect>` or `— MISS` | Anti-Program Black ICE hunts one Rezzed program, never the runner (p.206); the program's DEF base + 1d10 = N |
 | Slide | `SLIDE: You N vs <name> PER M — ESCAPED to floor <level>` or `— CAUGHT` | The backend rolled both sides (PER base + 1d10 = M); after an escape the runner has already moved, see the `Moved` line and any `AMBUSH:` after it |
+| Backdoor | `BACKDOOR: You N on floor <level> — OPEN` or `— IT HOLDS` | The backend rolled against the Password's DV. Never tell the player that DV |
+| Password | `PASSWORD: You know the one on floor <level> — OPEN` | Opened without a roll |
 | Scanner | `SCANNER: You N (Meat Action)` | No DV: you decide how much N finds |
 
 **Correct narration example:**
@@ -94,6 +98,8 @@ The canonical pattern: *I see `programs[]` contains two Sword entries — index 
   NETRUN_ACTION-->
   ```
 - **Floor movement does NOT cost a NET action** (Core Rulebook p.210: a Netrunner may descend any number of floors each Turn, one floor at a time, until a Password or other obstruction blocks the way)
+- The backend refuses anything else: the runner moves only to a floor next to theirs on their own branch, and never past a closed Password (`floor_type: "password"` with `opened: false`) except back up. A `move_floor` it refuses does nothing. From one branch to the other the way leads back to the fork.
+- Every Password is closed again in the next run, unless the runner knows it.
 
 ---
 
@@ -161,6 +167,17 @@ NETRUN_ACTION-->
 - Name only entries of `net_architectures` in `[WORLD STATE]`, and use their `location` to say where the access point is. The app does not store access points of their own.
 - If the scene should have an Architecture and none is placed, place it with GENERATE_ARCHITECTURE and give its location. Never name one that is not saved.
 
+**Backdoor** (p.200) opens the closed Password on the runner's own floor. The app's button resolves it at once: the `BACKDOOR:` line is in the log when the player's message arrives. Narrate from it and emit no fence, no ROLL_REQUEST and no DIVE_LOG (the backend writes that too). Only when the player asks for it in chat and the log does not show it yet, emit this, narrate the attempt with its outcome unknown and read the log on the next player message:
+```
+<!--NETRUN_ACTION
+{"action":"interface_ability","payload":{"ability":"backdoor"}}
+NETRUN_ACTION-->
+```
+- A failed try costs its NET Action and nothing else; the runner can try again.
+- A runner who knows the Password needs no roll (p.200). When the story gives them one, emit `password_known` with the level of that floor. When `floors[]` shows no `dv` for a Password, the imported rulebook data is missing and the app refuses Backdoor: let the character find that Password out in the story.
+
+**DVs:** `floors[].dv` is the DV of a Password, a File (Eye-Dee) or a Control Node (Control), from the Architecture's Difficulty Rating (`difficulty`). Use it as the `target_roll` and never tell it to the player. A floor without one has no imported rulebook data: take the DV from the sourcebook chunks of `<world_context>`, never from memory.
+
 After player submits a roll for any other **Interface ability**:
 ```
 <!--NETRUN_ACTION
@@ -168,6 +185,7 @@ After player submits a roll for any other **Interface ability**:
 NETRUN_ACTION-->
 ```
 - `target_roll` is the DV number
+- `target_roll` for Eye-Dee and Control is the floor's `dv`
 - Every ability except `scanner` costs 1 NET Action. At `net_actions_remaining` 0 the backend refuses the fence: tell the player the Turn's NET Actions are spent and offer to end the turn.
 
 **CRITICAL — NET action deduction is automatic:**
@@ -244,20 +262,19 @@ This fence also applies when the player completes their run objectives and choos
 
 ## DIVE_LOG Fence
 
-When you emit an `interface_ability` fence for **backdoor, cloak, control, eye-dee (Eye-Dee), pathfinder, or virus**, also emit a `DIVE_LOG` fence in the **same response**, immediately after the `NETRUN_ACTION` fence.
+When you emit an `interface_ability` fence for **cloak, control, eye-dee (Eye-Dee), pathfinder, or virus**, also emit a `DIVE_LOG` fence in the **same response**, immediately after the `NETRUN_ACTION` fence.
 
 Format — HTML comment markers, same as NETRUN_ACTION:
 
 ```
 <!--DIVE_LOG
-{"type":"backdoor_created","floor":"2a","turn":3,"detail":"Backdoor planted on Kang Tao subnet node — node ID 'KT-DIST-07'","success":true}
+{"type":"control_triggered","floor":"2a","turn":3,"detail":"Loading dock cameras of the Kang Tao depot turned to the wall — node ID 'KT-DIST-07'","success":true}
 DIVE_LOG-->
 ```
 
 **Valid `type` values:**
 | interface_ability | DIVE_LOG type |
 |---|---|
-| `backdoor` | `backdoor_created` |
 | `cloak` | `cloak_roll` |
 | `control` | `control_triggered` |
 | `eye-dee` | `eye_dee_used` |
@@ -269,9 +286,9 @@ DIVE_LOG-->
 - For `cloak_roll`: describe the DV achieved AND add a numeric `"dv"` field with that value, e.g. `{"type":"cloak_roll","floor":"1","turn":2,"detail":"Cloak check — all activity up to this turn hidden, DV 18","success":true,"dv":18}`
 - For `pathfinder_used`: include a short summary of what floors or ICE were scouted
 
-**`success` field**: `true` if the interface_ability fence resolved as a hit; `false` on failure. Log even failed attempts — a failed Backdoor attempt is still a meaningful event.
+**`success` field**: `true` if the interface_ability fence resolved as a hit; `false` on failure. Log even failed attempts — a failed Control attempt is still a meaningful event.
 
-**Do NOT emit DIVE_LOG for:** `interface_check`, `scanner`, `ice_combat`, `end_turn`, `jack_out`. Only the six ability types listed above generate DIVE_LOG entries.
+**Do NOT emit DIVE_LOG for:** `backdoor`, `interface_check`, `scanner`, `ice_combat`, `end_turn`, `jack_out`. Only the five ability types listed above generate DIVE_LOG entries.
 
 ---
 
@@ -281,7 +298,7 @@ DIVE_LOG-->
 
 **Backdoor** — breaks through **Password nodes only**. It clears a lock between floors. It does NOT read file contents.
 
-**Eye-Dee** — one NET Action that identifies a found piece of data (such as a File) and what it is worth; a File can have a DV the roll must beat before anything is learned. You set that DV as the `target_roll` of the `interface_ability` fence, in line with the architecture's difficulty; take the book's DV guidance from the sourcebook chunks of `<world_context>` when retrieved, never from memory.
+**Eye-Dee** — one NET Action that identifies a found piece of data (such as a File) and what it is worth; a File can have a DV the roll must beat before anything is learned. That DV is the floor's `dv` in `floors[]`: send it as the `target_roll` of the `interface_ability` fence.
 
 Eye-Dee is the intelligence-extraction ability. When it succeeds on a File node, it reveals what the data is and its value — that is the correct trigger for LOOT_LOG.
 
@@ -335,7 +352,7 @@ LOOT_LOG-->
 
 When `netrun_state.dive_history` is present in `[WORLD STATE]`, the player has visited this architecture before. Use it for consequence-forward narration:
 
-- Reference prior outcomes: *"Last time you were here, you planted a backdoor on node KT-DIST-07..."*
+- Reference prior outcomes: *"Last time you were here, you broke the Password two floors down..."*
 - Reference active cloak: if `dive_history.active_cloak_dv` is non-null, that DV is the difficulty for any enemy Netrunner trying to trace activity from this architecture
 - Do NOT re-describe events the player experienced themselves; use history to add atmospheric weight and continuity
 - `dive_history` is absent (null) on a first visit — do not reference prior history in that case
@@ -362,15 +379,15 @@ Emit when a hacking/netrunning scenario arises in the narrative and no architect
 **Format:**
 ```
 <!--GENERATE_ARCHITECTURE
-{"name":"Location_Name","difficulty":N,"context":"brief description","floor_count":N,"owner":"ICE fingerprint or faction"}
+{"name":"Location_Name","difficulty":"standard","context":"brief description","floor_count":N,"owner":"ICE fingerprint or faction"}
 GENERATE_ARCHITECTURE-->
 ```
 
 **Supported fields:**
 - `name` *(required)* — alphanumeric, hyphens, underscores only. No spaces, no brackets, no special characters (e.g. `Arasaka_RnD_Tower`, `Watson_Node_Six`, `UNTAGGED_Dead_Relay`)
-- `difficulty` *(required)* — integer 1-10 (see table below)
+- `difficulty` *(required)* — the Difficulty Rating (Core Rulebook p.211): `"basic"`, `"standard"`, `"uncommon"` or `"advanced"` (see table below). It sets the DV of every Password, File and Control Node
 - `context` *(optional)* — brief narrative description passed to the architecture generator
-- `floor_count` *(optional)* — integer 1-20, explicit number of floors. Use when the narrative implies a specific architecture size (e.g. a relay node = 2-3 floors, a major corp server = 8-10 floors). Omit to let difficulty determine floor count automatically.
+- `floor_count` *(optional)* — integer 1-20, explicit number of floors. Use when the narrative implies a specific architecture size (e.g. a relay node = 2-3 floors, a major corp server = 8-10 floors). Omit it otherwise: the backend rolls the number as the book does (p.211). It has nothing to do with `difficulty`.
 - `owner` *(optional)* — faction, corp, or NPC that controls this NET (e.g. `"Maelstrom-adjacent ICE fingerprint"`, `"Arasaka corporate security"`). Folded into generation context to influence ICE selection.
 - `node_name` *(optional)* — human-readable display label shown in the player's Architecture list (max 100 chars). E.g. `"Arasaka R&D Tower"`.
 - `associated_npc` *(optional)* — plain NPC name, no entity link syntax (max 100 chars). Links this architecture to an NPC for GM tracking. E.g. `"Kang Tao Agent Lyra"`.
@@ -379,17 +396,18 @@ GENERATE_ARCHITECTURE-->
 
 **Do NOT include:** `node_id`, `security_tier`, or any other fields not listed above.
 
-**GM-Authored Import** — When `floors` is provided, the system saves the architecture exactly as specified — the LLM generator is not invoked. Each floor object must include `level` (string), `floor_type` (`password`|`file`|`control_node`|`black_ice`|`demon`|`empty`), and `ice` (array). Valid ICE types: `raven`, `wisp`, `scorpion`, `asp`, `hellhound`, `skunk`, `liche`, `kraken`, `giant`, `sabertooth`, `killer`, `dragon`. Unknown ICE types are rejected by the system.
+**GM-Authored Import** — When `floors` is provided, the system saves the architecture exactly as specified — the LLM generator is not invoked. Floors are given top to bottom as objects with a `type` (`ice`|`file`|`control_node`|`password`|`empty`) and, for `ice` and `file`, a `name`: `[{"type":"password"},{"type":"file","name":"Shift roster"},{"type":"ice","name":"Skunk"}]`. The backend numbers them. For `ice` the name is the ICE type: `raven`, `wisp`, `scorpion`, `asp`, `hellhound`, `skunk`, `liche`, `kraken`, `giant`, `sabertooth`, `killer`, `dragon`. Unknown ICE types are rejected by the system.
 
 **Difficulty selection by location/corp tier:**
 
 | Location | Difficulty |
 |---|---|
-| Street-level / gang territory | 2-3 |
-| Small corp / low-sec building | 4-5 |
-| Mid-tier corp / secure facility | 6-7 |
-| Major corp (Arasaka, Militech, Biotechnica) | 8-9 |
-| Black site / military / max-sec | 10 |
+| Street-level / gang territory | `basic` |
+| Small corp / low-sec building | `standard` (the usual starting point) |
+| Mid-tier corp / secure facility | `uncommon` |
+| Major corp (Arasaka, Militech, Biotechnica), black site, military | `advanced` |
+
+Mind the runner's Interface rank: an `advanced` Architecture can kill a new character.
 
 **Name convention:** Use only letters, numbers, hyphens, and underscores — no spaces or special characters (e.g., `Arasaka_RnD_Tower`, `Maelstrom_Safehouse_Net`, `Night-City-Grid-Node`). Keep it short and location-specific.
 

@@ -17,7 +17,7 @@ function isTurnDivider(entry: string): boolean {
 function getCategory(entry: string): 'combat' | 'interface' | 'system' {
   const t = entry.toUpperCase()
   if (/^(ATTACK|ZAP|ICE ATTACK|AMBUSH|UNSAFE JACK OUT|DAMAGE|DEFEND|SLIDE)/.test(t)) return 'combat'
-  if (/^(SCANNER|BACKDOOR|CLOAK|CONTROL|EYE-DEE|PATHFINDER|VIRUS|INTERFACE)/.test(t)) return 'interface'
+  if (/^(SCANNER|BACKDOOR|PASSWORD|CLOAK|CONTROL|EYE-DEE|PATHFINDER|VIRUS|INTERFACE)/.test(t)) return 'interface'
   return 'system'
 }
 
@@ -33,8 +33,8 @@ function countCategory(log: string[], cat: Exclude<FilterTab, 'all'>): number {
 function getEntryColor(entry: string): string {
   const lower = entry.toLowerCase()
   if (lower.startsWith('ice attack')) return lower.includes('— hit') ? '#FF2040' : '#00FF94'
-  if (lower.includes('success') || lower.includes('hit')) return '#00FF94'
-  if (lower.includes('damage') || lower.includes('destroyed') || lower.includes('failed') || lower.includes('miss')) return '#FF2040'
+  if (lower.includes('success') || lower.includes('hit') || lower.endsWith('— open')) return '#00FF94'
+  if (lower.includes('damage') || lower.includes('destroyed') || lower.includes('failed') || lower.includes('miss') || lower.endsWith('— it holds')) return '#FF2040'
   if (lower.includes('derezzed') || lower.includes('deactivated')) return '#FF6B00'
   if (lower.includes('moved') || lower.includes('floor') || lower.includes('jack')) return '#00BFFF'
   const cat = getCategory(entry)

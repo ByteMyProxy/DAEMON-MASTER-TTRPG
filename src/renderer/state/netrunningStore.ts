@@ -5,7 +5,7 @@ import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRoll';
-import type { ActiveProgram, ICENode, NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
+import type { ActiveProgram, ICENode, NetrunState, NetFloor, NetRating, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE } from '@shared/types/netrun';
 import { slideFloors, type ProgramTarget } from '@shared/netrunning/rules';
 import { useDiceStore } from '@/state/diceStore';
@@ -17,6 +17,9 @@ export interface ScanReport { total: number; architectures: { name: string; disp
 
 /** The GM gets the netrunning rules with this card even without a run: the chat looks for "scan" in the text. */
 export const SCANNER_LABEL = 'Scanner — Interface (Meat Action)';
+
+/** Its result reads OPEN or IT HOLDS (`RollFeedback`). */
+export const BACKDOOR_LABEL = 'Backdoor vs Password';
 
 interface NetrunningState {
   lastScan: ScanReport | null;
@@ -34,7 +37,7 @@ interface NetrunningState {
 
   fetchState: (campaignId: string) => Promise<void>;
   fetchArchitectures: (campaignId: string) => Promise<void>;
-  generateArchitecture: (campaignId: string, name: string, difficulty: number, context?: string, floor_count?: number) => Promise<ArchitectureOutcome>;
+  generateArchitecture: (campaignId: string, name: string, difficulty: NetRating, context?: string, floor_count?: number) => Promise<ArchitectureOutcome>;
   deleteArchitecture: (campaignId: string, name: string) => Promise<void>;
   jackIn: (campaignId: string, architectureId: string, deck?: string) => Promise<void>;
   jackOut: (campaignId: string, safe: boolean) => Promise<void>;
@@ -46,6 +49,8 @@ interface NetrunningState {
   fightIce: (campaignId: string, using: ActiveProgram | 'zap', ice: ICENode) => Promise<void>;
   /** #572: a Slide past one Black ICE to a floor of `slideFloors`; the server rolls both sides and moves the runner. */
   slideIce: (campaignId: string, ice: ICENode, floor: number) => Promise<void>;
+  /** #573: one try at the closed Password on this floor, rolled by the server. */
+  backdoor: (campaignId: string) => Promise<void>;
   scan: (campaignId: string) => Promise<void>;
   takeMeatAction: (campaignId: string) => Promise<void>;
   switchProgram: (campaignId: string, target: ProgramTarget, on: boolean) => Promise<void>;
@@ -55,7 +60,7 @@ interface NetrunningState {
   setLastRoll: (block: PlayerRollBlock | null) => void;
   clearError: () => void;
   setPendingArchitectureName: (name: string | null) => void;
-  importArchitecture: (campaignId: string, name: string, floors: unknown[], archMeta?: ArchitectureMeta) => Promise<ArchitectureOutcome>;
+  importArchitecture: (campaignId: string, name: string, floors: unknown[], archMeta?: ArchitectureMeta, difficulty?: NetRating) => Promise<ArchitectureOutcome>;
 }
 
 /** Outcome of a generate/import whose campaign the player has left: nothing to select or show. */
@@ -281,6 +286,19 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
+  backdoor: async (campaignId) => {
+    set({ loading: true, error: null, iceDataMissing: false });
+    try {
+      const { result, netrun_state } = await apiClient.post<{ result: { success: boolean; roll: ServerRollResponse }; netrun_state: NetrunState }>(
+        `/api/netrunning/abilities/backdoor/${campaignId}`, {},
+      );
+      const { block } = playerRollFromServer(result.roll, BACKDOOR_LABEL, netrun_state.interface_rank);
+      applyDive(campaignId, netrun_state, { lastRoll: { ...block, hit: result.success } }); // the DV stays the GM's
+    } catch (err) {
+      settle(campaignId, { error: String(err) });
+    }
+  },
+
   scan: async (campaignId) => {
     set({ loading: true, scanError: null, lastScan: null });
     try {
@@ -349,12 +367,12 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   clearError: () => set({ error: null, iceDataMissing: false }),
   setPendingArchitectureName: (name) => set({ pendingArchitectureName: name }),
 
-  importArchitecture: async (campaignId, name, floors, archMeta) => {
+  importArchitecture: async (campaignId, name, floors, archMeta, difficulty) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
       await apiClient.post(
         `/api/netrunning/import/${campaignId}`,
-        { name, floors, ...(archMeta ? { arch_meta: archMeta } : {}) }
+        { name, floors, ...(archMeta ? { arch_meta: archMeta } : {}), ...(difficulty ? { difficulty } : {}) }
       );
       const listData = await apiClient.get<{ architectures: ArchitectureListEntry[] }>(`/api/netrunning/${campaignId}/architectures-meta`);
       settle(campaignId, { architectureList: listData.architectures });
@@ -399,7 +417,7 @@ export async function dispatchNetrunAction(
   campaignId: string,
   parsed: { action: string; payload: Record<string, unknown> },
 ): Promise<void> {
-  const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability'] as const;
+  const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known'] as const;
   type ValidAction = typeof VALID_ACTIONS[number];
 
   if (!VALID_ACTIONS.includes(parsed.action as ValidAction)) {
@@ -455,8 +473,8 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'interface_ability': {
-      if (parsed.payload?.ability === 'scanner') break; // the server rolls it (#572)
-      const VALID_ABILITIES = ['backdoor', 'cloak', 'control', 'eye-dee', 'pathfinder', 'virus', 'interface_check'];
+      if (parsed.payload?.ability === 'scanner' || parsed.payload?.ability === 'backdoor') break; // the server rolls them (#572, #573)
+      const VALID_ABILITIES = ['cloak', 'control', 'eye-dee', 'pathfinder', 'virus', 'interface_check'];
       if (!VALID_ABILITIES.includes(parsed.payload?.ability as string)) {
         console.warn('[netrunning] interface_ability: payload.ability must be a valid ability key');
         return;
@@ -471,13 +489,20 @@ export async function dispatchNetrunAction(
       }
       break;
     }
+    case 'password_known':
+      if (typeof parsed.payload?.level !== 'string') {
+        console.warn('[netrunning] password_known: payload.level must be a string');
+        return;
+      }
+      break;
   }
 
   // Dispatch to backend — returns Promise so ChatPanel can await sequential batches
   const store = useNetrunningStore.getState();
   const netState = store.state;
   const scanning = parsed.action === 'interface_ability' && parsed.payload.ability === 'scanner';
-  if (!netState?.active && !scanning) return;
+  // A Scanner check and a Password learned in play need no run
+  if (!netState?.active && !scanning && parsed.action !== 'password_known') return;
 
   // Every request goes to the GM message's own campaign; once another campaign is active the fence does nothing.
   if (!campaignId || useCampaignStore.getState().activeCampaign?.id !== campaignId) return;
@@ -547,8 +572,24 @@ export async function dispatchNetrunAction(
       if (action === 'slide') refreshPlayerHp(campaignId);
       break;
     }
+    case 'password_known': {
+      const { level, architecture } = parsed.payload;
+      try {
+        await apiClient.post(`/api/netrunning/password-known/${campaignId}`, { level, ...(typeof architecture === 'string' ? { architecture } : {}) });
+      } catch {
+        console.warn('[netrunning] password_known refused');
+        break;
+      }
+      if (netState?.active) await store.fetchState(campaignId);
+      await store.fetchArchitectures(campaignId);
+      break;
+    }
     case 'interface_ability': {
       const ability = parsed.payload?.ability as string;
+      if (ability === 'backdoor') {
+        await store.backdoor(campaignId);
+        break;
+      }
       const playerRoll = parsed.payload?.player_roll as number;
       const targetRoll = parsed.payload?.target_roll as number;
       await store.resolveAbility(campaignId, ability, playerRoll, targetRoll);

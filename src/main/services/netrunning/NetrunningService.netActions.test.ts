@@ -138,7 +138,7 @@ describe('every NET Action spends one and is refused at zero', () => {
     ['attack with a program', (id) => service.attackICE(id, { name: attacker.name })],
     ['Zap', (id) => service.attackICE(id, 'zap')],
     ['slide', (id) => service.slidePastICE(id, {}, seesItComing())],
-    ...['interface_check', 'backdoor', 'eye-dee', 'virus', 'pathfinder', 'cloak', 'control']
+    ...['interface_check', 'eye-dee', 'virus', 'pathfinder', 'cloak', 'control']
       .map((a): [string, (id: string) => Promise<unknown>] => [a, (id) => service.resolveInterfaceAbility(id, a, 12, 10)]),
     ['activate a program', (id) => service.rezzProgram(id, { name: booster.name })],
     ['safe Jack Out', (id) => service.jackOutSafe(id)],

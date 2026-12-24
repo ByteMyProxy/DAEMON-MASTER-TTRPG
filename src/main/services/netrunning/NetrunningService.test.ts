@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { NetrunningService } from './NetrunningService.js';
+import { NET_RATING_ERROR, NetrunningService } from './NetrunningService.js';
 import { freshDive } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
@@ -130,7 +130,7 @@ describe('NetrunningService', () => {
         provider: 'cli',
       });
 
-      const floors = await service.generateArchitecture(campaign.id, 2);
+      const floors = await service.generateArchitecture(campaign.id, 'standard');
 
       expect(floors).toHaveLength(2);
       expect(floors[0].level).toBe('0');
@@ -145,7 +145,7 @@ describe('NetrunningService', () => {
         new Error('LLM timeout')
       );
 
-      const floors = await service.generateArchitecture(campaign.id, 3);
+      const floors = await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, 3);
 
       expect(floors).toHaveLength(3);
       expect(floors[0].level).toBe('0');
@@ -168,7 +168,7 @@ describe('NetrunningService', () => {
         provider: 'cli',
       });
 
-      const floors = await service.generateArchitecture(campaign.id, 3, 'flat-net');
+      const floors = await service.generateArchitecture(campaign.id, 'standard', 'flat-net', undefined, 3);
       expect(floors).toHaveLength(3);
 
       const dive = await freshDive(service, TEST_DIR, campaign.id, 'flat-net');
@@ -184,7 +184,7 @@ describe('NetrunningService', () => {
         provider: 'cli',
       });
 
-      const floors = await service.generateArchitecture(campaign.id, 3, 'branch-net');
+      const floors = await service.generateArchitecture(campaign.id, 'standard', 'branch-net', undefined, 3);
       expect(floors.map((f) => f.level)).toEqual(['0', '1', '2a', '2b']);
 
       const loaded = await service.loadArchitecture(campaign.id, 'branch-net');
@@ -198,11 +198,11 @@ describe('NetrunningService', () => {
       expect(dive.terminal_floor_levels).toEqual(['2b']);
     });
 
-    it('template fallback honours floor_count over difficulty', async () => {
+    it('template fallback honours floor_count', async () => {
       const campaign = await createCampaign();
       (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('LLM timeout'));
 
-      const floors = await service.generateArchitecture(campaign.id, 2, undefined, undefined, 5);
+      const floors = await service.generateArchitecture(campaign.id, 'standard', undefined, undefined, 5);
 
       // The fallback is normalised with catalog ICE stats (#252); this test asserts count and levels only
       expect(floors).toHaveLength(5);
@@ -215,18 +215,16 @@ describe('NetrunningService', () => {
         const campaign = await createCampaign();
 
         await expect(
-          service.generateArchitecture(campaign.id, 2, undefined, undefined, bad)
+          service.generateArchitecture(campaign.id, 'standard', undefined, undefined, bad)
         ).rejects.toThrow('floor_count must be an integer between 1 and 20');
         expect(mockLLMClient.complete).not.toHaveBeenCalled();
       }
     );
 
-    it.each([2.5, NaN])('rejects a non-integer difficulty (%s)', async (bad) => {
+    it.each([3, 'STANDARD', 'deadly', undefined])('rejects a Difficulty Rating that is none of the four words (%s)', async (bad) => {
       const campaign = await createCampaign();
-
-      await expect(service.generateArchitecture(campaign.id, bad)).rejects.toThrow(
-        'Difficulty must be between 1 and 10'
-      );
+      await expect(service.generateArchitecture(campaign.id, bad as never)).rejects.toThrow(NET_RATING_ERROR);
+      expect(mockLLMClient.complete).not.toHaveBeenCalled();
     });
 
     it('should sanitize context parameter (SEC-2)', async () => {
@@ -247,7 +245,7 @@ describe('NetrunningService', () => {
       });
 
       const contextWithControlChars = 'Corp\x00database\x1fwith\x07hidden\x7fdata';
-      await service.generateArchitecture(campaign.id, 1, undefined, contextWithControlChars);
+      await service.generateArchitecture(campaign.id, 'standard', undefined, contextWithControlChars);
 
       expect(mockLLMClient.complete).toHaveBeenCalled();
       const callArgs = (mockLLMClient.complete as ReturnType<typeof vi.fn>).mock.calls[0];
@@ -265,7 +263,7 @@ describe('NetrunningService', () => {
       const longContext = 'a'.repeat(1001);
 
       await expect(
-        service.generateArchitecture(campaign.id, 1, undefined, longContext)
+        service.generateArchitecture(campaign.id, 'standard', undefined, longContext)
       ).rejects.toThrow('Context must be 1000 characters or less');
     });
   });
@@ -538,10 +536,10 @@ describe('NetrunningService', () => {
 
     it('Interface Ability: 12 vs DV 12 => fail; 13 vs 12 => success', async () => {
       const campaign = await diveWithIce();
-      const tie = await service.resolveInterfaceAbility(campaign.id, 'backdoor', 12, 12);
+      const tie = await service.resolveInterfaceAbility(campaign.id, 'cloak', 12, 12);
       expect(tie.success).toBe(false);
       expect(tie.log).toContain('failed');
-      const beat = await service.resolveInterfaceAbility(campaign.id, 'backdoor', 13, 12);
+      const beat = await service.resolveInterfaceAbility(campaign.id, 'cloak', 13, 12);
       expect(beat.success).toBe(true);
     });
   });

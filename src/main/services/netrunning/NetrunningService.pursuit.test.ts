@@ -381,7 +381,7 @@ describe('ICE identity and pursuit (#369)', () => {
           ice: [{ type: 'skunk', name: 'Skunk', status: 'active', id: 'ice-9-9', per: 1, spd: 1, atk: 1, def: 1, rez: { current: 5, max: 5 } }],
         }]),
       } as Awaited<ReturnType<LLMClient['complete']>>);
-      const floors = await service.generateArchitecture(campaign.id, 1);
+      const floors = await service.generateArchitecture(campaign.id, 'standard');
       expect(floors[0].description).toBe('Gate'); // the LLM output was used, not the template fallback
       expect(floors[0].ice.map((n) => n.id)).toEqual(['ice-0-0']);
     });

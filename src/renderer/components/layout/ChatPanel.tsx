@@ -253,7 +253,7 @@ function MessageBubble({
           <div className="mt-2 flex items-center gap-2 px-3 py-1.5 text-xs border border-neon-cyan/50 text-neon-cyan font-mono bg-void">
             <span className="text-neon-cyan/60">NET</span>
             <span>{genArchPayload.name}</span>
-            <span className="text-text-muted">difficulty {genArchPayload.difficulty}</span>
+            <span className="text-text-muted">difficulty: {genArchPayload.difficulty}</span>
           </div>
         )}
         {hasGenArchFence && !genArchPayload && (
@@ -573,7 +573,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
           : undefined;
         console.log('[NET:IMPORT] dispatching import:', { name: fence.name, floors: fence.floors.length, archMeta, campaignId });
         void useNetrunningStore.getState()
-          .importArchitecture(campaignId, fence.name, fence.floors, archMeta)
+          .importArchitecture(campaignId, fence.name, fence.floors, archMeta, fence.difficulty)
           .then((outcome) => {
             // Decided from this request's own outcome (several fences can run at once)
             const next = architectureFollowUp(outcome);

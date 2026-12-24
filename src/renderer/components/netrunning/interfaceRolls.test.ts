@@ -84,11 +84,49 @@ describe('netrunning panels (#652)', () => {
     expect(buttons('Initiative')).toEqual([]); // #562: the server rolls the ambush
   });
 
+  describe('Backdoor (#573)', () => {
+    const gate = (over = {}) => [{ level: '1', floor_type: 'password', ice: [], dv: 9, ...over }] as never;
+    const backdoor = () => buttons('Backdoor')[0];
+
+    it('is one server roll: no total or DV is sent, the answer opens the floor', async () => {
+      act(() => useNetrunningStore.setState({ state: dive({ floors: gate() }) }));
+      api.post.mockResolvedValue({ result: { success: true, log: 'x', roll: ANSWER }, netrun_state: dive({ floors: gate({ opened: true }) }) });
+      await click('Backdoor');
+      expect(api.post.mock.calls).toEqual([[`/api/netrunning/abilities/backdoor/${A}`, {}]]);
+      expect(backdoor().title).toBe(NETRUN_ERRORS.NO_PASSWORD);
+      expect(pending()).toBeNull();
+    });
+
+    it('says why it cannot be used: no closed Password here, or no DV without the rulebook table', () => {
+      expect([backdoor().disabled, backdoor().title]).toEqual([true, NETRUN_ERRORS.NO_PASSWORD]);
+      act(() => useNetrunningStore.setState({ state: dive({ floors: gate({ dv: undefined }) }) }));
+      expect([backdoor().disabled, backdoor().title]).toEqual([true, NETRUN_ERRORS.DV_UNKNOWN]);
+      act(() => useNetrunningStore.setState({ state: dive({ floors: gate() }) }));
+      expect(backdoor().disabled).toBe(false);
+    });
+
+    it('the GM fence is the intent only, whatever total it claims', async () => {
+      useNetrunningStore.setState({ state: dive({ floors: gate() }) });
+      api.post.mockResolvedValue({ result: { success: false, log: 'x', roll: ANSWER }, netrun_state: dive({ floors: gate() }) });
+      await act(() => dispatchNetrunAction(A, { action: 'interface_ability', payload: { ability: 'backdoor', player_roll: 60, target_roll: 1 } }));
+      expect(api.post.mock.calls).toEqual([[`/api/netrunning/abilities/backdoor/${A}`, {}]]);
+    });
+
+    it('password_known works without a run, and needs a floor', async () => {
+      useNetrunningStore.setState({ state: null });
+      api.post.mockResolvedValue({ architecture: 'net', netrun_state: null });
+      api.get.mockResolvedValue({ architectures: [] });
+      await act(() => dispatchNetrunAction(A, { action: 'password_known', payload: { level: '2', architecture: 'net' } }));
+      await act(() => dispatchNetrunAction(A, { action: 'password_known', payload: { level: 2 } }));
+      expect(api.post.mock.calls).toEqual([[`/api/netrunning/password-known/${A}`, { level: '2', architecture: 'net' }]]);
+    });
+  });
+
   it('an ability posts a role roll and the chip is the server block with its wound term', async () => {
     api.post.mockResolvedValue(ANSWER);
-    await click('Backdoor');
-    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, skill: 6, campaign_id: A, interface_ability: 'backdoor' }, expect.any(AbortSignal));
-    expect(pending()).toMatchObject({ label: 'Backdoor — Interface', total: 9, stat: 0, skill: 6, modifiers: [WOUND] });
+    await click('Cloak');
+    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, skill: 6, campaign_id: A, interface_ability: 'cloak' }, expect.any(AbortSignal));
+    expect(pending()).toMatchObject({ label: 'Cloak — Interface', total: 9, stat: 0, skill: 6, modifiers: [WOUND] });
   });
 
   it('#564: the badge shows a Rezzed Booster by its catalog text, on its own ability only', () => {
@@ -236,7 +274,7 @@ describe('netrunning panels (#652)', () => {
     it('Scanner is off with the reason when no Meat Action is possible', () => {
       act(() => root.render(createElement(InterfaceAbilitiesPanel, { interfaceRank: 6, meatBlocked: '[EXAMPLE] blind' })));
       expect(buttons('Scanner')[0]).toMatchObject({ disabled: true, title: '[EXAMPLE] blind' });
-      expect(buttons('Backdoor')[0].disabled).toBe(false);
+      expect(buttons('Cloak')[0].disabled).toBe(false);
     });
   });
 
@@ -263,17 +301,17 @@ describe('netrunning panels (#652)', () => {
   it('one request at a time', async () => {
     const answer = deferred<typeof ANSWER>();
     api.post.mockReturnValue(answer.promise);
-    act(() => { buttons('Backdoor')[0].click(); buttons('Cloak')[0].click(); });
+    act(() => { buttons('Cloak')[0].click(); buttons('Virus')[0].click(); });
     expect(rollBodies()).toHaveLength(1);
-    expect(buttons('Cloak')[0].disabled).toBe(true);
+    expect(buttons('Virus')[0].disabled).toBe(true);
     await act(async () => { answer.resolve(ANSWER); });
-    expect(buttons('Cloak')[0].disabled).toBe(false);
+    expect(buttons('Virus')[0].disabled).toBe(false);
   });
 
   it('an answer after a campaign switch is dropped; one after closing the window is kept', async () => {
     const first = deferred<typeof ANSWER>();
     api.post.mockReturnValueOnce(first.promise);
-    act(() => { buttons('Backdoor')[0].click(); });
+    act(() => { buttons('Cloak')[0].click(); });
     act(() => useCampaignStore.setState({ activeCampaign: { id: B } as Campaign }));
     await act(async () => { first.resolve(ANSWER); });
     expect(pending()).toBeNull();
@@ -281,7 +319,7 @@ describe('netrunning panels (#652)', () => {
 
     const second = deferred<typeof ANSWER>();
     api.post.mockReturnValueOnce(second.promise);
-    act(() => { buttons('Backdoor')[0].click(); });
+    act(() => { buttons('Cloak')[0].click(); });
     act(() => { root.render(null); });
     await act(async () => { second.resolve(ANSWER); });
     expect(pending()?.total).toBe(9);
@@ -341,8 +379,8 @@ describe('GM netrun fences (#652)', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  it('#565: move_floor goes to the floor it names, past any other', async () => {
-    useNetrunningStore.setState({ state: dive({ floors: ['0', '1', '2a', '2b'].map((level) => ({ level, ice: [] })) as never }) });
+  it('#565: move_floor goes to the floor it names, not to the first one below', async () => {
+    useNetrunningStore.setState({ state: dive({ floors: ['0', '1', '2a', '2b'].map((level) => ({ level, ice: [] })) as never, current_floor: 1 }) });
     api.post.mockResolvedValue({ state: dive({ current_floor: 3 }) });
     await dispatchNetrunAction(A, { action: 'move_floor', payload: { level: '2b' } });
     expect(api.post).toHaveBeenCalledWith(`/api/netrunning/navigate/${A}`, { targetIndex: 3 });
@@ -350,7 +388,9 @@ describe('GM netrun fences (#652)', () => {
 
   it.each([
     ['ice_combat', { action: 'zap' }, 'ZAP: You 9'],
-    ['interface_ability', { ability: 'backdoor', player_roll: 9, target_roll: 5 }, 'BACKDOOR: SUCCESS'],
+    ['interface_ability', { ability: 'cloak', player_roll: 9, target_roll: 5 }, 'CLOAK: SUCCESS'],
+    ['interface_ability', { ability: 'backdoor' }, 'BACKDOOR: You 9'],
+    ['password_known', { level: '1' }, 'PASSWORD: You know'],
     ['end_turn', {}, ''],
   ])('%s: an answer after a campaign switch leaves the other campaign its dive and injects no chip', async (action, payload, line) => {
     const late = dive({ encounter_log: [line] as never, interface_rank: 2 });
@@ -361,7 +401,7 @@ describe('GM netrun fences (#652)', () => {
       useNetrunningStore.setState({ state: other });
     };
     api.get.mockImplementation(async () => { switched(); return { state: late }; });
-    api.post.mockImplementation(async () => { if (action === 'end_turn') switched(); return { netrun_state: late }; });
+    api.post.mockImplementation(async () => { if (action === 'end_turn' || payload.ability === 'backdoor') switched(); return { netrun_state: late, result: { success: true, roll: ANSWER } }; });
     await dispatchNetrunAction(A, { action, payload });
     expect(useNetrunningStore.getState()).toMatchObject({ state: other, loading: false });
     expect(pending()).toBeNull();

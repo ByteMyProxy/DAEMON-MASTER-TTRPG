@@ -18,8 +18,8 @@ import { resolveIceStats, pickUsableIceType, deriveActivePrograms, type IceStats
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { SkillRollResponse } from '../../../shared/types/combat.js';
 import type { WorldState } from '../../../shared/types/session.js';
-import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE } from '../../../shared/types/netrun.js';
-import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
+import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isNetRating } from '../../../shared/types/netrun.js';
+import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry, NetRating } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
@@ -34,10 +34,13 @@ import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/tim
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
-  NETRUN_ERRORS, activationProblem, deactivationProblem, depthDelta, encounteredIce, freshForRound, iceInReach, interfaceRank, isBurning, isLocked, netActionsForRank, slideFloors,
+  NETRUN_ERRORS, activationProblem, deactivationProblem, depthDelta, encounteredIce, floorDv, freshForRound, iceInReach, interfaceRank, isBurning, isLocked, moveProblem, netActionsForRank,
+  passwordCloses, slideFloors, stepFloor,
   MAX_PROGRAMS, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
+export const NET_RATING_ERROR = `difficulty must be one of: ${NET_RATINGS.join(', ')}`;
+export const PASSWORD_WHERE_ERROR = 'Name the Architecture: no run is active.';
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
 export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload the run.';
 
@@ -45,6 +48,13 @@ export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload th
 const ZAP_DICE: DamageDice = { count: 1, sides: 6 };
 
 type ServerRoll = PoolResult & { modifier: number; applied_modifiers: RollModifier[] };
+
+export interface BackdoorResult {
+  success: boolean;
+  log: string;
+  roll: ServerRoll;
+  netrun: NetrunState;
+}
 
 export interface SlideResult {
   success: boolean;
@@ -96,6 +106,8 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 
 /** The world-state schema's `encounter_log` maximum. */
 const ENCOUNTER_LOG_MAX = 1000;
+/** The schema's `current_dive_log` maximum. */
+const DIVE_LOG_MAX = 200;
 const LOG_LINE_MAX = 500;
 /** The schema's `status_effects` maximum. */
 const MAX_STATUS_EFFECTS = 20;
@@ -242,12 +254,13 @@ export class NetrunningService {
    * @param mode 'load' (saved architecture, run state) may keep a node's stored in-range stats when the catalog lacks
    *   them; 'generate' (fresh LLM/template output) uses catalog stats only and starts REZ full.
    * @param fallbackType ICE type for an unknown (non-canonical) type.
+   * @param inRun the floors of a run: pursuit, met Black ICE and opened Passwords are kept. Only a file says which are known.
    */
   private normalizeFloors(
     raw: Array<Record<string, unknown>>,
     mode: IceStatsMode = 'load',
     fallbackType: ICEType = 'skunk',
-    keepPursuit = false
+    inRun = false
   ): NetFloor[] {
     // Id pre-pass ('load' only; generated output never keeps an id): a stored valid id belongs to the first position
     // (floor index, node index after the hasDangerousKeys filter) that carries it. A dangerous floor counts as an
@@ -306,8 +319,8 @@ export class NetrunningService {
             name: iceName,
             status,
             // Both live only in a run state (normalizeNetrunState); one slid past was met all the same (#568)
-            ...(keepPursuit && iceNode.pursuing === true && status === 'active' ? { pursuing: true } : {}),
-            ...(keepPursuit && Number.isInteger(iceNode.met) && (status === 'active' || status === 'bypassed') ? { met: iceNode.met as number } : {}),
+            ...(inRun && iceNode.pursuing === true && status === 'active' ? { pursuing: true } : {}),
+            ...(inRun && Number.isInteger(iceNode.met) && (status === 'active' || status === 'bypassed') ? { met: iceNode.met as number } : {}),
             ...(s.per !== undefined ? { per: s.per } : {}),
             ...(s.spd !== undefined ? { spd: s.spd } : {}),
             ...(s.atk !== undefined ? { atk: s.atk } : {}),
@@ -321,6 +334,10 @@ export class NetrunningService {
         level: String(floor.level ?? '0'),
         floor_type: (floor.floor_type ?? 'empty') as FloorType,
         ...(typeof floor.description === 'string' && floor.description ? { description: floor.description } : {}),
+        // The model never sets a DV or opens a Password (#573)
+        ...(mode === 'load' && Number.isInteger(floor.dv) && (floor.dv as number) >= 1 && (floor.dv as number) <= 30 ? { dv: floor.dv as number } : {}),
+        ...(mode === 'load' && inRun && floor.opened === true ? { opened: true as const } : {}),
+        ...(mode === 'load' && !inRun && floor.password_known === true ? { password_known: true as const } : {}),
         ice,
         files: Array.isArray(floor.files) ? (floor.files as unknown[]).filter((f): f is string => typeof f === 'string') : [],
         controls: Array.isArray(floor.controls) ? (floor.controls as unknown[]).filter((c): c is string => typeof c === 'string') : [],
@@ -408,11 +425,13 @@ export class NetrunningService {
     campaignId: string,
     name: string,
     rawFloors: unknown[],
-    archMeta?: ArchitectureMeta
+    archMeta?: ArchitectureMeta,
+    difficulty?: NetRating,
   ): Promise<void> {
     const floors = this.parseGMFloors(rawFloors);
     await this.saveArchitecture(campaignId, name, floors, {
       ...(archMeta !== undefined ? { arch_meta: archMeta } : {}),
+      difficulty,
     });
   }
 
@@ -505,18 +524,18 @@ export class NetrunningService {
     return floors;
   }
 
+  /** Without a `floor_count` it is the book's 3d6 (Core PDF p.211). */
   async generateArchitecture(
     campaignId: string,
-    difficulty: number,
+    difficulty: NetRating,
     name?: string,
     context?: string,
-    floor_count?: number
+    floor_count?: number,
+    rng?: RngFn,
   ): Promise<NetFloor[]> {
     await this.validateCampaign(campaignId);
 
-    if (!Number.isInteger(difficulty) || difficulty < 1 || difficulty > 10) {
-      throw new ValidationError('Difficulty must be between 1 and 10');
-    }
+    if (!isNetRating(difficulty)) throw new ValidationError(NET_RATING_ERROR);
 
     // Bounds the template fallback loop for every caller, not only the route
     if (floor_count !== undefined && (!Number.isInteger(floor_count) || floor_count < 1 || floor_count > 20)) {
@@ -534,7 +553,7 @@ export class NetrunningService {
     if (usable.length === 0) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     const fallbackType = pickUsableIceType('skunk', usable)!;
 
-    const systemPrompt = `You are a Cyberpunk Red NET architecture generator. Generate a JSON array of NetFloor objects for a ${difficulty}-difficulty architecture.
+    const systemPrompt = `You are a Cyberpunk Red NET architecture generator. Generate a JSON array of NetFloor objects for an architecture of the Difficulty Rating "${difficulty}" (from easiest to hardest: ${NET_RATINGS.join(', ')}).
 
 Each NetFloor must have:
 - level: string (e.g. '0', '1', '3a', '3b' for branching)
@@ -557,7 +576,7 @@ Choose ICE types appropriate for the difficulty level (weaker ICE on lower floor
 
 Return ONLY the JSON array, no markdown fences.`;
 
-    const floorTarget = floor_count ?? difficulty;
+    const floorTarget = floor_count ?? rollDice(3, 6, rng).total;
     let userPrompt = `Generate a ${floorTarget}-floor NET architecture.`;
     if (sanitizedContext) {
       // SEC-2: XML-delimit user context
@@ -586,7 +605,7 @@ Return ONLY the JSON array, no markdown fences.`;
 
       // If we have a name, save automatically
       if (name) {
-        await this.saveArchitecture(campaignId, name, sanitized);
+        await this.saveArchitecture(campaignId, name, sanitized, { difficulty });
       }
 
       return sanitized;
@@ -603,7 +622,7 @@ Return ONLY the JSON array, no markdown fences.`;
       this.assertIceUsable(fallback);
 
       if (name) {
-        await this.saveArchitecture(campaignId, name, fallback);
+        await this.saveArchitecture(campaignId, name, fallback, { difficulty });
       }
 
       return fallback;
@@ -614,7 +633,7 @@ Return ONLY the JSON array, no markdown fences.`;
     campaignId: string,
     name: string,
     floors: NetFloor[],
-    meta?: { dive_logs?: DiveLogEntry[]; player_notes?: string; arch_meta?: ArchitectureMeta }
+    meta?: { dive_logs?: DiveLogEntry[]; player_notes?: string; arch_meta?: ArchitectureMeta; difficulty?: NetRating }
   ): Promise<void> {
     await this.validateCampaign(campaignId);
     name = this.validateArchitectureName(name);
@@ -628,16 +647,19 @@ Return ONLY the JSON array, no markdown fences.`;
     let existingDiveLogs: DiveLogEntry[] = [];
     let existingNotes = '';
     let existingArchMeta: ArchitectureMeta | undefined;
+    let difficulty = meta?.difficulty;
     if (raw && !Array.isArray(raw)) {
       const existing = raw as ArchitectureFile;
       existingDiveLogs = existing.dive_logs ?? [];
       existingNotes = existing.player_notes ?? '';
       existingArchMeta = existing.meta;
+      difficulty ??= isNetRating(existing.difficulty) ? existing.difficulty : undefined;
     }
 
     const resolvedArchMeta = meta?.arch_meta ?? existingArchMeta;
     const archFile: ArchitectureFile = {
       ...(resolvedArchMeta !== undefined ? { meta: resolvedArchMeta } : {}),
+      ...(difficulty !== undefined ? { difficulty } : {}),
       floors,
       dive_logs: meta?.dive_logs ?? existingDiveLogs,
       player_notes: meta?.player_notes ?? existingNotes,
@@ -664,6 +686,7 @@ Return ONLY the JSON array, no markdown fences.`;
     const archFile = raw as ArchitectureFile;
     return {
       ...(archFile.meta !== undefined ? { meta: archFile.meta } : {}),
+      ...(isNetRating(archFile.difficulty) ? { difficulty: archFile.difficulty } : {}),
       floors: this.normalizeFloors((archFile.floors ?? []) as unknown as Array<Record<string, unknown>>),
       dive_logs: (archFile.dive_logs ?? []).map(entry => ({
         ...entry,
@@ -717,10 +740,11 @@ Return ONLY the JSON array, no markdown fences.`;
     };
   }
 
+  /** `up` is the next floor of the list, so deeper; `down` goes back towards the entry. */
   async moveFloor(campaignId: string, direction: 'up' | 'down', rng?: RngFn): Promise<NetrunState> {
     return this.change(campaignId, (netrun, state) => {
-      const floor = netrun.current_floor + (direction === 'up' ? 1 : -1);
-      if (floor < 0 || floor >= netrun.floors.length) {
+      const floor = stepFloor(netrun, direction === 'up');
+      if (floor === undefined) {
         throw new ValidationError(`Cannot move ${direction} from floor ${netrun.current_floor}`);
       }
       return this.goTo(campaignId, state, netrun, floor, rng);
@@ -728,8 +752,7 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /**
-   * Direct navigation to a floor index: branching architectures have two floors at one depth ("3a", "3b"), so ±1 is
-   * not enough. Same move as `moveFloor`.
+   * The same move to a floor by its index: at a fork there are two floors below ("3a", "3b").
    */
   async navigateToFloor(campaignId: string, targetIndex: number, rng?: RngFn): Promise<NetrunState> {
     return this.change(campaignId, (netrun, state) => {
@@ -742,8 +765,9 @@ Return ONLY the JSON array, no markdown fences.`;
   /** One move: active ICE left behind pursues, ICE slid past earlier lies in wait again, and arrival can be an ambush. */
   private goTo(campaignId: string, state: WorldState, netrun: NetrunState, floor: number, rng?: RngFn): NetrunState {
     this.assertTurn(campaignId);
-    const down = depthDelta(netrun.floors, floor, netrun.current_floor) >= 0; // a side branch is reached by going down
-    if (down && isLocked(netrun)) throw new ConflictError(NETRUN_ERRORS.LOCKED_DOWN);
+    const problem = moveProblem(netrun, floor);
+    if (problem) throw new ConflictError(problem);
+    const down = depthDelta(netrun.floors, floor, netrun.current_floor) >= 0;
     const level = netrun.floors[floor].level;
     const { floors: left, pursuitLog } = this.flagLeftBehind(netrun.floors, netrun.current_floor, level);
     const waiting = (left[floor]?.ice ?? []).filter((ice) => ice.status === 'bypassed');
@@ -1082,7 +1106,10 @@ Return ONLY the JSON array, no markdown fences.`;
       const open = slideFloors(run);
       const target = floor ?? open[0];
       if (target === undefined) throw new ConflictError(NETRUN_ERRORS.SLIDE_NOWHERE);
-      if (!open.includes(target)) throw new ConflictError(isLocked(run) ? NETRUN_ERRORS.LOCKED_DOWN : NETRUN_ERRORS.SLIDE_FLOOR);
+      if (!open.includes(target)) {
+        const problem = moveProblem(run, target);
+        throw new ConflictError(problem === null || problem === NETRUN_ERRORS.NOT_ADJACENT ? NETRUN_ERRORS.SLIDE_FLOOR : problem);
+      }
       const spent = this.spend(campaignId, run);
       // Skunk
       const penalty = run.status_effects.filter((e) => e.type === 'slide_penalty').reduce((sum, e) => sum + e.value, 0);
@@ -1713,8 +1740,10 @@ Return ONLY the JSON array, no markdown fences.`;
   /** `wantedDeck`: the inventory row id or the name of a deck. */
   async jackIn(campaignId: string, architectureId: string, wantedDeck?: string, rng?: RngFn): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
-    const floors = await this.loadArchitecture(campaignId, architectureId);
-    if (!floors) throw new NotFoundError('Architecture');
+    const file = await this.loadArchitectureFile(campaignId, architectureId);
+    if (!file) throw new NotFoundError('Architecture');
+    // A Password the runner knows is open from the start (Core PDF p.200)
+    const floors = file.floors.map(({ password_known, ...f }): NetFloor => (password_known ? { ...f, opened: true } : f));
     this.assertIceUsable(floors);
     const wsPath = this.getWorldStatePath(campaignId);
     let updatedState: NetrunState | undefined;
@@ -1745,10 +1774,11 @@ Return ONLY the JSON array, no markdown fences.`;
         const netrun: NetrunState = {
           active: true,
           architecture_name: architectureId,
+          ...(file.difficulty ? { difficulty: file.difficulty } : {}),
           current_floor: 0,
           floor_count: floors.length,
           terminal_floor_levels: floors.length > 0 ? [floors[floors.length - 1].level] : [],
-          floors: this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>),
+          floors: this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>, 'load', 'skunk', true),
           programs: usedCopies(programs, kept ?? []),
           hardware,
           ...(saved.length > 0 ? { saved_programs: saved } : {}),
@@ -1939,6 +1969,74 @@ Return ONLY the JSON array, no markdown fences.`;
     return updated;
   }
 
+  /** The DV of a floor of this run; undefined when the rulebook's table is not imported. */
+  floorDvOf(run: Pick<NetrunState, 'difficulty'>, floor: NetFloor): number | undefined {
+    return floorDv(floor, run.difficulty, this.gameDataService.getNetArchitecture());
+  }
+
+  /**
+   * #573: one Backdoor try at the closed Password on this floor (Core PDF p.200), one NET Action: Interface + Backdoor
+   * Boosters + 1d10 against its DV; a tie fails. The way down stays open until the Jack Out. The answer never says the DV.
+   */
+  async backdoor(campaignId: string, rng?: RngFn): Promise<BackdoorResult> {
+    let result!: Omit<BackdoorResult, 'netrun'>;
+    const netrun = await this.change(campaignId, (run, state) => {
+      const floor = run.floors[run.current_floor];
+      if (!passwordCloses(floor)) throw new ConflictError(NETRUN_ERRORS.NO_PASSWORD);
+      const dv = this.floorDvOf(run, floor);
+      if (dv === undefined) throw new ConflictError(NETRUN_ERRORS.DV_UNKNOWN);
+      const spent = this.spend(campaignId, run);
+      const terms = [...boosterTerms(run.programs, 'backdoor', this.program), ...this.combatService.woundTerms(state)];
+      const modifier = sumModifiers(terms);
+      const roll = rollPool(0, run.interface_rank, modifier, rng);
+      const success = checkAgainstDV(roll.total, dv);
+      const log = `BACKDOOR: You ${roll.total} on floor ${floor.level} — ${success ? 'OPEN' : 'IT HOLDS'}`;
+      result = { success, log, roll: { ...roll, modifier, applied_modifiers: terms } };
+      const opened: KeyAction = { type: 'backdoor_created', floor: floor.level, turn: run.turn_number, detail: `Password on floor ${floor.level} opened with Backdoor`, success: true };
+      return {
+        ...run,
+        ...spent,
+        encounter_log: [...run.encounter_log, log],
+        ...(success ? {
+          floors: run.floors.map((f, i) => (i === run.current_floor ? { ...f, opened: true as const } : f)),
+          current_dive_log: [...(run.current_dive_log ?? []), opened].slice(-DIVE_LOG_MAX),
+        } : {}),
+      };
+    });
+    return { ...result, netrun };
+  }
+
+  /**
+   * #573: the GM says the runner knows the Password of a floor, so it opens without a roll (Core PDF p.200): from now on in
+   * every run of that Architecture, the active one included. Without `architecture` it is the active run's.
+   */
+  async passwordKnown(campaignId: string, level: string, architecture?: string): Promise<{ architecture: string; state: NetrunState | null }> {
+    const run = await this.getNetrunStatus(campaignId);
+    const inRun = run?.active && run.architecture_name ? this.validateArchitectureName(run.architecture_name) : undefined;
+    const name = architecture === undefined ? inRun : this.validateArchitectureName(architecture);
+    if (name === undefined) throw new ValidationError(PASSWORD_WHERE_ERROR);
+    if (!await this.loadArchitectureFile(campaignId, name)) throw new NotFoundError('Architecture');
+
+    const isIt = (f: Pick<NetFloor, 'level' | 'floor_type'>) => f?.floor_type === 'password' && String(f.level) === level;
+    await updateJson<ArchitectureFile | NetFloor[]>(this.getArchitecturePath(campaignId, name), (raw) => {
+      const floors = Array.isArray(raw) ? raw : raw.floors ?? [];
+      if (!floors.some(isIt)) throw new NotFoundError('Password');
+      const known = floors.map((f) => (isIt(f) ? { ...f, password_known: true as const } : f));
+      return Array.isArray(raw) ? known : { ...raw, floors: known };
+    }, [], this.dataDir);
+
+    if (inRun !== name || !run) return { architecture: name, state: run };
+    const state = await this.change(campaignId, (now) => {
+      if (!now.floors.some((f) => isIt(f) && passwordCloses(f))) return now;
+      return {
+        ...now,
+        floors: now.floors.map((f) => (isIt(f) ? { ...f, opened: true as const } : f)),
+        encounter_log: [...now.encounter_log, `PASSWORD: You know the one on floor ${level} — OPEN`],
+      };
+    });
+    return { architecture: name, state };
+  }
+
   async resolveInterfaceAbility(
     campaignId: string,
     ability: string,
@@ -1955,7 +2053,7 @@ Return ONLY the JSON array, no markdown fences.`;
       (state) => {
         const netrun = this.getNetrun(state);
         const ABILITY_LABELS: Record<string, string> = {
-          backdoor: 'BACKDOOR', cloak: 'CLOAK', control: 'CONTROL', 'eye-dee': 'EYE-DEE',
+          cloak: 'CLOAK', control: 'CONTROL', 'eye-dee': 'EYE-DEE',
           pathfinder: 'PATHFINDER', virus: 'VIRUS', interface_check: 'INTERFACE',
         };
         const abilityLabel = ABILITY_LABELS[ability] ?? ability.toUpperCase();
@@ -2181,11 +2279,15 @@ Return ONLY the JSON array, no markdown fences.`;
         const archFile = await this.loadArchitectureFile(campaignId, name);
         const logs = archFile?.dive_logs ?? [];
         const last = logs.at(-1);
+        const passwords = (archFile?.floors ?? []).filter((f) => f.floor_type === 'password')
+          .map((f) => ({ level: f.level, known: f.password_known === true }));
         results.push({
           name,
           ...(archFile?.meta?.node_name       ? { display: archFile.meta.node_name }             : {}),
           ...(archFile?.meta?.associated_npc  ? { associated_npc: archFile.meta.associated_npc } : {}),
           ...(archFile?.meta?.location        ? { location: archFile.meta.location }              : {}),
+          ...(archFile?.difficulty            ? { difficulty: archFile.difficulty }               : {}),
+          ...(passwords.length > 0            ? { passwords }                                     : {}),
           dive_count: logs.length,
           last_visit: last?.date ?? null,
           last_outcome: last?.outcome ?? null,
