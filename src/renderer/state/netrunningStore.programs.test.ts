@@ -40,6 +40,13 @@ describe('program_update', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ status: 'rezzed', ice_id: null }, 'rezz'], [{ status: 'deactivated', ice_id: '' }, 'deactivate'],
+  ])('an ice_id left empty is none: %j (#586)', async (over, route) => {
+    await dispatchNetrunAction(A, { action: 'program_update', payload: { program_name: '[EXAMPLE] Wall', ...over } });
+    expect(api.post.mock.calls).toEqual([[`/api/netrunning/${route}-program/${A}`, { programName: '[EXAMPLE] Wall' }]]);
+  });
+
   it('an ice_id that is no id posts nothing: the program must not go after another one (#586)', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await dispatchNetrunAction(A, { action: 'program_update', payload: { program_name: '[EXAMPLE] Hound', status: 'rezzed', ice_id: 'the big one' } });

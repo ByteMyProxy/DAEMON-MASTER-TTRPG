@@ -235,6 +235,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       if (isOtherCampaign(campaignId)) return LEFT_CAMPAIGN;
       // Ensure narrator is loaded so GM knows GENERATE_ARCHITECTURE spec in follow-up turns
       useGMContextStore.getState().registerContext('netrunning', { active: false });
+      await refreshEncounter(campaignId); // the Defenses of one it replaced left the queue
       return { ok: true };
     } catch (err) {
       console.error('[NET:GENERATE] store: generation error:', err);
@@ -263,6 +264,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       await apiClient.delete(`/api/netrunning/architectures/${campaignId}/${encodeURIComponent(name)}`);
       if (isOtherCampaign(campaignId)) return;
       set((s) => ({ architectureList: s.architectureList.filter((a) => a.name !== name) }));
+      await refreshEncounter(campaignId); // its Defenses left the queue
     } catch (err) {
       if (!isOtherCampaign(campaignId)) set({ error: String(err) });
     }
@@ -426,7 +428,10 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     return result;
   },
 
-  workOnVirus: (campaignId, netActions) => act(campaignId, 'virus/work', netActions === undefined ? {} : { net_actions: netActions }, 'virus'),
+  workOnVirus: async (campaignId, netActions) => {
+    await act(campaignId, 'virus/work', netActions === undefined ? {} : { net_actions: netActions }, 'virus');
+    await refreshEncounter(campaignId); // one that switches a Demon off frees its Defenses
+  },
   dropVirus: (campaignId) => act(campaignId, 'virus/drop', {}),
 
   scan: async (campaignId) => {
@@ -508,6 +513,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       settle(campaignId, { architectureList: listData.architectures });
       if (isOtherCampaign(campaignId)) return LEFT_CAMPAIGN;
       useGMContextStore.getState().registerContext('netrunning', { active: false });
+      await refreshEncounter(campaignId); // the Defenses of one it replaced left the queue
       return { ok: true };
     } catch (err) {
       const dataMissing = missingDataText(err);
@@ -561,7 +567,7 @@ export async function dispatchNetrunAction(
         return;
       }
       // ice_id is optional (#369); when present it must be a valid ICE id
-      if (parsed.payload?.ice_id !== undefined && !isIceId(parsed.payload.ice_id)) {
+      if (parsed.payload?.ice_id != null && !isIceId(parsed.payload.ice_id)) {
         console.warn('[netrunning] encounter_ice: payload.ice_id must be a valid ICE id');
         return;
       }
@@ -581,7 +587,7 @@ export async function dispatchNetrunAction(
         return;
       }
       // A wrong id must not send the program at another one
-      if (parsed.payload.ice_id !== undefined && !isFoeId(parsed.payload.ice_id)) {
+      if (parsed.payload.status === 'rezzed' && parsed.payload.ice_id != null && !isFoeId(parsed.payload.ice_id)) {
         console.warn('[netrunning] program_update: payload.ice_id must be the id of an enemy in the Architecture');
         return;
       }
@@ -593,7 +599,7 @@ export async function dispatchNetrunAction(
         return;
       }
       // A wrong id must not hit another node
-      if (parsed.payload?.ice_id !== undefined && !isFoeId(parsed.payload.ice_id)) {
+      if (parsed.payload?.ice_id != null && !isFoeId(parsed.payload.ice_id)) {
         console.warn('[netrunning] ice_combat: payload.ice_id must be the id of an enemy in the Architecture');
         return;
       }
@@ -778,6 +784,7 @@ export async function dispatchNetrunAction(
       if (!await postFence(`virus/remove/${campaignId}`, { id, ...(typeof architecture === 'string' ? { architecture } : {}) }, 'virus_removed')) break;
       if (netState?.active) await store.fetchState(campaignId);
       await store.fetchArchitectures(campaignId);
+      await refreshEncounter(campaignId);
       break;
     }
     case 'virus_offer': {

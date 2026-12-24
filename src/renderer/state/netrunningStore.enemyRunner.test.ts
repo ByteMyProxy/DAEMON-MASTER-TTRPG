@@ -87,8 +87,15 @@ describe('the tracker and the run', () => {
     ['jackIn', () => useNetrunningStore.getState().jackIn(A, 'arch')],
     ['jackOut', () => useNetrunningStore.getState().jackOut(A, true)],
     ['tryAbility', () => useNetrunningStore.getState().tryAbility(A, 'control')],
+    ['workOnVirus', () => useNetrunningStore.getState().workOnVirus(A)],
+    ['deleteArchitecture', () => useNetrunningStore.getState().deleteArchitecture(A, 'lab')],
+    ['generateArchitecture', () => useNetrunningStore.getState().generateArchitecture(A, 'lab', 'basic')],
+    ['importArchitecture', () => useNetrunningStore.getState().importArchitecture(A, 'lab', [])],
+    ['virus_removed', () => dispatchNetrunAction(A, { action: 'virus_removed', payload: { id: 'virus-1', architecture: 'lab' } })],
   ] as const)('%s re-reads the fight: a Defense can have a new controller (#586)', async (_name, go) => {
     useCombatStore.setState({ encounter: encounter(30) });
+    api.post.mockResolvedValue({ netrun_state: dive(), floors: [] });
+    api.get.mockResolvedValue({ state: dive(), architectures: [] });
     const before = reads('/encounter/');
     await go();
     expect(reads('/encounter/')).toBe(before + 1);
