@@ -51,10 +51,9 @@ function answer(url: string): unknown {
   if (url.endsWith('/items')) {
     return { items: [
       { id: 'd1', item_key: 'programs:deck', item_name: DECK, item_category: 'programs', item_data: '{}', equipped: 1, quantity: 1, slot: null },
-      { id: 'p1', item_key: 'programs:p', item_name: '[EXAMPLE] Shield Program', item_category: 'programs', item_data: '{}', equipped: 1, quantity: 1, slot: null },
+      { id: 'p1', item_key: 'programs:p', item_name: '[EXAMPLE] Shield Program', item_category: 'programs', item_data: '{"installed_on":"d1"}', equipped: 1, quantity: 1, slot: null },
     ] };
   }
-  if (url.startsWith('/api/netrunning/loadout/')) return { loadout: [] };
   throw new Error(`unexpected ${url}`);
 }
 

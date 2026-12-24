@@ -2,7 +2,9 @@
  * Pure CyberDeck tab helpers (#252): classify decks and programs from the catalog, else from the row's stored
  * `item_data`, so owned items the catalog lacks stay visible.
  */
-import { ownedLoadout } from '@shared/data/deckLoadout';
+import { deckLabel, ownedDecks, slotCostOf, type DeckRow, type OwnedDeck, type ProgramOf } from '@shared/netrunning/deck';
+import type { CyberwareLookup } from '@shared/data/cyberwareInstall';
+import type { InventoryRow } from '@/lib/useInventoryRows';
 import { PROGRAM_TYPES } from '@shared/data/catalogGuards';
 import type { NetrunnerProgram } from '@shared/types/gamedata';
 import type { CyberpunkCharacter, GearItem } from '@shared/types/character';
@@ -11,13 +13,6 @@ import { safeParseItemData } from './gearDetail';
 
 export type ProgramLookup = (name: string) => NetrunnerProgram | undefined;
 export type ProgramType = NetrunnerProgram['type'];
-
-/** Existing defaults (pre-#252): a deck without slot data has 7 slots, a program costs 1 slot. */
-const DEFAULT_DECK_SLOTS = 7;
-const DEFAULT_PROGRAM_SLOT_COST = 1;
-
-const intIn = (v: unknown, min: number, max: number): v is number =>
-  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 
 /**
  * A CyberDeck tab row. `item_category` is `''` for rows built from `character.gear` (no characterId, no inventory),
@@ -52,48 +47,31 @@ export function classifyDeckRow(row: DeckSourceRow, lookup: ProgramLookup): 'cyb
   return safeParseItemData(row.item_data).type === 'cyberdeck' ? 'cyberdeck' : 'program';
 }
 
-/**
- * #473: the programs slotted in a deck, mirroring jack-in. The world-state loadout entry for the deck when there is one (owned copies only);
- * else, when the deck is equipped or is the only deck owned, the equipped program rows whose catalog program resolves
- * (not a deck, not a template row), in row order; else nothing. Nothing is written until the player toggles a slot.
- */
-export function effectiveDeckLoadout(
-  loadout: readonly { deck: string; programs: string[] }[],
-  deckName: string,
-  deckEquipped: boolean,
-  deckCount: number,
-  rows: readonly (DeckSourceRow & { equipped?: number })[],
-  lookup: ProgramLookup,
-): string[] {
-  const entry = loadout.find(d => d.deck === deckName);
-  if (entry) return ownedLoadout(entry.programs, rows.map((r) => r.item_name));
-  if (!deckEquipped && deckCount !== 1) return [];
-  const names: string[] = [];
-  for (const row of rows) {
-    if (row.equipped !== 1) continue;
-    const program = catalogProgramFor(row, lookup);
-    if (program && program.type !== 'cyberdeck' && program.source !== 'template') names.push(row.item_name);
-  }
-  return names;
+/** The catalog program of an inventory row, for the shared deck rules. */
+export const programOfRow = (lookup: ProgramLookup): ProgramOf => (row) => catalogProgramFor(row, lookup);
+
+/** Inventory rows as the shared deck rules read them. */
+export const toDeckRows = (rows: readonly (Omit<InventoryRow, 'quantity' | 'slot'> & { slot?: string | null })[]): DeckRow[] =>
+  rows.map((r) => ({ ...r, slot: r.slot ?? null, acquired_at: r.acquired_at ?? '' }));
+
+/** Deck labels, in the given order: the arm it is in, and `#N` when two would read the same. */
+export function deckLabels(decks: readonly Pick<OwnedDeck, 'row' | 'side'>[]): string[] {
+  const labels = decks.map(deckLabel);
+  return labels.map((label, i) => (labels.indexOf(label) === labels.lastIndexOf(label)
+    ? label : `${label} #${labels.slice(0, i + 1).filter((l) => l === label).length}`));
 }
 
-/** Deck option slots: catalog -> item_data (integer 0-20) -> 7. */
-export function deckSlots(entry: NetrunnerProgram | undefined | null, parsed: Record<string, unknown>): number {
-  if (entry && intIn(entry.slots, 0, 20)) return entry.slots;
-  return intIn(parsed.slots, 0, 20) ? parsed.slots : DEFAULT_DECK_SLOTS;
-}
-
-/** Program type (only a known PROGRAM_TYPES value, else null) and slot cost: catalog -> item_data -> 1. */
+/** Program type (only a known PROGRAM_TYPES value, else null) and slot cost: catalog, else item_data. */
 export function programView(
   entry: NetrunnerProgram | undefined | null,
   parsed: Record<string, unknown>,
 ): { type: ProgramType | null; slotCost: number } {
   if (entry) {
-    return { type: entry.type, slotCost: intIn(entry.slot_cost, 0, 20) ? entry.slot_cost : DEFAULT_PROGRAM_SLOT_COST };
+    return { type: entry.type, slotCost: slotCostOf(entry) };
   }
   const t = parsed.type;
   const type = typeof t === 'string' && PROGRAM_TYPES.includes(t) ? (t as ProgramType) : null;
-  return { type, slotCost: intIn(parsed.slot_cost, 0, 20) ? parsed.slot_cost : DEFAULT_PROGRAM_SLOT_COST };
+  return { type, slotCost: slotCostOf(parsed) };
 }
 
 /** Program-category gear rows (wizard path) the catalog lacks: deck or program cannot be told apart, so counted only. */
@@ -120,19 +98,21 @@ export function showCyberdeckTab(
 }
 
 /**
- * #658: deck names offered at jack-in, each once. From the inventory rows, equipped decks first; from the creation
- * gear only when the character has no inventory (`rows` undefined). Catalog decks only: jack-in loads no other.
+ * The decks offered at jack-in (#658, #567), equipped ones first. From the inventory rows: `id` is the row id. From the
+ * creation gear only when the character has no inventory (`rows` undefined): `id` is the name, each once.
  */
-export function ownedDecks(
-  rows: readonly (DeckSourceRow & { equipped?: number })[] | undefined,
+export function jackInDecks(
+  rows: readonly InventoryRow[] | undefined,
   gear: CyberpunkCharacter['gear'],
   lookup: ProgramLookup,
-): string[] {
+  cyberware: CyberwareLookup,
+): { id: string; label: string }[] {
   if (!rows) {
     const names = (gear ?? []).map((g) => (typeof g === 'string' ? g : g.name));
-    return [...new Set(names.filter((n) => lookup(n)?.type === 'cyberdeck'))];
+    return [...new Set(names.filter((n) => lookup(n)?.type === 'cyberdeck'))].map((name) => ({ id: name, label: name }));
   }
-  const decks = rows.filter((r) => catalogProgramFor(r, lookup)?.type === 'cyberdeck');
-  const equippedFirst = [...decks.filter((r) => r.equipped === 1), ...decks.filter((r) => r.equipped !== 1)];
-  return [...new Set(equippedFirst.map((r) => r.item_name))];
+  const decks = ownedDecks(toDeckRows(rows), programOfRow(lookup), cyberware)
+    .filter((d) => d.usable).sort((a, b) => b.row.equipped - a.row.equipped);
+  const labels = deckLabels(decks);
+  return decks.map((d, i) => ({ id: d.row.id, label: labels[i] }));
 }

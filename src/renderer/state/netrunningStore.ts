@@ -8,7 +8,6 @@ import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRol
 import type { ActiveProgram, ICENode, NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE } from '@shared/types/netrun';
 import type { ProgramTarget } from '@shared/netrunning/rules';
-import type { CyberdeckLoadout } from '@shared/types/session';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import { isIceDataMissingError, type ArchitectureOutcome } from './netrunErrors';
 
@@ -22,13 +21,12 @@ interface NetrunningState {
   architectureList: ArchitectureListEntry[];
   generatedFloors: NetFloor[] | null;
   pendingArchitectureName: string | null;
-  loadout: CyberdeckLoadout[];
 
   fetchState: (campaignId: string) => Promise<void>;
   fetchArchitectures: (campaignId: string) => Promise<void>;
   generateArchitecture: (campaignId: string, name: string, difficulty: number, context?: string, floor_count?: number) => Promise<ArchitectureOutcome>;
   deleteArchitecture: (campaignId: string, name: string) => Promise<void>;
-  jackIn: (campaignId: string, architectureId: string, deckName?: string) => Promise<void>;
+  jackIn: (campaignId: string, architectureId: string, deck?: string) => Promise<void>;
   jackOut: (campaignId: string, safe: boolean) => Promise<void>;
   navigateToFloor: (campaignId: string, targetIndex: number) => Promise<void>;
   endTurn: (campaignId: string) => Promise<void>;
@@ -42,16 +40,12 @@ interface NetrunningState {
   setLastRoll: (block: PlayerRollBlock | null) => void;
   clearError: () => void;
   setPendingArchitectureName: (name: string | null) => void;
-  fetchLoadout: (campaignId: string) => Promise<void>;
-  updateLoadout: (campaignId: string, deck: string, programs: string[]) => Promise<void>;
   importArchitecture: (campaignId: string, name: string, floors: unknown[], archMeta?: ArchitectureMeta) => Promise<ArchitectureOutcome>;
 }
 
 /** Outcome of a generate/import whose campaign the player has left: nothing to select or show. */
 const LEFT_CAMPAIGN: ArchitectureOutcome = { ok: false, iceDataMissing: false };
 
-/** Campaign of the last opened deck tab. A sheet can be open for a campaign that is not the active one. */
-let loadoutCampaignId: string | null = null;
 
 /** A GM fence `ice_id` (#369) is used only when it is a valid ICE id. */
 function isIceId(value: unknown): value is string {
@@ -98,7 +92,6 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   architectureList: [],
   generatedFloors: null,
   pendingArchitectureName: null,
-  loadout: [],
 
   fetchArchitectures: async (campaignId) => {
     try {
@@ -165,12 +158,12 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  jackIn: async (campaignId, architectureId, deckName) => {
+  jackIn: async (campaignId, architectureId, deck) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
       const data = await apiClient.post<{ netrun_state: NetrunState }>(
         `/api/netrunning/jack-in/${campaignId}`,
-        { architectureId, ...(deckName ? { deckName } : {}) }
+        { architectureId, ...(deck ? { deck } : {}) }
       );
       applyDive(campaignId, data.netrun_state, { generatedFloors: null });
       refreshPlayerHp(campaignId);
@@ -296,31 +289,6 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   setLastRoll: (block) => set({ lastRoll: block }),
   clearError: () => set({ error: null, iceDataMissing: false }),
   setPendingArchitectureName: (name) => set({ pendingArchitectureName: name }),
-
-  fetchLoadout: async (campaignId) => {
-    if (loadoutCampaignId !== campaignId) {
-      loadoutCampaignId = campaignId;
-      set({ loadout: [] }); // another campaign's entry must never be the base of a toggle
-    }
-    try {
-      const data = await apiClient.get<{ loadout: CyberdeckLoadout[] }>(`/api/netrunning/loadout/${campaignId}`);
-      if (loadoutCampaignId === campaignId) set({ loadout: data.loadout });
-    } catch {
-      // non-critical
-    }
-  },
-
-  updateLoadout: async (campaignId, deck, programs) => {
-    try {
-      const data = await apiClient.put<{ loadout: CyberdeckLoadout[] }>(
-        `/api/netrunning/loadout/${campaignId}`,
-        { deck, programs }
-      );
-      if (loadoutCampaignId === campaignId) set({ loadout: data.loadout });
-    } catch (err) {
-      if (loadoutCampaignId === campaignId) set({ error: String(err) });
-    }
-  },
 
   importArchitecture: async (campaignId, name, floors, archMeta) => {
     set({ loading: true, error: null, iceDataMissing: false });

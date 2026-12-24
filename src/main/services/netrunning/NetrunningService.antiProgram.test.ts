@@ -18,7 +18,7 @@ import {
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { ActiveProgram, ICENode, ICEType, NetrunState } from '../../../shared/types/netrun.js';
-import type { CyberdeckLoadout, WorldState } from '../../../shared/types/session.js';
+import type { WorldState } from '../../../shared/types/session.js';
 
 const RANK = 4;
 const WALL = SYN_PROGRAM_DEFENDER.name;
@@ -136,27 +136,26 @@ describe('Asp (Core PDF p.207)', () => {
 });
 
 describe('a Destroyed program is gone for good', () => {
-  const addRow = (character: string, name: string, over: { quantity?: number; equipped?: number; key?: string; at?: string } = {}) => {
+  const addRow = (character: string, name: string, over: { quantity?: number; equipped?: number; key?: string; at?: string; on?: string } = {}) => {
     const id = randomUUID();
     db.getDatabase().prepare(`
       INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
-      VALUES (?, ?, ?, ?, 'programs', '{}', ?, 100, ?, ?, NULL)
-    `).run(id, character, over.key ?? `programs:${name}`, name, over.quantity ?? 1, over.at ?? '2026-01-02T00:00:00.000Z', over.equipped ?? 0);
+      VALUES (?, ?, ?, ?, 'programs', ?, ?, 100, ?, ?, NULL)
+    `).run(id, character, over.key ?? `programs:${name}`, name, JSON.stringify(over.on ? { installed_on: over.on } : {}), over.quantity ?? 1,
+      over.at ?? '2026-01-02T00:00:00.000Z', over.equipped ?? (over.on ? 1 : 0));
     return id;
   };
   const rows = (character: string) => db.getDatabase()
     .prepare("SELECT id, quantity, equipped FROM character_inventory WHERE character_id = ? AND item_category = 'programs' AND item_name = ? ORDER BY acquired_at")
     .all(character, WALL) as { id: string; quantity: number; equipped: number }[];
   /** A campaign with a character row, its kit and a deck, on the way to an Asp on floor 1. */
-  async function owner(loadout?: CyberdeckLoadout[]): Promise<{ id: string; character: string }> {
+  async function owner(): Promise<{ id: string; character: string; deck: string }> {
     const id = await campaign([], [node('asp')]);
     const character = randomUUID();
     db.getDatabase().prepare('INSERT INTO characters (id, name, role, campaign_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(character, SHEET.name, SHEET.role, id, JSON.stringify(SHEET), '2026-01-01', '2026-01-01');
     installKit(db, character);
-    addRow(character, DECK, { equipped: 1 });
-    if (loadout) await setWorld(id, { cyberdeck_loadout: loadout });
-    return { id, character };
+    return { id, character, deck: addRow(character, DECK, { equipped: 1 }) };
   }
   /** Jacks in, meets the Asp (it destroys the first program), jacks out and in again. */
   async function lose(id: string): Promise<string[]> {
@@ -167,26 +166,29 @@ describe('a Destroyed program is gone for good', () => {
     return (await service.jackIn(id, 'net')).programs.map((p) => p.name);
   }
 
-  it('leaves the loadout and the inventory; the equipped row goes, a spare stays and is not installed', async () => {
-    const { id, character } = await owner([{ deck: DECK, programs: [WALL, TOUGH.name] }, { deck: 'Other', programs: [WALL] }]);
-    const spare = addRow(character, WALL);
-    addRow(character, WALL, { equipped: 1, at: '2026-01-03T00:00:00.000Z' });
-    addRow(character, TOUGH.name, { equipped: 1 });
-    expect(await lose(id)).toEqual([TOUGH.name]);
-    expect(rows(character)).toEqual([{ id: spare, quantity: 1, equipped: 0 }]);
-    expect((await world(id)).cyberdeck_loadout).toEqual([{ deck: DECK, programs: [TOUGH.name] }, { deck: 'Other', programs: [WALL] }]);
+  it('its own inventory row goes, not another copy of the name (#567)', async () => {
+    const { id, character, deck } = await owner();
+    const spare = addRow(character, WALL, { at: '2026-01-01T00:00:00.000Z' });
+    addRow(character, WALL, { on: deck });
+    const second = addRow(character, WALL, { on: deck, at: '2026-01-03T00:00:00.000Z' });
+    addRow(character, TOUGH.name, { on: deck, at: '2026-01-04T00:00:00.000Z' });
+    expect(await lose(id)).toEqual([WALL, TOUGH.name]);
+    expect(rows(character)).toEqual([{ id: spare, quantity: 1, equipped: 0 }, { id: second, quantity: 1, equipped: 1 }]);
   });
 
-  it('a stack without a loadout entry loses one and the rest is not installed', async () => {
-    const { id, character } = await owner();
-    const stack = addRow(character, WALL, { quantity: 2, equipped: 1 });
-    expect(await lose(id)).toEqual([]);
-    expect(rows(character)).toEqual([{ id: stack, quantity: 1, equipped: 0 }]);
+  it('a run from before #567 does not know the row: one copy of the name goes, the installed one first', async () => {
+    const { id, character, deck } = await owner();
+    const spare = addRow(character, WALL, { quantity: 2, at: '2026-01-01T00:00:00.000Z' });
+    addRow(character, WALL, { on: deck });
+    await freshDive(service, dir, id, 'net');
+    await setRun(id, { programs: (await run(id)).programs.map(({ item_id: _row, ...p }) => p) });
+    await service.navigateToFloor(id, 1, strikes());
+    expect(rows(character)).toEqual([{ id: spare, quantity: 2, equipped: 0 }]);
   });
 
   it('an unpriced row of the same name is left alone, and a program sold during the run blocks nothing', async () => {
-    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
-    const owned = addRow(character, WALL, { equipped: 1 });
+    const { id, character, deck } = await owner();
+    const owned = addRow(character, WALL, { on: deck });
     const unpriced = addRow(character, WALL, { equipped: 1, key: `unpriced:programs:${WALL}` });
     await freshDive(service, dir, id, 'net');
     db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ?').run(owned);
@@ -196,17 +198,16 @@ describe('a Destroyed program is gone for good', () => {
   });
 
   it('an ambush at Jack In counts too', async () => {
-    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
-    addRow(character, WALL);
+    const { id, character, deck } = await owner();
+    addRow(character, WALL, { on: deck });
     await service.saveArchitecture(id, 'trap', [{ level: '0', floor_type: 'black_ice', ice: [node('asp')] }]);
     expect((await service.jackIn(id, 'trap', undefined, strikes())).programs[0].status).toBe('destroyed');
     expect(rows(character)).toEqual([]);
-    expect((await world(id)).cyberdeck_loadout).toEqual([{ deck: DECK, programs: [] }]);
   });
 
   it('a program destroyed when the queue starts a new Round leaves the inventory too', async () => {
-    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
-    addRow(character, WALL, { equipped: 1 });
+    const { id, character, deck } = await owner();
+    addRow(character, WALL, { on: deck });
     await freshDive(service, dir, id, 'net');
     await setRun(id, { current_floor: 1 });
     const encounters = new EncounterService(db);
@@ -216,12 +217,11 @@ describe('a Destroyed program is gone for good', () => {
     }, strikes());
     expect((await run(id)).programs[0].status).toBe('destroyed');
     expect(rows(character)).toEqual([]);
-    expect((await world(id)).cyberdeck_loadout).toEqual([{ deck: DECK, programs: [] }]);
   });
 
   it('a program whose book is turned off during the run still leaves the inventory', async () => {
-    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
-    addRow(character, WALL);
+    const { id, character, deck } = await owner();
+    addRow(character, WALL, { on: deck });
     await freshDive(service, dir, id, 'net');
     vi.spyOn(gds, 'getItemByKey').mockReturnValue(undefined);
     await service.navigateToFloor(id, 1, strikes());
@@ -229,8 +229,8 @@ describe('a Destroyed program is gone for good', () => {
   });
 
   it('a run ends with its character: the next one is never hit by it', async () => {
-    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
-    addRow(character, WALL);
+    const { id, character, deck } = await owner();
+    addRow(character, WALL, { on: deck });
     await freshDive(service, dir, id, 'net');
     const start = await world(id);
     await campaigns.unassignCharacter(id);
@@ -242,26 +242,24 @@ describe('a Destroyed program is gone for good', () => {
   });
 
   it('an old run brought back by a snapshot takes nothing from the character that is there now', async () => {
-    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
-    addRow(character, WALL);
+    const { id, character, deck } = await owner();
+    addRow(character, WALL, { on: deck });
     await freshDive(service, dir, id, 'net');
     expect((await run(id)).runner_id).toBe(character);
     await setRun(id, { runner_id: randomUUID() });
     await service.navigateToFloor(id, 1, strikes());
     expect((await run(id)).programs[0].status).toBe('destroyed');
     expect(rows(character)).toHaveLength(1);
-    expect((await world(id)).cyberdeck_loadout).toEqual([{ deck: DECK, programs: [WALL] }]);
   });
 
   it('a run that cannot be saved keeps the program', async () => {
-    const { id, character } = await owner([{ deck: DECK, programs: [WALL] }]);
-    addRow(character, WALL);
+    const { id, character, deck } = await owner();
+    addRow(character, WALL, { on: deck });
     await freshDive(service, dir, id, 'net');
     await setRun(id, { turn_number: -1.5 });
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await expect(service.navigateToFloor(id, 1, strikes())).rejects.toMatchObject({ statusCode: 400 });
     expect(rows(character)).toHaveLength(1);
-    expect((await world(id)).cyberdeck_loadout).toEqual([{ deck: DECK, programs: [WALL] }]);
   });
 
   it('without a character row it leaves the sheet\'s gear and every deck that has more copies than are left', async () => {

@@ -76,6 +76,9 @@ interface InventoryState {
   sellItem: (characterId: string, inventoryId: string) => Promise<void>;
   /** Resolves to the server's warnings (e.g. 'two_handed_weapon'); [] when none. */
   setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'shield') => Promise<string[]>;
+  /** Installs a program or hardware on a deck, or takes it off (#567): an hour each. */
+  installProgram: (characterId: string, inventoryId: string, deckId: string) => Promise<void>;
+  uninstallProgram: (characterId: string, inventoryId: string) => Promise<void>;
   /** Server-held Humanity Loss roll before install (#292); the server keeps it until install or expiry. */
   hlRoll: (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => Promise<HlRollResult>;
   /** Server-validated cyberware install (#288) with the Humanity Loss choice (#292); refetches the inventory afterwards. */
@@ -217,6 +220,20 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       console.error('[inventoryStore] setEquipped:', err);
       throw err;
     }
+  },
+
+  installProgram: async (characterId, inventoryId, deckId) => {
+    const { items } = await apiClient.post<{ items: InventoryItem[] }>(
+      `/api/inventory/${encodeURIComponent(characterId)}/programs/${encodeURIComponent(inventoryId)}/install`, { deckId },
+    );
+    set({ items });
+  },
+
+  uninstallProgram: async (characterId, inventoryId) => {
+    const { items } = await apiClient.post<{ items: InventoryItem[] }>(
+      `/api/inventory/${encodeURIComponent(characterId)}/programs/${encodeURIComponent(inventoryId)}/uninstall`, {},
+    );
+    set({ items });
   },
 
   hlRoll: async (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => {

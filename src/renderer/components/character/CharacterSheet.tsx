@@ -125,7 +125,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
         </TabsContent>
         {hasCyberdeck && (
           <TabsContent value="cyberdeck">
-            {campaignId
+            {campaignId || characterId
               ? <CyberDeckTab character={character} campaignId={campaignId} characterId={characterId} />
               : <p className="text-text-muted text-sm p-4">Cyberdeck management is only available in campaign view.</p>
             }

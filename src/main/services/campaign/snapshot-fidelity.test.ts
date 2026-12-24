@@ -119,6 +119,27 @@ describe('Snapshot fidelity', () => {
     expect(txs).toHaveLength(1);
   });
 
+  it('programs come back on their deck with their open hour; those of a snapshot from before the links go on the deck (#567)', async () => {
+    const charId = '11111111-1111-1111-1111-111111111111';
+    insertCharacter(db, charId);
+    db.getDatabase().prepare('UPDATE characters SET campaign_id = ? WHERE id = ?').run(campaignId, charId);
+    const insert = (id: string, data: object, equipped: number) => db.getDatabase().prepare(`
+      INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      VALUES (?, ?, 'k', '[EXAMPLE]', 'programs', ?, 1, 100, 'now', ?, NULL)`).run(id, charId, JSON.stringify(data), equipped);
+    const job = { installed_on: 'deck', deck_job: { kind: 'install', order: 1 } };
+    insert('deck', { type: 'cyberdeck' }, 0);
+    insert('linked', job, 1);
+    insert('old', {}, 1); // equipped, no link: as before v47
+    await sessionManager.startSession(campaignId);
+    const snapshot = await sessionManager.saveSnapshot(campaignId, 'deck');
+    db.getDatabase().prepare('DELETE FROM character_inventory').run();
+    await sessionManager.restoreSnapshot(snapshot.id, campaignId);
+    const rows = db.getDatabase().prepare('SELECT id, equipped, item_data FROM character_inventory ORDER BY id').all() as { id: string; equipped: number; item_data: string }[];
+    expect(rows.map((r) => [r.id, r.equipped, JSON.parse(r.item_data)])).toEqual([
+      ['deck', 0, { type: 'cyberdeck' }], ['linked', 1, job], ['old', 1, { installed_on: 'deck' }],
+    ]);
+  });
+
   // Test 2: Session clobber — sessions started after the snapshot are deleted on restore
   it('session clobber: removes sessions that started after captured_at', async () => {
     const session1 = await sessionManager.startSession(campaignId);

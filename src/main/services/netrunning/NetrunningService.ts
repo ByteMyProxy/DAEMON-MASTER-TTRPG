@@ -7,7 +7,8 @@ import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
-import { ownedLoadout } from '../../../shared/data/deckLoadout.js';
+import { DECK_ERRORS, deckSlots, loadedRows, ownedDecks, pickDeck, whileTheyFit, type DeckRow } from '../../../shared/netrunning/deck.js';
+import { catalogProgramOf } from '../inventory/InventoryService.js';
 import { BLACK_ICE_DATA_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete } from '../../../shared/data/iceStats.js';
 import { pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, pickUsableIceType, deriveActivePrograms, type IceStatsMode } from './catalogFallbacks.js';
@@ -16,7 +17,6 @@ import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE } from '../../../shared/types/netrun.js';
 import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
-import type { CyberdeckLoadout } from '../../../shared/types/session.js';
 import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
 import { sumModifiers, type RollModifier } from '../../../shared/dice/modifiers.js';
@@ -30,7 +30,7 @@ import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
   NETRUN_ERRORS, activationProblem, deactivationProblem, freshForRound, iceInReach, interfaceRank, netActionsForRank,
-  netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, type KitRow, type ProgramTarget,
+  netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
@@ -754,7 +754,7 @@ Return ONLY the JSON array, no markdown fences.`;
   ): NetrunState {
     const hit = this.applyICEHitEffect(ice, netrun.programs, turn, rng, targetId);
     hit.updatedPrograms.forEach((p, i) => {
-      if (p.status === 'destroyed' && netrun.programs[i].status !== 'destroyed') this.loseProgram(campaignId, state, netrun, p.name);
+      if (p.status === 'destroyed' && netrun.programs[i].status !== 'destroyed') this.loseProgram(campaignId, state, netrun, p);
     });
     const burning = netrun.status_effects.some((e) => e.type === 'cyberdeck_fire');
     const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines, hit.updatedPrograms);
@@ -1102,33 +1102,6 @@ Return ONLY the JSON array, no markdown fences.`;
     return this.normalizeNetrunState(state.netrun_state as unknown as Record<string, unknown>);
   }
 
-  async getLoadout(campaignId: string): Promise<CyberdeckLoadout[]> {
-    await this.validateCampaign(campaignId);
-    const wsPath = this.getWorldStatePath(campaignId);
-    const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
-    return state?.cyberdeck_loadout ?? [];
-  }
-
-  async updateLoadout(campaignId: string, deck: string, programs: string[]): Promise<CyberdeckLoadout[]> {
-    await this.validateCampaign(campaignId);
-    const wsPath = this.getWorldStatePath(campaignId);
-    let updated: CyberdeckLoadout[] = [];
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const existing = state.cyberdeck_loadout ?? [];
-        const others = existing.filter((d) => d.deck !== deck);
-        updated = [...others, { deck, programs }];
-        return this.validateAndWrite({ ...state, cyberdeck_loadout: updated });
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-
-    return updated;
-  }
-
   async listArchitectures(campaignId: string): Promise<string[]> {
     await this.validateCampaign(campaignId);
 
@@ -1163,9 +1136,9 @@ Return ONLY the JSON array, no markdown fences.`;
     }
   }
 
-  private derivePrograms(gear: string[]): ActiveProgram[] {
-    const { programs, unknown } = deriveActivePrograms(gear, n => this.gameDataService.getProgramByName(n));
-    if (unknown > 0) console.warn(`[NetrunningService] ${unknown} loadout program(s) not in the catalog; not loaded`);
+  private derivePrograms(items: readonly (string | { name: string; item_id: string })[]): ActiveProgram[] {
+    const { programs, unknown } = deriveActivePrograms(items, n => this.gameDataService.getProgramByName(n));
+    if (unknown > 0) console.warn(`[NetrunningService] ${unknown} program(s) not in the catalog; not loaded`);
     return programs;
   }
 
@@ -1176,35 +1149,17 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /**
-   * #473, #658: the deck a character jacks in with, and its programs when the world-state has no loadout entry for that
-   * deck. The deck row is `deckName`, else the single equipped deck row, else the single deck row owned; it must be a
-   * `programs` row whose key resolves to a catalog cyberdeck. `deck` is null when there is none (a sold deck's loadout
-   * entry is then never used). `programs` are the equipped `programs` rows whose key resolves to a non-deck,
-   * non-template program (S2: a gear or weapon row named like a program is never loaded); [] without a deck, and when
-   * more than one deck is owned and this one is not equipped (A4: a Market-bought single deck stays usable).
+   * #567: the owned deck a character jacks in with (`wanted` is its row id or name, else the single equipped one, else the only
+   * one) and what is installed on it. A copy whose hour has not passed is not loaded; nor is what does not fit its slots.
    */
-  private inventoryDeck(characterId: string, deckName?: string): { deck: string | null; programs: string[]; ownedPrograms: string[] } {
-    const rows = this.db.getDatabase()
-      // Installed cyberware is equipped = 1 too (#288): only programs rows are read.
-      .prepare("SELECT item_key, item_name, equipped FROM character_inventory WHERE character_id = ? AND item_category = 'programs' ORDER BY acquired_at, id")
-      .all(characterId) as { item_key: string; item_name: string; equipped: number }[];
-    const decks = rows.filter(r => this.programRowOf(r.item_key)?.type === 'cyberdeck');
-    const equippedDecks = decks.filter(r => r.equipped === 1);
-    const deck = deckName !== undefined
-      ? equippedDecks.find(r => r.item_name === deckName) ?? decks.find(r => r.item_name === deckName)
-      : equippedDecks.length === 1 ? equippedDecks[0] : decks.length === 1 ? decks[0] : undefined;
-    // Only a row whose key resolves counts as owned: an unpriced row never gains catalog stats (#252, #473).
-    const ownedPrograms = rows.filter(r => !decks.includes(r) && this.programRowOf(r.item_key) !== undefined).map(r => r.item_name);
-    if (!deck) return { deck: null, programs: [], ownedPrograms };
-    if (decks.length > 1 && deck.equipped !== 1) return { deck: deck.item_name, programs: [], ownedPrograms };
-    const names: string[] = [];
-    for (const r of rows) {
-      if (r.equipped !== 1) continue;
-      const e = this.programRowOf(r.item_key);
-      // The catalog spelling, so derivePrograms' exact-name lookup finds the row the key resolved to.
-      if (e && e.type !== 'cyberdeck' && e.source !== 'template' && typeof e.name === 'string') names.push(e.name);
-    }
-    return { deck: deck.item_name, programs: names, ownedPrograms };
+  private inventoryDeck(rows: readonly DeckRow[], wanted?: string): { id: string; name: string; slots: number; programs: { name: string; item_id: string }[] } {
+    const programOf = catalogProgramOf(this.gameDataService);
+    const deck = pickDeck(ownedDecks(rows, programOf, cachedCyberwareLookup(this.gameDataService.getCyberware())), wanted);
+    if (!deck) throw new ConflictError(NETRUN_ERRORS.NO_DECK);
+    if (deck.slots === null) throw new ConflictError(DECK_ERRORS.NO_SLOT_DATA);
+    // The catalog spelling, so derivePrograms' exact-name lookup finds the row the key resolved to
+    const programs = loadedRows(rows, deck, programOf).map((r) => ({ name: programOf(r)!.name, item_id: r.id }));
+    return { id: deck.row.id, name: deck.row.item_name, slots: deck.slots, programs };
   }
 
   /**
@@ -1212,24 +1167,19 @@ Return ONLY the JSON array, no markdown fences.`;
    * the inventory decide. Without one (legacy campaign) only the world-state sheet is known: Role and rank are checked,
    * the kit cannot be.
    */
-  private runner(campaignId: string, state: WorldState, deckName?: string) {
+  private runner(campaignId: string, state: WorldState, wantedDeck?: string) {
     const row = this.db.getDatabase()
       .prepare('SELECT id, data FROM characters WHERE campaign_id = ?')
       .get(campaignId) as { id: string; data: string | null } | undefined;
     const sheet = interfaceRank(row ? parseJsonObject(row.data) : state.character);
     if ('error' in sheet) throw new ConflictError(sheet.error);
     if (!row) return { runnerId: undefined, rank: sheet.rank, owned: null, seesMeatspace: true };
-    const kit = netrunningKit(
-      this.db.getDatabase()
-        .prepare("SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category IN ('cyberware', 'gear')")
-        .all(row.id) as KitRow[],
-      cachedCyberwareLookup(this.gameDataService.getCyberware()),
-    );
+    const rows = this.db.getDatabase()
+      .prepare("SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category IN ('cyberware', 'gear', 'programs')")
+      .all(row.id) as DeckRow[];
+    const kit = netrunningKit(rows, cachedCyberwareLookup(this.gameDataService.getCyberware()));
     if (kit.error) throw new ConflictError(kit.error);
-    // #658: the inventory decides which deck is owned
-    const owned = this.inventoryDeck(row.id, deckName);
-    if (owned.deck === null) throw new ConflictError(NETRUN_ERRORS.NO_DECK);
-    return { runnerId: row.id, rank: sheet.rank, owned, seesMeatspace: kit.seesMeatspace };
+    return { runnerId: row.id, rank: sheet.rank, owned: this.inventoryDeck(rows, wantedDeck), seesMeatspace: kit.seesMeatspace };
   }
 
   /**
@@ -1350,10 +1300,11 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /**
-   * A Destroyed program is gone for good (Core PDF p.202): one copy leaves the deck's loadout and the inventory (the equipped
-   * row first; a stack loses one and its spare is not installed). Runs inside the hit's transaction. Changes `state`.
+   * A Destroyed program is gone for good (Core PDF p.202): its inventory row is deleted (a run from before #567 does not know
+   * the row: one copy of the name goes, the equipped one first). Without a character row it leaves the loadout and the
+   * sheet's gear. Runs inside the hit's transaction. Changes `state`.
    */
-  private loseProgram(campaignId: string, state: WorldState, { deck, runner_id }: NetrunState, name: string): void {
+  private loseProgram(campaignId: string, state: WorldState, { deck, runner_id }: NetrunState, { name, item_id }: ActiveProgram): void {
     const without = <T>(list: T[], nameOf: (item: T) => string): T[] => {
       const at = list.findIndex((item) => sameProgram(nameOf(item), name));
       return at < 0 ? list : list.filter((_, i) => i !== at);
@@ -1361,6 +1312,11 @@ Return ONLY the JSON array, no markdown fences.`;
     const db = this.db.getDatabase();
     const character = db.prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaignId) as { id: string } | undefined;
     if (character && character.id !== runner_id) return; // somebody else's run (an old snapshot): not this character's programs
+    if (character && item_id !== undefined) {
+      // Sold during the run: nothing more to lose
+      db.prepare("DELETE FROM character_inventory WHERE id = ? AND character_id = ? AND item_category = 'programs'").run(item_id, character.id);
+      return;
+    }
     state.cyberdeck_loadout = state.cyberdeck_loadout?.map((d) => d.deck === deck ? { ...d, programs: without(d.programs, (n) => n) } : d);
     if (character) {
       const rows = db
@@ -1522,7 +1478,31 @@ Return ONLY the JSON array, no markdown fences.`;
     }));
   }
 
-  async jackIn(campaignId: string, architectureId: string, deckName?: string, rng?: RngFn): Promise<NetrunState> {
+  private fitting(programs: ActiveProgram[], slots: number | null): ActiveProgram[] {
+    return slots === null ? programs : whileTheyFit(programs, slots, (p) => p.slots ?? 1);
+  }
+
+  /** A campaign without a character row has no inventory: its stored loadout, else the sheet's gear. Slots are null when the deck is unknown. */
+  private legacyDeck(
+    state: WorldState, wanted: string | undefined, kept: readonly ActiveProgram[] | undefined,
+  ): { id: string | undefined; slots: number | null; programs: string[] } {
+    const loadout = state.cyberdeck_loadout ?? [];
+    const entry = wanted ? loadout.find((d) => d.deck === wanted) : loadout.length === 1 ? loadout[0] : undefined;
+    const gear = (state.character?.gear ?? []).map((g) => (typeof g === 'string' ? g : g.name));
+    const decks = gear.filter((n) => this.program(n)?.type === 'cyberdeck');
+    const id = wanted ?? entry?.deck;
+    const row = this.program(id ?? (decks.length === 1 ? decks[0] : ''));
+    const slots = row?.type === 'cyberdeck' ? deckSlots(row, false) : null;
+    if (row?.type === 'cyberdeck' && slots === null) throw new ConflictError(DECK_ERRORS.NO_SLOT_DATA);
+    return {
+      id,
+      slots,
+      programs: kept?.map((p) => p.name) ?? entry?.programs ?? gear, // back in the same Turn: installing takes an hour (p.202)
+    };
+  }
+
+  /** `wantedDeck`: the inventory row id or the name of a deck. */
+  async jackIn(campaignId: string, architectureId: string, wantedDeck?: string, rng?: RngFn): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
     const floors = await this.loadArchitecture(campaignId, architectureId);
     if (!floors) throw new NotFoundError('Architecture');
@@ -1534,7 +1514,7 @@ Return ONLY the JSON array, no markdown fences.`;
       wsPath,
       (state) => this.db.getDatabase().transaction(() => {
         if (state.netrun_state?.active) throw new ConflictError(NETRUN_ERRORS.ALREADY_IN);
-        const { runnerId, rank, owned, seesMeatspace } = this.runner(campaignId, state, deckName || undefined);
+        const { runnerId, rank, owned, seesMeatspace } = this.runner(campaignId, state, wantedDeck || undefined);
         const netActions = netActionsForRank(rank);
         this.assertTurn(campaignId);
         // Back in within one combat Turn: what that Turn has spent stays spent
@@ -1543,27 +1523,11 @@ Return ONLY the JSON array, no markdown fences.`;
         if (sameTurn?.turn_action === 'meat' || (key !== undefined && state.meat_turn_key === key)) throw new ConflictError(NETRUN_ERRORS.MEAT_TAKEN);
         const left = spendNetActions(Math.min(netActions, sameTurn?.net_actions_remaining ?? netActions), 1); // Jack In is a NET Action (p.199)
         if (left === null) throw new ConflictError(NETRUN_ERRORS.NO_NET_ACTIONS);
-        // Program list: the owned deck's loadout entry, else its equipped programs. No character row: loadout, else gear.
-        const loadout = state.cyberdeck_loadout ?? [];
-        const wantedDeck = (owned ? owned.deck : deckName) || undefined;
-        const deckEntry = wantedDeck
-          ? loadout.find((d) => d.deck === wantedDeck)
-          : !owned && loadout.length === 1 ? loadout[0] : null;
-        const deck = wantedDeck ?? deckEntry?.deck;
-        const back = sameTurn?.turn_action === 'net' ? sameTurn : undefined;
-        if (back && back.deck !== deck) throw new ConflictError(NETRUN_ERRORS.DECK_SWITCH);
+        const back = sameTurn?.turn_action === 'net' && sameTurn.runner_id === runnerId ? sameTurn : undefined;
         const kept = back?.programs.filter((p) => p.status !== 'destroyed');
-        let programNames: string[];
-        if (kept) {
-          programNames = kept.map((p) => p.name); // installing takes an hour (p.202): the deck is as it was
-        } else if (deckEntry) {
-          // An entry keeps the names of programs sold since: only owned copies load.
-          programNames = owned ? ownedLoadout(deckEntry.programs, owned.ownedPrograms) : deckEntry.programs;
-        } else if (owned) {
-          programNames = owned.programs;
-        } else {
-          programNames = (state.character?.gear ?? []).map(g => typeof g === 'string' ? g : g.name);
-        }
+        const load = owned ?? this.legacyDeck(state, wantedDeck || undefined, kept);
+        // Another deck takes a Meat Action (p.198); a run from before #567 has the deck's name, not its id
+        if (back && back.deck !== load.id && !(owned && back.deck === owned.name)) throw new ConflictError(NETRUN_ERRORS.DECK_SWITCH);
         const netrun: NetrunState = {
           active: true,
           architecture_name: architectureId,
@@ -1571,12 +1535,13 @@ Return ONLY the JSON array, no markdown fences.`;
           floor_count: floors.length,
           terminal_floor_levels: floors.length > 0 ? [floors[floors.length - 1].level] : [],
           floors: this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>),
-          programs: usedCopies(this.derivePrograms(programNames), kept ?? []),
+          programs: usedCopies(this.fitting(this.derivePrograms(load.programs), load.slots), kept ?? []),
           interface_skill: state.netrun_state?.interface_skill ?? 0,
           net_actions_remaining: left,
           turn_action: 'net',
           turn_key: key,
-          deck,
+          deck: load.id,
+          ...(load.slots === null ? {} : { deck_slots: load.slots }),
           runner_id: runnerId,
           net_actions_per_turn: netActions,
           encounter_log: ['Jacked in (1 NET Action).'],

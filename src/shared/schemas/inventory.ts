@@ -141,6 +141,13 @@ export const validateEquip = ajv.compile(EquipSchema);
 export const validateCyberwareInstall = ajv.compile(CyberwareInstallSchema);
 export const validateCyberwareUninstall = ajv.compile(CyberwareUninstallSchema);
 export const validateCyberwareHlRoll = ajv.compile(CyberwareHlRollSchema);
+/** #567: install on this deck (its inventory row id). */
+export const validateDeckInstall = ajv.compile({
+  type: 'object',
+  required: ['deckId'],
+  additionalProperties: false,
+  properties: { deckId: { type: 'string', maxLength: 60 } },
+});
 export const validateHumanityTherapy = ajv.compile(HumanityTherapySchema);
 export const validateCyberwareDestroy = ajv.compile(CyberwareConditionSchema);
 export const validateCyberwareRepair = ajv.compile(CyberwareConditionSchema);

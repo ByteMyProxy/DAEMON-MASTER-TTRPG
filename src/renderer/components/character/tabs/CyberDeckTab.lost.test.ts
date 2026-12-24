@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// #566: a program Destroyed in a dive left the deck and the inventory, so an open Cyberdeck tab reads both again: a toggle
-// on old data would install it again. Invented [EXAMPLE] data; network calls are stubs.
+// #566: a program Destroyed in a dive left the inventory, so an open Cyberdeck tab reads it again. Invented [EXAMPLE] data; network calls are stubs.
 import { it, expect, vi } from 'vitest';
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -18,9 +17,9 @@ import type { NetrunState } from '@shared/types/netrun';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it('a Destroyed program makes the tab read the loadout and the inventory again', async () => {
+it('a Destroyed program makes the tab read the inventory again', async () => {
   const get = vi.mocked(apiClient.get);
-  get.mockResolvedValue({ items: [], balance: 0, loadout: [] });
+  get.mockResolvedValue({ items: [], balance: 0 });
   const dive = (status: string) => useNetrunningStore.setState({ state: { active: true, programs: [{ id: 'p1', name: '[EXAMPLE] Wall', type: 'defender', active: true, status }] } as unknown as NetrunState });
   dive('rezzed');
   const container = document.createElement('div');

@@ -488,6 +488,18 @@ router.post('/rest', async (req: Request, res: Response, next: NextFunction) => 
   }
 });
 
+// POST /pass-time - Hours pass outside combat and the NET (#567): cyberdeck installs get done
+router.post('/pass-time', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, hours } = req.body as Record<string, unknown>;
+    const validCampaignId = validateCampaignId(campaign_id);
+    const validHours = validateIntIn(hours, 1, 24, 'hours must be an integer from 1 to 24');
+    res.json(await (req as ServiceRequest).services.combatService.passTime(validCampaignId, validHours));
+  } catch (error) {
+    next(error);
+  }
+});
+
 // 5c. POST /stabilize - TECH + First Aid or Paramedic + 1d10 vs the Wound State DV
 router.post('/stabilize', async (req: Request, res: Response, next: NextFunction) => {
   try {

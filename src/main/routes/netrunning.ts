@@ -281,53 +281,19 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
-  // GET /loadout/:campaignId - Get cyberdeck loadout
-  router.get('/loadout/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { campaignId } = req.params;
-      validateCampaignId(campaignId);
-      const loadout = await service.getLoadout(campaignId);
-      res.json({ loadout });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  // PUT /loadout/:campaignId - Set programs for a specific deck
-  router.put('/loadout/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { campaignId } = req.params;
-      validateCampaignId(campaignId);
-      const { deck, programs } = req.body as { deck?: unknown; programs?: unknown };
-      if (typeof deck !== 'string' || deck.length === 0 || deck.length > 200) {
-        return res.status(400).json({ error: 'deck must be a non-empty string (max 200 chars)' });
-      }
-      if (!Array.isArray(programs) || programs.some((p) => typeof p !== 'string' || p.length > 100)) {
-        return res.status(400).json({ error: 'programs must be an array of strings (max 100 chars each)' });
-      }
-      if (programs.length > 20) {
-        return res.status(400).json({ error: 'programs array must not exceed 20 items' });
-      }
-      const loadout = await service.updateLoadout(campaignId, deck, programs as string[]);
-      res.json({ loadout });
-    } catch (error) {
-      next(error);
-    }
-  });
-
   // POST /jack-in/:campaignId - Jack in to an architecture
   router.post('/jack-in/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
-      const { architectureId, deckName } = req.body as { architectureId?: unknown; deckName?: unknown };
+      const { architectureId, deck } = req.body as { architectureId?: unknown; deck?: unknown };
       if (!architectureId || typeof architectureId !== 'string') {
         return res.status(400).json({ error: 'architectureId is required' });
       }
-      if (deckName !== undefined && (typeof deckName !== 'string' || deckName.length > 200)) {
-        return res.status(400).json({ error: 'deckName must be a string (max 200 chars)' });
+      if (deck !== undefined && (typeof deck !== 'string' || deck.length > 200)) {
+        return res.status(400).json({ error: 'deck must be a string (max 200 chars)' });
       }
-      const state = await service.jackIn(campaignId, architectureId, deckName as string | undefined);
+      const state = await service.jackIn(campaignId, architectureId, deck as string | undefined);
       res.json({ netrun_state: state });
     } catch (error) {
       next(error);

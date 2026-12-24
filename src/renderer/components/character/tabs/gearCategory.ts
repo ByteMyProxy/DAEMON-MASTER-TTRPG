@@ -30,8 +30,9 @@ export function toCatalogCategory(cat: string): string {
 
 /**
  * Whether the Gear tab offers Equip for a display category. Ammunition is loaded, not worn (#271), and attachments
- * are fitted, not equipped (#474 A5: the server refuses until the Gear epic).
+ * are fitted, not equipped (#474 A5: the server refuses until the Gear epic). A program is installed on a cyberdeck in
+ * the CyberDeck tab (#567); only the deck itself (`isDeck`) is equipped.
  */
-export function isEquippableCategory(cat: string): boolean {
-  return cat !== 'ammo' && cat !== 'attachment';
+export function isEquippableCategory(cat: string, isDeck = false): boolean {
+  return cat !== 'ammo' && cat !== 'attachment' && (cat !== 'programs' || isDeck);
 }

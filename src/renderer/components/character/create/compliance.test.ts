@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
-  getAffordabilityVariant, computeEquipmentBudget, EQUIPMENT_BUDGET, blockingErrors, fashionMoneyLeft, findCatalogByName, startingMoney,
+  ARM_DECK_TEXT, getAffordabilityVariant, computeEquipmentBudget, EQUIPMENT_BUDGET, blockingErrors, fashionMoneyLeft, findCatalogByName, startingMoney,
 } from './compliance';
 import {
   SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_HEAD_ARMOR,
@@ -698,6 +698,17 @@ describe('checkCompliance — cyberware prerequisites (#477)', () => {
     expect(blockingErrors(created)).toHaveLength(1);
     expect(prereq(checkCompliance(build(cyberware, { BODY: 7 }, { editing: true })))).toHaveLength(0);
     expect(prereq(checkCompliance(build(cyberware, { BODY: 8 })))).toHaveLength(0);
+  });
+
+  it('a Cyberdeck option without a cyberdeck to go in it blocks Finish (#567)', () => {
+    const OPTION = cyber({ name: 'Cyberdeck', requires: 'Cyberarm', limb_type: 'arm', slot_cost: 3 });
+    const DECK = { name: '[EXAMPLE] Deck', type: 'cyberdeck' as const, cost: 100, availability: 'premium', slots: 5 };
+    setCatalogSnapshot({ cyberware: [ARM, OPTION], programs: [DECK] });
+    const cyberware = [cw('Cyberarm', { location: 'left' }), cw('Cyberdeck', { installed_in: 'Cyberarm:left' })];
+    const messages = (programs: string[]) =>
+      checkCompliance(build(cyberware, {}, { programSelections: programs.map((name) => ({ name, cost: 100, category: 'Program' })) } as unknown as Partial<WizardState>)).filter((w) => w.message === ARM_DECK_TEXT).map((w) => w.severity);
+    expect(messages([])).toEqual(['error']);
+    expect(messages([DECK.name])).toEqual([]);
   });
 
   it('two non-standard pieces in the left natural arm are an error', () => {

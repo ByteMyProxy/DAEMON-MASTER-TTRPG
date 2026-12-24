@@ -77,8 +77,7 @@ export function NetrunningWindow() {
   const encounterIce = iceInReach(state.floors, state.current_floor)[0] ?? null
 
   // Calculate program slots
-  const slotsUsed = state.programs.reduce((sum, p) => sum + (p.slots ?? 1), 0)
-  const totalSlots = 7
+  const slotsUsed = state.programs.reduce((sum, p) => sum + (p.status === 'destroyed' ? 0 : p.slots ?? 1), 0)
   const netBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
     : state.turn_action === 'meat' ? NETRUN_ERRORS.MEAT_TAKEN
     : state.net_actions_remaining < 1 ? NETRUN_ERRORS.NO_NET_ACTIONS
@@ -145,7 +144,7 @@ export function NetrunningWindow() {
             busy={loading}
             onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on) }}
             slotsUsed={slotsUsed}
-            totalSlots={totalSlots}
+            totalSlots={state.deck_slots}
           />
         </div>
 

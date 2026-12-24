@@ -25,12 +25,11 @@ const store = () => useNetrunningStore.getState();
 const before = {
   state: { active: true, brain_damage: 1, floors: [] } as unknown as NetrunState,
   architectureList: [{ name: '[EXAMPLE] Shown' }] as never,
-  loadout: [{ deck: '[EXAMPLE] Deck', programs: ['Shown'] }],
   generatedFloors: null, error: null, iceDataMissing: false, loading: false,
 };
 const dive = { active: true, brain_damage: 9, floors: [] };
 const answer = {
-  state: dive, netrun_state: dive, floors: [], architectures: [{ name: '[EXAMPLE] Late' }], loadout: [],
+  state: dive, netrun_state: dive, floors: [], architectures: [{ name: '[EXAMPLE] Late' }],
   result: { success: true, log: 'x', iceRoll: 1, playerTotal: 2 },
 };
 
@@ -76,40 +75,5 @@ describe.each(answers)('%s for a campaign the player has left', (_kind, reply) =
   it.each(outcomes)('%s changes nothing and reports nothing to show', async (_name, act) => {
     expect(await act()).toEqual({ ok: false, iceDataMissing: false });
     expect(store()).toMatchObject(before);
-  });
-});
-
-describe('deck loadout: bound to the open sheet, not to the active campaign', () => {
-  const entry = (program: string) => [{ deck: '[EXAMPLE] Deck', programs: [program] }];
-
-  it('shows and saves the loadout of a sheet whose campaign is not active', async () => {
-    activate(NOW);
-    api.get.mockResolvedValue({ loadout: entry('Stored') });
-    await store().fetchLoadout(LEFT);
-    expect(store().loadout).toEqual(entry('Stored'));
-
-    api.put.mockResolvedValue({ loadout: entry('Saved') });
-    await store().updateLoadout(LEFT, '[EXAMPLE] Deck', ['Saved']);
-    expect(store().loadout).toEqual(entry('Saved'));
-  });
-
-  it('clears the previous sheet at once and drops its late answers', async () => {
-    api.get.mockResolvedValue({ loadout: entry('First') });
-    await store().fetchLoadout(LEFT);
-
-    let answerLeft: (v: unknown) => void = () => undefined;
-    let failLeft: (e: Error) => void = () => undefined;
-    api.get.mockReturnValueOnce(new Promise((resolve) => { answerLeft = resolve; }));
-    api.put.mockReturnValueOnce(new Promise((_resolve, reject) => { failLeft = reject; }));
-    const late = [store().fetchLoadout(LEFT), store().updateLoadout(LEFT, '[EXAMPLE] Deck', [])];
-
-    api.get.mockResolvedValue({ loadout: entry('Second') });
-    const opened = store().fetchLoadout(NOW);
-    expect(store().loadout).toEqual([]);
-    await opened;
-    answerLeft({ loadout: entry('Late') });
-    failLeft(new Error('boom'));
-    await Promise.all(late);
-    expect(store()).toMatchObject({ loadout: entry('Second'), error: null });
   });
 });

@@ -180,6 +180,7 @@ export const WorldStateSchema = {
             required: ['name', 'type', 'active'] as const,
             properties: {
               id: { type: 'string' as const, maxLength: 20 },
+              item_id: { type: 'string' as const, maxLength: 60 },
               used_this_run: { type: 'boolean' as const },
               used_this_round: { type: 'boolean' as const },
               name: { type: 'string' as const, maxLength: 100 },
@@ -233,6 +234,7 @@ export const WorldStateSchema = {
         turn_action: { type: 'string' as const, enum: ['net', 'meat'] },
         turn_key: { type: 'string' as const, maxLength: 60 },
         deck: { type: 'string' as const, maxLength: 200 },
+        deck_slots: { type: 'number' as const, minimum: 0, maximum: 30 },
         runner_id: { type: 'string' as const, maxLength: 60 },
         slide_failed_this_turn: { type: 'boolean' as const },
         current_dive_log: {

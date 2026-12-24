@@ -14,6 +14,7 @@ import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
+import { classifyDeckRow } from './deckView';
 import { isEquippableCategory, normalizeCategory, toCatalogCategory } from './gearCategory';
 
 interface GearTabProps {
@@ -290,7 +291,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   // #474: an ammunition purchase records its type and rounds per purchase; show the rounds held
   const holding = isAmmo ? ammoHoldingText(parsed, item.quantity) : null;
   // #474 A5: attachments are fitted, not equipped (the server refuses); no Equip for them or for ammunition
-  const canEquip = isEquippableCategory(effectiveCategory(item));
+  const canEquip = isEquippableCategory(effectiveCategory(item), classifyDeckRow(item, getProgramByName) === 'cyberdeck');
   // "Either-slot" armor: may be worn on head or body (player picks the slot); the live catalog entry decides first (#270)
   const armorEntry = useCatalogEntry('armor', item);
   const isShieldItem = shieldRowHp({ item_category: item.item_category, item_data: parsed }) !== null;
@@ -428,6 +429,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
   const [activeCategory, setActiveCategory] = useState('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [equipWarning, setEquipWarning] = useState<string | null>(null);
+  const [sellError, setSellError] = useState<string | null>(null);
 
   useEffect(() => {
     if (characterId) void fetchInventory(characterId);
@@ -458,7 +460,12 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
 
   async function handleSell(inventoryId: string) {
     if (!characterId) return;
-    await sellItem(characterId, inventoryId);
+    setSellError(null);
+    try {
+      await sellItem(characterId, inventoryId);
+    } catch (err) {
+      setSellError(err instanceof Error ? err.message : 'Sale failed'); // e.g. a cyberdeck in a Cyberarm (#567)
+    }
   }
 
   // Use DB inventory when available
@@ -520,6 +527,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
           </div>
         </div>
 
+        {sellError && <p className="text-xs text-danger px-1" role="alert">{sellError}</p>}
         {equipWarning && (
           <p className="text-xs text-warning px-1" role="status">{equipWarning}</p>
         )}

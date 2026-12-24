@@ -1,8 +1,10 @@
+import { deckSide, isArmDeckOption, ownedDecks, pickDeckForArm } from '@shared/netrunning/deck';
+import { programOfRow, toDeckRows } from './deckView';
 import { useState, useEffect, useMemo } from 'react';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { useCatalogStore } from '@/state/catalogStore';
-import { getCyberware } from '@shared/data/GameDataLoader';
+import { getProgramByName, getCyberware } from '@shared/data/GameDataLoader';
 import { makeHumanityLossLookup, type CyberpsychosisTier } from '@shared/rules/humanity';
 import type { HlRollResult, TherapyKind } from '@shared/types/humanity';
 import {
@@ -272,23 +274,30 @@ function HumanityPanel({
 
 /* ── Uninstall confirm ──────────────────────────────────────────────────────── */
 
+/** #567, Core PDF p.365. */
+const BREAKS_DECK_TEXT = 'The cyberdeck in the Cyberarm breaks for good; its programs and hardware go back to the inventory.';
+
 function UninstallConfirm({
   name,
   side,
   cascaded,
+  breaksDeck,
   onConfirm,
   onCancel,
 }: {
   name: string;
   side: Side | null;
   cascaded: number;
+  breaksDeck: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   return (
     <div className="flex items-center gap-2 px-2 py-1.5 rounded-sm border border-[#f03a47]/40 bg-[#f03a47]/5 mt-0.5">
       <span className="text-[10px] tracking-[0.08em] flex-1 text-[#f03a47]" style={RAJ}>
-        Uninstall {name}{sideLabel(side)}? This also uninstalls {cascaded} {cascaded === 1 ? 'option' : 'options'}.
+        Uninstall {name}{sideLabel(side)}?
+        {cascaded > 0 && ` This also uninstalls ${cascaded} ${cascaded === 1 ? 'option' : 'options'}.`}
+        {breaksDeck && ` ${BREAKS_DECK_TEXT}`}
       </span>
       <ActionButton label="Confirm" danger onClick={onConfirm} />
       <ActionButton label="Cancel" onClick={onCancel} />
@@ -634,10 +643,25 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
   });
   const sell = (id: string) => run(() => sellItem(characterId!, id));
 
-  /** Uninstall straight away, or ask first when options would be uninstalled with it. */
+  /** Whether taking this piece out also takes out a Cyberdeck option with a deck in it (#567). */
+  function breaksDeck(id: string): boolean {
+    const out = new Set(uninstallCascade(states, id));
+    const sides = new Set(items.filter((i) => i.item_category === 'programs').map(deckSide));
+    return states.some((s) => out.has(s.id) && isArmDeckOption(s.name) && s.side !== null && sides.has(s.side));
+  }
+
+  /** Uninstall straight away, or ask first when options would be uninstalled or a deck would break with it. */
   function requestUninstall(id: string) {
-    if (uninstallCascade(states, id).length > 1) setConfirmId(id);
+    if (uninstallCascade(states, id).length > 1 || breaksDeck(id)) setConfirmId(id);
     else void uninstall(id);
+  }
+
+  /** The deck a Cyberdeck option takes in, or why it cannot be installed (#567, Core PDF p.365); '' for other cyberware. */
+  function armDeckText(name: string, part: 'deck' | 'error'): string {
+    if (!isArmDeckOption(name)) return '';
+    const deck = pickDeckForArm(ownedDecks(toDeckRows(items), programOfRow(getProgramByName), lookup));
+    if ('error' in deck) return `: ${deck.error}`;
+    return part === 'deck' ? `: takes in ${deck.row.item_name}` : '';
   }
 
   function uninstallControls(s: CyberwareState) {
@@ -652,6 +676,7 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
           name={s.name}
           side={s.side}
           cascaded={cascaded}
+          breaksDeck={breaksDeck(s.id)}
           onConfirm={() => void uninstall(s.id)}
           onCancel={() => setConfirmId(null)}
         />
@@ -694,7 +719,7 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
     if (!conditionConfirm || conditionConfirm.id !== s.id || conditionConfirm.origin !== origin) return undefined;
     const text = conditionConfirm.kind === 'destroy'
       ? destroyConfirmText(s.name, s.side)
-      : medicalGradeConfirmText(s.name, s.side, uninstallCascade(states, s.id).length - 1);
+      : `${medicalGradeConfirmText(s.name, s.side, uninstallCascade(states, s.id).length - 1)}${breaksDeck(s.id) ? ` ${BREAKS_DECK_TEXT}` : ''}`;
     return (
       <ConditionConfirm
         text={text}
@@ -867,10 +892,10 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
                   <p className="text-[10px] text-[#3a6a80]" style={RAJ}>No compatible option in inventory</p>
                 ) : candidates.map((c) => (
                   <div key={c.id} className="flex items-center gap-2">
-                    <span className="text-[10px] flex-1 truncate text-[#8ab4c4]" style={MONO}>{c.name}</span>
+                    <span className="text-[10px] flex-1 text-[#8ab4c4]" style={MONO}>{c.name}{armDeckText(c.name, 'deck')}</span>
                     <ActionButton
                       label="Install"
-                      disabled={!canInstall}
+                      disabled={!canInstall || armDeckText(c.name, 'error') !== ''}
                       onClick={() => void install(c.id, c.needsSide && inst.side ? inst.side : undefined, inst.name)}
                     />
                   </div>

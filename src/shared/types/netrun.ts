@@ -53,6 +53,7 @@ export interface ActiveProgram {
   active: boolean;            // legacy, never read: `status` says whether it runs
   rez_cost?: number;          // legacy, never read: an Attacker's ATK comes from the catalog (#565)
   rez?: { current: number; max: number } | null;  // Boosters/Defenders track REZ; null for Attackers
+  item_id?: string;           // the inventory row of an owned copy: a Destroyed program takes it along (#567)
   slots?: number;             // 1 for programs, 2 for Black ICE, varies for hardware
   status?: 'ready' | 'rezzed' | 'deactivated' | 'derezzed' | 'spent' | 'destroyed';
   used_this_run?: boolean;    // a once-per-Netrun copy that was used (Core PDF p.204)
@@ -78,7 +79,8 @@ export interface NetrunState {
   net_actions_per_turn: number;
   turn_number: number;
   turn_action?: 'net' | 'meat';   // what this Turn was spent on (Core PDF p.198); absent: still open
-  deck?: string;                  // the cyberdeck of the run: another one takes a Meat Action (Core PDF p.198)
+  deck?: string;                  // the cyberdeck of the run (its inventory row id, a name without an inventory): another one takes a Meat Action (Core PDF p.198)
+  deck_slots?: number;            // its slots; absent when unknown
   runner_id?: string;             // the character row that jacked in: only it loses programs (#566)
   turn_key?: string;              // `<encounter id>:<round>` of the budget, so leaving and re-entering never refills it
   status_effects: NetStatusEffect[]  // active status effects from ICE

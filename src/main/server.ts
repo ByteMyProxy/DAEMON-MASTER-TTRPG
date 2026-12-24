@@ -742,6 +742,8 @@ app.patch('/api/inventory/:characterId/items/:inventoryId', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/install', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/uninstall', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/hl-roll', writeRateLimit);
+app.post('/api/inventory/:characterId/programs/:inventoryId/install', writeRateLimit);
+app.post('/api/inventory/:characterId/programs/:inventoryId/uninstall', writeRateLimit);
 app.post('/api/inventory/:characterId/humanity/therapy', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/destroy', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/repair', writeRateLimit);

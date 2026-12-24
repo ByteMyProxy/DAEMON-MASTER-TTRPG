@@ -62,6 +62,10 @@ async function campaignWithInventoryRow(category: 'cyberware' | 'programs'): Pro
     INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
     VALUES (?, ?, 'programs:Test Deck', 'Test Deck', 'programs', ?, 1, 100, ?, 1, NULL)
   `).run(uuidv4(), characterId, JSON.stringify({ name: 'Test Deck' }), now);
+  if (category === 'programs') { // on the deck (#567)
+    db.getDatabase().prepare(`UPDATE character_inventory SET item_data = json_set(item_data, '$.installed_on', (SELECT id FROM character_inventory WHERE item_name = 'Test Deck' AND character_id = ?)) WHERE item_name = 'Sword' AND character_id = ?`)
+      .run(characterId, characterId);
+  }
   installKit(db, characterId);
   await service.saveArchitecture(campaign.id, 'corp-server', FLOORS);
   return campaign.id;
