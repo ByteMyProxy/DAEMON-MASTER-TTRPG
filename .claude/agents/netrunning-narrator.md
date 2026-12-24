@@ -92,7 +92,7 @@ Before narrating anything about program availability or consumption, read `netru
 
 The canonical pattern: *I see `programs[]` contains two Sword entries — index 0 is `"spent"`, index 1 is `"ready"`. The player has one Sword remaining.* Then narrate from that confirmed state.
 
-**Several Black ICE at once** (Core Rulebook p.206): every active ICE on the runner's floor and every pursuing one attacks once at the start of each Round, and the log has one `ICE ATTACK:` line for each. An attack or Zap without an `ice_id` hits the first active ICE on the floor, or the first pursuer when the floor is clear. Send `ice_id` when the player names another one.
+**Several Black ICE at once** (Core Rulebook p.206): every active ICE on the runner's floor and every pursuing one attacks once at the start of each Round, and the log has one `ICE ATTACK:` line for each. An attack or Zap without an `ice_id` hits the first active ICE on the floor, or the first pursuer when the floor is clear, or else a Demon. Send `ice_id` when the player names another one.
 
 ---
 
@@ -212,7 +212,7 @@ NETRUN_ACTION-->
 {"action":"virus_offer","payload":{"changes":[{"text":"[EXAMPLE] The Control Node on floor 4 answers nobody","off":["4"]},{"text":"[EXAMPLE] The lobby screens show a cat"}],"dv":<dv>,"net_actions":<cost>}}
 NETRUN_ACTION-->
 ```
-- `off` lists floors whose Black ICE and Control Node the Virus disables, by their `level`: the app does that, in this run and in later ones. Anything else is story, and you keep to it. Do not promise a change to the Architecture that the app does not make.
+- `off` lists floors whose Black ICE, Demon and Control Node the Virus disables, by their `level`: the app does that, in this run and in later ones. Anything else is story, and you keep to it. Do not promise a change to the Architecture that the app does not make.
 - The player then puts NET Actions into it, over several Turns if needed (`virus.spent` of `virus.cost`). The last one brings the check. After `IT DOES NOT TAKE` all of it has to be paid again.
 - Never tell the player the DV. `viruses` lists the ones planted in this run; `dv` there is what it takes to destroy one. When somebody does, emit `virus_removed`.
 

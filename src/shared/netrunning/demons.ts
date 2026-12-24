@@ -19,7 +19,7 @@ export function demonRow(programs: readonly NetrunnerProgram[], name: string): N
 export function readDemon(raw: unknown, at: number, programs: readonly NetrunnerProgram[], inRun: boolean): DemonNode | undefined {
   if (!isRec(raw) || typeof raw.name !== 'string') return undefined;
   const row = demonRow(programs, raw.name);
-  const name = row?.name ?? plainText(raw.name, 100);
+  const name = plainText(row?.name ?? raw.name, 100);
   if (!name) return undefined;
   const { rez, status, met } = raw;
   const stored: Rec = isRec(rez) ? rez : {};

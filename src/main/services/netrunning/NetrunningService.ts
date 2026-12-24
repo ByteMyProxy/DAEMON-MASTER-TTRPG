@@ -334,7 +334,9 @@ export class NetrunningService {
             effects: Array.isArray(iceNode.effects) ? (iceNode.effects as unknown[]).filter((e): e is string => typeof e === 'string') : [],
           } as NormalizedICENode;
         });
-      const demon = readDemon(floor.demon, fi, this.programRows(), inRun);
+      const found = readDemon(floor.demon, fi, this.programRows(), inRun);
+      // A run never holds an incomplete Demon: its schema would refuse every later write
+      const demon = inRun && found && !demonComplete(found) ? undefined : found;
       // Explicit allowlisted floor construction — no spreads to prevent prototype pollution
       return {
         level: String(floor.level ?? '0'),
@@ -1474,8 +1476,6 @@ Every File and Control Node needs a reason to exist in this place.`;
   private demonTurn(campaignId: string, state: WorldState, netrun: NetrunState, demon: DemonNode, rng?: RngFn): NetrunState {
     let damage = 0;
     const log: string[] = [];
-    // The Turn goes on whatever a run holds
-    if (!demonComplete(demon)) return { ...netrun, encounter_log: [...netrun.encounter_log, `DEMON: ${demon.name} does nothing, its data is missing from the catalog`] };
     for (let i = 0; i < demon.net_actions; i++) {
       const mine = this.interfaceRoll(state, netrun, rng);
       const theirs = demon.interface + rollD10(rng);

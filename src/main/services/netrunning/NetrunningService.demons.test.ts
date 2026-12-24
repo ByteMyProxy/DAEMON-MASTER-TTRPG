@@ -191,6 +191,13 @@ describe('in the Initiative Queue', () => {
     expect((await service.endTurn(id, seq(...MISSES, ...MISSES))).encounter_log.at(-2)).toContain('DEMON ZAP');
   });
 
+  it('a Demon that lost its stats in the file is dropped and never blocks the run', async () => {
+    const id = await dive(gremlin());
+    await setRun(id, { floors: (await run(id)).floors.map((f) => ({ ...f, demon: { ...f.demon!, name: '[EXAMPLE] Nobody', interface: undefined as never } })) });
+    await service.endTurn(id, seq());
+    expect((await run(id)).floors[0].demon).toBeUndefined();
+  });
+
   it('in a fight it is one Turn of the queue: it acts when the new Round begins', async () => {
     const id = await dive({}, gremlin());
     fight(id);
