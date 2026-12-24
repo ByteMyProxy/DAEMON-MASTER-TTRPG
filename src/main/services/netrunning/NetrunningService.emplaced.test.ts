@@ -321,6 +321,40 @@ describe('an attack on everybody in an area', () => {
     expect(await seen(FOG.name)).not.toHaveProperty('triggered');
   });
 
+  it('what the last fight left does not go off in the next one', async () => {
+    await lab(node([{ name: FOG.name }]), DEMON);
+    await freshDive(service, dir, id, 'lab');
+    await said(FOG.name, { triggered: true });
+    await service.endTurn(id, seq(9, 2));
+    expect(await seen(FOG.name)).toMatchObject({ ready: 'demon' });
+    encounters.end(id); // the route writes nothing else
+    encounters.start(id, 'V');
+    expect(await seen(FOG.name)).not.toHaveProperty('ready');
+    await said(FOG.name, { targets: ['V'] }, seq());
+    expect(await hp()).toBe(40);
+  });
+
+  it('tied to a row, it forgets who was there with the fight', async () => {
+    await lab(node([{ name: FOG.name }]));
+    encounters.start(id, 'V');
+    encounters.addNpc(id, { name: 'Cloud', hp_max: 5 });
+    await said(FOG.name, { combatant: 'Cloud', targets: ['V'] }, seq());
+    encounters.end(id);
+    encounters.start(id, 'V');
+    await said(FOG.name, { triggered: true }, seq());
+    expect(await seen(FOG.name)).toMatchObject({ triggered: true, said: 'Its attack is due: say who is in its area' });
+  });
+
+  it('set off without names, it asks who is there, also when some were named before', async () => {
+    await lab(node([{ name: FOG.name }]));
+    await said(FOG.name, { targets: ['V'] }, seq());
+    await said(FOG.name, { triggered: true }, seq());
+    expect(await seen(FOG.name)).toMatchObject({ triggered: true, said: 'Its attack is due: say who is in its area' });
+    expect(await hp()).toBe(40);
+    await said(FOG.name, { targets: ['V'] }, seq(5, 3, 4));
+    expect(await hp()).toBe(33);
+  });
+
   it('for the runner it goes off at who the GM says is there after the order, not before', async () => {
     await lab(node([{ name: FOG.name }]));
     await freshDive(service, dir, id, 'lab');

@@ -601,8 +601,8 @@ export class NetrunningService {
       if (row && d.kind !== undefined && d.kind !== row.kind) throw new ValidationError(`floors[${at}]: the rulebook has that Defense as another kind (active, emplaced or environmental)`);
       if (d.weapons === undefined) return { ...d, kind: row?.kind ?? d.kind };
       const { choose } = row ? loadoutOptions(row, this.armLookup()) : { choose: 0 };
-      const weapons = row && Array.isArray(d.weapons) ? (d.weapons as unknown[]).map((w) => (typeof w === 'string' ? carriedOption(row, w, this.armLookup()) : undefined)) : [];
-      if (weapons.length === 0 || weapons.length > choose || weapons.includes(undefined) || new Set(weapons).size < weapons.length) {
+      const weapons = row && Array.isArray(d.weapons) && d.weapons.length <= choose ? (d.weapons as unknown[]).map((w) => (typeof w === 'string' ? carriedOption(row, w, this.armLookup()) : undefined)) : [];
+      if (weapons.length === 0 || weapons.includes(undefined) || new Set(weapons).size < weapons.length) {
         throw new ValidationError(`floors[${at}]: weapons must be different options that the Defense's own row in the rulebook lists, no more than it carries`);
       }
       return { ...d, kind: row?.kind, weapons };
@@ -2448,7 +2448,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const { destroyed: _destroyed, ...rest } = d;
       const now: DefenseState = { ...rest, ...(hp === undefined ? {} : { hp }), ...(down ? { destroyed: true } : {}) };
       if (found?.active && npc) return now;
-      const { combatant: _combatant, triggered: _triggered, aim: _aim, ready: _ready, ...left } = now;
+      const { combatant: _combatant, triggered: _triggered, aim: _aim, targets: _targets, ready: _ready, ...left } = now;
       return left;
     });
   }
@@ -2456,11 +2456,14 @@ Every File and Control Node needs a reason to exist in this place.`;
   /** #583: one without a row knows its targets only as long as the fight lasts and they are in it. */
   private freshArea(campaignId: string, d: DefenseState): DefenseState {
     if (!(d.targets || d.triggered || d.ready) || !this.areaOf(d)) return d;
-    const rows = this.encounters.getActive(campaignId)?.combatants;
-    const targets = d.targets?.filter((id) => rows?.some((c) => c.id === id));
-    if (rows && targets?.length === d.targets?.length) return d;
-    const { triggered, targets: _targets, ready, ...rest } = d;
-    return rows ? { ...rest, ...(triggered ? { triggered } : {}), ...(ready ? { ready } : {}), ...(targets?.length ? { targets } : {}) } : rest;
+    const view = this.encounters.getActive(campaignId);
+    const { targets: named, ...rest } = d;
+    if (!view || (d.fight !== undefined && d.fight !== view.id)) {
+      const { triggered: _triggered, ready: _ready, fight: _fight, ...idle } = rest;
+      return idle;
+    }
+    const targets = named?.filter((id) => view.combatants.some((c) => c.id === id));
+    return targets?.length === named?.length ? d : { ...rest, ...(targets?.length ? { targets } : {}) };
   }
 
   private putDefense(state: WorldState, entry: DefenseState): void {
@@ -2474,12 +2477,12 @@ Every File and Control Node needs a reason to exist in this place.`;
     }
     const at = all.findIndex(same);
     if (at < 0 && all.length >= MAX_DEFENSES) throw new ConflictError(DEFENSE_ERRORS.FULL);
-    const { off, countered, triggered, destroyed, run_by, run_cn, weapons, aim, targets, ready, said, ...rest } = entry;
+    const { off, countered, triggered, destroyed, run_by, run_cn, weapons, aim, targets, fight, ready, said, ...rest } = entry;
     // Only what is so is stored
     const clean: DefenseState = {
       ...rest, ...(run_by === undefined ? {} : { run_by, ...(run_cn === undefined ? {} : { run_cn }) }), ...(off ? { off } : {}), ...(countered ? { countered } : {}),
       ...(triggered ? { triggered } : {}), ...(destroyed ? { destroyed } : {}),
-      ...(weapons ? { weapons } : {}), ...(aim ? { aim } : {}), ...(targets?.length ? { targets } : {}), ...(ready ? { ready } : {}), ...(said ? { said: said.slice(0, DEFENSE_SAID_MAX) } : {}),
+      ...(weapons ? { weapons } : {}), ...(aim ? { aim } : {}), ...(targets?.length ? { targets } : {}), ...(fight && (triggered || ready || targets?.length) ? { fight } : {}), ...(ready ? { ready } : {}), ...(said ? { said: said.slice(0, DEFENSE_SAID_MAX) } : {}),
     };
     state.defenses = at < 0 ? [...all, clean] : all.map((d, i) => (i === at ? clean : d));
   }
@@ -2513,9 +2516,15 @@ Every File and Control Node needs a reason to exist in this place.`;
         this.burst(campaignId, state, d, rng);
         changed = true;
       }
-      const fresh = state.defenses ?? [];
       const view = this.encounters.getActive(campaignId);
       if (!view) return changed;
+      // One without a row belongs to this fight, not to the next one
+      for (const d of state.defenses ?? []) {
+        if (d.fight !== undefined || d.combatant || !(d.triggered || d.ready || d.targets) || !this.areaOf(d)) continue;
+        this.putDefense(state, { ...d, fight: view.id });
+        changed = true;
+      }
+      const fresh = state.defenses ?? [];
       const [run, now] = [state.netrun_state, spotNow(view)];
       const moves = view.combatants.flatMap((c) => {
         const d = fresh.find((e) => e.combatant?.id === c.id);
@@ -2849,7 +2858,9 @@ Every File and Control Node needs a reason to exist in this place.`;
       const there = area ? input.targets ?? (input.target === undefined ? undefined : [input.target]) : undefined;
       if (entry.triggered || there) entry = this.field(campaignId, state, entry);
       if (area) {
-        const stale = input.off !== undefined || input.triggered === false;
+        // Set off anew, it asks who is there now
+        const stale = input.off !== undefined || input.triggered === false || (input.triggered === true && !old?.triggered);
+        if (entry.triggered && !there && (stale || !entry.targets)) entry.said = AREA_DUE;
         entry = { ...entry, aim: undefined, targets: there ? [...new Set(there.map((t) => this.namedRow(campaignId, t).row.id))] : stale ? undefined : entry.targets };
       } else entry.aim = this.aimed(campaignId, entry, input);
       if (input.triggered === false && entry.ready !== 'runner' && entry.ready !== 'agent') entry.ready = undefined;
@@ -2939,7 +2950,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     const run = state.netrun_state;
     const rows = forGM ? this.encounters.getActive(campaignId)?.combatants : undefined;
     return this.freshDefenses(campaignId, state).map((d) => {
-      const { run_by, run_cn, combatant, counter_dv, weapons, aim, targets, acted: _acted, ...shown } = d;
+      const { run_by, run_cn, combatant, counter_dv, weapons, aim, targets, fight: _fight, acted: _acted, ...shown } = d;
       const controller = controllerOf(d, run);
       const problem = defenseProblem(d, controller);
       return {

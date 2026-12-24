@@ -64,6 +64,7 @@ export interface DefenseState extends Omit<Defense, 'weapons'> {
   hp?: number;            // what it has left
   aim?: DefenseAim;       // the GM's word on whom it attacks
   targets?: string[];     // everybody in the area of one that attacks them all: combatant ids, the GM's word (#583)
+  fight?: string;         // the encounter in which it was set off, for one without a row of its own
   ready?: 'runner' | 'demon' | 'agent' | 'nobody'; // an attack is due from this controller
   said?: string;          // the last thing it did, or what it needs
   acted?: string;         // the Round it last attacked in by itself
@@ -78,7 +79,7 @@ export interface DefenseAim {
 }
 
 /** A Defense in play as the player and the GM see it. `counter_dv`, `run_by`, `run_cn`, `aim` and `targets` (names): for the GM only. */
-export interface DefenseView extends Omit<DefenseState, 'combatant' | 'weapons' | 'acted'> {
+export interface DefenseView extends Omit<DefenseState, 'combatant' | 'weapons' | 'acted' | 'fight'> {
   controller: 'runner' | 'demon' | 'agent' | 'nobody';
   problem?: string;       // why it does nothing
   can_counter: boolean;
