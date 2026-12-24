@@ -193,6 +193,7 @@ export const WorldStateSchema = {
                   name: { type: 'string' as const, maxLength: 100 },
                   status: { type: 'string' as const, enum: ['active', 'derezzed'] },
                   met: { type: 'integer' as const, minimum: 1, maximum: 100000 },
+                  waits_for: { type: 'string' as const, maxLength: 10 },
                   rez: {
                     type: 'object' as const,
                     required: ['current', 'max'] as const,

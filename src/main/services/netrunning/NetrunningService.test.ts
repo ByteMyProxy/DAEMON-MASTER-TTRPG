@@ -537,17 +537,18 @@ describe('NetrunningService', () => {
 
   describe('importArchitecture', () => {
     // parseGMFloors uses GM fence format: { type: 'password'|'file'|'control_node'|'empty' }
-    // or { type: 'ice', name: '<ice-type>' } for black ice floors.
+    // or { type: 'ice', name: '<ice-type>' } / { type: 'ice', names: [...] } for black ice floors, with an optional level (#577).
     const validFloor = { type: 'password' };
     const iceFloor = { type: 'ice', name: 'raven' };
 
     it('should import a valid GM-authored architecture and persist it', async () => {
       const campaign = await createCampaign();
-      await service.importArchitecture(campaign.id, 'Test_Arch', [validFloor, iceFloor]);
+      await service.importArchitecture(campaign.id, 'Test_Arch', [validFloor, iceFloor, { type: 'ice', names: ['raven', 'wisp'] }]);
 
       const loaded = await service.loadArchitectureFile(campaign.id, 'Test_Arch');
       expect(loaded).not.toBeNull();
-      expect(loaded!.floors).toHaveLength(2);
+      expect(loaded!.floors.map((f) => f.level)).toEqual(['1', '2', '3']);
+      expect(loaded!.floors[2].ice.map((i) => i.type)).toEqual(['raven', 'wisp']);
       expect(loaded!.floors[0].floor_type).toBe('password');
       expect(loaded!.floors[1].floor_type).toBe('black_ice');
       expect(loaded!.floors[1].ice[0].type).toBe('raven');

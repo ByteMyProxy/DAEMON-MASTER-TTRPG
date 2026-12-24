@@ -544,13 +544,12 @@ export function parseAllGenerateArchitectureFences(
         : undefined;
 
       // floors: GM-authored layout — validate structure (deep validation happens in service)
-      const rawFloors = parsed['floors'];
-      const floors = Array.isArray(rawFloors) &&
-        rawFloors.length > 0 &&
-        rawFloors.length <= 20 &&
-        !(rawFloors as unknown[]).some(f => hasDangerousKeys(f))
-        ? rawFloors
-        : undefined;
+      const rawFloors = Array.isArray(parsed['floors']) && parsed['floors'].length === 0 ? undefined : parsed['floors'] ?? undefined;
+      const usable = Array.isArray(rawFloors) && rawFloors.length <= 20
+        && !(rawFloors as unknown[]).some(f => hasDangerousKeys(f));
+      // Never rolled in place of a layout that cannot be used: that could replace a saved Architecture (#577)
+      if (rawFloors !== undefined && !usable) continue;
+      const floors = usable ? rawFloors as unknown[] : undefined;
 
       results.push({
         name: sanitizedName,

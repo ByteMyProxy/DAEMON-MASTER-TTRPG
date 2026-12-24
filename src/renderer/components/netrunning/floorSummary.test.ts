@@ -38,4 +38,10 @@ describe('summarizeFloor: Files and Control Nodes (#574)', () => {
     expect(of({ control: { by: '[EXAMPLE] Rival', check: 9 } })).toBe('held by [EXAMPLE] Rival');
     expect(of({ broken: true })).toBe('OUT OF ORDER');
   });
+  it('a Demon that holds back says so (#577)', () => {
+    const demon = { id: 'demon-0', name: '[EXAMPLE] Gremlin', status: 'active' as const, rez: { current: 9, max: 9 }, interface: 5, net_actions: 2, combat_number: 11 };
+    expect(of({ demon })).toBe('[EXAMPLE] Gremlin[ACTIVE]');
+    expect(of({ demon: { ...demon, waits_for: '3b' } })).toBe('[EXAMPLE] Gremlin[WAITING]');
+    expect(of({ demon: { ...demon, waits_for: '3b', status: 'derezzed' } })).toBe('[EXAMPLE] Gremlin[DRZD]');
+  });
 });

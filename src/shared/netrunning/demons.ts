@@ -21,7 +21,7 @@ export function readDemon(raw: unknown, at: number, programs: readonly Netrunner
   const row = demonRow(programs, raw.name);
   const name = plainText(row?.name ?? raw.name, 100);
   if (!name) return undefined;
-  const { rez, status, met } = raw;
+  const { rez, status, met, waits_for } = raw;
   const stored: Rec = isRec(rez) ? rez : {};
   const stat = (key: keyof DemonStats, own: unknown) => [row?.demon_stats?.[key], own].find((v) => inLimits(key, v)) as number | undefined;
   const max = stat('rez', stored.max);
@@ -37,6 +37,7 @@ export function readDemon(raw: unknown, at: number, programs: readonly Netrunner
     net_actions: stat('net_actions', raw.net_actions),
     combat_number: stat('combat_number', raw.combat_number),
     ...(inRun && !down && Number.isInteger(met) ? { met } : {}),
+    ...(typeof waits_for === 'string' && /^\w{1,10}$/.test(waits_for) ? { waits_for } : {}),
   } as DemonNode;
 }
 

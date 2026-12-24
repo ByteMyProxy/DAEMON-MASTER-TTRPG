@@ -97,6 +97,7 @@ export interface DemonNode {
   net_actions: number;
   combat_number: number; // STAT and Skill in one, for the Defenses it runs
   met?: number;         // run only: its place in the Initiative Queue, as for Black ICE
+  waits_for?: string;   // the level the runner must reach before it acts against them (Core PDF p.433); it runs its Control Nodes all the same
 }
 
 /** An ICE node after normalization: its id is always set. */
