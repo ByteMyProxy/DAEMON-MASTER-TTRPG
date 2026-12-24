@@ -99,12 +99,14 @@ export function NetrunJournalTab({ campaignId }: Props) {
   // Load selected architecture file
   useEffect(() => {
     if (!selected || !campaignId) return
+    let shown = true // a late answer for another one is dropped
     setFileLoading(true)
     setArchFile(null)
     void apiClient.get<ArchitectureFile>(`/api/netrunning/${campaignId}/architecture/${selected}/file`)
-      .then((data) => setArchFile(data))
+      .then((data) => { if (shown) setArchFile(data) })
       .catch(() => {})
-      .finally(() => setFileLoading(false))
+      .finally(() => { if (shown) setFileLoading(false) })
+    return () => { shown = false }
   }, [selected, campaignId])
 
   const handleNotesChange = useCallback((name: string, notes: string) => {

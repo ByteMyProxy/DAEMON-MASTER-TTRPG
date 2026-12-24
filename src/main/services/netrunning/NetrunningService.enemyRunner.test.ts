@@ -157,6 +157,13 @@ describe('the GM places an enemy Netrunner', () => {
     expect((await place(id)).netrunners!.at(-1)!.id).toBe('runner-4');
   });
 
+  it('Black ICE the GM sets on the runner comes in above an enemy Netrunner met before it', async () => {
+    const id = await dive([], {}, [{}, { floor_type: 'black_ice', ice: [{ id: 'ice-1-0', name: SYN_ICE.killer.name, type: 'killer', status: 'active', ...synIceNodeStats('killer') }] }]);
+    const met = (await place(id)).netrunners![0].met!;
+    const s = await service.updatePursuit(id, SYN_ICE.killer.name, true);
+    expect(s.floors[1].ice[0].met).toBeGreaterThan(met);
+  });
+
   it('keeps ten at most, dropping those who are out', async () => {
     const id = await dive();
     let s = await place(id, [], { name: '[EXAMPLE] Stays' });

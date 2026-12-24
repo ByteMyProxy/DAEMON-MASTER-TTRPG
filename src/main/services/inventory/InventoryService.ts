@@ -1476,7 +1476,7 @@ export class InventoryService {
 
   getTransactions(characterId: string): Transaction[] {
     return this.db.getDatabase()
-      .prepare('SELECT * FROM character_transactions WHERE character_id = ? ORDER BY created_at DESC LIMIT 100')
+      .prepare('SELECT * FROM character_transactions WHERE character_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100')
       .all(characterId) as Transaction[];
   }
 
@@ -1657,7 +1657,7 @@ export class InventoryService {
       // (e.g. 'gm_grant' written by the ChatPanel mechanics dispatcher)
       const VALID_TXN_TYPES = new Set(['purchase', 'sell', 'adjustment', 'seed']);
       const txns = this.db.getDatabase()
-        .prepare('SELECT type, amount, balance_after, description, item_ids, created_at FROM character_transactions WHERE character_id = ? ORDER BY created_at ASC')
+        .prepare('SELECT type, amount, balance_after, description, item_ids, created_at FROM character_transactions WHERE character_id = ? ORDER BY created_at ASC, rowid ASC')
         .all(fromId) as Array<{ type: string; amount: number; balance_after: number; description: string | null; item_ids: string | null; created_at: string }>;
       const insertTxn = this.db.getDatabase().prepare(
         'INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'

@@ -95,6 +95,9 @@ export function ArchitectureGeneratorWindow() {
     : kit?.error ?? (kit !== null && cyberdecks.length === 0 ? NETRUN_ERRORS.NO_DECK : locked ? DECK_ERRORS.DECK_LOCKED : null)
 
   useEffect(() => {
+    // Another campaign has its own Architectures
+    setSelectedArchitecture('')
+    setConfirmDelete(null)
     if (campaignId) void fetchArchitectures(campaignId)
   }, [campaignId, fetchArchitectures])
 

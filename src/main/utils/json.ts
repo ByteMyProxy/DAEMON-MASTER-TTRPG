@@ -57,7 +57,7 @@ export async function readJson<T>(
     return JSON.parse(content) as T;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return defaultValue;
+      return structuredClone(defaultValue); // callers change what they get; the default is shared
     }
     throw error;
   }

@@ -23,6 +23,11 @@ const api = apiClient as unknown as Record<'get' | 'post' | 'put' | 'patch' | 'd
 const activate = (id: string) => useCampaignStore.setState({ activeCampaign: { id } as Campaign });
 const store = () => useNetrunningStore.getState();
 
+/** What the store shows of a campaign without a run. */
+const EMPTY = {
+  state: null, architectureList: [], generatedFloors: null, error: null, dataMissing: null, loading: false, lastRoll: null,
+  lastScan: null, scanError: null, defenses: [], pendingArchitectureName: null,
+};
 const before = {
   state: { active: true, brain_damage: 1, floors: [] } as unknown as NetrunState,
   architectureList: [{ name: '[EXAMPLE] Shown' }] as never,
@@ -57,14 +62,16 @@ const outcomes: [string, () => Promise<unknown>][] = [
 ];
 
 let fetchStatus: ReturnType<typeof vi.fn>;
-beforeEach(() => {
-  vi.clearAllMocks();
+beforeEach(async () => {
+  api.get.mockResolvedValue({ state: null });
+  activate(LEFT);
+  await vi.waitFor(() => expect(store().loading).toBe(false));
+  vi.resetAllMocks();
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   fetchStatus = vi.fn().mockResolvedValue(undefined);
   useCombatStore.setState({ fetchStatus });
   useNetrunningStore.setState(before);
-  activate(LEFT);
 });
 afterEach(() => { useCampaignStore.setState({ activeCampaign: null }); vi.restoreAllMocks(); });
 
@@ -74,17 +81,60 @@ const answers = [
 ] as const;
 
 describe.each(answers)('%s for a campaign the player has left', (_kind, reply) => {
-  beforeEach(() => { for (const m of Object.values(api)) m.mockImplementation(reply); });
+  beforeEach(() => {
+    for (const m of Object.values(api)) m.mockImplementation(reply);
+    api.get.mockImplementation((url: string) => (url.includes(NOW) ? Promise.resolve({ state: null }) : reply()));
+  });
 
   it.each(actions)('%s changes nothing', async (_name, act) => {
     await act();
-    expect(store()).toMatchObject(before);
+    expect(store()).toMatchObject(EMPTY);
     expect(fetchStatus).not.toHaveBeenCalled();
     expect(useDiceStore.getState().pendingRoll).toBeNull();
   });
 
   it.each(outcomes)('%s changes nothing and reports nothing to show', async (_name, act) => {
     expect(await act()).toEqual({ ok: false, dataMissing: false });
-    expect(store()).toMatchObject(before);
+    expect(store()).toMatchObject(EMPTY);
+  });
+});
+
+describe('another campaign is opened (epic #586 final review)', () => {
+  const theirs = { active: true, floors: [{ level: '0', ice: [] }, { level: '1', ice: [] }], current_floor: 0, netrunners: [{ id: 'runner-1', name: '[EXAMPLE] Vex', status: 'active' }] };
+  const posted = () => [...api.post.mock.calls, ...api.delete.mock.calls].map(([url]) => url as string);
+
+  it('its own run is read at once, and nothing of the last campaign stays', async () => {
+    const own = { active: true, floors: [], brain_damage: 3 };
+    api.get.mockResolvedValue({ state: own });
+    useNetrunningStore.setState({ ...before, lastRoll: { total: 1 } as never, generatedFloors: [], error: 'x', dataMissing: 'x', pendingArchitectureName: 'net' });
+    activate(NOW);
+    expect(store()).toMatchObject({ ...EMPTY, loading: true });
+    await vi.waitFor(() => expect(store().state).toEqual(own));
+    expect(api.get.mock.calls.map(([url]) => url)).toEqual([`/api/netrunning/status/${NOW}`]);
+  });
+
+  it('a GM fence of the new campaign never uses the run of the last one', async () => {
+    api.get.mockResolvedValue({ state: null });
+    useNetrunningStore.setState({ state: theirs as never });
+    activate(NOW);
+    await dispatchNetrunAction(NOW, { action: 'netrunner_leaves', payload: { name: '[EXAMPLE] Vex' } });
+    await dispatchNetrunAction(NOW, { action: 'move_floor', payload: { direction: 'up' } });
+    expect(posted()).toEqual([]);
+  });
+
+  it('no campaign open: the store is empty and asks nothing', () => {
+    useCampaignStore.setState({ activeCampaign: null });
+    expect(store()).toMatchObject(EMPTY);
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it.each(['password_known', 'virus_removed'])('%s with an Architecture that is no name asks nothing', async (action) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await dispatchNetrunAction(LEFT, { action, payload: { level: '1', id: 'virus-1', architecture: { name: 'x' } } } as never);
+    expect(posted()).toEqual([]);
+    api.post.mockResolvedValue({});
+    api.get.mockResolvedValue({ state: null, architectures: [] });
+    await dispatchNetrunAction(LEFT, { action, payload: { level: '1', id: 'virus-1', architecture: null } } as never);
+    expect(posted()).toHaveLength(1);
   });
 });

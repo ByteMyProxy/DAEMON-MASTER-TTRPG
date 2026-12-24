@@ -39,7 +39,7 @@ export function JournalWindow() {
       {/* Tab content */}
       <div className="flex-1 overflow-hidden">
         {tab === 'general' && <GeneralJournalTab campaignId={campaignId} />}
-        {tab === 'netrun'   && <NetrunJournalTab campaignId={campaignId} />}
+        {tab === 'netrun'   && <NetrunJournalTab key={campaignId} campaignId={campaignId} />}
       </div>
     </div>
   )

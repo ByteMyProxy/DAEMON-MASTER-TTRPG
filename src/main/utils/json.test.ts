@@ -42,6 +42,16 @@ describe('validatePath - security', () => {
   });
 });
 
+describe('readJson default value', () => {
+  it('a missing file gives each caller its own copy: a change to one never reaches the next', async () => {
+    const DEFAULT = { character: null as string | null, npcs: [] as string[] };
+    const first = await readJson(path.join(TEST_DIR, 'none-1.json'), DEFAULT, TEST_DIR);
+    first.character = '[EXAMPLE] V';
+    first.npcs.push('x');
+    expect(await readJson(path.join(TEST_DIR, 'none-2.json'), DEFAULT, TEST_DIR)).toEqual({ character: null, npcs: [] });
+  });
+});
+
 describe('writeJsonAtomic', () => {
   it('writes JSON data to file', async () => {
     const filePath = path.join(TEST_DIR, 'test.json');

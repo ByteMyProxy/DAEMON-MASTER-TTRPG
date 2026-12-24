@@ -106,6 +106,13 @@ function isIceId(value: unknown): value is string {
   return typeof value === 'string' && ICE_ID_RE.test(value);
 }
 
+/** Left out it is the Architecture of the run; one that is no name must not be taken for that. */
+function namesArchitecture({ architecture }: { architecture?: unknown }): boolean {
+  if (architecture == null || typeof architecture === 'string') return true;
+  console.warn('[netrunning] payload.architecture must be a string');
+  return false;
+}
+
 function syncGMContext(state: NetrunState | null): void {
   if (state?.active) {
     // Register a minimal sentinel — full netrun state is already injected server-side
@@ -182,18 +189,14 @@ async function postFence(path: string, body: unknown, name: string, method: 'pos
 /** Only the last request for the Defenses counts. */
 let defenseRequest = 0;
 
+/** What the store holds before anything of a campaign is read. */
+const NO_CAMPAIGN = {
+  state: null, defenses: [], lastRoll: null, loading: false, error: null, dataMissing: null,
+  architectureList: [], generatedFloors: null, pendingArchitectureName: null, lastScan: null, scanError: null,
+} satisfies Partial<NetrunningState>;
+
 export const useNetrunningStore = create<NetrunningState>((set) => ({
-  state: null,
-  defenses: [],
-  lastRoll: null,
-  loading: false,
-  error: null,
-  dataMissing: null,
-  architectureList: [],
-  generatedFloors: null,
-  pendingArchitectureName: null,
-  lastScan: null,
-  scanError: null,
+  ...NO_CAMPAIGN,
 
   fetchArchitectures: async (campaignId) => {
     try {
@@ -610,6 +613,7 @@ export async function dispatchNetrunAction(
         console.warn('[netrunning] virus_removed: payload.id must be a string');
         return;
       }
+      if (!namesArchitecture(parsed.payload)) return;
       break;
     case 'operate_node':
       if (typeof parsed.payload?.level !== 'string') {
@@ -640,6 +644,7 @@ export async function dispatchNetrunAction(
         console.warn('[netrunning] password_known: payload.level must be a string');
         return;
       }
+      if (!namesArchitecture(parsed.payload)) return;
       break;
   }
 
@@ -783,7 +788,11 @@ export async function dispatchNetrunAction(
   }
 }
 
-// A Scanner check and the Defenses belong to their campaign
+// Everything here belongs to one campaign. The new one's run is read at once: GM fences look up ids and floors in it.
 useCampaignStore.subscribe((s, prev) => {
-  if (s.activeCampaign?.id !== prev.activeCampaign?.id) useNetrunningStore.setState({ lastScan: null, scanError: null, defenses: [] });
+  const id = s.activeCampaign?.id;
+  if (id === prev.activeCampaign?.id) return;
+  useNetrunningStore.setState({ ...NO_CAMPAIGN });
+  syncGMContext(null);
+  if (id) void useNetrunningStore.getState().fetchState(id);
 });

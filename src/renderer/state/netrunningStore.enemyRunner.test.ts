@@ -21,9 +21,9 @@ const encounter = (hp: number, over: object = {}) => ({ id: 'e', turn_version: 1
 const reads = (part: string) => api.get.mock.calls.filter(([url]) => String(url).includes(part)).length;
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useCampaignStore.setState({ activeCampaign: { id: A } as Campaign });
+  vi.clearAllMocks(); // opening the campaign reads its run once
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   useNetrunningStore.setState({ state: null });
   useCombatStore.setState({ encounter: null });
   useNetrunningStore.setState({ state: dive() });

@@ -110,6 +110,20 @@ describe('InventoryService', () => {
     });
   });
 
+  it('transactions of the same millisecond are listed newest first, also in a copy', () => {
+    vi.useFakeTimers({ now: new Date('2026-01-01T00:00:00Z') });
+    try {
+      const [id, copy] = [uuidv4(), uuidv4()];
+      insertCharacter(id);
+      insertCharacter(copy);
+      for (const n of [1, 2, 3, 4, 5, 6]) inventoryService.adjustBalance(id, n, `t${n}`);
+      const order = (who: string) => inventoryService.getTransactions(who).map((t) => t.description);
+      expect(order(id)).toEqual(['t6', 't5', 't4', 't3', 't2', 't1']);
+      inventoryService.cloneInventory(id, copy);
+      expect(order(copy)).toEqual(order(id));
+    } finally { vi.useRealTimers(); }
+  });
+
   describe('checkout', () => {
     it('deducts server-derived price and inserts inventory row', () => {
       const id = uuidv4();

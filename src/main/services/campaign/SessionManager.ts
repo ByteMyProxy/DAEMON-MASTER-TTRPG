@@ -473,8 +473,9 @@ export class SessionManager {
             'notes, stats, skills, created_by, ai_generated_at, tags, pinned, created_at, updated_at) ' +
             'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           );
+          // The campaign comes from the snapshot row, never from the file, as for the session below
           for (const n of envelope.npc_state.npcs) {
-            insertNpc.run(n.id, n.campaign_id, n.name, n.relationship, n.attitude_score, n.organization,
+            insertNpc.run(n.id, snapshot.campaign_id, n.name, n.relationship, n.attitude_score, n.organization,
               n.position, n.first_met, n.last_interaction, n.backstory, n.personality_traits, n.plot_hooks,
               n.favors_owed, n.notes, n.stats, n.skills, n.created_by, n.ai_generated_at, n.tags,
               n.pinned, n.created_at, n.updated_at);
@@ -486,7 +487,7 @@ export class SessionManager {
             'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           );
           for (const r of envelope.npc_state.npc_relations) {
-            insertRel.run(r.id, r.campaign_id, r.source_npc_id, r.target_npc_id, r.target_label,
+            insertRel.run(r.id, snapshot.campaign_id, r.source_npc_id, r.target_npc_id, r.target_label,
               r.relation_type, r.attitude_score, r.description, r.visibility, r.pinned, r.created_at);
           }
 
@@ -495,7 +496,7 @@ export class SessionManager {
             'VALUES (?, ?, ?, ?, ?, ?, ?)'
           );
           for (const i of envelope.npc_state.npc_interactions) {
-            insertInt.run(i.id, i.campaign_id, i.npc_id, i.session_id, i.summary, i.outcome, i.created_at);
+            insertInt.run(i.id, snapshot.campaign_id, i.npc_id, i.session_id, i.summary, i.outcome, i.created_at);
           }
 
           const insertIntel = db.prepare(
@@ -504,7 +505,7 @@ export class SessionManager {
             'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           );
           for (const intel of envelope.npc_state.campaign_intel) {
-            insertIntel.run(intel.id, intel.campaign_id, intel.source, intel.source_ref, intel.description,
+            insertIntel.run(intel.id, snapshot.campaign_id, intel.source, intel.source_ref, intel.description,
               intel.estimated_value, intel.loot_type, intel.hot, intel.acquired_at,
               intel.attributed_npc_id, intel.attributed_at, intel.resolved_at, intel.created_at);
           }
@@ -518,7 +519,7 @@ export class SessionManager {
 
         if (envelope.session) {
           // Check if the session from the snapshot still exists (it may have been clobbered above if it started after captured_at, but snapshot sessions should predate captured_at)
-          const existingSession = db.prepare('SELECT id FROM sessions WHERE id = ?').get(envelope.session.id) as { id: string } | undefined;
+          const existingSession = db.prepare('SELECT id FROM sessions WHERE id = ? AND campaign_id = ?').get(envelope.session.id, snapshot.campaign_id) as { id: string } | undefined;
           if (existingSession) {
             // Reactivate: clear ended_at
             db.prepare(
