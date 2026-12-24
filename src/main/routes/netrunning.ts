@@ -3,7 +3,9 @@ import type { Request, Response, NextFunction } from 'express';
 import { NET_RATING_ERROR, NetrunningService } from '../services/netrunning/NetrunningService.js';
 import { ValidationError } from '../../shared/errors.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
-import { ICE_ID_RE, isFoeId, isNetRating } from '../../shared/types/netrun.js';
+import { ICE_ID_RE, isFoeId, isNetRating, isRunnerId } from '../../shared/types/netrun.js';
+import { INTERFACE_RANK_MAX, MAX_PROGRAMS } from '../../shared/netrunning/rules.js';
+import { COMBATANT_LIMITS } from '../../shared/combat/combatants.js';
 import { VIRUS_LIMITS, isFloorAbility, readVirusOffer } from '../../shared/netrunning/abilities.js';
 import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta, NetRating } from '../../shared/types/netrun.js';
 
@@ -345,6 +347,44 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       if (architecture !== undefined) validateString(architecture, 'Architecture', 100);
       const { architecture: name, state } = await service.passwordKnown(campaignId, level, architecture);
       res.json({ architecture: name, netrun_state: state });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /netrunner/:campaignId - the GM puts an enemy Netrunner into the run (`netrunner_enters` fence, #579)
+  router.post('/netrunner/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { name, interface: rank, hp, programs, combatantId } = (req.body ?? {}) as Record<string, unknown>;
+      validateString(name, 'Name', 100);
+      const within = (value: unknown, label: string, max: number): number | undefined => {
+        if (value === undefined) return undefined;
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) throw new ValidationError(`${label} must be a whole number between 1 and ${max}`);
+        return value;
+      };
+      const interfaceRank = within(rank, 'interface', INTERFACE_RANK_MAX);
+      const hitPoints = within(hp, 'hp', COMBATANT_LIMITS.hpMax[1]);
+      if (combatantId !== undefined && !(typeof combatantId === 'string' && isValidUUID(combatantId))) throw new ValidationError('Invalid combatant');
+      if (programs !== undefined) {
+        if (!Array.isArray(programs) || programs.length > MAX_PROGRAMS) throw new ValidationError(`programs must be a list of at most ${MAX_PROGRAMS} names`);
+        programs.forEach((p) => validateString(p, 'Program name', 100));
+      }
+      const state = await service.placeRunner(campaignId, { name, interface: interfaceRank, hp: hitPoints, programs, combatantId });
+      res.status(201).json({ netrun_state: state });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // DELETE /netrunner/:campaignId/:runnerId - they jacked out, died or were left behind (`netrunner_leaves` fence)
+  router.delete('/netrunner/:campaignId/:runnerId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId, runnerId } = req.params;
+      validateCampaignId(campaignId);
+      if (!isRunnerId(runnerId)) throw new ValidationError('Invalid Netrunner id');
+      res.json({ netrun_state: await service.removeRunner(campaignId, runnerId) });
     } catch (error) {
       next(error);
     }

@@ -1073,6 +1073,14 @@ export class CombatService {
     });
   }
 
+  /** #579: brain damage to an NPC of the active encounter, inside the caller's transaction. Returns the HP left. */
+  brainHitNpc(campaignId: string, combatantId: string, amount: number): number {
+    return this.encounters.withActiveNpc(campaignId, combatantId, (target) => {
+      const { out, update } = this.npcHit(target, { kind: 'brain', damage: { amount } });
+      return { result: out.hpAfter, update };
+    });
+  }
+
   async heal(campaignId: string, amount: number): Promise<HealResult> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -1677,8 +1685,12 @@ export class CombatService {
    */
   woundTerms(state: WorldState): RollModifier[] {
     if (!state.character) return [];
-    const hp = this.getCharacterHp(state);
-    return buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max) }, []);
+    return this.woundTermsFor(this.getCharacterHp(state));
+  }
+
+  /** The wound term of anyone with these HP (Core PDF p.187). */
+  woundTermsFor({ current, max }: { current: number; max: number }): RollModifier[] {
+    return buildAppliedModifiers('skill_check', { wound: woundState(current, max) }, []);
   }
 
   /** The player's level in a skill, 0 without it (#571). */

@@ -1,7 +1,7 @@
 // #564: Booster and Defender effects come from the catalog row's own text (Core PDF p.204, p.369-370); copies of a
 // Booster stack (p.202). #411: a Speed Booster counts when Black ICE is met. Rows and numbers are invented [EXAMPLE] data.
 import { describe, it, expect } from 'vitest';
-import { attackDice, abilityIn, boosterTerms, brainArmor, readProgramEffect } from './programEffects';
+import { attackDice, attackerReadable, abilityIn, boosterTerms, brainArmor, readPersonnelEffect, readProgramEffect } from './programEffects';
 import type { ActiveProgram } from '../types/netrun';
 import type { NetrunnerProgram } from '../types/gamedata';
 
@@ -89,4 +89,32 @@ describe('attackDice (#565, Core PDF p.369)', () => {
     [undefined], [null], [row('Deals 2d6 damage to a Netrunner')], [row('Deals 3d8 damage to a Program')], [row('Deals 0d6 damage to a Program')],
     [row('Deals 3d6 damage to a Program', { source: 'template' })], [row(' '.repeat(3000) + 'Deals 3d6 damage to a Program')], [{ type: 'attacker' } as never],
   ])('anything else gives no dice (%#)', (r) => { expect(attackDice(r, true)).toBeNull(); });
+});
+
+describe('against Netrunners (#579, Core PDF p.204, p.369)', () => {
+  const hits = (effect: string, over: Partial<NetrunnerProgram> = {}) => row('Test', 'attacker', effect, { class: 'Anti-Personnel Attacker', stats: { atk: 1, def: 0, rez: 0 }, ...over } as Partial<NetrunnerProgram>);
+  it.each([
+    ['Does 3d6 damage direct to a test brain.', { brain: { count: 3, sides: 6 } }],
+    ['The deck will catch fire. Its owner takes 4 damage to their HP whenever they end their turn.', { fire: 4 }],
+    ['Lowers the NET Actions of its victim on their next turn by 2.', { netActions: 2 }],
+    ['The victim cannot progress deeper or leave for 2d6 Rounds.', { lock: { count: 2, sides: 6 } }],
+    ['TECH, REF, and MOVE are each lowered by 1d6 for the next hour.', { lowers: ['REF', 'MOVE'] }],
+    ['Destroys a single Non-Black ICE Program installed on the deck.', { destroysProgram: true }],
+    ['The victim is forcibly and unsafely Jacked Out.', { ejects: true }],
+  ])('%s', (text, effect) => {
+    expect(readPersonnelEffect(hits(text))).toEqual(effect);
+    expect(attackerReadable(hits(text))).toBe(true);
+  });
+  it('another wording, another class, a template row or no ATK is nothing the app can run', () => {
+    const text = 'The victim is forcibly and unsafely Jacked Out.';
+    for (const r of [hits('Annoys them.'), hits(text, { class: 'Anti-Program Attacker' }), hits(text, { source: 'template' }), hits(text, { type: 'defender' }), undefined]) expect(readPersonnelEffect(r)).toBeNull();
+    expect(attackerReadable(hits(text, { stats: undefined }))).toBe(false);
+    expect(attackerReadable(hits('Annoys them.'))).toBe(false);
+  });
+  it('Flak and Shield are Defenders only', () => {
+    const [flak, shield] = ['Reduces the ATK of any Non-Black ICE Attacker Programs here to 0.', 'Stops the first Non-Black ICE Program Effect that deals brain damage.'];
+    expect(readProgramEffect(row('F', 'defender', flak))).toMatchObject({ flak: true });
+    expect(readProgramEffect(row('S', 'defender', shield))).toMatchObject({ shield: true });
+    for (const text of [flak, shield]) expect(readProgramEffect(row('B', 'booster', text))).toEqual({ oncePerRun: false });
+  });
 });

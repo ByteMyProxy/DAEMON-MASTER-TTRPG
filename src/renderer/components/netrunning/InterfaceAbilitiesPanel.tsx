@@ -47,7 +47,7 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null, tar
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id)
   const tryAbility = useNetrunningStore((s) => s.tryAbility)
   const workOnVirus = useNetrunningStore((s) => s.workOnVirus)
-  const target = aim ?? (run ? foesInReach(run.floors, run.current_floor)[0] : undefined)
+  const target = aim ?? (run ? foesInReach(run.floors, run.current_floor, run.netrunners)[0] : undefined)
 
   // The server adds the Rezzed Boosters to the roll (#564); the badge reads the same catalog text
   useCatalogStore((c) => c.snapshotVersion)

@@ -6,8 +6,8 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRoll';
 import type { ActiveProgram, ICENode, NetrunState, NetFloor, NetRating, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
-import { ICE_ID_RE, isFoeId } from '@shared/types/netrun';
-import { isDemon, slideFloors, type Foe, type ProgramTarget } from '@shared/netrunning/rules';
+import { ICE_ID_RE, isFoeId, isRunnerId } from '@shared/types/netrun';
+import { activeRunners, isDemon, isRunner, slideFloors, type Foe, type ProgramTarget } from '@shared/netrunning/rules';
 import { isFloorAbility, type FloorAbility } from '@shared/netrunning/abilities';
 import { useDiceStore } from '@/state/diceStore';
 import type { PlayerRollBlock } from '@shared/types/chat';
@@ -106,6 +106,11 @@ function refreshPlayerHp(campaignId: string): void {
   if (!isOtherCampaign(campaignId)) void useCombatStore.getState().fetchStatus(campaignId);
 }
 
+/** An enemy Netrunner's HP is the combatant's (#579): the tracker re-reads the fight after an attack on them. */
+async function refreshEncounter(campaignId: string): Promise<void> {
+  if (useCombatStore.getState().encounter && !isOtherCampaign(campaignId)) await useCombatStore.getState().fetchEncounter(campaignId);
+}
+
 /** Ends a request: an answer or failure for a campaign the player has left only clears `loading` (#652). */
 function settle(campaignId: string, patch: Partial<NetrunningState>): void {
   useNetrunningStore.setState(isOtherCampaign(campaignId) ? { loading: false } : { ...patch, loading: false });
@@ -134,9 +139,9 @@ async function act(campaignId: string, path: string, body: Record<string, unknow
 }
 
 /** Posts one GM fence; a refusal is a fixed line in the console, so the GM's other fences still run. */
-async function postFence(path: string, body: unknown, name: string): Promise<boolean> {
+async function postFence(path: string, body: unknown, name: string, method: 'post' | 'delete' = 'post'): Promise<boolean> {
   try {
-    await apiClient.post(`/api/netrunning/${path}`, body);
+    await apiClient[method](`/api/netrunning/${path}`, body);
     return true;
   } catch {
     console.warn(`[netrunning] ${name} refused`);
@@ -272,8 +277,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.netrun_state);
       refreshPlayerHp(campaignId);
-      // #562: in combat the Turn passed to the next combatant
-      if (useCombatStore.getState().encounter && !isOtherCampaign(campaignId)) await useCombatStore.getState().fetchEncounter(campaignId);
+      await refreshEncounter(campaignId); // #562: in combat the Turn passed to the next combatant
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -297,9 +301,10 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/ice-action/${campaignId}`,
         { iceId: ice.id, ...(using === 'zap' ? { action: 'zap' } : { action: 'attack', programId: using.id, programName: using.name }) },
       );
-      const label = `${using === 'zap' ? 'Zap' : using.name} vs ${ice.name} ${isDemon(ice) ? 'Interface' : 'DEF'}`;
+      const label = `${using === 'zap' ? 'Zap' : using.name} vs ${ice.name} ${isDemon(ice) || (isRunner(ice) && using === 'zap') ? 'Interface' : 'DEF'}`;
       const { block } = playerRollFromServer(result.roll, label, netrun_state.interface_rank);
       applyDive(campaignId, netrun_state, { lastRoll: { ...block, dv: result.iceRoll, hit: result.success } });
+      if (isRunner(ice)) await refreshEncounter(campaignId);
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -419,7 +424,10 @@ useCombatStore.subscribe((now, before) => {
   // A burning cyberdeck goes on hurting after the run (#569)
   if (!campaignId || !(useNetrunningStore.getState().state?.active || now.status?.on_fire)) return;
   const turnMoved = now.encounter?.turn_version !== before.encounter?.turn_version;
-  if (!turnMoved && now.lastResult === before.lastResult) return;
+  // #579: the HP of an enemy Netrunner, and whether they are defeated, are their combatant's
+  const linked = new Set(useNetrunningStore.getState().state?.netrunners?.flatMap((r) => r.combatant?.id ?? []));
+  const enemies = (s: typeof now) => (linked.size === 0 ? '' : JSON.stringify([s.encounter?.id, s.encounter?.combatants.filter((c) => linked.has(c.id)).map((c) => [c.id, c.hp?.current, c.defeated])]));
+  if (!turnMoved && now.lastResult === before.lastResult && (now.encounter === before.encounter || enemies(now) === enemies(before))) return;
   void useNetrunningStore.getState().fetchState(campaignId);
   if (turnMoved) refreshPlayerHp(campaignId);
 });
@@ -433,7 +441,7 @@ export async function dispatchNetrunAction(
   campaignId: string,
   parsed: { action: string; payload: Record<string, unknown> },
 ): Promise<void> {
-  const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known', 'virus_offer', 'virus_removed', 'operate_node'] as const;
+  const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known', 'virus_offer', 'virus_removed', 'operate_node', 'netrunner_enters', 'netrunner_leaves'] as const;
   type ValidAction = typeof VALID_ACTIONS[number];
 
   if (!VALID_ACTIONS.includes(parsed.action as ValidAction)) {
@@ -523,6 +531,18 @@ export async function dispatchNetrunAction(
         return;
       }
       break;
+    case 'netrunner_enters':
+      if (typeof parsed.payload?.name !== 'string') {
+        console.warn('[netrunning] netrunner_enters: payload.name must be a string');
+        return;
+      }
+      break;
+    case 'netrunner_leaves':
+      if (!isRunnerId(parsed.payload?.id) && typeof parsed.payload?.name !== 'string') {
+        console.warn('[netrunning] netrunner_leaves: payload needs the id or the name');
+        return;
+      }
+      break;
     case 'password_known':
       if (typeof parsed.payload?.level !== 'string') {
         console.warn('[netrunning] password_known: payload.level must be a string');
@@ -604,6 +624,23 @@ export async function dispatchNetrunAction(
       }, 'ice_combat');
       await store.fetchState(campaignId);
       if (action === 'slide') refreshPlayerHp(campaignId);
+      if (isRunnerId(ice_id)) await refreshEncounter(campaignId);
+      break;
+    }
+    case 'netrunner_enters': {
+      const { name, interface: rank, hp, programs, combatant_id } = parsed.payload;
+      await postFence(`netrunner/${campaignId}`, {
+        name, ...(rank == null ? {} : { interface: rank }), ...(hp == null ? {} : { hp }), ...(programs == null ? {} : { programs }), ...(combatant_id == null ? {} : { combatantId: combatant_id }),
+      }, 'netrunner_enters');
+      await store.fetchState(campaignId);
+      break;
+    }
+    case 'netrunner_leaves': {
+      const { id, name } = parsed.payload;
+      const gone = activeRunners(netState?.netrunners).find((r) => (isRunnerId(id) ? r.id === id : r.name.toLowerCase() === String(name).trim().toLowerCase()));
+      if (!gone) console.warn('[netrunning] netrunner_leaves: no such Netrunner in this run');
+      else await postFence(`netrunner/${campaignId}/${gone.id}`, undefined, 'netrunner_leaves', 'delete');
+      await store.fetchState(campaignId);
       break;
     }
     case 'password_known': {

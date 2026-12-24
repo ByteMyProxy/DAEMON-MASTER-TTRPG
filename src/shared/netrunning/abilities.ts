@@ -69,7 +69,7 @@ export function mergeViruses(old: readonly PlantedVirus[] = [], add: readonly Pl
 }
 
 type DvOf = (floor: NetFloor) => number | undefined;
-type RunView = Pick<NetrunState, 'floors' | 'current_floor' | 'virus'>;
+type RunView = Pick<NetrunState, 'floors' | 'current_floor' | 'virus' | 'netrunners'>;
 
 /** The floors at the greatest depth: only there can a Virus be left (Core PDF p.201). */
 export function lowestFloors(floors: readonly NetFloor[]): number[] {
@@ -84,7 +84,7 @@ export function abilityProblem(run: RunView, ability: InterfaceAbility, dvOf: Dv
   const known = (dv: number | undefined) => (dv === undefined ? NETRUN_ERRORS.DV_UNKNOWN : null);
   switch (ability) {
     case 'cloak': return null;
-    case 'zap': return foesInReach(run.floors, run.current_floor).length > 0 ? null : NETRUN_ERRORS.NO_ICE;
+    case 'zap': return foesInReach(run.floors, run.current_floor, run.netrunners).length > 0 ? null : NETRUN_ERRORS.NO_ICE;
     case 'backdoor': return passwordCloses(floor) ? known(dvOf(floor)) : NETRUN_ERRORS.NO_PASSWORD;
     case 'pathfinder': return below(run.floors, run.current_floor).length > 0 ? null : NETRUN_ERRORS.NOTHING_BELOW;
     case 'eye-dee':

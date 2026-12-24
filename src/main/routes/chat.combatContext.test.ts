@@ -124,6 +124,27 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     ]);
   });
 
+  it('enemy Netrunners: those still in it, with what they run, and a place in the queue without an Initiative (#579)', async () => {
+    const cId = await createCampaign();
+    await request(app).post('/api/game/encounter').send({ campaign_id: cId });
+    await addNpc(cId, '[EXAMPLE] Ganger', 6);
+    expect((await request(app).post(`/api/game/encounter/${cId}/initiative`).send({})).status).toBe(200);
+    const runner = (id: string, over: object = {}) => ({
+      id, name: `[EXAMPLE] ${id}`, interface: 4, hp: { current: 5, max: 30 }, status: 'active', met: 1, acted: 'x',
+      programs: [{ id: 'p1', name: '[EXAMPLE] Wall', type: 'defender', active: false, status: 'rezzed', slots: 1, rez: { current: 3, max: 7 } }], ...over,
+    });
+    vi.spyOn(netrunningService, 'getNetrunStatus').mockResolvedValue({
+      active: true, current_floor: 0, floor_count: 1, terminal_floor_levels: [], turn_number: 1, interface_rank: 4, net_actions_remaining: 3, net_actions_per_turn: 3,
+      brain_damage: 0, pursuing_ice: [], status_effects: [], encounter_log: [], scouted_floors: [], visited_floors: [0], floors: [{ level: '1', floor_type: 'empty', ice: [] }],
+      programs: [], netrunners: [runner('runner-1'), runner('runner-2', { status: 'out' })],
+    } as unknown as NetrunState);
+    const { world } = await send(cId);
+    expect((world.combat as { queue: object[] }).queue[0]).toEqual({ name: '[EXAMPLE] runner-1', initiative: expect.any(Number), defeated: false });
+    expect((world.netrun_state as NetrunState).netrunners).toEqual([{
+      id: 'runner-1', name: '[EXAMPLE] runner-1', interface: 4, hp: { current: 5, max: 30 }, programs: [{ name: '[EXAMPLE] Wall', status: 'rezzed', rez: { current: 3, max: 7 } }],
+    }]);
+  });
+
   it('the queue is capped at 30 entries and names at 100 code points', async () => {
     const cId = await createCampaign();
     const combatants: CombatantView[] = Array.from({ length: 35 }, (_, i) => ({

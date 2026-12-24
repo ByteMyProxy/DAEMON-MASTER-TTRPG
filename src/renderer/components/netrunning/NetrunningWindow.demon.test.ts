@@ -17,7 +17,10 @@ import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { NETRUN_ERRORS } from '@shared/netrunning/rules';
 import type { Campaign } from '@shared/types/campaign';
-import type { DemonNode, ICENode, NetrunState } from '@shared/types/netrun';
+import { useCatalogStore } from '@/state/catalogStore';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import type { DemonNode, EnemyRunner, ICENode, NetrunState } from '@shared/types/netrun';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -39,7 +42,7 @@ const button = (text: RegExp) => [...document.querySelectorAll('button')].find((
 const show = async (state: NetrunState) => {
   api.get.mockResolvedValue({ state });
   useNetrunningStore.setState({ state });
-  await act(async () => { root.render(createElement(NetrunningWindow)); });
+  await act(async () => { root.render(createElement(TooltipProvider, null, createElement(NetrunningWindow))); });
 };
 
 beforeEach(() => {
@@ -100,5 +103,48 @@ describe('a Demon in the window', () => {
     const colour = (text: string) => [...document.querySelectorAll<HTMLElement>('[style*="color"]')].find((e) => e.textContent === text)?.style.color;
     expect(lines.map(colour)).toEqual(['rgb(255, 32, 64)', 'rgb(0, 255, 148)']);
     expect(button(/^COMBAT/).textContent).toContain('2');
+  });
+});
+
+describe('an enemy Netrunner in the window (#579)', () => {
+  const VEX: EnemyRunner = { id: 'runner-1', name: '[EXAMPLE] Vex', interface: 5, hp: { current: 22, max: 30 }, status: 'active', met: 2,
+    programs: [{ id: 'p1', name: '[EXAMPLE] Mirror', type: 'defender', active: false, status: 'rezzed', rez: { current: 3, max: 7 } }] as EnemyRunner['programs'] };
+  const alone = (over: Partial<NetrunState> = {}) => dive({ floors: [{ level: '0', floor_type: 'empty', ice: [] }], netrunners: [VEX], ...over } as Partial<NetrunState>);
+
+  it('shows HP, rank, NET Actions and what they run; Zap goes at them, no Slide', async () => {
+    await show(alone());
+    const text = document.body.textContent!;
+    for (const part of ['[EXAMPLE] VexNetrunner', 'HP22 / 30', 'NET Actions3', '[EXAMPLE] Mirror 3/7']) expect(text).toContain(part);
+    expect(button(/^Slide/)).toMatchObject({ disabled: true, title: NETRUN_ERRORS.RUNNER_SLIDE });
+    api.post.mockRejectedValue(new Error('stub'));
+    await act(async () => { button(/^Zap1d6/).click(); });
+    expect(posted()).toEqual([['ice-action', { iceId: 'runner-1', action: 'zap' }]]);
+  });
+
+  it('is picked by HP, and own Black ICE still goes at the program', async () => {
+    await show(dive({ netrunners: [VEX], programs: [{ id: 'p1', name: '[EXAMPLE] Hound', type: 'black_ice', active: false, status: 'ready', rez: { current: 9, max: 9 } }] as never }));
+    api.post.mockResolvedValue({ netrun_state: dive({ netrunners: [VEX] }) });
+    await act(async () => { button(/^\[EXAMPLE\] Vex 22\/30$/).click(); });
+    await act(async () => { button(/^SEND$/).click(); });
+    expect(posted()).toEqual([['rezz-program', { programId: 'p1', iceId: 'ice-0-0' }]]);
+  });
+
+  it('alone they are a fight in which own Black ICE has nobody to go after', async () => {
+    setCatalogSnapshot({ programs: [{ name: '[EXAMPLE] Hound', type: 'black_ice', class: 'Anti-Program Black ICE', effect: 'Does 2d6 REZ to a Program.', stats: { per: 1, spd: 1, atk: 1, def: 1, rez: 9 }, cost: 1 }] } as never);
+    useCatalogStore.setState({ snapshotVersion: 'test' });
+    await show(alone({ programs: [{ id: 'p1', name: '[EXAMPLE] Hound', type: 'black_ice', active: false, status: 'ready', rez: { current: 9, max: 9 } }] as never }));
+    expect(button(/^SEND$/)).toMatchObject({ disabled: true, title: NETRUN_ERRORS.ICE_NEEDS_TARGET });
+  });
+
+  it('one who is out is no target', async () => {
+    await show(alone({ netrunners: [{ ...VEX, status: 'out' }] }));
+    expect(document.body.textContent).not.toContain('[EXAMPLE] Vex');
+  });
+
+  it('their attacks are combat lines: a hit is red, a miss green', async () => {
+    const lines = ['NETRUNNER ATTACK: V 14 (B) vs You 5 — HIT: 4 brain damage', 'NETRUNNER ZAP: V 6 vs You 13 — MISS'];
+    await show(alone({ encounter_log: lines }));
+    const colour = (text: string) => [...document.querySelectorAll<HTMLElement>('[style*="color"]')].find((e) => e.textContent === text)?.style.color;
+    expect(lines.map(colour)).toEqual(['rgb(255, 32, 64)', 'rgb(0, 255, 148)']);
   });
 });

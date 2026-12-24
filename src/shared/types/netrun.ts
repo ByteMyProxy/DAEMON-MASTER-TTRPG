@@ -18,8 +18,12 @@ export const ICE_ID_RE = new RegExp(ICE_ID_PATTERN);
 /** The Demon of a floor (#576): one at most, so the floor index names it. */
 export const DEMON_ID_PATTERN = '^demon-[0-9]{1,3}$';
 const DEMON_ID_RE = new RegExp(DEMON_ID_PATTERN);
-/** What the runner can fight: Black ICE or a Demon. */
-export const isFoeId = (v: unknown): v is string => typeof v === 'string' && (ICE_ID_RE.test(v) || DEMON_ID_RE.test(v));
+/** An enemy Netrunner in a run (#579), numbered in the order they came. */
+export const RUNNER_ID_PATTERN = '^runner-[0-9]{1,6}$';
+const RUNNER_ID_RE = new RegExp(RUNNER_ID_PATTERN);
+export const isRunnerId = (v: unknown): v is string => typeof v === 'string' && RUNNER_ID_RE.test(v);
+/** What the runner can fight: Black ICE, a Demon or an enemy Netrunner. */
+export const isFoeId = (v: unknown): v is string => typeof v === 'string' && (ICE_ID_RE.test(v) || DEMON_ID_RE.test(v) || isRunnerId(v));
 
 /** Difficulty Rating of a NET Architecture (Core PDF p.211). The numbers behind it are catalog rows, never constants. */
 export const NET_RATINGS = ['basic', 'standard', 'uncommon', 'advanced'] as const;
@@ -120,6 +124,19 @@ export interface ActiveProgram {
   sent?: { target: string; met: number };   // the enemy it hunts and its place in the Initiative Queue
 }
 
+/** An enemy Netrunner in the same Architecture (#579). Run only: they leave it when the runner does. */
+export interface EnemyRunner {
+  id: string;
+  name: string;
+  interface: number;                            // role rank 1-10
+  hp: { current: number; max: number };         // the combatant's own while `combatant` is set
+  programs: ActiveProgram[];
+  status: 'active' | 'out';                     // `out`: defeated, or left. HP 0 alone is not: they act Mortally Wounded (Core PDF p.187)
+  met: number;                                  // the place in the Initiative Queue without an Initiative of their own
+  combatant?: { encounter: string; id: string }; // their row in the combat tracker
+  acted?: string;                               // the Round they took their Turn in
+}
+
 /** A piece of cyberdeck hardware in a run (#571): never a program, so nothing in the NET can hit it. */
 export interface NetHardware {
   name: string;
@@ -145,6 +162,7 @@ export interface NetrunState {
   // New fields (added in issue #150)
   brain_damage: number;           // tally over all runs
   brain_damage_before?: number;   // the tally at jack-in, so the dive log can say what this run cost
+  netrunners?: EnemyRunner[];
   pursuing_ice: string[];         // derived from node flags: one name per pursuing active node (#369)
   scouted_floors: string[];
   visited_floors: number[];  // array indices of floors the player has physically been on

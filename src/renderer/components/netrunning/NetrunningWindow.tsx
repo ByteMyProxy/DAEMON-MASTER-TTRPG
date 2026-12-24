@@ -4,7 +4,7 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { runnerWaits, useCombatStore } from '@/state/combatStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { NETRUN_ERRORS, encounteredIce, foesInReach, huntingIce, isDemon, isLocked, standingFoe } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, activeRunners, encounteredIce, foesInReach, huntingIce, isDemon, isLocked, isRunner, standingFoe } from '@shared/netrunning/rules'
 import { DiveStatusBar } from './DiveStatusBar'
 import { FireNotice } from './FireNotice'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
@@ -96,8 +96,10 @@ export function NetrunningWindow() {
     )
   }
 
-  const foes = foesInReach(state.floors, state.current_floor)
+  const foes = foesInReach(state.floors, state.current_floor, state.netrunners)
   const target = foes.find((f) => f.id === pickedFoe) ?? foes[0] ?? null
+  // Own Black ICE is sent at Black ICE or a Demon, never at a Netrunner
+  const prey = target && !isRunner(target) ? target : foes.find((f) => !isRunner(f)) ?? null
 
   // Calculate program slots
   const slotsUsed = state.programs.reduce((sum, p) => sum + (p.status === 'destroyed' ? 0 : p.slots ?? 1), 0)
@@ -173,10 +175,10 @@ export function NetrunningWindow() {
             onRestore={() => { if (campaignId) void restorePrograms(campaignId) }}
             blocked={netBlocked}
             busy={loading}
-            prey={target}
-            fighting={rolled || huntingIce(state.programs, state.floors).length > 0}
+            prey={prey}
+            fighting={rolled || activeRunners(state.netrunners).length > 0 || huntingIce(state.programs, state.floors).length > 0}
             enemyName={(id) => standingFoe(state.floors, id)?.name}
-            onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on, target?.id) }}
+            onSwitch={(id, on) => { if (campaignId) void switchProgram(campaignId, { id }, on, prey?.id) }}
             slotsUsed={slotsUsed}
             totalSlots={state.deck_slots}
           />
@@ -187,7 +189,7 @@ export function NetrunningWindow() {
           <FoePicker foes={foes} target={target} onPick={setPickedFoe} />
           <ICEEncounterPanel
             ice={target}
-            isPursuing={target !== null && !isDemon(target) && target.pursuing === true}
+            isPursuing={target !== null && !isDemon(target) && !isRunner(target) && target.pursuing === true}
             lastRoll={lastRoll}
           />
           <div className="h-px bg-[#152233]" />

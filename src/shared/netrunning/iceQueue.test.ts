@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { depthDelta, encounteredIce, iceQueue, isLocked } from './rules';
-import type { NetFloor } from '../types/netrun';
+import { depthDelta, encounteredIce, foesInReach, iceQueue, isLocked, topMet, unrolledRunners } from './rules';
+import { isFoeId, type EnemyRunner, type NetFloor } from '../types/netrun';
 
 const ice = (id: string, met?: number, status = 'active') => ({ id, name: `[EXAMPLE] ${id}`, status, met });
 const floors = [{ ice: [ice('a', 2), ice('gone', 4, 'derezzed'), ice('unseen')] }, { ice: [ice('b', 1), ice('c', 3)] }] as unknown as NetFloor[];
@@ -33,5 +33,24 @@ describe('depthDelta and isLocked (#569)', () => {
   it('a lock holds before its Turn is reached', () => {
     const at = (turn_number: number) => isLocked({ turn_number, status_effects: [{ type: 'movement_locked', value: 1, expires_turn: 3, source: 'k' }] });
     expect([at(2), at(3)]).toEqual([true, false]);
+  });
+});
+
+describe('enemy Netrunners (#579)', () => {
+  const runner = (n: number, over: Partial<EnemyRunner> = {}): EnemyRunner =>
+    ({ id: `runner-${n}`, name: `[EXAMPLE] R${n}`, interface: 4, hp: { current: 0, max: 30 }, programs: [], status: 'active', met: 3 + n, ...over });
+  it('are in reach from anywhere, after Black ICE, at 0 HP too; those who are out are not', () => {
+    expect(foesInReach(floors, 0, [runner(1), runner(2, { status: 'out' })]).map((f) => f.id)).toEqual(['a', 'unseen', 'runner-1']);
+    expect(topMet({ floors, programs: [], netrunners: [runner(2, { status: 'out' })] })).toBe(5);
+  });
+  it('without an Initiative of their own they are in the queue with the Black ICE', () => {
+    const all = [runner(1), runner(2, { combatant: { encounter: 'e', id: 'x' } }), runner(3, { combatant: { encounter: 'e', id: 'y' } })];
+    const left = unrolledRunners(all, [{ id: 'x', initiative: 12 }, { id: 'y', initiative: null }]);
+    expect(left.map((r) => r.id)).toEqual(['runner-1', 'runner-3']);
+    expect(iceQueue(floors, 15, [], left).map((r) => r.id)).toEqual(['runner-3', 'runner-1', 'c', 'a', 'b']);
+  });
+  it('have an id of their own kind', () => {
+    expect(['runner-1', 'runner-123456'].every(isFoeId)).toBe(true);
+    expect(['runner-', 'runner-1234567', 'runner-1\n', 'Runner-1', 7].some(isFoeId)).toBe(false);
   });
 });
