@@ -782,7 +782,7 @@ describe('own Black ICE against them (#580, Core PDF p.206-208, FAQ p.9)', () =>
     await burning(2.5);
     const s = await service.endTurn(id, seq(...MISSES, ...MISSES, ...MISSES));
     expect(s.netrunners![0].hp.current).toBe(28);
-    expect((await service.endDive(id)).encounter_log.at(-1)).toContain('burns on');
+    expect((await service.jackOutUnsafe(id, seq())).encounter_log.join('\n')).toContain('burns on');
   });
 
   it('a combatant takes it on their row, also when it throws them out', async () => {

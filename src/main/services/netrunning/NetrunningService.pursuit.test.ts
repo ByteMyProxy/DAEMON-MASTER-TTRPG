@@ -599,11 +599,9 @@ describe('ICE identity and pursuit (#369)', () => {
       expect(effectsOf(ctx)).toHaveLength(20);
     });
 
-    it('M4: a capped dive can always be left: unsafe and safe jack-out and end dive all succeed', async () => {
+    it('M4: a capped dive can always be left: unsafe and safe jack-out both succeed', async () => {
       const unsafe = await cappedDive(true);
       expect((await service.jackOutUnsafe(unsafe.id)).active).toBe(false);
-      const ended = await cappedDive(true);
-      expect((await service.endDive(ended.id)).active).toBe(false);
       const safe = await cappedDive(true);
       expect((await service.jackOutSafe(safe.id)).active).toBe(false);
     });

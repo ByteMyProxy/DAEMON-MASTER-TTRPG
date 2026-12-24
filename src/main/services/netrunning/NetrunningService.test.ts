@@ -347,7 +347,7 @@ describe('NetrunningService', () => {
       expect(state.floors[1].ice).toHaveLength(0);
     });
 
-    it('should end dive', async () => {
+    it('an unsafe Jack Out ends the dive', async () => {
       const campaign = await createCampaign();
 
       (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockRejectedValue(
@@ -355,10 +355,10 @@ describe('NetrunningService', () => {
       );
 
       await freshDive(service, TEST_DIR, campaign.id);
-      const endedState = await service.endDive(campaign.id);
+      const endedState = await service.jackOutUnsafe(campaign.id);
 
       expect(endedState.active).toBe(false);
-      expect(endedState.encounter_log).toContain('Dive ended');
+      expect(endedState.encounter_log).toContain('Jacked out (unsafe).');
     });
   });
 

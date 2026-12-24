@@ -51,6 +51,6 @@ describe.skipIf(!RUN_LIVE)('NetrunningService Integration', () => {
     const run = await freshDive(service, dir, id, 'live');
     expect(run.floor_count).toBe(2);
     expect((await service.moveFloor(id, 'up')).current_floor).toBe(1);
-    expect((await service.endDive(id)).active).toBe(false);
+    expect((await service.jackOutUnsafe(id)).active).toBe(false);
   }, 120_000); // the Claude CLI is slow
 });

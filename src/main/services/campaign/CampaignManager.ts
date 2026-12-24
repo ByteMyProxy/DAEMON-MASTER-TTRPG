@@ -14,6 +14,17 @@ import { mirrorVitals, overlayAuthoritativeCharacterFields } from '../../utils/c
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
 
+/**
+ * What belongs to the character that leaves: their run (#566: its hits take programs away), their old loadout, the Meat Action
+ * of their Turn, and the Defenses they countered (their Agent, not the next character's, controls those).
+ */
+function dropCharacterState(state: WorldState): void {
+  delete state.netrun_state;
+  delete state.cyberdeck_loadout;
+  delete state.meat_turn_key;
+  if (state.defenses) state.defenses = state.defenses.map(({ countered: _countered, ...d }) => d);
+}
+
 export class CampaignManager {
   private db: DatabaseService;
   private dataDir: string;
@@ -243,8 +254,7 @@ export class CampaignManager {
         wsPath,
         (state) => {
           state.character = character;
-          delete state.netrun_state; // #566: a run belongs to the character that jacked in; its hits take programs away
-          delete state.cyberdeck_loadout;
+          dropCharacterState(state);
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
@@ -281,8 +291,7 @@ export class CampaignManager {
           wsPath,
           (state) => {
             state.character = null;
-            delete state.netrun_state;
-            delete state.cyberdeck_loadout;
+            dropCharacterState(state);
             return state;
           },
           CampaignManager.DEFAULT_WORLD_STATE,
@@ -330,8 +339,7 @@ export class CampaignManager {
         wsPath,
         (state) => {
           state.character = null;
-          delete state.netrun_state;
-          delete state.cyberdeck_loadout;
+          dropCharacterState(state);
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,

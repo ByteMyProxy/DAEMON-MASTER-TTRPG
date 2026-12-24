@@ -89,6 +89,42 @@ describe('installing and passing hours', () => {
     expect((await sell(s.wall)).status).toBe(200);
   });
 
+  it('no surgery on cyberware while jacked in: it could take the deck out of the arm', async () => {
+    const s = await scene();
+    const link = inventoryService.getInventory(s.character).find((r) => r.item_category === 'cyberware' && r.equipped === 1)!.id;
+    const work = (what: string) => request(app).post(`/api/inventory/${s.character}/cyberware/${link}/${what}`).send({});
+    await netrunningService.saveArchitecture(s.id, 'net', [{ level: '0', floor_type: 'empty', ice: [] }]);
+    await netrunningService.jackIn(s.id, 'net', s.deck);
+    for (const what of ['uninstall', 'medical-grade']) {
+      const res = await work(what);
+      expect([res.status, res.body.error]).toEqual([409, DECK_ERRORS.SURGERY_IN_RUN]);
+    }
+    await netrunningService.jackOutUnsafe(s.id);
+    expect((await work('uninstall')).status).toBe(200);
+  });
+
+  it('another character starts without the Meat Action and the countered Defenses of the last one', async () => {
+    const s = await scene();
+    const file = path.join(getDataDir(), 'campaigns', s.id, 'world-state.json');
+    const world = async () => JSON.parse(await fs.readFile(file, 'utf8'));
+    const defense = { architecture: 'net', id: 'def-1-0', level: '1', name: '[EXAMPLE] Turret', kind: 'emplaced', off: true };
+    const leave = async () => fs.writeFile(file, JSON.stringify({ ...await world(), meat_turn_key: 'x:1', defenses: [{ ...defense, countered: true }] }));
+    await leave();
+    await campaignManager.unassignCharacter(s.id);
+    expect(await world()).toMatchObject({ character: null, defenses: [defense] });
+    expect(JSON.stringify(await world())).not.toMatch(/countered|meat_turn_key/);
+    await leave();
+    await campaignManager.assignCharacter(s.id, SHEET as never);
+    expect((await world()).defenses).toEqual([defense]);
+    expect(await world()).not.toHaveProperty('meat_turn_key');
+  });
+
+  it('a character that plays in a campaign cannot be deleted from the library', async () => {
+    const s = await scene();
+    expect((await request(app).delete(`/api/characters/${s.character}`)).status).toBe(404);
+    expect(inventoryService.getInventory(s.character).length).toBeGreaterThan(0);
+  });
+
   it('a rest finishes everything', async () => {
     const s = await scene();
     await s.call('install', { deckId: s.deck });
