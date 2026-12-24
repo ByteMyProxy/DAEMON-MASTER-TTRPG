@@ -9,6 +9,8 @@ import { useCatalogStore } from '@/state/catalogStore'
 import { useInventoryRows } from '@/lib/useInventoryRows'
 import { jackInDecks, programOfRow, toDeckRows } from '@/components/character/tabs/deckView'
 import { architectureFollowUp } from '@/state/netrunErrors'
+import { useInventoryStore } from '@/state/inventoryStore'
+import { ArchitectureShop } from './ArchitectureShop'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
 import { catalogIceStatsComplete } from '@shared/data/iceStats'
@@ -70,6 +72,9 @@ export function ArchitectureGeneratorWindow() {
 
   // Dive state
   const [selectedArchitecture, setSelectedArchitecture] = useState('')
+  const [shopOpen, setShopOpen] = useState(false)
+  // One that was paid for takes a second click
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [pickedDeck, setPickedDeck] = useState<string>('')
   // A pick that is no longer owned is dropped; without decks no name is sent and the server decides.
   const selectedDeck = (cyberdecks.find((d) => d.id === pickedDeck) ?? cyberdecks[0])?.id
@@ -176,6 +181,7 @@ export function ArchitectureGeneratorWindow() {
                           <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: outcomeDot, flexShrink: 0, display: 'inline-block' }} />
                         )}
                         <span className="truncate">{arch.display ?? arch.name}</span>
+                        {arch.owned && <span className="shrink-0 text-[10px] text-[#00FF94]">yours{arch.portable ? ', portable' : ''}</span>}
                         <span className="ml-auto shrink-0 text-[10px] uppercase tracking-[0.1em] text-[#4A7A9A]">{arch.difficulty ?? DEFAULT_NET_RATING}</span>
                         {arch.dive_count > 0 && (
                           <span className="shrink-0 text-[10px] px-1 rounded-sm" style={{ backgroundColor: 'rgba(0,191,255,0.08)', color: '#4A7A9A' }}>
@@ -186,16 +192,18 @@ export function ArchitectureGeneratorWindow() {
                     </button>
                     <button
                       onClick={() => {
+                        if (arch.owned && confirmDelete !== arch.name) { setConfirmDelete(arch.name); return }
+                        setConfirmDelete(null)
                         if (selectedArchitecture === arch.name) setSelectedArchitecture('')
                         void deleteArchitecture(campaignId, arch.name)
                       }}
-                      title="Delete architecture"
+                      title={arch.owned ? 'Delete architecture. You paid for it, and nothing is paid back' : 'Delete architecture'}
                       className="px-1.5 py-1.5 rounded-sm text-xs transition-colors"
                       style={{ color: '#4A7A9A', border: '1px solid #152233', backgroundColor: 'transparent' }}
                       onMouseEnter={(e) => { e.currentTarget.style.color = '#FF2040'; e.currentTarget.style.borderColor = '#FF2040'; }}
                       onMouseLeave={(e) => { e.currentTarget.style.color = '#4A7A9A'; e.currentTarget.style.borderColor = '#152233'; }}
                     >
-                      ✕
+                      {confirmDelete === arch.name ? 'Delete yours?' : '✕'}
                     </button>
                   </div>
                 )
@@ -270,6 +278,25 @@ export function ArchitectureGeneratorWindow() {
           >
             Generate
           </button>
+        </div>
+
+        {/* #585: one of the character's own */}
+        <div>
+          <button
+            type="button" aria-expanded={shopOpen} onClick={() => setShopOpen((o) => !o)}
+            className="w-full text-left text-[11px] text-[#4A7A9A] tracking-[0.15em] uppercase mb-2 font-['Rajdhani',sans-serif] font-semibold"
+          >
+            {shopOpen ? '▾' : '▸'} Buy your own
+          </button>
+          {shopOpen && (
+            <ArchitectureShop
+              key={campaignId} campaignId={campaignId} characterId={characterId}
+              onBought={(name) => {
+                setSelectedArchitecture(name)
+                if (characterId) void useInventoryStore.getState().refreshBalance(characterId)
+              }}
+            />
+          )}
         </div>
 
         {/* Floor Preview */}

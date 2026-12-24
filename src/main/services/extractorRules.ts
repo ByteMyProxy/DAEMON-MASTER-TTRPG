@@ -65,8 +65,8 @@ const LIFEPATH_ROLL_RE = /\broll[ \t]{1,3}1d(?:6|10)\b/i;
 const SITUATIONAL_HEADING_RE = /^#{1,6}[^\n]{0,80}\bmodifier examples?\b/i;
 /** #484 document and chunk evidence: the header of a role STAT table (`Roll`, `INT`, `REF`, ...). Anchored, bounded. */
 const ROLE_STAT_HEADER_RE = /^\|[ \t]{0,40}Roll[ \t]{0,40}\|[ \t]{0,40}INT[ \t]{0,40}\|[ \t]{0,40}REF[ \t]{0,40}\|/i;
-/** #573 document and chunk evidence: the header of a NET Architecture table (Core PDF p.211-212). Anchored, bounded. */
-const NET_TABLE_HEADER_RE = /^\|[^\n]{0,200}\b(?:Standard Difficulty|Lobby Floor|Standard Floor)\b/i;
+/** #573 document and chunk evidence: the header of a NET Architecture table (Core PDF p.211-212) or of its prices (#585, p.218-219). Anchored, bounded. */
+const NET_TABLE_HEADER_RE = /^\|[^\n]{0,200}\b(?:Standard Difficulty|Lobby Floor|Standard Floor|Cost per Floor|DV to Beat Feature|DV to Counter with)\b/i;
 /** #582 the same for a Defense table (p.214-216); Docling pads its cells to the widest one. */
 const DEFENSE_TABLE_HEADER_RE = /^\|[ \t]{0,40}Type\b[^|\n]{0,200}\|[ \t]{0,40}Description\b[^|\n]{0,2000}\|[ \t]{0,40}Default Trigger\b/i;
 /** #468 a signed integer cell; U+2212 minus and U+2013 en dash count as minus. */

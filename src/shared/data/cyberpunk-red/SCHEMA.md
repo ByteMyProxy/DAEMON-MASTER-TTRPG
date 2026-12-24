@@ -358,14 +358,18 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 
 ## NET Architecture (`net-architecture`, extracted, #573)
 
-**No rows ship.** The three tables that build a NET Architecture (Core Rulebook PDF p.211-212) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getNetArchitecture()` in `GameDataService` (server) and `GameDataLoader` (renderer).
+**No rows ship.** The three tables that build a NET Architecture (Core Rulebook PDF p.211-212), its Defenses and its prices are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getNetArchitecture()` in `GameDataService` (server) and `GameDataLoader` (renderer).
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `name` | string | Yes | Set in code, unique per row (the correction key) |
-| `kind` | string | Yes | `difficulty`, `lobby` or `body`; or a Defense (#582): `active`, `emplaced`, `environmental` (`NET_ARCHITECTURE_KINDS`) |
+| `kind` | string | Yes | `difficulty`, `lobby` or `body`; or a Defense (#582): `active`, `emplaced`, `environmental`; or a price (#585): `price-floors`, `price-feature`, `price-defense` (`NET_ARCHITECTURE_KINDS`) |
 | `rating` | string | `difficulty`, `body` | `basic`, `standard`, `uncommon` or `advanced` (`NET_RATINGS`) |
-| `dv` | integer 1-30 | `difficulty` only | The DV of every Password, File and Control Node of that rating |
+| `dv` | integer 1-30 | `difficulty`, `price-feature`, `price-defense` | The DV of every Password, File and Control Node of that rating; the DV a price is for (a Defense: to counter it) |
+| `min_floors`, `max_floors` | integer 1-30 | `price-floors` | The floor counts this price per floor is for |
+| `portable` | boolean | `price-floors` | Whether the server can be carried |
+| `max_control_nodes` | integer 0-30 | No | `price-floors`: absent where the book prints no maximum |
+| `cost` | integer 1-1,000,000 | prices | In eurobucks: per floor, per Password/File/Control Node, per Defense |
 | `rank` | integer 1-10 | `difficulty` only | The Interface rank with a fighting chance |
 | `risky_rank` | integer 1-10 | No | `difficulty` only: this rank or lower may die in there; absent where the book prints none |
 | `roll` | integer | `lobby` 1-6, `body` 3-18 | The die result |
@@ -376,10 +380,11 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 | `source` | string | No | Set by `GameDataService` at load |
 
 - **Defenses** (#582, p.214-217, printed again on p.374-376): one row per Defense, its `kind` from the heading above the table, its name as printed, from the first table with a usable row. The texts are read at use time only (`src/shared/netrunning/defenseStats.ts`), so a fix there needs no re-extraction.
+- **Prices** (#585, p.218-219, printed again on p.373-374): a row is read by what its cells say, not by their column, because Docling shifts them; a table with a row that is not clear is left out whole and its other copy is tried. Read by `readShopPrices` (`src/shared/netrunning/architecturePrice.ts`).
 - **No LLM**: `parseNetArchitectureTables` (`src/main/services/netTables.ts`) takes a table by its exact header. A missing row, column or cell, or a cell of another form leaves the whole table out.
-- **Completeness (Core only)**: fewer than 92 rows (4 + 6 + 64 + 18 Defenses) gives `status: suspicious`.
-- **Precedence**: the first source per `kind|rating|roll` wins.
-- **Existing installs**: `UPGRADE_VERSION` 12 re-extracts this category for the Core Rulebook when its file has no `net-architecture` metadata entry, 13 when it has rows but no Defense (no LLM call).
+- **Completeness (Core only)**: fewer than 103 rows (4 + 6 + 64 + 18 Defenses + 11 prices) gives `status: suspicious`.
+- **Precedence**: the first source per `kind|rating|roll` wins (prices: per kind and first floor count or DV).
+- **Existing installs**: `UPGRADE_VERSION` 12 re-extracts this category for the Core Rulebook when its file has no `net-architecture` metadata entry, 13 when it has rows but no Defense, 14 when it has rows but no prices (no LLM call).
 
 ---
 

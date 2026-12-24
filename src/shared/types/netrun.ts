@@ -311,6 +311,8 @@ export interface ArchitectureFile {
   difficulty?: NetRating;    // absent on files from before #573: DEFAULT_NET_RATING
   floors: NetFloor[];
   viruses?: PlantedVirus[];  // gone when the floors are generated or imported anew
+  /** #585: bought by this character; it cannot be generated or imported over. */
+  owned?: { character_id: string; price: number; portable: boolean };
   dive_logs: DiveLogEntry[];
   player_notes: string;      // markdown, free-form, per-architecture
 }
@@ -321,6 +323,9 @@ export interface ArchitectureListEntry {
   associated_npc?: string;
   location?: string;
   difficulty?: NetRating;
+  /** The campaign's character bought it (#585). `portable`: its server can be carried. */
+  owned?: true;
+  portable?: boolean;
   /** For the GM, who decides which Password the runner knows. */
   passwords?: { level: string; known: boolean }[];
   /** For the GM, who brings them into play (#581). */

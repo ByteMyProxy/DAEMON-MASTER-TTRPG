@@ -4,7 +4,7 @@
  * completely gives no rows, it is never repaired (#252).
  */
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
-import { NET_LOBBY_ROLLS, NET_BODY_ROLL, meaningNameKey, type NetArchitectureRow, type NetDefenseRow } from '../../shared/types/gamedata.js';
+import { NET_LOBBY_ROLLS, NET_BODY_ROLL, meaningNameKey, type NetArchitectureRow, type NetDefenseRow, type NetPriceFloorsRow, type NetPriceRow } from '../../shared/types/gamedata.js';
 import { NET_RATINGS, type DefenseKind, type NetRating } from '../../shared/types/netrun.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
@@ -54,6 +54,59 @@ function bodyRows(header: readonly string[], body: readonly string[][]): NetArch
   }));
 }
 
+/** `1,000eb`, also behind other text in the same cell (Docling merges columns). */
+const PRICE_RE = /(?<![\d,])(\d{1,3}(?:,\d{3}){1,2}|\d{1,7}) ?eb\b/gi;
+const RANGE_CELL_RE = /^(\d{1,2}) ?(?:to|-|\u2013) ?(\d{1,2})$/i;
+const COUNT_CELL_RE = /^(?:\d{1,2}|N\/A)$/i;
+
+/** The one price of a row and what else its cells say, wherever in the row they stand; undefined without exactly one price. */
+function pricedRow(cells: readonly string[]): { cost: number; rest: string[] } | undefined {
+  const prices = cells.flatMap((c) => [...c.matchAll(PRICE_RE)].map((m) => Number(m[1].replaceAll(',', ''))));
+  if (prices.length !== 1) return undefined;
+  const rest = cells.map((c) => c.replace(PRICE_RE, ' ').replace(/\([^()]{1,30}\)/g, ' ').replace(/\s+/g, ' ').trim()).filter((c) => c !== '');
+  return { cost: prices[0], rest };
+}
+
+/** The one entry that has this form. */
+const single = (list: readonly string[], re: RegExp): string | undefined => {
+  const found = list.filter((c) => re.test(c));
+  return found.length === 1 ? found[0] : undefined;
+};
+
+/** #585: the price per floor, a row per band of floor counts; the bands follow on each other. */
+function floorPriceRows(body: readonly string[][]): NetArchitectureRow[] {
+  const rows = body.map((cells): NetPriceFloorsRow | undefined => {
+    const { cost, rest } = pricedRow(cells) ?? { cost: 0, rest: [] };
+    const range = RANGE_CELL_RE.exec(single(rest, RANGE_CELL_RE) ?? '');
+    const portable = single(rest, /^(?:yes|no)$/i);
+    const nodes = single(rest, COUNT_CELL_RE);
+    if (rest.length !== 3 || !range || portable === undefined || nodes === undefined) return undefined;
+    return {
+      name: `NET Architecture of ${range[1]} to ${range[2]} floors, price per floor`, kind: 'price-floors', min_floors: Number(range[1]), max_floors: Number(range[2]),
+      portable: /^yes$/i.test(portable), cost, ...(NONE_CELL_RE.test(nodes) ? {} : { max_control_nodes: Number(nodes) }),
+    };
+  });
+  return rows.every((r, i): r is NetPriceFloorsRow => r !== undefined && (i === 0 || r.min_floors === rows[i - 1]!.max_floors + 1)) ? rows : [];
+}
+
+/** #585: a price per DV, the DVs rising. */
+function dvPriceRows(kind: NetPriceRow['kind'], body: readonly string[][]): NetArchitectureRow[] {
+  const rows = body.map((cells): NetPriceRow | undefined => {
+    const { cost, rest } = pricedRow(cells) ?? { cost: 0, rest: [] };
+    const dv = rest.length === 1 ? DV_CELL_RE.exec(rest[0])?.[1] : undefined;
+    if (dv === undefined) return undefined;
+    return { name: kind === 'price-feature' ? `Password, File or Control Node with DV${dv}, price` : `Defense countered at DV${dv}, price`, kind, dv: Number(dv), cost };
+  });
+  return rows.every((r, i): r is NetPriceRow => r !== undefined && (i === 0 || r.dv > rows[i - 1]!.dv)) ? rows : [];
+}
+
+const PRICE_TABLES: ReadonlyMap<string, (body: readonly string[][]) => NetArchitectureRow[]> = new Map([
+  ['numberoffloors|maximumcontrolnodes|portable|costperfloor', floorPriceRows],
+  ['netrunnerdvtobeatfeature|cost', (body: readonly string[][]) => dvPriceRows('price-feature', body)],
+  ['dvtocounterwithelectronicssecuritytech|cost', (body: readonly string[][]) => dvPriceRows('price-defense', body)],
+  ['dvtocounterwithelectronicssecuritytech|price', (body: readonly string[][]) => dvPriceRows('price-defense', body)],
+]);
+
 const DEFENSE_HEADING_RE = /^#{1,6} [^A-Za-z]{0,10}(active|emplaced|environmental) defenses\s*$/i;
 const HEADING_MAX_CHARS = 200;
 const DEFENSE_HEADER = ['type', 'description', 'defaulttrigger', 'data'];
@@ -84,7 +137,7 @@ function defenseRows(table: readonly string[], kind: DefenseKind): NetDefenseRow
 }
 
 /**
- * Rows of the three building tables, each kind from the first table of its shape that was read completely. The header decides
+ * Rows of the three building tables and the three price tables (#585, p.218-219, printed again on p.373-374), each kind from the first table of its shape that was read completely. The header decides
  * which one a table is; a missing row, column or cell, or a cell of another form leaves the whole table out. After them the
  * Defenses (#582), each from the first table that has a usable row for it (the book prints them twice).
  */
@@ -118,8 +171,9 @@ export function parseNetArchitectureTables(markdown: string): NetArchitectureRow
     const first = letters(header[0]);
     const rows = first === '' ? difficultyRows(header, body)
       : first === 'roll' ? lobbyRows(header, body)
-      : first === 'roll3d6' ? bodyRows(header, body) : [];
+      : first === 'roll3d6' ? bodyRows(header, body)
+      : PRICE_TABLES.get(header.map(letters).join('|'))?.(body) ?? [];
     if (rows.length > 0 && !found.has(rows[0].kind) && rows.every(CATALOG_VALIDATORS['net-architecture'])) found.set(rows[0].kind, rows);
   }
-  return [...(['difficulty', 'lobby', 'body'] as const).flatMap((kind) => found.get(kind) ?? []), ...defenses.values()];
+  return [...(['difficulty', 'lobby', 'body', 'price-floors', 'price-feature', 'price-defense'] as const).flatMap((kind) => found.get(kind) ?? []), ...defenses.values()];
 }

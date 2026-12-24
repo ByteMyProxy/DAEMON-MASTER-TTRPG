@@ -1329,6 +1329,11 @@ export class CombatService {
     });
   }
 
+  /** #585: money of a character for a service without an inventory of its own; throws when there is too little. Returns the new balance. */
+  adjustMoney(characterId: string, amount: number, description: string, type: 'purchase' | 'adjustment'): number {
+    return this.inventoryService.adjustBalance(characterId, amount, description, type);
+  }
+
   /** #579: damage in the NET to an NPC of the active encounter (`direct`: a burning cyberdeck), inside the caller's transaction. Returns the HP left. */
   netHitNpc(campaignId: string, combatantId: string, amount: number, kind: 'brain' | 'direct'): number {
     return this.encounters.withActiveNpc(campaignId, combatantId, (target) => {

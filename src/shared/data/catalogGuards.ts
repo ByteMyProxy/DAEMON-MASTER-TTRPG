@@ -486,9 +486,12 @@ const NET_ARCHITECTURE_KEYS: ReadonlyMap<unknown, ReadonlySet<string>> = new Map
   ['lobby', new Set(['name', 'kind', 'source', 'roll', 'text'])],
   ['body', new Set(['name', 'kind', 'source', 'rating', 'roll', 'text'])],
   ...DEFENSE_KINDS.map((kind) => [kind, new Set(['name', 'kind', 'source', 'description', 'trigger', 'data'])] as const),
+  ['price-floors', new Set(['name', 'kind', 'source', 'min_floors', 'max_floors', 'portable', 'cost', 'max_control_nodes'])],
+  ['price-feature', new Set(['name', 'kind', 'source', 'dv', 'cost'])],
+  ['price-defense', new Set(['name', 'kind', 'source', 'dv', 'cost'])],
 ]);
 /** #573: caps of a NET Architecture row (invented; the book's values stay well inside them). */
-export const NET_ARCHITECTURE_LIMITS = { dvMin: 1, dvMax: 30, rankMax: 10, textMax: 100, descriptionMax: 2000, cellMax: 500 } as const;
+export const NET_ARCHITECTURE_LIMITS = { dvMin: 1, dvMax: 30, rankMax: 10, textMax: 100, descriptionMax: 2000, cellMax: 500, floorsMax: 30, costMax: 1_000_000 } as const;
 
 // #573: own keys are an allowlist per kind, as for role templates.
 function isNetArchitectureRow(i: unknown): i is CatalogItemMap['net-architecture'] {
@@ -500,6 +503,11 @@ function isNetArchitectureRow(i: unknown): i is CatalogItemMap['net-architecture
   if ((DEFENSE_KINDS as readonly unknown[]).includes(i.kind)) {
     return keyStr(i.description, L.descriptionMax) && keyStr(i.data, L.cellMax) && (i.trigger === undefined || keyStr(i.trigger, L.cellMax));
   }
+  if (i.kind === 'price-floors') {
+    return intIn(i.min_floors, 1, L.floorsMax) && intIn(i.max_floors, i.min_floors as number, L.floorsMax) && typeof i.portable === 'boolean' &&
+      intIn(i.cost, 1, L.costMax) && (i.max_control_nodes === undefined || intIn(i.max_control_nodes, 0, L.floorsMax));
+  }
+  if (i.kind === 'price-feature' || i.kind === 'price-defense') return intIn(i.dv, L.dvMin, L.dvMax) && intIn(i.cost, 1, L.costMax);
   if (i.kind !== 'lobby' && !isNetRating(i.rating)) return false;
   if (i.kind === 'difficulty') {
     return intIn(i.dv, L.dvMin, L.dvMax) && intIn(i.rank, 1, L.rankMax) &&

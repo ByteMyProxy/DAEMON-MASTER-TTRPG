@@ -41,6 +41,7 @@ import {
 import { carriedOption, defenseRow, isDefenseRow, loadoutOptions, readArea, readArm, readDefenseRow, readTrap, type ArmLookup, type DefenseArm, type TrapEffect } from '../../../shared/netrunning/defenseStats.js';
 import { ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { demonComplete, demonRow, readDemon } from '../../../shared/netrunning/demons.js';
+import { SHOP_ERRORS, quoteArchitecture, readShopFloors, readShopPrices, shopToFloors } from '../../../shared/netrunning/architecturePrice.js';
 import { readNetTables, rollFloors, rollShape, type RolledFloor } from '../../../shared/netrunning/architecture.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
@@ -650,6 +651,45 @@ export class NetrunningService {
     });
   }
 
+  /**
+   * #585: a NET Architecture of the character's own (Core PDF p.218-219, p.373-374), priced from the imported rulebook. `total` is
+   * what the player was shown; anything else is refused. The charge and the new file go together: when the file cannot be
+   * written, the money is booked back.
+   */
+  async buyArchitecture(campaignId: string, name: string, design: unknown, total: number): Promise<{ balance: number }> {
+    await this.validateCampaign(campaignId);
+    name = this.validateArchitectureName(name);
+    const wanted = readShopFloors(design);
+    if (!wanted) throw new ValidationError(SHOP_ERRORS.DESIGN);
+    const rows = this.gameDataService.getNetArchitecture();
+    const prices = readShopPrices(rows);
+    if (!prices) throw new ConflictError(SHOP_ERRORS.NO_PRICES);
+    const quote = quoteArchitecture(wanted, prices, { programs: this.programRows(), rows, arms: this.armLookup() });
+    if ('problem' in quote) throw new ConflictError(quote.problem);
+    if (quote.total !== total) throw new ConflictError(SHOP_ERRORS.PRICE_CHANGED);
+    // The owner set the Passwords, so they open without a roll
+    const floors = this.parseGMFloors(shopToFloors(wanted, rows)).map((f) => (f.floor_type === 'password' ? { ...f, password_known: true as const } : f));
+
+    const paid: { by?: string; balance: number } = { balance: 0 };
+    const label = `NET Architecture ${name}`;
+    try {
+      await this.editArchitecture(campaignId, name, (old) => {
+        if (old) throw new ConflictError(SHOP_ERRORS.NAME_TAKEN);
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        if (!characterId) throw new ConflictError(SHOP_ERRORS.NO_CHARACTER);
+        paid.balance = this.combatService.adjustMoney(characterId, -quote.total, label, 'purchase');
+        paid.by = characterId;
+        return { owned: { character_id: characterId, price: quote.total, portable: quote.portable }, floors, dive_logs: [], player_notes: '' };
+      });
+    } catch (error) {
+      if (paid.by) this.combatService.adjustMoney(paid.by, quote.total, `Refund: ${label}`, 'adjustment');
+      throw error;
+    }
+    // What an Architecture of that name left behind in Meatspace; the purchase itself is done
+    await this.dropDefenses(campaignId, name).catch(() => { console.error('[netrunning] older Defenses not cleared after a purchase'); });
+    return { balance: paid.balance };
+  }
+
   private normalizeNetrunState(raw: Record<string, unknown>): NetrunState {
     // Destructure out legacy fields that were renamed so they don't survive into the schema-validated write
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -744,6 +784,8 @@ export class NetrunningService {
       if (!iceReadable(row) || !catalogIceStatsComplete(row?.stats)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     }
 
+    if (name && (await this.loadArchitectureFile(campaignId, name))?.owned) throw new ConflictError(SHOP_ERRORS.OWNED);
+
     const rolled = rollFloors(tables, rollShape(rng, floor_count), rng);
     const dressed = await this.dress(rolled, sanitizedContext);
     const floors = this.normalizeFloors(rolled.map(({ level, floor_type, dv, ice }) => ({
@@ -816,6 +858,7 @@ Every File and Control Node needs a reason to exist in this place.`;
 
     // Fields the caller does not give keep their stored value (meta, rating, dive logs, notes)
     await this.editArchitecture(campaignId, name, (old) => {
+      if (old?.owned) throw new ConflictError(SHOP_ERRORS.OWNED); // paid for (#585)
       const archMeta = meta?.arch_meta ?? old?.meta;
       const difficulty = meta?.difficulty ?? old?.difficulty;
       return {
@@ -857,7 +900,9 @@ Every File and Control Node needs a reason to exist in this place.`;
       };
     }
     const archFile = raw as ArchitectureFile;
+    const { character_id, price, portable } = (archFile.owned ?? {}) as Partial<NonNullable<ArchitectureFile['owned']>>;
     return {
+      ...(typeof character_id === 'string' && Number.isSafeInteger(price) && typeof portable === 'boolean' ? { owned: { character_id, price: price as number, portable } } : {}),
       ...(archFile.meta !== undefined ? { meta: archFile.meta } : {}),
       ...(isNetRating(archFile.difficulty) ? { difficulty: archFile.difficulty } : {}),
       ...(archFile.viruses === undefined ? {} : { viruses: readViruses(archFile.viruses) }),
@@ -3941,6 +3986,7 @@ Every File and Control Node needs a reason to exist in this place.`;
   async listArchitecturesWithMeta(campaignId: string): Promise<ArchitectureListEntry[]> {
     await this.validateCampaign(campaignId);
     const names = await this.listArchitectures(campaignId);
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     const results: ArchitectureListEntry[] = [];
     for (const name of names) {
       if (!NetrunningService.ARCH_NAME_REGEX.test(name)) continue;
@@ -3957,6 +4003,7 @@ Every File and Control Node needs a reason to exist in this place.`;
           ...(archFile?.meta?.associated_npc  ? { associated_npc: archFile.meta.associated_npc } : {}),
           ...(archFile?.meta?.location        ? { location: archFile.meta.location }              : {}),
           ...(archFile?.difficulty            ? { difficulty: archFile.difficulty }               : {}),
+          ...(archFile?.owned && archFile.owned.character_id === characterId ? { owned: true as const, portable: archFile.owned.portable } : {}),
           ...(passwords.length > 0            ? { passwords }                                     : {}),
           ...(defenses.length > 0             ? { defenses }                                      : {}),
           ...(last                            ? { cloak_dv: last.active_cloak_dv ?? null }        : {}),
