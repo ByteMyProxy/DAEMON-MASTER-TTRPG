@@ -428,6 +428,12 @@ describe('GM netrun fences (#652)', () => {
     ].map(([p, body]) => [`/api/netrunning/${p as string}/${A}`, body]));
   });
 
+  it('#574: a virus_offer without a payload does nothing and does not throw', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await dispatchNetrunAction(A, { action: 'virus_offer' } as never);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it('a refused ice_combat post re-reads the dive, injects no chip and does not reject', async () => {
     const state = dive();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

@@ -124,8 +124,8 @@ const MEAT_LOG = 'MEAT ACTION: no NET Actions this Turn';
 /** What a Backup Drive takes in (Core PDF p.209), by catalog type. */
 const SAVABLE: ReadonlySet<string | undefined> = new Set(['attacker', 'defender', 'booster']);
 const LOCK_SKILL = 'Electronics/Security Tech';
-/** File and device names as the logs, the page and the GM get them; from a model, an import or an older file. */
-const plainNames = (raw: unknown): string[] => (Array.isArray(raw) ? (raw as unknown[]) : []).flatMap((n) => (typeof n === 'string' && plainText(n, 200)) || []);
+/** File and device names as the logs, the page and the GM get them, at most as many as the run's schema takes; from a model, an import or an older file. */
+const plainNames = (raw: unknown, max: number): string[] => (Array.isArray(raw) ? (raw as unknown[]) : []).slice(0, max).flatMap((n) => (typeof n === 'string' && plainText(n, 100)) || []);
 /** The schema's `current_loot_log` maximum. */
 const LOOT_LOG_MAX = 100;
 const FIRE_OUT_LOG = 'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)';
@@ -355,8 +355,8 @@ export class NetrunningService {
         ...(floor.floor_type === 'file' && isFileValue(floor.value) ? { value: floor.value } : {}),
         ...(mode === 'load' && inRun ? this.runMarks(floor) : {}),
         ice,
-        files: plainNames(floor.files),
-        controls: plainNames(floor.controls),
+        files: plainNames(floor.files, 20),
+        controls: plainNames(floor.controls, 10),
       };
     });
     // The labels decide what lies next to what (#573): unusable ones, from a model or an older file, become a plain line of floors

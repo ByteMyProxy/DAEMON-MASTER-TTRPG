@@ -505,7 +505,11 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'virus_offer':
-      break; // the server reads all of it
+      if (typeof parsed.payload !== 'object' || parsed.payload === null) {
+        console.warn('[netrunning] virus_offer: payload must be an object');
+        return;
+      }
+      break; // the server reads the rest
     case 'virus_removed':
       if (typeof parsed.payload?.id !== 'string') {
         console.warn('[netrunning] virus_removed: payload.id must be a string');

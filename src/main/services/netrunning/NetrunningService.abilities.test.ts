@@ -223,6 +223,12 @@ describe('Eye-Dee', () => {
   });
 });
 
+it('an Architecture with more names than a run can hold is cut, and the jack-in works', async () => {
+  const names = Array.from({ length: 30 }, (_, i) => `[EXAMPLE] ${i}`);
+  const id = await standingOn(0, [floor('1'), { ...FILE, files: names }, { ...NODE, controls: names }]);
+  expect((await run(id)).floors.map((f) => [f.files!.length, f.controls!.length])).toEqual([[0, 0], [20, 0], [0, 10]]);
+});
+
 describe('Virus', () => {
   const OFFER = { changes: [{ text: '[EXAMPLE] the ICE sleeps', off: ['1'] }, { text: '[EXAMPLE] the turret jams', off: ['3'] }], dv: 12, cost: 5 };
   const ICE_SITE = [floor('1', { floor_type: 'black_ice', ice: [{ id: 'ice-0-0', name: SYN_ICE.raven.name, type: 'raven', status: 'active', per: 1, spd: 1, atk: 1, def: 1, rez: { current: 9, max: 9 } } as never] }), FILE, NODE, floor('4')];
