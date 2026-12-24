@@ -403,8 +403,8 @@ GENERATE_ARCHITECTURE-->
 |---|---|---|
 | `type` | every floor | `ice`, `demon`, `file`, `control_node`, `password` or `empty` |
 | `level` | every floor or none | `"1"`, `"2"`... on the main line, a letter for a branch: `"3a"`, `"4a"`. Without levels the floors are one line |
-| `name` | `ice`, `demon`, `file`, `control_node` | the Black ICE, the Demon, the File, or what the Control Node runs |
-| `names` | `ice` | instead of `name`: several Black ICE on one floor, for example `["asp","raven"]` |
+| `name` | `ice`, `demon`, `file`, `control_node` | the Black ICE, the Demon, the File, or what the Control Node runs. Only a Control Node can do without |
+| `names` | `ice` | instead of `name`: 1 to 10 Black ICE on one floor, for example `["asp","raven"]` |
 | `dv` | `password`, `file`, `control_node` | its own DV (1-30). Leave it out: the DV then comes from `difficulty` |
 | `data`, `value` | `file` | what it holds (at most 300 characters) and `none`, `street`, `fixer`, `corpo` or `critical`; Eye-Dee reveals both |
 | `demon` | any floor but `demon` | the name of a Demon that sits there too, usually beside a Control Node |

@@ -37,7 +37,7 @@ export function readDemon(raw: unknown, at: number, programs: readonly Netrunner
     net_actions: stat('net_actions', raw.net_actions),
     combat_number: stat('combat_number', raw.combat_number),
     ...(inRun && !down && Number.isInteger(met) ? { met } : {}),
-    ...(typeof waits_for === 'string' && waits_for.length <= 10 ? { waits_for } : {}),
+    ...(typeof waits_for === 'string' && /^\w{1,10}$/.test(waits_for) ? { waits_for } : {}),
   } as DemonNode;
 }
 

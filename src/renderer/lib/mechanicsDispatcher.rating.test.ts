@@ -21,4 +21,11 @@ describe('GENERATE_ARCHITECTURE', () => {
     expect(parsed[0]).toMatchObject({ difficulty: 'uncommon' });
     expect(parsed[0]).not.toHaveProperty('floor_count'); // the server rolls 3d6
   });
+
+  it('a layout that cannot be used is dropped with its fence, never rolled instead (#577)', () => {
+    const floors = (value: unknown) => parseAllGenerateArchitectureFences(fence({ name: 'Tower', difficulty: 'basic', floors: value }));
+    expect(floors([{ type: 'empty' }])[0].floors).toHaveLength(1);
+    for (const none of [null, []]) expect(floors(none)[0]).not.toHaveProperty('floors');
+    for (const bad of ['two', {}, Array(21).fill({ type: 'empty' })]) expect(floors(bad)).toEqual([]);
+  });
 });

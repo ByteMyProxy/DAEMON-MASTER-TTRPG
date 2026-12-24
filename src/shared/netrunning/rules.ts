@@ -253,7 +253,7 @@ export interface IceQueueRow { id: string; name: string; initiative: number | nu
 
 /**
  * Black ICE enters the queue above everybody when it is met, so the last one met is on top (Core PDF p.206). A Demon does
- * when the runner enters its Architecture (p.213).
+ * when the runner enters its Architecture (p.213), unless it waits for them (#577).
  * `highest` is the highest rolled Initiative (null: not rolled, only the order is known).
  */
 export function iceQueue(floors: readonly NetFloor[], highest: number | null): IceQueueRow[] {

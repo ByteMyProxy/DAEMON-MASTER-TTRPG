@@ -412,16 +412,17 @@ export class NetrunningService {
     const given = raw.map((f, i) => {
       if (typeof f !== 'object' || f === null || Array.isArray(f)) throw new ValidationError(`floors[${i}]: must be an object`);
       if (hasDangerousKeys(f)) throw new ValidationError(`floors[${i}]: dangerous keys detected`);
-      return f as Record<string, unknown>;
+      // A model may write null for a field it does not use
+      return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== null)) as Record<string, unknown>;
     });
     const levels = this.gmLevels(given);
     return given.map((floor, i): NetFloor => {
       const refuse = (text: string) => new ValidationError(`floors[${i}]: ${text}`);
-      const type = String(floor.type ?? '').toLowerCase();
+      const type = typeof floor.type === 'string' ? floor.type.toLowerCase() : '';
       const floorType = GM_FLOOR_TYPES.get(type);
       if (!floorType) throw refuse(`unknown floor type "${type.slice(0, 40)}" — must be ice, demon, file, control_node, password, or empty`);
       const name = typeof floor.name === 'string' ? floor.name.trim().slice(0, 100) : '';
-      const dv = floor.dv ?? undefined; // the book prints N/A for Black ICE, which a model may copy as null
+      const { dv } = floor;
       if (dv !== undefined) {
         if (type !== 'password' && type !== 'file' && type !== 'control_node') throw refuse('only a Password, File or Control Node has a dv');
         if (!isFloorDv(dv)) throw refuse(`dv must be an integer from 1 to ${FLOOR_DV_MAX}`);

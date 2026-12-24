@@ -82,8 +82,8 @@ describe('what the GM can write', () => {
     expect(lowestFloors(floors)).toEqual([4]);
   });
 
-  it('twice the same Black ICE; a null dv is no dv', async () => {
-    await add([{ type: 'ice', names: ['wisp', 'wisp'], dv: null }]);
+  it('twice the same Black ICE; null is a field left out', async () => {
+    await add([{ type: 'ice', level: null, name: null, names: ['wisp', 'wisp'], dv: null, demon: null, demon_waits_for: null }]);
     expect((await stored())[0].ice.map((i) => i.type)).toEqual(['wisp', 'wisp']);
   });
 
@@ -132,6 +132,8 @@ describe('what is refused, before anything is written', () => {
     ['waiting without a Demon', [{ type: 'empty', demon_waits_for: '1' }]],
     ['waiting for a level that is not there', [{ type: 'demon', name: GREMLIN.name, demon_waits_for: '9' }]],
     ['a type from the prototype', [{ type: 'constructor' }]],
+    ['a type that is no text', [{ type: { toString: 1 } }]],
+    ['a File without a name', [{ type: 'file' }]],
   ])('%s', async (_what, floors) => {
     await expect(add(floors)).rejects.toMatchObject({ statusCode: 400 });
     expect(await service.loadArchitecture(id, 'gm')).toBeNull();
@@ -190,7 +192,13 @@ describe('in a run', () => {
     }
   });
 
-  it('one that a Virus switched off never wakes', async () => {
+  it('a Slide into the branch wakes it like any other move', async () => {
+    await inside();
+    await service.slidePastICE(id, { floor: 3 }, seq(9, 1));
+    expect((await run()).floors[4].demon).toMatchObject({ met: 3 });
+  });
+
+  it('one that is Derezzed, as a Virus on its floor leaves it, never wakes', async () => {
     await add([{ type: 'empty' }, { type: 'demon', name: GREMLIN.name, demon_waits_for: '3' }, { type: 'empty' }]);
     const floors = await stored();
     await service.saveArchitecture(id, 'gm', floors.map((f) => (f.demon ? { ...f, demon: { ...f.demon, status: 'derezzed' as const } } : f)));
