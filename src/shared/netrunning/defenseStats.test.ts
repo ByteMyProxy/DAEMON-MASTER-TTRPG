@@ -1,6 +1,6 @@
 // #582 (Core PDF p.214-217, p.344-346, p.374-376): what a Defense row says, read at use time. Invented rows only.
 import { describe, it, expect } from 'vitest';
-import { carriedOption, defenseRow, loadoutOptions, readArea, readArm, readDefenseRow, ARM_PROBLEMS } from './defenseStats.js';
+import { carriedOption, defenseRow, loadoutOptions, readArea, readArm, readDefenseRow, readTrap, ARM_PROBLEMS } from './defenseStats.js';
 import { readAmmoEffect, readResist } from '../combat/ammoEffects.js';
 import { SYN_AMMO, SYN_DEFENSES, SYN_NET_ARCHITECTURE, SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL } from '../data/__fixtures__/syntheticCatalog.js';
 import type { Ammunition, NetArchitectureRow, NetDefenseRow, Weapon } from '../types/gamedata.js';
@@ -96,5 +96,42 @@ describe('ammunition effects', () => {
   it('a check without its damage, or the other way round, is nothing to resist', () => {
     expect(readResist('must beat a DV14 Example Skill Check')).toBeNull();
     expect(readResist('Whoever fails is dealt 3d6 damage directly to their HP')).toBeNull();
+  });
+});
+
+// #584: the wording is that of no book row; only the few words the patterns look for are in it
+describe('readTrap', () => {
+  const counter = 'DV7 Electronics/Security Tech, 1 min to counter.';
+  const read = (description: string, kind: NetDefenseRow['kind'] = 'environmental') => readTrap({ kind, description: `${description} ${counter}` });
+  const dice = { count: 3, sides: 6 };
+  it.each([
+    ["Invented: 3d6 damage to the target's body, reduced by armor which it doesn't ablate. It bites again at the end of their next Turn.", { dice, spares: true, again: true }],
+    ['Invented: 3d6 damage to the target’s body, reduced by armor which it does not ablate.', { dice, spares: true }],
+    ['Invented: 3d6 damage to their body, which is reduced by armor.', { dice }],
+    ['Invented: a DV12 Example Check helps. It may have 3d6 damage to their body, which is reduced by armor.', { dice, maybe: true, check: { dv: 12, skill: 'Example' } }],
+    ['Invented: a hit in the body with a Very Heavy Melee Weapon. If perceived, crossed with a DV14 Example Check.', { melee: 'very_heavy', check: { dv: 14, skill: 'Example', ifPerceived: true } }],
+    ['Invented: a hit in the body with a Light Melee Weapon.', { melee: 'light' }],
+    ['Invented: beat a DV 13 Grit/ Bearing Check or suffer the Dull Eye and Dull Ear Critical Injuries for the next minute.', { injuries: ['Dull Eye', 'Dull Ear'], check: { dv: 13, skill: 'Grit/Bearing' } }],
+    ['Invented: suffer the Dull Eye Critical Injury for the next minute.', { injuries: ['Dull Eye'] }],
+  ])('%s', (text, effect) => expect(read(text)).toEqual(effect));
+
+  it.each([
+    'Invented: it holds feet.',
+    'Invented: succeed at a DV15 Example Check or fall over.', // a check, but nothing the app keeps
+    'Invented: 3d6 damage to their body.', // nothing says how armor counts
+    'Invented: 0d6 damage to their body, reduced by armor.',
+    'Invented: 21d6 damage to their body, reduced by armor.',
+    'Invented: suffer the Dull Eye Critical Injury.', // for how long?
+  ])('leaves to the GM: %s', (text) => expect(read(text)).toBeNull());
+
+  it('reads no other kind of Defense, and never the DV to counter it as a check', () => {
+    expect(read('Invented: 3d6 damage to their body, reduced by armor.', 'emplaced')).toBeNull();
+    expect(read('Invented: 3d6 damage to their body, reduced by armor.')).not.toHaveProperty('check');
+    expect(readTrap(FLOOR)).toBeNull();
+  });
+  it('stays quick on a long text', () => {
+    const from = performance.now();
+    for (const part of ['suffer the ', 'DV1 A', '1d6 damage ']) read(part.repeat(20_000));
+    expect(performance.now() - from).toBeLessThan(500);
   });
 });

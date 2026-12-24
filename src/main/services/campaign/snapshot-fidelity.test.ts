@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { SessionManager } from './SessionManager.js';
 import { CampaignManager } from './CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
+import { EncounterService } from '../combat/EncounterService.js';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
@@ -117,6 +118,24 @@ describe('Snapshot fidelity', () => {
       'SELECT id FROM character_transactions WHERE character_id = ?'
     ).all(charId) as { id: string }[];
     expect(txs).toHaveLength(1);
+  });
+
+  it('a Critical Injury for a minute comes back only into the fight it was dealt in (#584)', async () => {
+    const file = path.join(TEST_DIR, 'campaigns', campaignId, 'world-state.json');
+    const encounters = new EncounterService(db);
+    const fight = encounters.start(campaignId, 'V').encounter.id;
+    const injury = { name: '[EXAMPLE] Dulled', effect: 'x', body_part: 'head', treated: false };
+    const both = [injury, { ...injury, until: { encounter: fight, round: 21 } }];
+    const world = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    fs.writeFileSync(file, JSON.stringify({ ...world, character: { ...world.character, critical_injuries: both } }));
+    const snapshot = await sessionManager.saveSnapshot(campaignId, 'fight');
+    const restored = async () => {
+      await sessionManager.restoreSnapshot(snapshot.id, campaignId);
+      return JSON.parse(fs.readFileSync(file, 'utf-8')).character.critical_injuries;
+    };
+    expect(await restored()).toEqual(both);
+    encounters.end(campaignId);
+    expect(await restored()).toEqual([injury]);
   });
 
   it('programs come back on their deck with their open hour; those of a snapshot from before the links go on the deck (#567)', async () => {

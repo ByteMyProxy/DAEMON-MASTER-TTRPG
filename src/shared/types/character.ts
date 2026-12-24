@@ -93,6 +93,8 @@ export interface ActiveCriticalInjury {
   treatment?: string;          // table text, <= 500 chars
   /** true = Injury Effect removed until the end of the day (reverted by Rest). */
   quick_fixed?: boolean;
+  /** #584: a trap's, for a minute only: gone at the top of this Round of that fight, or when the fight ends. No Bonus Damage, no treatment. */
+  until?: { encounter: string; round: number };
 }
 
 export interface GearItem {

@@ -726,9 +726,9 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'defense_state': {
-      const { architecture, defense, triggered, off, combatant, target, targets, dv, weapon, dodge } = parsed.payload;
+      const { architecture, defense, triggered, off, combatant, target, targets, dv, weapon, dodge, perceived, spikes, off_it } = parsed.payload;
       // An empty field of the GM is no field; the server checks the rest
-      const given = Object.entries({ architecture, defense, triggered, off, combatant, target, targets, dv, weapon, dodge }).filter(([, v]) => v != null);
+      const given = Object.entries({ architecture, defense, triggered, off, combatant, target, targets, dv, weapon, dodge, perceived, spikes, off_it }).filter(([, v]) => v != null);
       if (!await postFence(`defense/${campaignId}`, Object.fromEntries(given), 'defense_state')) break;
       if (netState?.active) await store.fetchState(campaignId);
       await store.fetchDefenses(campaignId);

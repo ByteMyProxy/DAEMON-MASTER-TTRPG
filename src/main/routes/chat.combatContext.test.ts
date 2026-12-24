@@ -289,3 +289,12 @@ it('during a run the GM reads what each Control Node runs and who holds it (#581
   } as unknown as NetrunState);
   expect(((await send(cId)).world.netrun_state as NetrunState).floors[0]).toMatchObject({ defenses, control });
 });
+
+it('the GM reads until when a trap\'s Critical Injury lasts, not the id of the fight (#584)', async () => {
+  vi.restoreAllMocks();
+  const lasting = { name: '[EXAMPLE] Dull Ear', effect: '', body_part: 'head', treated: false };
+  const { world, prompt } = await send(await createCampaign({ critical_injuries: [{ ...lasting, until: { encounter: 'secret-id', round: 23 } }, lasting] }));
+  expect((world.character as { critical_injuries: unknown }).critical_injuries).toEqual([{ ...lasting, until: 'until Round 23' }, lasting]);
+  expect(JSON.stringify(world)).not.toContain('secret-id');
+  for (const word of ['"perceived":true', '"spikes":true', '"off_it"']) expect(prompt).toContain(word);
+});

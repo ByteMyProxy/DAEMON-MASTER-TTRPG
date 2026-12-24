@@ -1,9 +1,9 @@
 // #272 Phase 4 (plan .omc/02_plans/resolved/issue-272.md): encounter and attack routes. Invented [EXAMPLE] data only.
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
 import path from 'path';
-import { app, gameDataService } from '../server.js';
+import { app, gameDataService, netrunningService } from '../server.js';
 import { writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
@@ -100,8 +100,10 @@ describe('Game API encounter routes (#272)', () => {
     const delNpc = await request(app).delete(`/api/game/encounter/${cId}/combatants/${npcId}`);
     expect(delNpc.status).toBe(204);
 
+    const endFight = vi.spyOn(netrunningService, 'endFight'); // #584: with what the fight left on Defenses and for a minute
     const ended = await request(app).post(`/api/game/encounter/${cId}/end`);
     expect(ended.status).toBe(200);
+    expect(endFight).toHaveBeenCalledWith(cId);
     const get = await request(app).get(`/api/game/encounter/${cId}`);
     expect(get.status).toBe(200);
     expect(get.body).toEqual({ encounter: null });

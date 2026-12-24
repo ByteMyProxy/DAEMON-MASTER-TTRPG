@@ -218,6 +218,18 @@ export const WorldStateSchema = {
             additionalProperties: false
           },
           targets: { type: 'array' as const, maxItems: COMBATANT_LIMITS.combatants, items: { type: 'string' as const, maxLength: 60 } },
+          on: {
+            type: 'array' as const,
+            maxItems: COMBATANT_LIMITS.combatants,
+            items: {
+              type: 'object' as const,
+              required: ['id'] as const,
+              properties: { id: { type: 'string' as const, maxLength: 60 }, skip: { type: 'boolean' as const } },
+              additionalProperties: false
+            }
+          },
+          perceived: { type: 'boolean' as const },
+          spikes: { type: 'boolean' as const },
           fight: { type: 'string' as const, maxLength: 60 },
           ready: { type: 'string' as const, enum: ['runner', 'demon', 'agent', 'nobody'] as const },
           said: { type: 'string' as const, maxLength: DEFENSE_SAID_MAX },

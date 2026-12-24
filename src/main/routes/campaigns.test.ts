@@ -191,7 +191,10 @@ describe('Campaign API - export-character', () => {
   it('round-trip: critical hit + death save, then export succeeds without the running penalty', async () => {
     const name = `Crit Saver ${runTag}`;
     // #570: a STAT lowered for an hour stays behind too; the library's strict schema knows no such field
-    const campaignId = await campaignWithCharacter(name, { timed_penalties: [{ stat: 'REF', value: 2, source: 'net/ice-0-0', label: '[EXAMPLE] Liche' }] });
+    const campaignId = await campaignWithCharacter(name, { timed_penalties: [{ stat: 'REF', value: 2, source: 'net/ice-0-0', label: '[EXAMPLE] Liche' }],
+      // #584: one a trap causes for a minute too
+      critical_injuries: [{ name: '[EXAMPLE] Dull Eye', effect: '', body_part: 'head', treated: false, until: { encounter: 'e', round: 21 } }],
+    });
     // Every die rolls 6: 8d6 = 48 vs SP 11 takes HP 35 to 0 and rolls a critical injury.
     const attack = await npcAttacksPlayer(combatService, campaignId, { stat: 6, skill: 6 }, { weaponDamage: '8d6', dv: 10, location: 'body' }, always(6));
     expect(attack.hp_after).toBe(0);
@@ -205,7 +208,7 @@ describe('Campaign API - export-character', () => {
     expect(res.body.data).not.toHaveProperty('death_save_penalty');
     expect(res.body.data).not.toHaveProperty('timed_penalties');
     expect(res.body.data.critical_injuries.map((i: { name: string }) => i.name))
-      .toContain(attack.critical_injury!.name);
+      .toEqual([attack.critical_injury!.name]);
     expect(res.body.data.death_save ?? 0).toBeLessThanOrEqual(6);
     // The campaign copy is untouched: only the exported copy is reset/clamped.
     expect(await worldCharacter(campaignId)).toEqual(before);

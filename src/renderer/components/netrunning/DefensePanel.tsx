@@ -49,6 +49,7 @@ export function DefensePanel({ campaignId }: { campaignId: string }) {
             <button key={order} type="button" className={BUTTON} disabled={loading} aria-label={`${label} ${d.name}`} onClick={() => void act(d, order)}>{label}</button>
           ))}
           {d.weapons && <span className="w-full break-words">{d.weapons.map((w) => (w.ammo === undefined ? w.name : `${w.name} (${w.ammo} left)`)).join(', ')}</span>}
+          {d.on && <span className="w-full break-words text-[#FF2040]">Still on it: {d.on.join(', ')}. It hits again at the end of each of their Turns until they get off.</span>}
           {d.said && <span className="w-full break-words text-[#D4EEF8]">{d.said}</span>}
           {d.ready && <span className="w-full">{d.area ? 'Tell the GM in chat who is in its area.' : 'Make its attack in the Attack form of the Combat window: choose it as the attacker.'}</span>}
         </div>

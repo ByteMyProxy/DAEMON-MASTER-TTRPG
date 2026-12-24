@@ -93,7 +93,7 @@ describe('the place in the Initiative queue (FAQ p.4)', () => {
   it('is where the trigger went off, and stays there', () => {
     expect(spotFor(on, 'nobody', true, '', 'row-1')).toBe('row-1');
     expect(spotFor(on, 'nobody', false, 'row-1', 'row-2')).toBe('row-1');
-    expect(spotFor(state({ triggered: true, kind: 'environmental' }), 'nobody', false, null, 'top')).toBe('top');
+    for (const by of ['nobody', 'demon'] as const) expect(spotFor(state({ triggered: true, kind: 'environmental' }), by, false, 'row-1', 'top')).toBe(''); // a trap has no Turn (#584)
   });
   it('is the controller\'s: on top for a Demon outside a run, else no Turn of its own', () => {
     expect(spotFor(on, 'demon', false, 'row-1', 'row-2')).toBe('top');

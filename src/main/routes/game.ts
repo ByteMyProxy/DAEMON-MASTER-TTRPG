@@ -411,7 +411,7 @@ router.post('/encounter/:campaignId/end', async (req: Request, res: Response, ne
   try {
     const svc = (req as ServiceRequest).services;
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
-    svc.encounterService.end(campaignId);
+    await svc.netrunningService.endFight(campaignId);
     res.json({ encounter: null });
   } catch (error) { next(error); }
 });

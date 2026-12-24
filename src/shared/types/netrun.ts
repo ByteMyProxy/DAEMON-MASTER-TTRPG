@@ -64,6 +64,9 @@ export interface DefenseState extends Omit<Defense, 'weapons'> {
   hp?: number;            // what it has left
   aim?: DefenseAim;       // the GM's word on whom it attacks
   targets?: string[];     // everybody in the area of one that attacks them all: combatant ids, the GM's word (#583)
+  on?: { id: string; skip?: true }[]; // who stands on one that hits again at the end of each of their Turns (#584); `skip`: not at the end of this one
+  perceived?: true;       // the GM's word for the next hit: its targets saw it and try to cross
+  spikes?: true;          // the GM's word: the pit has them
   fight?: string;         // the encounter in which it was set off, for one without a row of its own
   ready?: 'runner' | 'demon' | 'agent' | 'nobody'; // an attack is due from this controller
   said?: string;          // the last thing it did, or what it needs
@@ -79,12 +82,13 @@ export interface DefenseAim {
 }
 
 /** A Defense in play as the player and the GM see it. `counter_dv`, `run_by`, `run_cn`, `aim` and `targets` (names): for the GM only. */
-export interface DefenseView extends Omit<DefenseState, 'combatant' | 'weapons' | 'acted' | 'fight'> {
+export interface DefenseView extends Omit<DefenseState, 'combatant' | 'weapons' | 'acted' | 'fight' | 'on' | 'perceived' | 'spikes'> {
   controller: 'runner' | 'demon' | 'agent' | 'nobody';
   problem?: string;       // why it does nothing
   can_counter: boolean;
   combatant_id?: string;
   area?: true;            // one attack on everybody in its area
+  on?: string[];          // names of those who still stand on it
   weapons?: DefenseWeaponView[];
 }
 
