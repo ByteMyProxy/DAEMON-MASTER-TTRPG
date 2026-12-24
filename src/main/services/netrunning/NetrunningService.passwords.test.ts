@@ -202,6 +202,36 @@ describe('a known Password', () => {
     await refused(service.passwordKnown(id, '2'), PASSWORD_WHERE_ERROR, 400);
   });
 
+  it('told while the notes and a dive log are written: nothing is lost', async () => {
+    const id = await atPassword();
+    await Promise.all([
+      service.updateArchitectureNotes(id, 'net', '[EXAMPLE] note'), service.passwordKnown(id, '2', 'net'), service.jackOutUnsafe(id),
+      service.updateArchitecture(id, 'net', [{ level: '3', description: '[EXAMPLE] vault' }]),
+    ]);
+    await vi.waitFor(async () => expect(await service.loadArchitectureFile(id, 'net')).toMatchObject({
+      player_notes: '[EXAMPLE] note', dive_logs: [{ outcome: 'unsafe' }], floors: [{}, { password_known: true }, { description: '[EXAMPLE] vault' }],
+    }));
+  });
+
+  it('told just as the run ends or another one starts: stored, and the other run is left alone', async () => {
+    const id = await atPassword();
+    await service.saveArchitecture(id, 'other', TOWER);
+    const inner = service as unknown as { change: (...a: unknown[]) => Promise<unknown> };
+    const change = inner.change.bind(service);
+    const first = (before: () => Promise<unknown>) => vi.spyOn(inner, 'change').mockImplementationOnce(async (...a) => { await before(); return change(...a); });
+
+    first(() => service.jackOutUnsafe(id));
+    expect(await service.passwordKnown(id, '2')).toMatchObject({ architecture: 'net', state: { active: false } });
+    expect((await service.loadArchitecture(id, 'net'))![1].password_known).toBe(true);
+
+    await service.saveArchitecture(id, 'net', TOWER);
+    await freshDive(service, dir, id, 'net');
+    first(async () => { await service.jackOutUnsafe(id); await freshDive(service, dir, id, 'other'); });
+    await service.passwordKnown(id, '2');
+    expect(await run(id)).toMatchObject({ active: true, architecture_name: 'other' });
+    expect((await run(id)).floors[1].opened).toBeUndefined();
+  });
+
   it('survives a dive and a change of the notes, like the rating and a printed DV', async () => {
     const id = await campaign(TOWER, { difficulty: 'advanced' });
     await service.passwordKnown(id, '2', 'net');
@@ -217,14 +247,29 @@ describe('a known Password', () => {
 describe('generating and importing', () => {
   it('asks for 3d6 floors, keeps the rating, and takes no DV, open or known Password from the model', async () => {
     const id = await campaign();
-    complete.mockResolvedValue({ content: JSON.stringify([
+    complete.mockResolvedValue({ text: JSON.stringify([
       floor('0'), floor('1', { floor_type: 'password', dv: 2, opened: true, password_known: true }), floor('2'),
     ]) });
     await service.generateArchitecture(id, 'uncommon', 'gen', undefined, undefined, d10(4));
     expect(JSON.stringify(complete.mock.calls[0])).toMatch(/\b12\b/);
     const file = await service.loadArchitectureFile(id, 'gen');
     expect(file!.difficulty).toBe('uncommon');
+    expect(file!.floors.map((f) => f.floor_type)).toEqual(['empty', 'password', 'empty']); // the model's answer, not the fallback
     expect(JSON.stringify(file!.floors)).not.toMatch(/"dv"|"opened"|"password_known"/);
+  });
+
+  it.each([
+    ['too long', ['the first basement', '2', '3']], ['used twice', ['1', '2', '2']], ['above the entry', ['3', '2', '1']], ['level with the entry', ['1a', '1b', '2']],
+  ])('floor labels %s: the floors become a plain line', async (_, levels) => {
+    const id = await campaign();
+    complete.mockResolvedValue({ text: JSON.stringify(levels.map((level) => floor(level))) });
+    expect((await service.generateArchitecture(id, 'basic', 'gen')).map((f) => f.level)).toEqual(['0', '1', '2']);
+  });
+
+  it('usable branch labels are kept', async () => {
+    const id = await campaign();
+    complete.mockResolvedValue({ text: JSON.stringify(['1', '2', '3a', '3b'].map((level) => floor(level))) });
+    expect((await service.generateArchitecture(id, 'basic', 'gen')).map((f) => f.level)).toEqual(['1', '2', '3a', '3b']);
   });
 
   it('a wrong rating word is refused before the model is asked', async () => {

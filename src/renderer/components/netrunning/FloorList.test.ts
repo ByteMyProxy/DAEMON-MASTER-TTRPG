@@ -49,8 +49,9 @@ describe('FloorList', () => {
   });
 
   it('a closed Password: the way back works, the way down does not and says why', () => {
-    show({ current_floor: 1, visited_floors: [0, 1] });
+    show({ floors: floors({ ice: [] }), current_floor: 1, visited_floors: [0, 1] });
     expect(container.textContent).toContain('CLOSED');
+    expect(container.textContent!.match(/CLEARED/g)).toHaveLength(1); // floor 1 only
     expect(container.querySelector('[role="note"]')!.textContent).toBe(NETRUN_ERRORS.PASSWORD_CLOSED);
     buttons().forEach((b) => act(() => { b.click(); }));
     expect(onNavigate.mock.calls).toEqual([[0]]);
@@ -62,6 +63,15 @@ describe('FloorList', () => {
     expect(container.querySelector('[role="note"]')).toBeNull();
     buttons().forEach((b) => act(() => { b.click(); }));
     expect(onNavigate.mock.calls).toEqual([[0], [2]]);
+  });
+
+  it("a Kraken's lock shows no floor further down than before", () => {
+    const held = { type: 'movement_locked', value: 1, source: 'ice-9-9', expires_turn: 9 } as never;
+    show({ floors: floors({ opened: true, ice: [] }), current_floor: 1, visited_floors: [0, 1], status_effects: [held] });
+    expect(container.textContent!.match(/NEXT/g)).toHaveLength(1);
+    expect(container.querySelector('[role="note"]')!.textContent).toBe(NETRUN_ERRORS.LOCKED_DOWN);
+    buttons().forEach((b) => act(() => { b.click(); }));
+    expect(onNavigate.mock.calls).toEqual([[0]]);
   });
 
   it('a scouted floor further down is shown and cannot be entered; nothing is clickable while busy', () => {

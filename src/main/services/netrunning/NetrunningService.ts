@@ -108,6 +108,8 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 const ENCOUNTER_LOG_MAX = 1000;
 /** The schema's `current_dive_log` maximum. */
 const DIVE_LOG_MAX = 200;
+/** The world-state schema's and the password-known route's limit. */
+const FLOOR_LABEL_MAX = 10;
 const LOG_LINE_MAX = 500;
 /** The schema's `status_effects` maximum. */
 const MAX_STATUS_EFFECTS = 20;
@@ -289,7 +291,7 @@ export class NetrunningService {
       assigned.add(candidate);
       return candidate;
     };
-    return raw.map((floor, fi) => {
+    const floors = raw.map((floor, fi) => {
       // Skip floors with prototype-pollution keys — return safe empty floor
       if (hasDangerousKeys(floor)) {
         return { level: '0', floor_type: 'empty' as FloorType, ice: [], files: [], controls: [] };
@@ -343,6 +345,10 @@ export class NetrunningService {
         controls: Array.isArray(floor.controls) ? (floor.controls as unknown[]).filter((c): c is string => typeof c === 'string') : [],
       };
     });
+    // The labels decide what lies next to what (#573): a model's unusable ones become a plain line of floors
+    const labels = new Set(floors.map((f) => f.level));
+    const usable = mode === 'load' || (labels.size === floors.length && floors.every((f, i) => f.level.length <= FLOOR_LABEL_MAX && (i === 0 || depthDelta(floors, i, 0) > 0)));
+    return usable ? floors : floors.map((f, i) => ({ ...f, level: String(i) }));
   }
 
   /** Derived pursuit list (#369): one name per flagged active node, in floor order, the first 20 (#395: pursuitSummary). */
@@ -638,33 +644,26 @@ Return ONLY the JSON array, no markdown fences.`;
     await this.validateCampaign(campaignId);
     name = this.validateArchitectureName(name);
 
-    const archPath = this.getArchitecturePath(campaignId, name);
+    // Fields the caller does not give keep their stored value (meta, rating, dive logs, notes)
+    await this.editArchitecture(campaignId, name, (old) => {
+      const archMeta = meta?.arch_meta ?? old?.meta;
+      const difficulty = meta?.difficulty ?? old?.difficulty;
+      return {
+        ...(archMeta !== undefined ? { meta: archMeta } : {}),
+        ...(difficulty !== undefined ? { difficulty } : {}),
+        floors,
+        dive_logs: meta?.dive_logs ?? old?.dive_logs ?? [],
+        player_notes: meta?.player_notes ?? old?.player_notes ?? '',
+      };
+    });
+  }
 
-    // Always read existing file to preserve fields not explicitly provided by caller.
-    // arch_meta is preserved unless caller explicitly provides a new one — this prevents
-    // finalizeDiveLog/updateArchitectureNotes/generateArchitecture from silently dropping metadata.
-    const raw = await readJson<unknown>(archPath, null, this.dataDir);
-    let existingDiveLogs: DiveLogEntry[] = [];
-    let existingNotes = '';
-    let existingArchMeta: ArchitectureMeta | undefined;
-    let difficulty = meta?.difficulty;
-    if (raw && !Array.isArray(raw)) {
-      const existing = raw as ArchitectureFile;
-      existingDiveLogs = existing.dive_logs ?? [];
-      existingNotes = existing.player_notes ?? '';
-      existingArchMeta = existing.meta;
-      difficulty ??= isNetRating(existing.difficulty) ? existing.difficulty : undefined;
-    }
-
-    const resolvedArchMeta = meta?.arch_meta ?? existingArchMeta;
-    const archFile: ArchitectureFile = {
-      ...(resolvedArchMeta !== undefined ? { meta: resolvedArchMeta } : {}),
-      ...(difficulty !== undefined ? { difficulty } : {}),
-      floors,
-      dive_logs: meta?.dive_logs ?? existingDiveLogs,
-      player_notes: meta?.player_notes ?? existingNotes,
-    };
-    await writeJsonAtomic(archPath, archFile, this.dataDir);
+  /**
+   * The only writer of an Architecture file: in the file's queue, from what is stored at that moment (null: no such file), so
+   * notes, dive logs and known Passwords written at the same time cannot undo each other (#573). `name` is validated.
+   */
+  private async editArchitecture(campaignId: string, name: string, edit: (old: ArchitectureFile | null) => ArchitectureFile): Promise<void> {
+    await updateJson<unknown>(this.getArchitecturePath(campaignId, name), (raw) => edit(this.readArchitecture(raw)), null, this.dataDir);
   }
 
   async loadArchitectureFile(campaignId: string, name: string): Promise<ArchitectureFile | null> {
@@ -672,7 +671,10 @@ Return ONLY the JSON array, no markdown fences.`;
     name = this.validateArchitectureName(name);
 
     const archPath = this.getArchitecturePath(campaignId, name);
-    const raw = await readJson<unknown>(archPath, null, this.dataDir);
+    return this.readArchitecture(await readJson<unknown>(archPath, null, this.dataDir));
+  }
+
+  private readArchitecture(raw: unknown): ArchitectureFile | null {
     if (!raw) return null;
 
     // Legacy: bare NetFloor[] array — auto-wrap
@@ -687,7 +689,7 @@ Return ONLY the JSON array, no markdown fences.`;
     return {
       ...(archFile.meta !== undefined ? { meta: archFile.meta } : {}),
       ...(isNetRating(archFile.difficulty) ? { difficulty: archFile.difficulty } : {}),
-      floors: this.normalizeFloors((archFile.floors ?? []) as unknown as Array<Record<string, unknown>>),
+      floors: this.normalizeFloors((Array.isArray(archFile.floors) ? archFile.floors : []) as unknown as Array<Record<string, unknown>>),
       dive_logs: (archFile.dive_logs ?? []).map(entry => ({
         ...entry,
         loot_log: entry.loot_log ?? [],
@@ -710,18 +712,16 @@ Return ONLY the JSON array, no markdown fences.`;
     await this.validateCampaign(campaignId);
     name = this.validateArchitectureName(name);
 
-    const floors = await this.loadArchitecture(campaignId, name);
-    if (!floors) {
-      throw new NotFoundError('Architecture');
-    }
-
-    // Merge changes by level
-    const updated = floors.map((floor) => {
-      const change = changes.find((c) => c.level === floor.level);
-      return change ? { ...floor, ...change } : floor;
+    let updated: NetFloor[] = [];
+    await this.editArchitecture(campaignId, name, (old) => {
+      if (!old) throw new NotFoundError('Architecture');
+      // Merge changes by level
+      updated = old.floors.map((floor) => {
+        const change = changes.find((c) => c.level === floor.level);
+        return change ? { ...floor, ...change } : floor;
+      });
+      return { ...old, floors: updated };
     });
-
-    await this.saveArchitecture(campaignId, name, updated);
     return updated;
   }
 
@@ -2015,24 +2015,28 @@ Return ONLY the JSON array, no markdown fences.`;
     const inRun = run?.active && run.architecture_name ? this.validateArchitectureName(run.architecture_name) : undefined;
     const name = architecture === undefined ? inRun : this.validateArchitectureName(architecture);
     if (name === undefined) throw new ValidationError(PASSWORD_WHERE_ERROR);
-    if (!await this.loadArchitectureFile(campaignId, name)) throw new NotFoundError('Architecture');
 
-    const isIt = (f: Pick<NetFloor, 'level' | 'floor_type'>) => f?.floor_type === 'password' && String(f.level) === level;
-    await updateJson<ArchitectureFile | NetFloor[]>(this.getArchitecturePath(campaignId, name), (raw) => {
-      const floors = Array.isArray(raw) ? raw : raw.floors ?? [];
-      if (!floors.some(isIt)) throw new NotFoundError('Password');
-      const known = floors.map((f) => (isIt(f) ? { ...f, password_known: true as const } : f));
-      return Array.isArray(raw) ? known : { ...raw, floors: known };
-    }, [], this.dataDir);
+    const isIt = (f: Pick<NetFloor, 'level' | 'floor_type'>) => f.floor_type === 'password' && f.level === level;
+    await this.editArchitecture(campaignId, name, (old) => {
+      if (!old) throw new NotFoundError('Architecture');
+      if (!old.floors.some(isIt)) throw new NotFoundError('Password');
+      return { ...old, floors: old.floors.map((f) => (isIt(f) ? { ...f, password_known: true as const } : f)) };
+    });
 
     if (inRun !== name || !run) return { architecture: name, state: run };
     const state = await this.change(campaignId, (now) => {
-      if (!now.floors.some((f) => isIt(f) && passwordCloses(f))) return now;
+      // The runner may have jacked in elsewhere meanwhile
+      if (now.architecture_name !== run.architecture_name || !now.floors.some((f) => isIt(f) && passwordCloses(f))) return now;
       return {
         ...now,
         floors: now.floors.map((f) => (isIt(f) ? { ...f, opened: true as const } : f)),
         encounter_log: [...now.encounter_log, `PASSWORD: You know the one on floor ${level} — OPEN`],
       };
+    }).catch(async (error: unknown) => {
+      // The run ended meanwhile: the Password is stored all the same
+      const now = await this.getNetrunStatus(campaignId);
+      if (now?.active) throw error;
+      return now;
     });
     return { architecture: name, state };
   }
@@ -2204,9 +2208,6 @@ Return ONLY the JSON array, no markdown fences.`;
   ): Promise<void> {
     if (!ended.architecture_name) return;
     try {
-      const archFile = await this.loadArchitectureFile(campaignId, ended.architecture_name);
-      const existing = archFile ?? { floors: [], dive_logs: [], player_notes: '' };
-
       const lastCloakRoll = ended.current_dive_log
         .filter((a) => a.type === 'cloak_roll' && a.success)
         .at(-1);
@@ -2248,12 +2249,11 @@ Return ONLY the JSON array, no markdown fences.`;
       }
 
       const DIVE_LOG_CAP = 10;
-      const dive_logs = [...existing.dive_logs, entry].slice(-DIVE_LOG_CAP);
-
-      await this.saveArchitecture(campaignId, ended.architecture_name, existing.floors, {
-        dive_logs,
-        player_notes: existing.player_notes,
-      });
+      await this.validateCampaign(campaignId);
+      await this.editArchitecture(campaignId, this.validateArchitectureName(ended.architecture_name), (old) => ({
+        ...(old ?? { floors: [], player_notes: '' }),
+        dive_logs: [...(old?.dive_logs ?? []), entry].slice(-DIVE_LOG_CAP),
+      }));
     } catch (err) {
       // Non-critical: dive log persistence failure should not break jack-out
       console.error('[NetrunningService] finalizeDiveLog error:', err);
@@ -2261,11 +2261,10 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   async updateArchitectureNotes(campaignId: string, name: string, notes: string): Promise<void> {
-    const archFile = await this.loadArchitectureFile(campaignId, name);
-    if (!archFile) throw new NotFoundError('Architecture');
-    await this.saveArchitecture(campaignId, name, archFile.floors, {
-      dive_logs: archFile.dive_logs,
-      player_notes: notes.slice(0, 10000),
+    await this.validateCampaign(campaignId);
+    await this.editArchitecture(campaignId, this.validateArchitectureName(name), (old) => {
+      if (!old) throw new NotFoundError('Architecture');
+      return { ...old, player_notes: notes.slice(0, 10000) };
     });
   }
 

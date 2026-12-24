@@ -25,7 +25,7 @@ interface FloorListProps {
 function floorStatus(run: FloorListProps['run'], i: number, nextDoor: boolean): Status {
   const floor = run.floors[i]
   const has = (status: string) => floor.ice.some((ice) => ice.status === status)
-  const quiet = has('bypassed') ? 'bypassed' : 'cleared'
+  const quiet = has('bypassed') ? 'bypassed' : passwordCloses(floor) ? 'revealed' : 'cleared'
   if (i === run.current_floor) return has('active') ? 'active' : quiet
   if (run.visited_floors.includes(i)) return has('active') ? 'revealed' : quiet
   if (run.scouted_floors.includes(floor.level)) return 'scouted'
@@ -35,7 +35,9 @@ function floorStatus(run: FloorListProps['run'], i: number, nextDoor: boolean): 
 export function FloorList({ run, onNavigate, busy = false }: FloorListProps) {
   const rows = run.floors.map((floor, i) => {
     const problem = i === run.current_floor ? NETRUN_ERRORS.NOT_ADJACENT : moveProblem(run, i)
-    return { floor, i, problem, status: floorStatus(run, i, problem !== NETRUN_ERRORS.NOT_ADJACENT) }
+    // A Kraken's lock is refused before the distance is looked at, so ask without it: it must not show floors further down
+    const nextDoor = moveProblem({ ...run, status_effects: [] }, i) !== NETRUN_ERRORS.NOT_ADJACENT
+    return { floor, i, problem, status: floorStatus(run, i, nextDoor) }
   })
   const known = rows.filter((r) => r.status !== 'hidden' && r.status !== 'next').length
   const all = known === rows.length

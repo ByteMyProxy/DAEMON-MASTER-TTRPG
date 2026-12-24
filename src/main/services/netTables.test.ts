@@ -16,9 +16,9 @@ const CAT = 'net-architecture';
 const DIFF = [
   '|   | Basic Difficulty | Standard Difficulty | Uncommon Difficulty | Advanced Difficulty |',
   '|---|---|---|---|---|',
-  '| Password/File/Control Node DV | DV5 | DV9 | DV13 | DV17 |',
-  '| Interface of a Netrunner with a fighting chance | 1 | 3 | 5 | 7 |',
-  '| Interface of a Netrunner whomight die before the end | N/A | 1 or less | 2 or less | 3 or less |',
+  '| [EXAMPLE] Control Node DV | DV5 | DV9 | DV13 | DV17 |',
+  '| [EXAMPLE] fighting chance | 1 | 3 | 5 | 7 |',
+  '| [EXAMPLE] die before | N/A | 1 or less | 2 or less | 3 or less |',
 ];
 const LOBBY = ['|   Roll | Lobby Floor |', '|---|---|', ...[1, 2, 3, 4, 5, 6].map((n) => `| ${n} | [EXAMPLE] Lobby ${n} |`)];
 const BODY = [
