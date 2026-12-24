@@ -20,6 +20,7 @@ import { DECK_ERRORS } from '@shared/netrunning/deck';
 import { BLIND_IN_MEATSPACE, NETRUN_ERRORS } from '@shared/netrunning/rules';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
+import { useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -145,6 +146,16 @@ describe('jack-in window deck (#658)', () => {
     await act(async () => { button(OLD).click(); });
     await dive();
     expect(jackIn.mock.calls.map((c) => (c as unknown[])[2])).toEqual([`row ${NEW}`, `row ${OLD}`]);
+  });
+
+  it('a deck bought while the window is open can be used at once (#586)', async () => {
+    inventory = async () => ({ items: KIT });
+    await mount();
+    await pickArchitecture();
+    expect(button('Start Dive').disabled).toBe(true);
+    inventory = async () => ({ items: [...KIT, deckRow(NEW)] });
+    await act(async () => { useInventoryStore.setState({ items: [] }); });
+    expect(button('Start Dive').disabled).toBe(false);
   });
 
   it.each([

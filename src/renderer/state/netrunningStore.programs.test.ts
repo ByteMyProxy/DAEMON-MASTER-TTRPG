@@ -39,4 +39,17 @@ describe('program_update', () => {
     await dispatchNetrunAction(A, { action: 'program_update', payload: { program_name: '[EXAMPLE] Wall', status: 'destroyed' } });
     expect(api.post).not.toHaveBeenCalled();
   });
+
+  it('an ice_id that is no id posts nothing: the program must not go after another one (#586)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await dispatchNetrunAction(A, { action: 'program_update', payload: { program_name: '[EXAMPLE] Hound', status: 'rezzed', ice_id: 'the big one' } });
+    expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
+it('a rolled Architecture is sent with its place and owner (#586)', async () => {
+  api.post.mockResolvedValue({ floors: [] });
+  api.get.mockResolvedValue({ architectures: [] });
+  await useNetrunningStore.getState().generateArchitecture(A, 'n', 'basic', undefined, undefined, { location: '[EXAMPLE] Bar' });
+  expect(api.post.mock.calls).toEqual([[`/api/netrunning/generate/${A}`, { name: 'n', difficulty: 'basic', arch_meta: { location: '[EXAMPLE] Bar' } }]]);
 });

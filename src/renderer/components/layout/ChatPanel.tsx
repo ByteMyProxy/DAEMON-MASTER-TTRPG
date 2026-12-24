@@ -566,11 +566,11 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
   }
   if (genArchFences.length > 0 && campaignId) {
     for (const fence of genArchFences) {
+      const archMeta = (fence.node_name || fence.associated_npc || fence.location)
+        ? { node_name: fence.node_name, associated_npc: fence.associated_npc, location: fence.location }
+        : undefined;
       if (fence.floors && fence.floors.length > 0) {
         // GM-authored import: floors provided inline — skip LLM generation
-        const archMeta = (fence.node_name || fence.associated_npc || fence.location)
-          ? { node_name: fence.node_name, associated_npc: fence.associated_npc, location: fence.location }
-          : undefined;
         console.log('[NET:IMPORT] dispatching import:', { name: fence.name, floors: fence.floors.length, archMeta, campaignId });
         void useNetrunningStore.getState()
           .importArchitecture(campaignId, fence.name, fence.floors, archMeta, fence.difficulty)
@@ -590,7 +590,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
         // Rolled by the server on the rulebook's tables (#575)
         console.log('[NET:GENERATE] dispatching:', { name: fence.name, difficulty: fence.difficulty, floor_count: fence.floor_count, campaignId });
         void useNetrunningStore.getState()
-          .generateArchitecture(campaignId, fence.name, fence.difficulty, fence.context, fence.floor_count)
+          .generateArchitecture(campaignId, fence.name, fence.difficulty, fence.context, fence.floor_count, archMeta)
           .then((outcome) => {
             // Decided from this request's own outcome (several fences can run at once)
             const next = architectureFollowUp(outcome);

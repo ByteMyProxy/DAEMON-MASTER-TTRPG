@@ -167,3 +167,10 @@ describe('an enemy Netrunner in the window (#579)', () => {
     expect(lines.map(colour)).toEqual(['rgb(255, 32, 64)', 'rgb(0, 255, 148)']);
   });
 });
+
+it('after a Meat Action no NET button works, and each says why (#586)', async () => {
+  await show(dive({ turn_action: 'meat' }));
+  const off = [/^Attack/, /^Zap1d6/, /^Slide/, /^Pathfinder/, /^Eye-Dee/].map((text) => button(text));
+  expect(off.map((b) => b.disabled)).toEqual(Array(5).fill(true));
+  expect(off.map((b) => b.title)).toEqual(Array(5).fill(NETRUN_ERRORS.MEAT_TAKEN));
+});

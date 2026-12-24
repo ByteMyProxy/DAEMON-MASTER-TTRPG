@@ -14,7 +14,7 @@ When the player narrates a NET action, append one or more NETRUN_ACTION fences a
 NETRUN_ACTION-->
 ```
 
-You may emit multiple fences in a single response to resolve batched actions — they will be dispatched sequentially in order.
+You may emit multiple fences in a single response to resolve batched actions — they run one after the other, in order. The app runs only the first three NETRUN_ACTION fences of a response: never send more; say what is still to come and go on with it in your next response.
 
 **Valid action types and payloads:**
 | action | payload | when to emit |
@@ -405,7 +405,7 @@ When `netrun_state.dive_history` is present in `[WORLD STATE]`, the player has v
 
 ## GENERATE_ARCHITECTURE Fence
 
-Emit when a hacking/netrunning scenario arises in the narrative and no architecture for that location is already saved.
+Emit when a hacking/netrunning scenario arises in the narrative and no architecture for that location is already saved. At most three per response; the app ignores the rest.
 
 **When to emit:**
 - Player describes jacking in, accessing a system, or a netrunning scenario begins

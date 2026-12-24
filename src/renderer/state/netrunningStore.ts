@@ -54,7 +54,7 @@ interface NetrunningState {
 
   fetchState: (campaignId: string) => Promise<void>;
   fetchArchitectures: (campaignId: string) => Promise<void>;
-  generateArchitecture: (campaignId: string, name: string, difficulty: NetRating, context?: string, floor_count?: number) => Promise<ArchitectureOutcome>;
+  generateArchitecture: (campaignId: string, name: string, difficulty: NetRating, context?: string, floor_count?: number, archMeta?: ArchitectureMeta) => Promise<ArchitectureOutcome>;
   deleteArchitecture: (campaignId: string, name: string) => Promise<void>;
   /** #585: buys the design for `total`. Answers null, or the text of the refusal. */
   buyArchitecture: (campaignId: string, name: string, floors: ShopFloor[], total: number) => Promise<string | null>;
@@ -158,8 +158,11 @@ function settle(campaignId: string, patch: Partial<NetrunningState>): void {
 
 /** Shows a dive the server returned, unless the player has left its campaign. */
 function applyDive(campaignId: string, state: NetrunState | null, extra: Partial<NetrunningState> = {}): void {
+  const wasActive = useNetrunningStore.getState().state?.active === true;
   settle(campaignId, { state, scanError: null, ...extra }); // a refused Scanner check was about the dive before
-  if (!isOtherCampaign(campaignId)) syncGMContext(state);
+  if (isOtherCampaign(campaignId)) return;
+  syncGMContext(state);
+  if (wasActive && !state?.active) void useNetrunningStore.getState().fetchArchitectures(campaignId); // its log and Cloak are on the list
 }
 
 /** One request that answers with the run. `rolled`: the ability whose roll comes with it; its DV stays the GM's. */
@@ -212,7 +215,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  generateArchitecture: async (campaignId, name, difficulty, context, floor_count) => {
+  generateArchitecture: async (campaignId, name, difficulty, context, floor_count, archMeta) => {
     console.log('[NET:GENERATE] store: starting generation', { campaignId, name, difficulty, floor_count });
     set({ loading: true, error: null, dataMissing: null });
     try {
@@ -223,6 +226,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
           name,
           ...(context ? { context } : {}),
           ...(floor_count !== undefined ? { floor_count } : {}),
+          ...(archMeta ? { arch_meta: archMeta } : {}),
         }
       );
       const listData = await apiClient.get<{ architectures: ArchitectureListEntry[] }>(`/api/netrunning/${campaignId}/architectures-meta`);
@@ -285,6 +289,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.netrun_state, { generatedFloors: null });
       refreshPlayerHp(campaignId);
+      await refreshEncounter(campaignId); // a Demon takes its Defenses, which moves them in the queue (#581)
     } catch (err) {
       settle(campaignId, { error: String(err), dataMissing: missingDataText(err) });
     }
@@ -314,6 +319,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.netrun_state);
       refreshPlayerHp(campaignId);
+      await refreshEncounter(campaignId); // the runner's Defenses have another controller now (#581)
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -355,7 +361,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       const label = `${using === 'zap' ? 'Zap' : using.name} vs ${ice.name} ${isDemon(ice) || (isRunner(ice) && (using === 'zap' || readPersonnelEffect(getProgramByName(using.name)) !== null)) ? 'Interface' : 'DEF'}`;
       const { block } = playerRollFromServer(result.roll, label, netrun_state.interface_rank);
       applyDive(campaignId, netrun_state, { lastRoll: { ...block, dv: result.iceRoll, hit: result.success } });
-      if (isRunner(ice)) await refreshEncounter(campaignId);
+      await refreshEncounter(campaignId); // the HP of an enemy Netrunner, the Defenses of a Demon that went down
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -376,7 +382,10 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  tryAbility: (campaignId, ability) => act(campaignId, `abilities/${ability}`, {}, ability),
+  tryAbility: async (campaignId, ability) => {
+    await act(campaignId, `abilities/${ability}`, {}, ability);
+    if (ability === 'control') await refreshEncounter(campaignId); // the node's Defenses act on the runner's Turn now (#581)
+  },
   operateNode: async (campaignId, level, device, order) => {
     await act(campaignId, 'operate-node', { level, ...(device === undefined ? {} : { device }), ...(order === undefined ? {} : { order }) });
     if (order !== undefined) await refreshFight(campaignId);
@@ -571,6 +580,11 @@ export async function dispatchNetrunAction(
         console.warn('[netrunning] program_update: payload.status must be a string');
         return;
       }
+      // A wrong id must not send the program at another one
+      if (parsed.payload.ice_id !== undefined && !isFoeId(parsed.payload.ice_id)) {
+        console.warn('[netrunning] program_update: payload.ice_id must be the id of an enemy in the Architecture');
+        return;
+      }
       break;
     case 'ice_combat': {
       const action = parsed.payload?.action as string;
@@ -580,7 +594,7 @@ export async function dispatchNetrunAction(
       }
       // A wrong id must not hit another node
       if (parsed.payload?.ice_id !== undefined && !isFoeId(parsed.payload.ice_id)) {
-        console.warn('[netrunning] ice_combat: payload.ice_id must be the id of Black ICE or a Demon');
+        console.warn('[netrunning] ice_combat: payload.ice_id must be the id of an enemy in the Architecture');
         return;
       }
       break;

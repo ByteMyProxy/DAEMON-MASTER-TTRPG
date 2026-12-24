@@ -1,8 +1,8 @@
 // #387 (owner ruling 2026-12-07, Core Rulebook PDF p.934, Black ICE table): repeated hits from the same ICE keep one
-// status-effect entry per (type, source). A re-hit keeps the larger value (a Liche/Scorpion re-roll never weakens the
-// penalty; a Skunk repeat changes nothing) and the later expiry (Wisp, Kraken: the duration restarts). Different
-// sources stay separate (different Skunks stack, RAW). The `source` of a Liche/Scorpion entry carries its stat
-// (`<node id>:<STAT>`), so stats stay separate too. Hellhound fire keeps its own "no second fire" pre-filter (#369).
+// status-effect entry per (type, source). A re-hit keeps the larger value (a Skunk
+// repeat changes nothing) and the later expiry (Wisp, Kraken: the duration restarts). Different
+// sources stay separate (different Skunks stack, RAW). Lowered STATs are not here (`timedPenalties.ts`,
+// #570). Hellhound fire keeps its own "no second fire" pre-filter (#369).
 import type { NetStatusEffect } from '../../../shared/types/netrun.js';
 
 const keyOf = (e: NetStatusEffect): string => `${e.type}\u0000${e.source}`;

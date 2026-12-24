@@ -33,13 +33,15 @@ const ABILITIES = [
 
 interface InterfaceAbilitiesPanelProps {
   interfaceRank: number
+  /** Why no NET Action can be spent now, or null. */
+  netBlocked: string | null
   /** Why no Meat Action is possible now (the Scanner is one). */
   meatBlocked?: string | null
   /** What a Zap aims at; without it the first one in reach. */
   target?: Foe
 }
 
-export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null, target: aim }: InterfaceAbilitiesPanelProps) {
+export function InterfaceAbilitiesPanel({ interfaceRank, netBlocked, meatBlocked = null, target: aim }: InterfaceAbilitiesPanelProps) {
   const programs = useNetrunningStore((s) => s.state?.programs) ?? []
   const run = useNetrunningStore((s) => s.state)
   const busy = useNetrunningStore((s) => s.loading)
@@ -54,7 +56,6 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null, tar
   const boosterBonus = (ability: InterfaceAbility) => sumModifiers(boosterTerms(programs, ability, getProgramByName))
 
   const dvOf = (floor: NetFloor) => floorDv(floor, run?.difficulty, getNetArchitecture())
-  const spent = (run?.net_actions_remaining ?? 0) < 1 ? NETRUN_ERRORS.NO_NET_ACTIONS : null
 
   function handleAbility(id: InterfaceAbility) {
     if (!campaignId) return
@@ -72,12 +73,12 @@ export function InterfaceAbilitiesPanel({ interfaceRank, meatBlocked = null, tar
     >
       <PanelHeader label="Interface Abilities" accent={`RANK ${interfaceRank}`} />
       <div className="p-1.5 flex flex-col gap-0.5">
-        {run && campaignId && <VirusProgress campaignId={campaignId} run={run} busy={busy} blocked={spent} />}
-        {run && campaignId && <ControlledNodes campaignId={campaignId} run={run} busy={busy} blocked={spent} />}
+        {run && campaignId && <VirusProgress campaignId={campaignId} run={run} busy={busy} blocked={netBlocked} />}
+        {run && campaignId && <ControlledNodes campaignId={campaignId} run={run} busy={busy} blocked={netBlocked} />}
         <ScannerButton campaignId={campaignId ?? ''} blocked={meatBlocked} />
         {ABILITIES.map((ability, i) => {
           const bonus = boosterBonus(ability.id)
-          const blocked = spent ?? (run && abilityProblem(run, ability.id, dvOf))
+          const blocked = netBlocked ?? (run && abilityProblem(run, ability.id, dvOf))
           return (
             <motion.button
               key={ability.name}

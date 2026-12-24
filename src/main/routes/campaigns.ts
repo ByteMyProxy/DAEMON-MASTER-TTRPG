@@ -238,6 +238,7 @@ router.post('/:campaignId/unassign-character', authorizeCampaignAccess, async (r
     }
 
     await svc.campaignManager.unassignCharacter(campaignId);
+    await svc.netrunningService.withTurn(campaignId, () => undefined); // the run went with the character: its Defenses have another place in the queue
 
     console.info({ // nosemgrep: console-log-express -- campaignId is a UUID validated upstream
       action: 'character_unassigned',
