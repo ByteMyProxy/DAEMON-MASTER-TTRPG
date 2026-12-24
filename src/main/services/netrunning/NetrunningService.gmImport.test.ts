@@ -145,7 +145,7 @@ describe('in a run', () => {
   async function inside(): Promise<void> {
     await add(OFFICE);
     await service.passwordKnown(id, '1', 'gm');
-    await service.jackIn(id, 'gm', undefined, seq());
+    await service.jackIn(id, 'gm', undefined, seq(5, 5));
     await service.navigateToFloor(id, 1, seq(9, 1, 9, 1));
   }
 

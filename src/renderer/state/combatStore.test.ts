@@ -73,6 +73,11 @@ describe('queueRows (#469)', () => {
     expect(queueRows(null)).toEqual([]);
   });
 
+  it('a Defense never needs a REF (#581)', () => {
+    const rows = queueRows(viewOf([row('d', '[EXAMPLE] Turret', { stats: {}, defense_spot: '' })]));
+    expect(rows.map((r) => [r.defense, r.refMissing])).toEqual([[false, false], [true, false]]);
+  });
+
   it('an unrolled row with a REF is not REF-needed; defeated comes from the flag', () => {
     const view = viewOf([row('a', '[EXAMPLE] A', { defeated: true, hp: { current: 5, max: 20 } })]);
     const rows = queueRows(view);

@@ -1,4 +1,4 @@
-import type { ICEStatus, NetFloor } from '@shared/types/netrun'
+import type { DefenseView, ICEStatus, NetFloor } from '@shared/types/netrun'
 import { RUNNER } from '@shared/netrunning/abilities'
 
 /** #395: tags of the real ICE statuses only (a Map: no prototype lookup on a stored string); destroyed shows no tag. */
@@ -8,7 +8,8 @@ const ICE_STATUS_TAG: ReadonlyMap<string, string> = new Map<ICEStatus, string>([
   ['derezzed', 'DRZD'],
 ])
 
-export function summarizeFloor(floor: NetFloor): string | null {
+/** `inPlay`: the Defenses of this Architecture the GM has brought into play. */
+export function summarizeFloor(floor: NetFloor, inPlay: readonly DefenseView[] = []): string | null {
   const parts: string[] = []
   if (floor.ice.length > 0) {
     const iceDesc = floor.ice.map((ic) => {
@@ -27,8 +28,13 @@ export function summarizeFloor(floor: NetFloor): string | null {
   }
   if (floor.broken) parts.push('OUT OF ORDER')
   else if (floor.control) parts.push(floor.control.by === RUNNER ? 'YOURS' : `held by ${floor.control.by}`)
-  if (floor.controls && floor.controls.length > 0) {
-    parts.push(`Controls: ${floor.controls.length}`)
-  }
+  const attached = [
+    ...(floor.defenses ?? []).map(({ id, name }) => {
+      const d = inPlay.find((i) => i.id === id)
+      return d?.destroyed ? `${name} (destroyed)` : d?.off ? `${name} (off)` : name
+    }),
+    ...(floor.controls ?? []),
+  ]
+  if (attached.length > 0) parts.push(`Controls: ${attached.join(', ')}`)
   return parts.length > 0 ? parts.join(' | ') : null
 }

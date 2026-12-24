@@ -24,6 +24,7 @@ import { getCriticalInjuries, getWeapons } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { FireNotice } from '@/components/netrunning/FireNotice';
+import { DefensePanel } from '@/components/netrunning/DefensePanel';
 import { TimedPenaltyNotice } from '@/components/netrunning/TimedPenaltyNotice';
 import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
 import { findCatalogByName } from '@/components/character/create/compliance';
@@ -1439,7 +1440,7 @@ export function InitiativeTracker({
                   c.defeated ? 'opacity-50' : ''
                 } ${isActive ? 'border-neon-green ring-1 ring-neon-green' : 'border-border'}`}
               >
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span
                   className="w-8 text-xs text-muted-foreground font-mono shrink-0"
                   title={c.tie_breaks.length > 0 ? `Tie-break rolls: ${c.tie_breaks.join(', ')}` : undefined}
@@ -1447,11 +1448,12 @@ export function InitiativeTracker({
                   {c.initiative ?? '—'}
                 </span>
                 <span
-                  className={`flex-1 font-medium truncate ${c.defeated ? 'line-through' : (!isPlayer ? 'cursor-pointer hover:text-neon-cyan' : '')}`}
+                  className={`flex-1 min-w-36 font-medium break-words ${c.defeated ? 'line-through' : (!isPlayer ? 'cursor-pointer hover:text-neon-cyan' : '')}`}
                   onClick={!isPlayer && !c.defeated ? () => openWindow('world', { npcName: c.name }) : undefined}
                 >
                   {c.name}
                   {isPlayer && <span className="ml-1 text-xs text-muted-foreground">(you)</span>}
+                  {c.defense && <Badge variant="outline" className="ml-2 text-xs">Defense</Badge>}
                   {c.refMissing && (
                     <Badge variant="outline" className="ml-2 text-xs">REF needed</Badge>
                   )}
@@ -1664,6 +1666,7 @@ export function CombatPage() {
 
       {activeCampaign && <FireNotice campaignId={activeCampaign.id} />}
       {activeCampaign && <TimedPenaltyNotice campaignId={activeCampaign.id} />}
+      {activeCampaign && <DefensePanel key={activeCampaign.id} campaignId={activeCampaign.id} />}
 
       {/* Player Status Panel */}
       <Card>

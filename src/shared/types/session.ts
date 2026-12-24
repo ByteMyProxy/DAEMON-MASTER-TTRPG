@@ -1,6 +1,6 @@
 import type { ReputationEvent } from './reputation.js';
 import type { CyberpunkCharacter } from './character.js';
-import type { NetrunState } from './netrun.js';
+import type { DefenseState, NetrunState } from './netrun.js';
 import type { MissionState } from './mission.js';
 import type { RenderingContext } from './rendering.js';
 import type { ConsequenceState } from './consequence.js';
@@ -131,6 +131,8 @@ export interface WorldState {
   netrun_state?: NetrunState;
   /** #562: the combat Turn (`<encounter id>:<round>`) that went to a Meat Action outside a run. */
   meat_turn_key?: string;
+  /** #581: the Defenses in play. They stand in the building, so they outlive a run. */
+  defenses?: DefenseState[];
   cyberdeck_loadout?: CyberdeckLoadout[];
   mission_state?: MissionState;
   consequence_state?: ConsequenceState;

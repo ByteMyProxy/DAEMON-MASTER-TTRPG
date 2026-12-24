@@ -91,6 +91,7 @@ export interface ServerRollResponse {
   applied_modifiers?: RollModifier[];
   stat?: unknown;
   base_stat?: unknown;
+  skill?: number;
 }
 
 /**

@@ -250,3 +250,42 @@ describe('GM [WORLD STATE].character.lifepath_record (#490)', () => {
     expect(odd.world.character).not.toHaveProperty('lifepath_record');
   });
 });
+
+describe('GM [WORLD STATE].defenses (#581)', () => {
+  beforeEach(() => { vi.restoreAllMocks(); });
+
+  it('lists what an Architecture has, and what is in play with its DV; a tracker row is marked', async () => {
+    const cId = await createCampaign();
+    await netrunningService.importArchitecture(cId, 'lab', [
+      { type: 'empty' }, { type: 'control_node', dv: 9, defenses: [{ name: '[EXAMPLE] Turret', kind: 'emplaced', counter_dv: 13 }] },
+    ]);
+    const before = (await send(cId)).world as { defenses?: unknown; net_architectures: { defenses: unknown }[] };
+    expect(before.defenses).toBeUndefined();
+    expect(before.net_architectures[0].defenses).toEqual([{ id: 'def-1-0', level: '2', name: '[EXAMPLE] Turret', kind: 'emplaced' }]);
+
+    encounterService.start(cId);
+    encounterService.addNpc(cId, { name: '[EXAMPLE] Gun', hp_max: 25 } as never);
+    vi.restoreAllMocks();
+    await netrunningService.setDefense(cId, { architecture: 'lab', defense: 'def-1-0', triggered: true, combatant: '[EXAMPLE] Gun' });
+    encounterService.rollInitiative(cId, { playerRef: 6, playerTerms: [], playerArmorPenalty: 0 } as never);
+    const { world, prompt } = await send(cId);
+    expect(world.defenses).toEqual([expect.objectContaining({ id: 'def-1-0', architecture: 'lab', controller: 'nobody', triggered: true, counter_dv: 13 })]);
+    expect((world.combat as { queue: object[] }).queue).toEqual([
+      { name: '[EXAMPLE] Gun', initiative: null, defeated: false, defense: true }, expect.not.objectContaining({ defense: true }),
+    ]); // it set off the fight, so it is on top
+    expect(prompt).toContain('"action":"defense_state"');
+  });
+});
+
+it('during a run the GM reads what each Control Node runs and who holds it (#581)', async () => {
+  vi.restoreAllMocks();
+  const cId = await createCampaign();
+  const defenses = [{ id: 'def-0-0', name: '[EXAMPLE] Turret', kind: 'emplaced', counter_dv: 13 }];
+  const control = { by: '[EXAMPLE] Gremlin', check: 14, demon: 'demon-1' };
+  vi.spyOn(netrunningService, 'getNetrunStatus').mockResolvedValue({
+    active: true, current_floor: 0, floor_count: 1, terminal_floor_levels: [], turn_number: 1, interface_rank: 4, net_actions_remaining: 3, net_actions_per_turn: 3,
+    brain_damage: 0, pursuing_ice: [], status_effects: [], encounter_log: [], scouted_floors: [], visited_floors: [0], programs: [],
+    floors: [{ level: '1', floor_type: 'control_node', ice: [], defenses, control }],
+  } as unknown as NetrunState);
+  expect(((await send(cId)).world.netrun_state as NetrunState).floors[0]).toMatchObject({ defenses, control });
+});

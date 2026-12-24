@@ -19,12 +19,13 @@ export const ICE_ID_RE = new RegExp(ICE_ID_PATTERN);
 /** The Demon of a floor (#576): one at most, so the floor index names it. */
 export const DEMON_ID_PATTERN = '^demon-[0-9]{1,3}$';
 const DEMON_ID_RE = new RegExp(DEMON_ID_PATTERN);
+export const isDemonId = (v: unknown): v is string => typeof v === 'string' && DEMON_ID_RE.test(v);
 /** An enemy Netrunner in a run (#579), numbered in the order they came. */
 export const RUNNER_ID_PATTERN = '^runner-[0-9]{1,6}$';
 const RUNNER_ID_RE = new RegExp(RUNNER_ID_PATTERN);
 export const isRunnerId = (v: unknown): v is string => typeof v === 'string' && RUNNER_ID_RE.test(v);
 /** What the runner can fight: Black ICE, a Demon or an enemy Netrunner. */
-export const isFoeId = (v: unknown): v is string => typeof v === 'string' && (ICE_ID_RE.test(v) || DEMON_ID_RE.test(v) || isRunnerId(v));
+export const isFoeId = (v: unknown): v is string => typeof v === 'string' && (ICE_ID_RE.test(v) || isDemonId(v) || isRunnerId(v));
 
 /** Difficulty Rating of a NET Architecture (Core PDF p.211). The numbers behind it are catalog rows, never constants. */
 export const NET_RATINGS = ['basic', 'standard', 'uncommon', 'advanced'] as const;
@@ -34,6 +35,38 @@ export const DEFAULT_NET_RATING: NetRating = 'standard';
 export const isNetRating = (v: unknown): v is NetRating => (NET_RATINGS as readonly unknown[]).includes(v);
 
 export type ProgramType = 'booster' | 'defender' | 'attacker' | 'black_ice' | 'anti_program' | 'anti_personnel' | 'hardware';
+
+/** How a Defense works (Core PDF p.213-217): Active ones need somebody to run them, the others work by themselves. */
+export const DEFENSE_KINDS = ['active', 'emplaced', 'environmental'] as const;
+export type DefenseKind = typeof DEFENSE_KINDS[number];
+
+/** A Defense a Control Node runs (#581). */
+export interface Defense {
+  id: string;            // `def-<floor index>-<n>`
+  name: string;
+  kind: DefenseKind;
+  counter_dv?: number;   // Electronics/Security Tech to counter it (1-30)
+}
+
+/** A Defense in play: it stands in the building, so its state outlives the run (world-state `defenses`). */
+export interface DefenseState extends Defense {
+  architecture: string;
+  level: string;          // of its Control Node
+  run_by?: string;        // the Demon that controls it, read only while no run is active in its Architecture
+  off?: true;
+  countered?: true;       // by a character: an Agent can control it from then on
+  triggered?: true;
+  destroyed?: true;
+  combatant?: { encounter: string; id: string }; // its row in the combat tracker
+}
+
+/** A Defense in play as the player and the GM see it. `counter_dv` and `run_by`: for the GM only. */
+export interface DefenseView extends Omit<DefenseState, 'combatant'> {
+  controller: 'runner' | 'demon' | 'agent' | 'nobody';
+  problem?: string;       // why it does nothing
+  can_counter: boolean;
+  combatant_id?: string;
+}
 
 export type FloorType = 'password' | 'file' | 'control_node' | 'black_ice' | 'demon' | 'empty';
 
@@ -45,13 +78,14 @@ export interface NetFloor {
   demon?: DemonNode;          // on a floor of its own (`demon`) or beside a Control Node, as in the book's sample (Core PDF p.434)
   files?: string[];
   controls?: string[];
+  defenses?: Defense[];       // a Control Node: the Defenses it runs; `controls` is everything else on it
   dv?: number;                // its own DV (1-30); without one the Architecture's rating decides (`floorDv`)
   password_known?: true;      // file only: the runner knows this Password, so every run finds it open
   data?: string;              // a File: what it is and what it is worth, the GM's until it is identified (<= 300)
   value?: FileValue;          // a File: who would pay for it; `none` for a dummy
   // Run only, so a Jack Out resets them (Core PDF p.199):
   identified?: true;          // Eye-Dee succeeded
-  control?: { by: string; check: number }; // who holds a Control Node (`RUNNER`: the character) and the check it takes to wrest it
+  control?: { by: string; check: number; demon?: string }; // who holds a Control Node (`RUNNER`: the character, else a name; `demon`: its id) and the check it takes to wrest it
   operated?: true;            // a Control Node works once per Turn (Core PDF p.200)
   broken?: true;              // a Control Node a Virus keeps from working
   opened?: true;              // run only: this Password no longer blocks the way (Core PDF p.199: a Jack Out resets it)
@@ -258,6 +292,8 @@ export interface ArchitectureListEntry {
   difficulty?: NetRating;
   /** For the GM, who decides which Password the runner knows. */
   passwords?: { level: string; known: boolean }[];
+  /** For the GM, who brings them into play (#581). */
+  defenses?: { id: string; level: string; name: string; kind: DefenseKind }[];
   /** The Cloak of the last run: the DV to find its traces; null: they are found without a check. Absent without a run. */
   cloak_dv?: number | null;
   viruses?: { id: string; changes: string[]; dv: number; cloak_dv: number | null }[];

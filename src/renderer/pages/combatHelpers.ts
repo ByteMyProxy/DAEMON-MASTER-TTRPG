@@ -534,10 +534,10 @@ export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
 /** Why Roll Initiative is disabled (fixed text), or null when it can be pressed (#469, A12). */
 export function rollInitiativeBlocker(
   hasEncounter: boolean,
-  rows: ReadonlyArray<{ initiative: number | null; refMissing: boolean }>,
+  rows: ReadonlyArray<{ initiative: number | null; refMissing: boolean; defense?: boolean }>,
 ): string | null {
   if (!hasEncounter) return 'Start a combat first';
-  const unrolled = rows.filter((r) => r.initiative === null);
+  const unrolled = rows.filter((r) => r.initiative === null && !r.defense);
   if (unrolled.length === 0) return 'Everyone has rolled Initiative';
   if (unrolled.some((r) => r.refMissing)) return 'REF needed: give every combatant a REF first';
   return null;

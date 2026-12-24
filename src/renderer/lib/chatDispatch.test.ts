@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { ChatMessage } from '@shared/types/chat';
 import { dispatchCommittedMessage, MAX_NETRUN_ACTIONS_PER_MESSAGE } from './chatDispatch';
 import type { ChatDispatchDeps } from './chatDispatch';
+import { NETRUN_ACTIONS } from './mechanicsDispatcher';
 import { GM_COMBAT_ERRORS } from './gmCombat';
 
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
@@ -44,6 +45,12 @@ function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
 }
 
 describe('dispatchCommittedMessage (#472)', () => {
+  it.each(NETRUN_ACTIONS)('a %s fence reaches the app (#581)', async (action) => {
+    const d = deps();
+    await dispatchCommittedMessage(message('f1', `Narration.\n${fence('NETRUN_ACTION', { action, payload: { defense: 'def-1-0' } })}`), d);
+    expect(vi.mocked(d.netrunAction).mock.calls.flat()).toContainEqual(expect.objectContaining({ action }));
+  });
+
   it('dispatching the same message three times calls each dep once in total', async () => {
     const d = deps();
     const msg = message('m1', `Narration.\n${mechanics}\n${netrun(1)}\n${diveLog}\n${mention}`);

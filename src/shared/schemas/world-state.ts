@@ -1,6 +1,7 @@
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
-import { DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS, RUNNER_ID_PATTERN } from '../types/netrun.js';
+import { DEFENSE_ID_RE, MAX_DEFENSES, MAX_DEFENSES_PER_NODE } from '../netrunning/defenses.js';
+import { DEFENSE_KINDS, DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS, RUNNER_ID_PATTERN } from '../types/netrun.js';
 import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
 
 const demonStat = (key: keyof typeof DEMON_STAT_LIMITS) =>
@@ -71,6 +72,12 @@ const TIMED_PENALTIES = {
     },
     additionalProperties: false
   }
+};
+const DEFENSE = {
+  id: { type: 'string' as const, pattern: DEFENSE_ID_RE.source, maxLength: 20 },
+  name: { type: 'string' as const, maxLength: 100 },
+  kind: { type: 'string' as const, enum: DEFENSE_KINDS },
+  counter_dv: { type: 'integer' as const, minimum: 1, maximum: 30 }
 };
 const CHECK_TOTAL = { type: 'integer' as const, minimum: -100, maximum: 100 };
 const VIRUS_CHANGES = {
@@ -174,6 +181,31 @@ export const WorldStateSchema = {
       additionalProperties: false
     },
     meat_turn_key: { type: 'string' as const, maxLength: 60 },
+    defenses: {
+      type: 'array' as const,
+      maxItems: MAX_DEFENSES,
+      items: {
+        type: 'object' as const,
+        required: ['architecture', 'id', 'level', 'name', 'kind'] as const,
+        properties: {
+          ...DEFENSE,
+          architecture: { type: 'string' as const, maxLength: 100 },
+          level: { type: 'string' as const, maxLength: 10 },
+          run_by: { type: 'string' as const, maxLength: 100 },
+          off: { type: 'boolean' as const },
+          countered: { type: 'boolean' as const },
+          triggered: { type: 'boolean' as const },
+          destroyed: { type: 'boolean' as const },
+          combatant: {
+            type: 'object' as const,
+            required: ['encounter', 'id'] as const,
+            properties: { encounter: { type: 'string' as const, maxLength: 60 }, id: { type: 'string' as const, maxLength: 60 } },
+            additionalProperties: false
+          }
+        },
+        additionalProperties: false
+      }
+    },
     cyberdeck_loadout: {
       type: 'array' as const,
       maxItems: 10,
@@ -221,7 +253,7 @@ export const WorldStateSchema = {
               control: {
                 type: 'object' as const,
                 required: ['by', 'check'] as const,
-                properties: { by: { type: 'string' as const, maxLength: 100 }, check: CHECK_TOTAL },
+                properties: { by: { type: 'string' as const, maxLength: 100 }, check: CHECK_TOTAL, demon: { type: 'string' as const, pattern: DEMON_ID_PATTERN, maxLength: 20 } },
                 additionalProperties: false
               },
               demon: {
@@ -289,6 +321,11 @@ export const WorldStateSchema = {
                 type: 'array' as const,
                 items: { type: 'string' as const, maxLength: 200 },
                 maxItems: 10
+              },
+              defenses: {
+                type: 'array' as const,
+                maxItems: MAX_DEFENSES_PER_NODE,
+                items: { type: 'object' as const, required: ['id', 'name', 'kind'] as const, properties: DEFENSE, additionalProperties: false }
               }
             },
             additionalProperties: false

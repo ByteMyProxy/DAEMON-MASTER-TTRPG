@@ -27,6 +27,7 @@ import {
 } from '../../../shared/combat/combatants.js';
 import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import type { QueueEntry } from '../../../shared/combat/rules.js';
+import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
 import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
 import { addTimedPenalties, readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
@@ -67,6 +68,7 @@ interface CombatantRow {
   weapons: unknown;
   armor_penalty: unknown;
   timed_penalties: unknown;
+  defense_spot: unknown;
 }
 
 /** The active encounter's turn state as stored (`active` raw, possibly naming no row). */
@@ -258,6 +260,7 @@ function toView(row: CombatantRow): CombatantView {
     weapons: row.kind === 'player' ? null : readWeapons(row.weapons),
     can_dodge: ref !== undefined && effectiveStat('REF', ref, { armorPenalty, timed }) >= DODGE_MIN_REF,
     initiative: isInitiativeValue(row.initiative) ? row.initiative : null,
+    defense_spot: row.kind === 'npc' && typeof row.defense_spot === 'string' ? row.defense_spot : null,
     initiative_roll: readInitiativeRoll(row.initiative_roll),
   };
 }
@@ -266,14 +269,27 @@ function toView(row: CombatantRow): CombatantView {
 function queueEntries(views: readonly CombatantView[]): QueueEntry[] {
   const out: QueueEntry[] = [];
   for (const v of views) {
-    if (v.initiative !== null) out.push({ id: v.id, initiative: v.initiative, tie_breaks: v.initiative_roll?.tie_breaks ?? [], sort: v.sort });
+    if (v.initiative !== null && v.defense_spot === null) out.push({ id: v.id, initiative: v.initiative, tie_breaks: v.initiative_roll?.tie_breaks ?? [], sort: v.sort });
   }
   return out;
 }
 
-/** Ids that can take a turn: rolled and not defeated (HP 0 is not defeated, Core PDF p.187), minus `except`. */
+/** The Initiative queue: the rolled rows, and every Defense with a Turn of its own on top or right after its row (FAQ p.4). */
+function orderOf(views: readonly CombatantView[]): string[] {
+  const rolled = queueOrder(queueEntries(views));
+  const defenses = views.filter((v) => v.defense_spot);
+  const at = (spot: string) => defenses.filter((v) => v.defense_spot === spot).map((v) => v.id);
+  const lost = defenses.filter((v) => !rolled.includes(v.defense_spot as string)).map((v) => v.id);
+  return [...lost, ...rolled.flatMap((id) => [id, ...at(id)])];
+}
+
+/**
+ * Ids that can take a turn: rolled and not defeated (HP 0 is not defeated, Core PDF p.187), minus `except`. A Defense has one while
+ * it has a spot and HP left: it has no Death Saves.
+ */
 function eligibleIds(views: readonly CombatantView[], except?: string): Set<string> {
-  return new Set(views.filter((v) => v.initiative !== null && !v.defeated && v.id !== except).map((v) => v.id));
+  const acts = (v: CombatantView) => (v.defense_spot === null ? v.initiative !== null : v.defense_spot !== '' && v.hp?.current !== 0);
+  return new Set(views.filter((v) => acts(v) && !v.defeated && v.id !== except).map((v) => v.id));
 }
 
 /** The stored active id when it names a row of `views`, else null (A11). */
@@ -298,7 +314,8 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 }
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
-  c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties`;
+  c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties,
+  c.defense_spot`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -383,7 +400,7 @@ export class EncounterService {
       round: state.round,
       active_combatant_id: liveActive(state, combatants),
       turn_version: state.version,
-      order: queueOrder(queueEntries(combatants)),
+      order: orderOf(combatants),
     };
   }
 
@@ -403,6 +420,30 @@ export class EncounterService {
     if (!row || row.kind !== 'npc') throw new NotFoundError('Combatant');
     this.db.prepare("UPDATE encounter_combatants SET timed_penalties = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'")
       .run(JSON.stringify(addTimedPenalties(readTimed(row.timed_penalties), added)), row.id, row.encounter_id);
+  }
+
+  /**
+   * #581: makes an NPC row the row of a Defense at this place in the queue, or an ordinary one again (null). It has no Initiative
+   * of its own; when it has the Turn and gives up its place, the Turn moves on. Synchronous, inside the caller's transaction.
+   */
+  setDefenseSpot(campaignId: string, id: string, spot: string | null): void {
+    this.db.transaction(() => {
+      const row = this.requireCombatantRow(campaignId, id);
+      if (row.kind !== 'npc') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
+      const state = this.requireTurnState(campaignId);
+      if (!spot || row.defense_spot === null) this.moveActiveFrom(state, row.id);
+      if (row.defense_spot === null) this.anchorBefore(state, row.id);
+      this.db.prepare(`UPDATE encounter_combatants SET defense_spot = ?, initiative = NULL, initiative_roll = NULL
+        WHERE id = ? AND encounter_id = ? AND kind = 'npc'`).run(spot, row.id, row.encounter_id);
+      this.ensureActive(state);
+    })();
+  }
+
+  /** The Defenses that come after a row that leaves the queue come after the one before it from now on. */
+  private anchorBefore(state: TurnState, leavingId: string): void {
+    const rolled = queueOrder(queueEntries(this.views(state)));
+    this.db.prepare('UPDATE encounter_combatants SET defense_spot = ? WHERE defense_spot = ? AND encounter_id = ?')
+      .run(rolled[rolled.indexOf(leavingId) - 1] ?? TOP_SPOT, leavingId, state.id);
   }
 
   /** 404 `Encounter` unless `encounterId` is this campaign's active encounter (an ended or foreign one included). */
@@ -585,7 +626,9 @@ export class EncounterService {
     this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
       if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
-      this.moveActiveFrom(this.requireTurnState(campaignId), row.id);
+      const state = this.requireTurnState(campaignId);
+      this.moveActiveFrom(state, row.id);
+      this.anchorBefore(state, row.id);
       this.db.prepare("DELETE FROM encounter_combatants WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(row.id, row.encounter_id);
     })();
   }
@@ -606,7 +649,7 @@ export class EncounterService {
       this.checkVersionRoom(state);
       const rows = this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c
         JOIN encounters e ON e.id = c.encounter_id AND e.campaign_id = ? AND e.status = 'active'
-        WHERE c.encounter_id = ? AND c.initiative IS NULL ORDER BY c.sort, c.id`).all(campaignId, state.id) as CombatantRow[];
+        WHERE c.encounter_id = ? AND c.initiative IS NULL AND c.defense_spot IS NULL ORDER BY c.sort, c.id`).all(campaignId, state.id) as CombatantRow[];
       const refs = rows.map((row) => row.kind === 'player' ? input.playerRef : npcRef(toView(row)));
       if (refs.some((r) => r === null)) throw new ConflictError(TURN_ERRORS.INITIATIVE_REF_MISSING);
       rows.forEach((row, i) => this.rollOne(
@@ -693,7 +736,7 @@ export class EncounterService {
 
   /** Move to the next eligible combatant after the live active one (wrap -> round + 1); false when none is eligible. */
   private advance(state: TurnState, views: readonly CombatantView[]): boolean {
-    const next = nextInQueue(queueOrder(queueEntries(views)), eligibleIds(views), liveActive(state, views));
+    const next = nextInQueue(orderOf(views), eligibleIds(views), liveActive(state, views));
     if (next.id === null) return false;
     this.writeTurn(state, next.id, (state.round ?? 1) + (next.wrapped ? 1 : 0));
     return true;
@@ -706,7 +749,7 @@ export class EncounterService {
   private moveActiveFrom(state: TurnState, leavingId: string): void {
     if (state.active !== leavingId) return;
     const views = this.views(state);
-    const next = nextInQueue(queueOrder(queueEntries(views)), eligibleIds(views, leavingId), leavingId);
+    const next = nextInQueue(orderOf(views), eligibleIds(views, leavingId), leavingId);
     if (next.id === null) this.writeTurn(state, null, state.round);
     else this.writeTurn(state, next.id, (state.round ?? 1) + (next.wrapped ? 1 : 0));
   }
@@ -716,7 +759,7 @@ export class EncounterService {
     if (state.round === null) return;
     const views = this.views(state);
     if (liveActive(state, views) !== null) return;
-    const next = nextInQueue(queueOrder(queueEntries(views)), eligibleIds(views), null);
+    const next = nextInQueue(orderOf(views), eligibleIds(views), null);
     if (next.id !== null) this.writeTurn(state, next.id, state.round);
   }
 

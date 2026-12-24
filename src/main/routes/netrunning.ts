@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { NET_RATING_ERROR, NetrunningService } from '../services/netrunning/NetrunningService.js';
+import { DEFENSE_ORDER_ERROR, NET_RATING_ERROR, NetrunningService } from '../services/netrunning/NetrunningService.js';
 import { ValidationError } from '../../shared/errors.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import { ICE_ID_RE, isFoeId, isNetRating, isRunnerId } from '../../shared/types/netrun.js';
 import { INTERFACE_RANK_MAX, MAX_PROGRAMS, MAX_RUNNER_HARDWARE } from '../../shared/netrunning/rules.js';
 import { COMBATANT_LIMITS } from '../../shared/combat/combatants.js';
+import { DEFENSE_ID_RE, isDefenseOrder } from '../../shared/netrunning/defenses.js';
 import { VIRUS_LIMITS, isFloorAbility, readVirusOffer } from '../../shared/netrunning/abilities.js';
 import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta, NetRating } from '../../shared/types/netrun.js';
 
@@ -454,10 +455,54 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
-      const { level, device } = (req.body ?? {}) as Record<string, unknown>;
+      const { level, device, order } = (req.body ?? {}) as Record<string, unknown>;
       validateString(level, 'Level', 10);
       if (device !== undefined) validateString(device, 'Device', 200);
-      res.json({ netrun_state: await service.operateNode(campaignId, level, device) });
+      if (order !== undefined && !isDefenseOrder(order)) throw new ValidationError(DEFENSE_ORDER_ERROR);
+      res.json({ netrun_state: await service.operateNode(campaignId, level, device, order) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // GET /defenses/:campaignId - the Defenses in play, without their DVs (#581)
+  router.get('/defenses/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      res.json({ defenses: await service.getDefenses(campaignId) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /defense/:campaignId - the GM brings a Defense into play, triggers it, switches it or ties it to its combatant (`defense_state` fence, #581)
+  router.post('/defense/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { architecture, defense, triggered, off, combatant } = (req.body ?? {}) as Record<string, unknown>;
+      validateString(defense, 'Defense', 100);
+      if (architecture !== undefined) validateString(architecture, 'Architecture', 100);
+      if (combatant !== undefined) validateString(combatant, 'Combatant', 100);
+      const flag = (v: unknown): v is boolean | undefined => v === undefined || typeof v === 'boolean';
+      if (!flag(triggered) || !flag(off)) throw new ValidationError('triggered and off must be true or false');
+      res.json(await service.setDefense(campaignId, { architecture, defense, triggered, off, combatant }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /defense-action/:campaignId - a character counters a Defense in Meatspace, or runs a countered one with an Agent (#581)
+  router.post('/defense-action/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+      const { architecture, defense, action } = (req.body ?? {}) as Record<string, unknown>;
+      validateString(architecture, 'Architecture', 100);
+      if (typeof defense !== 'string' || !DEFENSE_ID_RE.test(defense)) throw new ValidationError('Invalid Defense ID format');
+      if (action !== 'counter' && !isDefenseOrder(action)) throw new ValidationError('action must be counter, on, off or use');
+      res.json(await service.defenseAction(campaignId, architecture, defense, action));
     } catch (error) {
       next(error);
     }
