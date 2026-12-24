@@ -666,8 +666,10 @@ export class InventoryService {
   private deckForArm(characterId: string, inventoryId: string): InventoryItem | undefined {
     const state = this.cyberwareStates(characterId).find((s) => s.id === inventoryId);
     if (!state || !isArmDeckOption(state.name)) return undefined;
-    const deck = pickDeckForArm(ownedDecks(this.getInventory(characterId), catalogProgramOf(this.gameDataService), cachedCyberwareLookup(this.gameDataService.getCyberware())));
+    const rows = this.getInventory(characterId);
+    const deck = pickDeckForArm(ownedDecks(rows, catalogProgramOf(this.gameDataService), cachedCyberwareLookup(this.gameDataService.getCyberware())));
     if ('error' in deck) throw new ValidationError(deck.error);
+    this.assertUnlocked(characterId, rows, deck.row.id);
     return deck.row;
   }
 

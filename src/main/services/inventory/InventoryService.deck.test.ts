@@ -328,6 +328,10 @@ describe('cyberdeck hardware (#571, Core PDF p.209)', () => {
     expect(() => svc.installProgram(c, buy('Lamp'), deck)).toThrow(DECK_ERRORS.DECK_LOCKED);
     expect(() => svc.uninstallProgram(c, lock)).toThrow(DECK_ERRORS.DECK_LOCKED);
     for (const id of [deck, lock]) expect(() => svc.sellItem(c, id)).toThrow(DECK_ERRORS.DECK_LOCKED);
+    // Nor does it go into a cyberarm, where taking the option out would free what is on it
+    svc.installCyberware(c, buy('Cyberarm', 1, c, 'cyberware'), 'left', 'average');
+    expect(() => svc.installCyberware(c, buy('Cyberdeck', 1, c, 'cyberware'), 'left', 'average')).toThrow(DECK_ERRORS.DECK_LOCKED);
+    expect(row(deck)).toBeDefined();
   });
 
   it('a purchase never brings a link or an owner along', () => {
