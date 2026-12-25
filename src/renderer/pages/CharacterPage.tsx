@@ -5,6 +5,7 @@ import type { CampaignMetadata } from '@shared/types/campaign';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore';
 import { useCampaignStore } from '@/state/campaignStore';
+import { useCombatStore } from '@/state/combatStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useWindowContext } from '@/components/layout/WindowFrame';
@@ -150,9 +151,12 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
     return () => { unregisterContext('character'); };
   }, [activeCharacter, forGM, characterIdForInventory, inventoryItems, registerContext, unregisterContext]);
 
-  // #292: install and therapy change Humanity on the server; refetch the character shown.
+  // #292: install and therapy change Humanity on the server; refetch the character shown, and the combat status (#317:
+  // an open Attack form follows a Cyberarm or a BODY implant that came or went).
   const refreshCampaignCharacter = useCallback(async () => {
-    if (selectedCampaignId) await fetchCharacter(selectedCampaignId);
+    if (!selectedCampaignId) return;
+    await fetchCharacter(selectedCampaignId);
+    if (useCampaignStore.getState().activeCampaign?.id === selectedCampaignId) await useCombatStore.getState().fetchStatus(selectedCampaignId);
   }, [selectedCampaignId, fetchCharacter]);
   useFollowCombatStatus(selectedCampaignId);
   const refreshLibraryCharacter = useCallback(async () => {

@@ -346,6 +346,8 @@ export interface CombatStatus {
    * when the base STAT is missing.
    */
   effective_stats: Record<'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY', number | null>;
+  /** #317: a working Cyberarm (Brawling then does at least 2d6). */
+  cyberarm: boolean;
   /** #470: the character's weapon rows (at most 100, equipped first; empty without a character row). */
   weapons: InventoryWeaponStatus[];
 }

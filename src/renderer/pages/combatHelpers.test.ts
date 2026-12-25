@@ -80,6 +80,8 @@ describe('attack kind helpers', () => {
     expect(skillLevel(c, 'Evasion')).toBeUndefined();
   });
 
+  const body = (BODY: number) => ({ effective_stats: { INT: 5, REF: 5, DEX: 5, MOVE: 5, EMP: 5, BODY }, cyberarm: false });
+
   it('BODY damage: brawling with a Cyberarm at BODY 4 => 2d6, martial arts ignores it', () => {
     const c = char({ stats: { BODY: 4 } as CyberpunkCharacter['stats'], cyberware: ['Cyberarm'] });
     expect(bodyDamageDice('brawling', c)).toBe('2d6');
@@ -91,7 +93,14 @@ describe('attack kind helpers', () => {
     expect(bodyDamageDice('brawling', char({ stats: { BODY: 7 } as CyberpunkCharacter['stats'] }))).toBe('3d6');
     expect(bodyDamageDice('martial_arts', char({}))).toBe('1d6');
     // #487: BODY raised by an implant comes from the combat status
-    expect(bodyDamageDice('brawling', char({ stats: { BODY: 6 } as CyberpunkCharacter['stats'] }), 12)).toBe('4d6');
+    expect(bodyDamageDice('brawling', char({ stats: { BODY: 6 } as CyberpunkCharacter['stats'] }), body(12))).toBe('4d6');
+  });
+
+  it('(#317) the combat status decides about the Cyberarm, the stored list only until it is there', () => {
+    const stored = char({ stats: { BODY: 4 } as CyberpunkCharacter['stats'], cyberware: ['Cyberarm'] });
+    expect(bodyDamageDice('brawling', stored, null)).toBe('2d6');
+    expect(bodyDamageDice('brawling', stored, body(4))).toBe('1d6');
+    expect(bodyDamageDice('brawling', char({ stats: { BODY: 4 } as CyberpunkCharacter['stats'] }), { ...body(4), cyberarm: true })).toBe('2d6');
   });
 
   it('Cracked Skull counts only on the head while its effect is active', () => {

@@ -72,6 +72,7 @@ import {
   deathSavePenalty,
   MAX_INJURY_PENALTY,
   MAX_RUNNING_PENALTY,
+  hasCyberarm,
   hasEnhancedAntibodies,
   woundActionPenalty,
   initiativeRef,
@@ -544,6 +545,13 @@ export class CombatService {
   private playerBody(campaignId: string, state: WorldState): number | null {
     const base = this.playerStat(state, 'BODY');
     return base === null ? null : effectiveBody(base, this.bodyEffects(campaignId));
+  }
+
+  /** #317: a piece the combat rules ask for: a character row's inventory decides alone, else the stored list. */
+  private hasCyberware(campaignId: string, state: WorldState, piece: 'Cyberarm' | 'Enhanced Antibodies'): boolean {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (characterId) return this.inventoryService.hasWorkingCyberware(characterId, piece);
+    return piece === 'Cyberarm' ? hasCyberarm(state.character) : hasEnhancedAntibodies(state.character);
   }
 
   /** #650: the TECH of an action: another person's as given, else the character's own; missing -> 409. */
@@ -1554,7 +1562,7 @@ export class CombatService {
           if (hpBefore < hp.max || carriedDamage(character.hp) > 0) {
             const body = this.playerBody(campaignId, state);
             if (body === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING); // #650
-            rate = body * (hasEnhancedAntibodies(character) ? 2 : 1);
+            rate = body * (this.hasCyberware(campaignId, state, 'Enhanced Antibodies') ? 2 : 1);
           }
           hpAfter = safeNumber(Math.max(hpBefore, Math.min(hp.max, hpBefore + rate)));
           if (hpAfter !== hpBefore) {
@@ -1995,6 +2003,7 @@ export class CombatService {
       wound_penalty: woundActionPenalty(wound),
       timed_penalties: timed,
       effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
+      cyberarm: this.hasCyberware(campaignId, state, 'Cyberarm'),
       weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId) : [],
     };
   }

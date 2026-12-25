@@ -790,6 +790,12 @@ export class InventoryService {
     return inventoryBodyEffects(this.cyberwareRows(characterId), cachedCyberwareLookup(this.gameDataService.getCyberware()));
   }
 
+  /** Whether a working piece of this name is in the body (#317); a medical-grade part is no cyberware for such a rule (Core PDF p.227). */
+  hasWorkingCyberware(characterId: string, name: string): boolean {
+    const wanted = canonicalCyberwareName(name);
+    return this.cyberwareStates(characterId).some((s) => s.working && !s.medicalGrade && canonicalCyberwareName(s.name) === wanted);
+  }
+
   /** The STATs an install prerequisite is checked against: BODY as raised by the working implants. */
   private installStats(characterId: string, stats: CharacterHumanity['stats']): CharacterHumanity['stats'] {
     return raisedStats(stats, this.bodyEffects(characterId));
