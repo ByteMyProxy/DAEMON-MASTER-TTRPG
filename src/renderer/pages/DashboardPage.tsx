@@ -10,7 +10,7 @@ import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
-import { useLuckChanges } from '@/lib/luckPool';
+import { useCharacterChanges } from '@/state/characterStore';
 import { useInventoryRows } from '@/lib/useInventoryRows';
 import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
 import { trackerText } from '@/lib/trackers';
@@ -126,7 +126,7 @@ export function DashboardPage() {
   const { openWindow } = useWindowManagerStore();
   const { campaigns, activeCampaign, loading, error, fetchCampaigns, fetchActiveCampaign, activateCampaign } = useCampaignStore();
   const { currentSession } = useSessionStore();
-  const luckVersion = useLuckChanges((s) => s.version);
+  const luckVersion = useCharacterChanges((s) => s.version);
   const [snapshotCharacter, setSnapshotCharacter] = useState<CyberpunkCharacter | null>(null);
   const [sourceCharacterId, setSourceCharacterId] = useState<string | null>(null);
   const [campaignCharacterId, setCampaignCharacterId] = useState<string | null>(null);

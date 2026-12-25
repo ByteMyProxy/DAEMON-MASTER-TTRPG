@@ -41,6 +41,12 @@ describe('GM items (#498)', () => {
     expect((await applyGmGrant('camp', block(add('a')), vi.fn().mockRejectedValue(err))).outcomes).toEqual([{ kind: 'refused', text }]);
   });
 
+  it('#742: a failed request still says that the fifth item was not taken', async () => {
+    const many = block(add('a'), add('b'), add('c'), add('d'), add('e'));
+    expect((await applyGmGrant('camp', many, vi.fn().mockRejectedValue(new Error('x')))).outcomes)
+      .toEqual([{ kind: 'refused', text: GRANT_ERRORS.FAILED }, { kind: 'refused', text: GRANT_ERRORS.TOO_MANY }]);
+  });
+
   it('one odd item does not cost the message its other changes', () => {
     const odd = { state_mutations: [{ field: 'combat.hp', delta: -3 }, add('a', { delta: null, ammo_type: null }), add(['x'], { category: 7 })] };
     expect(isValidMechanicsBlock(odd)).toBe(true);

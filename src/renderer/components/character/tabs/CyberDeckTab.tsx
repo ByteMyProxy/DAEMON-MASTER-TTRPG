@@ -132,7 +132,7 @@ function EmptyLine({ text }: { text: string }) {
 export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTabProps) {
   // Gone from the deck in a run: Destroyed (#566) or in the Backup Drive (#571)
   const lost = useNetrunningStore((s) => `${s.state?.programs?.filter((p) => p.status === 'destroyed').length ?? 0}/${s.state?.saved_programs?.length ?? 0}`)
-  const combatStatus = useCombatStore((s) => s.status) // read again after a rest, which finishes the open hours
+  const combatStatus = useCombatStore((s) => s.status) // read again after a rest, which is 24 hours of work
   const { items: inventoryItems, fetchInventory, installProgram, uninstallProgram } = useInventoryStore()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)

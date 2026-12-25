@@ -1777,7 +1777,7 @@ export const NET_ARCHITECTURE_GUARD_ERROR = '/ NET Architecture fields do not ma
 /** Fixed validateItem error for an Item Repair row the shared guard refuses (#495). */
 export const ITEM_REPAIR_GUARD_ERROR = '/ item repair fields are not usable';
 
-/** Ajv schema plus, for weapons, lifepath, programs, situational-modifiers, role-templates and net-architecture, the shared catalog guard, so every written row also loads. */
+/** Ajv schema plus, for weapons, lifepath, programs, situational-modifiers, role-templates, net-architecture and item-repair, the shared catalog guard, so every written row also loads. */
 function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (!VALIDATORS[category](item)) return false;
   if (category === 'weapons') return CATALOG_VALIDATORS.weapons(item);

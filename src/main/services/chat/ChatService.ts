@@ -115,19 +115,21 @@ export class ChatService {
     }));
   }
 
-  updateFeedback(messageId: string, feedback: Partial<MessageFeedback>): void {
+  /** False when the campaign has no such message. */
+  updateFeedback(campaignId: string, messageId: string, feedback: Partial<MessageFeedback>): boolean {
     const db = this.db.getDatabase();
-    const existing = db.prepare('SELECT feedback_json FROM messages WHERE id = ?').get(messageId) as
+    const existing = db.prepare('SELECT feedback_json FROM messages WHERE id = ? AND campaign_id = ?').get(messageId, campaignId) as
       { feedback_json: string | null } | undefined;
-    if (!existing) return;
+    if (!existing) return false;
 
     const current: MessageFeedback = existing.feedback_json
       ? JSON.parse(existing.feedback_json) as MessageFeedback
       : { regenerated: false, follow_up_length: 0, explicit_rating: null };
 
     const updated = { ...current, ...feedback };
-    db.prepare('UPDATE messages SET feedback_json = ? WHERE id = ?')
-      .run(JSON.stringify(updated), messageId);
+    db.prepare('UPDATE messages SET feedback_json = ? WHERE id = ? AND campaign_id = ?')
+      .run(JSON.stringify(updated), messageId, campaignId);
+    return true;
   }
 
   // ── System prompt builder ──────────────────────────────────────────────────

@@ -29,7 +29,7 @@ interface CharacterPageProps {
 export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: CharacterPageProps = {}) {
   const [wizardState, setWizardState] = useState<{ mode: 'create' | 'edit'; editId?: string } | null>(null);
 
-  const { activeCharacter, sourceCharacterId, campaignCharacterId, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
+  const { campaignId: heldCampaignId, activeCharacter, sourceCharacterId, campaignCharacterId, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
   const { libraryCharacters, loading: libraryLoading, error: libraryError, fetchLibraryCharacters } = useCharacterLibraryStore();
   const { campaigns, activeCampaign, fetchCampaigns, activateCampaign } = useCampaignStore();
 
@@ -63,6 +63,10 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
       clear();
     }
   }, [selectedCampaignId, fetchCharacter, clear]);
+  // Another window assigned a character to another campaign: this page goes back to the one it shows.
+  useEffect(() => {
+    if (selectedCampaignId && useCharacterStore.getState().campaignId !== selectedCampaignId) void fetchCharacter(selectedCampaignId);
+  }, [heldCampaignId, selectedCampaignId, fetchCharacter]);
 
   // Push initial 'library' history entry once on mount — only for fresh windows.
   // Restored windows already have a history stack; unconditionally pushing 'library'
@@ -119,15 +123,16 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
     if (characterIdForInventory) void fetchInventory(characterIdForInventory);
   }, [characterIdForInventory, fetchInventory]);
 
-  // Register active campaign character in GM context for AI awareness
+  // Register active campaign character in GM context for AI awareness; another campaign's sheet is not for this GM (#742)
+  const forGM = useCampaignStore((s) => s.activeCampaign?.id) === selectedCampaignId;
   useEffect(() => {
-    if (!activeCharacter) {
+    if (!activeCharacter || !forGM) {
       unregisterContext('character');
       return;
     }
 
     // Group equipped items by category for the GM
-    const equipped = inventoryItems.filter(i => i.equipped === 1);
+    const equipped = inventoryItems.filter(i => i.equipped === 1 && i.character_id === characterIdForInventory);
     const equippedByCategory = equipped.reduce<Record<string, string[]>>((acc, item) => {
       (acc[item.item_category] ??= []).push(item.item_name);
       return acc;
@@ -143,7 +148,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
       ...(Object.keys(equippedByCategory).length > 0 && { equipped: equippedByCategory }),
     });
     return () => { unregisterContext('character'); };
-  }, [activeCharacter, inventoryItems, registerContext, unregisterContext]);
+  }, [activeCharacter, forGM, characterIdForInventory, inventoryItems, registerContext, unregisterContext]);
 
   // #292: install and therapy change Humanity on the server; refetch the character shown.
   const refreshCampaignCharacter = useCallback(async () => {

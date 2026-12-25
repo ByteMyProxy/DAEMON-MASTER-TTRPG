@@ -4,7 +4,8 @@ import { apiClient } from '@/lib/api';
 import { usePlayerIpStore, type IpMomentEntry } from '@/state/playerIpStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
-import { useCharacterStore } from '@/state/characterStore';
+import { isOtherCampaign } from '@/state/activeCampaign';
+import { characterChanged } from '@/lib/campaignCharacter';
 
 const TIERS = [10, 20, 30, 40, 50, 60, 70, 80] as const;
 const SESSION_TIER_LABELS: Record<number, string> = {
@@ -105,9 +106,11 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
         if (checked[ps] && maxTiers[ps]) body[`${ps}_ip`] = maxTiers[ps];
       });
       await apiClient.post(`/api/campaigns/${campaignId}/ip/award`, body);
-      await useCharacterStore.getState().fetchCharacter(campaignId);
-      await usePlayerIpStore.getState().fetchHistory(campaignId);
-      usePlayerIpStore.getState().clear();
+      await characterChanged(campaignId);
+      if (!isOtherCampaign(campaignId)) {
+        usePlayerIpStore.getState().clear();
+        await usePlayerIpStore.getState().fetchHistory(campaignId);
+      }
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to award IP');

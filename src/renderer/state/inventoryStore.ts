@@ -112,6 +112,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         apiClient.get<{ items: InventoryItem[] }>(`/api/inventory/${encodeURIComponent(characterId)}/items`),
         apiClient.get<{ wishlist: WishlistItem[] }>(`/api/inventory/${encodeURIComponent(characterId)}/wishlist`),
       ]);
+      if (get().characterId !== characterId) return; // another character's inventory was opened meanwhile
       set({
         balance: balanceRes.balance,
         items: itemsRes.items,
@@ -120,6 +121,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       });
     } catch (err) {
       console.error('[inventoryStore] fetchInventory:', err);
+      if (get().characterId !== characterId) return;
       set({ error: 'Failed to load inventory.', loading: false });
     }
   },
@@ -356,3 +358,9 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     }
   },
 }));
+
+/** After something outside a sheet changed this character's rows (time passed, a repair, an item gift): reads them again only when this store holds them. Never rejects. */
+export async function refreshInventoryOf(characterId: string | null | undefined): Promise<void> {
+  const store = useInventoryStore.getState();
+  if (characterId && store.characterId === characterId) await store.fetchInventory(characterId);
+}

@@ -35,7 +35,7 @@ export async function applyGmGrant(
   } catch (err) {
     const text = err instanceof ApiError && err.status === 429 ? GM_COMBAT_ERRORS.RATE_LIMITED
       : err instanceof ApiError && GRANT_REFUSALS.has(err.message) ? err.message : GRANT_ERRORS.FAILED;
-    return { outcomes: [refused(text)], characterId: null };
+    return { outcomes: [refused(text), ...extra], characterId: null };
   }
 }
 

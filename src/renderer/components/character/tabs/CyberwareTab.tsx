@@ -41,6 +41,7 @@ import { readRepairJob } from '@shared/data/itemRepair';
 import type { RepairResult } from '@shared/types/combat';
 import { apiClient } from '@/lib/api';
 import { repairStartText } from '@/lib/repairText';
+import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { useCombatStore } from '@/state/combatStore';
 import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
 import { parseJsonObject } from '@shared/utils/rawObject';
@@ -724,7 +725,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     const item = itemById.get(id);
     if (!item) return null;
     if (!campaignId) return `Repair: ${NEEDS_CAMPAIGN.toLowerCase()}`;
-    return repairHintLine(item, findCatalogByName(getCyberware(), item.item_name), getItemRepair());
+    return repairHintLine(item, isUnpricedKey(item.item_key) ? undefined : findCatalogByName(getCyberware(), item.item_name), getItemRepair());
   }
 
   function repairButton(id: string, blocked: boolean): React.ReactNode {

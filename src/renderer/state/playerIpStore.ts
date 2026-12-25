@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import { useCampaignStore } from './campaignStore';
 import { useSessionStore } from './sessionStore';
+import { isOtherCampaign } from './activeCampaign';
 
 function fetchMomentsIfReady() {
   const campaignId = useCampaignStore.getState().activeCampaign?.id;
@@ -87,7 +88,7 @@ export const usePlayerIpStore = create<PlayerIpStore>((set) => ({
       const data = await apiClient.get<IpMomentEntry[]>(
         `/api/campaigns/${campaignId}/ip/moments?session_id=${sessionId}`
       );
-      set({ moments: data });
+      if (!isOtherCampaign(campaignId)) set({ moments: data });
     } catch {
       // non-fatal — live feed starts from next fence
     }
@@ -98,7 +99,7 @@ export const usePlayerIpStore = create<PlayerIpStore>((set) => ({
       const data = await apiClient.get<{ history: IpHistoryEntry[]; lifetimeEarned: number }>(
         `/api/campaigns/${campaignId}/ip/history`
       );
-      set({ history: data.history, lifetimeEarned: data.lifetimeEarned });
+      if (!isOtherCampaign(campaignId)) set({ history: data.history, lifetimeEarned: data.lifetimeEarned });
     } catch {
       // non-fatal
     }
@@ -109,7 +110,7 @@ export const usePlayerIpStore = create<PlayerIpStore>((set) => ({
       const data = await apiClient.get<SessionBeatEntry[]>(
         `/api/campaigns/${campaignId}/beats?session_id=${sessionId}`
       );
-      set({ beats: data });
+      if (!isOtherCampaign(campaignId)) set({ beats: data });
     } catch {
       // non-fatal — live feed starts from next fence
     }
@@ -124,12 +125,11 @@ useCampaignStore.subscribe((state) => {
   const campaignId = state.activeCampaign?.id;
   if (campaignId !== prevCampaignId) {
     prevCampaignId = campaignId;
+    usePlayerIpStore.getState().clear(); // #742: nothing of the old campaign, its suggested outcome above all
     if (campaignId) {
       void usePlayerIpStore.getState().fetchHistory(campaignId);
       fetchMomentsIfReady();
       fetchBeatsIfReady();
-    } else {
-      usePlayerIpStore.getState().clear();
     }
   }
 });

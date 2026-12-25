@@ -20,6 +20,7 @@ import { SYNTHETIC_CORE, SYN_ITEM_REPAIR } from '@shared/data/__fixtures__/synth
 import { REPAIR_ERRORS } from '@shared/data/itemRepair';
 import type { RepairView } from '@shared/data/itemRepair';
 import type { CombatStatus } from '@shared/types/combat';
+import { useCombatStore } from '@/state/combatStore';
 import { RepairPanel } from './RepairPanel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -40,7 +41,7 @@ const setLastResult = vi.fn();
 const fetchStatus = vi.fn(async () => undefined);
 const render = async (el: ReactElement) => act(async () => { root.render(el); });
 const panel = (repairs: RepairView[]) => render(createElement(RepairPanel, {
-  campaignId: A, status: { repairs, inventory_character_id: 'c-1' } as unknown as CombatStatus, setLastResult, fetchStatus,
+  campaignId: A, status: { repairs, inventory_character_id: 'c-1' } as unknown as CombatStatus, setLastResult,
 }));
 const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === text);
 const click = (text: string) => act(async () => { button(text)!.click(); });
@@ -53,6 +54,7 @@ const type = async (label: string, value: string) => act(async () => {
 beforeEach(() => {
   vi.resetAllMocks();
   fetchStatus.mockResolvedValue(undefined);
+  useCombatStore.setState({ fetchStatus });
   api.get.mockImplementation(async (url: string) => (url.startsWith('/api/game/character/')
     ? { character: { role: 'Tech', stats: { LUCK: 6 }, current_luck: 4 }, campaign_character_id: 'c-1' } : { items: [], balance: 0 }));
   container = document.createElement('div');

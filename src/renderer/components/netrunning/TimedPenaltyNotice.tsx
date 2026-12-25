@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { apiClient } from '@/lib/api'
 import { useCombatStore } from '@/state/combatStore'
+import { timePassed } from '@/lib/campaignCharacter'
 import { timedPenaltyLines } from '@shared/combat/timedPenalties'
 
 /** STATs a Liche or a Scorpion lowered (#570): what and by whom, and the way to end it. The app has no clock. */
@@ -14,7 +15,7 @@ export function TimedPenaltyNotice({ campaignId }: { campaignId: string }) {
     setError(null)
     try {
       await apiClient.post('/api/game/pass-time', { campaign_id: campaignId, hours: 1 })
-      await useCombatStore.getState().fetchStatus(campaignId)
+      await timePassed(campaignId) // an hour of deck work or repair is over too
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Change failed')
     } finally {

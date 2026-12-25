@@ -6,7 +6,6 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { SkillsTab } from './SkillsTab';
 import { apiClient } from '@/lib/api';
-import { useCampaignStore } from '@/state/campaignStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -23,15 +22,13 @@ describe('naming a skill on the sheet (#496)', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     setCatalogSnapshot({ skills: [{ name: 'Science', stat: 'INT', category: 'education', description: '[EXAMPLE]' }] });
-    useCampaignStore.setState({ activeCampaign: { id: 'c1' } } as never);
     const container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
-    await act(async () => { root.render(createElement(SkillsTab, { character: CHARACTER })); });
+    await act(async () => { root.render(createElement(SkillsTab, { character: CHARACTER, campaignId: 'c1' })); });
   });
   afterEach(() => {
     act(() => { root.unmount(); });
-    useCampaignStore.setState({ activeCampaign: null } as never);
     setCatalogSnapshot({});
     document.body.replaceChildren();
   });

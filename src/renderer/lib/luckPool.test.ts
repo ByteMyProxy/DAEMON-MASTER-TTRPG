@@ -167,6 +167,9 @@ describe('Dice Tray', () => {
     await spend(3);
     expect(spinner()!.value).toBe('3');
     await act(async () => { useCampaignStore.setState({ activeCampaign: { id: B } as never }); });
+    expect(spinner()).toBeNull(); // the tray starts over (#742)
+    await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    await pick('COOL');
     expect(container.textContent).toContain('2 left');
     expect(spinner()!.value).toBe('0');
   });

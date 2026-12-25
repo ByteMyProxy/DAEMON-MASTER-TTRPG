@@ -18,7 +18,7 @@ import type { CyberpunkCharacter } from '@shared/types/character';
 import { roleAbilityName } from '@shared/types/character';
 import { isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill } from '@shared/rules/improvement';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
-import { CPR_STATS } from '@shared/combat/combatants';
+import { CPR_STATS, SKILL_NAME_RE } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
 import { linkedStat } from './statDisplay';
 import type { OpposedRequest } from '@shared/dice/opposed';
@@ -86,7 +86,7 @@ export function planRollNow(
   const withDv = <T extends object>(p: T): T & { dv?: number } => (dv !== undefined ? { ...p, dv } : p);
   /** A check: against the person who resists it, else against the DV. */
   const check = <T extends object>(p: T): T & { dv?: number; opposed?: OpposedRequest } =>
-    (asked ? { ...p, opposed: { ...asked, ...(request.skill ? { player_skill: request.skill } : {}) } } : withDv(p));
+    (asked ? { ...p, opposed: { ...asked, ...(request.skill && SKILL_NAME_RE.test(request.skill) ? { player_skill: request.skill } : {}) } } : withDv(p));
 
   if (DEATH_SAVE_RE.test(label)) return { kind: 'raw', label, count: 1, sides: 10 };
 

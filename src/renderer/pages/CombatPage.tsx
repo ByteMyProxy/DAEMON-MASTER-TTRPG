@@ -6,8 +6,9 @@ import { iceQueue, unrolledRunners } from '@shared/netrunning/rules';
 import { isRunnerId } from '@shared/types/netrun';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
-import { useCharacterStore } from '@/state/characterStore';
-import { useInventoryStore } from '@/state/inventoryStore';
+import { useCampaignCharacter } from '@/lib/campaignCharacter';
+import { repairDoneText } from '@/lib/repairText';
+import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -705,14 +706,14 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       const result = await apiClient.post<RestResult>('/api/game/rest', { campaign_id: campaignId, pushed: restPushed });
       setRestResult(result);
       setRestPushed(false);
-      const { items, fetchInventory } = useInventoryStore.getState(); // #495: a day of work may have finished a repair
-      if (inventoryCharacterId && items[0]?.character_id === inventoryCharacterId) void fetchInventory(inventoryCharacterId).catch(() => undefined);
+      void refreshInventoryOf(inventoryCharacterId); // #495: a day of work may have finished a repair
       const parts = [`${result.reverted.length} injury effect${result.reverted.length === 1 ? '' : 's'} return`];
       if (result.reopened) parts.push('pushed it: wounds reopened, no healing');
       else parts.push(`healed ${result.healed} HP (${result.hp_before} → ${result.hp_after})`);
       if (result.armor_recovered && result.armor_recovered.length > 0) {
         parts.push(`armor SP recovered: ${formatArmorRecovered(result.armor_recovered)}`);
       }
+      parts.push(...(result.repairs ?? []).map(repairDoneText));
       setLastResult(result, `Rest (end of day): ${parts.join('; ')}`);
       await fetchStatus(campaignId);
     } catch (err) {
@@ -885,7 +886,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
             </TabsContent>
 
             <TabsContent value="repair">
-              <RepairPanel campaignId={campaignId} status={status} setLastResult={setLastResult} fetchStatus={fetchStatus} />
+              <RepairPanel campaignId={campaignId} status={status} setLastResult={setLastResult} />
             </TabsContent>
 
             <TabsContent value="treat" className="space-y-2">
@@ -1053,6 +1054,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                   {restResult.armor_recovered && restResult.armor_recovered.length > 0 && (
                     <p>Armor SP recovered: {formatArmorRecovered(restResult.armor_recovered)}</p>
                   )}
+                  {restResult.repairs?.map((r, i) => <p key={i}>{repairDoneText(r)}</p>)}
                 </div>
               )}
             </TabsContent>
@@ -1475,7 +1477,7 @@ export function CombatPage() {
   const endCombat = useCombatStore((s) => s.endCombat);
   const rollInitiative = useCombatStore((s) => s.rollInitiative);
   const { activeCampaign, fetchActiveCampaign } = useCampaignStore();
-  const { activeCharacter, fetchCharacter } = useCharacterStore();
+  const activeCharacter = useCampaignCharacter(activeCampaign?.id)?.character ?? null;
   const { registerContext, unregisterContext } = useGMContextStore();
   const catalogStatus = useCatalogStore((s) => s.status);
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
@@ -1495,13 +1497,6 @@ export function CombatPage() {
     fetchEncounter(activeCampaign.id);
     void useNetrunningStore.getState().fetchState(activeCampaign.id); // #562: Black ICE rows in the tracker
   }, [activeCampaign?.id, fetchStatus, fetchEncounter, fetchActiveCampaign]);
-
-  // Bootstrap activeCharacter when campaign is available but character is not loaded
-  useEffect(() => {
-    if (activeCampaign?.id && !activeCharacter) {
-      fetchCharacter(activeCampaign.id);
-    }
-  }, [activeCampaign?.id, activeCharacter, fetchCharacter]);
 
   // Inject combat state into gmContextStore so the AI GM is aware of combat status
   useEffect(() => {

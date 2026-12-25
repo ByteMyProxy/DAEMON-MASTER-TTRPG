@@ -6,8 +6,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { useChatStore } from '@/state/chatStore';
-import { useInventoryStore } from '@/state/inventoryStore';
-import { useCharacterStore } from '@/state/characterStore';
+import { refreshInventoryOf } from '@/state/inventoryStore';
+import { useCombatStore } from '@/state/combatStore';
+import { useCampaignCharacter } from '@/lib/campaignCharacter';
 
 function validateSnapshotName(value: string): string | null {
   const trimmed = value.trim();
@@ -24,9 +25,7 @@ export function SnapshotManager() {
   const fetchActiveCampaign = useCampaignStore((s) => s.fetchActiveCampaign);
   const { snapshots, fetchSnapshots, saveSnapshot, restoreSnapshot, fetchActiveSession, deleteSnapshot } = useSessionStore();
   const loadHistory = useChatStore((s) => s.loadHistory);
-  const fetchInventory = useInventoryStore((s) => s.fetchInventory);
-  const sourceCharacterId = useCharacterStore((s) => s.sourceCharacterId);
-  const campaignCharacterId = useCharacterStore((s) => s.campaignCharacterId);
+  const own = useCampaignCharacter(activeCampaign?.id);
 
   const [snapshotName, setSnapshotName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
@@ -72,15 +71,13 @@ export function SnapshotManager() {
       const freshCampaign = useCampaignStore.getState().activeCampaign;
       if (freshCampaign) {
         await fetchActiveSession(freshCampaign.id);
+        void useCombatStore.getState().fetchStatus(freshCampaign.id); // HP, armor and open repairs are the snapshot's now
         const freshSession = useSessionStore.getState().currentSession;
         if (freshSession) {
           await loadHistory(freshCampaign.id, freshSession.id);
         }
       }
-      const characterIdForInventory = campaignCharacterId ?? sourceCharacterId;
-      if (characterIdForInventory) {
-        await fetchInventory(characterIdForInventory);
-      }
+      await refreshInventoryOf(own?.characterId);
     } catch {
       // Error handled in store
     } finally {

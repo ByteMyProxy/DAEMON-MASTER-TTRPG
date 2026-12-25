@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
+import { requireOwnSession } from '../utils/ownSession.js';
 
 const router = Router();
 
@@ -156,6 +157,7 @@ router.post('/:id/npcs/:nid/interactions', async (req: Request, res: Response, n
     if (!summary || typeof summary !== 'string' || !summary.trim()) {
       throw new ValidationError('summary is required');
     }
+    if (sessionId !== undefined && sessionId !== null) await requireOwnSession(req, req.params.id, sessionId);
     const interaction = svc.npcService.addInteraction(req.params.id, req.params.nid, {
       summary,
       sessionId,

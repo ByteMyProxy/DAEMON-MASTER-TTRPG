@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useCampaignStore } from '@/state/campaignStore'
-import { useCharacterStore } from '@/state/characterStore'
+import { useCampaignCharacter } from '@/lib/campaignCharacter'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
 import { getProgramByName, getNetArchitecture, getNetrunnerPrograms, getBlackICE, getCyberware } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
@@ -33,13 +33,14 @@ export function ArchitectureGeneratorWindow() {
     loading, error, dataMissing, clearError,
   } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
-  const character = useCharacterStore((s) => s.activeCharacter)
+  const own = useCampaignCharacter(campaignId)
+  const character = own?.character ?? null
   const gear = character?.gear
   const catalogStatus = useCatalogStore((s) => s.status)
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
   // #658: the decks owned now, not the ones bought at creation (gear only when the character has no inventory).
-  const characterId = useCharacterStore((s) => s.campaignCharacterId ?? s.sourceCharacterId)
-  const campaignCharacterId = useCharacterStore((s) => s.campaignCharacterId) // the server sells to this one only (#585)
+  const characterId = own?.characterId ?? null
+  const campaignCharacterId = own?.campaignCharacterId ?? null // the server sells to this one only (#585)
   const { rows, status: rowsStatus } = useInventoryRows(characterId, useInventoryVersion())
   const cyberdecks = useMemo(
     () => jackInDecks(rowsStatus === 'idle' ? undefined : rows, gear, getProgramByName, cachedCyberwareLookup(getCyberware())),

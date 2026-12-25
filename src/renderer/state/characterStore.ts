@@ -7,6 +7,8 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 interface CharacterState {
   characters: CharacterSummary[];
+  /** The campaign whose character this store holds: the one of the open sheet, not always the active campaign (#742). */
+  campaignId: string | null;
   activeCharacter: CyberpunkCharacter | null;
   sourceCharacterId: string | null;
   campaignCharacterId: string | null;
@@ -15,7 +17,7 @@ interface CharacterState {
   fetchCharacters: () => Promise<void>;
   fetchCharacter: (campaignId: string) => Promise<void>;
   /** Reads the character again, only when this store holds the one of that campaign. */
-  refreshShown: (campaignId: string) => void;
+  refreshShown: (campaignId: string) => Promise<void>;
   assignCharacter: (characterId: string, campaignId: string) => Promise<void>;
   unassignCharacter: (campaignId: string) => Promise<void>;
   exportCharacter: (campaignId: string) => Promise<LibraryCharacter>;
@@ -23,20 +25,25 @@ interface CharacterState {
   applyCharacterFieldDelta: (field: string, delta: number) => void;
 }
 
+/** Goes up whenever a campaign's character may have changed on the server: every reader outside the open sheet reads it again (#742). */
+export const useCharacterChanges = create<{ version: number }>(() => ({ version: 0 }));
+export const signalCharacterChange = (): void => useCharacterChanges.setState((s) => ({ version: s.version + 1 }));
+
 /** The newest `fetchCharacter`: a later read, a change that settled or another campaign makes older answers stale. */
 let latestFetch = 0;
 /** The newest assign or unassign: a later one or another campaign makes older answers stale, a read of the same campaign does not. */
 let latestChange = 0;
-let shownCampaign: string | null = null;
+/** Another campaign: the old one's character goes at once, so it is never shown or changed as the new one's. */
 function showing(campaignId: string | null): void {
-  if (campaignId === shownCampaign) return;
-  shownCampaign = campaignId;
+  if (campaignId === useCharacterStore.getState().campaignId) return;
   latestFetch++;
   latestChange++;
+  useCharacterStore.setState({ campaignId, activeCharacter: null, sourceCharacterId: null, campaignCharacterId: null });
 }
 
 export const useCharacterStore = create<CharacterState>((set, get) => ({
   characters: [],
+  campaignId: null,
   activeCharacter: null,
   sourceCharacterId: null,
   campaignCharacterId: null,
@@ -80,8 +87,8 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
     }
   },
 
-  refreshShown: (campaignId) => {
-    if (shownCampaign === campaignId && get().activeCharacter) void get().fetchCharacter(campaignId);
+  refreshShown: async (campaignId) => {
+    if (get().campaignId === campaignId && get().activeCharacter) await get().fetchCharacter(campaignId);
   },
 
   assignCharacter: async (characterId: string, campaignId: string) => {
@@ -94,6 +101,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
     set({ error: null, loading: true });
     try {
       await apiClient.post(`/api/characters/${encodeURIComponent(characterId)}/assign/${encodeURIComponent(campaignId)}`, {});
+      signalCharacterChange();
 
       // Rehydrate character state after assignment
       // This fetches the updated world-state.json to show assigned character
@@ -130,6 +138,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
     set({ error: null, loading: true });
     try {
       await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/unassign-character`, {});
+      signalCharacterChange();
       if (mine !== latestChange) return;
       latestFetch++;
       set({

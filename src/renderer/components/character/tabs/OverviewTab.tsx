@@ -9,7 +9,6 @@ import { skillUpgradeOptions } from './skillRows';
 import { useCatalogStore } from '@/state/catalogStore';
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
-import { useCampaignStore } from '@/state/campaignStore';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { statDisplay } from '@/lib/statDisplay';
 import { useInventoryRows } from '@/lib/useInventoryRows';
@@ -28,6 +27,8 @@ interface OverviewTabProps {
   character: CyberpunkCharacter;
   /** The character row whose inventory gives the armor penalty; absent when the campaign has none. */
   characterId?: string;
+  /** The campaign this sheet belongs to (#742); without it (a library character) the Role Ability cannot be raised. */
+  campaignId?: string;
 }
 
 function statColor(value: number | undefined): string {
@@ -52,10 +53,9 @@ function heatColor(level: number | undefined): string {
   return 'text-[#00f0ff]';
 }
 
-export function OverviewTab({ character, characterId }: OverviewTabProps) {
+export function OverviewTab({ character, characterId, campaignId }: OverviewTabProps) {
   const repStatus = useReputationStore((s) => s.status);
   const lifetimeEarned = usePlayerIpStore((s) => s.lifetimeEarned);
-  const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
   const [roleUpgrading, setRoleUpgrading] = useState(false);
   const [roleUpgradeError, setRoleUpgradeError] = useState<string | null>(null);
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
@@ -86,7 +86,7 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
         cost,
         notes: `Role ability rank ${currentRank}→${currentRank + 1}`,
       });
-      await useCharacterStore.getState().fetchCharacter(campaignId);
+      await useCharacterStore.getState().refreshShown(campaignId);
       await usePlayerIpStore.getState().fetchHistory(campaignId);
     } catch (err) {
       setRoleUpgradeError(err instanceof Error ? err.message : 'Failed to upgrade role ability');

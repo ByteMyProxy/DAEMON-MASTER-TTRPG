@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api';
-import { useLuckChanges } from '@/lib/luckPool';
+import { useCharacterChanges } from '@/state/characterStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
@@ -71,7 +71,7 @@ export function useQuickViewData(campaignId: string | null): { data: QuickViewDa
       timer.current = setTimeout(() => setVersion((v) => v + 1), REFRESH_DELAY_MS);
     };
     const offs = [
-      useLuckChanges.subscribe(refresh),
+      useCharacterChanges.subscribe(refresh),
       useCombatStore.subscribe((s, p) => { if (s.status !== p.status) refresh(); }),
       useSessionStore.subscribe((s, p) => { if (s.currentSession?.id !== p.currentSession?.id) refresh(); }),
       useInventoryStore.subscribe((s, p) => { if (s.items !== p.items || s.balance !== p.balance) refresh(); }),

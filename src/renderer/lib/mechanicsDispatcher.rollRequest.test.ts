@@ -2,11 +2,17 @@
 // untrusted). Invented [EXAMPLE] data only.
 import { describe, it, expect } from 'vitest';
 import { parsePlayerRollFence, parseRollRequestFence } from './mechanicsDispatcher';
+import { MAX_SPECIALISED_NAME } from '@shared/rules/improvement';
 
 const fence = (json: string) => `<!--ROLL_REQUEST\n${json}\nROLL_REQUEST-->`;
 const playerFence = (obj: unknown) => `<!--PLAYER_ROLL\n${JSON.stringify(obj)}\nPLAYER_ROLL-->`;
 
 describe('ROLL_REQUEST parsing (#468)', () => {
+  it('#742: takes the name of any specialty a character can have', () => {
+    const skill = `Local Expert (${'s'.repeat(100)})`;
+    expect(parseRollRequestFence(fence(JSON.stringify({ label: 'x', skill })))!.skill).toBe(skill);
+  });
+
   it('parses a valid request with a bounded modifiers list', () => {
     const r = parseRollRequestFence(fence('{"label":"[EXAMPLE] Spot","dice":"1d10","stat":"INT","skill":"Perception","dv":15,'
       + '"modifiers":[{"label":"[EXAMPLE] Smoke","value":-2},{"label":"bad","value":50}]}'));
@@ -26,7 +32,7 @@ describe('ROLL_REQUEST parsing (#468)', () => {
     expect(parseRollRequestFence(fence('{"label":"x","stat":"int"}'))!.stat).toBe('INT');
     expect(parseRollRequestFence(fence('{"label":"x","stat":"constructor"}'))!.stat).toBeUndefined();
     expect(parseRollRequestFence(fence('{"label":"x","skill":42}'))!.skill).toBeUndefined();
-    expect(parseRollRequestFence(fence(`{"label":"x","skill":"${'s'.repeat(51)}"}`))!.skill).toBeUndefined();
+    expect(parseRollRequestFence(fence(`{"label":"x","skill":"${'s'.repeat(MAX_SPECIALISED_NAME + 1)}"}`))!.skill).toBeUndefined();
     expect(parseRollRequestFence(fence(`{"label":"${'L'.repeat(150)}"}`))!.label).toHaveLength(100);
     expect(parseRollRequestFence(fence('{"label":"x","extra":1}'))).toEqual({ label: 'x', dice: '1d10', modifiers: [] });
     // label invalid -> null; proto keys -> null; not JSON -> null; not an object -> null

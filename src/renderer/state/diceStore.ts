@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { PlayerRollBlock } from '@shared/types/chat.js';
+import { useCampaignStore } from './campaignStore';
 
 export interface SessionRollEntry extends PlayerRollBlock {
   timestamp: string;
@@ -33,3 +34,10 @@ export const useDiceStore = create<DiceState>((set) => ({
       ],
     })),
 }));
+
+// #742: a roll belongs to the campaign it was made in; it is never sent to another one's GM.
+useCampaignStore.subscribe((s, prev) => {
+  if (prev.activeCampaign && s.activeCampaign?.id !== prev.activeCampaign.id) {
+    useDiceStore.setState({ pendingRoll: null, pendingIntentText: null, sessionHistory: [] });
+  }
+});

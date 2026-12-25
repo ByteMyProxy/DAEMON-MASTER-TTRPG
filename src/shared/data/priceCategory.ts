@@ -12,7 +12,7 @@ const PRICE_CATEGORY_FLOORS: readonly (readonly [number, PriceCategory])[] = [
   [20, 'everyday'],
 ];
 
-/** The one price mapping: the highest category whose Market Price is <= cost (below 20eb: Cheap); null for an invalid cost (#293). */
+/** The highest category whose Market Price is <= cost (below 20eb: Cheap); null for an invalid cost (#293). */
 export function priceCategoryForCost(cost: unknown): PriceCategory | null {
   if (!validCost(cost)) return null;
   for (const [floor, category] of PRICE_CATEGORY_FLOORS) if (cost >= floor) return category;
