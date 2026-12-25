@@ -26,8 +26,8 @@ import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { fitsLocation, limbKindOf, locationSlotSummary, type CyberwareLookup, type LimbKind } from '@shared/data/cyberwareInstall';
 import {
-  blockCapacity, blockReasonText, borgwareBlockReason, buildStates, crossSlotsIn, naturalLimbBlocked, naturalLimbKey, naturalLimbOptions,
-  NATURAL_LIMB_FULL_TEXT, optionCost, optionsFor, rekeyIntoLimbOnAdd, rekeyNaturalOnRemove, usedSlotsIn,
+  additions, blockCapacity, blockReasonText, borgwareBlockReason, buildStates, crossSlotsIn, naturalLimbBlocked, naturalLimbKey, naturalLimbOptions,
+  NATURAL_LIMB_FULL_TEXT, optionCost, optionsFor, placeable, rekeyIntoLimbOnAdd, rekeyNaturalOnRemove, usedSlotsIn,
 } from './cyberwareLimbs';
 import { LOCATION_FULL_TEXT } from '@shared/utils/cyberware';
 import type { WizardState } from './wizardState';
@@ -100,6 +100,11 @@ function installedInKey(foundationName: string, location?: 'left' | 'right'): st
 /** The installed foundation came with the starting kit (#486). */
 function isKitFoundation(cyberware: (string | CharacterCyberware)[], name: string, location?: 'left' | 'right'): boolean {
   return cyberware.some((c) => typeof c !== 'string' && isKitPiece(c) && c.name === name && (location === undefined || c.location === location));
+}
+
+/** A piece already installed there can be added once more (#545). */
+function canRepeat(item: Cyberware, installedIn: string, cyberware: readonly (string | CharacterCyberware)[], lookup: CyberwareLookup): boolean {
+  return placeable(cyberware, additions(item, installedIn, cyberware), lookup);
 }
 
 /* ─── INSTALL BADGE ─── */
@@ -354,9 +359,8 @@ function FoundationBlock({
 
   // #477: options whose derived hosts include this foundation (coverings, shielding, meat-limb options, Standard Hand).
   const availableOptions = optionsFor(foundation.name, catalog, lookup).filter((c) => {
-    const notInstalled = !children.some((child) => child.name === c.name);
-    const fitsSlots = optionCost(lookup, c.name) <= (totalSlots - usedSlots);
-    return notInstalled && fitsSlots;
+    if (optionCost(lookup, c.name) > totalSlots - usedSlots) return false;
+    return !children.some((child) => child.name === c.name) || canRepeat(c, installedInValue, allCyberware, lookup);
   });
 
   return (
@@ -609,7 +613,7 @@ function CategoryPanel({
     const chipwareSocket = categoryCatalog.find((c) => c.chipware_socket);
 
     const hasNL = hasFoundation(allCyberware, 'Neural Link');
-    const hasCS = hasFoundation(allCyberware, chipwareSocket?.name ?? '');
+    const sockets = allCyberware.filter((c) => typeof c !== 'string' && c.name === chipwareSocket?.name).length;
 
     const nlChildren = getOptionsIn(allCyberware, 'Neural Link');
     const csChildren = chipwareSocket
@@ -641,33 +645,14 @@ function CategoryPanel({
           <div className="border border-border rounded-none bg-surface/50">
             <div className="flex items-center justify-between px-3 py-2">
               <span className="text-sm font-semibold">{chipwareSocket.name}</span>
-              {hasCS ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onRemoveFoundation(chipwareSocket.name)}
-                  className="h-6 px-2 text-xs text-danger hover:text-danger"
-                >
-                  Remove
-                </Button>
-              ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onAdd(chipwareSocket, '')}
-                  disabled={!hasNL}
-                  className="h-6 px-2 text-xs"
-                >
-                  Install
-                </Button>
-              )}
+              <span className="text-xs text-text-muted">{sockets} installed</span>
             </div>
 
-            {!hasNL && (
-              <p className="text-[10px] text-warning px-3 pb-2">Requires Neural Link</p>
+            {sockets === 0 && (
+              <p className="text-[10px] text-warning px-3 pb-2">Add a socket to the Neural Link first</p>
             )}
 
-            {hasCS && (
+            {sockets > 0 && (
               <div className="px-3 pb-3 space-y-2">
                 {csChildren.length > 0 && (
                   <div className="space-y-1">
@@ -715,10 +700,10 @@ function CategoryPanel({
                   </div>
                 )}
 
-                {csChildren.length === 0 && chipwareOptions.length > 0 && (
+                {csChildren.length < sockets && chipwareOptions.length > 0 && (
                   <div className="space-y-0.5">
                     <div className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 px-2 py-0.5 text-[10px] text-text-muted uppercase tracking-wider">
-                      <span>Chipware (1 at a time)</span>
+                      <span>Chipware (1 per socket)</span>
                       <span className="text-right">HL</span>
                       <span className="text-right">Cost</span>
                       <span />
@@ -894,11 +879,11 @@ function CategoryPanel({
             <span className="text-xs text-text-muted font-semibold">
               Installed ({installed.length})
             </span>
-            {installed.map((item) => {
+            {installed.map((item, i) => {
               const cat = categoryCatalog.find((c) => c.name === item.name);
               return (
                 <div
-                  key={item.name}
+                  key={i}
                   className="flex items-center justify-between px-2 py-1.5 bg-neon-cyan/5 border border-neon-cyan/20 rounded-none text-sm"
                 >
                   <div className="flex items-center gap-2 flex-wrap">
@@ -961,7 +946,7 @@ function CategoryPanel({
                   opt={item}
                   remaining={itemRemaining}
                   isExpanded={expandedItemName === item.name}
-                  pairedBlocked={alreadyInstalled}
+                  pairedBlocked={alreadyInstalled && !canRepeat(item, '', allCyberware, lookup)}
                   installedInValue=""
                   blockedReason={fitsLocation(states, lookup(item.name) ?? { name: item.name }) ? undefined : LOCATION_FULL_TEXT}
                   onAdd={onAdd}
@@ -985,11 +970,11 @@ function CategoryPanel({
           <span className="text-xs text-text-muted font-semibold">
             Installed ({installed.length})
           </span>
-          {installed.map((item) => {
+          {installed.map((item, i) => {
             const cat = categoryCatalog.find((c) => c.name === item.name);
             return (
               <div
-                key={item.name}
+                key={i}
                 className="flex items-center justify-between px-2 py-1.5 bg-neon-cyan/5 border border-neon-cyan/20 rounded-none text-sm"
               >
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1046,7 +1031,7 @@ function CategoryPanel({
                 opt={item}
                 remaining={remaining}
                 isExpanded={expandedItemName === item.name}
-                pairedBlocked={alreadyInstalled}
+                pairedBlocked={alreadyInstalled && !canRepeat(item, '', allCyberware, lookup)}
                 blockedReason={reason === null ? undefined : blockReasonText(reason)}
                 installedInValue=""
                 onAdd={onAdd}
@@ -1126,46 +1111,10 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
   const empReduced = effectiveEmp < baseEmp;
 
   const handleAdd = (item: Cyberware, installedIn: string) => {
-    const dice = parseDiceExpression(item.humanity_loss);
-    const hl = dice.preset;
-    const newItem: CharacterCyberware = {
-      name: item.name,
-      type: item.type,
-      humanity_cost: hl,
-      active: true,
-    };
-
-    if (item.foundational) {
-      // Foundation install: installedIn carries the side ('left'/'right' or '')
-      if (installedIn === 'left' || installedIn === 'right') {
-        newItem.location = installedIn;
-      }
-    } else if (installedIn) {
-      // Option/standalone: installedIn is the parent key (e.g., "Neural Link", "Cybereye:left")
-      newItem.installed_in = installedIn;
-    }
-
-    // Paired options: add to both sides simultaneously
-    if (item.paired && installedIn && installedIn.includes(':')) {
-      const [foundationName, side] = installedIn.split(':');
-      const otherSide = side === 'left' ? 'right' : 'left';
-      const otherKey = `${foundationName}:${otherSide}`;
-      const otherExists = hasFoundation(allCyberware, foundationName, otherSide as 'left' | 'right');
-      const alreadyInOther = allCyberware.some(
-        (c) => typeof c !== 'string' && c.name === item.name && c.installed_in === otherKey
-      );
-
-      if (otherExists && !alreadyInOther) {
-        const pairedItem: CharacterCyberware = {
-          name: item.name,
-          type: item.type,
-          humanity_cost: hl,
-          active: true,
-          installed_in: otherKey,
-        };
-        dispatch({ type: 'ADD_CYBERWARE_PAIRED', item: newItem, pairedItem });
-        return;
-      }
+    const [newItem, pairedItem] = additions(item, installedIn, allCyberware);
+    if (pairedItem) {
+      dispatch({ type: 'ADD_CYBERWARE_PAIRED', item: newItem, pairedItem });
+      return;
     }
 
     // #477 C1: adding a cyberlimb moves the natural-limb pieces of its kind and side into it.
@@ -1185,12 +1134,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
       return;
     }
 
-    const index = allCyberware.findIndex((c) =>
-      typeof c !== 'string' &&
-      c.name === item.name &&
-      c.location === item.location &&
-      c.installed_in === item.installed_in
-    );
+    const index = allCyberware.indexOf(item); // the clicked copy, not the first of its name (#545)
     if (index !== -1) {
       dispatch({ type: 'REMOVE_CYBERWARE', index });
     }

@@ -153,6 +153,15 @@ describe('starting kit (#486)', () => {
     expect(errors(start(undefined))).toEqual([]); // the missing role is its own error
   });
 
+  it('reading the kit again keeps a bought second copy only of a piece that may be there twice (#545)', () => {
+    const second: Action = { type: 'ADD_CYBERWARE', cyberware: cyber(SYN_CYBER_OPTION, { installed_in: SYN_CYBER_FOUNDATION.name }) };
+    const reread = () => names(apply(start('Solo'), choose(0), second, { type: 'READ_KIT' }).character.cyberware);
+    expect(reread()).toEqual([SYN_CYBER_FOUNDATION.name, SYN_CYBER_OPTION.name]);
+    setCatalogSnapshot({ ...SYNTHETIC_CORE, cyberware: SYNTHETIC_CORE.cyberware.map((c) =>
+      (c.name === SYN_CYBER_OPTION.name ? { ...c, description: 'Multiple installations stack.' } : c)) });
+    expect(reread()).toEqual([SYN_CYBER_FOUNDATION.name, SYN_CYBER_OPTION.name, SYN_CYBER_OPTION.name]);
+  });
+
   it('without the role\'s kit nothing can be saved; an import brings it back', async () => {
     const templates = SYNTHETIC_CORE['role-templates'];
     setCatalogSnapshot({ ...SYNTHETIC_CORE, 'role-templates': templates.filter((t) => t.kind !== 'kit-outfit') });

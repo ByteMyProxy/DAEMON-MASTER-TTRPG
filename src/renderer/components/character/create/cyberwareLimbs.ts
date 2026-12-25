@@ -11,6 +11,7 @@ import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware } from '@shared/types/gamedata';
 import type { WizardState } from './wizardState';
 import { clampSlotCount } from './slotCount';
+import { parseDiceExpression } from './diceUtils';
 
 type Side = 'left' | 'right';
 type Entry = string | CharacterCyberware;
@@ -145,6 +146,37 @@ export function crossSlotsIn(key: string, cyberware: readonly Entry[], lookup: C
   return buildStates(cyberware, lookup).reduce((sum, s) => sum + s.crossKeys.filter((k) => k === key).length, 0);
 }
 
+const unplaced = (cyberware: readonly Entry[], lookup: CyberwareLookup): number =>
+  buildStates(cyberware, lookup).filter((s) => s.inactiveReason === 'invalid_placement' || s.inactiveReason === 'cross_slot_missing').length;
+
+/** True when the server would find a place for the added pieces without pushing another one out (#545). */
+export function placeable(cyberware: readonly Entry[], added: readonly CharacterCyberware[], lookup: CyberwareLookup): boolean {
+  return unplaced([...cyberware, ...added], lookup) <= unplaced(cyberware, lookup);
+}
+
+/**
+ * The entries one Add creates. `installedIn` is a side for a foundation, else the host key ('' for none). A paired
+ * option goes into both sides at once, unless the other side has no foundation or already has more copies (#545).
+ */
+export function additions(item: Cyberware, installedIn: string, cyberware: readonly Entry[]): CharacterCyberware[] {
+  const piece: CharacterCyberware = {
+    name: item.name, type: item.type, humanity_cost: parseDiceExpression(item.humanity_loss).preset, active: true,
+  };
+  if (item.foundational) return [installedIn === 'left' || installedIn === 'right' ? { ...piece, location: installedIn } : piece];
+  if (!installedIn) return [piece];
+  const added = [{ ...piece, installed_in: installedIn }];
+  if (!item.paired || !installedIn.includes(':')) return added;
+  const [foundation, side] = installedIn.split(':');
+  const otherSide: Side = side === 'left' ? 'right' : 'left';
+  const otherKey = `${foundation}:${otherSide}`;
+  const entries = cyberware.filter(isEntry);
+  const copiesIn = (key: string) => entries.filter((c) => c.name === item.name && c.installed_in === key).length;
+  if (entries.some((c) => c.name === foundation && c.location === otherSide) && copiesIn(otherKey) <= copiesIn(installedIn)) {
+    added.push({ ...piece, installed_in: otherKey });
+  }
+  return added;
+}
+
 /**
  * Number of placement/prerequisite problems in a build: each entry with a block reason, and each piece the server
  * would find no place for (a full natural limb, foundation, chip socket or body location, or a missing cross slot;
@@ -154,6 +186,5 @@ export function cyberwarePrereqProblems(state: WizardState, lookup: CyberwareLoo
   const entries = (state.character.cyberware ?? []).filter(isEntry);
   let n = 0;
   for (const c of entries) if (borgwareBlockReason(c, state, lookup) !== null) n += 1;
-  n += buildStates(entries, lookup).filter((s) => s.inactiveReason === 'invalid_placement' || s.inactiveReason === 'cross_slot_missing').length;
-  return n;
+  return n + unplaced(entries, lookup);
 }

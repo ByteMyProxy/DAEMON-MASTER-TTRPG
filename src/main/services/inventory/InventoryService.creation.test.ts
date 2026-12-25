@@ -284,7 +284,7 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
 });
 
 describe('seedFromCreation: cyberware STAT minimum (#477, R-S4)', () => {
-  const KIT = { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware', humanity_loss: '2', cost: 100, install: 'clinic' };
+  const KIT = { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware', description: 'Multiple installations stack.', humanity_loss: '2', cost: 100, install: 'clinic' };
   const FRAME = {
     name: '[EXAMPLE] Frame Omega', type: 'borgware', humanity_loss: '4', cost: 500, install: 'clinic',
     requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits',
@@ -331,6 +331,15 @@ describe('seedFromCreation: cyberware STAT minimum (#477, R-S4)', () => {
     for (const k of ['active', 'location', 'installed_in']) expect(Object.prototype.hasOwnProperty.call(data, k)).toBe(false);
     expect(refused.balance).toBe(installed.balance);
     expect(refused.balance).toBe(2550 - 500);
+  });
+
+  it('two copies of a repeatable piece and the frame that needs them are all installed (#545)', async () => {
+    withFrame();
+    const kit = { name: KIT.name, type: 'borgware', humanity_cost: 2, active: true };
+    const c = await cm.create({ data: makeChar({ stats: legalStats({ BODY: 8 }), cyberware: [kit, kit, { ...frameEntry, installed_in: undefined }] }) });
+    const rows = inv.getInventory(c.id).filter(r => r.item_category === 'cyberware');
+    expect(rows.map(r => r.equipped)).toEqual([1, 1, 1]);
+    expect(inv.cyberwareStates(c.id).every(s => s.working)).toBe(true);
   });
 
   it('BODY 9: the frame is seeded installed', () => {

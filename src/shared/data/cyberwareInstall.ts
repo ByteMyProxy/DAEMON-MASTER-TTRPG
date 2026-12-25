@@ -80,6 +80,8 @@ interface CyberwareRules {
   body_effect?: BodyEffect;
   /** Derived (#544): the body location whose Option Slots a piece without a foundation takes. */
   location?: BodyLocation;
+  /** Derived (#545): several copies may be installed, by its text or because the body holds several. */
+  repeatable?: true;
 }
 
 /** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
@@ -164,8 +166,36 @@ function intIn(v: unknown, min: number, max: number): number | undefined {
  */
 const SIDED_FOUNDATION_NAMES: ReadonlySet<string> = new Set(['cybereye', 'cyberarm', 'cyberleg']);
 
-/** Core borgware limited to one per character (AS4, a name rule; a catalog `max_per_character` wins). */
-const ONE_ONLY_NAMES: ReadonlySet<string> = new Set(['artificial shoulder mount', 'multioptic mount', 'sensor array']);
+/**
+ * #545: pieces of which several may be installed although their short catalog text does not say so. First the ones
+ * whose own rules text speaks of multiple installations (Core PDF p.112, p.115, p.360-368), then the ones of which the
+ * body plainly holds several.
+ */
+const REPEATABLE_NAMES: ReadonlySet<string> = new Set([
+  'Interface Plugs', 'Image Enhance', 'Targeting Scope', 'TeleOptics', 'Amplified Hearing', 'Voice Stress Analyzer',
+  'AudioVox', 'Radar/Sonar Implant', 'Toxin Binders', 'Medscanner', 'Techscanner', 'Grafted Muscle and Bone Lace',
+  'Light Tattoo',
+  'Subdermal Pocket', 'Hidden Holster', 'Popup Melee Weapon', 'Popup Ranged Weapon', 'Popup Grenade Launcher',
+].map(meaningNameKey));
+
+const REPEATABLE_TEXT_RE = /\bmultiple install(?:ation|ment)s\b|\b(?:can|may) be installed multiple times\b/i;
+const REFUSED_BEFORE_RE = /\b(?:no|not|cannot|never|only)\b|n't\b/i;
+const REFUSED_AFTER_RE = /(?:\b(?:not|cannot|never)|n't)\b[^.]{0,20}\b(?:allowed|possible|permitted|installed|taken)\b/i;
+
+/** The first sentence about several installations, unless it forbids them (then not repeatable, fail closed). */
+function textAllowsSeveral(text: string): boolean {
+  const at = REPEATABLE_TEXT_RE.exec(text);
+  if (at === null) return false;
+  const end = text.indexOf('.', at.index);
+  const before = text.slice(text.lastIndexOf('.', at.index) + 1, at.index);
+  const after = text.slice(at.index + at[0].length, end < 0 ? undefined : end);
+  return !REFUSED_BEFORE_RE.test(before) && !REFUSED_AFTER_RE.test(after);
+}
+
+function isRepeatable(r: CyberwareRules, description: unknown): boolean {
+  return r.chipware_socket === true || REPEATABLE_NAMES.has(meaningNameKey(r.name))
+    || (typeof description === 'string' && textAllowsSeveral(description.slice(0, 4000)));
+}
 
 /** Standard Hand / Standard Foot (AS6): slot cost 0 and not counted toward a natural limb's one piece. */
 const STANDARD_END_NAMES: ReadonlySet<string> = new Set(['standard hand', 'standard foot']);
@@ -179,9 +209,15 @@ const LIMB_DEFAULT_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
 
 const MAX_CROSS_SLOTS = 5;
 
-function defaultMaxPerCharacter(name: string, foundational: boolean): number | undefined {
-  if (foundational && SIDED_FOUNDATION_NAMES.has(canon(name))) return 2;
-  return !foundational && ONE_ONLY_NAMES.has(canon(name)) ? 1 : undefined;
+/**
+ * What the body allows when the catalog gives no number (#545): one of each foundation (the sided ones: one per side)
+ * and one of each piece without a foundation, unless it is `repeatable`. `known`: the rules come from a catalog row; the
+ * text of any other row is not known, so only its foundations are limited.
+ */
+function defaultMaxPerCharacter(r: CyberwareRules, type: unknown, known: boolean): number | undefined {
+  if (r.foundational === true) return SIDED_FOUNDATION_NAMES.has(canon(r.name)) ? 2 : r.repeatable ? undefined : 1;
+  const standalone = r.location !== undefined || (type === 'borgware' && !isOption(r));
+  return known && standalone && r.repeatable !== true ? 1 : undefined;
 }
 
 /**
@@ -226,7 +262,7 @@ function applyLimbRules(r: CyberwareRules, src: RawObject, resolve: NameResolver
 }
 
 /** Copies only valid rule fields; an invalid field counts as absent. Derives the #477 prerequisite fields. */
-function sanitizeRules(name: string, src: RawObject, resolve: NameResolver): CyberwareRules {
+function sanitizeRules(name: string, src: RawObject, resolve: NameResolver, known: boolean): CyberwareRules {
   const r: CyberwareRules = { name };
   if (src.foundational === true) r.foundational = true;
   if (src.paired === true) r.paired = true;
@@ -237,8 +273,6 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver): Cyb
   if (slotCost !== undefined) r.slot_cost = slotCost;
   const slotsProvided = intIn(src.slots_provided, 0, 10);
   if (slotsProvided !== undefined) r.slots_provided = slotsProvided;
-  const max = intIn(src.max_per_character, 1, 10) ?? defaultMaxPerCharacter(name, r.foundational === true);
-  if (max !== undefined) r.max_per_character = max;
   const requires = src.requires;
   if (typeof requires === 'string' && requires.length > 0 && requires.length <= 200) r.requires = requires;
   const cross = src.cross_slots;
@@ -265,6 +299,9 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver): Cyb
   const type = ownValue(src, 'type');
   const location = isParent(r) || isOption(r) ? undefined : BODY_LOCATIONS.find((l) => l === type);
   if (location) r.location = location;
+  if (isRepeatable(r, ownValue(src, 'description'))) r.repeatable = true;
+  const max = intIn(src.max_per_character, 1, 10) ?? defaultMaxPerCharacter(r, type, known);
+  if (max !== undefined) r.max_per_character = max;
   return r;
 }
 
@@ -285,7 +322,7 @@ export function makeCyberwareLookup(items: readonly unknown[], opts: { budget?: 
   for (const item of items) {
     if (!isRawObject(item) || typeof item.name !== 'string') continue;
     const key = canon(item.name);
-    if (!map.has(key)) map.set(key, sanitizeRules(item.name, item, resolver));
+    if (!map.has(key)) map.set(key, sanitizeRules(item.name, item, resolver, true));
   }
   const lookup: CyberwareLookup = (name: string) => (typeof name === 'string' ? map.get(canon(name)) : undefined);
   lookupResolvers.set(lookup, resolver);
@@ -535,7 +572,7 @@ export function readCyberware(
 
   const works: Work[] = parsedRows.map(({ row, parsed }) => {
     let rules = isUnpricedKey(row.item_key) ? undefined : lookup(row.item_name);
-    if (!rules) rules = sanitizeRules(row.item_name, isRawObject(parsed) ? parsed : {}, fallbackResolver());
+    if (!rules) rules = sanitizeRules(row.item_name, isRawObject(parsed) ? parsed : {}, fallbackResolver(), false);
     const medicalGrade = isMedicalGradeRow(row.item_name, parsed);
     const side: Side | null = row.slot === 'left' || row.slot === 'right' ? row.slot : null;
     const installedIn = isRawObject(parsed) ? ownValue(parsed, 'installed_in') : undefined;
@@ -677,7 +714,7 @@ export function readCyberware(
       s.parentKey = inst.key;
       const name = canon(s.name);
       if (inst.used + costOf(r) > inst.capacity) { w.invalid = true; continue; }
-      if (!inst.pooled && inst.children.some(c => canon(c.state.name) === name)) { w.invalid = true; continue; }
+      if (!inst.pooled && r.repeatable !== true && inst.children.some(c => canon(c.state.name) === name)) { w.invalid = true; continue; }
       inst.children.push(w);
       inst.used += costOf(r);
       w.parent = inst;
@@ -987,7 +1024,7 @@ export function validateInstall(
       return { ok: false, reason: 'pair_needs_two' };
     }
     if (inst.free < costOf(r)) return { ok: false, reason: 'no_free_slots' };
-    if (!inst.pooled && inst.children.some(c => canon(c.name) === name)) {
+    if (!inst.pooled && r.repeatable !== true && inst.children.some(c => canon(c.name) === name)) {
       return { ok: false, reason: r.paired === true ? 'already_on_side' : 'duplicate_in_parent' };
     }
   }

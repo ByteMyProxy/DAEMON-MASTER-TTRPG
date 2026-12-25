@@ -45,6 +45,14 @@ function takeName(m: Map<string, number>, name: string): boolean {
   return true;
 }
 
+const CHIP_SOCKET = 'Chipware Socket';
+
+/** Without the chips that have no socket left (one chip each, the last bought go first; kit pieces come first). */
+function dropLooseChips(cyberware: (string | CharacterCyberware)[]): (string | CharacterCyberware)[] {
+  let free = cyberware.filter((c) => typeof c !== 'string' && c.name === CHIP_SOCKET).length;
+  return cyberware.filter((c) => typeof c === 'string' || c.installed_in !== CHIP_SOCKET || free-- > 0);
+}
+
 export interface FashionItem {
   name: string;
   cost: number;
@@ -544,7 +552,7 @@ export function wizardReducer(
         ...state,
         character: {
           ...state.character,
-          cyberware,
+          cyberware: dropLooseChips(cyberware),
         },
       };
     }
@@ -566,23 +574,20 @@ export function wizardReducer(
         if (c.installed_in === key) {
           return naturalKey !== undefined && (takeName(pending, c.name) || isKitPiece(c)) ? [{ ...c, installed_in: naturalKey }] : [];
         }
-        // Remove chipware if removing Chipware Socket
-        if (foundationName === 'Chipware Socket' && c.installed_in === 'Chipware Socket') return [];
         return [c];
       });
       return {
         ...state,
-        character: { ...state.character, cyberware: filtered },
+        character: { ...state.character, cyberware: dropLooseChips(filtered) },
       };
     }
 
     case 'REMOVE_CYBERWARE_PAIRED': {
-      const leftKey = `${action.foundationName}:left`;
-      const rightKey = `${action.foundationName}:right`;
-      const filtered = (state.character.cyberware || []).filter((c) => {
-        if (typeof c === 'string' || isKitPiece(c)) return true;
-        return !(c.name === action.name && (c.installed_in === leftKey || c.installed_in === rightKey));
-      });
+      // One bought copy per side, the last one (#545); a kit piece stays.
+      const cyberware = state.character.cyberware || [];
+      const removed = ['left', 'right'].map((side) => cyberware.map((c) =>
+        typeof c !== 'string' && !isKitPiece(c) && c.name === action.name && c.installed_in === `${action.foundationName}:${side}`).lastIndexOf(true));
+      const filtered = cyberware.filter((_, i) => !removed.includes(i));
       return {
         ...state,
         character: { ...state.character, cyberware: filtered },

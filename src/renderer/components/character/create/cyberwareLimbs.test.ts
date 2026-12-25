@@ -33,7 +33,7 @@ const OPT_B = row({ name: '[EXAMPLE] Arm Option B', limb_type: 'arm', slot_cost:
 const OPT_C = row({ name: '[EXAMPLE] Arm Option C', limb_type: 'arm', slot_cost: 1 });
 const OPT_D = row({ name: '[EXAMPLE] Arm Option D', limb_type: 'arm', slot_cost: 1 });
 const OPT_E = row({ name: '[EXAMPLE] Arm Option E', limb_type: 'arm', slot_cost: 1 });
-const KIT = row({ name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware' });
+const KIT = row({ name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware', description: 'Multiple installations stack.' });
 const FRAME = row({ name: '[EXAMPLE] Frame Omega', type: 'borgware', requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits' });
 
 const CATALOG = [ARM, LEG, LINK, COVER, SHIELD, SPURS, CLAW, TALON, HAND, FOOT, GRIP, SWAP, OPT_A, OPT_B, OPT_C, OPT_D,

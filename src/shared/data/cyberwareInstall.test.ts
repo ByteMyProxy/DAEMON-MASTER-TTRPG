@@ -21,6 +21,7 @@ const CATALOG = [
   { name: 'Virtuality', requires: 'Cybereye', paired: true },
   { name: 'Low Light/IR/UV', requires: 'Cybereye', paired: true, slot_cost: 2 },
   { name: 'TeleOptics', requires: 'Cybereye' },
+  { name: 'Low Light', requires: 'Cybereye' },
   { name: 'Neural Link', foundational: true, slots_provided: 5 },
   { name: 'Cyberarm', foundational: true, slots_provided: 4, max_per_character: 2 },
   { name: 'Subdermal Grip', requires: 'Cyberarm', meat_limb: true, cross_slots: ['Neural Link'] },
@@ -170,8 +171,8 @@ describe('cyberwareInstall: sides and slots', () => {
     const states = readCyberware([
       row('eye-l', 'Cybereye', 1, 'left'),
       row('eye-r', 'Cybereye', 1, 'right'),
-      row('tele-a', 'TeleOptics', 1, 'left'),
-      row('tele-b', 'TeleOptics', 0, null),
+      row('tele-a', 'Low Light', 1, 'left'),
+      row('tele-b', 'Low Light', 0, null),
     ], lookup);
     expect(foundationInstances(states).find(f => f.key === 'Cybereye:left')!.free).toBe(2);
     expect(validateInstall(states, 'tele-b', 'left')).toEqual({ ok: false, reason: 'duplicate_in_parent' });
@@ -287,7 +288,7 @@ describe('cyberwareInstall: persisted state that breaks the rules', () => {
     expect(byId(longReq, 'lr').inactiveReason).toBe('invalid_placement');
 
     const badMax = readCyberware([row('bm', 'Bad Max', 1, null, { item_data: JSON.stringify({ foundational: true, max_per_character: 0 }) })], eyeOnly);
-    expect(byId(badMax, 'bm').rules.max_per_character).toBeUndefined();
+    expect(byId(badMax, 'bm').rules.max_per_character).toBe(1); // the default of a foundation (#545)
     expect(byId(badMax, 'bm').working).toBe(true);
 
     const badCross = readCyberware([eye, row('bc', 'Bad Cross', 1, 'left', { item_data: JSON.stringify({ requires: 'Cybereye', cross_slots: 'Neural Link' }) })], eyeOnly);

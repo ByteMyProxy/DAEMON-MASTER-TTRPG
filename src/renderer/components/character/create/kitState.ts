@@ -190,7 +190,8 @@ const samePlace = (a: CharacterCyberware, b: CharacterCyberware): boolean =>
   a.name === b.name && a.location === b.location && a.installed_in === b.installed_in;
 
 /**
- * Replaces the kit's cyberware in the build. Bought pieces stay, except a copy of a kit piece in the same place and
+ * Replaces the kit's cyberware in the build. Bought pieces stay, except a copy of a kit piece in the same place (kept
+ * when several may be installed, #545) and
  * everything whose host went with the old kit (#704: at any depth, a chip goes with its socket).
  */
 function placeKitCyberware(state: WizardState): WizardState {
@@ -199,8 +200,9 @@ function placeKitCyberware(state: WizardState): WizardState {
   const bought = (savedCyberware(current.filter((c) => !isKitPiece(c)
     || (state.character.patron !== undefined && isPatronInstall((c as WizardCyberware).name)))) ?? []) as (string | CharacterCyberware)[];
   const entries = bought.filter((c): c is CharacterCyberware => typeof c !== 'string');
-  const pieces = kitPieces(state, entries, cachedCyberwareLookup(getCyberware()));
-  let kept = bought.filter((c) => typeof c === 'string' || !pieces.some((p) => samePlace(p, c)));
+  const lookup = cachedCyberwareLookup(getCyberware());
+  const pieces = kitPieces(state, entries, lookup);
+  let kept = bought.filter((c) => typeof c === 'string' || lookup(c.name)?.repeatable === true || !pieces.some((p) => samePlace(p, c)));
   for (let before = -1; before !== kept.length;) {
     before = kept.length;
     const hosts = new Set([...pieces, ...kept].flatMap((c) => (typeof c === 'string' ? [] : [hostKey(c)])));
