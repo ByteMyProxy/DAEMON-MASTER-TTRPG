@@ -2,6 +2,7 @@ import {
   getAmmunition, getArmor, getCyberware, getFashion, getGear, getNetrunnerPrograms, getWeaponAttachments, getWeapons,
 } from '@shared/data/GameDataLoader';
 import { ammoRoundsPerPurchase, ammoUnitText, purchasableAmmoTypes } from '@shared/data/ammoUnit';
+import { isMedicalGradeRow } from '@shared/data/cyberwareCondition';
 import type { CartItem } from '@/state/cartStore';
 
 export interface CatalogEntry {
@@ -191,4 +192,9 @@ export function wishlistCartLine(item: WishlistRow): { line: CartLine } | { choo
 /** The checkout payload of the cart lines: only itemKey, quantity and (ammo lines) ammoType. */
 export function checkoutLines(items: readonly Pick<CartItem, 'itemKey' | 'quantity' | 'ammoType'>[]): Array<{ itemKey: string; quantity: number; ammoType?: string }> {
   return items.map(i => ({ itemKey: i.itemKey, quantity: i.quantity, ...(i.ammoType !== undefined && { ammoType: i.ammoType }) }));
+}
+
+/** Owned rows of a catalog item that count toward its `max_per_character`: a medical-grade part does not (#316). */
+export function ownedCopies(items: readonly { item_key: string; item_name: string; item_data: string | null }[], itemKey: string): number {
+  return items.filter((i) => i.item_key === itemKey && !isMedicalGradeRow(i.item_name, i.item_data)).length;
 }

@@ -13,7 +13,7 @@ import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { armorSections } from './armorSections';
 import { initialFoundationStep } from './initialFoundation';
 import { canAddPair } from './pairedAdd';
-import { PURCHASEABLE_CATEGORIES, buildCatalogEntries, snapshotCategories, type CatalogEntry } from './marketCatalog';
+import { PURCHASEABLE_CATEGORIES, buildCatalogEntries, ownedCopies, snapshotCategories, type CatalogEntry } from './marketCatalog';
 import { useCatalogStore } from '@/state/catalogStore';
 import { catalogAvailability } from '@/components/catalog/catalogAvailability';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
@@ -148,7 +148,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
 
   // A4: respect max_per_character for paired items (e.g. Cybereye max=2).
   // Only items with an explicit limit become INSTALLED; others always allow CART.
-  const ownedCount = inventoryItems.filter((i) => i.item_key === entry.itemKey).length;
+  const ownedCount = ownedCopies(inventoryItems, entry.itemKey);
   const isOwned = entry.max_per_character !== undefined && ownedCount >= entry.max_per_character;
 
   // Paired cyberware (one per eye/leg) is sold as a two-copy pair at the per-copy price (#288).

@@ -498,7 +498,7 @@ router.post('/heal', async (req: Request, res: Response, next: NextFunction) => 
 router.post('/treat-injury', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, injury_name, body_part, kind, skill, skill_level, actor_tech, cybertech } = req.body as Record<string, unknown>;
+    const { campaign_id, injury_name, body_part, kind, skill, skill_level, actor_tech, cybertech, replacement } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validInjuryName = validateString(injury_name, 'injury_name', MAX_INJURY_NAME_LENGTH);
@@ -520,6 +520,7 @@ router.post('/treat-injury', async (req: Request, res: Response, next: NextFunct
       skillLevel: validLevel,
       actorTech: validTech,
       cybertech: validCybertech,
+      replacement, // #316: checked by `readReplacement` against the injury
     });
 
     res.json(result);
