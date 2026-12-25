@@ -35,7 +35,7 @@ function entryNames(line: string): string[] {
   return rest.trim() === '' ? names : [];
 }
 
-const endsSentence = (text: string): boolean => /[.!?]["'”’)]?$/.test(text);
+const endsSentence = (text: string): boolean => /[.!?]["'”’)]?$/.test(text.slice(-2));
 
 /**
  * Skill key -> its text on one line. The first whole entry of a name wins. A heading with two names (two columns) has the
