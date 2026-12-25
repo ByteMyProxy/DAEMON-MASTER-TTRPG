@@ -12,7 +12,7 @@ import type { AttackKind } from '@shared/combat/rules';
 import type { RequestTerm } from '@shared/dice/modifiers';
 import { npcDamageBody } from '@/lib/damageText';
 import type { DamageTarget } from '@/lib/damageText';
-import { isOtherCampaign } from './activeCampaign';
+import { isOtherCampaign, onCampaignChange } from './activeCampaign';
 
 export type CombatActionResult =
   | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult;
@@ -353,3 +353,9 @@ export const useCombatStore = create<CombatState>((set, get) => {
 export function runnerWaits({ encounter: e }: { encounter: EncounterView | null }): boolean {
   return !!e && e.round !== null && e.combatants.find((c) => c.id === e.active_combatant_id)?.kind !== 'player';
 }
+
+onCampaignChange(() => {
+  useCombatStore.setState({
+    status: null, statusFor: null, lastResult: null, combatLog: [], encounter: null, combatants: [], loading: false, error: null,
+  });
+});

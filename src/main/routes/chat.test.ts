@@ -242,6 +242,32 @@ describe('Chat API - feedback', () => {
     expect(feedbackRes.body.success).toBe(true);
   });
 
+  it('#742: changes only a message of the campaign in the path, and only the known fields', async () => {
+    mockCompleteStream(['[EXAMPLE] reply']);
+    const own = await createCampaign();
+    const other = await createCampaign();
+    const sessionId = await startSession(own);
+    await request(app).post(`/api/chat/${own}/message`).send({ session_id: sessionId, content: '[EXAMPLE]' });
+    const stored = () => db.getDatabase().prepare("SELECT id, feedback_json FROM messages WHERE campaign_id = ? AND role = 'assistant'")
+      .get(own) as { id: string; feedback_json: string | null };
+    const before = stored();
+    const patch = (campaign: string, body: object) => request(app).patch(`/api/chat/${campaign}/messages/${before.id}/feedback`).send(body);
+
+    expect((await patch(other, { explicit_rating: -1 })).status).toBe(404);
+    for (const body of [
+      { extra: 'x' }, { explicit_rating: 2 }, { explicit_rating: '1' }, { regenerated: 1 }, { follow_up_length: -1 },
+      { follow_up_length: 1.5 }, { explicit_rating: 1, constructor: {} }, [1],
+    ]) {
+      const res = await patch(own, body);
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain('Invalid feedback');
+    }
+    expect(stored()).toEqual(before);
+    expect((await patch(own, { follow_up_length: 12 })).status).toBe(200);
+    expect((await patch(own, { explicit_rating: null, regenerated: true })).status).toBe(200);
+    expect(JSON.parse(stored().feedback_json!)).toEqual({ regenerated: true, follow_up_length: 12, explicit_rating: null });
+  });
+
   it('rejects non-UUID message ID in feedback patch', async () => {
     const campaignId = await createCampaign();
     const res = await request(app)

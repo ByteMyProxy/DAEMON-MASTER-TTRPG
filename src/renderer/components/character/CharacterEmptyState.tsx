@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { useCampaignStore } from '@/state/campaignStore';
 import { AssignCharacterDialog } from './AssignCharacterDialog';
 
 interface CharacterEmptyStateProps {
   variant: 'no-characters' | 'no-campaign-character';
   onCreateCharacter: () => void;
+  /** The campaign shown on the page, which gets the chosen character; not always the active one (#742). */
+  campaignId?: string;
 }
 
 const messages: Record<CharacterEmptyStateProps['variant'], { title: string; description: string }> = {
@@ -19,8 +20,7 @@ const messages: Record<CharacterEmptyStateProps['variant'], { title: string; des
   },
 };
 
-export function CharacterEmptyState({ variant, onCreateCharacter }: CharacterEmptyStateProps) {
-  const activeCampaign = useCampaignStore(s => s.activeCampaign);
+export function CharacterEmptyState({ variant, onCreateCharacter, campaignId }: CharacterEmptyStateProps) {
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const { title, description } = messages[variant];
 
@@ -39,7 +39,7 @@ export function CharacterEmptyState({ variant, onCreateCharacter }: CharacterEmp
           <AssignCharacterDialog
             open={assignDialogOpen}
             onOpenChange={setAssignDialogOpen}
-            campaignId={activeCampaign?.id ?? ''}
+            campaignId={campaignId ?? ''}
           />
         </>
       ) : (

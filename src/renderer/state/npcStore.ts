@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { listNpcs } from '@/lib/api';
 import { useCampaignStore } from './campaignStore';
-import { isOtherCampaign } from './activeCampaign';
+import { isOtherCampaign, onCampaignChange } from './activeCampaign';
 import { useGMContextStore } from './gmContextStore';
 import type { NpcRow } from '@shared/types/npc';
 
@@ -61,18 +61,9 @@ export const useNpcStore = create<NpcStore>((set, get) => ({
     set((s) => ({ npcs: s.npcs.filter((n) => n.id !== npcId) })),
 }));
 
-// Campaign-reactive subscription — exact pattern from reputationStore.ts:59-76
-let prevCampaignId: string | undefined;
-useCampaignStore.subscribe((state) => {
-  const campaignId = state.activeCampaign?.id;
-  if (campaignId !== prevCampaignId) {
-    prevCampaignId = campaignId;
-    if (campaignId) {
-      useNpcStore.getState().fetch(campaignId);
-    } else {
-      useNpcStore.getState().clear();
-    }
-  }
+onCampaignChange((campaignId) => {
+  useNpcStore.getState().clear();
+  if (campaignId) void useNpcStore.getState().fetch(campaignId);
 });
 
 // Fire immediately for current state at module load time.

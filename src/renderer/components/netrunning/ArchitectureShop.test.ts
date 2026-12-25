@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCampaignStore } from '@/state/campaignStore';
-import { useCharacterStore } from '@/state/characterStore';
+import { characterChanged } from '@/lib/campaignCharacter';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYNTHETIC_CORE, SYN_ICE, SYN_NET_ARCHITECTURE } from '@shared/data/__fixtures__/syntheticCatalog';
@@ -30,6 +30,8 @@ const del = apiClient.delete as unknown as ReturnType<typeof vi.fn>;
 let container: HTMLElement;
 let root: Root;
 let balance: number;
+let ids: { campaign_character_id: string | null; source_character_id: string | null };
+const owner = () => ({ character: { name: '[EXAMPLE] V', gear: [] }, ...ids });
 const onBought = vi.fn();
 const show = async (characterId: string | null = CHAR) => { await act(async () => { root.render(createElement(ArchitectureShop, { campaignId: CAMP, characterId, onBought })); }); };
 const by = <T extends HTMLElement>(label: string) => container.querySelector<T>(`[aria-label="${label}"]`)!;
@@ -47,11 +49,11 @@ const note = () => container.querySelector('[role=note]')?.textContent;
 beforeEach(() => {
   vi.clearAllMocks();
   balance = 9000;
-  get.mockImplementation(async (url: string) => (url.endsWith('/balance') ? { balance } : url.startsWith('/api/inventory/') ? { items: [] } : { architectures: [] }));
+  ids = { campaign_character_id: CHAR, source_character_id: null };
+  get.mockImplementation(async (url: string) => (url === `/api/game/character/${CAMP}` ? owner() : url.endsWith('/balance') ? { balance } : url.startsWith('/api/inventory/') ? { items: [] } : { architectures: [] }));
   setCatalogSnapshot(SYNTHETIC_CORE as never);
   useCatalogStore.setState({ status: 'ready', snapshotVersion: 'test' } as never);
   useCampaignStore.setState({ activeCampaign: { id: CAMP } } as never);
-  useCharacterStore.setState({ activeCharacter: { name: '[EXAMPLE] V', gear: [] }, campaignCharacterId: CHAR, sourceCharacterId: null } as never);
   useNetrunningStore.setState({ architectureList: [], loading: false, error: null, state: null } as never);
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -176,7 +178,7 @@ describe('the shop', () => {
 describe('the list in the Architecture window', () => {
   it('marks what is the own one, and deletes it only at the second click', async () => {
     const own = [{ name: 'home', dive_count: 0, owned: true, portable: true }, { name: 'office', dive_count: 0 }];
-    get.mockImplementation(async (url: string) => (url.startsWith('/api/inventory/') ? { items: [], balance } : { architectures: own }));
+    get.mockImplementation(async (url: string) => (url === `/api/game/character/${CAMP}` ? owner() : url.startsWith('/api/inventory/') ? { items: [], balance } : { architectures: own }));
     del.mockResolvedValue({});
     await act(async () => { root.render(createElement(ArchitectureGeneratorWindow)); });
     expect(container.querySelector('[title="Select home"]')!.textContent).toContain('yours, portable');
@@ -199,7 +201,8 @@ describe('the list in the Architecture window', () => {
     await click(button('Buy for'));
     expect(reads()).toBe(before[0] + 2); // the shop's own balance and the shared one
     expect(lists()).toBe(before[1] + 1);
-    await act(async () => { useCharacterStore.setState({ campaignCharacterId: null, sourceCharacterId: CHAR } as never); });
+    ids = { campaign_character_id: null, source_character_id: CHAR };
+    await act(async () => { await characterChanged(CAMP); });
     expect(container.textContent).toContain(SHOP_ERRORS.NO_CHARACTER);
   });
 });

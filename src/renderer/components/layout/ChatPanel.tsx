@@ -10,11 +10,13 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCharacterStore } from '@/state/characterStore';
-import { useInventoryStore } from '@/state/inventoryStore';
+import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
+import { isOtherCampaign } from '@/state/activeCampaign';
 import { useReputationStore } from '@/state/reputationStore';
 import { useNpcStore } from '@/state/npcStore';
 import { apiClient, createNpc, updateNpc, addNpcInteraction, addNpcRelation, createIntel, attributeIntel } from '@/lib/api';
 import {
+  isValidMechanicsBlock,
   mechanicsDispatcher,
   parsePlayerRollFence,
   stripPlayerRollFence,
@@ -42,6 +44,7 @@ import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
+import { readCampaignCharacter } from '@/lib/campaignCharacter';
 import { luckChanged, luckToSpend, takesLuck, useLuckPool, withLuck } from '@/lib/luckPool';
 import type { LuckPool } from '@/lib/luckPool';
 import { opposedOf, planRollNow, rollNowBody, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
@@ -152,7 +155,8 @@ function MessageBubble({
   const isPlayer = message.role === 'player';
   const fullContent = message.content;
 
-  const mechanics = !isPlayer ? mechanicsDispatcher.parseFence(fullContent) : null;
+  const rawMechanics = !isPlayer ? mechanicsDispatcher.parseFence(fullContent) : null;
+  const mechanics = isValidMechanicsBlock(rawMechanics) ? rawMechanics : null; // the model's block can have any shape
   const playerRollBlock = isPlayer ? parsePlayerRollFence(fullContent) : null;
   const rollRequest = !isPlayer ? parseRollRequestFence(fullContent) : null;
   const [luck, setLuck] = useState(0);
@@ -161,7 +165,7 @@ function MessageBubble({
   const hasGenArchFence = !isPlayer && /<!--GENERATE_ARCHITECTURE/.test(fullContent);
   const genArchPayload = hasGenArchFence ? (parseAllGenerateArchitectureFences(fullContent)[0] ?? null) : null;
 
-  let displayText = mechanics ? mechanicsDispatcher.stripFence(fullContent) : fullContent;
+  let displayText = rawMechanics ? mechanicsDispatcher.stripFence(fullContent) : fullContent;
   if (playerRollBlock) displayText = stripPlayerRollFence(displayText);
   if (!isPlayer) displayText = stripRollRequestFence(displayText);
   if (!isPlayer) displayText = stripNetrunActionFence(displayText);
@@ -416,22 +420,11 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
   );
 }
 
-/**
- * The character a GM money change of `campaignId` applies to: that campaign's own character, read from the server
- * (never the shared characterStore, which may hold another campaign's character). Null when it has none.
- */
-async function gmMoneyTarget(campaignId: string): Promise<string | null> {
-  const data = await apiClient.get<{ source_character_id: string | null; campaign_character_id: string | null }>(
-    `/api/game/character/${encodeURIComponent(campaignId)}`,
-  );
-  return data.campaign_character_id ?? data.source_character_id ?? null;
-}
-
-/** Apply GM money deltas to the message campaign's character; dropped when that campaign has none. Best-effort. */
+/** Apply GM money deltas to the message campaign's own character (never the open sheet's); dropped when that campaign has none. Best-effort. */
 function applyGmMoney(campaignId: string, deltas: number[]): void {
   if (deltas.length === 0) return;
   void (async () => {
-    const characterId = await gmMoneyTarget(campaignId);
+    const { characterId } = await readCampaignCharacter(campaignId);
     if (!characterId) return;
     for (const delta of deltas) {
       await useInventoryStore.getState().adjustBalance(characterId, delta, 'GM: mechanics update', 'gm_grant');
@@ -551,7 +544,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
       session_id: currentSession?.id,
       ...moment,
     }).then(() => {
-      usePlayerIpStore.getState().addMoment({ ...moment, created_at: new Date().toISOString() });
+      if (!isOtherCampaign(campaignId)) usePlayerIpStore.getState().addMoment({ ...moment, created_at: new Date().toISOString() });
     }).catch(() => { /* best-effort */ });
   }
 
@@ -563,7 +556,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
         session_id: currentSession.id,
         ...beat,
       }).then(() => {
-        usePlayerIpStore.getState().addBeat({ ...beat, outcome: beat.outcome ?? null, created_at: new Date().toISOString() });
+        if (!isOtherCampaign(campaignId)) usePlayerIpStore.getState().addBeat({ ...beat, outcome: beat.outcome ?? null, created_at: new Date().toISOString() });
       }).catch(() => { /* best-effort */ });
     }
   }
@@ -649,22 +642,23 @@ export function ChatPanel() {
   const [input, setInput] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   // animatingIdRef tracks the last committed assistant message for fence dispatch.
-  // Written synchronously during render on the streaming→done transition.
+  // Written synchronously during render when a reply is committed.
   const animatingIdRef = useRef<string | null>(null);
-  const prevStreamingRef = useRef(false);
+  const seenCommitRef = useRef(lastCommittedId);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isCreatingSessionRef = useRef(false);
   const justCreatedSessionRef = useRef<'pending' | null>(null);
 
-  // Synchronously detect streaming→done during render (same pass as the new MessageBubble mount). Only the message
-  // this stream committed dispatches: after a failed stream (or a history browse mid-stream) the last message is not it.
-  if (prevStreamingRef.current && !isStreaming) {
+  // Synchronously detect a commit during render (same pass as the new MessageBubble mount). Only the message a stream
+  // committed dispatches, never one that history brought. Not tied to `isStreaming`: after switching away and back a
+  // reply can end while a later one still streams, or after the switch has ended the wait for it (#742).
+  if (seenCommitRef.current !== lastCommittedId) {
+    seenCommitRef.current = lastCommittedId;
     const lastMsg = messages[messages.length - 1];
     if (lastMsg?.role === 'assistant' && lastMsg.id === lastCommittedId) {
       animatingIdRef.current = lastMsg.id;
     }
   }
-  prevStreamingRef.current = isStreaming;
 
   const animatingId = animatingIdRef.current;
 
@@ -677,7 +671,7 @@ export function ChatPanel() {
       for (const m of mutations) {
         if (m.delta === undefined) continue;
         if (m.field === 'character.money') money.push(m.delta);
-        else useCharacterStore.getState().applyCharacterFieldDelta(m.field, m.delta);
+        else if (useCharacterStore.getState().campaignId === campaignId) useCharacterStore.getState().applyCharacterFieldDelta(m.field, m.delta);
       }
       applyGmMoney(campaignId, money);
     });
@@ -737,8 +731,7 @@ export function ChatPanel() {
         if (characterId !== null) {
           // A weapon or a shield shows in the Combat window, and the quick view follows the status
           void useCombatStore.getState().fetchStatus(campaignId);
-          const inventory = useInventoryStore.getState();
-          if (inventory.characterId === characterId) void inventory.fetchInventory(characterId);
+          void refreshInventoryOf(characterId);
         }
         return outcomes;
       },
@@ -777,15 +770,15 @@ export function ChatPanel() {
     void restoreOnMount();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Another campaign has its own session and messages (sessionStore has dropped the old session by now).
+  // Another campaign has its own session and messages (the stores have dropped the old ones by now).
   const shownCampaignRef = useRef(activeCampaign?.id);
   useEffect(() => {
     const before = shownCampaignRef.current;
     shownCampaignRef.current = activeCampaign?.id;
-    if (before === undefined || before === activeCampaign?.id) return;
-    clearMessages();
+    if (before === activeCampaign?.id) return;
+    setRollNowNote(null);
     if (activeCampaign?.id) void fetchActiveSession(activeCampaign.id);
-  }, [activeCampaign?.id, clearMessages, fetchActiveSession]);
+  }, [activeCampaign?.id, fetchActiveSession]);
 
   // Load history whenever the displayed session changes (current or browsing)
   const displaySessionId = browsingSession?.id ?? currentSession?.id;
@@ -830,10 +823,9 @@ export function ChatPanel() {
     const withDv = (block: PlayerRollBlock, dv: number | undefined): PlayerRollBlock =>
       dv !== undefined ? { ...block, dv, hit: checkAgainstDV(block.total, dv) } : block;
 
-    let plan: RollNowPlan = planRollNow(request, useCharacterStore.getState().activeCharacter, skillCatalogMap);
-    const needsServer = plan.kind === 'server' || plan.kind === 'role'
-      || (plan.kind === 'refused' && plan.error === ROLL_NOW_ERRORS.NO_CHARACTER);
-    if (!needsServer) {
+    // A check needs the character: it is read from the campaign at every click, never from an open sheet (#742).
+    let plan: RollNowPlan = planRollNow(request, null, skillCatalogMap);
+    if (plan.kind !== 'refused' || plan.error !== ROLL_NOW_ERRORS.NO_CHARACTER) {
       if (plan.kind === 'refused') setRollNowNote(plan.error);
       else if (plan.kind === 'percentile') setPendingRoll(withDv(rollPercentileBlock(plan.label), plan.dv));
       else if (plan.kind === 'raw') setPendingRoll(withDv(rollRawDice(plan.label, plan.count, plan.sides), plan.dv));
@@ -847,14 +839,12 @@ export function ChatPanel() {
     rollNowBusyRef.current = true;
     setRollNowBusy(true);
     try {
+      const { character } = await readCampaignCharacter(campaignId);
+      if (!stillCurrent()) return;
+      plan = planRollNow(request, character, skillCatalogMap);
       if (plan.kind === 'refused') {
-        await useCharacterStore.getState().fetchCharacter(campaignId);
-        if (!stillCurrent()) return;
-        plan = planRollNow(request, useCharacterStore.getState().activeCharacter, skillCatalogMap);
-        if (plan.kind === 'refused') {
-          setRollNowNote(plan.error);
-          return;
-        }
+        setRollNowNote(plan.error);
+        return;
       }
       if (plan.kind !== 'server' && plan.kind !== 'role') return; // dice plans never need a character
       const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', withLuck(rollNowBody(plan, campaignId), luck));
@@ -888,7 +878,7 @@ export function ChatPanel() {
       }
     }
     const sessionId = useSessionStore.getState().currentSession?.id;
-    if (!sessionId) return; // creation failed
+    if (!sessionId || isOtherCampaign(activeCampaign.id)) return; // creation failed, or the player has moved on
 
     // Build content — prepend roll fence when pendingRoll present
     let text = input.trim();

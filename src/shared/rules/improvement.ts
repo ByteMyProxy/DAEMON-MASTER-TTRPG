@@ -107,7 +107,7 @@ export function specialisationPrompt(base: string): string {
 }
 
 const BASE_BY_LOWER = new Map<string, SpecialisationBase>(SPECIALISATION_BASES.map(b => [b.toLowerCase(), b]));
-const MAX_SPECIALISED_NAME = 200;
+export const MAX_SPECIALISED_NAME = 200;
 // Bounded: base 1-20 letters/spaces, one space, spec 1-100 safe chars without outer spaces.
 const SPECIALISED_RE = /^([A-Za-z ]{1,20}) \(([A-Za-z0-9'-](?:[A-Za-z0-9 '-]{0,98}[A-Za-z0-9'-])?)\)$/;
 

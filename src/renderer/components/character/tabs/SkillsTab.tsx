@@ -17,15 +17,16 @@ import { useSkillText } from '../skillText';
 import { useCatalogStore } from '@/state/catalogStore';
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
-import { useCampaignStore } from '@/state/campaignStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 import { ScanPanel } from '@/components/ui/scan-panel';
 
 interface SkillsTabProps {
   character: CyberpunkCharacter;
+  /** The campaign this sheet belongs to, which need not be the active one (#742). Without it (a library character) nothing can be bought. */
+  campaignId?: string;
 }
 
-export function SkillsTab({ character }: SkillsTabProps) {
+export function SkillsTab({ character, campaignId }: SkillsTabProps) {
   // Catalog rows matched to stored skills (Skill naming rules) plus every other stored skill as its own row
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -42,7 +43,6 @@ export function SkillsTab({ character }: SkillsTabProps) {
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [upgrading, setUpgrading] = useState<string | null>(null);
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
-  const campaignId = useCampaignStore((s: { activeCampaign: { id: string } | null }) => s.activeCampaign?.id);
   const currentIp = character.ip ?? 0;
 
   // Group skills by stat before expansion init (null-prototype prevents prototype pollution)
@@ -69,7 +69,7 @@ export function SkillsTab({ character }: SkillsTabProps) {
     setUpgradeError(null);
     try {
       await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/ip/spend`, body);
-      await useCharacterStore.getState().fetchCharacter(campaignId);
+      await useCharacterStore.getState().refreshShown(campaignId);
       await usePlayerIpStore.getState().fetchHistory(campaignId);
       return true;
     } catch (err) {
@@ -87,7 +87,7 @@ export function SkillsTab({ character }: SkillsTabProps) {
     setUpgradeError(null);
     try {
       await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/ip/name-skill`, { skill_name: skill.spendName, specialisation });
-      await useCharacterStore.getState().fetchCharacter(campaignId);
+      await useCharacterStore.getState().refreshShown(campaignId);
     } catch (err) {
       setUpgradeError(err instanceof Error ? err.message : 'Failed to name the skill');
     } finally {

@@ -1,49 +1,23 @@
-import { useEffect, useState } from 'react';
-import { create } from 'zustand';
-import { apiClient } from '@/lib/api';
-import { useCharacterStore } from '@/state/characterStore';
-import { useSessionStore } from '@/state/sessionStore';
+import { useMemo, useState } from 'react';
+import { characterChanged, useCampaignCharacter } from '@/lib/campaignCharacter';
 import { currentLuck, roleLuckRoll } from '@shared/rules/luck';
 import { roleAbilityName } from '@shared/types/character';
-import type { CyberpunkCharacter } from '@shared/types/character';
 import type { RollRequestBlock } from '@shared/types/chat';
-
-/** Goes up whenever Luck may have changed on the server: every reader of the pool reads it again. */
-export const useLuckChanges = create<{ version: number }>(() => ({ version: 0 }));
 
 /** After a roll that carried Luck (a refused or failed one too: the pool on screen may be old) and after a snapshot restore. */
 export function luckChanged(campaignId: string): void {
-  useLuckChanges.setState((s) => ({ version: s.version + 1 }));
-  useCharacterStore.getState().refreshShown(campaignId);
+  void characterChanged(campaignId);
 }
 
 /** The Luck the player can spend in this campaign; `role` decides whether their Role Ability takes any. */
 export interface LuckPool { left: number; role: string }
 
-/**
- * The Luck Pool of the active campaign's character (#494): its own request, never the shared `characterStore`, which may be
- * empty, older, or hold the character of another open sheet. Null while unknown, after a failed read, and without a pool
- * (no character of its own, no LUCK STAT).
- */
+/** The Luck Pool of a campaign's character (#494). Null while unknown, after a failed read, and without a pool (no character of its own, no LUCK STAT). */
 export function useLuckPool(campaignId: string | null | undefined): LuckPool | null {
-  const version = useLuckChanges((s) => s.version);
-  const session = useSessionStore((s) => s.currentSession?.id);
-  const character = useCharacterStore((s) => s.activeCharacter);
-  const [state, setState] = useState<{ campaignId: string; pool: LuckPool | null } | null>(null);
-
-  useEffect(() => {
-    if (!campaignId) return;
-    let cancelled = false; // also for the same campaign: an answer from before a spend must not land last
-    const read = async (): Promise<LuckPool | null> => {
-      const a = await apiClient.get<{ character: CyberpunkCharacter | null; campaign_character_id: string | null }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
-      const left = a.campaign_character_id ? currentLuck(a.character) : null;
-      return left === null ? null : { left, role: String(a.character?.role ?? '') };
-    };
-    void read().catch(() => null).then((pool) => { if (!cancelled) setState({ campaignId, pool }); });
-    return () => { cancelled = true; };
-  }, [campaignId, version, session, character]);
-
-  return state !== null && state.campaignId === campaignId ? state.pool : null;
+  const own = useCampaignCharacter(campaignId);
+  const left = own?.campaignCharacterId && !own.failed ? currentLuck(own.character) : null;
+  const role = String(own?.character?.role ?? '');
+  return useMemo(() => (left === null ? null : { left, role }), [left, role]);
 }
 
 /** The points typed for the next roll; they belong to one campaign and are gone after a switch. */

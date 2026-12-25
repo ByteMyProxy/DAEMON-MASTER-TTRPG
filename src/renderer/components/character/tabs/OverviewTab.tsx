@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import type { CyberpunkCharacter, CharacterStats } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
+import { useCampaignStore } from '@/state/campaignStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 import { getSkills } from '@shared/data/GameDataLoader';
@@ -9,7 +10,6 @@ import { skillUpgradeOptions } from './skillRows';
 import { useCatalogStore } from '@/state/catalogStore';
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
-import { useCampaignStore } from '@/state/campaignStore';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { statDisplay } from '@/lib/statDisplay';
 import { useInventoryRows } from '@/lib/useInventoryRows';
@@ -28,6 +28,8 @@ interface OverviewTabProps {
   character: CyberpunkCharacter;
   /** The character row whose inventory gives the armor penalty; absent when the campaign has none. */
   characterId?: string;
+  /** The campaign this sheet belongs to (#742); without it (a library character) the Role Ability cannot be raised. */
+  campaignId?: string;
 }
 
 function statColor(value: number | undefined): string {
@@ -52,10 +54,12 @@ function heatColor(level: number | undefined): string {
   return 'text-[#00f0ff]';
 }
 
-export function OverviewTab({ character, characterId }: OverviewTabProps) {
-  const repStatus = useReputationStore((s) => s.status);
+export function OverviewTab({ character, characterId, campaignId }: OverviewTabProps) {
+  // The store holds the active campaign's Reputation only; a sheet of another campaign shows a dash (#742).
+  const activeCampaignId = useCampaignStore((s) => s.activeCampaign?.id);
+  const activeReputation = useReputationStore((s) => s.status);
+  const repStatus = campaignId !== undefined && campaignId === activeCampaignId ? activeReputation : null;
   const lifetimeEarned = usePlayerIpStore((s) => s.lifetimeEarned);
-  const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
   const [roleUpgrading, setRoleUpgrading] = useState(false);
   const [roleUpgradeError, setRoleUpgradeError] = useState<string | null>(null);
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
@@ -86,7 +90,7 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
         cost,
         notes: `Role ability rank ${currentRank}→${currentRank + 1}`,
       });
-      await useCharacterStore.getState().fetchCharacter(campaignId);
+      await useCharacterStore.getState().refreshShown(campaignId);
       await usePlayerIpStore.getState().fetchHistory(campaignId);
     } catch (err) {
       setRoleUpgradeError(err instanceof Error ? err.message : 'Failed to upgrade role ability');

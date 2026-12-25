@@ -42,10 +42,11 @@ beforeEach(async () => {
   const { ROLE_ABILITIES } = await import('@shared/types/character');
   const content = REQUEST.replace("ROLE", ROLE_ABILITIES.Solo.name);
   const message = { id: 'gm-1', campaign_id: A, session_id: SESSION, role: 'assistant', content, created_at: '2026-01-01T00:00:00Z' };
-  api.get.mockImplementation(async (url: string) => (url.includes(`session_id=${SESSION}`) ? { messages: [message] } : {}));
+  api.get.mockImplementation(async (url: string) => (url.includes(`session_id=${SESSION}`) ? { messages: [message] }
+    : url === `/api/game/character/${A}` ? { character: { role: 'Solo', role_ability_rank: 4, stats: {}, skills: [] }, campaign_character_id: 'c-1' } : {}));
   useCampaignStore.setState({ activeCampaign: { id: A } as Campaign });
   useSessionStore.setState({ currentSession: { id: SESSION, campaign_id: A, started_at: '2026-01-01T00:00:00Z' } as Session, browsingSession: null });
-  useCharacterStore.setState({ activeCharacter: { role: 'Solo', role_ability_rank: 4, stats: {}, skills: [] } as never });
+  useCharacterStore.setState({ activeCharacter: null });
   useDiceStore.setState({ pendingRoll: null });
   useChatStore.setState({ messages: [message] as never, isStreaming: false, streamingContent: '', error: null });
   container = document.createElement('div');

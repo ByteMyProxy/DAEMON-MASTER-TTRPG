@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'r
 import { ChevronLeft, ChevronRight, FileText, Moon, TrendingUp } from 'lucide-react';
 import { apiClient } from '@/lib/api';
 import { useCampaignStore } from '@/state/campaignStore';
+import { timePassed } from '@/lib/campaignCharacter';
+import { repairDoneText } from '@/lib/repairText';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useOnboardingStore } from '@/state/onboardingStore';
@@ -147,7 +149,7 @@ function RestDialog({ campaignId, onClose }: { campaignId: string; onClose: () =
     setError(null);
     try {
       setHealed(await apiClient.post<RestResult>('/api/game/rest', { campaign_id: campaignId, pushed: false }));
-      await useCombatStore.getState().fetchStatus(campaignId);
+      await timePassed(campaignId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Rest failed');
     } finally {
@@ -161,7 +163,7 @@ function RestDialog({ campaignId, onClose }: { campaignId: string; onClose: () =
           <DialogTitle>Rest until the end of the day?</DialogTitle>
           <DialogDescription>
             {healed
-              ? `Healed ${healed.healed} HP (${healed.hp_before} to ${healed.hp_after}).`
+              ? [`Healed ${healed.healed} HP (${healed.hp_before} to ${healed.hp_after}).`, ...(healed.repairs ?? []).map(repairDoneText)].join(' ')
               : 'A full day of rest heals a stabilized character. Injuries that were only patched up act again. Luck comes back at the next game session, not from rest.'}
           </DialogDescription>
         </DialogHeader>

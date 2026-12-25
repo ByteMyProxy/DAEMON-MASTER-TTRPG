@@ -5,13 +5,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
-import { useInventoryStore } from '@/state/inventoryStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
-import { useLuckChanges } from '@/lib/luckPool';
-import { useInventoryRows } from '@/lib/useInventoryRows';
+import { useCampaignCharacter } from '@/lib/campaignCharacter';
+import { useBalance, useInventoryRows } from '@/lib/useInventoryRows';
 import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
 import { trackerText } from '@/lib/trackers';
 import type { CyberpunkCharacter, CharacterArmor } from '@shared/types/character';
@@ -29,15 +28,11 @@ function getArmorSP(armor: CharacterArmor | undefined): { head: SpPair | null; b
  * never the stale world-state copy. Without a campaign, the character's own armor.
  */
 function CharacterSnapshot({ character, characterId, campaignId }: { character: CyberpunkCharacter; characterId?: string; campaignId?: string }) {
-  const { balance, refreshBalance } = useInventoryStore();
+  const balance = useBalance(characterId);
   const trackers = useCharacterTrackers(character, useInventoryRows(characterId));
   const [combatArmor, setCombatArmor] = useState<{ head: SpPair; body: SpPair } | null>(null);
   const armor = campaignId ? combatArmor : getArmorSP(character.armor);
   const activeInjuries = character.critical_injuries?.filter(ci => !ci.treated) ?? [];
-
-  useEffect(() => {
-    if (characterId) refreshBalance(characterId);
-  }, [characterId, refreshBalance]);
 
   useEffect(() => {
     setCombatArmor(null);
@@ -126,39 +121,11 @@ export function DashboardPage() {
   const { openWindow } = useWindowManagerStore();
   const { campaigns, activeCampaign, loading, error, fetchCampaigns, fetchActiveCampaign, activateCampaign } = useCampaignStore();
   const { currentSession } = useSessionStore();
-  const luckVersion = useLuckChanges((s) => s.version);
-  const [snapshotCharacter, setSnapshotCharacter] = useState<CyberpunkCharacter | null>(null);
-  const [sourceCharacterId, setSourceCharacterId] = useState<string | null>(null);
-  const [campaignCharacterId, setCampaignCharacterId] = useState<string | null>(null);
+  const shown = useCampaignCharacter(activeCampaign?.id);
   useEffect(() => {
     fetchCampaigns();
     fetchActiveCampaign();
   }, [fetchCampaigns, fetchActiveCampaign]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (activeCampaign?.id) {
-      apiClient.get<{ character: CyberpunkCharacter | null; source_character_id: string | null; campaign_character_id: string | null }>(
-        `/api/game/character/${encodeURIComponent(activeCampaign.id)}`
-      )
-        .then(data => {
-          if (cancelled) return;
-          setSnapshotCharacter(data.character);
-          setSourceCharacterId(data.source_character_id);
-          setCampaignCharacterId(data.campaign_character_id);
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setSnapshotCharacter(null);
-          setSourceCharacterId(null);
-          setCampaignCharacterId(null);
-        });
-    } else {
-      setSnapshotCharacter(null);
-      setSourceCharacterId(null);
-    }
-    return () => { cancelled = true; };
-  }, [activeCampaign?.id, currentSession?.id, luckVersion]); // a new session refills Luck (#488), a roll spends it (#494)
 
   return (
     <div className="p-6 space-y-6 h-full overflow-y-auto">
@@ -180,16 +147,16 @@ export function DashboardPage() {
       {activeCampaign && (
         <div className="space-y-4">
           <ActiveCampaignHero />
-          {snapshotCharacter && (
+          {shown?.character && (
             <CharacterSnapshot
-              character={snapshotCharacter}
-              characterId={(campaignCharacterId ?? sourceCharacterId) ?? undefined}
+              character={shown.character}
+              characterId={shown.characterId ?? undefined}
               campaignId={activeCampaign.id}
             />
           )}
-          {(campaignCharacterId ?? sourceCharacterId) && (
+          {shown?.characterId && (
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" onClick={() => openWindow('adjustEB', { characterId: campaignCharacterId ?? sourceCharacterId })}>
+              <Button size="sm" variant="outline" onClick={() => openWindow('adjustEB', { characterId: shown.characterId })}>
                 Adjust EB
               </Button>
               <Button

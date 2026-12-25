@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import type { ReputationStatus, HeatConsequenceTier } from '@shared/types/reputation';
 import { useCampaignStore } from './campaignStore';
-import { isOtherCampaign } from './activeCampaign';
+import { isOtherCampaign, onCampaignChange } from './activeCampaign';
 import { useGMContextStore } from './gmContextStore';
 
 interface ReputationStore {
@@ -57,20 +57,9 @@ export const useReputationStore = create<ReputationStore>((set) => ({
   },
 }));
 
-// Campaign-reactive subscription using basic Zustand v5 subscribe API.
-// campaignStore uses plain create() (no subscribeWithSelector middleware),
-// so we use manual prevCampaignId comparison inside the callback.
-let prevCampaignId: string | undefined;
-useCampaignStore.subscribe((state) => {
-  const campaignId = state.activeCampaign?.id;
-  if (campaignId !== prevCampaignId) {
-    prevCampaignId = campaignId;
-    if (campaignId) {
-      useReputationStore.getState().fetch(campaignId);
-    } else {
-      useReputationStore.getState().clear();
-    }
-  }
+onCampaignChange((campaignId) => {
+  useReputationStore.getState().clear();
+  if (campaignId) void useReputationStore.getState().fetch(campaignId);
 });
 
 // Fire immediately for current state at module load time.

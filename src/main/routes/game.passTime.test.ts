@@ -125,7 +125,7 @@ describe('installing and passing hours', () => {
     expect(inventoryService.getInventory(s.character).length).toBeGreaterThan(0);
   });
 
-  it('a rest finishes everything', async () => {
+  it('a rest is 24 hours of work: one open piece is done', async () => {
     const s = await scene();
     await s.call('install', { deckId: s.deck });
     const res = await request(app).post('/api/game/rest').send({ campaign_id: s.id, pushed: true });

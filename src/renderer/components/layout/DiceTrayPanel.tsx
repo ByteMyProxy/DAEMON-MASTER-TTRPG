@@ -1,8 +1,9 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { rollPercentileBlock, rollRawDice } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
 import { useChatStore } from '@/state/chatStore';
-import { useCharacterStore } from '@/state/characterStore';
+import { isOtherCampaign } from '@/state/activeCampaign';
+import { useCampaignCharacter } from '@/lib/campaignCharacter';
 import { useCampaignStore } from '@/state/campaignStore';
 import { apiClient } from '@/lib/api';
 import { extractRollHistory } from '@/lib/rollHistorySelectors';
@@ -35,21 +36,20 @@ const DV_ERROR = 'DV must be a whole number of 1 or more';
 
 type Tab = 'roll' | 'history';
 
+/** #742: another campaign starts with an empty tray: its own character's skills, and no roll of the old one. */
 export function DiceTrayPanel() {
+  const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
+  return <DiceTray key={campaignId} />;
+}
+
+function DiceTray() {
   const setPendingRoll = useDiceStore((s) => s.setPendingRoll);
   const addToHistory = useDiceStore((s) => s.addToHistory);
   const sessionHistory = useDiceStore((s) => s.sessionHistory);
   const messages = useChatStore((s) => s.messages);
-  const activeChar = useCharacterStore((s) => s.activeCharacter);
-  const fetchCharacter = useCharacterStore((s) => s.fetchCharacter);
   const activeCampaign = useCampaignStore((s) => s.activeCampaign);
-
-  // Fetch character if not yet loaded — DiceTray can open before CharacterPage or CombatPage
-  useEffect(() => {
-    if (!activeChar && activeCampaign?.id) {
-      void fetchCharacter(activeCampaign.id);
-    }
-  }, [activeChar, activeCampaign?.id, fetchCharacter]);
+  const own = useCampaignCharacter(activeCampaign?.id);
+  const activeChar = own?.character;
 
   const [tab, setTab] = useState<Tab>('roll');
   const [sides, setSides] = useState<6 | 10 | 100>(10);
@@ -81,8 +81,7 @@ export function DiceTrayPanel() {
 
   // Build skill list with role ability prepended as a synthetic entry
   // #487: BODY with the working implants. The stored Death Save moves with them, so it asks for the rows again.
-  const characterId = useCharacterStore((s) => s.campaignCharacterId ?? s.sourceCharacterId);
-  const { rows: inventoryRows } = useInventoryRows(characterId, String(activeChar?.death_save));
+  const { rows: inventoryRows } = useInventoryRows(own?.characterId, String(activeChar?.death_save));
   const bodyEffects = useMemo(
     () => inventoryBodyEffects(inventoryRows, complianceCyberwareLookup()).working,
     [inventoryRows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
@@ -140,6 +139,7 @@ export function DiceTrayPanel() {
           : diceTrayRollBody({
             campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
           }), spend));
+        if (campaignId && isOtherCampaign(campaignId)) return;
         // #470: the chat block shows the STAT the server rolled (armor penalty / Humanity applied), never the typed one
         const { block, baseStat } = playerRollFromServer(resp, rollLabel, skillN, dvN);
         setLastBaseStat(baseStat ?? null);

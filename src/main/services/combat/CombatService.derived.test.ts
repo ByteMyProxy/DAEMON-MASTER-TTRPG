@@ -587,6 +587,20 @@ describe('opposed checks (#493, Core PDF p.130)', () => {
       statName: 'COOL', skill: 4, terms: [], ...extra, opposed: { skill: 'Human Perception', stat: 'EMP', stat_value: 5, skill_value: 4, ...opposed },
     }, seq(dice));
 
+  it.each([
+    ['Science (Biology)', { 'Science (Biology)': 6, Science: 2 }, 6],
+    ['Science (Biology)', { science: 5 }, 5],
+    ['Science', { 'Science (Biology)': 6 }, 6],
+    ['Science', { 'Science (Biology)': 6, 'Science (Physics)': 3 }, 4], // which one? the GM's number
+    ['Martial Arts', { 'Martial Arts (Judo)': 2, 'Martial Arts (Karate)': 5 }, 5],
+    ['Science (Physics)', { 'Science (Biology)': 6 }, 4],
+    ['Perception', { 'Science (Biology)': 6 }, 4],
+  ])('#742: an opponent asked for %s with %j uses level %i', async (skill, skills, level) => {
+    const campaignId = await setup();
+    const opponent_id = npcRecord(campaignId, '[EXAMPLE] Doorman', { EMP: 5 }, skills);
+    expect((await roll(campaignId, { opponent_id, skill }, [5, 5])).opposed?.opponent.skill).toBe(level);
+  });
+
   it('player as Attacker: a tie fails, one more wins', async () => {
     const campaignId = await setup();
     const tie = await roll(campaignId, { opponent: '[EXAMPLE] Doorman' }, [5, 5]);

@@ -16,6 +16,7 @@ import { REFRESH_DELAY_MS } from '@/lib/useQuickViewData';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCombatStore } from '@/state/combatStore';
+import { useInventoryStore } from '@/state/inventoryStore';
 import { useOnboardingStore } from '@/state/onboardingStore';
 import { quickViewLayout, useQuickViewStore } from '@/state/quickViewStore';
 import { useSessionStore } from '@/state/sessionStore';
@@ -199,6 +200,20 @@ describe('actions', () => {
     expect(api.post.mock.calls).toEqual([['/api/game/rest', { campaign_id: A, pushed: false }]]);
     expect(fetchStatus.mock.calls).toEqual([[A]]);
     expect(text()).toContain('Healed 6 HP (25 to 31).');
+  });
+
+  it('#742: Rest says which repairs got done and reads the inventory it holds again', async () => {
+    api.post.mockResolvedValue({ reverted: [], healed: 0, hp_before: 30, hp_after: 30, reopened: false, repairs: [{ name: '[EXAMPLE] Vest', success: true }] });
+    const fetchInventory = vi.fn(async () => undefined);
+    const old = useInventoryStore.getState().fetchInventory;
+    useInventoryStore.setState({ characterId: 'char-a', fetchInventory } as never);
+    useCombatStore.setState({ status: null, fetchStatus: vi.fn(async () => { useCombatStore.setState({ status: { inventory_character_id: 'char-a' } as never }); }) });
+    await render(); // the Combat window was never opened: no status yet
+    await act(async () => { button('Rest').click(); });
+    await act(async () => { ([...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent === 'Rest') as HTMLButtonElement).click(); });
+    expect(text()).toContain('[EXAMPLE] Vest is repaired.');
+    expect(fetchInventory).toHaveBeenCalledWith('char-a');
+    useInventoryStore.setState({ fetchInventory: old });
   });
 
   it('a refused Rest shows the reason and can be tried again', async () => {

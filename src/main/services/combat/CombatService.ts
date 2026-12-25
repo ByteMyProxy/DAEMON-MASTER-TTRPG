@@ -54,7 +54,7 @@ import { EncounterService } from './EncounterService.js';
 import type { NpcHitUpdate } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../rolls/modifierPipeline.js';
 import type { SkillRollResult } from '../rolls/modifierPipeline.js';
-import { buildSkillCatalogMap, resolveCatalogSkill } from '../../../shared/rules/improvement.js';
+import { buildSkillCatalogMap, isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill } from '../../../shared/rules/improvement.js';
 import { dedupNameKey } from '../../../shared/types/gamedata.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
 import { combineTerms, sumModifiers } from '../../../shared/dice/modifiers.js';
@@ -326,6 +326,22 @@ const DEFAULT_WORLD_STATE: WorldState = {
   reputation: { base: 0, faction_modifiers: {} },
   corpo_heat: { level: 0, decay: 0.1, sources: [] },
 };
+
+/**
+ * An opponent's stored level of the skill a roll names (#742). A skill learned per specialty can be stored or asked for
+ * without it: a named one falls back to the bare skill, a bare one to the only specialty (Martial Arts: the best form).
+ */
+function opponentLevel(skills: Record<string, number>, name: string): number | undefined {
+  const level = skillLookupFromMap(skills);
+  const exact = level(name);
+  if (exact !== undefined) return exact;
+  const named = parseSpecialised(name.trim());
+  if (named) return level(named.base);
+  if (!isSpecialisationBase(name)) return undefined;
+  const base = normSkillName(name);
+  const own = Object.keys(skills).filter((k) => normSkillName(parseSpecialised(k.trim())?.base ?? '') === base).map((k) => level(k) ?? 0);
+  return own.length === 1 || base === 'martial arts' ? own.sort((a, b) => b - a)[0] : undefined;
+}
 
 export class CombatService {
   private db: DatabaseService;
@@ -2031,8 +2047,8 @@ export class CombatService {
     const recordStats = cleanCombatantStats(record ? parseJsonObject(record.stats) : null);
     const base = (statName && fighter?.stats[statName]) ?? (statName && recordStats[statName]) ?? req.stat_value;
     if (base === undefined) throw new ConflictError(OPPOSED_ERRORS.NO_STAT);
-    const level = (fighter && skillLookupFromMap(fighter.skills)(req.skill))
-      ?? (record && skillLookupFromMap(cleanCombatantSkills(parseJsonObject(record.skills)))(req.skill)) ?? req.skill_value ?? 0;
+    const level = (fighter && opponentLevel(fighter.skills, req.skill))
+      ?? (record && opponentLevel(cleanCombatantSkills(parseJsonObject(record.skills)), req.skill)) ?? req.skill_value ?? 0;
     const wound = fighter ? viewWound(fighter) : null;
     return {
       info: { name: shownName(fighter?.name ?? record?.name ?? req.opponent), skill_name: req.skill, ...(statName ? { stat_name: statName } : {}) },

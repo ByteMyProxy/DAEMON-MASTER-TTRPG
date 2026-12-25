@@ -634,6 +634,20 @@ router.get('/:campaignId/export-training-data', async (req: Request, res: Respon
   }
 });
 
+/** The fields the client may change, each with its own type (a fixed 400 otherwise). */
+function readFeedback(body: unknown): Partial<MessageFeedback> {
+  const valid: Record<keyof MessageFeedback, (v: unknown) => boolean> = {
+    regenerated: (v) => typeof v === 'boolean',
+    follow_up_length: (v) => Number.isSafeInteger(v) && (v as number) >= 0,
+    explicit_rating: (v) => v === null || v === 1 || v === -1,
+  };
+  if (typeof body !== 'object' || body === null || Array.isArray(body)
+    || !Object.entries(body).every(([k, v]) => Object.hasOwn(valid, k) && valid[k as keyof MessageFeedback](v))) {
+    throw new ValidationError('Invalid feedback');
+  }
+  return body;
+}
+
 // ── PATCH /api/chat/:campaignId/messages/:id/feedback ────────────────────
 
 router.patch('/:campaignId/messages/:id/feedback', async (req: Request, res: Response, next: NextFunction) => {
@@ -643,8 +657,7 @@ router.patch('/:campaignId/messages/:id/feedback', async (req: Request, res: Res
 
     if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid message ID format');
 
-    const body = req.body as Partial<MessageFeedback>;
-    svc.chatService.updateFeedback(req.params.id, body);
+    if (!svc.chatService.updateFeedback(req.params.campaignId, req.params.id, readFeedback(req.body))) throw new NotFoundError('Message');
     res.json({ success: true });
   } catch (error) {
     next(error);

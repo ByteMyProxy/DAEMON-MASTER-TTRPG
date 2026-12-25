@@ -44,6 +44,7 @@ describe('jack-in window deck (#658)', () => {
   let container: HTMLElement;
   let root: Root;
   let inventory: () => Promise<unknown>;
+  let sheet: object;
 
   const mount = async () => { await act(async () => { root.render(createElement(ArchitectureGeneratorWindow)); }); };
   const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent!.trim().endsWith(text)) as HTMLButtonElement;
@@ -106,14 +107,14 @@ describe('jack-in window deck (#658)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     inventory = async () => ({ items: [] });
-    get.mockImplementation((url: string) => (url.startsWith('/api/inventory/') ? inventory() : Promise.resolve({ architectures: [] })));
+    get.mockImplementation((url: string) => (url.startsWith('/api/inventory/') ? inventory()
+      : url === `/api/game/character/${CAMP}` ? Promise.resolve({ character: sheet, campaign_character_id: CHAR }) : Promise.resolve({ architectures: [] })));
     const deck = (name: string) => ({ ...SYN_PROGRAM_CYBERDECK, name });
     setCatalogSnapshot({ programs: [deck(OLD), deck(NEW), SYN_HARDWARE.range, SYN_HARDWARE.lock] } as never);
     useCampaignStore.setState({ activeCampaign: { id: CAMP } } as never);
-    useCharacterStore.setState({
-      activeCharacter: { name: '[EXAMPLE] V', role: 'Netrunner', role_ability_rank: 4, gear: [{ name: OLD, cost: 0, category: 'Program' }] },
-      campaignCharacterId: CHAR, sourceCharacterId: null,
-    } as never);
+    sheet = { name: '[EXAMPLE] V', role: 'Netrunner', role_ability_rank: 4, gear: [{ name: OLD, cost: 0, category: 'Program' }] };
+    // #742: the open sheet is another campaign's, and never counts here
+    useCharacterStore.setState({ activeCharacter: { name: '[EXAMPLE] Other', role: 'Solo' }, campaignCharacterId: 'other', sourceCharacterId: null } as never);
     useNetrunningStore.setState({
       architectureList: [{ name: 'net-1', dive_count: 0 }], fetchArchitectures: vi.fn(async () => undefined), jackIn,
       loading: false, error: null, state: null,
@@ -182,8 +183,8 @@ describe('jack-in window deck (#658)', () => {
     ['another Role', { role: 'Solo', role_ability_rank: 4 }, NETRUN_ERRORS.NOT_NETRUNNER, '—'],
     ['no rank', { role: 'Netrunner' }, NETRUN_ERRORS.RANK_MISSING, '—'],
     ['rank 3', { role: 'Netrunner', role_ability_rank: 3 }, undefined, '3 (2 NET Actions)'],
-  ])('the Interface rank is read from the sheet: %s', async (_name, sheet, text, rank) => {
-    useCharacterStore.setState({ activeCharacter: { name: '[EXAMPLE] V', gear: [], ...sheet } } as never);
+  ])('the Interface rank is read from the sheet: %s', async (_name, own, text, rank) => {
+    sheet = { name: '[EXAMPLE] V', gear: [], ...own };
     inventory = async () => ({ items: [...KIT, deckRow(NEW)] });
     await mount();
     expect(container.querySelector('[data-testid=interface-rank]')?.textContent).toBe(rank);

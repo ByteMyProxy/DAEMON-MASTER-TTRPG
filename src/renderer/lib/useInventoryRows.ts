@@ -26,7 +26,7 @@ export function useInventoryVersion(): string {
   useEffect(() => {
     const next = () => setVersion((v) => v + 1);
     const offs = [
-      useInventoryStore.subscribe((s, p) => { if (s.items !== p.items || s.balance !== p.balance) next(); }),
+      useInventoryStore.subscribe((s, p) => { if (s.items !== p.items || s.balance !== p.balance || s.changes !== p.changes) next(); }),
       useCombatStore.subscribe((s, p) => { if (s.status !== p.status) next(); }),
     ];
     return () => { offs.forEach((off) => off()); };
@@ -63,4 +63,19 @@ export function useInventoryRows(
   if (!characterId) return { rows: NO_ROWS, status: 'idle' };
   if (loaded === null || loaded.characterId !== characterId) return { rows: NO_ROWS, status: 'loading' };
   return { rows: loaded.rows, status: loaded.failed ? 'failed' : 'ready' };
+}
+
+/** One character's own money, read again after every change made in this app; null until it is read. */
+export function useBalance(characterId: string | null | undefined): number | null {
+  const version = useInventoryVersion();
+  const [read, setRead] = useState<{ characterId: string; balance: number } | null>(null);
+  useEffect(() => {
+    if (!characterId) return;
+    let cancelled = false;
+    apiClient.get<{ balance: number }>(`/api/inventory/${encodeURIComponent(characterId)}/balance`)
+      .then(({ balance }) => { if (!cancelled) setRead({ characterId, balance }); })
+      .catch(() => { if (!cancelled) console.error('[inventory] balance request failed'); });
+    return () => { cancelled = true; };
+  }, [characterId, version]);
+  return read !== null && read.characterId === characterId ? read.balance : null;
 }

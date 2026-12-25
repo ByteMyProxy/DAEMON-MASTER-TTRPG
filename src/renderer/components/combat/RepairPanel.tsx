@@ -9,7 +9,7 @@ import { luckChanged, luckToSpend, useLuckPoints, useLuckPool, withLuck } from '
 import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
 import { repairDoneText, repairRuleText, repairStartText } from '@/lib/repairText';
-import { useInventoryStore } from '@/state/inventoryStore';
+import { timePassed } from '@/lib/campaignCharacter';
 import { PASS_HOURS_MAX, hoursText } from '@shared/data/itemRepair';
 import type { RepairView } from '@shared/data/itemRepair';
 import type { CombatStatus, PassTimeResult, RepairResult } from '@shared/types/combat';
@@ -18,7 +18,6 @@ interface RepairPanelProps {
   campaignId: string;
   status: CombatStatus | null;
   setLastResult: (result: RepairResult, logEntry: string) => void;
-  fetchStatus: (campaignId: string) => Promise<void>;
 }
 
 const intIn = (text: string, min: number, max: number): number | null => {
@@ -27,7 +26,7 @@ const intIn = (text: string, min: number, max: number): number | null => {
 };
 
 /** Repairing armor, shields and cyberware (#495): the check, the hours of work left and the time that passes. */
-export function RepairPanel({ campaignId, status, setLastResult, fetchStatus }: RepairPanelProps) {
+export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelProps) {
   const [picked, setPicked] = useState<string | null>(null);
   const [byOther, setByOther] = useState(false);
   const [tech, setTech] = useState('');
@@ -53,10 +52,7 @@ export function RepairPanel({ campaignId, status, setLastResult, fetchStatus }: 
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed');
     } finally {
-      await fetchStatus(campaignId).catch(() => undefined);
-      const { items, fetchInventory } = useInventoryStore.getState();
-      const id = status?.inventory_character_id;
-      if (id && items[0]?.character_id === id) await fetchInventory(id).catch(() => undefined);
+      await timePassed(campaignId).catch(() => undefined);
       setBusy(false);
     }
   };

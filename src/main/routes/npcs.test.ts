@@ -152,6 +152,16 @@ describe('NPC API - interactions', () => {
     const npcRes = await request(app).get(`/api/campaigns/${campaignId}/npcs/${npcId}`);
     expect(npcRes.body.last_interaction).not.toBeNull();
   });
+
+  it('#742: a session named with it must be of the same campaign', async () => {
+    const [campaignId, other] = [await createCampaign(), await createCampaign()];
+    const npcId = await createNpc(campaignId);
+    const [own, foreign] = await Promise.all([campaignId, other].map(async (id) => (await request(app).post('/api/sessions/start').send({ campaign_id: id })).body.id as string));
+    const add = (sessionId: unknown) => request(app).post(`/api/campaigns/${campaignId}/npcs/${npcId}/interactions`).send({ summary: '[EXAMPLE]', sessionId });
+    for (const id of [foreign, 'x', 5]) expect((await add(id)).status).toBe(400);
+    expect((await add(own)).status).toBe(201);
+    expect((await add(null)).status).toBe(201);
+  });
 });
 
 describe('NPC API - FTS5 search', () => {

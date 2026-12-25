@@ -4,6 +4,7 @@ import { CurrentSessionTab } from './CurrentSessionTab';
 import { HistoryTab } from './HistoryTab';
 import { ArcTab } from './ArcTab';
 import { IpAwardPanel } from './IpAwardPanel';
+import { useCampaignStore } from '@/state/campaignStore';
 
 type Tab = 'session' | 'arc' | 'history';
 
@@ -16,6 +17,7 @@ const TAB_LABEL: Record<Tab, string> = {
 export function PlayerIpWindow() {
   const [activeTab, setActiveTab] = useState<Tab>('session');
   const [awardOpen, setAwardOpen] = useState(false);
+  const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
 
   return (
     <div className="flex flex-col h-full bg-surface text-text font-mono">
@@ -53,7 +55,7 @@ export function PlayerIpWindow() {
         {activeTab === 'history' && <HistoryTab />}
       </div>
 
-      <IpAwardPanel isOpen={awardOpen} onClose={() => setAwardOpen(false)} />
+      <IpAwardPanel key={campaignId} isOpen={awardOpen} onClose={() => setAwardOpen(false)} />
     </div>
   );
 }

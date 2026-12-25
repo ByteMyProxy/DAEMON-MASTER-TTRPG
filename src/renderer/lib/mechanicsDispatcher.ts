@@ -5,6 +5,7 @@ import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 import type { RollModifier } from '@shared/dice/modifiers';
 import { playerWinsOpposed, readGmOpposed, readOpposedBlock } from '@shared/dice/opposed';
 import { CPR_STATS } from '@shared/combat/combatants';
+import { MAX_SPECIALISED_NAME } from '@shared/rules/improvement';
 
 /** `campaignId` is the committed message's own campaign (#472), never the active one read later. */
 type MutationHandler = (mutations: StateMutation[], campaignId: string) => void;
@@ -13,11 +14,14 @@ const handlers = new Map<string, MutationHandler>();
 // Browser-safe prototype-pollution check (no Ajv / new Function required).
 // Recursive — catches nested __proto__ inside rez, effects, or other nested objects.
 // Must stay local: cannot import from shared/schemas/chat due to CSP (no new Function).
-function hasDangerousKeys(obj: unknown): boolean {
+// Runs during render on model text, so nesting past MAX_BLOCK_DEPTH counts as dangerous instead of overflowing the stack.
+const MAX_BLOCK_DEPTH = 32;
+function hasDangerousKeys(obj: unknown, depth = 0): boolean {
   if (typeof obj !== 'object' || obj === null) return false;
+  if (depth > MAX_BLOCK_DEPTH) return true;
   const keys = Object.keys(obj);
   if (keys.includes('__proto__') || keys.includes('constructor') || keys.includes('prototype')) return true;
-  return Object.values(obj as Record<string, unknown>).some(v => hasDangerousKeys(v));
+  return Object.values(obj as Record<string, unknown>).some(v => hasDangerousKeys(v, depth + 1));
 }
 
 // Browser-safe MechanicsBlock validator.
@@ -36,7 +40,7 @@ export function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
     if (typeof b.roll !== 'object' || b.roll === null) return false;
     const r = b.roll as Record<string, unknown>;
     if (typeof r.skill !== 'string' || typeof r.base !== 'number' || typeof r.dv !== 'number') return false;
-    if (!['HIT', 'MISS', 'CRITICAL'].includes(String(r.result))) return false;
+    if (typeof r.result !== 'string' || !['HIT', 'MISS', 'CRITICAL'].includes(r.result)) return false;
   }
   if (b.damage !== undefined) {
     if (typeof b.damage !== 'object' || b.damage === null) return false;
@@ -140,24 +144,31 @@ function percentileDigits(raw: unknown): { tens: number; ones: number } | null {
   return isDigit(tens) && isDigit(ones) ? { tens, ones } : null;
 }
 
+const PLAYER_ROLL_PLAIN_FIELDS = [
+  'label', 'expression', 'd10', 'stat', 'skill', 'modifier', 'total', 'dv', 'hit', 'crit', 'fumble', 'explodingD10', 'penaltyD10',
+];
+
 export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
   const m = text.match(PLAYER_ROLL_RE);
   if (!m) return null;
   try {
     const parsed = JSON.parse(m[1]);
     if (hasDangerousKeys(parsed)) return null;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    // The card shows these as they are: an object there would break the whole window
+    if (PLAYER_ROLL_PLAIN_FIELDS.some((k) => Object.hasOwn(parsed, k) && typeof parsed[k] === 'object' && parsed[k] !== null)) return null;
     const block = parsed as PlayerRollBlock;
-    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'modifiers')) {
+    if (Object.hasOwn(parsed, 'modifiers')) {
       const terms = playerRollTerms((parsed as Record<string, unknown>).modifiers);
       if (terms.length > 0) block.modifiers = terms;
       else delete block.modifiers;
     }
-    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'percentile')) {
+    if (Object.hasOwn(parsed, 'percentile')) {
       const pct = percentileDigits((parsed as Record<string, unknown>).percentile);
       if (pct !== null) block.percentile = pct;
       else delete block.percentile;
     }
-    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'opposed')) {
+    if (Object.hasOwn(parsed, 'opposed')) {
       // #493: both rolls stand in the fence, so who won follows from them
       const opposed = readOpposedBlock((parsed as Record<string, unknown>).opposed);
       if (opposed !== null && Number.isFinite(block.total)) {
@@ -175,7 +186,6 @@ export function stripPlayerRollFence(text: string): string {
 }
 
 const ROLL_REQUEST_LABEL_MAX = 100;
-const ROLL_REQUEST_SKILL_MAX = 50;
 /** #471: `[N]dM` or `[N]d%`; a missing count is 1, `%` is 100. */
 const ROLL_REQUEST_DICE_RE = /^(\d{1,2})?d(\d{1,3}|%)$/i;
 
@@ -193,7 +203,7 @@ function normaliseRollRequestDice(raw: unknown): string {
  * GM ROLL_REQUEST (LLM output, untrusted; #468). Every field is validated and rebuilt: `label` cleaned and capped at
  * 100 (the only field whose failure returns null); `dice` normalised to `NdM` (#471: missing count 1, `%` 100),
  * absent or malformed -> '1d10'; `stat`
- * kept only when its uppercase form is a CPR_STATS key (S2); `skill` a string <= 50; `dv` an integer 1-99; `modifiers`
+ * kept only when its uppercase form is a CPR_STATS key (S2); `skill` a string as long as a named specialty can be; `dv` an integer 1-99; `modifiers`
  * through sanitizeGmModifiers (source 'gm'; bad entries dropped, all dropped when the sum leaves -20..20); `opposed`
  * (#493) through readGmOpposed; it goes before `dv` (planRollNow).
  */
@@ -219,7 +229,7 @@ export function parseRollRequestFence(text: string): RollRequestBlock | null {
       if (stat !== undefined) block.stat = stat;
     }
     const rawSkill = own('skill');
-    if (typeof rawSkill === 'string' && rawSkill.trim() !== '' && rawSkill.length <= ROLL_REQUEST_SKILL_MAX) {
+    if (typeof rawSkill === 'string' && rawSkill.trim() !== '' && rawSkill.length <= MAX_SPECIALISED_NAME) {
       block.skill = rawSkill.trim();
     }
     const rawDv = own('dv');

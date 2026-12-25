@@ -1,5 +1,6 @@
 import { usePlayerIpStore, type IpHistoryEntry } from '@/state/playerIpStore';
-import { useCharacterStore } from '@/state/characterStore';
+import { useCampaignStore } from '@/state/campaignStore';
+import { useCampaignCharacter } from '@/lib/campaignCharacter';
 
 function EarnRow({ entry }: { entry: IpHistoryEntry }) {
   const parts: string[] = [];
@@ -46,7 +47,7 @@ function SpendRow({ entry }: { entry: IpHistoryEntry }) {
 export function HistoryTab() {
   const history = usePlayerIpStore((s) => s.history);
   const lifetimeEarned = usePlayerIpStore((s) => s.lifetimeEarned);
-  const balance = useCharacterStore((s) => s.activeCharacter?.ip ?? 0);
+  const balance = useCampaignCharacter(useCampaignStore((s) => s.activeCampaign?.id))?.character?.ip ?? 0;
 
   return (
     <div className="flex flex-col gap-3 p-4">
