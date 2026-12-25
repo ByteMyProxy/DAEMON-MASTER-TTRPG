@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { ComplianceBadge } from './ComplianceBadge';
 import { creationEmp, skillCreationCost } from './compliance';
 import { useWizardCatalog } from './useWizardCatalog';
 import { getSkillCostMultiplier, guidedSkills } from './wizardState';
+import { useSkillText } from '../skillText';
 import type { StepProps } from './WizardShell';
 
 const BASIC = new Set(BASIC_SKILLS.map((s) => s.name));
@@ -20,6 +21,7 @@ const BASIC = new Set(BASIC_SKILLS.map((s) => s.name));
 /** #485: the skills of a guided method: the role's list, read-only for a Streetrat, bought with points by an Edgerunner. */
 export function GuidedSkills({ state, dispatch, warnings, method }: StepProps & { method: GuidedMethod }) {
   const { catalog, snapshotVersion } = useWizardCatalog();
+  const about = useSkillText(catalog.skills);
   const role = state.character.role;
   const template = guidedTemplates(catalog.roleTemplates, role).skills;
   const skills = state.character.skills ?? [];
@@ -89,11 +91,14 @@ export function GuidedSkills({ state, dispatch, warnings, method }: StepProps & 
               const base = chooseOneBase(skill.name);
               const multiplier = getSkillCostMultiplier(skill.name);
               const fixed = skill.name === free;
+              const panel = about.panel(base ?? skill.name);
               return (
-                <tr key={base ?? skill.name} data-skill={base ?? skill.name} className="border-t border-border text-center">
+                <Fragment key={base ?? skill.name}>
+                <tr data-skill={base ?? skill.name} className="border-t border-border text-center">
                   <th scope="row" className="px-2 py-1 text-left font-normal">
                     <span className="flex flex-wrap items-center gap-2">
                       {base ?? skill.name}
+                      {about.button(base ?? skill.name)}
                       {base && <ChooseOne base={base} name={skill.name} dispatch={dispatch} />}
                       {BASIC.has(skill.name) && <Badge variant="outline" className="text-xs">Basic</Badge>}
                       {fixed && <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">Free</Badge>}
@@ -120,6 +125,8 @@ export function GuidedSkills({ state, dispatch, warnings, method }: StepProps & 
                     </td>
                   )}
                 </tr>
+                {panel && <tr><td colSpan={method === 'edgerunner' ? 5 : 4} className="px-2 pb-2">{panel}</td></tr>}
+                </Fragment>
               );
             })}
           </tbody>

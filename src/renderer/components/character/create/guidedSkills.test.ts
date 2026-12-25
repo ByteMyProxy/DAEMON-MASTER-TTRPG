@@ -79,11 +79,22 @@ describe('guided skills (#485)', () => {
     document.body.replaceChildren();
   });
 
+  it('(#499) a skill shows its description in a row of its own, a choose-one skill too', async () => {
+    await render(createElement(Step, { from: start('Solo', 'edgerunner') }));
+    for (const name of ['Handgun', 'Science']) {
+      await click(button(`About ${name}`)!);
+      const below = container.querySelector(`tr[data-skill="${name}"]`)!.nextElementSibling!;
+      expect([below.querySelector('td')!.colSpan, below.textContent]).toEqual([5, '[EXAMPLE]']);
+    }
+    await click(button('About Science')!);
+    expect(container.querySelector('td[colspan]')).toBeNull();
+  });
+
   it('Streetrat: the role list read-only, saved as is with the named specialisation', async () => {
     await render(createElement(Step, { from: start('Solo', 'streetrat') }));
     expect(names()).toEqual([...list('Solo', 2).skills.map((s) => s.name), CULTURAL_LANGUAGE.name]);
     expect([cell('Handgun', 0), cell('Handgun', 2)]).toEqual(['5', 'REF']);
-    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(container.querySelectorAll('button:not([aria-label^="About "])')).toHaveLength(0);
     expect(container.textContent).not.toContain('Points Remaining');
     expect(problems(state)).toMatchObject([{ severity: 'error', message: 'Name the Science skill' }]);
     await type('Biology');

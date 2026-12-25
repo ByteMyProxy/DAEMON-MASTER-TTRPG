@@ -16,6 +16,7 @@ const CORE = 'cyberpunk-red';
 const COSTED = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments'];
 const UPGRADE = 1;
 const NORM = 2;
+const FULL = '[EXAMPLE] At a Base 10 a. At a Base 14 b. At a Base 18 c.';
 
 /**
  * A file written after #357 except for the stamp: lifepath present, programs with stats, no duplicate names, and a
@@ -197,7 +198,14 @@ describe('upgradeCategories (#358)', () => {
   it('a clean unstamped file needs nothing; precedence categories may repeat a meaning key', () => {
     expect(upgradeCategories(cleanFile(), UPGRADE, CORE)).toEqual([]);
     // skills are a precedence category (#357 leaves them alone)
-    expect(upgradeCategories(cleanFile({}, { skills: [{ name: 'Brawling' }, { name: 'brawling' }] }), UPGRADE, CORE)).toEqual([]);
+    expect(upgradeCategories(cleanFile({}, { skills: [{ name: 'Brawling', description: FULL }, { name: 'brawling', description: FULL }] }), UPGRADE, CORE)).toEqual([]);
+  });
+
+  it('(#499) Core skills are needed while fewer than half of the rows say what each Base level can do', () => {
+    const skills = (whole: number) => cleanFile({}, { skills: Array.from({ length: 4 }, (_, i) => ({ name: `S${i}`, description: i < whole ? FULL : 'Short.' })) });
+    expect([0, 1, 2, 4].map(n => upgradeCategories(skills(n), UPGRADE, CORE))).toEqual([['skills'], ['skills'], [], []]);
+    expect(upgradeCategories(skills(0), UPGRADE, 'black-chrome')).toEqual([]);
+    expect(upgradeCategories(cleanFile({}, { skills: [{ name: 'S', description: 5 }, null] }), UPGRADE, CORE)).toEqual(['skills']);
   });
 
   it('garbage input and prototype-named keys never produce work', () => {

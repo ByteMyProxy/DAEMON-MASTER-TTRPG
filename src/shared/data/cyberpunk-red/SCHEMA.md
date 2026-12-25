@@ -173,7 +173,7 @@ Tiers, from most to least common: `cheap`, `everyday`, `costly`, `premium`, `exp
 | `name` | string | Skill name |
 | `stat` | string | Governing stat abbreviation (e.g., 'REF', 'INT', 'TECH') |
 | `category` | enum | Skill category: `awareness`, `body`, `control`, `education`, `fighting`, `performance`, `ranged_weapon`, `social`, `technique` |
-| `description` | string | What the skill does and when to use it |
+| `description` | string | What the skill covers and what a Base of 10, 14 and 18 can do, as printed (at most 2000 characters). The Core Rulebook's own text (PDF p.132-143) is read by `parseSkillTexts`, without the LLM; an entry that is not whole keeps the extracted text |
 | `cost_multiplier` | number? | IP cost multiplier for improvement. `2` = a "x2 skill" costs double Improvement Points. Defaults to `1` if omitted. |
 
 **x2 Skills**: a skill the rulebook marks as x2 has `cost_multiplier: 2`, meaning it costs twice as many Improvement Points to raise.

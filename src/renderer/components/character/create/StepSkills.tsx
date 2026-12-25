@@ -25,6 +25,7 @@ import { catalogAvailability } from './wizardCatalog';
 import {
   SPECIALISATION_BASES, buildSpecialisedName, characterSkillName, isSpecialisationBase, normSkillName, parseSpecialised, specialisationPrompt,
 } from '@shared/rules/improvement';
+import { useSkillText } from '../skillText';
 import type { StepProps } from './WizardShell';
 import type { CharacterSkill } from '@shared/types/character';
 import type { Skill } from '@shared/types/gamedata';
@@ -125,17 +126,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
   const catalogSkills = catalog.skills;
   const freeLanguage = freeLanguageName(state.character);
 
-  // Build skill description lookup from JSON
-  const skillDescriptions = useMemo(() => {
-    const allSkills = catalogSkills;
-    const map = new Map<string, string>();
-    allSkills.forEach((s) => {
-      map.set(s.name, s.description);
-      const mappedName = characterSkillName(s.name);
-      if (mappedName !== s.name) map.set(mappedName, s.description);
-    });
-    return map;
-  }, [catalogSkills]);
+  const about = useSkillText(catalogSkills);
 
   // Merge state skills with all catalog skills (core first, deduped, capped)
   const mergedSkills = useMemo(
@@ -447,26 +438,22 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                 {/* Skill Rows */}
                 {isExpanded && (
                   <div className="divide-y divide-border">
-                    {skills.map((skill, rowIndex) => {
+                    {skills.map((skill) => {
                       const statVal = getStatValue(skill.stat);
                       const total = statVal + skill.level;
-                      const description = skillDescriptions.get(skill.name) ?? skillDescriptions.get(parseSpecialised(skill.name)?.base ?? '');
                       const bare = isSpecialisationBase(skill.name);
                       if (isAddRow(skill)) {
-                        return <SpecialtyRow key={skill.name} skill={skill} description={description} skills={state.character.skills ?? []} dispatch={dispatch} />;
+                        return <SpecialtyRow key={skill.name} skill={skill} about={about} skills={state.character.skills ?? []} dispatch={dispatch} />;
                       }
-                      const isLastInGroup = rowIndex === skills.length - 1;
-
                       return (
-                        <div
-                          key={skill.name}
-                          className="group flex items-center gap-2 px-4 py-2 hover:bg-surface/50 transition-colors relative"
-                        >
-                          {/* Name + tooltip */}
+                        <div key={skill.name} className="px-4 py-2 hover:bg-surface/50 transition-colors">
+                        <div className="flex items-center gap-2">
+                          {/* Name + description on demand */}
                           <div className="flex-1 flex items-center gap-2 min-w-0">
-                            <span className="text-sm truncate" title={description}>
+                            <span className="text-sm truncate">
                               {skill.name}
                             </span>
+                            {about.button(skill.name)}
                             {bare && <SpecialtyField base={skill.name} stat={skill.stat} label="Name" skills={state.character.skills ?? []} dispatch={dispatch} />}
                             {removableSpecialty(skill) && (
                               <Button
@@ -490,16 +477,6 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                               <Badge variant="outline" className="text-xs flex-shrink-0 text-warning border-warning/50">
                                 2 points per level
                               </Badge>
-                            )}
-                            {/* Hover description — show above for last row to avoid clip */}
-                            {description && (
-                              <span
-                                className={`hidden group-hover:block absolute left-0 z-20 bg-surface border border-border rounded-none px-3 py-1.5 text-xs text-text-muted shadow-lg max-w-xs whitespace-normal ${
-                                  isLastInGroup ? 'bottom-full mb-1' : 'top-full mt-1'
-                                }`}
-                              >
-                                {description}
-                              </span>
                             )}
                           </div>
 
@@ -550,6 +527,8 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                             />
                           </div>
                         </div>
+                        {about.panel(skill.name)}
+                        </div>
                       );
                     })}
                   </div>
@@ -565,11 +544,15 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
 type SpecialtyProps = { skills: CharacterSkill[]; dispatch: StepProps['dispatch'] };
 
 /** #496: the row of a skill that is learned per specialty; each added specialty is a skill of its own (Core PDF p.83-84). */
-function SpecialtyRow({ skill, description, ...rest }: SpecialtyProps & { skill: CharacterSkill; description?: string }) {
+function SpecialtyRow({ skill, about, ...rest }: SpecialtyProps & { skill: CharacterSkill; about: ReturnType<typeof useSkillText> }) {
   return (
-    <div className="flex items-center gap-2 px-4 py-2" data-specialty={skill.name}>
-      <span className="text-sm text-text-muted" title={description}>{skill.name}:</span>
-      <SpecialtyField base={skill.name} stat={skill.stat} label="Add" {...rest} />
+    <div className="px-4 py-2" data-specialty={skill.name}>
+      <div className="flex items-center gap-2">
+        <span className="text-sm text-text-muted">{skill.name}:</span>
+        {about.button(skill.name)}
+        <SpecialtyField base={skill.name} stat={skill.stat} label="Add" {...rest} />
+      </div>
+      {about.panel(skill.name)}
     </div>
   );
 }

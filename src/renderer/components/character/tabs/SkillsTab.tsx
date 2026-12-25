@@ -13,6 +13,7 @@ import {
 } from '@shared/rules/improvement';
 import { buildSkillRows, spendPayload } from './skillRows';
 import type { SkillRow } from './skillRows';
+import { useSkillText } from '../skillText';
 import { useCatalogStore } from '@/state/catalogStore';
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
@@ -28,6 +29,8 @@ export function SkillsTab({ character }: SkillsTabProps) {
   // Catalog rows matched to stored skills (Skill naming rules) plus every other stored skill as its own row
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const catalogSkills = useMemo(() => getSkills(), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const about = useSkillText(catalogSkills);
   const skills = useMemo(() => buildSkillRows(getSkills(), character.skills), [character.skills, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const specialisationBases = SPECIALISATION_BASES.filter((b) => catalogMap.has(normSkillName(b)));
   const [specBase, setSpecBase] = useState<string>('');
@@ -226,7 +229,8 @@ export function SkillsTab({ character }: SkillsTabProps) {
                   const isDouble = skill.mult === 2;
                   const isUpgrading = upgrading === skill.key;
                   return (
-                    <div key={skill.key} className={`flex items-center gap-2 min-h-[20px] px-1 -mx-1 ${skillIdx % 2 === 1 ? 'bg-[#0d1e2e]' : ''}`}>
+                    <div key={skill.key} className={`px-1 -mx-1 ${skillIdx % 2 === 1 ? 'bg-[#0d1e2e]' : ''}`}>
+                    <div className="flex items-center gap-2 min-h-[20px]">
                       {/* Name */}
                       <span
                         className="text-[11px] flex-1 truncate text-[#a8c4d4]"
@@ -242,6 +246,7 @@ export function SkillsTab({ character }: SkillsTabProps) {
                           </span>
                         )}
                       </span>
+                      {about.button(skill.name)}
 
                       {skill.unnamed && campaignId && (
                         <NameField
@@ -285,6 +290,8 @@ export function SkillsTab({ character }: SkillsTabProps) {
                       >
                         {isUpgrading ? '…' : '^'}
                       </button>
+                    </div>
+                    {about.panel(skill.name)}
                     </div>
                   );
                 })}
