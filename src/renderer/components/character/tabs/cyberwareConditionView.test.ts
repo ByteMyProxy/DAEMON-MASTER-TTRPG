@@ -1,8 +1,8 @@
-// Issue #293 Phase 4: Cyberware tab view model for destroyed / repair / medical-grade. Expected values are
-// hand-computed from the rules (Item Repair PDF p.480: Costly DV13 6 Hours, Premium DV17 1 Day, Expensive DV21
-// 1 Week; Price Categories Costly 50, Premium 100, Expensive 500; medical-grade 50eb p.925; p.895 sell 0), not
-// from the implementation.
+// Issues #293, #495: Cyberware tab view model for destroyed / repair / medical-grade (medical-grade 50eb PDF p.925; p.895 sell 0).
 import { describe, it, expect } from 'vitest';
+import { SYN_ITEM_REPAIR } from '@shared/data/__fixtures__/syntheticCatalog';
+import { REPAIR_ERRORS } from '@shared/data/itemRepair';
+import type { ItemRepairRow } from '@shared/types/gamedata';
 import { makeCyberwareLookup, readCyberware, validateInstall, type CyberwareRowInput } from '@shared/data/cyberwareInstall';
 import {
   canReplaceWithMedicalGrade,
@@ -37,25 +37,22 @@ function stateOf(rows: CyberwareRowInput[], id: string) {
   return s;
 }
 
-describe('repairHintLine', () => {
-  it('Cyberarm cost 500 -> Expensive: Cybertech DV21, 1 Week', () => {
-    expect(repairHintLine({ item_name: 'Cyberarm', item_data: '{"cost":500,"destroyed":true}', purchase_price: 500 }))
-      .toBe('Repair: Cybertech check DV21, 1 Week (Core Rulebook p.480); not rolled here.');
-  });
+describe('repairHintLine (#495)', () => {
+  const TABLE = SYN_ITEM_REPAIR as unknown as ItemRepairRow[];
+  const line = (data: object, price: number | null, item?: object, table = TABLE) => (
+    repairHintLine({ item_name: 'Cybereye', item_data: JSON.stringify(data), purchase_price: price }, item, table));
+  const dv = (category: string) => TABLE.find((r) => r.category === category)!.dv;
 
-  it('Cybereye cost 100 -> Premium: DV17, 1 Day', () => {
-    expect(repairHintLine({ item_name: 'Cybereye', item_data: '{"cost":100}', purchase_price: 100 }))
-      .toBe('Repair: Cybertech check DV17, 1 Day (Core Rulebook p.480); not rolled here.');
+  it('names the skill, and DV and time of the price category; the catalog price wins over the stored one', () => {
+    expect(line({ cost: 500 }, 500)).toContain(`Cybertech check, DV${dv('expensive')}, `);
+    expect(line({ cost: 500 }, 500, { cost: 100 })).toContain(`DV${dv('premium')}, `);
+    expect(line({ cost: 100, medical_grade: true }, 50, { cost: 100 })).toContain(`DV${dv('costly')}, `);
   });
-
-  it('medical-grade Cybereye repairs as 50eb -> Costly: DV13, 6 Hours', () => {
-    expect(repairHintLine({ item_name: 'Cybereye', item_data: '{"cost":100,"medical_grade":true}', purchase_price: 50 }))
-      .toBe('Repair: Cybertech check DV13, 6 Hours (Core Rulebook p.480); not rolled here.');
-  });
-
-  it('no valid cost -> the generic table text', () => {
-    expect(repairHintLine({ item_name: 'Cybereye', item_data: '{}', purchase_price: null }))
-      .toBe('Repair: DV and time by price category (Core Rulebook p.480); not rolled here.');
+  it('says why there is none, and how far an open one is', () => {
+    expect(line({}, null)).toBe(REPAIR_ERRORS.NO_PRICE);
+    expect(line({ cost: 100 }, 100, undefined, [])).toBe(REPAIR_ERRORS.NO_TABLE);
+    expect(line({ cost: 100, repair_job: { hours: 26, by: 'self' } }, 100)).toContain('Being repaired: 1 day 2 hours left. ');
+    expect(line({ cost: 100, repair_job: { hours: 1, by: 'other', failed: true } }, 100)).toContain('1 hour left (the check failed)');
   });
 });
 

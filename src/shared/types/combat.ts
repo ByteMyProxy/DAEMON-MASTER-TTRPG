@@ -5,6 +5,7 @@ import type { WeaponQuality } from '../combat/derivedStats.js';
 import type { TimedPenalty } from '../combat/timedPenalties.js';
 import type { RollModifier } from '../dice/modifiers.js';
 import type { OpposedSide } from '../dice/opposed.js';
+import type { RepairJob, RepairRule, RepairSkill, RepairView } from '../data/itemRepair.js';
 
 export interface AttackResolution {
   hit: boolean;
@@ -261,6 +262,8 @@ export interface RestResult {
   reopened: boolean;
   /** Installed cyberware armor that recovered SP (#270); empty for a pushed rest or without an inventory character. */
   armor_recovered?: ArmorSpChange[];
+  /** Repairs that got done during the day (#495). */
+  repairs?: RepairDone[];
 }
 
 /** `POST /api/game/pass-time` (#567). */
@@ -268,6 +271,9 @@ export interface PassTimeResult {
   hours: number;
   /** Programs and hardware whose install or removal got done. */
   deck_jobs: { name: string; kind: 'install' | 'uninstall' }[];
+  repairs: RepairDone[];
+  /** Quick Fixes that wore off: a day or more passed. */
+  reverted: RestResult['reverted'];
 }
 
 export interface StabilizeResult {
@@ -289,29 +295,21 @@ export interface HealResult {
   amount_healed: number;
 }
 
+/** `POST /api/game/repair` (#495): the check that starts a repair, and the work it started. */
 export interface RepairResult {
-  location: 'head' | 'body';
-  sp_before: number;
-  sp_after: number;
-}
-
-/** Repair DV and time for an item's Price Category (Core Rulebook PDF p.480 "Item Repair"). */
-export interface ItemRepairHint {
-  category: string;
-  dv: number;
-  time: string;
-}
-
-/** Outcome of repairing one owned shield to max HP (Core Rulebook PDF p.723, p.480). */
-export interface ShieldRepairResult {
   inventory_id: string;
   name: string;
-  hp_before: number;
-  hp_after: number;
-  hp_max: number;
-  /** False when the shield was already at max HP (no write). */
-  repaired: boolean;
-  hint: ItemRepairHint | null;
+  skill: RepairSkill;
+  check: SkillRollResponse;
+  rule: RepairRule;
+  success: boolean;
+  job: RepairJob;
+}
+
+/** A repair whose hours are over (#495): the item is whole, or the work was wasted. */
+export interface RepairDone {
+  name: string;
+  success: boolean;
 }
 
 export interface CombatStatus {
@@ -334,8 +332,8 @@ export interface CombatStatus {
   inventory_character_id: string | null;
   /** Owned shields of the campaign character (empty without a character row). */
   shields: ShieldSummary[];
-  /** Repair hint per owned shield, same order as `shields` (empty without a character row). */
-  shield_repair: Array<{ inventory_id: string; hint: ItemRepairHint | null }>;
+  /** Damaged items and open repairs (#495; empty without a character row). */
+  repairs: RepairView[];
   /** #470: the worst worn-armor penalty (-10..0; 0 without a character row). */
   armor_penalty: number;
   /** #470: the world-state wound state and its Action penalty (0, -2 or -4). */

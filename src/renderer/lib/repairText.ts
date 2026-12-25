@@ -1,0 +1,22 @@
+/** Fixed texts of a repair (#495), shared by the Combat window and the Cyberware tab. Pure. */
+import { hoursText } from '@shared/data/itemRepair';
+import type { RepairRule, RepairSkill } from '@shared/data/itemRepair';
+import type { RepairDone, RepairResult } from '@shared/types/combat';
+import { displayNameFor } from './sourcebookRegistry';
+
+/** `Basic Tech check, DV15, 1 day (Core Rulebook, Item Repair)`; '' without a rule. */
+export function repairRuleText({ skill, rule }: { skill: RepairSkill; rule: RepairRule | null }): string {
+  if (!rule) return '';
+  return `${skill} check, DV${rule.dv}, ${hoursText(rule.hours)} (${rule.source ? `${displayNameFor(rule.source)}, ` : ''}Item Repair)`;
+}
+
+/** The check and what it started. */
+export function repairStartText({ name, skill, check, rule, success, job }: RepairResult): string {
+  return `${name}: ${skill} ${check.total} vs DV${rule.dv}. ${success
+    ? `Success: repaired after ${hoursText(job.hours)} of work.`
+    : `Failure: noticed after ${hoursText(job.hours)}, then the work starts over.`}`;
+}
+
+export const repairDoneText = ({ name, success }: RepairDone): string => (
+  success ? `${name} is repaired.` : `${name} is still damaged: the repair failed.`
+);

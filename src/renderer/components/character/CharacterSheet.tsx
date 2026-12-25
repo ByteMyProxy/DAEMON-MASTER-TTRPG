@@ -118,6 +118,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
           <CyberwareTab
             character={character}
             characterId={characterId}
+            campaignId={hlActionsEnabled === false ? undefined : campaignId}
             onNavigate={handleNavigate}
             onCharacterChanged={onCharacterChanged}
             hlActionsEnabled={hlActionsEnabled}

@@ -77,16 +77,15 @@ describe('planGmCombat (#472)', () => {
     expect(leg.results).toEqual([refused(GM_COMBAT_ERRORS.LOCATION)]);
   });
 
-  it('combat.hp and armor mutations map to /damage, /heal and /repair-armor', () => {
+  it('combat.hp and armor mutations map to /damage and /heal; armor changes are refused with a note', () => {
     const { calls, results } = planGmCombat({
       state_mutations: [hp(-5), hp(4), { field: 'combat.armorHead.current', delta: 2 }, { field: 'combat.armorBody.current', delta: -1 }],
     });
     expect(calls).toEqual<GmCombatCall[]>([
       { path: '/api/game/damage', body: { amount: 5 } },
       { path: '/api/game/heal', body: { amount: 4 } },
-      { path: '/api/game/repair-armor', body: { location: 'head', amount: 2 } },
     ]);
-    expect(results).toEqual([note(GM_COMBAT_NOTES.ARMOR_IGNORED)]);
+    expect(results).toEqual([note(GM_COMBAT_NOTES.REPAIR_IGNORED), note(GM_COMBAT_NOTES.ARMOR_IGNORED)]);
   });
 
   it('a fractional or zero delta is NOT_INTEGER; value-only, unknown and wrong-case fields are UNKNOWN_FIELD', () => {
@@ -133,20 +132,17 @@ describe('runGmCombat (#472)', () => {
   const calls: GmCombatCall[] = [
     { path: '/api/game/damage', body: { amount: 5 } },
     { path: '/api/game/heal', body: { amount: 2 } },
-    { path: '/api/game/repair-armor', body: { location: 'body', amount: 1 } },
   ];
 
   it('sends the campaign id and builds the text from the response numbers', async () => {
     const post = vi.fn()
       .mockResolvedValueOnce({ hp_before: 30, hp_after: 25, critical_injury: { name: '[EXAMPLE] Bruise\u200B', effect: 'x', body_part: 'body', treated: false } })
-      .mockResolvedValueOnce({ hp_before: 25, hp_after: 27, amount_healed: 2 })
-      .mockResolvedValueOnce({ location: 'body', sp_before: 10, sp_after: 11 });
+      .mockResolvedValueOnce({ hp_before: 25, hp_after: 27, amount_healed: 2 });
     const out = await runGmCombat(CAMPAIGN, calls, post);
     expect(post).toHaveBeenNthCalledWith(1, '/api/game/damage', { campaign_id: CAMPAIGN, amount: 5 });
     expect(out).toEqual([
       { kind: 'applied', text: 'HP 30 → 25, Critical Injury: [EXAMPLE] Bruise' },
       { kind: 'applied', text: 'HP 25 → 27' },
-      { kind: 'applied', text: 'Body SP 11' },
     ]);
     expect(out.map((o) => o.text).join(' ')).not.toContain('undefined');
   });

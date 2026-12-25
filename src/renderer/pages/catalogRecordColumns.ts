@@ -5,7 +5,7 @@
 import type { CatalogCategory } from '@shared/types/gamedata';
 import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair';
 
 export type RecordColumn = {
   header: string;
@@ -71,6 +71,11 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
       ? `DV ${rec.dv}, Interface ${rec.rank}${rec.risky_rank === undefined ? '' : ` (risky at ${rec.risky_rank} or less)`}`
       : typeof rec.cost === 'number' ? `${rec.cost}eb${rec.kind === 'price-floors' ? ` per floor, ${rec.portable ? 'portable' : 'not portable'}, Control Nodes: ${rec.max_control_nodes ?? 'any number'}` : ''}`
       : typeof rec.text === 'string' ? rec.text : typeof rec.data === 'string' ? `${rec.kind} Defense: ${rec.data}` : '') },
+  ]],
+  ['item-repair', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'DV', field: 'dv', tone: 'text' },
+    { header: 'Hours', field: 'hours', tone: 'text', text: rec => `${rec.hours}${typeof rec.per_eb === 'number' ? ` per ${rec.per_eb}eb` : ''}` },
   ]],
 ]);
 

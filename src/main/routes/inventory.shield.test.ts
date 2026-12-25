@@ -111,7 +111,7 @@ describe('POST /api/campaigns/:campaignId/export-character shield', () => {
       armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: SYN_SHIELD.name },
     };
     const libraryId = await createCharacter(data);
-    expect(inventoryService.getShieldStatus(libraryId).shields).toHaveLength(1);
+    expect(inventoryService.getShields(libraryId)).toHaveLength(1);
 
     const campRes = await request(app).post('/api/campaigns').send({ name: 'Shield Export', tone: 'gritty' });
     expect(campRes.status).toBe(201);
@@ -120,7 +120,7 @@ describe('POST /api/campaigns/:campaignId/export-character shield', () => {
 
     const campaignCharId = campaignManager.getCampaignCharacterId(campaignId)!;
     expect(campaignCharId).toBeTruthy();
-    const [shield] = inventoryService.getShieldStatus(campaignCharId).shields;
+    const [shield] = inventoryService.getShields(campaignCharId);
     inventoryService.setEquipped(campaignCharId, shield.inventory_id, true);
     inventoryService.damageEquippedShield(campaignCharId, 7);
 
@@ -129,7 +129,7 @@ describe('POST /api/campaigns/:campaignId/export-character shield', () => {
     const exportedId = res.body.id as string;
     const shieldRows = inventoryService.getInventory(exportedId).filter(r => r.item_key === `armor:${SYN_SHIELD.name}`);
     expect(shieldRows).toHaveLength(1);
-    expect(inventoryService.getShieldStatus(exportedId).shields).toEqual([expect.objectContaining({ current: SYN_SHIELD.hp - 7, max: SYN_SHIELD.hp })]);
+    expect(inventoryService.getShields(exportedId)).toEqual([expect.objectContaining({ current: SYN_SHIELD.hp - 7, max: SYN_SHIELD.hp })]);
   });
 
   it('succeeds when the campaign shield left the catalog, and the library copy gets the cloned inventory', async () => {

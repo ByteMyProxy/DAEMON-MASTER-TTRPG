@@ -57,6 +57,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `net-architecture` (Core Rulebook only) when the metadata has no own entry for it (#573, UPGRADE_VERSION 12), or
  *   when it has rows and none has the kind `active` (#582, UPGRADE_VERSION 13) or `price-floors` (#585, UPGRADE_VERSION
  *   14). No LLM call.
+ * - `item-repair` (Core Rulebook only) when the metadata has no own entry for it (#495, UPGRADE_VERSION 15). No LLM call.
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -101,6 +102,7 @@ export function upgradeCategories(
       && !['skills', 'kit-weapons'].every(kind => templates.some(r => isRecord(r) && own(r, 'kind') === kind))))) {
     needs.add('role-templates');
   }
+  if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'item-repair')) needs.add('item-repair');
   const net = rows('net-architecture');
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'net-architecture')
     || (net.length > 0 && !['active', 'price-floors'].every(kind => net.some(r => isRecord(r) && own(r, 'kind') === kind))))) needs.add('net-architecture');

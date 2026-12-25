@@ -80,7 +80,7 @@ describe('destroyed / medical-grade state across snapshots and assignment (#293)
   it('snapshot save -> change -> restore brings back both flags and the install columns', async () => {
     flaggedEyes();
     const snap = await sessionManager.saveSnapshot(campaignId, 'condition');
-    inventory.repairCyberware(CHAR_A, 'eye-l');
+    raw().prepare("UPDATE character_inventory SET item_data = json_remove(item_data, '$.destroyed') WHERE id = 'eye-l'").run(); // repaired
     inventory.uninstallCyberware(CHAR_A, 'eye-r');
     expect(JSON.parse(rowOf('eye-l').item_data).destroyed).toBeUndefined();
     expect(rowOf('eye-r').equipped).toBe(0);

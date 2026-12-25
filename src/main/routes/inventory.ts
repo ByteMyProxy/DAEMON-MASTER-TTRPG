@@ -15,7 +15,6 @@ import {
   validateDeckInstall,
   validateHumanityTherapy,
   validateCyberwareDestroy,
-  validateCyberwareRepair,
   validateCyberwareMedicalGrade,
   formatInventoryValidationErrors,
 } from '../../shared/schemas/inventory.js';
@@ -200,21 +199,6 @@ router.post('/:characterId/cyberware/:inventoryId/destroy', async (req: Request,
     }
     const svc = (req as ServiceRequest).services;
     const result = svc.inventoryService.markCyberwareDestroyed(req.params.characterId, req.params.inventoryId);
-    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
-    res.json(result);
-  } catch (error) { next(error); }
-});
-
-// POST /api/inventory/:characterId/cyberware/:inventoryId/repair — clear destroyed, Cybertech hint shown, not rolled (#293)
-router.post('/:characterId/cyberware/:inventoryId/repair', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
-    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
-    if (!validateCyberwareRepair(req.body)) {
-      throw new ValidationError(formatInventoryValidationErrors(validateCyberwareRepair.errors));
-    }
-    const svc = (req as ServiceRequest).services;
-    const result = svc.inventoryService.repairCyberware(req.params.characterId, req.params.inventoryId);
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
     res.json(result);
   } catch (error) { next(error); }

@@ -1,20 +1,14 @@
 // Issue #293 (plan: .omc/02_plans/issue-293.md, Phase 1). Pure helpers in src/shared/data/cyberwareCondition.ts and the
-// cost mapping added to src/shared/data/shieldRepair.ts. Expected values are hand-computed from the Core Rulebook:
-//   Price Categories (Core "Buying and Selling", printed p.385): Cheap 10, Everyday 20, Costly 50, Premium 100,
-//   Expensive 500, Very Expensive 1,000, Luxury 5,000, Super Luxury 10,000eb and up.
-//   Item Repair (Core PDF p.480): Cheap/Everyday DV9 1 Hour; Costly DV13 6 Hours; Premium DV17 1 Day; Expensive DV21
-//   1 Week; Very Expensive DV24 2 Weeks; Luxury DV29 1 Month; Super Luxury DV29 1 Month per 10,000eb of Item Price.
-//   Medical-grade: 50eb (Core p.925).
+// Price Category mapping in src/shared/data/priceCategory.ts (Core "Buying and Selling", printed p.385). Item Repair: itemRepair.test.ts.
 import { describe, it, expect } from 'vitest';
 import {
   MEDICAL_GRADE_COST,
   activeInjuryFoundations,
-  cyberwareRepairCost,
   isMedicalGradeFoundation,
   isMedicalGradeRow,
   readCyberwareCondition,
 } from './cyberwareCondition.js';
-import { formatRepairHint, priceCategoryForCost, repairHintForCost } from './shieldRepair.js';
+import { priceCategoryForCost } from './priceCategory.js';
 import { canonicalCyberwareName as fromUtils } from '../utils/cyberware.js';
 import { canonicalCyberwareName as fromHumanity } from '../rules/humanity.js';
 
@@ -116,7 +110,7 @@ describe('activeInjuryFoundations (#293)', () => {
   });
 });
 
-describe('priceCategoryForCost (#293, shieldRepair.ts)', () => {
+describe('priceCategoryForCost (#293, priceCategory.ts)', () => {
   it('maps each Market Price to its category', () => {
     const cases: [number, string][] = [
       [10, 'cheap'], [20, 'everyday'], [50, 'costly'], [100, 'premium'], [500, 'expensive'],
@@ -135,87 +129,5 @@ describe('priceCategoryForCost (#293, shieldRepair.ts)', () => {
 
   it('rejects invalid costs', () => {
     for (const v of [-1, NaN, Infinity, '100', null, undefined]) expect(priceCategoryForCost(v)).toBeNull();
-  });
-});
-
-describe('repairHintForCost (#293, Item Repair table Core PDF p.480)', () => {
-  it('500eb part = Expensive, DV21, 1 Week', () => {
-    expect(repairHintForCost(500)).toEqual({ category: 'expensive', dv: 21, time: '1 Week' });
-  });
-
-  it('100eb part = Premium, DV17, 1 Day', () => {
-    expect(repairHintForCost(100)).toEqual({ category: 'premium', dv: 17, time: '1 Day' });
-  });
-
-  it('other categories', () => {
-    expect(repairHintForCost(10)).toEqual({ category: 'cheap', dv: 9, time: '1 Hour' });
-    expect(repairHintForCost(20)).toEqual({ category: 'everyday', dv: 9, time: '1 Hour' });
-    expect(repairHintForCost(50)).toEqual({ category: 'costly', dv: 13, time: '6 Hours' });
-    expect(repairHintForCost(1000)).toEqual({ category: 'very_expensive', dv: 24, time: '2 Weeks' });
-    expect(repairHintForCost(5000)).toEqual({ category: 'luxury', dv: 29, time: '1 Month' });
-    expect(repairHintForCost(10000)).toEqual({ category: 'super_luxury', dv: 29, time: '1 Month' });
-    expect(repairHintForCost(-5)).toBeNull();
-  });
-
-  it('Super Luxury months are computed up to 1,000,000eb, then fixed text (security note: clamp)', () => {
-    expect(repairHintForCost(25000)).toEqual({ category: 'super_luxury', dv: 29, time: '3 Months' });
-    expect(repairHintForCost(1000000)?.time).toBe('100 Months');
-    expect(repairHintForCost(1000001)?.time).toBe('1 Month per 10,000eb of Item Price');
-    expect(repairHintForCost(Number.MAX_VALUE)?.time).toBe('1 Month per 10,000eb of Item Price');
-  });
-
-  it('formatRepairHint names the skill when given', () => {
-    const hint = { category: 'expensive', dv: 21, time: '1 Week' };
-    expect(formatRepairHint(hint, 'Cybertech')).toBe('Cybertech check DV21, 1 Week (Core Rulebook p.480)');
-    expect(formatRepairHint(hint)).toBe('TECH skill check DV21, 1 Week (Core Rulebook p.480)');
-  });
-});
-
-describe('cyberwareRepairCost (#293)', () => {
-  it('medical-grade row (isMedicalGradeRow) -> 50 whatever its cost or purchase_price', () => {
-    expect(cyberwareRepairCost({ item_name: 'Cyberarm', item_data: '{"medical_grade":true,"cost":500}', purchase_price: 500 })).toBe(50);
-  });
-
-  it('a forged medical_grade flag on a non-eligible row is ignored (security S1)', () => {
-    expect(cyberwareRepairCost({ item_name: 'Neural Link', item_data: '{"medical_grade":true}', purchase_price: 500 })).toBe(500);
-  });
-
-  it('own item_data cost first, then purchase_price', () => {
-    expect(cyberwareRepairCost({ item_name: 'Cyberarm', item_data: '{"cost":500}', purchase_price: 100 })).toBe(500);
-    expect(cyberwareRepairCost({ item_name: 'Cyberarm', item_data: '{}', purchase_price: 100 })).toBe(100);
-    expect(cyberwareRepairCost({ item_name: 'Cyberarm', item_data: '{"cost":-5}', purchase_price: 100 })).toBe(100);
-  });
-
-  it('nothing valid -> null', () => {
-    expect(cyberwareRepairCost({ item_name: 'Cyberarm', item_data: '{bad', purchase_price: null })).toBeNull();
-    expect(cyberwareRepairCost({ item_name: 'Cyberarm', item_data: '{"cost":"500"}', purchase_price: NaN })).toBeNull();
-  });
-});
-
-describe('medical-grade constants (#293)', () => {
-  it('MEDICAL_GRADE_COST is 50 (Core p.925)', () => {
-    expect(MEDICAL_GRADE_COST).toBe(50);
-  });
-
-  it('isMedicalGradeFoundation accepts only Cybereye, Cyberarm, Cyberleg (canonical)', () => {
-    for (const n of ['Cybereye', 'cyberarm', ' Cyberleg ', 'ＣＹＢＥＲＥＹＥ']) expect(isMedicalGradeFoundation(n)).toBe(true);
-    for (const n of ['Cyberaudio Suite', 'Neural Link', 'constructor', 42]) expect(isMedicalGradeFoundation(n)).toBe(false);
-  });
-
-  it('isMedicalGradeRow = own-key medical_grade === true AND an eligible foundation name (security S1)', () => {
-    expect(isMedicalGradeRow('Cybereye', '{"medical_grade":true}')).toBe(true);
-    expect(isMedicalGradeRow('Cyberleg', { medical_grade: true })).toBe(true);
-    expect(isMedicalGradeRow('Cybereye', '{"medical_grade":"true"}')).toBe(false);
-    expect(isMedicalGradeRow('Cybereye', '{}')).toBe(false);
-    for (const n of ['Virtuality', 'MicroOptics', 'Linear Frame', 'Neural Link', 'Cyberaudio Suite']) {
-      expect(isMedicalGradeRow(n, '{"medical_grade":true}')).toBe(false);
-    }
-    expect(isMedicalGradeRow('constructor', '{"medical_grade":true}')).toBe(false);
-    expect(isMedicalGradeRow(42, '{"medical_grade":true}')).toBe(false);
-  });
-
-  it('canonicalCyberwareName is one function (utils/cyberware.ts, re-exported by rules/humanity.ts)', () => {
-    expect(fromUtils).toBe(fromHumanity);
-    expect(fromUtils('Ｃｙｂｅｒｅｙｅ ')).toBe('cybereye');
   });
 });

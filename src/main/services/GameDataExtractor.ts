@@ -17,19 +17,19 @@ import type {
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
-import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import { NET_RATINGS } from '../../shared/types/netrun.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import {
-  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, NET_ARCHITECTURE_LIMITS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_KIT, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
+  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, ITEM_REPAIR_LIMITS, NET_ARCHITECTURE_LIMITS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_KIT, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
   SKILL_CATEGORIES, stripProtoKeys, DEMON_STAT_LIMITS, VEHICLE_LIMITS,
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
   reconcileExpansionMetadata, isSnapshotShaped, CATEGORY_EXTRACTION_FAILED, SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED,
-  SUSPICIOUS_REASON_LIFEPATH, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, SUSPICIOUS_REASON_ROLE_TEMPLATES, INCOMPLETE_NET_TABLES, SUSPICIOUS_REASON_NET_TABLES, incompleteReason,
+  SUSPICIOUS_REASON_LIFEPATH, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, SUSPICIOUS_REASON_ROLE_TEMPLATES, INCOMPLETE_NET_TABLES, SUSPICIOUS_REASON_NET_TABLES, SUSPICIOUS_REASON_ITEM_REPAIR, INCOMPLETE_ITEM_REPAIR, incompleteReason,
   SUSPICIOUS_REASON_LLM_FAILED, SUSPICIOUS_REASON_SITUATIONAL, OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE, gameDataMessageUpdate,
 } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
@@ -88,29 +88,30 @@ import {
 } from './extractorRules.js';
 import { parseRoleTemplates } from './roleTemplates.js';
 import { parseNetArchitectureTables } from './netTables.js';
+import { parseItemRepair } from './repairTable.js';
 import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 
 export type ValidCategory = CatalogCategory;
 
 /**
  * Extraction order: the original 7, then the #259 categories (hyphenated catalog keys), then lifepath (#260), then
- * situational-modifiers (#468), then role-templates (#484), then net-architecture (#573).
+ * situational-modifiers (#468), then role-templates (#484), then net-architecture (#573), then item-repair (#495).
  */
 export const VALID_CATEGORIES: ValidCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
   'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates',
-  'net-architecture',
+  'net-architecture', 'item-repair',
 ];
 
 /**
  * Categories added after books were already extracted, whose entry a file may legitimately lack (#260 lifepath, #468
- * situational-modifiers, #484 role-templates, #573 net-architecture): a missing entry is not partial (outageKeptStatus), and the final merge gives a book without
+ * situational-modifiers, #484 role-templates, #573 net-architecture, #495 item-repair): a missing entry is not partial (outageKeptStatus), and the final merge gives a book without
  * the category's evidence `success`/0 instead of `failed` (T1-A1).
  */
-export const LATE_EVIDENCE_CATEGORIES: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture']);
+export const LATE_EVIDENCE_CATEGORIES: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair']);
 
-/** Printed tables read by a parser only: a table it cannot read is left out, never asked from the LLM (#484, #573). */
-const PARSED_ONLY: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['role-templates', 'net-architecture']);
+/** Printed tables read by a parser only: a table it cannot read is left out, never asked from the LLM (#484, #573, #495). */
+const PARSED_ONLY: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['role-templates', 'net-architecture', 'item-repair']);
 
 // 25KB per chunk: validated against core rulebook (1.6MB, 415 pages) where game data
 // concentrates in ~4 consecutive chunks (229–314KB). At 200KB the filter produced 9→9
@@ -155,6 +156,7 @@ const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
   'situational-modifiers': 'negative modifier examples situational modifiers skill check conditions table',
   'role-templates': 'role STAT template table roll 1d10 streetrat edgerunner',
   'net-architecture': 'NET Architecture difficulty rating password file control node DV lobby floor table',
+  'item-repair': 'item repair DV time price category TECH skill',
 };
 
 // Map per category -- only categories with rule-critical text fields
@@ -587,7 +589,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 14;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices
+export const UPGRADE_VERSION = 15;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -622,6 +624,7 @@ const CATEGORY_SECTION_KEYWORDS: Record<ValidCategory, string[]> = {
   'situational-modifiers': ['modifier'], // evidence category (#468): chunkHasEvidence, never these keywords
   'role-templates': ['roll'], // evidence category (#484), never sent to the LLM
   'net-architecture': ['architecture'], // evidence category (#573), never sent to the LLM
+  'item-repair': ['repair'], // evidence category (#495), never sent to the LLM
 };
 
 /**
@@ -1477,6 +1480,20 @@ const ROLE_TEMPLATE_SCHEMA = {
   additionalProperties: false,
 };
 
+// #495: Item Repair (Core Rulebook PDF p.141). Same bounds as CATALOG_VALIDATORS['item-repair'].
+const ITEM_REPAIR_SCHEMA = {
+  type: 'object',
+  required: ['name', 'category', 'dv', 'hours'],
+  properties: {
+    name: { type: 'string', minLength: 1, maxLength: 200 },
+    category: { type: 'string', enum: [...PRICE_CATEGORIES] },
+    dv: { type: 'integer', minimum: 1, maximum: ITEM_REPAIR_LIMITS.dvMax },
+    hours: { type: 'integer', minimum: 1, maximum: ITEM_REPAIR_LIMITS.hoursMax },
+    per_eb: { type: 'integer', minimum: 1, maximum: ITEM_REPAIR_LIMITS.perEbMax },
+  },
+  additionalProperties: false,
+};
+
 // #573: NET Architecture tables (Core Rulebook PDF p.211-212). Same bounds as CATALOG_VALIDATORS['net-architecture'], which
 // `passesSchema` also runs (one kind's fields only).
 const NET_ARCHITECTURE_SCHEMA = {
@@ -1729,6 +1746,7 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
   'situational-modifiers': ajv.compile(SITUATIONAL_MODIFIER_SCHEMA),
   'role-templates': ajv.compile(ROLE_TEMPLATE_SCHEMA),
   'net-architecture': ajv.compile(NET_ARCHITECTURE_SCHEMA),
+  'item-repair': ajv.compile(ITEM_REPAIR_SCHEMA),
 };
 
 /** Fixed validateItem error for a lifepath row that passes Ajv but fails the shared guard (T1-S1). */
@@ -1744,6 +1762,9 @@ export const ROLE_TEMPLATES_GUARD_ERROR = '/ role template fields do not match i
 /** Fixed validateItem error for a NET Architecture row that passes Ajv but fails the shared guard (#573). */
 export const NET_ARCHITECTURE_GUARD_ERROR = '/ NET Architecture fields do not match its kind';
 
+/** Fixed validateItem error for an Item Repair row the shared guard refuses (#495). */
+export const ITEM_REPAIR_GUARD_ERROR = '/ item repair fields are not usable';
+
 /** Ajv schema plus, for weapons, lifepath, programs, situational-modifiers, role-templates and net-architecture, the shared catalog guard, so every written row also loads. */
 function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (!VALIDATORS[category](item)) return false;
@@ -1753,6 +1774,7 @@ function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (category === 'programs') return CATALOG_VALIDATORS.programs(item);
   if (category === 'role-templates') return CATALOG_VALIDATORS['role-templates'](item);
   if (category === 'net-architecture') return CATALOG_VALIDATORS['net-architecture'](item);
+  if (category === 'item-repair') return CATALOG_VALIDATORS['item-repair'](item);
   return true;
 }
 
@@ -1933,6 +1955,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
 }`,
   'role-templates': '', // #484: read by parseRoleTemplates only, never sent to the LLM
   'net-architecture': '', // #573: read by parseNetArchitectureTables only, never sent to the LLM
+  'item-repair': '', // #495: read by parseItemRepair only, never sent to the LLM
 };
 
 /**
@@ -1998,6 +2021,7 @@ Ignore rules text, examples, character sheets, and any table that is not a Lifep
 Ignore rules text, examples, and any table that is not a situational modifier table.`,
   'role-templates': '', // #484: read by parseRoleTemplates only, never sent to the LLM
   'net-architecture': '', // #573: read by parseNetArchitectureTables only, never sent to the LLM
+  'item-repair': '', // #495: read by parseItemRepair only, never sent to the LLM
 };
 
 /** Max catalog names seeded into one RAG retry query, per category (#250: names now come from the runtime catalog). */
@@ -3713,6 +3737,7 @@ export class GameDataExtractor {
       : category === 'situational-modifiers' ? (situationalTable?.rows ?? [])
       : category === 'role-templates' ? (evidence ? parseRoleTemplates(markdown) : [])
       : category === 'net-architecture' ? (evidence ? parseNetArchitectureTables(markdown) : [])
+      : category === 'item-repair' ? (evidence ? parseItemRepair(markdown) : [])
       : fashionMatrix ? (fashionMatrix.complete ? fashionMatrix.rows : [])
       : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category, undefined, servicesDrops);
     // #261: programs keep one table row per name (the book prints its program tables twice, plus recovered copies)
@@ -3962,6 +3987,10 @@ export class GameDataExtractor {
       incomplete_reason = incompleteReason(valid.length, CORE_NET_ROW_COUNT, INCOMPLETE_NET_TABLES);
       status = 'suspicious';
       suspicious_reason = SUSPICIOUS_REASON_NET_TABLES;
+    } else if (category === 'item-repair' && sourceName === CORE_SLUG && valid.length < PRICE_CATEGORIES.length) {
+      incomplete_reason = incompleteReason(valid.length, PRICE_CATEGORIES.length, INCOMPLETE_ITEM_REPAIR);
+      status = 'suspicious';
+      suspicious_reason = SUSPICIOUS_REASON_ITEM_REPAIR;
     }
 
     const metadata: ExtractionCategoryMetadata = {
@@ -4115,7 +4144,8 @@ Rules:
       const guardError = category === 'weapons' ? WEAPONS_GUARD_ERROR
         : category === 'programs' ? PROGRAMS_GUARD_ERROR
         : category === 'role-templates' ? ROLE_TEMPLATES_GUARD_ERROR
-        : category === 'net-architecture' ? NET_ARCHITECTURE_GUARD_ERROR : LIFEPATH_GUARD_ERROR;
+        : category === 'net-architecture' ? NET_ARCHITECTURE_GUARD_ERROR
+        : category === 'item-repair' ? ITEM_REPAIR_GUARD_ERROR : LIFEPATH_GUARD_ERROR;
       return { valid: false, errors: [guardError] };
     }
     return { valid: true, errors: [] };

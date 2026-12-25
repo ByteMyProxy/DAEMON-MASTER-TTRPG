@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, llmClient, chatService, encounterService, netrunningService } from '../server.js';
+import { app, llmClient, chatService, encounterService, netrunningService, combatService } from '../server.js';
 import { writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
@@ -101,6 +101,16 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     // no raw line break and no line starting with the injected bracket tag
     expect(worldJson).not.toContain('\n');
     expect(prompt.split('\n').some((line) => line.startsWith('[SYSTEM]'))).toBe(false);
+  });
+
+  it('open repairs: in the context, with the rule that the app does them (#495)', async () => {
+    const cId = await createCampaign();
+    const repairs = [{ item: '[EXAMPLE] Vest', skill: 'Basic Tech' as const, hours_left: 4, by: 'the character', failed: true as const }];
+    vi.spyOn(combatService, 'repairsForGM').mockReturnValue(repairs);
+    const { world, prompt } = await send(cId);
+    expect(world.repairs).toEqual(repairs);
+    expect(prompt).toContain('Never repair an item yourself: [WORLD STATE].repairs');
+    expect(prompt).not.toContain('combat.armorBody.current');
   });
 
   it('own Black ICE: marked in the queue, and its program says what it does (#578)', async () => {

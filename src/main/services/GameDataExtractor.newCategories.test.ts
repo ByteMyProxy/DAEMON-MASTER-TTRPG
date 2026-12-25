@@ -384,7 +384,7 @@ describe('per-category Cost: rule, evidence gating and retries', () => {
   it('extract() writes every category array and extraction_metadata entry (hyphenated keys, lifepath, situational-modifiers, role-templates last)', async () => {
     const { written } = await run('# Test');
     expect(VALID_CATEGORIES).toEqual(['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
-      'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture']);
+      'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair']);
     for (const cat of VALID_CATEGORIES) {
       expect(Array.isArray(written[cat])).toBe(true);
       expect(written.extraction_metadata[cat]).toMatchObject({ status: expect.any(String), count: expect.any(Number) });

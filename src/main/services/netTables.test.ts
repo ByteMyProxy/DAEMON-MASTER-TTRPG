@@ -247,9 +247,9 @@ describe('net-architecture extraction', () => {
     expect(extractor().validateItem(CAT, { name: 'x', kind: 'lobby', roll: 9, text: 'x' }).errors).toEqual([NET_ARCHITECTURE_GUARD_ERROR]);
   });
 
-  it('UPGRADE_VERSION 14 re-extracts only this category, for a Core file without its entry, without Defenses or without prices', () => {
-    expect(UPGRADE_VERSION).toBe(14);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, upgrade_version: 11 };
+  it('UPGRADE_VERSION 12 to 14 re-extract only this category, for a Core file without its entry, without Defenses or without prices', () => {
+    expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(14);
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'item-repair': {}, upgrade_version: 11 };
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'example-supplement')).toEqual([]);
     const having = (rows: unknown[], slug = 'cyberpunk-red') => upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} }, [CAT]: rows }, 14, slug);

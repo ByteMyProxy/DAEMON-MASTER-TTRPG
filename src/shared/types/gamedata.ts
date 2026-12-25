@@ -465,9 +465,25 @@ export const CATALOG_CATEGORIES = [
   'role-templates',
   // #573: difficulty, Lobby and Body tables of NET Architectures (Core PDF p.211-212); not purchasable
   'net-architecture',
+  // #495: DV and time of an Item Repair per Price Category (Core PDF p.141); not purchasable
+  'item-repair',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
+
+/** Price Categories, lowest first: the values of a catalog row's `availability`. */
+export const PRICE_CATEGORIES = ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'] as const;
+export type PriceCategory = typeof PRICE_CATEGORIES[number];
+
+/** #495: what repairing an item of a Price Category takes (Core Rulebook PDF p.141); with `per_eb`, `hours` for every started `per_eb` of its price. */
+export interface ItemRepairRow {
+  name: string;
+  category: PriceCategory;
+  dv: number;
+  hours: number;
+  per_eb?: number;
+  source?: string;
+}
 
 export interface CatalogItemMap {
   weapons: Weapon;
@@ -485,6 +501,7 @@ export interface CatalogItemMap {
   'situational-modifiers': SituationalModifier;
   'role-templates': RoleTemplate;
   'net-architecture': NetArchitectureRow;
+  'item-repair': ItemRepairRow;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -497,7 +514,7 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair'] as const satisfies readonly CatalogCategory[];
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -579,7 +596,7 @@ export function catalogItemKey(category: CatalogCategory, item: unknown): string
 
 /**
  * Precedence key: `location|roll` for critical injuries, lowercase name for skills, `table|roll_min` for lifepath,
- * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), `role|kind` for role templates (#484), `kind|rating|roll` for NET Architecture tables (#573), `defense|<name>` for its Defenses (#582), `kind|<first floor count or DV>` for its prices (#585), undefined for other categories.
+ * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), `role|kind` for role templates (#484), `kind|rating|roll` for NET Architecture tables (#573), `defense|<name>` for its Defenses (#582), `kind|<first floor count or DV>` for its prices (#585), the Price Category for item repairs (#495), undefined for other categories.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
@@ -596,6 +613,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     if (typeof item.kind === 'string' && item.kind.startsWith('price-')) return `${item.kind}|${part(item.min_floors ?? item.dv)}`;
     return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
   }
+  if (category === 'item-repair') return typeof item.category === 'string' ? item.category : undefined;
   if (category === 'role-templates') {
     return typeof item.role === 'string' && typeof item.kind === 'string' ? `${item.role}|${item.kind}` : undefined;
   }

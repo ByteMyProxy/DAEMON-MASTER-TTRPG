@@ -22,6 +22,8 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { InventoryService, type InventoryItem } from './InventoryService.js';
 import { AppError, NotFoundError, ValidationError } from '../../../shared/errors.js';
+import { REPAIR_ERRORS } from '../../../shared/data/itemRepair.js';
+import { SYN_ITEM_REPAIR } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { makeCyberwareLookup, readCyberware } from '../../../shared/data/cyberwareInstall.js';
 
 const CW = { install: 'clinic' };
@@ -48,7 +50,7 @@ let svc: InventoryService;
 
 function makeService(cyberware: unknown[]): InventoryService {
   const expansionsDir = fs.mkdtempSync(path.join(root, 'expansions-'));
-  fs.writeFileSync(path.join(expansionsDir, 'cyberpunk-red.json'), JSON.stringify({ cyberware }));
+  fs.writeFileSync(path.join(expansionsDir, 'cyberpunk-red.json'), JSON.stringify({ cyberware, 'item-repair': SYN_ITEM_REPAIR }));
   const gds = new GameDataService(undefined, { expansionsDir });
   gds.init();
   return new InventoryService(db, gds, { rng, now: () => T0 });
@@ -209,7 +211,7 @@ describe('markCyberwareDestroyed (#293)', () => {
     const linkJson = paddedJson(NEURAL_LINK, 4000);
     const link = insertRow(c2, { row: NEURAL_LINK, equipped: 1, dataJson: linkJson });
     expect(outcome(() => svc.markCyberwareDestroyed(c2, link))).toBe('ok');
-    expect(outcome(() => svc.repairCyberware(c2, link))).toBe('ok');
+    expect(outcome(() => repaired(c2, link))).toBe('ok');
     expect(getRow(link).item_data).toBe(linkJson);
     expect(balanceOf(c2)).toBe(1000);
 
@@ -221,7 +223,7 @@ describe('markCyberwareDestroyed (#293)', () => {
     const otherBefore = getRow(other);
     expect(outcome(() => svc.markCyberwareDestroyed(c3, eye3))).toBe('Item data exceeds 4096 byte limit');
     expect(outcome(() => svc.replaceWithMedicalGrade(c3, eye3))).toBe('Only destroyed cyberware can be replaced');
-    expect(svc.repairCyberware(c3, eye3).repaired).toBe(false);
+    expect(() => repaired(c3, eye3)).toThrow(REPAIR_ERRORS.NOT_DAMAGED);
     expect(getRow(eye3).item_data).toBe(eye3Json);
     expect(getRow(other)).toEqual(otherBefore);
     expect(balanceOf(c3)).toBe(1000);
@@ -229,31 +231,37 @@ describe('markCyberwareDestroyed (#293)', () => {
   });
 });
 
-describe('repairCyberware (#293)', () => {
-  it('clears the flag and returns the Cybertech hint from the price category', () => {
+/** #495: a repair whose check succeeds, with all its hours passed. */
+function repaired(c: string, id: string): void {
+  svc.startRepair(c, id, 'self', () => ({ success: true }));
+  svc.passRepairHours(c, 10_000, 10_000);
+}
+
+describe('repairing cyberware (#293, #495)', () => {
+  it('clears the flag only when the hours are over', () => {
     const c = insertCharacter();
     const eye = insertRow(c, { row: CYBEREYE, equipped: 1, slot: 'left', extra: { destroyed: true } });
-    const arm = insertRow(c, { row: CYBERARM, equipped: 1, slot: 'left', extra: { destroyed: true } });
-    const res = svc.repairCyberware(c, eye);
-    expect(res.repaired).toBe(true);
-    expect(res.hint).toEqual({ category: 'premium', dv: 17, time: '1 Day' });
-    expect(Object.prototype.hasOwnProperty.call(dataOf(eye), 'destroyed')).toBe(false);
-    expect(svc.repairCyberware(c, arm).hint).toEqual({ category: 'expensive', dv: 21, time: '1 Week' });
+    const { rule } = svc.startRepair(c, eye, 'self', () => ({ success: true }));
+    svc.passRepairHours(c, rule.hours - 1, 0);
+    expect(dataOf(eye)).toMatchObject({ destroyed: true, repair_job: { hours: 1, by: 'self' } });
+    svc.passRepairHours(c, 1, 0);
+    expect(dataOf(eye)).not.toHaveProperty('destroyed');
+    expect(dataOf(eye)).not.toHaveProperty('repair_job');
   });
 
-  it('repair of a working row is a no-op', () => {
+  it('a working row is refused before the check', () => {
     const c = insertCharacter();
     const eye = insertRow(c, { row: CYBEREYE, equipped: 1, slot: 'left' });
-    const before = getRow(eye).item_data;
-    expect(svc.repairCyberware(c, eye)).toMatchObject({ repaired: false, hint: { category: 'premium', dv: 17, time: '1 Day' } });
-    expect(getRow(eye).item_data).toBe(before);
+    const check = vi.fn(() => ({ success: true }));
+    expect(() => svc.startRepair(c, eye, 'self', check)).toThrow(REPAIR_ERRORS.NOT_DAMAGED);
+    expect(check).not.toHaveBeenCalled();
   });
 
   it('touches no Humanity, money or rng', () => {
     const c = insertCharacter();
     const eye = insertRow(c, { row: CYBEREYE, equipped: 1, slot: 'left', extra: { destroyed: true } });
     const data = charData(c);
-    svc.repairCyberware(c, eye);
+    repaired(c, eye);
     expect(charData(c)).toBe(data);
     expect(balanceOf(c)).toBe(1000);
     expect(rng).not.toHaveBeenCalled();
@@ -264,7 +272,7 @@ describe('repairCyberware (#293)', () => {
     const c = insertCharacter();
     const eye = insertRow(c, { row: CYBEREYE, equipped: 1, slot: 'left', extra: { destroyed: true } });
     const micro = insertRow(c, { row: MICRO, equipped: 1, slot: 'left', extra: { destroyed: true } });
-    svc.repairCyberware(c, eye);
+    repaired(c, eye);
     expect(dataOf(micro).destroyed).toBe(true);
   });
 
@@ -272,7 +280,7 @@ describe('repairCyberware (#293)', () => {
     const a = insertCharacter();
     const b = insertCharacter();
     const eye = insertRow(a, { row: CYBEREYE, equipped: 1, slot: 'left', extra: { destroyed: true } });
-    expect(() => svc.repairCyberware(b, eye)).toThrow(NotFoundError);
+    expect(() => repaired(b, eye)).toThrow(NotFoundError);
     expect(dataOf(eye).destroyed).toBe(true);
   });
 
@@ -284,9 +292,8 @@ describe('repairCyberware (#293)', () => {
     const medical = getRow(eyeL).item_data;
     svc.markCyberwareDestroyed(c, eyeL);
     expect(dataOf(eyeL).destroyed).toBe(true);
-    const res = svc.repairCyberware(c, eyeL);
-    expect(res.repaired).toBe(true);
-    expect(res.hint).toEqual({ category: 'costly', dv: 13, time: '6 Hours' });
+    expect(svc.getRepairs(c)[0].rule).toMatchObject({ category: 'costly' }); // priced as medical-grade
+    repaired(c, eyeL);
     expect(getRow(eyeL).item_data).toBe(medical);
     expect(dataOf(eyeL).medical_grade).toBe(true);
     expect(dataOf(eyeL).hl_install).toEqual(FIXED_HL);
@@ -323,7 +330,7 @@ describe('install and uninstall with destroyed rows (#293)', () => {
   it('repair then reinstall is a new #292 install', () => {
     const c = insertCharacter();
     const eye = insertRow(c, { row: CYBEREYE, extra: { destroyed: true } });
-    svc.repairCyberware(c, eye);
+    repaired(c, eye);
     queue = [3, 4];
     expect(svc.rollHumanityLossForInstall(c, eye, 'left')).toMatchObject({ needs_choice: true, total: 7 });
     svc.installCyberware(c, eye, 'left', 'average');

@@ -1,4 +1,23 @@
-import { priceCategoryForCost } from './shieldRepair.js';
+import type { PriceCategory } from '../types/gamedata.js';
+import { validCost } from './catalogGuards.js';
+
+/** Market Price per category, highest first (Core "Buying and Selling", printed p.385). */
+const PRICE_CATEGORY_FLOORS: readonly (readonly [number, PriceCategory])[] = [
+  [10_000, 'super_luxury'],
+  [5_000, 'luxury'],
+  [1_000, 'very_expensive'],
+  [500, 'expensive'],
+  [100, 'premium'],
+  [50, 'costly'],
+  [20, 'everyday'],
+];
+
+/** The one price mapping: the highest category whose Market Price is <= cost (below 20eb: Cheap); null for an invalid cost (#293). */
+export function priceCategoryForCost(cost: unknown): PriceCategory | null {
+  if (!validCost(cost)) return null;
+  for (const [floor, category] of PRICE_CATEGORY_FLOORS) if (cost >= floor) return category;
+  return 'cheap';
+}
 
 const TOP_CATEGORIES: readonly unknown[] = ['luxury', 'super_luxury'];
 

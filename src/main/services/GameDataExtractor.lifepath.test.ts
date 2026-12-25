@@ -104,8 +104,8 @@ describe('lifepath category lists (#260)', () => {
   it('VALID_CATEGORIES is a permutation of CATALOG_CATEGORIES, ending with lifepath, situational-modifiers (#468) role-templates (#484) and net-architecture (#573)', () => {
     expect([...VALID_CATEGORIES].sort()).toEqual([...CATALOG_CATEGORIES].sort());
     expect(VALID_CATEGORIES).toHaveLength(CATALOG_CATEGORIES.length);
-    expect(VALID_CATEGORIES.slice(-4)).toEqual(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture']);
-    expect(CATALOG_CATEGORIES.slice(-4)).toEqual(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture']);
+    expect(VALID_CATEGORIES.slice(-5)).toEqual(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair']);
+    expect(CATALOG_CATEGORIES.slice(-5)).toEqual(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair']);
   });
 });
 

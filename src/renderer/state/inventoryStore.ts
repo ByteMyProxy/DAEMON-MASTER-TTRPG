@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import type { HlInstallSummary, HlRollResult, HumanityTherapyResult, TherapyKind } from '@shared/types/humanity';
-import type { ItemRepairHint } from '@shared/types/combat';
 
 export interface InventoryItem {
   id: string;
@@ -41,13 +40,6 @@ export interface Transaction {
 export interface CyberwareDestroyResult {
   item: InventoryItem;
   changed: boolean;
-}
-
-/** `POST .../cyberware/:inventoryId/repair` answer (#293); the Cybertech hint is shown, not rolled. */
-export interface CyberwareRepairResult {
-  item: InventoryItem;
-  repaired: boolean;
-  hint: ItemRepairHint | null;
 }
 
 /** `POST .../cyberware/:inventoryId/medical-grade` answer (#293, Core p.893). */
@@ -91,8 +83,6 @@ interface InventoryState {
   uninstallCyberware: (characterId: string, inventoryId: string) => Promise<void>;
   /** Marks one cyberware row destroyed (#293); refetches the inventory afterwards. */
   destroyCyberware: (characterId: string, inventoryId: string) => Promise<CyberwareDestroyResult>;
-  /** Repairs one destroyed cyberware row (#293); refetches the inventory afterwards. */
-  repairCyberware: (characterId: string, inventoryId: string) => Promise<CyberwareRepairResult>;
   /** 50eb medical-grade replacement of a destroyed installed Cybereye/Cyberarm/Cyberleg (#293); refetches inventory and balance. */
   replaceWithMedicalGrade: (characterId: string, inventoryId: string) => Promise<MedicalGradeResult>;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
@@ -310,21 +300,6 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       );
     } catch (err) {
       console.error('[inventoryStore] destroyCyberware:', err);
-      throw err;
-    }
-    await get().fetchInventory(characterId);
-    return res;
-  },
-
-  repairCyberware: async (characterId: string, inventoryId: string) => {
-    let res: CyberwareRepairResult;
-    try {
-      res = await apiClient.post<CyberwareRepairResult>(
-        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/repair`,
-        {}
-      );
-    } catch (err) {
-      console.error('[inventoryStore] repairCyberware:', err);
       throw err;
     }
     await get().fetchInventory(characterId);

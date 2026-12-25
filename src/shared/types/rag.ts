@@ -100,6 +100,7 @@ export interface ExtractionMetadata {
   'situational-modifiers'?: ExtractionCategoryMetadata;   // #468: optional, absent in files extracted before it existed
   'role-templates'?: ExtractionCategoryMetadata;          // #484: likewise
   'net-architecture'?: ExtractionCategoryMetadata;        // #573: likewise
+  'item-repair'?: ExtractionCategoryMetadata;             // #495: likewise
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe
   normalization_version?: number;

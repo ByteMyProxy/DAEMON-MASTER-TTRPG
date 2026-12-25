@@ -22,7 +22,7 @@ const NO_BODY = 'Your character has no usable BODY STAT for this action';
 const DYING: CombatStatus = {
   hp: { current: 0, max: 40 },
   armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 } },
-  critical_injuries: [], death_save_penalty: 0, inventory_character_id: null, shields: [], shield_repair: [],
+  critical_injuries: [], death_save_penalty: 0, inventory_character_id: null, shields: [], repairs: [],
   armor_penalty: 0, wound_state: 'mortal', wound_penalty: -4, effective_stats: { REF: null, DEX: null, MOVE: null, EMP: null, BODY: null }, weapons: [],
 };
 

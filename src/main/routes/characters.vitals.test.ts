@@ -3,8 +3,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
 import path from 'path';
-import { app, db, gameDataService, campaignManager, combatService } from '../server.js';
+import { app, db, gameDataService, campaignManager, combatService, inventoryService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { SYN_ITEM_REPAIR } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import { SHEET_ERRORS } from '../../shared/data/sheetNotes.js';
 
@@ -21,7 +22,7 @@ const base = { name: '[EXAMPLE] Vex', role: 'Solo', ...legalBuild({ BODY: 6, WIL
 
 beforeAll(() => {
   fs.mkdirSync(path.dirname(coreFile), { recursive: true });
-  fs.writeFileSync(coreFile, JSON.stringify({ cyberware: CYBERWARE }));
+  fs.writeFileSync(coreFile, JSON.stringify({ cyberware: CYBERWARE, 'item-repair': SYN_ITEM_REPAIR }));
   gameDataService.reloadGameData();
 });
 afterAll(() => {
@@ -228,7 +229,8 @@ describe('BODY implants after creation', () => {
     expect(stored(id)).toMatchObject({ hp: { current: 45, max: 45 }, death_save: 8, stats: { BODY: 6 } });
     await act(id, mesh, 'destroy');
     expect(stored(id)).toMatchObject({ hp: { current: 45, max: 45 }, death_save: 6 });
-    await act(id, mesh, 'repair');
+    inventoryService.startRepair(id, mesh, 'self', () => ({ success: true }));
+    inventoryService.passRepairHours(id, 10_000, 10_000);
     expect(stored(id)).toMatchObject({ hp: { max: 45 }, death_save: 8 });
     await act(id, mesh, 'uninstall');
     expect(stored(id)).toMatchObject({ hp: { current: 40, max: 40 }, death_save: 6 });

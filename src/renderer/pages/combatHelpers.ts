@@ -236,17 +236,6 @@ export function formatArmorRecovered(changes: readonly ArmorSpChange[]): string 
   return changes.map((c) => `${c.name} ${c.sp_before} → ${c.sp_after}`).join(', ');
 }
 
-/** Largest repair-armor amount the server accepts (#270: integer 1-50). */
-export const MAX_REPAIR_AMOUNT = 50;
-
-/** Repair amount input: blank -> undefined (full repair), an integer 1-50 -> it, anything else -> null (refused). */
-export function parseRepairAmount(text: string): number | undefined | null {
-  const trimmed = text.trim();
-  if (trimmed === '') return undefined;
-  const n = Number(trimmed);
-  return Number.isInteger(n) && n >= 1 && n <= MAX_REPAIR_AMOUNT ? n : null;
-}
-
 // ── Encounters (#272) ───────────────────────────────────────────────────────
 
 /** Default target: a player attacker targets the first non-defeated NPC, an NPC attacker the player; null if none. */

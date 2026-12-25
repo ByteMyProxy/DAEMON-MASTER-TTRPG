@@ -324,7 +324,7 @@ describe('phaseBSplit (#260 T1-A8)', () => {
   it('a pre-lifepath file with 11 success entries resumes lifepath (and, the later situational-modifiers, role-templates and net-architecture) only', () => {
     const meta = Object.fromEntries(ELEVEN.map(c => [c, { status: 'success', count: 0 }]));
     const { done, pending } = phaseBSplit(meta);
-    expect(pending).toEqual(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture']);
+    expect(pending).toEqual(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair']);
     expect([...done].sort()).toEqual([...ELEVEN].sort());
   });
 
