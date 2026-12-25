@@ -87,12 +87,11 @@ export const EquipSchema = {
 };
 
 // #288: cyberware install/uninstall bodies. No client-supplied parent, slot count or catalog field.
-// #292: the client names only 'roll' or 'average'; the server holds the roll (no total, dice, amount or Humanity).
+// #546: no Humanity Loss choice: after creation it is rolled, and the server holds the roll (no total, dice, amount or Humanity).
 export const CyberwareInstallSchema = {
   type: 'object' as const,
   properties: {
     side: { type: 'string' as const, enum: ['left', 'right'] as const },
-    choice: { type: 'string' as const, enum: ['roll', 'average'] as const },
     // #477: the chosen host foundation for an item with more than one possible host (canonical match server-side).
     host: { type: 'string' as const, minLength: 1, maxLength: 200 },
   },

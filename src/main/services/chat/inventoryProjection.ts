@@ -1,3 +1,4 @@
+import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import {
   readCyberware, type CyberwareLookup, type CyberwareState, type InactiveReason,
@@ -16,6 +17,8 @@ interface GMInventoryItem {
   inactive_reason?: InactiveReason;
   /** Destroyed or medical-grade cyberware (issue #293); medical-grade only via `isMedicalGradeRow`. */
   condition?: 'destroyed' | 'medical_grade';
+  /** A Cyberarm taken off with its Quick Change Mount, and what is in it (#546). */
+  in_loose_arm?: true;
 }
 
 type ProjectionRow = {
@@ -53,6 +56,7 @@ export function projectInventoryForGM(
   );
   return items.map(({ id, item_name, item_category, quantity, equipped, item_data }) => {
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
+    if ((item_category === 'cyberware' ? equipped !== 1 : item_category === 'programs') && readLooseArm(item_data)) projected.in_loose_arm = true;
     if (item_category === 'cyberware') {
       const state = states.get(id);
       projected.equipped = state?.working === true;

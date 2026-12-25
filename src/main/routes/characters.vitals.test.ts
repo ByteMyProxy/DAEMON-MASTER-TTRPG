@@ -8,6 +8,7 @@ import { getDataDir } from '../utils/dataDir.js';
 import { SYN_ITEM_REPAIR } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import { SHEET_ERRORS } from '../../shared/data/sheetNotes.js';
+import { postInstallAverage } from '../services/inventory/__fixtures__/installAverage.js';
 
 const REACHES = 'This changes the HP and Death Save of the wearer.';
 const MESH = '[EXAMPLE] Marrow Mesh';
@@ -48,7 +49,8 @@ const buy = async (id: string, name: string): Promise<string> => {
   return res.body.items[0].id as string;
 };
 const act = async (id: string, item: string, what: string, body: object = {}) => {
-  const res = await request(app).post(`/api/inventory/${id}/cyberware/${item}/${what}`).send(body);
+  const url = `/api/inventory/${id}/cyberware/${item}/${what}`;
+  const res = what === 'install' ? await postInstallAverage(app, db.getDatabase(), url, body) : await request(app).post(url).send(body);
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 };
 const inCampaign = async (over: object = {}) => {
@@ -225,7 +227,7 @@ describe('BODY implants after creation', () => {
   it('install, destroy, repair and uninstall move the values (library)', async () => {
     const { id } = await made();
     const mesh = await buy(id, MESH);
-    await act(id, mesh, 'install', { choice: 'average' });
+    await act(id, mesh, 'install');
     expect(stored(id)).toMatchObject({ hp: { current: 45, max: 45 }, death_save: 8, stats: { BODY: 6 } });
     await act(id, mesh, 'destroy');
     expect(stored(id)).toMatchObject({ hp: { current: 45, max: 45 }, death_save: 6 });
@@ -238,15 +240,15 @@ describe('BODY implants after creation', () => {
   it('a frame that needs BODY 8 installs once the mesh is in', async () => {
     const { id } = await made();
     const frame = await buy(id, '[EXAMPLE] Frame Nine');
-    expect((await request(app).post(`/api/inventory/${id}/cyberware/${frame}/install`).send({ choice: 'average' })).status).toBe(400);
-    await act(id, await buy(id, MESH), 'install', { choice: 'average' });
-    await act(id, frame, 'install', { choice: 'average' });
+    expect((await request(app).post(`/api/inventory/${id}/cyberware/${frame}/install`).send({})).status).toBe(400);
+    await act(id, await buy(id, MESH), 'install');
+    await act(id, frame, 'install');
     expect(stored(id)).toMatchObject({ hp: { max: 55 }, death_save: 12 });
   });
   it('a hurt campaign character keeps the damage; Death Save and combat status use the raised BODY', async () => {
     const { campaignId, id } = await inCampaign();
     expect((await request(app).post('/api/game/damage').send({ campaign_id: campaignId, amount: 40 })).status).toBe(200);
-    await act(id, await buy(id, MESH), 'install', { choice: 'average' });
+    await act(id, await buy(id, MESH), 'install');
     expect(world(campaignId)).toMatchObject({ hp: { current: 0, max: 45 }, death_save: 8 });
     const status = await request(app).get(`/api/game/combat-status/${campaignId}`);
     expect(status.body.effective_stats.BODY).toBe(8);
@@ -255,7 +257,7 @@ describe('BODY implants after creation', () => {
   });
   it('a rest heals the raised BODY', async () => {
     const c = await inCampaign();
-    await act(c.id, await buy(c.id, MESH), 'install', { choice: 'average' });
+    await act(c.id, await buy(c.id, MESH), 'install');
     await request(app).post('/api/game/damage').send({ campaign_id: c.campaignId, amount: 20 });
     // Stabilized is what natural healing needs (Core PDF p.221).
     const file = `${getDataDir()}/campaigns/${c.campaignId}/world-state.json`;
@@ -268,18 +270,18 @@ describe('BODY implants after creation', () => {
   it('uninstalling and reinstalling never heals, in the row or the world state', async () => {
     const c = await inCampaign();
     const mesh = await buy(c.id, MESH);
-    await act(c.id, mesh, 'install', { choice: 'average' });
+    await act(c.id, mesh, 'install');
     expect((await request(app).post('/api/game/damage').send({ campaign_id: c.campaignId, amount: 43 })).status).toBe(200);
     expect(world(c.campaignId).hp).toEqual({ current: 2, max: 45 });
     await act(c.id, mesh, 'uninstall');
     expect(world(c.campaignId).hp).toEqual({ current: 1, max: 40, carried_damage: 4 });
-    await act(c.id, mesh, 'install', { choice: 'average' });
+    await act(c.id, mesh, 'install');
     expect(world(c.campaignId).hp).toEqual({ current: 2, max: 45 });
   });
   it('healing past a lowered maximum closes the hidden damage', async () => {
     const c = await inCampaign();
     const mesh = await buy(c.id, MESH);
-    await act(c.id, mesh, 'install', { choice: 'average' });
+    await act(c.id, mesh, 'install');
     await request(app).post('/api/game/damage').send({ campaign_id: c.campaignId, amount: 43 });
     await act(c.id, mesh, 'uninstall');
     const heal = (amount: number) => request(app).post('/api/game/heal').send({ campaign_id: c.campaignId, amount });
@@ -287,7 +289,7 @@ describe('BODY implants after creation', () => {
     expect(world(c.campaignId).hp).toEqual({ current: 40, max: 40, carried_damage: 3 });
     await heal(10);
     expect(world(c.campaignId).hp).toEqual({ current: 40, max: 40 });
-    await act(c.id, mesh, 'install', { choice: 'average' });
+    await act(c.id, mesh, 'install');
     expect(world(c.campaignId).hp).toEqual({ current: 45, max: 45 });
   });
   it('saving an exported character keeps the HP healed under a lowered maximum', async () => {

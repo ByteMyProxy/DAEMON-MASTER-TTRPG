@@ -7,6 +7,7 @@ import path from 'path';
 import { app, db, gameDataService, campaignManager } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { postInstallAverage } from '../services/inventory/__fixtures__/installAverage.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -47,7 +48,7 @@ const url = (c: string, i: string, what: string) => `/api/inventory/${c}/cyberwa
 async function expectBlockedThenOk(c: string, treat: () => void) {
   const eye = await buyEye(c);
   const before = rowOf(c).data;
-  for (const [what, body] of [['hl-roll', { side: 'left' }], ['install', { side: 'left', choice: 'average' }]] as const) {
+  for (const [what, body] of [['hl-roll', { side: 'left' }], ['install', { side: 'left' }]] as const) {
     const res = await request(app).post(url(c, eye, what)).send(body);
     expect(res.status).toBe(400);
     expect(res.body.error).toBe(TEXT);
@@ -58,7 +59,7 @@ async function expectBlockedThenOk(c: string, treat: () => void) {
   expect(raw.prepare('SELECT COUNT(*) AS n FROM cyberware_hl_pending WHERE character_id = ?').get(c)).toEqual({ n: 0 });
   treat();
   expect((await request(app).post(url(c, eye, 'hl-roll')).send({ side: 'left' })).status).toBe(200);
-  expect((await request(app).post(url(c, eye, 'install')).send({ side: 'left', choice: 'roll' })).status).toBe(200);
+  expect((await request(app).post(url(c, eye, 'install')).send({ side: 'left' })).status).toBe(200);
 }
 
 describe('cyberware related to an untreated Critical Injury (#315)', () => {
@@ -77,7 +78,7 @@ describe('cyberware related to an untreated Critical Injury (#315)', () => {
     setInjuries([]);
     setRowInjuries(id, injury(false));
     const eye = await buyEye(id);
-    expect((await request(app).post(url(id, eye, 'install')).send({ side: 'right', choice: 'average' })).status).toBe(200);
+    expect((await postInstallAverage(app, db.getDatabase(), url(id, eye, 'install'), { side: 'right' })).status).toBe(200);
     setInjuries(injury(false));
     await expectBlockedThenOk(id, () => setInjuries(injury(true)));
   });

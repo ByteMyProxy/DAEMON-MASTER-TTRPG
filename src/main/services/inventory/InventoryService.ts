@@ -52,6 +52,10 @@ import {
   DECK_ERRORS, clonedProgram, deckData, deckJobs, deckSide, installOf, installProblem, isArmDeckOption, isSaved, ownedDecks, pickDeckForArm, savedIn,
   type DeckJob, type DeckRow, type ProgramOf,
 } from '../../../shared/netrunning/deck.js';
+import {
+  HL_PAID_KEY, LOOSE_ARM_ERRORS, LOOSE_ARM_KEY, changesWithAnAction, comesOffWhole, isChip, isHlPaid, isQuickChangeMount, readLooseArm, wholeArm,
+  type LooseArm,
+} from '../../../shared/data/quickChange.js';
 import { foreignLocks, readHardware } from '../../../shared/netrunning/hardware.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
@@ -172,6 +176,14 @@ function withoutRepair(itemData: string | null): string | null {
   if (!data || !Object.hasOwn(data, REPAIR_JOB_KEY)) return itemData;
   const { [REPAIR_JOB_KEY]: _job, ...rest } = data;
   return JSON.stringify(rest);
+}
+
+/** #546: item data with the link to a loose arm set, or taken off (null); unreadable data is left alone. */
+function withLooseArm(itemData: string, link: LooseArm | null): string {
+  const data = parseJsonObject(itemData);
+  if (!data) return itemData;
+  const { [LOOSE_ARM_KEY]: _link, ...rest } = data;
+  return JSON.stringify(link ? { ...rest, [LOOSE_ARM_KEY]: link } : rest);
 }
 
 const MAX_PENDING_KEY_LENGTH = 200;
@@ -487,6 +499,14 @@ export class InventoryService {
       if (item.item_category === 'cyberware' && item.equipped === 1) {
         throw new ValidationError('Uninstall cyberware before selling');
       }
+      // #546: a Cyberarm that is off is sold with nothing in it; its pieces are not sold out of it
+      const link = this.looseArmOf(characterId, item);
+      if (link && link.arm !== item.id) throw new ValidationError(item.item_category === 'programs' ? DECK_ERRORS.ARM_SALE : LOOSE_ARM_ERRORS.PIECE);
+      if (link) {
+        const pieces = this.looseRows(characterId, link.arm);
+        if (pieces.some((p) => p.item_category === 'programs')) throw new ValidationError(LOOSE_ARM_ERRORS.HOLDS_DECK);
+        for (const p of pieces) this.setItemData(characterId, p.id, withLooseArm(p.item_data, null));
+      }
       if (item.item_category === 'programs') {
         if (deckSide(item) !== null) throw new ValidationError(DECK_ERRORS.ARM_SALE);
         if (isSaved(item)) throw new ValidationError(DECK_ERRORS.IN_BACKUP);
@@ -772,6 +792,51 @@ export class InventoryService {
     }
   }
 
+  // ── A Cyberarm that is off (#546) ──────────────────────────────────────────
+
+  /** The arm and everything that came off with it. */
+  private looseRows(characterId: string, armId: string): InventoryItem[] {
+    return this.getInventory(characterId).filter((r) => readLooseArm(r.item_data)?.arm === armId);
+  }
+
+  /** The loose arm a row is in; a link to an arm that is not there, or not off, counts as none. */
+  private looseArmOf(characterId: string, item: InventoryItem): LooseArm | null {
+    const link = item.equipped === 1 && item.item_category === 'cyberware' ? null : readLooseArm(item.item_data);
+    if (!link || link.arm === item.id) return link;
+    const arm = this.getInventory(characterId).find((r) => r.id === link.arm);
+    return arm && arm.equipped !== 1 && readLooseArm(arm.item_data)?.arm === arm.id ? link : null;
+  }
+
+  /** Whether installing or uninstalling this row now is an Action instead of surgery (Core PDF p.360, p.366). */
+  takesAnAction(characterId: string, inventoryId: string, change: 'install' | 'uninstall'): boolean {
+    const item = this.ownedCyberwareRow(characterId, inventoryId);
+    if ((item.equipped === 1) !== (change === 'uninstall')) return false; // nothing to do
+    return changesWithAnAction(this.cyberwareStates(characterId), inventoryId, item.item_data, cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  /** Takes the arm that is off apart: its pieces are loose again and a deck in it breaks, as with any other arm. */
+  private takeApart(characterId: string, armId: string): void {
+    for (const row of this.looseRows(characterId, armId)) {
+      if (row.item_category === 'programs') {
+        this.freePrograms(characterId, row.id);
+        this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(row.id, characterId);
+      } else {
+        this.setItemData(characterId, row.id, withLooseArm(row.item_data, null));
+      }
+    }
+  }
+
+  /** Puts everything in the arm back with it, on the side it came from. */
+  private attachPieces(characterId: string, link: LooseArm): void {
+    const place = this.db.getDatabase().prepare('UPDATE character_inventory SET equipped = 1, slot = ?, item_data = ? WHERE id = ? AND character_id = ?');
+    for (const row of this.looseRows(characterId, link.arm)) {
+      if (row.id === link.arm) continue;
+      const free = withLooseArm(row.item_data, null);
+      if (row.item_category === 'programs') this.setItemData(characterId, row.id, JSON.stringify({ ...parseJsonObject(free), in_cyberarm: link.side }));
+      else place.run(link.side, free, row.id, characterId);
+    }
+  }
+
   // ── Cyberware install (#288) ───────────────────────────────────────────────
 
   private cyberwareRows(characterId: string): CyberwareRowInput[] {
@@ -929,115 +994,129 @@ export class InventoryService {
   }
 
   /**
+   * What an install of this row would be: the checked placement, the arm that goes back whole (#546), and whether its
+   * Humanity Loss was paid before (a used chip, or an arm put back with its Quick Change Mount; FAQ p.6). Throws the
+   * fixed 400s; reads only.
+   */
+  private planInstall(characterId: string, item: InventoryItem, side: Side | undefined, host: string | undefined, injuries: unknown) {
+    const stats = this.installStats(characterId, this.readCharacterHumanity(characterId).stats);
+    const states = this.cyberwareStates(characterId);
+    const link = this.looseArmOf(characterId, item);
+    if (link && link.arm !== item.id) throw new ValidationError(LOOSE_ARM_ERRORS.PIECE);
+    if (link && side !== undefined && side !== link.side) throw new ValidationError(LOOSE_ARM_ERRORS.SIDE);
+    const check = validateInstall(states, item.id, link?.side ?? side, host === undefined ? { stats, injuries } : { host, stats, injuries });
+    if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
+    if (link) {
+      const inArm = new Set(this.looseRows(characterId, link.arm).map((r) => r.id));
+      if (!states.some((s) => inArm.has(s.id) && isQuickChangeMount(s.name) && !s.destroyed)) throw new ValidationError(LOOSE_ARM_ERRORS.MOUNT);
+    }
+    const rules = states.find((s) => s.id === item.id)?.rules;
+    const paid = link !== null || (rules !== undefined && isChip(rules, cachedCyberwareLookup(this.gameDataService.getCyberware())) && isHlPaid(item.item_data));
+    return { check, link, paid, states };
+  }
+
+  /**
    * Server-held Humanity Loss roll before an install (#292). One synchronous transaction; no await may be added
-   * inside. An unexpired roll for the same canonical key is returned unchanged (no re-roll); a different dice
-   * signature answers `roll_blocked` with the current average (no rng, row kept, SEC-3).
+   * inside. An unexpired roll for the same canonical key and the same dice is returned unchanged (no re-roll); one for
+   * other dice is void and rolled anew (#546).
    */
   rollHumanityLossForInstall(characterId: string, inventoryId: string, side?: Side, host?: string, injuries?: unknown): HlRollResult {
     return this.db.getDatabase().transaction((): HlRollResult => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
-      const stats = this.installStats(characterId, this.readCharacterHumanity(characterId).stats);
+      const { paid } = this.planInstall(characterId, item, side, host, injuries);
       const nowIso = new Date(this.now()).toISOString();
       this.db.getDatabase()
         .prepare('DELETE FROM cyberware_hl_pending WHERE character_id = ? AND expires_at <= ?')
         .run(characterId, nowIso);
-      const opts: InstallOptions = host === undefined ? { stats, injuries } : { host, stats, injuries };
-      const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side, opts);
-      if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
       this.deckForArm(characterId, inventoryId);
+      if (paid) return { needs_choice: false, average: 0 };
       const { parsed, key } = this.resolveHumanityLoss(item, makeHumanityLossLookup(this.gameDataService.getCyberware()));
       if (!parsed.dice) return { needs_choice: false, average: parsed.average };
 
       const pending = this.pendingHl(characterId, key);
-      if (pending) {
-        if (!sameHlDice(parseHumanityLoss(pending.expr)?.dice ?? null, parsed.dice)) {
-          return { needs_choice: true, roll_blocked: true, expr: parsed.expr, average: parsed.average };
-        }
+      if (pending && sameHlDice(parseHumanityLoss(pending.expr)?.dice ?? null, parsed.dice)) {
         return { needs_choice: true, expr: parsed.expr, average: parsed.average, dice: pendingDice(pending.dice), total: pending.total, expires_at: pending.expires_at };
       }
 
       const roll = rollHumanityLoss(parsed.dice, this.rng);
       const expiresAt = new Date(this.now() + HL_PENDING_TTL_MS).toISOString();
       this.db.getDatabase().prepare(`
-        INSERT INTO cyberware_hl_pending (character_id, item_key, inventory_id, expr, dice, total, average, created_at, expires_at)
+        INSERT OR REPLACE INTO cyberware_hl_pending (character_id, item_key, inventory_id, expr, dice, total, average, created_at, expires_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(characterId, key, inventoryId, parsed.expr, JSON.stringify(roll.dice), roll.total, parsed.average, nowIso, expiresAt);
       return { needs_choice: true, expr: parsed.expr, average: parsed.average, dice: roll.dice, total: roll.total, expires_at: expiresAt };
     })();
   }
 
+  /** The Humanity Loss of this install: nothing for a piece paid before, the fixed value, else the pending roll (used up here). */
+  private takeHumanityLoss(characterId: string, item: InventoryItem, paid: boolean, hlLookup: HlLookup): Omit<HlInstallRecord, 'at'> {
+    if (paid) return { expr: '0', choice: 'fixed', dice: [], rolled: null, total: 0 };
+    const { parsed, key } = this.resolveHumanityLoss(item, hlLookup);
+    if (!parsed.dice) return { expr: parsed.expr, choice: 'fixed', dice: [], rolled: null, total: parsed.average };
+    const pending = this.pendingHl(characterId, key);
+    if (!pending) throw new ValidationError('Roll Humanity Loss first');
+    if (pending.expires_at <= new Date(this.now()).toISOString()) throw new ValidationError('Humanity Loss roll expired, roll again');
+    if (!sameHlDice(parseHumanityLoss(pending.expr)?.dice ?? null, parsed.dice)) throw new ValidationError('Humanity Loss changed, roll again');
+    this.db.getDatabase()
+      .prepare('DELETE FROM cyberware_hl_pending WHERE character_id = ? AND item_key = ?')
+      .run(characterId, key);
+    return { expr: parsed.expr, choice: 'roll', dice: pendingDice(pending.dice), rolled: pending.total, total: pending.total };
+  }
+
   /**
-   * Install one owned cyberware row (on `side` when it needs one) and apply its Humanity Loss (#292). Validation,
-   * pending-roll consumption, the HL record, the install and the Humanity write happen in one synchronous transaction;
-   * no await may be added inside (that is what rules out a validate-then-write race). Every rejection is a plain
-   * throw, so nothing is written and a pending roll is kept. `campaignId` is for the route's mirror only.
+   * Install one owned cyberware row (on `side` when it needs one) and apply its Humanity Loss: rolled after creation
+   * (Core PDF p.112; the server holds the roll, #292), nothing for a piece paid before (#546). Validation, pending-roll
+   * consumption, the HL record, the install and the Humanity write happen in one synchronous transaction; no await may
+   * be added inside (that is what rules out a validate-then-write race). Every rejection is a plain throw, so nothing is
+   * written and a pending roll is kept. `campaignId` is for the route's mirror only.
    * #477: the character (EMP, STATs) is read before the install rules, so a character without a valid EMP gets that
    * error first; `host` picks the foundation for an item with more than one possible host.
    * #315: `injuries` are the character's Critical Injuries (`CombatService.injuriesOf`, read by the route).
    */
-  installCyberware(characterId: string, inventoryId: string, side?: Side, choice?: 'roll' | 'average', host?: string, injuries?: unknown): {
+  installCyberware(characterId: string, inventoryId: string, side?: Side, host?: string, injuries?: unknown): {
     installed: InventoryItem; humanity: HlInstallSummary; campaignId: string | null;
   } {
     return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       const character = this.readCharacterHumanity(characterId);
-      const stats = this.installStats(characterId, character.stats);
-      const opts: InstallOptions = host === undefined ? { stats, injuries } : { host, stats, injuries };
-      const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side, opts);
-      if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
+      const { check, link, paid, states } = this.planInstall(characterId, item, side, host, injuries);
       const armDeck = this.deckForArm(characterId, inventoryId);
       const hlLookup = makeHumanityLossLookup(this.gameDataService.getCyberware());
-      const { parsed, key } = this.resolveHumanityLoss(item, hlLookup);
+      const record = this.takeHumanityLoss(characterId, item, paid, hlLookup);
 
-      let record: Omit<HlInstallRecord, 'at'>;
-      if (!parsed.dice) {
-        record = { expr: parsed.expr, choice: 'fixed', dice: [], rolled: null, total: parsed.average };
-      } else {
-        if (choice !== 'roll' && choice !== 'average') throw new ValidationError('Choose the rolled or the average Humanity Loss');
-        const pending = this.pendingHl(characterId, key);
-        const nowIso = new Date(this.now()).toISOString();
-        const live = pending !== undefined && pending.expires_at > nowIso;
-        const matches = live && sameHlDice(parseHumanityLoss(pending.expr)?.dice ?? null, parsed.dice);
-        if (choice === 'roll') {
-          if (!pending) throw new ValidationError('Roll Humanity Loss first');
-          if (!live) throw new ValidationError('Humanity Loss roll expired, roll again');
-          if (!matches) throw new ValidationError('Humanity Loss changed, take the average or wait');
-          record = { expr: parsed.expr, choice: 'roll', dice: pendingDice(pending.dice), rolled: pending.total, total: pending.total };
-        } else {
-          record = matches
-            ? { expr: parsed.expr, choice: 'average', dice: pendingDice(pending!.dice), rolled: pending!.total, total: parsed.average }
-            : { expr: parsed.expr, choice: 'average', dice: [], rolled: null, total: parsed.average };
-        }
-        this.db.getDatabase()
-          .prepare('DELETE FROM cyberware_hl_pending WHERE character_id = ? AND item_key = ?')
-          .run(characterId, key);
-      }
-
-      const itemData: Record<string, unknown> = { ...parseCyberwareData(item.item_data) };
+      const { [LOOSE_ARM_KEY]: _link, ...itemData } = parseCyberwareData(item.item_data);
       // #477 (R-S5): the host is stored only for a cyberlimb or multi-host placement (`<host>:<side>`, or the bare
       // host when unsided); otherwise a stale `installed_in` is dropped so it never steers placement.
       if (check.host !== undefined) itemData.installed_in = check.side !== null ? `${check.host}:${check.side}` : check.host;
       else delete itemData.installed_in;
-      const hlInstall: HlInstallRecord = { ...record, at: new Date(this.now()).toISOString() };
-      const itemJson = JSON.stringify({ ...itemData, hl_install: hlInstall });
-      assertItemDataCap(itemJson);
+      itemData[HL_PAID_KEY] = true;
+      // A piece paid before keeps the record of what it took then.
+      if (!paid) itemData.hl_install = { ...record, at: new Date(this.now()).toISOString() } satisfies HlInstallRecord;
+      const itemJson = JSON.stringify(itemData);
+      if (!paid) assertItemDataCap(itemJson); // what was installed before fits again
 
       const maxBefore = this.characterMaxHumanity(characterId, character.baseEmp, hlLookup);
       this.db.getDatabase()
         .prepare('UPDATE character_inventory SET equipped = 1, slot = ?, item_data = ? WHERE id = ? AND character_id = ?')
         .run(check.side, itemJson, inventoryId, characterId);
+      if (link) {
+        this.attachPieces(characterId, link);
+        const misplaced = (list: typeof states) => list.filter((s) => s.inactiveReason === 'invalid_placement').map((s) => s.id);
+        const before = new Set(misplaced(states));
+        if (misplaced(this.cyberwareStates(characterId)).some((id) => !before.has(id))) throw new ValidationError(LOOSE_ARM_ERRORS.IN_THE_WAY);
+      }
       if (armDeck && check.side !== null) {
         this.splitStack(characterId, armDeck);
         const inArm = JSON.stringify({ ...parseJsonObject(armDeck.item_data), in_cyberarm: check.side });
         assertItemDataCap(inArm);
-        this.db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?').run(inArm, armDeck.id, characterId);
+        this.setItemData(characterId, armDeck.id, inArm);
       }
       const maxAfter = this.characterMaxHumanity(characterId, character.baseEmp, hlLookup);
       const before = character.humanity;
-      // #294: an install that costs Humanity never leaves it above the new maximum (min(humanity - HL, max));
-      // a 0-HL install (medical-grade, fashionware) leaves Humanity alone.
+      // #294: an install that costs Humanity never leaves it above the new maximum (min(humanity - HL, max)), nor does
+      // putting back a piece paid before (#546); a 0-HL install (medical-grade, fashionware) leaves Humanity alone.
       const lowered = before - record.total;
-      const after = Math.max(HUMANITY_MIN, record.total > 0 ? Math.min(lowered, maxAfter) : lowered);
+      const after = Math.max(HUMANITY_MIN, record.total > 0 || paid ? Math.min(lowered, maxAfter) : lowered);
       this.writeCharacterHumanity(characterId, character.data, after);
 
       return {
@@ -1090,19 +1169,34 @@ export class InventoryService {
 
   /**
    * Uninstall one cyberware row and every option that depends on it, in one synchronous transaction
-   * (no await inside). Ids are bound, one placeholder each; they are never interpolated into SQL text.
+   * (no await inside). Every row keeps that its Humanity Loss was paid. #546: a Cyberarm with a working Quick Change
+   * Mount comes off whole, and uninstalling one that is off takes it apart.
    */
   uninstallCyberware(characterId: string, inventoryId: string): { uninstalled: InventoryItem[] } {
     return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
-      if (item.equipped !== 1) return { uninstalled: [] };
+      if (item.equipped !== 1) {
+        if (this.looseArmOf(characterId, item)?.arm === inventoryId) this.takeApart(characterId, inventoryId);
+        return { uninstalled: [] };
+      }
       const states = this.cyberwareStates(characterId);
       const ids = uninstallCascade(states, inventoryId);
-      this.breakArmDecks(characterId, armDeckSides(states, ids));
-      const placeholders = ids.map(() => '?').join(', ');
-      this.db.getDatabase()
-        .prepare(`UPDATE character_inventory SET equipped = 0, slot = NULL WHERE character_id = ? AND id IN (${placeholders})`)
-        .run(characterId, ...ids);
+      const side = states.find((s) => s.id === inventoryId)?.side ?? null;
+      const link: LooseArm | null = side !== null && comesOffWhole(states, inventoryId) ? { arm: inventoryId, side } : null;
+      const together = new Set(link ? wholeArm(states, inventoryId) : []);
+      if (link && armDeckSides(states, [...together]).length > 0) {
+        const deck = this.getInventory(characterId).find((r) => r.item_category === 'programs' && deckSide(r) === link.side);
+        const { in_cyberarm: _side, ...data } = (deck && parseJsonObject(deck.item_data)) ?? {};
+        if (deck) this.setItemData(characterId, deck.id, JSON.stringify({ ...data, [LOOSE_ARM_KEY]: link }));
+      }
+      this.breakArmDecks(characterId, armDeckSides(states, ids.filter((id) => !together.has(id))));
+      const takeOut = this.db.getDatabase()
+        .prepare('UPDATE character_inventory SET equipped = 0, slot = NULL, item_data = ? WHERE character_id = ? AND id = ?');
+      for (const id of ids) {
+        const json = this.ownedCyberwareRow(characterId, id).item_data;
+        const data = parseJsonObject(json);
+        takeOut.run(data ? withLooseArm(JSON.stringify({ ...data, [HL_PAID_KEY]: true }), together.has(id) ? link : null) : json, characterId, id);
+      }
       const select = this.db.getDatabase()
         .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?');
       return { uninstalled: ids.map(id => select.get(id, characterId) as InventoryItem) };
@@ -1283,9 +1377,9 @@ export class InventoryService {
     return row;
   }
 
-  private setItemData(characterId: string, inventoryId: string, data: object): void {
+  private setItemData(characterId: string, inventoryId: string, data: object | string): void {
     this.db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
-      .run(JSON.stringify(data), inventoryId, characterId);
+      .run(typeof data === 'string' ? data : JSON.stringify(data), inventoryId, characterId);
   }
 
   /**
@@ -1802,6 +1896,8 @@ export class InventoryService {
         const place = item.item_category === 'programs' && item.item_data !== null
           ? clonedProgram({ ...item, item_data: item.item_data }, items, idOf, fromId, toId) : { item_data: withoutRepair(item.item_data), equipped: item.equipped };
         if (!place) return; // held by a Backup Drive that does not come along
+        const link = place.item_data === null ? null : readLooseArm(place.item_data);
+        if (link) place.item_data = withLooseArm(place.item_data!, idOf.has(link.arm) ? { ...link, arm: idOf.get(link.arm)! } : null);
         insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);
       });
 

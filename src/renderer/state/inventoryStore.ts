@@ -77,10 +77,8 @@ interface InventoryState {
   uninstallProgram: (characterId: string, inventoryId: string) => Promise<void>;
   /** Server-held Humanity Loss roll before install (#292); the server keeps it until install or expiry. */
   hlRoll: (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => Promise<HlRollResult>;
-  /** Server-validated cyberware install (#288) with the Humanity Loss choice (#292); refetches the inventory afterwards. */
-  installCyberware: (
-    characterId: string, inventoryId: string, side?: 'left' | 'right', choice?: 'roll' | 'average', host?: string,
-  ) => Promise<HlInstallSummary>;
+  /** Server-validated cyberware install (#288) with the Humanity Loss the server rolled (#292, #546); refetches the inventory afterwards. */
+  installCyberware: (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => Promise<HlInstallSummary>;
   /** Humanity Loss therapy (#292); refetches the inventory and balance afterwards. */
   therapy: (characterId: string, kind: TherapyKind) => Promise<HumanityTherapyResult>;
   /** Uninstalls the item and its cascaded options (#288); refetches the inventory afterwards. */
@@ -263,14 +261,11 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     }
   },
 
-  installCyberware: async (
-    characterId: string, inventoryId: string, side?: 'left' | 'right', choice?: 'roll' | 'average', host?: string,
-  ) => {
+  installCyberware: async (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => {
     let res: { installed: InventoryItem; humanity: HlInstallSummary };
     try {
-      const body: { side?: 'left' | 'right'; choice?: 'roll' | 'average'; host?: string } = {};
+      const body: { side?: 'left' | 'right'; host?: string } = {};
       if (side) body.side = side;
-      if (choice) body.choice = choice;
       if (host !== undefined) body.host = host;
       res = await apiClient.post<{ installed: InventoryItem; humanity: HlInstallSummary }>(
         `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/install`,

@@ -21,6 +21,15 @@ import {
 
 const router = Router();
 
+/** #546: a cyberware change; in a campaign a chip or a Cyberarm on a Quick Change Mount takes the Turn's Action in combat. */
+async function withItsAction<T>(
+  svc: ServiceRequest['services'], characterId: string, inventoryId: string, change: 'install' | 'uninstall', act: () => T,
+): Promise<T> {
+  const takes = (): boolean => svc.inventoryService.takesAnAction(characterId, inventoryId, change);
+  const campaignId = svc.inventoryService.campaignOf(characterId);
+  return campaignId !== null && takes() ? svc.netrunningService.changeCyberware(campaignId, characterId, takes, act) : act();
+}
+
 // ── Balance ──────────────────────────────────────────────────────────────────
 
 // GET /api/inventory/:characterId/balance
@@ -112,14 +121,13 @@ router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request,
     if (!validateCyberwareInstall(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareInstall.errors));
     }
-    const { side, choice, host } = req.body as { side?: 'left' | 'right'; choice?: 'roll' | 'average'; host?: string };
+    const { side, host } = req.body as { side?: 'left' | 'right'; host?: string };
     const svc = (req as ServiceRequest).services;
     const injuries = await svc.combatService.injuriesOf(req.params.characterId);
     // Last await before the install: a run that starts meanwhile is seen.
     await svc.combatService.assertNoSurgeryInRun(req.params.characterId);
-    const { campaignId, ...result } = svc.inventoryService.installCyberware(
-      req.params.characterId, req.params.inventoryId, side, choice, host, injuries,
-    );
+    const { campaignId, ...result } = await withItsAction(svc, req.params.characterId, req.params.inventoryId, 'install', () =>
+      svc.inventoryService.installCyberware(req.params.characterId, req.params.inventoryId, side, host, injuries));
     await mirrorSheet(svc, campaignId);
     res.json(result);
   } catch (error) { next(error); }
@@ -186,7 +194,8 @@ router.post('/:characterId/cyberware/:inventoryId/uninstall', async (req: Reques
     }
     const svc = (req as ServiceRequest).services;
     await svc.combatService.assertNoSurgeryInRun(req.params.characterId);
-    const result = svc.inventoryService.uninstallCyberware(req.params.characterId, req.params.inventoryId);
+    const result = await withItsAction(svc, req.params.characterId, req.params.inventoryId, 'uninstall', () =>
+      svc.inventoryService.uninstallCyberware(req.params.characterId, req.params.inventoryId));
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
     res.json(result);
   } catch (error) { next(error); }

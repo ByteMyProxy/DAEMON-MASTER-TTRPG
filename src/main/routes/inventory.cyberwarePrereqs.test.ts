@@ -5,9 +5,10 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
 import path from 'path';
-import { app, gameDataService } from '../server.js';
+import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { postInstallAverage } from '../services/inventory/__fixtures__/installAverage.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -57,7 +58,7 @@ const installUrl = (c: string, i: string) => `/api/inventory/${c}/cyberware/${i}
 const rollUrl = (c: string, i: string) => `/api/inventory/${c}/cyberware/${i}/hl-roll`;
 
 async function install(c: string, i: string, body: Record<string, unknown>) {
-  return request(app).post(installUrl(c, i)).send({ choice: 'average', ...body });
+  return postInstallAverage(app, db.getDatabase(), installUrl(c, i), body);
 }
 
 function expectFixed(res: request.Response, text: string): void {

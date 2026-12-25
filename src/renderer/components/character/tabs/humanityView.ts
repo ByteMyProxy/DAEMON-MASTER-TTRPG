@@ -94,14 +94,10 @@ export function pieceHlLabel(itemData: unknown, catalogHl: unknown): { hl: numbe
 
 export interface HlOptionView { amount: number; after: number; empAfter: number }
 
-export interface HlChoiceView {
-  expr: string;
-  blocked: boolean;
-  /** 'Humanity Loss 2d6: 3 + 4 = 7 (average 7)'; null when the roll is blocked. */
-  rollText: string | null;
+export interface HlRollView extends HlOptionView {
+  /** 'Humanity Loss 2d6: 3 + 4 = 7' */
+  rollText: string;
   empBefore: number;
-  roll: HlOptionView | null;
-  average: HlOptionView;
 }
 
 function option(current: number, amount: number, baseEmp: number): HlOptionView {
@@ -109,26 +105,19 @@ function option(current: number, amount: number, baseEmp: number): HlOptionView 
   return { amount, after, empAfter: loweredEmp(baseEmp, after) };
 }
 
-/** The roll-or-average choice for a dice-HL hl-roll answer, at the current Humanity (EMP never above `baseEmp`). */
-export function hlChoiceView(
+/** What installing takes for a rolled Humanity Loss, at the current Humanity (EMP never above `baseEmp`). */
+export function hlRollView(
   roll: Extract<HlRollResult, { needs_choice: true }>,
   current: number,
   baseEmp: number,
-): HlChoiceView {
-  const average = option(current, roll.average, baseEmp);
-  if ('roll_blocked' in roll) {
-    return { expr: roll.expr, blocked: true, rollText: null, empBefore: loweredEmp(baseEmp, current), roll: null, average };
-  }
+): HlRollView {
   const divisor = parseHumanityLoss(roll.expr)?.dice?.divisor ?? 1;
   const sum = roll.dice.join(' + ');
   const shown = divisor > 1 ? `${roll.dice.length > 1 ? `(${sum})` : sum} / ${divisor} rounded up` : sum;
   return {
-    expr: roll.expr,
-    blocked: false,
-    rollText: `Humanity Loss ${roll.expr}: ${shown} = ${roll.total} (average ${roll.average})`,
+    rollText: `Humanity Loss ${roll.expr}: ${shown} = ${roll.total}`,
     empBefore: loweredEmp(baseEmp, current),
-    roll: option(current, roll.total, baseEmp),
-    average,
+    ...option(current, roll.total, baseEmp),
   };
 }
 

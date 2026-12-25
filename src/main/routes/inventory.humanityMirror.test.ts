@@ -10,6 +10,7 @@ import path from 'path';
 import { app, db, gameDataService, campaignManager } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { postInstallAverage } from '../services/inventory/__fixtures__/installAverage.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -70,7 +71,7 @@ describe('campaign character mirror (#292)', () => {
     const { campaignId, rowId } = await campaignWithCharacter();
     const item = await buy(rowId);
     expect((await request(app).post(`/api/inventory/${rowId}/cyberware/${item}/hl-roll`).send({})).status).toBe(200);
-    const res = await request(app).post(`/api/inventory/${rowId}/cyberware/${item}/install`).send({ choice: 'average' });
+    const res = await postInstallAverage(app, db.getDatabase(), `/api/inventory/${rowId}/cyberware/${item}/install`);
     expect(res.status).toBe(200);
     expect(res.body.humanity.humanity_after).toBe(33);
     expect(res.body).not.toHaveProperty('campaignId');
@@ -86,7 +87,7 @@ describe('campaign character mirror (#292)', () => {
     const item = await buy(rowId);
     vi.spyOn(campaignManager, 'mirrorCharacterSheet').mockRejectedValueOnce(new Error('disk'));
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const res = await request(app).post(`/api/inventory/${rowId}/cyberware/${item}/install`).send({ choice: 'average' });
+    const res = await postInstallAverage(app, db.getDatabase(), `/api/inventory/${rowId}/cyberware/${item}/install`);
     expect(res.status).toBe(200);
     const lines = errors.mock.calls.map(c => c.map(String).join(' '));
     expect(lines).toContain('[inventory] world-state character mirror failed');

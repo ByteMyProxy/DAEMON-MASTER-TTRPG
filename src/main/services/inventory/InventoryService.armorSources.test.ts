@@ -14,6 +14,7 @@ import {
   SYNTHETIC_CORE, SYN_CYBER_SINGLE, SYN_SHIELD, synKey, writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+import { installAverage } from './__fixtures__/installAverage.js';
 
 const armorRow = (name: string, sp: number, covers: string[], extra: Record<string, unknown> = {}) => ({
   name, sp, penalty: 0, covers, cost: 50, availability: 'premium', description: '[EXAMPLE] invented armor.', ...extra,
@@ -206,7 +207,7 @@ describe('InventoryService armor sources (#270)', () => {
   it('installCyberware and cloneInventory keep current_sp', () => {
     const c = insertCharacter();
     const skin = insertRow(c, { category: 'cyberware', row: SKIN, data: { name: SKIN.name, current_sp: 3 }, equipped: 0 });
-    svc.installCyberware(c, skin, undefined, 'average');
+    installAverage(svc, c, skin);
     expect(data(skin).current_sp).toBe(3);
     expect(sourceSummary(c)).toEqual([{ name: SKIN.name, kind: 'cyberware', covers: ['head', 'body'], current: 3, max: 7 }]);
     const to = insertCharacter();
