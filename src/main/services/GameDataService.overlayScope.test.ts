@@ -242,3 +242,30 @@ describe('overlay precedence: lifepath table owner and core raw program names (F
     expect(byId(store, c.id).stale_reason).toBe('invalid_item');
   });
 });
+
+describe('chips of an older file (#547)', () => {
+  const chip = (name: string, more: Row = {}) => ({ name, type: 'neuralware', humanity_loss: '0', cost: 30, description: '[EXAMPLE]', install: 'mall', ...more });
+  const FILE = { 'cyberpunk-red': { cyberware: [chip('Memory Chip'), chip('Skill Chip', { notes: '30eb (Cheap) or 1,200eb (Dear), dearer with (x2).' })] } };
+  const named = (svc: GameDataService, name: string) => rows(svc, 'cyberware').find(r => r.name === name);
+
+  it('loads with the socket rule and both prices', () => {
+    const { svc } = setup({ expansions: FILE });
+    svc.init();
+    expect(named(svc, 'Memory Chip')).toMatchObject({ chipware: true, requires: 'Chipware Socket', source: 'cyberpunk-red' });
+    expect(named(svc, 'Skill Chip')).toMatchObject({ cost: 30, requires: 'Chipware Socket' });
+    expect(named(svc, 'Skill Chip (x2)')).toMatchObject({ cost: 1200, requires: 'Chipware Socket', source: 'cyberpunk-red' });
+    const again = setup({ expansions: { 'cyberpunk-red': { cyberware: rows(svc, 'cyberware') } } }).svc;
+    again.init();
+    expect(rows(again, 'cyberware')).toEqual(rows(svc, 'cyberware'));
+  });
+
+  it('an approved whole row without the rule still gets it, and a removed second price stays removed', () => {
+    const { svc, store } = setup({ expansions: FILE });
+    upsert(store, 'cyberpunk-red', 'cyberware', 'Memory Chip', chip('Memory Chip', { cost: 40 }));
+    remove(store, 'cyberpunk-red', 'cyberware', 'Skill Chip (x2)');
+    svc.init();
+    expect(named(svc, 'Memory Chip')).toMatchObject({ cost: 40, chipware: true, requires: 'Chipware Socket' });
+    expect(named(svc, 'Skill Chip')).toBeDefined();
+    expect(named(svc, 'Skill Chip (x2)')).toBeUndefined();
+  });
+});

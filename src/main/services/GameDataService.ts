@@ -4,6 +4,7 @@ import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
 import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, NetArchitectureRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
+import { requireSockets, splitChipTiers } from '../../shared/data/chipRows.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
 import { RESERVED_SOURCE_NAMES } from '../../shared/data/reservedSourceNames.js';
@@ -229,7 +230,8 @@ export class GameDataService {
             console.warn(`[GameDataService] Skipped ${catSkipped} invalid ${key} items from ${sourceName} (failed category validation)`);
           }
           if (sourceName === CORE_SLUG) coreValidCount[key] += catValid.length;
-          base[key].push(...catValid);
+          // #547: files written before it have chips without a socket rule and one price for the Skill Chip.
+          base[key].push(...(key === 'cyberware' ? splitChipTiers(requireSockets(catValid)) : catValid));
         }
       } catch (err) {
         console.warn(`[GameDataService] Failed to load expansion ${path.basename(filePath)}:`, err); // nosemgrep: unsafe-formatstring
@@ -280,6 +282,7 @@ export class GameDataService {
     // Apply correction overlay: re-apply active admin corrections.
     if (this.correctionStore) {
       this.applyOverlay(base, scope);
+      base.cyberware = requireSockets(base.cyberware); // #547: an upsert replaces the whole row
     }
 
     this.cache = base;

@@ -1,4 +1,5 @@
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, type CatalogCategory } from '../../shared/types/gamedata.js';
+import { lacksChipTier } from '../../shared/data/chipRows.js';
 import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
@@ -61,6 +62,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `item-repair` (Core Rulebook only) when the metadata has no own entry for it (#495, UPGRADE_VERSION 15). No LLM call.
  * - `skills` (Core Rulebook only) when fewer than half of its rows say what each Base level can do (#499, UPGRADE_VERSION
  *   16: descriptions came from the book's short list).
+ * - `cyberware` (Core Rulebook only) when it has a Skill Chip row and neither a second one for (x2) Skills nor a text to
+ *   read its price from (#547, UPGRADE_VERSION 17).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -109,6 +112,8 @@ export function upgradeCategories(
   const skills = rows('skills').filter(isRecord);
   const complete = skills.filter(r => { const d = own(r, 'description'); return typeof d === 'string' && hasBaseGuidance(d); });
   if (sourceName === CORE_SLUG && skills.length > 0 && complete.length * 2 < skills.length) needs.add('skills');
+  const cyberware = rows('cyberware');
+  if (sourceName === CORE_SLUG && lacksChipTier(cyberware)) needs.add('cyberware');
   const net = rows('net-architecture');
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'net-architecture')
     || (net.length > 0 && !['active', 'price-floors'].every(kind => net.some(r => isRecord(r) && own(r, 'kind') === kind))))) needs.add('net-architecture');
