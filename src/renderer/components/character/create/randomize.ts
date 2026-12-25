@@ -5,6 +5,7 @@ import {
 } from '@shared/data/creationRules';
 import { STAT_NAMES, getSkillCostMultiplier } from './wizardState';
 import { skillCreationCost } from './compliance';
+import { isSpecialisationBase } from '@shared/rules/improvement';
 import { secureRandomInt } from './diceUtils';
 
 /**
@@ -73,6 +74,7 @@ export function randomizeSkills(
   const unlockedSkills: CharacterSkill[] = [];
   for (const skill of result) {
     if ((keepLanguage && skill.name === freeLanguage) || locks[skill.name]) continue;
+    if (minimum === 0 && isSpecialisationBase(skill.name)) continue; // #496: no levels without a specialty
     skill.level = Math.max(minimum, creationSkillFloor(skill.name, freeLanguage));
     unlockedSkills.push(skill);
   }

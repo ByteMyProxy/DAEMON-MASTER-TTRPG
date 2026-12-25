@@ -60,6 +60,15 @@ describe('planRollNow (#471)', () => {
     expect(block).toMatchObject({ total: 18, stat: 8, skill: 4, hit: true, dv: 13 });
   });
 
+  it('a bare specialty skill: the one on the sheet, refused with several, level 0 with none (#496)', () => {
+    const planFor = (skills: object[]) => planRollNow(req('{"label":"[EXAMPLE] Read","skill":"Language","dv":13}'), { ...CHAR, skills } as unknown as RollNowCharacter, MAP);
+    const lang = (name: string, level: number) => ({ name, level, stat: 'INT' });
+    expect(planFor([lang('Language (LangA)', 4), lang('Language (LangB)', 0)])).toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 4 });
+    expect(planFor([lang('Language (LangA)', 4), lang('Language (LangB)', 1)])).toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.WHICH_SPECIALTY });
+    expect(planFor([lang('Language (LangA)', 4), lang('Language', 2)])).toMatchObject({ skillLevel: 2 });
+    expect(planFor([])).toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 0 });
+  });
+
   it('skill only: the linked STAT (not 0)', () => {
     const plan = planRollNow(req('{"label":"[EXAMPLE] Spot","skill":"Perception"}'), CHAR, MAP);
     expect(plan).toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 5 });

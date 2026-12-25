@@ -764,6 +764,7 @@ app.patch('/api/campaigns/*/intel*', writeRateLimit);
 app.post('/api/campaigns/*/ip/moments', writeRateLimit);
 app.post('/api/campaigns/*/ip/award', writeRateLimit);
 app.post('/api/campaigns/*/ip/spend', writeRateLimit);
+app.post('/api/campaigns/*/ip/name-skill', writeRateLimit);
 app.get('/api/campaigns/*/ip*', readRateLimit);
 app.post('/api/campaigns/*/beats', writeRateLimit);
 app.get('/api/campaigns/*/beats', readRateLimit);

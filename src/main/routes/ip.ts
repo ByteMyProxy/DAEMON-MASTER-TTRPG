@@ -100,6 +100,23 @@ router.post('/:campaignId/ip/spend', async (req: Request, res: Response, next: N
   } catch (error) { next(error); }
 });
 
+// POST /:campaignId/ip/name-skill -- a stored bare specialty skill gets its name (#496)
+router.post('/:campaignId/ip/name-skill', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.campaignId)) throw new ValidationError('Invalid campaign ID format');
+    const { skill_name, specialisation } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof skill_name !== 'string' || skill_name.length < 1 || skill_name.length > 200) {
+      throw new ValidationError('skill_name must be a string of 1-200 characters');
+    }
+    if (typeof specialisation !== 'string' || specialisation.length < 1 || specialisation.length > 200) {
+      throw new ValidationError('specialisation must be a string of 1-200 characters');
+    }
+    await svc.ipService.nameSkill(req.params.campaignId, skill_name, specialisation);
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
 // GET /:campaignId/ip/history -- paginated earn+spend log
 router.get('/:campaignId/ip/history', async (req: Request, res: Response, next: NextFunction) => {
   try {

@@ -9,6 +9,7 @@ import {
   normSkillName,
   skillIpCostOrNull,
   skillMultiplier,
+  specialisationPrompt,
 } from '@shared/rules/improvement';
 import { buildSkillRows, spendPayload } from './skillRows';
 import type { SkillRow } from './skillRows';
@@ -71,6 +72,21 @@ export function SkillsTab({ character }: SkillsTabProps) {
     } catch (err) {
       setUpgradeError(err instanceof Error ? err.message : 'Failed to upgrade skill');
       return false;
+    } finally {
+      setUpgrading(null);
+    }
+  }
+
+  /** #496: an older bare skill (`Science`) gets its specialty; free, the level stays. */
+  async function handleName(skill: SkillRow, specialisation: string) {
+    if (!campaignId) return;
+    setUpgrading(skill.key);
+    setUpgradeError(null);
+    try {
+      await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/ip/name-skill`, { skill_name: skill.spendName, specialisation });
+      await useCharacterStore.getState().fetchCharacter(campaignId);
+    } catch (err) {
+      setUpgradeError(err instanceof Error ? err.message : 'Failed to name the skill');
     } finally {
       setUpgrading(null);
     }
@@ -147,7 +163,7 @@ export function SkillsTab({ character }: SkillsTabProps) {
               value={specText}
               onChange={(e) => setSpecText(e.target.value)}
               maxLength={100}
-              placeholder="e.g. Japanese, Karate"
+              placeholder={specialisationPrompt(chosenBase)}
               aria-label="Specialisation"
               className="flex-1 min-w-0 text-[10px] bg-[#0d1e2e] border border-[#1a2a3a] text-[#a8c4d4] px-1 py-0.5"
               style={{ fontFamily: "'JetBrains Mono', monospace" }}
@@ -227,6 +243,13 @@ export function SkillsTab({ character }: SkillsTabProps) {
                         )}
                       </span>
 
+                      {skill.unnamed && campaignId && (
+                        <NameField
+                          base={skill.spendName} held={character.skills} busy={upgrading !== null}
+                          onName={(text) => void handleName(skill, text)}
+                        />
+                      )}
+
                       {/* 10-pip level bar */}
                       <div className="flex gap-[2px] flex-shrink-0">
                         {Array.from({ length: 10 }).map((_, i) => (
@@ -271,5 +294,32 @@ export function SkillsTab({ character }: SkillsTabProps) {
         );
       })}
     </div>
+  );
+}
+
+function NameField({ base, held, busy, onName }: { base: string; held: unknown; busy: boolean; onName: (text: string) => void }) {
+  const [text, setText] = useState('');
+  const name = buildSpecialisedName(base.trim(), text, held);
+  return (
+    <>
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        maxLength={100}
+        placeholder={specialisationPrompt(base)}
+        aria-label={`${base}: ${specialisationPrompt(base)}`}
+        className="flex-1 min-w-0 text-[10px] bg-[#0d1e2e] border border-[#1a2a3a] text-[#a8c4d4] px-1 py-0.5"
+        style={{ fontFamily: "'JetBrains Mono', monospace" }}
+      />
+      <button
+        disabled={!name || busy}
+        onClick={() => onName(text.trim())}
+        title={name ? `Name it ${name}; the level stays` : 'Letters, digits, spaces, apostrophes and hyphens (1-100); not a skill you already have'}
+        className="text-[9px] px-1 py-0.5 border border-[#00f0ff]/40 text-[#00f0ff] disabled:opacity-20 disabled:cursor-not-allowed hover:bg-[#00f0ff]/10 transition-colors flex-shrink-0"
+        style={{ fontFamily: "'Rajdhani', sans-serif" }}
+      >
+        Name
+      </button>
+    </>
   );
 }

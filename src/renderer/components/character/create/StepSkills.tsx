@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { ChevronDown, ChevronRight, Search, Minus, Plus, Lock, Unlock } from 'lucide-react';
+import { ChevronDown, ChevronRight, Search, Minus, Plus, Lock, Unlock, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -12,6 +12,8 @@ import {
   CREATION_MAX_SKILL_LEVEL,
   getSkillCostMultiplier,
   nextSkillLevel,
+  removableSpecialty,
+  specialtyRoom,
 } from './wizardState';
 import { freeLanguageName } from '@shared/data/culturalOrigin';
 import { creationSkillFloor } from '@shared/data/creationRules';
@@ -20,7 +22,9 @@ import { mergeSkills, needsFullSkillList } from './mergeSkills';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
-import { characterSkillName } from '@shared/rules/improvement';
+import {
+  SPECIALISATION_BASES, buildSpecialisedName, characterSkillName, isSpecialisationBase, normSkillName, parseSpecialised, specialisationPrompt,
+} from '@shared/rules/improvement';
 import type { StepProps } from './WizardShell';
 import type { CharacterSkill } from '@shared/types/character';
 import type { Skill } from '@shared/types/gamedata';
@@ -97,6 +101,19 @@ function applyFilterGroup(filters: SearchFilter[], matchFn: (f: SearchFilter) =>
   return true;
 }
 
+/** The row of a skill learned per specialty that only adds specialties. */
+const isAddRow = (skill: CharacterSkill): boolean => skill.level === 0 && isSpecialisationBase(skill.name);
+
+/** #496: the specialties of a skill together, at the place of the first, their add row last. */
+function besideTheirBase(skills: CharacterSkill[]): CharacterSkill[] {
+  const families = new Map<string, CharacterSkill[]>();
+  for (const s of skills) {
+    const key = normSkillName(parseSpecialised(s.name)?.base ?? s.name);
+    families.set(key, [...(families.get(key) ?? []), s]);
+  }
+  return [...families.values()].flatMap((f) => [...f.filter((s) => !isAddRow(s)), ...f.filter(isAddRow)]);
+}
+
 export function StepSkills({ state, dispatch, warnings }: StepProps) {
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(
     new Set(Object.keys(CATEGORY_LABELS))
@@ -151,8 +168,16 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
     // F1: null-prototype map — catalog strings are used as keys
     const groups = Object.create(null) as Record<string, CharacterSkill[]>;
 
-    mergedSkills.forEach((charSkill) => {
-      const jsonSkill = categoryMap.get(charSkill.name);
+    // #496: every skill learned per specialty has one row to add a specialty; Language and Local Expert show in the
+    // catalog list as their Basic Skill, so theirs is added here.
+    const held = new Set(mergedSkills.map((s) => normSkillName(s.name)));
+    const adders = SPECIALISATION_BASES.flatMap((base): CharacterSkill[] => {
+      const row = catalogSkills.find((s) => normSkillName(s.name) === normSkillName(base));
+      return row && !held.has(normSkillName(base)) ? [{ name: row.name, level: 0, stat: row.stat }] : [];
+    });
+
+    [...mergedSkills, ...adders].forEach((charSkill) => {
+      const jsonSkill = categoryMap.get(charSkill.name) ?? categoryMap.get(parseSpecialised(charSkill.name)?.base ?? '');
       const category = jsonSkill?.category || 'education';
 
       if (!groups[category]) {
@@ -161,6 +186,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
       groups[category].push(charSkill);
     });
 
+    for (const category of Object.keys(groups)) groups[category] = besideTheirBase(groups[category]);
     return groups;
   }, [catalogSkills, mergedSkills]);
 
@@ -270,6 +296,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
   const canIncrement = (skill: CharacterSkill) => {
     return (
       skill.level < CREATION_MAX_SKILL_LEVEL &&
+      !isSpecialisationBase(skill.name) &&
       !isFieldLocked(state, skill.name) &&
       pointsRemaining >= getSkillCostMultiplier(skill.name)
     );
@@ -395,7 +422,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                       <ChevronRight className="w-4 h-4 text-text-muted" />
                     )}
                     <span className="font-semibold text-sm">
-                      {label} ({skills.length})
+                      {label} ({skills.filter((s) => !isAddRow(s)).length})
                     </span>
                     {allLocked && (
                       <Badge variant="outline" className="text-xs text-neon-cyan border-neon-cyan/50">
@@ -423,7 +450,11 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                     {skills.map((skill, rowIndex) => {
                       const statVal = getStatValue(skill.stat);
                       const total = statVal + skill.level;
-                      const description = skillDescriptions.get(skill.name);
+                      const description = skillDescriptions.get(skill.name) ?? skillDescriptions.get(parseSpecialised(skill.name)?.base ?? '');
+                      const bare = isSpecialisationBase(skill.name);
+                      if (isAddRow(skill)) {
+                        return <SpecialtyRow key={skill.name} skill={skill} description={description} skills={state.character.skills ?? []} dispatch={dispatch} />;
+                      }
                       const isLastInGroup = rowIndex === skills.length - 1;
 
                       return (
@@ -436,6 +467,15 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                             <span className="text-sm truncate" title={description}>
                               {skill.name}
                             </span>
+                            {bare && <SpecialtyField base={skill.name} stat={skill.stat} label="Name" skills={state.character.skills ?? []} dispatch={dispatch} />}
+                            {removableSpecialty(skill) && (
+                              <Button
+                                variant="ghost" size="sm" className="h-7 w-7 p-0" aria-label={`Remove ${skill.name}`}
+                                onClick={() => dispatch({ type: 'REMOVE_SPECIALISED', name: skill.name })}
+                              >
+                                <X className="w-3 h-3" />
+                              </Button>
+                            )}
                             {isBasicSkill(skill.name) && (
                               <Badge variant="outline" className="text-xs flex-shrink-0">
                                 Basic
@@ -483,6 +523,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                             <Button
                               variant="ghost"
                               size="sm"
+                              aria-label={`Lower ${skill.name}`}
                               onClick={() => handleSkillChange(skill.name, -1)}
                               disabled={!canDecrement(skill)}
                               className="h-7 w-7 p-0"
@@ -493,6 +534,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                             <Button
                               variant="ghost"
                               size="sm"
+                              aria-label={`Raise ${skill.name}`}
                               onClick={() => handleSkillChange(skill.name, 1)}
                               disabled={!canIncrement(skill)}
                               className="h-7 w-7 p-0"
@@ -517,5 +559,49 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
           })}
       </div>
     </div>
+  );
+}
+
+type SpecialtyProps = { skills: CharacterSkill[]; dispatch: StepProps['dispatch'] };
+
+/** #496: the row of a skill that is learned per specialty; each added specialty is a skill of its own (Core PDF p.83-84). */
+function SpecialtyRow({ skill, description, ...rest }: SpecialtyProps & { skill: CharacterSkill; description?: string }) {
+  return (
+    <div className="flex items-center gap-2 px-4 py-2" data-specialty={skill.name}>
+      <span className="text-sm text-text-muted" title={description}>{skill.name}:</span>
+      <SpecialtyField base={skill.name} stat={skill.stat} label="Add" {...rest} />
+    </div>
+  );
+}
+
+function SpecialtyField({ base, stat, label, skills, dispatch }: SpecialtyProps & { base: string; stat: CharacterSkill['stat']; label: 'Add' | 'Name' }) {
+  const [draft, setDraft] = useState('');
+  const text = draft.trim();
+  const name = buildSpecialisedName(base, text, skills);
+  const full = label === 'Add' && !specialtyRoom(skills);
+  const submit = () => {
+    if (!name || full) return;
+    dispatch({ type: 'ADD_SPECIALISED', base, specialisation: text, stat });
+    setDraft('');
+  };
+  return (
+    <>
+      <Input
+        value={draft}
+        maxLength={60}
+        aria-label={`${base}: ${specialisationPrompt(base)}`}
+        placeholder={specialisationPrompt(base)}
+        className="h-7 w-[22rem] max-w-full"
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }}
+      />
+      <Button variant="outline" size="sm" className="h-7" disabled={!name || full} aria-label={`${label} ${base} specialty`} onClick={submit}>{label}</Button>
+      {text !== '' && !name && (
+        <span className="text-xs text-warning">
+          {buildSpecialisedName(base, text, []) ? 'Already on the list' : 'Letters, numbers, spaces, - and \' only'}
+        </span>
+      )}
+      {full && <span className="text-xs text-warning">The skill list is full</span>}
+    </>
   );
 }

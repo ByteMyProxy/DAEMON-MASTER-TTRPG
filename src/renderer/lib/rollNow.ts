@@ -8,7 +8,7 @@
  * 3. Role ability (roleAbilityName, rank integer 0-10): a server check with the rank and no STAT (#652).
  * 4. Skill: the skill's linked STAT (catalog row, then sheet entry, Core PDF p.82) wins over a GM-named STAT; a
  *    skill with no usable linked STAT, or an unknown skill, uses the GM STAT at the sheet level (else 0); with no
- *    GM STAT it is refused. An opposed request (#493) goes along with a STAT, skill or role check only. A STAT-only request is a STAT check at level 0. Server checks go to POST /api/game/roll.
+ *    GM STAT it is refused. A bare `Science` takes the one specialty on the sheet; several are refused (#496). An opposed request (#493) goes along with a STAT, skill or role check only. A STAT-only request is a STAT check at level 0. Server checks go to POST /api/game/roll.
  */
 import { abilityIn } from '@shared/netrunning/programEffects';
 import type { InterfaceAbility } from '@shared/netrunning/programEffects';
@@ -16,7 +16,7 @@ import type { RollRequestBlock } from '@shared/types/chat';
 import type { RollModifier } from '@shared/dice/modifiers';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import { roleAbilityName } from '@shared/types/character';
-import { resolveCatalogSkill } from '@shared/rules/improvement';
+import { isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill } from '@shared/rules/improvement';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
 import { CPR_STATS } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
@@ -28,6 +28,7 @@ import { diceTrayRollBody, roleRollBody, validDv } from './diceTrayRoll';
 export const ROLL_NOW_ERRORS = {
   UNKNOWN_SKILL: 'Roll request names an unknown skill and no STAT',
   UNSUPPORTED_DICE: 'Roll request uses dice the app does not roll',
+  WHICH_SPECIALTY: 'The character has several specialties of this skill; the GM has to name one',
   OPPOSED_CHECK: 'Roll request names no STAT or skill for the player\'s side',
   NO_CHARACTER: 'No character in this campaign',
   NO_CAMPAIGN: 'Open a campaign to roll a skill check',
@@ -119,9 +120,14 @@ export function planRollNow(
   }
 
   const want = skillName.trim().toLowerCase();
-  const sheet = Array.isArray(char.skills)
-    ? char.skills.find((s) => typeof s?.name === 'string' && s.name.toLowerCase() === want)
-    : undefined;
+  const held = (Array.isArray(char.skills) ? char.skills : []).filter((s) => typeof s?.name === 'string');
+  let sheet = held.find((s) => s.name.toLowerCase() === want);
+  if (!sheet && isSpecialisationBase(skillName)) {
+    // #496: the sheet has the skill per specialty; the only one of its kind is meant
+    const own = held.filter((s) => isLevel(s.level) && s.level > 0 && normSkillName(parseSpecialised(s.name.trim())?.base ?? '') === want);
+    if (own.length > 1) return { kind: 'refused', error: ROLL_NOW_ERRORS.WHICH_SPECIALTY };
+    sheet = own[0];
+  }
   const skillLevel = sheet && isLevel(sheet.level) ? sheet.level : 0;
   const known = sheet !== undefined || resolveCatalogSkill(catalogMap, skillName) !== undefined;
   const linked = known ? linkedStat({ name: skillName, stat: sheet?.stat }, catalogMap) : undefined;

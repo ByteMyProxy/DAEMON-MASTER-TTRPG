@@ -8,7 +8,7 @@ import {
   BASIC_SKILLS, CREATION_BASIC_SKILL_MIN, CREATION_MAX_SKILL_LEVEL, CREATION_SKILL_POINTS,
 } from '@shared/data/creationRules';
 import { freeLanguageName } from '@shared/data/culturalOrigin';
-import { isSpecialisationBase, parseSpecialised } from '@shared/rules/improvement';
+import { isSpecialisationBase, parseSpecialised, specialisationPrompt } from '@shared/rules/improvement';
 import { ComplianceBadge } from './ComplianceBadge';
 import { creationEmp, skillCreationCost } from './compliance';
 import { useWizardCatalog } from './useWizardCatalog';
@@ -141,7 +141,7 @@ function ChooseOne({ base, name, dispatch }: { base: string; name: string; dispa
         maxLength={60}
         aria-label={`Which ${base}?`}
         aria-invalid={open}
-        placeholder={`Which ${base}?`}
+        placeholder={specialisationPrompt(base)}
         className="h-7 w-48"
         onChange={(e) => {
           setDraft(e.target.value);

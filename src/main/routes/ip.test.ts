@@ -314,3 +314,18 @@ describe('IP API - GET /history', () => {
     expect(res.body.lifetimeEarned).toBe(0);
   });
 });
+
+// #496 (Core PDF p.83-84): a stored bare specialty skill gets its name
+describe('IP API - POST /name-skill', () => {
+  const nameSkill = (id: string, body: object) => request(app).post(`/api/campaigns/${id}/ip/name-skill`).send(body);
+
+  it('refuses a bad campaign id and malformed fields, and answers 404 without a character', async () => {
+    const id = randomUUID();
+    expect((await nameSkill('not-a-uuid', { skill_name: 'Science', specialisation: 'Biology' })).status).toBe(400);
+    for (const body of [{}, { skill_name: 'Science' }, { skill_name: ['Science'], specialisation: 'Biology' },
+      { skill_name: 'Science', specialisation: 5 }, { skill_name: 'Science', specialisation: 'x'.repeat(201) }]) {
+      expect((await nameSkill(id, body)).status).toBe(400);
+    }
+    expect((await nameSkill(id, { skill_name: 'Science', specialisation: 'Biology' })).status).toBe(404);
+  });
+});

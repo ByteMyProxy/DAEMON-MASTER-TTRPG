@@ -665,6 +665,7 @@ describe('Character Library API - creation limits (#480)', () => {
     ['an (x2) skill under a name that hides its price', {
       skills: [...skills('Shoulder Arms', null), { name: 'Martial Arts (Kung.Fu)', level: 2, stat: 'DEX' }],
     }],
+    ['a bare specialty skill (#496)', { skills: [...skills('Shoulder Arms', null), { name: 'Science', level: 2, stat: 'INT' }] }],
     ['starting rank 5', { role_ability_rank: 5 }],
     ['starting rank 3', { role_ability_rank: 3 }],
   ])('%s -> the fixed 400, nothing stored', async (_label, broken) => {
@@ -684,6 +685,8 @@ describe('Character Library API - creation limits (#480)', () => {
   it('an (x2) skill paid twice and a raised free language are legal', async () => {
     const paid = [...skills('Shoulder Arms', null), { name: 'Martial Arts (Karate)', level: 1, stat: 'DEX' }];
     expect((await request(app).post('/api/characters').send({ data: { ...validCharacter, skills: paid } })).status).toBe(201);
+    const languages = ['LangA', 'LangB'].map((l) => ({ name: `Language (${l})`, level: 1, stat: 'INT' })); // #496
+    expect((await request(app).post('/api/characters').send({ data: { ...validCharacter, skills: [...skills('Shoulder Arms', null), ...languages] } })).status).toBe(201);
     const fluent = skills('Shoulder Arms', null).map((s) => (s.name === LANGUAGE ? { ...s, level: 6 } : s));
     expect((await request(app).post('/api/characters').send({ data: { ...validCharacter, skills: fluent } })).status).toBe(201);
   });
