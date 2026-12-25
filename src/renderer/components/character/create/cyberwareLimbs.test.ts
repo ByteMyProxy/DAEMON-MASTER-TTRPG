@@ -9,7 +9,7 @@ import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware } from '@shared/types/gamedata';
 import {
   blockCapacity, borgwareBlockReason, crossSlotsIn, cyberwarePrereqProblems, naturalLimbBlocked, naturalLimbOptions, optionCost,
-  optionsFor, rekeyIntoLimbOnAdd, rekeyNaturalOnRemove, usedSlotsIn,
+  optionsFor, rekeyIntoLimbOnAdd, rekeyNaturalOnRemove, usedSlotsIn, withoutSecondSpeedware,
 } from './cyberwareLimbs';
 import { initialWizardState, type WizardState } from './wizardState';
 
@@ -127,6 +127,26 @@ describe('over-full foundations (#704)', () => {
     const skin = (n: 0 | 1) => cw(skins[n].name);
     expect(problems(cw(gland.name), skin(0))).toBe(0);
     expect(problems(cw(gland.name), skin(0), skin(1))).toBe(1);
+  });
+});
+
+describe('only one Speedware (#548)', () => {
+  const nerve = row({ name: '[EXAMPLE] Nerve', type: 'neuralware', requires: 'Neural Link', description: 'Always-on Speedware. [EXAMPLE]' });
+  const coil = row({ name: '[EXAMPLE] Coil', type: 'neuralware', requires: 'Neural Link', description: 'Speedware. [EXAMPLE]' });
+  const catalog = [LINK, nerve, coil];
+  const speed = makeCyberwareLookup(catalog);
+  const link = cw('Neural Link');
+  const inLink = (name: string) => cw(name, { installed_in: 'Neural Link' });
+  const offered = (...c: CharacterCyberware[]) => withoutSecondSpeedware(catalog, c, speed).map((c) => c.name);
+
+  it('with one in the build the other is not offered', () => {
+    expect(offered(link)).toEqual(['Neural Link', nerve.name, coil.name]);
+    expect(offered(link, inLink(coil.name))).toEqual(['Neural Link', coil.name]);
+  });
+
+  it('a build with two is a problem', () => {
+    expect(cyberwarePrereqProblems(stateWith([link, inLink(nerve.name)]), speed)).toBe(0);
+    expect(cyberwarePrereqProblems(stateWith([link, inLink(nerve.name), inLink(coil.name)]), speed)).toBe(1);
   });
 });
 

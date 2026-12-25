@@ -328,6 +328,8 @@ export interface InitiativeInput {
   playerArmorPenalty?: number;
   /** #494: points of Luck the player spends; refused unless their row is rolled now. */
   playerLuck?: number;
+  /** #548: what the character's Speedware adds now. */
+  playerSpeedware?: RollModifier;
 }
 
 export class EncounterService {
@@ -669,6 +671,7 @@ export class EncounterService {
       rows.forEach((row, i) => this.rollOne(
         state, row, refs[i] as number, row.kind === 'player' ? playerTerms : [], rng, registry,
         row.kind === 'player' ? input.playerArmorPenalty : readArmorPenalty(row.armor_penalty),
+        row.kind === 'player' ? input.playerSpeedware : undefined,
       ));
       this.settleAndWrite(state, (id) => {
         const v = this.views(state).find((x) => x.id === id);
@@ -788,9 +791,9 @@ export class EncounterService {
   /** Roll one row's Initiative and write it (scoped by encounter id). Bounds are checked before the UPDATE. */
   private rollOne(
     state: TurnState, row: CombatantRow, ref: number, terms: readonly RollModifier[], rng: RngFn, registry: ModifierRegistry,
-    armorPenalty?: number,
+    armorPenalty?: number, speedware?: RollModifier,
   ): void {
-    const applied = buildAppliedModifiers('initiative', { combatant: toView(row) }, terms, registry);
+    const applied = buildAppliedModifiers('initiative', { combatant: toView(row), speedware }, terms, registry);
     const pool = rollPool(ref, 0, sumModifiers(applied), rng);
     if (!isInitiativeValue(pool.total)) throw new Error(INITIATIVE_OUT_OF_RANGE);
     const record: InitiativeRoll = { ref, d10: pool.d10Roll, applied_modifiers: applied, tie_breaks: [] };

@@ -650,6 +650,17 @@ router.post('/clear-jam', async (req: Request, res: Response, next: NextFunction
   }
 });
 
+// #548: switches the character's Speedware on, a Meat Action. The body is the campaign only.
+router.post('/speedware', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const { campaign_id } = req.body as Record<string, unknown>;
+    res.json(await svc.netrunningService.activateSpeedware(validateCampaignId(campaign_id)));
+  } catch (error) {
+    next(error);
+  }
+});
+
 // 7. POST /death-save - Death save
 router.post('/death-save', async (req: Request, res: Response, next: NextFunction) => {
   try {

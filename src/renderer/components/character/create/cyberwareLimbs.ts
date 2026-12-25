@@ -3,7 +3,7 @@
  * rules (`CyberwareLookup`), so the wizard counts slots and hosts the way the server's install engine does.
  */
 import {
-  countByMeaning, fitsFoundation, foundationCapacity, limbKindOf, needsMet, optionSlotCost, readChosenCyberware,
+  countByMeaning, fitsFoundation, foundationCapacity, hasSpeedware, limbKindOf, needsMet, optionSlotCost, readChosenCyberware,
   type CyberwareLookup, type CyberwareState, type LimbKind,
 } from '@shared/data/cyberwareInstall';
 import { statMinimumsMet } from '@shared/data/bodyEffects';
@@ -139,6 +139,13 @@ export function blockReasonText(reason: 'stat' | 'needs'): string {
 /** The build's catalog cyberware as the server will read it (#544). */
 export function buildStates(cyberware: readonly Entry[] | undefined, lookup: CyberwareLookup): CyberwareState[] {
   return readChosenCyberware((cyberware ?? []).filter(isEntry).filter((c) => lookup(c.name) !== undefined), lookup);
+}
+
+/** The rows to choose from: with a Speedware in the build no other one is offered (#548). */
+export function withoutSecondSpeedware(catalog: readonly Cyberware[], cyberware: readonly Entry[], lookup: CyberwareLookup): readonly Cyberware[] {
+  if (!hasSpeedware(buildStates(cyberware, lookup))) return catalog;
+  const chosen = new Set(cyberware.filter(isEntry).map((c) => c.name));
+  return catalog.filter((c) => chosen.has(c.name) || !lookup(c.name)?.speedware);
 }
 
 /** Slots of the foundation `key` (`hostKey`) taken by pieces that sit elsewhere, such as a grip that needs a Neural Link slot. */

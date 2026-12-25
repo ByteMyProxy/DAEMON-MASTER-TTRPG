@@ -8,7 +8,7 @@ import { dedupNameKey } from '../types/gamedata.js';
 import type { SituationalModifier } from '../types/gamedata.js';
 import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, WOUND_ACTION_PENALTY } from '../combat/rules.js';
 
-export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality' | 'luck';
+export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality' | 'luck' | 'cyberware';
 
 export interface RollModifier {
   source: ModifierSource;
@@ -19,10 +19,10 @@ export interface RollModifier {
 }
 
 /**
- * The fixed source set (also the chat.ts roll-context allowlist). `wound`, `quality` (#470) and `luck` (#494) are server-derived:
+ * The fixed source set (also the chat.ts roll-context allowlist). `wound`, `quality` (#470), `luck` (#494) and `cyberware` (#548) are server-derived:
  * `validateRequestModifiers` refuses them, and in a client-built chat roll context they are display-only claims.
  */
-export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck']);
+export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck', 'cyberware']);
 
 const REQUEST_COUNT = 12;
 const REQUEST_SUM = Object.freeze([-20, 20] as const);
@@ -31,12 +31,12 @@ const REQUEST_SUM = Object.freeze([-20, 20] as const);
  * Server provider sources (#470): at most one term each per pool, added after the request terms are bounded, so a
  * server-built applied list (`applied_modifiers`, a PLAYER_ROLL fence, a chat roll context) is read under the applied
  * bounds below: the request bounds widened by these terms' extremes (aimed -8 + Mortally Wounded -4; Excellent +1,
- * a Booster stack of up to two `program` terms, #564, and a Luck spend of up to two, #494).
+ * a Booster stack of up to two `program` terms, #564, a Luck spend of up to two, #494, and one `cyberware` term, #548).
  */
-const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality', 'program', 'program', 'luck', 'luck']);
+const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality', 'program', 'program', 'luck', 'luck', 'cyberware']);
 const PROVIDER_MIN = AIMED_SHOT_MODIFIER + Math.min(WOUND_ACTION_PENALTY.serious, WOUND_ACTION_PENALTY.mortal);
 const TERM_MAX = 10;
-const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER + 4 * TERM_MAX;
+const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER + 5 * TERM_MAX;
 
 export const MODIFIER_LIMITS = Object.freeze({
   count: REQUEST_COUNT,

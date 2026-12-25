@@ -46,7 +46,9 @@ import { SHOP_ERRORS, quoteArchitecture, readShopFloors, readShopPrices, shopToF
 import { readNetTables, rollFloors, rollShape, type RolledFloor } from '../../../shared/netrunning/architecture.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
-import { CombatService, ROUNDS_PER_MINUTE, type AreaOutcome, type TrapOutcome } from '../combat/CombatService.js';
+import { ROUNDS_PER_MINUTE } from '../../../shared/combat/rules.js';
+import type { SpeedwareView } from '../../../shared/data/speedware.js';
+import { CombatService, type AreaOutcome, type TrapOutcome } from '../combat/CombatService.js';
 import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
 import { EncounterService } from '../combat/EncounterService.js';
 import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
@@ -2588,6 +2590,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    */
   private settleDefenses(campaignId: string, state: WorldState, rng?: RngFn): boolean {
     let changed = this.combatService.expireInjuries(campaignId, state);
+    if (this.combatService.settleSpeedware(campaignId, state)) changed = true;
     for (let round = 0; round < 10; round++) {
       if (this.keepDefenses(campaignId, state)) changed = true;
       // An attack is due only as long as whoever gave the order can still give it (#582)
@@ -3418,6 +3421,26 @@ Every File and Control Node needs a reason to exist in this place.`;
       this.dataDir
     ));
     if (!answer) throw new Error('Failed to restore programs');
+    return answer;
+  }
+
+  /** #548: switches the character's Speedware on, a Meat Action in or out of a run (Core PDF p.360). */
+  async activateSpeedware(campaignId: string): Promise<{ speedware: SpeedwareView; netrun_state: NetrunState | null }> {
+    await this.validateCampaign(campaignId);
+    let answer: { speedware: SpeedwareView; netrun_state: NetrunState | null } | undefined;
+    await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (stored) => this.db.getDatabase().transaction(() => {
+        const state = { ...stored, ...this.takeOwnMeatAction(campaignId, stored) };
+        const name = this.combatService.switchSpeedwareOn(campaignId, state);
+        if (state.netrun_state?.active) state.netrun_state = NetrunningService.meatTaken(this.getNetrun(state), `SPEEDWARE: ${plainText(name, 60)} activated (Meat Action)`);
+        answer = { speedware: this.combatService.speedwareNow(campaignId, state)!, netrun_state: state.netrun_state ?? null };
+        return this.validateAndWrite(state);
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    ));
+    if (!answer) throw new Error('Failed to activate Speedware');
     return answer;
   }
 

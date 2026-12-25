@@ -9,7 +9,7 @@ import { initiativeRef } from '@shared/combat/rules';
 import { timedPenaltyLines } from '@shared/combat/timedPenalties';
 import { TURN_ERRORS } from '@shared/combat/combatants';
 import type { AttackKind } from '@shared/combat/rules';
-import type { RequestTerm } from '@shared/dice/modifiers';
+import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { npcDamageBody } from '@/lib/damageText';
 import type { DamageTarget } from '@/lib/damageText';
 import { isOtherCampaign, onCampaignChange } from './activeCampaign';
@@ -85,6 +85,8 @@ export interface QueueRow {
   refMissing: boolean;
   /** #581: a Defense of a NET Architecture; it never rolls Initiative. */
   defense: boolean;
+  /** #548: the named terms in the rolled Initiative. */
+  applied_modifiers: readonly RollModifier[];
   /** #580: STATs of an NPC lowered for an hour. */
   lowered: string[];
 }
@@ -102,6 +104,7 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     kind: c.kind,
     initiative: c.initiative,
     tie_breaks: c.initiative_roll?.tie_breaks ?? [],
+    applied_modifiers: c.initiative_roll?.applied_modifiers ?? [],
     defeated: c.defeated,
     hp: c.hp ?? { current: 0, max: 0 },
     isActive: c.id === view.active_combatant_id,
@@ -178,6 +181,10 @@ export const useCombatStore = create<CombatState>((set, get) => {
   const show = (campaignId: string, view: EncounterView | null) => {
     if (!isOtherCampaign(campaignId)) get().applyEncounter(view);
   };
+  /** The fight moved on or ended: what counts Rounds in the status did too (#548). */
+  const follow = async (campaignId: string) => {
+    if (!isOtherCampaign(campaignId)) await get().fetchStatus(campaignId);
+  };
   /** Show a failure; dropped once the player has left that campaign. */
   const fail = (campaignId: string, err: unknown, fallback: string) => {
     if (!isOtherCampaign(campaignId)) set({ error: errorText(err, fallback) });
@@ -244,6 +251,7 @@ export const useCombatStore = create<CombatState>((set, get) => {
       }
     }
     show(campaignId, null);
+    await follow(campaignId);
   },
 
   addNpc: async (campaignId, input) => {
@@ -264,6 +272,7 @@ export const useCombatStore = create<CombatState>((set, get) => {
         `${encounterPath(campaignId)}/initiative`, withLuck(modifiers && modifiers.length > 0 ? { modifiers } : {}, luck),
       );
       show(campaignId, encounter);
+      await follow(campaignId);
     } catch (err) {
       fail(campaignId, err, 'Failed to roll Initiative');
     } finally {
@@ -322,6 +331,7 @@ export const useCombatStore = create<CombatState>((set, get) => {
         { expected_active_id: view.active_combatant_id, expected_version: view.turn_version },
       );
       show(campaignId, encounter);
+      await follow(campaignId);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.message === TURN_ERRORS.TURN_CHANGED) {
         await get().fetchEncounter(campaignId);
