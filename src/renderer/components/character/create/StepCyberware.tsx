@@ -24,17 +24,17 @@ import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
-import { limbKindOf, type CyberwareLookup, type LimbKind } from '@shared/data/cyberwareInstall';
+import { fitsLocation, limbKindOf, locationSlotSummary, type CyberwareLookup, type LimbKind } from '@shared/data/cyberwareInstall';
 import {
-  blockCapacity, blockReasonText, borgwareBlockReason, naturalLimbBlocked, naturalLimbKey, naturalLimbOptions,
+  blockCapacity, blockReasonText, borgwareBlockReason, buildStates, crossSlotsIn, naturalLimbBlocked, naturalLimbKey, naturalLimbOptions,
   NATURAL_LIMB_FULL_TEXT, optionCost, optionsFor, rekeyIntoLimbOnAdd, rekeyNaturalOnRemove, usedSlotsIn,
 } from './cyberwareLimbs';
+import { LOCATION_FULL_TEXT } from '@shared/utils/cyberware';
 import type { WizardState } from './wizardState';
 import { catalogAvailability } from './wizardCatalog';
 import type { StepProps } from './WizardShell';
 import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware, CyberwareCategory } from '@shared/types/gamedata';
-import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
 
 /* ─── CATEGORY METADATA ─── */
 
@@ -300,6 +300,7 @@ function OptionRow({
 
 function FoundationBlock({
   foundation,
+  allCyberware,
   location,
   installed,
   children,
@@ -318,6 +319,7 @@ function FoundationBlock({
   /** #486: it came with the starting kit, so it cannot be removed. */
   fromKit: boolean;
   foundation: Cyberware;
+  allCyberware: readonly (string | CharacterCyberware)[];
   lookup: CyberwareLookup;
   location?: 'left' | 'right';
   installed: boolean;
@@ -333,8 +335,8 @@ function FoundationBlock({
 
   // #477 R-A1: capacity and costs from the derived rules (a Cyberleg without slots_provided gets its 3).
   const totalSlots = blockCapacity(lookup, foundation.name);
-  const usedSlots = usedSlotsIn(children, lookup);
   const installedInValue = installedInKey(foundation.name, location);
+  const usedSlots = usedSlotsIn(children, lookup) + crossSlotsIn(installedInValue, allCyberware, lookup);
 
   // Build a human-readable install button label for L/R foundations
   const simpleName = foundation.name.startsWith('Cyber')
@@ -621,6 +623,7 @@ function CategoryPanel({
         {neuralLink && (
           <FoundationBlock
             lookup={lookup}
+            allCyberware={allCyberware}
             foundation={neuralLink}
             patronPaid={wizardState.character.patron !== undefined}
             installed={hasNL}
@@ -787,6 +790,7 @@ function CategoryPanel({
               <div key={loc} className="space-y-2">
                 <FoundationBlock
                   lookup={lookup}
+                  allCyberware={allCyberware}
                   foundation={foundation}
                   location={loc}
                   installed={installed}
@@ -837,6 +841,7 @@ function CategoryPanel({
         {(['left', 'right'] as const).map((loc) => (
           <FoundationBlock
             lookup={lookup}
+            allCyberware={allCyberware}
             key={loc}
             foundation={foundation}
             location={loc}
@@ -860,6 +865,7 @@ function CategoryPanel({
     return (
       <FoundationBlock
         lookup={lookup}
+        allCyberware={allCyberware}
         foundation={foundation}
         installed={hasFoundation(allCyberware, foundation.name)}
         fromKit={isKitFoundation(allCyberware, foundation.name)}
@@ -875,12 +881,12 @@ function CategoryPanel({
 
   /* ─── BODY SLOT CATEGORIES ─── */
   if (category.bodySlots) {
-    const usedSlots = countBodySlots(allCyberware);
-    const hasSpace = usedSlots < BODY_SLOT_LIMIT;
+    const states = buildStates(allCyberware, lookup);
+    const slots = locationSlotSummary(states).find((l) => l.location === category.type)!;
 
     return (
       <div className="space-y-3">
-        <SlotBar used={usedSlots} total={BODY_SLOT_LIMIT} />
+        <SlotBar used={slots.used} total={slots.limit} />
 
         {/* Installed */}
         {installed.length > 0 && (
@@ -938,7 +944,7 @@ function CategoryPanel({
         )}
 
         {/* Available — OptionRow for consistent click-to-expand */}
-        {hasSpace && categoryCatalog.length > 0 && (
+        {categoryCatalog.length > 0 && (
           <div className="space-y-0.5">
             <div className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 px-2 py-0.5 text-[10px] text-text-muted uppercase tracking-wider">
               <span>Available ({categoryCatalog.length})</span>
@@ -957,6 +963,7 @@ function CategoryPanel({
                   isExpanded={expandedItemName === item.name}
                   pairedBlocked={alreadyInstalled}
                   installedInValue=""
+                  blockedReason={fitsLocation(states, lookup(item.name) ?? { name: item.name }) ? undefined : LOCATION_FULL_TEXT}
                   onAdd={onAdd}
                   onToggleExpand={() =>
                     setExpandedItemName(expandedItemName === item.name ? null : item.name)

@@ -3,8 +3,8 @@
  * rules (`CyberwareLookup`), so the wizard counts slots and hosts the way the server's install engine does.
  */
 import {
-  countByMeaning, fitsFoundation, foundationCapacity, limbKindOf, needsMet, optionSlotCost,
-  type CyberwareLookup, type LimbKind,
+  countByMeaning, fitsFoundation, foundationCapacity, limbKindOf, needsMet, optionSlotCost, readChosenCyberware,
+  type CyberwareLookup, type CyberwareState, type LimbKind,
 } from '@shared/data/cyberwareInstall';
 import { statMinimumsMet } from '@shared/data/bodyEffects';
 import type { CharacterCyberware } from '@shared/types/character';
@@ -135,29 +135,25 @@ export function blockReasonText(reason: 'stat' | 'needs'): string {
   return reason === 'stat' ? BORGWARE_STAT_TEXT : BORGWARE_NEEDS_TEXT;
 }
 
+/** The build's catalog cyberware as the server will read it (#544). */
+export function buildStates(cyberware: readonly Entry[] | undefined, lookup: CyberwareLookup): CyberwareState[] {
+  return readChosenCyberware((cyberware ?? []).filter(isEntry).filter((c) => lookup(c.name) !== undefined), lookup);
+}
+
+/** Slots of the foundation `key` (`hostKey`) taken by pieces that sit elsewhere, such as a grip that needs a Neural Link slot. */
+export function crossSlotsIn(key: string, cyberware: readonly Entry[], lookup: CyberwareLookup): number {
+  return buildStates(cyberware, lookup).reduce((sum, s) => sum + s.crossKeys.filter((k) => k === key).length, 0);
+}
+
 /**
- * Number of placement/prerequisite problems in a build: each entry with a block reason, each natural limb holding
- * more than one non-standard piece, and each foundation or chip socket whose options cost more than its capacity (#704:
- * a starting kit puts its options into a foundation the player had filled).
+ * Number of placement/prerequisite problems in a build: each entry with a block reason, and each piece the server
+ * would find no place for (a full natural limb, foundation, chip socket or body location, or a missing cross slot;
+ * #704: a starting kit puts its options into a foundation the player had filled).
  */
 export function cyberwarePrereqProblems(state: WizardState, lookup: CyberwareLookup): number {
   const entries = (state.character.cyberware ?? []).filter(isEntry);
   let n = 0;
   for (const c of entries) if (borgwareBlockReason(c, state, lookup) !== null) n += 1;
-  for (const kind of ['arm', 'leg'] as const) {
-    for (const side of ['left', 'right'] as const) {
-      if (nonStandardCount(entries, naturalLimbKey(kind, side), lookup) > 1) n += 1;
-    }
-  }
-  const capacity = new Map<string, number>(); // hosts of one name and side pool their slots, as on the server
-  for (const c of entries) {
-    const r = lookup(c.name);
-    if (limbKindOf(c.name) === undefined && r?.foundational !== true && r?.chipware_socket !== true) continue;
-    const key = hostKey(c);
-    capacity.set(key, (capacity.get(key) ?? 0) + foundationCapacity(r ?? { name: c.name }));
-  }
-  for (const [key, slots] of capacity) {
-    if (usedSlotsIn(entries.filter((e) => e.installed_in === key), lookup) > slots) n += 1;
-  }
+  n += buildStates(entries, lookup).filter((s) => s.inactiveReason === 'invalid_placement' || s.inactiveReason === 'cross_slot_missing').length;
   return n;
 }

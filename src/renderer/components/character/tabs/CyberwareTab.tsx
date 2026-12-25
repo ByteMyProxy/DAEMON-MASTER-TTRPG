@@ -43,12 +43,12 @@ import { apiClient } from '@/lib/api';
 import { repairStartText } from '@/lib/repairText';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { useCombatStore } from '@/state/combatStore';
-import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
 import { parseJsonObject } from '@shared/utils/rawObject';
 import {
   readCyberware,
   foundationInstances,
   installCandidates,
+  locationSlotSummary,
   validateInstall,
   uninstallCascade,
   seededInstallColumns,
@@ -394,29 +394,33 @@ function ItemRow({
 
 /* ── Body Slot Panel ────────────────────────────────────────────────────────── */
 
-function BodySlotPanel({ used, limit }: { used: number; limit: number }) {
-  const pct = used / limit;
-  const color = pct >= 1 ? '#f03a47' : pct >= 0.75 ? '#ffb627' : '#00f0ff';
+function BodySlotPanel({ states }: { states: readonly CyberwareState[] }) {
   return (
     <ScanPanel>
-      <div className="flex items-center gap-3 px-3 py-2">
-        <span className="text-[9px] tracking-[0.18em] uppercase text-[#3a5a6a] w-20 flex-shrink-0" style={RAJ}>
-          Body Slots
-        </span>
-        <div className="flex-1 h-[3px] bg-[#0f1620] rounded-none overflow-hidden">
-          <div
-            className="h-full rounded-none transition-all"
-            style={{
-              width: `${Math.min(pct, 1) * 100}%`,
-              backgroundColor: color,
-              boxShadow: `0 0 4px ${color}50`,
-            }}
-          />
-        </div>
-        <span className="text-[9px] tabular-nums" style={{ color, ...MONO }}>
-          {used}/{limit}
-        </span>
-      </div>
+      {locationSlotSummary(states).map(({ location, used, limit }) => {
+        const pct = used / limit;
+        const color = pct >= 1 ? '#f03a47' : pct >= 0.75 ? '#ffb627' : '#00f0ff';
+        return (
+          <div key={location} className="flex items-center gap-3 px-3 py-2">
+            <span className="text-[9px] tracking-[0.18em] uppercase text-[#3a5a6a] w-20 flex-shrink-0" style={RAJ}>
+              {location}
+            </span>
+            <div className="flex-1 h-[3px] bg-[#0f1620] rounded-none overflow-hidden">
+              <div
+                className="h-full rounded-none transition-all"
+                style={{
+                  width: `${Math.min(pct, 1) * 100}%`,
+                  backgroundColor: color,
+                  boxShadow: `0 0 4px ${color}50`,
+                }}
+              />
+            </div>
+            <span className="text-[9px] tabular-nums" style={{ color, ...MONO }}>
+              {used}/{limit}
+            </span>
+          </div>
+        );
+      })}
     </ScanPanel>
   );
 }
@@ -590,11 +594,6 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   const hlTakenById = useMemo(
     () => new Map(installedRows.map((r) => [r.id, pieceHlLabel(r.item_data, rowCatalogHl(r, hlLookup))] as const)),
     [installedRows, hlLookup],
-  );
-
-  // Body slot count (internal + external + fashionware)
-  const bodySlotUsed = countBodySlots(
-    states.map((s) => ({ name: s.name, type: display(s.id).type, humanity_cost: 0, active: s.installed })),
   );
 
   const canAct = !!characterId && !busy;
@@ -1197,8 +1196,8 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
         </ScanPanel>
       )}
 
-      {/* Body slot counter */}
-      <BodySlotPanel used={bodySlotUsed} limit={BODY_SLOT_LIMIT} />
+      {/* Option Slots of each body location (#544) */}
+      <BodySlotPanel states={states} />
 
       {/* Install more CTA */}
       {onNavigate && (

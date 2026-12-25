@@ -364,6 +364,7 @@ describe('Character Library API - creation method (#484, #485)', () => {
   const listSkills = (change: Record<string, number> = {}) => [...LIST, { name: `Language (${LEGAL_ORIGIN.language})`, level: 4 }]
     .map((s) => ({ name: s.name === 'Science' ? 'Science (Biology)' : s.name, level: change[s.name] ?? s.level, stat: 'INT' }));
   /** The synthetic kit of a role, as the wizard sends it. */
+  const GLAND = { name: '[EXAMPLE] Gland', type: 'internal', humanity_loss: '1d6', cost: 300, install: 'clinic', description: 'Invented.' };
   const KIT = {
     kit_choices: SYN_KIT_CHOICES,
     weapons: [{ name: 'Training Sidearm', type: 'ranged', damage: '2d6', equipped: true }],
@@ -383,7 +384,7 @@ describe('Character Library API - creation method (#484, #485)', () => {
   };
 
   beforeAll(() => {
-    writeSyntheticCore(dir, { 'role-templates': [TEMPLATE, SKILL_TEMPLATE, ...SYN_ROLE_TEMPLATES.filter((t) => t.kind.startsWith('kit'))] });
+    writeSyntheticCore(dir, { cyberware: [...SYNTHETIC_CORE.cyberware, GLAND], 'role-templates': [TEMPLATE, SKILL_TEMPLATE, ...SYN_ROLE_TEMPLATES.filter((t) => t.kind.startsWith('kit'))] });
     gameDataService.reloadGameData();
   });
   afterAll(unseed);
@@ -481,9 +482,11 @@ describe('Character Library API - creation method (#484, #485)', () => {
     const bought = inventory(res.body.id).filter((r) => r.purchase_price !== null).map((r) => [r.item_name, r.quantity, r.purchase_price]);
     expect(bought).toEqual(expect.arrayContaining([['Practice Baton', 1, 40], ['Pocket Lamp', 3, 20], ['Plain Weave Top', 1, 20]]));
     expect(bought).toHaveLength(3);
-    // a second Reflex Tap costs 300 and its loss
-    const wired = await post({ ...rolled, name: 'Wired', cyberware: [...KIT.cyberware, { ...KIT.cyberware[1], humanity_cost: 0 }] });
+    const wired = await post({ ...rolled, name: 'Wired', cyberware: [...KIT.cyberware, { name: GLAND.name, type: 'internal', humanity_cost: 0, active: true }] });
     expect(wired.body.data).toMatchObject({ money: 200, humanity: 40 - SYN_KIT_LOSS - 3 });
+    // a copy with no place in the body is bought, not installed: no Humanity Loss (#544)
+    const twice = await post({ ...rolled, name: 'Twice', cyberware: [...KIT.cyberware, KIT.cyberware[1]] });
+    expect(twice.body.data).toMatchObject({ money: 200, humanity: 40 - SYN_KIT_LOSS });
   });
 
   it('refuses an overspend, an incomplete kit, a wrong choice or an item off the kit (#486)', async () => {

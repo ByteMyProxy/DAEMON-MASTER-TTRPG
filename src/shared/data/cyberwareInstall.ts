@@ -9,7 +9,9 @@
  * is just a name. Names are compared and keyed by `canonicalCyberwareName` (NFKC, trim, lowercase),
  * the same form the Humanity Loss lookup uses. All functions are pure.
  */
-import { FOUNDATION_SLOTS, canonicalCyberwareName as canon } from '../utils/cyberware.js';
+import {
+  BODY_LOCATIONS, BODY_SLOT_LIMIT, FOUNDATION_SLOTS, canonicalCyberwareName as canon, type BodyLocation,
+} from '../utils/cyberware.js';
 import type { CprStat } from '../combat/combatants.js';
 import { meaningNameKey } from '../types/gamedata.js';
 import { ownValue } from '../utils/rawObject.js';
@@ -46,7 +48,7 @@ export type InstallError =
   | 'parent_missing' | 'no_free_slots' | 'cross_slot_missing' | 'pair_needs_two' | 'already_on_side'
   | 'duplicate_in_parent' | 'limb_options_overflow' | 'destroyed' | 'parent_destroyed' | 'parent_medical_grade'
   | 'host_required' | 'host_not_allowed' | 'natural_limb_taken' | 'requirement_missing' | 'stat_too_low' | 'stat_unknown'
-  | 'requirement_unreadable' | 'injury_active';
+  | 'requirement_unreadable' | 'injury_active' | 'location_full';
 
 /** Validated rule fields. `name` is the canonical catalog spelling (first entry wins), else the row name. */
 interface CyberwareRules {
@@ -76,6 +78,8 @@ interface CyberwareRules {
   requires_unreadable?: true;
   /** Derived (#487): what the description says the piece does to BODY, HP and the Death Save. */
   body_effect?: BodyEffect;
+  /** Derived (#544): the body location whose Option Slots a piece without a foundation takes. */
+  location?: BodyLocation;
 }
 
 /** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
@@ -258,6 +262,9 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver): Cyb
   }
   const bodyEffect = readBodyEffect(ownValue(src, 'description'));
   if (bodyEffect) r.body_effect = bodyEffect;
+  const type = ownValue(src, 'type');
+  const location = isParent(r) || isOption(r) ? undefined : BODY_LOCATIONS.find((l) => l === type);
+  if (location) r.location = location;
   return r;
 }
 
@@ -631,10 +638,14 @@ export function readCyberware(
     addOwner(w);
   }
 
-  // Pass B: standalone items carry no side.
+  // Pass B: standalone items carry no side; each body location has its own Option Slots (#544).
+  const locationUsed = new Map<BodyLocation, number>();
   for (const w of standalone) {
     if (!w.state.installed) continue;
-    if (w.badSlot || w.state.side !== null || overMax(w)) { w.invalid = true; continue; }
+    const { location } = w.state.rules;
+    const used = location ? (locationUsed.get(location) ?? 0) + costOf(w.state.rules) : 0;
+    if (w.badSlot || w.state.side !== null || overMax(w) || used > BODY_SLOT_LIMIT) { w.invalid = true; continue; }
+    if (location) locationUsed.set(location, used);
     countValid(w);
   }
 
@@ -743,6 +754,32 @@ export function readCyberware(
 
 function isValidInstalled(s: CyberwareState): boolean {
   return s.installed && s.inactiveReason !== 'invalid_placement';
+}
+
+/** Option Slots taken in each body location (#544): installed pieces only, a destroyed one still takes its slots. */
+export function locationSlotSummary(states: readonly CyberwareState[]): { location: BodyLocation; used: number; limit: number }[] {
+  return BODY_LOCATIONS.map((location) => ({
+    location,
+    used: states.reduce((sum, s) => sum + (s.rules.location === location && isValidInstalled(s) ? costOf(s.rules) : 0), 0),
+    limit: BODY_SLOT_LIMIT,
+  }));
+}
+
+/** False when a piece without a foundation finds no free Option Slots in its body location (true without a location). */
+export function fitsLocation(states: readonly CyberwareState[], rules: CyberwareInstallRules): boolean {
+  const slots = locationSlotSummary(states).find((l) => l.location === rules.location);
+  return !slots || slots.used + costOf(rules) <= slots.limit;
+}
+
+/**
+ * The cyberware chosen at character creation, read as the rows it is stored as (#544): one state per entry, in order,
+ * for the wizard and the server seed.
+ */
+export function readChosenCyberware(entries: readonly { name: string }[], lookup: CyberwareLookup): CyberwareState[] {
+  return readCyberware(entries.map((e, i) => {
+    const { equipped, slot } = seededInstallColumns(e);
+    return { id: String(i).padStart(6, '0'), item_name: e.name, item_data: JSON.stringify({ installed_in: ownValue(e, 'installed_in') }), equipped, slot };
+  }), lookup);
 }
 
 /** Foundation instances (sided per side; non-sided parents pooled by name) in state order. */
@@ -889,6 +926,7 @@ export function validateInstall(
   }
 
   if (!isOption(r)) {
+    if (!fitsLocation(states, r)) return { ok: false, reason: 'location_full' };
     if (isSidedFoundation(r) && want !== null) {
       if (insts.has(sideKey(name, want))) return { ok: false, reason: 'side_taken' };
       // Natural-limb pieces of this limb's kind on that side move into it (R-A8): they must fit its slots.
