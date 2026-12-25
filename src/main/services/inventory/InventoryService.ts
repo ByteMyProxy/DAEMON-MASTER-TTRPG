@@ -87,6 +87,7 @@ const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
   stat_too_low: 'A STAT requirement is not met',
   stat_unknown: 'Character STAT is not set',
   requirement_unreadable: "This cyberware's requirements could not be read",
+  injury_active: 'Treat the Critical Injury first',
 };
 
 /** The catalog program an inventory row resolves to, by its key only (S2: never by name; an `unpriced:` key never resolves). */
@@ -828,6 +829,12 @@ export class InventoryService {
     return row?.campaign_id ?? null;
   }
 
+  /** The Critical Injuries on the character row (a library character's), and its campaign, whose world-state wins. */
+  storedInjuries(characterId: string): { campaignId: string | null; injuries: unknown } {
+    const row = this.db.getDatabase().prepare('SELECT data, campaign_id FROM characters WHERE id = ?').get(characterId) as { data: string; campaign_id: string | null } | undefined;
+    return { campaignId: row?.campaign_id ?? null, injuries: ownValue(asObject(parseJsonObject(row?.data)), 'critical_injuries') };
+  }
+
   /** Owned cyberware row by id AND character_id (404 otherwise, 400 for a non-cyberware row). */
   private ownedCyberwareRow(characterId: string, inventoryId: string): InventoryItem {
     const item = this.db.getDatabase()
@@ -918,7 +925,7 @@ export class InventoryService {
    * inside. An unexpired roll for the same canonical key is returned unchanged (no re-roll); a different dice
    * signature answers `roll_blocked` with the current average (no rng, row kept, SEC-3).
    */
-  rollHumanityLossForInstall(characterId: string, inventoryId: string, side?: Side, host?: string): HlRollResult {
+  rollHumanityLossForInstall(characterId: string, inventoryId: string, side?: Side, host?: string, injuries?: unknown): HlRollResult {
     return this.db.getDatabase().transaction((): HlRollResult => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       const stats = this.installStats(characterId, this.readCharacterHumanity(characterId).stats);
@@ -926,7 +933,7 @@ export class InventoryService {
       this.db.getDatabase()
         .prepare('DELETE FROM cyberware_hl_pending WHERE character_id = ? AND expires_at <= ?')
         .run(characterId, nowIso);
-      const opts: InstallOptions = host === undefined ? { stats } : { host, stats };
+      const opts: InstallOptions = host === undefined ? { stats, injuries } : { host, stats, injuries };
       const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side, opts);
       if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
       this.deckForArm(characterId, inventoryId);
@@ -958,15 +965,16 @@ export class InventoryService {
    * throw, so nothing is written and a pending roll is kept. `campaignId` is for the route's mirror only.
    * #477: the character (EMP, STATs) is read before the install rules, so a character without a valid EMP gets that
    * error first; `host` picks the foundation for an item with more than one possible host.
+   * #315: `injuries` are the character's Critical Injuries (`CombatService.injuriesOf`, read by the route).
    */
-  installCyberware(characterId: string, inventoryId: string, side?: Side, choice?: 'roll' | 'average', host?: string): {
+  installCyberware(characterId: string, inventoryId: string, side?: Side, choice?: 'roll' | 'average', host?: string, injuries?: unknown): {
     installed: InventoryItem; humanity: HlInstallSummary; campaignId: string | null;
   } {
     return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       const character = this.readCharacterHumanity(characterId);
       const stats = this.installStats(characterId, character.stats);
-      const opts: InstallOptions = host === undefined ? { stats } : { host, stats };
+      const opts: InstallOptions = host === undefined ? { stats, injuries } : { host, stats, injuries };
       const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side, opts);
       if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
       const armDeck = this.deckForArm(characterId, inventoryId);

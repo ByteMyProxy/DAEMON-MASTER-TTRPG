@@ -116,7 +116,8 @@ describe('canReplaceWithMedicalGrade', () => {
 });
 
 describe('injuryHints', () => {
-  const LOST_EYE = 'Lost Eye (active): the Injury Effect still applies to cyberware (Core p.885); Cybertech can Quick Fix or Treat it; related cyberware cannot be installed until it is treated (Core p.319, not enforced here).';
+  const TREAT = (n: string, f: string) => `${n}: treat it before installing a ${f} or its options; a Quick Fix is not enough (Core PDF p.111, p.227).`;
+  const LOST_EYE = `${TREAT('Lost Eye', 'Cybereye')} The Injury Effect still applies to cyberware; Cybertech can Quick Fix or Treat it.`;
 
   it('active Lost Eye with two installed Cybereyes, left destroyed: one line, one shortcut (R)', () => {
     tick = 0;
@@ -126,13 +127,28 @@ describe('injuryHints', () => {
     ]);
   });
 
-  it('treated injuries, unknown names and foundations not installed give no hint', () => {
+  it('#315: gives the hint when the foundation is not installed yet, without a shortcut', () => {
+    tick = 0;
+    const states = readCyberware([row('arm-x', 'Cyberarm', 0, null)], lookup);
+    expect(injuryHints([{ name: 'Lost Eye' }, { name: 'Broken Arm' }], states)).toEqual([
+      { foundation: 'Cybereye', lines: [TREAT('Lost Eye', 'Cybereye')], targets: [] },
+      { foundation: 'Cyberarm', lines: [TREAT('Broken Arm', 'Cyberarm')], targets: [] },
+    ]);
+  });
+
+  it('#584: an injury for a minute is said to end by itself, unless a lasting one of that name is there too', () => {
+    const until = { encounter: 'e', round: 21 };
+    expect(injuryHints([{ name: 'Damaged Eye', until }], [])[0].lines).toEqual([
+      'Damaged Eye: ends by itself after a minute; until then no Cybereye or its options can be installed (Core PDF p.111).']);
+    expect(injuryHints([{ name: 'Damaged Eye', until }, { name: 'Damaged Eye' }], [])[0].lines).toEqual([TREAT('Damaged Eye', 'Cybereye')]);
+  });
+
+  it('treated injuries and unknown names give no hint', () => {
     tick = 0;
     const states = readCyberware([row('eye-l', 'Cybereye', 1, 'left'), row('arm-x', 'Cyberarm', 0, null)], lookup);
     expect(injuryHints([
       { name: 'Lost Eye', treated: true },
       { name: '<b>Lost Eye</b>' },
-      { name: 'Broken Arm' },
     ], states)).toEqual([]);
     expect(injuryHints(undefined, states)).toEqual([]);
   });

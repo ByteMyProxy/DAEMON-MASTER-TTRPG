@@ -114,9 +114,11 @@ router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request,
     }
     const { side, choice, host } = req.body as { side?: 'left' | 'right'; choice?: 'roll' | 'average'; host?: string };
     const svc = (req as ServiceRequest).services;
+    const injuries = await svc.combatService.injuriesOf(req.params.characterId);
+    // Last await before the install: a run that starts meanwhile is seen.
     await svc.combatService.assertNoSurgeryInRun(req.params.characterId);
     const { campaignId, ...result } = svc.inventoryService.installCyberware(
-      req.params.characterId, req.params.inventoryId, side, choice, host,
+      req.params.characterId, req.params.inventoryId, side, choice, host, injuries,
     );
     await mirrorSheet(svc, campaignId);
     res.json(result);
@@ -124,7 +126,7 @@ router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request,
 });
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/hl-roll — server-held Humanity Loss roll before install (#292)
-router.post('/:characterId/cyberware/:inventoryId/hl-roll', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/hl-roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -133,7 +135,8 @@ router.post('/:characterId/cyberware/:inventoryId/hl-roll', (req: Request, res: 
     }
     const { side, host } = req.body as { side?: 'left' | 'right'; host?: string };
     const svc = (req as ServiceRequest).services;
-    res.json(svc.inventoryService.rollHumanityLossForInstall(req.params.characterId, req.params.inventoryId, side, host));
+    const injuries = await svc.combatService.injuriesOf(req.params.characterId);
+    res.json(svc.inventoryService.rollHumanityLossForInstall(req.params.characterId, req.params.inventoryId, side, host, injuries));
   } catch (error) { next(error); }
 });
 

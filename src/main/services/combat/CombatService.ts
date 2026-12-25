@@ -1566,6 +1566,13 @@ export class CombatService {
     return run?.active && run.runner_id === characterId ? run : null;
   }
 
+  /** The Critical Injuries a character has: in play the campaign's, else the character's own (untrusted; #315). */
+  async injuriesOf(characterId: string): Promise<unknown> {
+    const { campaignId, injuries } = this.inventoryService.storedInjuries(characterId);
+    if (campaignId === null) return injuries;
+    return this.getInjuries(await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir));
+  }
+
   /** No cyberware goes in or comes out in a run: the deck in the arm would go with it, or the Neural Link. */
   async assertNoSurgeryInRun(characterId: string): Promise<void> {
     if (await this.runOf(characterId)) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);

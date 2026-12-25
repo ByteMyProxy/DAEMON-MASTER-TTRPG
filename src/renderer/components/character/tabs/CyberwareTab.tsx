@@ -509,6 +509,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   const installStats = useMemo(
     () => character?.stats && raisedStats(character.stats, inventoryBodyEffects(rows, lookup)), [character?.stats, rows, lookup],
   );
+  const installOptions = { stats: installStats, injuries: character.critical_injuries };
   const instances = useMemo(() => foundationInstances(states), [states]);
   const stateById = useMemo(() => new Map(states.map((s) => [s.id, s])), [states]);
   const instanceByKey = useMemo(() => new Map(instances.map((i) => [i.key, i])), [instances]);
@@ -912,16 +913,22 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
               <div className="ml-6 px-2 py-1.5 border border-[#00f0ff]/15 bg-[#00f0ff]/5 rounded-sm space-y-1">
                 {candidates.length === 0 ? (
                   <p className="text-[10px] text-[#3a6a80]" style={RAJ}>No compatible option in inventory</p>
-                ) : candidates.map((c) => (
+                ) : candidates.map((c) => {
+                  const side = c.needsSide && inst.side ? inst.side : undefined;
+                  const check = validateInstall(states, c.id, side, { ...installOptions, host: inst.name });
+                  const reqTitle = check.ok ? null : requirementInstallTitle(check.reason);
+                  return (
                   <div key={c.id} className="flex items-center gap-2">
                     <span className="text-[10px] flex-1 text-[#8ab4c4]" style={MONO}>{c.name}{armDeckText(c.name, 'deck')}</span>
                     <ActionButton
                       label="Install"
-                      disabled={!canInstall || armDeckText(c.name, 'error') !== ''}
-                      onClick={() => void install(c.id, c.needsSide && inst.side ? inst.side : undefined, inst.name)}
+                      disabled={!canInstall || reqTitle !== null || armDeckText(c.name, 'error') !== ''}
+                      title={reqTitle ?? undefined}
+                      onClick={() => void install(c.id, side, inst.name)}
                     />
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -938,7 +945,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
       const r = s.rules;
       const hostedOption = r.foundational !== true && r.natural_limb === undefined
         && (r.hosts !== undefined || r.requires_unreadable === true);
-      const opts = { stats: installStats };
+      const opts = installOptions;
       const installButtons: React.ReactNode[] = [];
       if (!hlActionsEnabled) {
         // Legacy campaign without a campaign character row: Humanity Loss cannot be tracked (plan F9).
@@ -1108,7 +1115,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
         <p className="text-xs text-[#8ab4c4] px-1" role="status" style={MONO}>{notice}</p>
       )}
 
-      {/* Critical Injuries on cyber body sections (#293): read-only RAW hint, never destroys anything by itself */}
+      {/* Critical Injuries that keep cyberware out (#293, #315): never destroys anything by itself */}
       {injuryPanel.length > 0 && (
         <ScanPanel>
           <SectionLabel label="Critical Injuries and cyberware" />
