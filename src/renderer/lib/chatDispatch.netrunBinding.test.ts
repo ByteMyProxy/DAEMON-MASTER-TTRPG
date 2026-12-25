@@ -51,6 +51,7 @@ async function run(switchTo: string | null): Promise<string[]> {
     currentCampaignId: () => useCampaignStore.getState().activeCampaign?.id ?? null,
     mechanics: () => {},
     runCombat: async () => [],
+    grantItems: async () => [],
     onCombatOutcomes: () => {},
     netrunAction: dispatchNetrunAction,
     post: async () => ({}),

@@ -91,6 +91,7 @@ function validateCampaignId(id: string): void {
 
 async function validateSession(
   svc: ServiceRequest['services'],
+  campaignId: string,
   sessionId: unknown,
 ): Promise<string> {
   if (typeof sessionId !== 'string' || !sessionId) {
@@ -98,7 +99,8 @@ async function validateSession(
   }
   if (!isValidUUID(sessionId)) throw new ValidationError('Invalid session ID format');
   const session = await svc.sessionManager.getSession(sessionId);
-  if (!session) throw new NotFoundError('Session not found');
+  // Another campaign's session is not found either: its history must never take this campaign's messages.
+  if (!session || session.campaign_id !== campaignId) throw new NotFoundError('Session');
   return sessionId;
 }
 
@@ -126,7 +128,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     campaignId = req.params.campaignId;
 
     const body = req.body as Record<string, unknown>;
-    sessionId = await validateSession(svc, body.session_id);
+    sessionId = await validateSession(svc, campaignId, body.session_id);
     content = ChatService.validateContent(body.content);
     // Allowlisted window types — prevents unbounded map and prompt-injection via crafted keys
     const ALLOWED_CONTEXT_KEYS = new Set([

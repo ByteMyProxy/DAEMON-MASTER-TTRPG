@@ -207,6 +207,11 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     // epic #478 review: the attack kind travels with the hit (SP halving)
     expect(prompt).toContain('"ranged", "melee" (a melee weapon), "brawling" or "martial_arts"');
     expect(prompt).not.toContain('"delta":-6');
+    // #498: items the GM hands over
+    expect(prompt).toContain('{"field":"inventory.add","value":"Heavy Pistol","category":"weapons","delta":1}');
+    expect(prompt).toContain('never again for an item you already handed over');
+    expect(prompt).toContain('counts lots of 10 rounds');
+    expect(prompt).toContain('A Pick Pocket attempt is a skill check the player rolls');
     // #494: the player spends Luck in the app, never the GM
     expect(prompt).toContain('never put Luck into a ROLL_REQUEST, and never offer it on a Death Save');
     expect(prompt).not.toContain('"delta": -6');
@@ -216,6 +221,7 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     const persona = readFileSync(join(process.cwd(), '.claude/agents/gm-narrator.md'), 'utf8');
     expect(persona).toContain('raw damage rolled, before armor');
     expect(persona).toContain('only for a Melee or Ranged Attack');
+    expect(persona).toContain('A Pick Pocket attempt is a skill check the player rolls');
     expect(persona).toContain('`ranged`, `melee` (a melee weapon), `brawling` or `martial_arts`');
     expect(persona).not.toContain('"delta": -6');
     expect(persona).not.toContain('"delta":-6');

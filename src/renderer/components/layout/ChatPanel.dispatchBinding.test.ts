@@ -14,6 +14,8 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { useChatStore } from '@/state/chatStore';
 import { useCharacterStore } from '@/state/characterStore';
+import { useCombatStore } from '@/state/combatStore';
+import { useInventoryStore } from '@/state/inventoryStore';
 import type { Campaign } from '@shared/types/campaign';
 import type { Session } from '@shared/types/session';
 
@@ -93,6 +95,7 @@ function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, st
     }
     if (url.includes('/balance')) return json({ balance: 1000 });
     if (url.includes('/api/game/damage')) return json({});
+    if (url.includes('/api/game/grant-items')) return json({ character_id: CHAR_A, results: [{ status: 'granted', name: '[EXAMPLE] Card', category: 'gear', quantity: 1, in_catalog: false }] }, 201);
     return json({}, 404);
   });
   return stub;
@@ -186,6 +189,23 @@ describe('ChatPanel GM money targets the message campaign character (epic #478 a
       mode: 'success', gmText: moneyOnly, browse: false, characters: { [A]: null, [B]: CHAR_B }, storeHolds: B,
     });
     expect(writes).toEqual([]);
+  });
+});
+
+describe('ChatPanel GM items (#498)', () => {
+  it.each([[CHAR_A, 1], [CHAR_B, 0], [null, 0]])('with the inventory of %s open, a granted item reads it again %i times', async (open, times) => {
+    const fetchInventory = vi.fn().mockResolvedValue(undefined);
+    const fetchStatus = vi.fn().mockResolvedValue(undefined);
+    const old = { inventory: useInventoryStore.getState(), combat: useCombatStore.getState() };
+    useInventoryStore.setState({ characterId: open, fetchInventory });
+    useCombatStore.setState({ fetchStatus });
+    const gmText = `[EXAMPLE] You palm it.\n${fence({ state_mutations: [{ field: 'inventory.add', value: '[EXAMPLE] Card', category: 'gear' }] })}`;
+    const writes = await run({ mode: 'success', gmText, browse: false, characters: { [A]: CHAR_A, [B]: CHAR_B }, storeHolds: B });
+    useInventoryStore.setState(old.inventory);
+    useCombatStore.setState(old.combat);
+    expect(writes).toEqual(['POST /api/game/grant-items']);
+    expect(fetchInventory.mock.calls).toEqual(Array(times).fill([CHAR_A]));
+    expect(fetchStatus).toHaveBeenCalledWith(A);
   });
 });
 

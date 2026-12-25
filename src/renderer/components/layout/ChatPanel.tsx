@@ -39,6 +39,7 @@ import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
 import { dispatchCommittedMessage, dispatchedMessageIds, NETRUN_KEYWORDS } from '@/lib/chatDispatch';
 import { applyGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
+import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { luckChanged, luckToSpend, takesLuck, useLuckPool, withLuck } from '@/lib/luckPool';
@@ -74,7 +75,7 @@ const OUTCOME_PREFIX: Readonly<Record<GmCombatOutcome['kind'], string>> = { appl
 function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: GmCombatOutcome[] }) {
   // #472: combat changes show their own per-change outcome; the static badge is for non-combat mutations only
   // A message of another campaign applied nothing (#472), so it gets no Applied badge either
-  const nonCombat = (block.state_mutations ?? []).some((m) => !m.field.toLowerCase().startsWith('combat.'))
+  const nonCombat = (block.state_mutations ?? []).some((m) => !m.field.toLowerCase().startsWith('combat.') && !isGrant(m))
     && !(outcomes ?? []).some((o) => o.text === GM_COMBAT_ERRORS.NO_CAMPAIGN);
   return (
     <div className="mt-2 border border-neon-cyan/30 bg-void p-2 text-xs font-mono text-text-muted">
@@ -108,7 +109,7 @@ function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: 
           <span className="text-text-muted">Mutations: </span>
           {block.state_mutations.map((m, i) => (
             <span key={i} className="block text-xs pl-2">
-              {m.field}: {m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
+              {m.field}: {isGrant(m) ? grantLabel(m) : m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
             </span>
           ))}
         </div>
@@ -731,8 +732,18 @@ export function ChatPanel() {
         void useCombatStore.getState().fetchStatus(campaignId);
         return out;
       },
+      grantItems: async (campaignId, block) => {
+        const { outcomes, characterId } = await applyGmGrant(campaignId, block, (path, body) => apiClient.post(path, body));
+        if (characterId !== null) {
+          // A weapon or a shield shows in the Combat window, and the quick view follows the status
+          void useCombatStore.getState().fetchStatus(campaignId);
+          const inventory = useInventoryStore.getState();
+          if (inventory.characterId === characterId) void inventory.fetchInventory(characterId);
+        }
+        return outcomes;
+      },
       onCombatOutcomes: (id, out) => {
-        if (mountedRef.current) setCombatOutcomes((prev) => new Map(prev).set(id, out));
+        if (mountedRef.current) setCombatOutcomes((prev) => new Map(prev).set(id, [...(prev.get(id) ?? []), ...out]));
       },
       netrunAction: dispatchNetrunAction,
       post: (path, body) => apiClient.post(path, body),
@@ -749,7 +760,7 @@ export function ChatPanel() {
     clearIntentText();
   }, [pendingIntentText, clearIntentText]);
 
-  // Restore active session on page refresh — runs once on mount.
+  // Restore the active campaign's session on page refresh (once on mount).
   // Reads store state imperatively so it doesn't depend on reactive state changes.
   // This avoids the async timing gap of waiting for activeCampaign to populate via a separate effect.
   useEffect(() => {
@@ -766,6 +777,15 @@ export function ChatPanel() {
     void restoreOnMount();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Another campaign has its own session and messages (sessionStore has dropped the old session by now).
+  const shownCampaignRef = useRef(activeCampaign?.id);
+  useEffect(() => {
+    const before = shownCampaignRef.current;
+    shownCampaignRef.current = activeCampaign?.id;
+    if (before === undefined || before === activeCampaign?.id) return;
+    clearMessages();
+    if (activeCampaign?.id) void fetchActiveSession(activeCampaign.id);
+  }, [activeCampaign?.id, clearMessages, fetchActiveSession]);
 
   // Load history whenever the displayed session changes (current or browsing)
   const displaySessionId = browsingSession?.id ?? currentSession?.id;

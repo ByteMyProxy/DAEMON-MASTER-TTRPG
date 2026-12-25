@@ -30,7 +30,14 @@ export interface MessageFeedback {
 
 // Advisory 1 (milestone): value constrained to primitives only to eliminate need for recursive
 // prototype-pollution checks. Game state mutations should never be objects.
-export interface StateMutation { field: string; value?: string | number | boolean | null; delta?: number }
+export interface StateMutation {
+  field: string;
+  value?: string | number | boolean | null;
+  delta?: number;
+  /** #498, `inventory.add` only: `value` is the item, `delta` how many. Checked entry by entry (`readGrant`). */
+  category?: string | null;
+  ammo_type?: string | null;
+}
 
 export interface MechanicsBlock {
   roll?: { skill: string; base: number; dv: number; result: 'HIT' | 'MISS' | 'CRITICAL' };

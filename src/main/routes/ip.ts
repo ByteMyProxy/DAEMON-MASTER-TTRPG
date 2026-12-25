@@ -6,6 +6,16 @@ import { isValidUUID } from '../server.js';
 
 const router = Router();
 
+/** Most Improvement Points one award can hold (invented bound). */
+const MAX_AWARD_IP = 10_000;
+
+/** The session must belong to the campaign (same rule as `beats.ts`). */
+async function ownSession(req: Request, sessionId: string): Promise<void> {
+  if (!isValidUUID(sessionId)) throw new ValidationError('Invalid session ID format');
+  const session = await (req as ServiceRequest).services.sessionManager.getSession(sessionId);
+  if (!session || session.campaign_id !== req.params.campaignId) throw new ValidationError('Session not found for this campaign');
+}
+
 // POST /:campaignId/ip/moments -- fence payload -> insertMoment
 router.post('/:campaignId/ip/moments', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -13,6 +23,7 @@ router.post('/:campaignId/ip/moments', async (req: Request, res: Response, next:
     if (!isValidUUID(req.params.campaignId)) throw new ValidationError('Invalid campaign ID format');
     const { session_id, playstyle, tier, note } = req.body as Record<string, unknown>;
     if (typeof session_id !== 'string' || !session_id) throw new ValidationError('session_id is required');
+    await ownSession(req, session_id);
     const moment = svc.ipService.insertMoment(req.params.campaignId, {
       session_id,
       playstyle: playstyle as string,
@@ -30,6 +41,7 @@ router.get('/:campaignId/ip/moments', async (req: Request, res: Response, next: 
     if (!isValidUUID(req.params.campaignId)) throw new ValidationError('Invalid campaign ID format');
     const { session_id } = req.query as Record<string, string | undefined>;
     if (!session_id) throw new ValidationError('session_id query parameter is required');
+    if (typeof session_id !== 'string' || !isValidUUID(session_id)) throw new ValidationError('Invalid session ID format');
     const moments = svc.ipService.getMoments(req.params.campaignId, session_id);
     res.json(moments);
   } catch (error) { next(error); }
@@ -45,9 +57,11 @@ router.post('/:campaignId/ip/award', async (req: Request, res: Response, next: N
       throw new ValidationError('session_id is required');
     }
     if (typeof body.total_ip !== 'number') throw new ValidationError('total_ip is required');
+    if (!Number.isInteger(body.total_ip) || body.total_ip < 0 || body.total_ip > MAX_AWARD_IP) throw new ValidationError('Invalid total_ip');
     if (body.notes != null && typeof body.notes === 'string' && body.notes.length > 2000) {
       throw new ValidationError('notes must be <= 2000 characters');
     }
+    await ownSession(req, body.session_id);
     await svc.ipService.recordAward(req.params.campaignId, body.session_id, {
       warrior_ip: typeof body.warrior_ip === 'number' ? body.warrior_ip : undefined,
       socializer_ip: typeof body.socializer_ip === 'number' ? body.socializer_ip : undefined,

@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { apiClient, ApiError } from '@/lib/api';
 import { luckChanged } from '@/lib/luckPool';
+import { isOtherCampaign } from './activeCampaign';
+import { useCampaignStore } from './campaignStore';
 import type { Session, Snapshot } from '@shared/types/session';
 
 // Deduplication: if multiple callers fire fetchActiveSession concurrently (e.g. on page refresh),
-// share a single in-flight Promise so only one GET/POST hits the server.
-let _fetchSessionInflight: Promise<void> | null = null;
+// share a single in-flight Promise per campaign so only one GET/POST hits the server.
+let _fetchSessionInflight: { campaignId: string; done: Promise<void> } | null = null;
 
 interface SessionState {
   currentSession: Session | null;
@@ -43,7 +45,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   fetchActiveSession: async (campaignId: string) => {
     // Deduplicate: if a fetch is already in flight, wait for it instead of firing a second one.
     // This prevents concurrent page-load effects from each creating a new session.
-    if (_fetchSessionInflight) return _fetchSessionInflight;
+    if (_fetchSessionInflight?.campaignId === campaignId) return _fetchSessionInflight.done;
 
     const doFetch = async () => {
       try {
@@ -54,12 +56,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           if (err instanceof ApiError && err.status === 404) {
             // No active session — auto-create one transparently
             session = await apiClient.post<Session>('/api/sessions/start', { campaign_id: campaignId });
-            set({ currentSession: session, resumedFromDate: null });
+            if (!isOtherCampaign(campaignId)) set({ currentSession: session, resumedFromDate: null });
             return;
           }
           throw err;
         }
 
+        if (isOtherCampaign(campaignId)) return;
         // Show resume banner only when resuming a session started on a previous calendar day
         const sessionDate = session.started_at.slice(0, 10);
         const today = new Date().toISOString().slice(0, 10);
@@ -67,21 +70,22 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
         set({ currentSession: session, resumedFromDate });
       } catch (err) {
-        set({ error: err instanceof Error ? err.message : 'Failed to fetch session' });
+        if (!isOtherCampaign(campaignId)) set({ error: err instanceof Error ? err.message : 'Failed to fetch session' });
       } finally {
-        _fetchSessionInflight = null;
+        if (_fetchSessionInflight?.campaignId === campaignId) _fetchSessionInflight = null;
       }
     };
 
-    _fetchSessionInflight = doFetch();
-    return _fetchSessionInflight;
+    const done = doFetch();
+    _fetchSessionInflight = { campaignId, done };
+    return done;
   },
 
   startSession: async (campaignId: string) => {
     set({ error: null });
     try {
       const session = await apiClient.post<Session>('/api/sessions/start', { campaign_id: campaignId });
-      set({ currentSession: session });
+      if (!isOtherCampaign(campaignId)) set({ currentSession: session });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to start session' });
       throw err;
@@ -95,7 +99,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         summary: summary || '',
         end_reason: endReason,
       });
-      set({ currentSession: null });
+      if (get().currentSession?.id === sessionId) set({ currentSession: null });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to end session' });
       throw err;
@@ -106,7 +110,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set({ loading: true });
     try {
       const snapshots = await apiClient.get<Snapshot[]>(`/api/sessions/snapshots/${campaignId}`);
-      set({ snapshots, loading: false });
+      set(isOtherCampaign(campaignId) ? { loading: false } : { snapshots, loading: false });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to fetch snapshots', loading: false });
     }
@@ -148,7 +152,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   fetchSessionHistory: async (campaignId: string) => {
     try {
       const sessions = await apiClient.get<Session[]>(`/api/sessions/${campaignId}/history`);
-      set({ sessionHistory: sessions });
+      if (!isOtherCampaign(campaignId)) set({ sessionHistory: sessions });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to fetch session history' });
     }
@@ -183,7 +187,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // Re-fetch history to reconcile local state with server on failure
       try {
         const history = await apiClient.get<Session[]>(`/api/sessions/${campaignId}/history`);
-        set({ sessionHistory: history });
+        if (!isOtherCampaign(campaignId)) set({ sessionHistory: history });
       } catch {
         // If re-fetch also fails, just set the error
       }
@@ -208,6 +212,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         `/api/sessions/${session.campaign_id}/${session.id}/reactivate`,
         {}
       );
+      if (isOtherCampaign(session.campaign_id)) return;
       set({ currentSession: reactivated, browsingSession: null, resumedFromDate: null });
     } catch (err) {
       // Surface the error — do not silently set an ended session as currentSession
@@ -219,3 +224,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set({ currentSession: null, sessionHistory: [], resumedFromDate: null, browsingSession: null, snapshots: [] });
   },
 }));
+
+// A session belongs to one campaign: a switch drops the old one, so no message or Improvement Points land in it.
+useCampaignStore.subscribe((s, prev) => {
+  if (s.activeCampaign?.id !== prev.activeCampaign?.id && prev.activeCampaign) useSessionStore.getState().clearSession();
+});

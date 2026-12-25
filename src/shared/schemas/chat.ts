@@ -45,6 +45,8 @@ export const mechanicsBlockSchema = {
             { type: 'null' },
           ] },
           delta: { type: 'number' },
+          category: { type: ['string', 'null'] },    // #498: inventory.add only
+          ammo_type: { type: ['string', 'null'] },
         },
         required: ['field'],
       },

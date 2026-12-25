@@ -12,6 +12,7 @@ import { safeParseItemData, detailStatRows, detailDescription, armorSlotChoice }
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
+import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
 import { classifyDeckRow } from './deckView';
@@ -314,6 +315,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
         <span className="flex-1 text-sm text-text truncate min-w-0">
           {item.item_name}
           {isUnpricedKey(item.item_key) && <span className="ml-1.5 text-[10px] text-warning font-mono">(not in catalog)</span>}
+          {parsed[GM_GRANTED_KEY] === true && <span className="ml-1.5 text-[10px] text-text-muted font-mono">(from the GM)</span>}
         </span>
         <StatChips item={item} />
         <div className="flex items-center gap-1 shrink-0" onClick={e => e.stopPropagation()}>

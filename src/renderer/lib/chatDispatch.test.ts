@@ -35,6 +35,7 @@ function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
     currentCampaignId: () => CAMPAIGN,
     mechanics: vi.fn(),
     runCombat: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'HP 30 → 22' }]),
+    grantItems: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Received Keycard' }]),
     onCombatOutcomes: vi.fn(),
     netrunAction: vi.fn().mockResolvedValue(undefined),
     post: vi.fn().mockResolvedValue({}),
@@ -138,6 +139,20 @@ describe('dispatchCommittedMessage (#472)', () => {
     expect(d.mechanics).toHaveBeenCalledTimes(1);
     expect(d.runCombat).not.toHaveBeenCalled();
     expect(d.onCombatOutcomes).not.toHaveBeenCalled();
+  });
+
+  it('#498: items go to the message campaign once, beside combat; another campaign gets none', async () => {
+    const d = deps();
+    const text = fence('MECHANICS', { state_mutations: [{ field: 'combat.hp', delta: -3 }, { field: 'inventory.add', value: 'Keycard', category: 'gear' }] });
+    for (let i = 0; i < 2; i++) await dispatchCommittedMessage(message('m1', text), d);
+    expect(d.grantItems).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(d.grantItems).mock.calls[0][0]).toBe(CAMPAIGN);
+    expect(vi.mocked(d.onCombatOutcomes).mock.calls).toEqual(expect.arrayContaining([
+      ['m1', [{ kind: 'applied', text: 'HP 30 → 22' }]], ['m1', [{ kind: 'applied', text: 'Received Keycard' }]],
+    ]));
+    const other = deps({ activeCampaignId: 'other' });
+    await dispatchCommittedMessage(message('m2', text), other);
+    expect(other.grantItems).not.toHaveBeenCalled();
   });
 
   it('a failed combat run shows Change failed', async () => {

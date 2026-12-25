@@ -116,9 +116,12 @@ Use a `damage` block only for a Melee or Ranged Attack hit on the player. `amoun
 | `combat.hp` | Player HP, for changes that are not hits (never for a hit) |
 | `character.money` | Eurobuck balance (positive = earn, negative = spend) |
 | `inventory.balance` | Eurobuck balance (alias for character.money) |
+| `inventory.add` | An item the player now holds (see below) |
 
 - `delta`: numeric change (positive or negative). Use for HP and money changes.
 - `value`: absolute set for non-numeric state (rarely needed)
+
+**Items (`inventory.add`):** For an item the player now holds without buying it (a successful Pick Pocket, loot they pick up, a gift, a payment in goods) add one entry per item: {"field":"inventory.add","value":"Heavy Pistol","category":"weapons","delta":1}. "value" is the name exactly as in the catalog or sourcebook chunks, or a short name of your own (up to 80 characters) for something the books do not list, such as a keycard; "category" is one of weapons, armor, gear, cyberware, programs, fashion, vehicles, weapon-attachments, ammunition; "delta" is how many, 1 to 10. Ammunition also needs "ammo_type" (bullet, slug, shell, arrow, grenade, rocket), and its "delta" counts lots of 10 rounds (a grenade or rocket is a lot of its own). At most 4 such entries in one message. Add an item only when the player really takes it, never for something they buy (they buy in the Market), and never again for an item you already handed over: check `[WORLD STATE].inventory`. A wallet holds money: use "character.money" for the cash. A Pick Pocket attempt is a skill check the player rolls (TECH, Core PDF p.143): request it first, with "opposed" when somebody could notice it (usually their Perception), with a "dv" when nobody is on guard, and add the item only after the roll succeeded.
 
 Only include the mechanics block when there is actual game-state change. Pure narrative scenes do not need it.
 

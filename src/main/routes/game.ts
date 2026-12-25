@@ -1,6 +1,6 @@
 import { INTERFACE_ABILITIES } from '../../shared/netrunning/programEffects.js';
 import { Router, Request, Response, NextFunction } from 'express';
-import { ValidationError, NotFoundError } from '../../shared/errors.js';
+import { ConflictError, ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { validateRequestModifiers, resolveSituational, ModifierError, MODIFIER_ERRORS } from '../../shared/dice/modifiers.js';
@@ -14,6 +14,7 @@ import type { CprStat } from '../../shared/combat/combatants.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
+import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 
 const router = Router();
@@ -551,6 +552,25 @@ router.post('/pass-time', async (req: Request, res: Response, next: NextFunction
     const validCampaignId = validateCampaignId(campaign_id);
     const validHours = validateIntIn(hours, 1, PASS_HOURS_MAX, REPAIR_ERRORS.HOURS);
     res.json(await (req as ServiceRequest).services.combatService.passTime(validCampaignId, validHours));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /grant-items - Items the GM puts into the campaign character's inventory (#498), free of charge. The entries are
+// model output: each is refused by itself, with a fixed text; the log never holds one.
+router.post('/grant-items', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const { campaign_id, items } = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(campaign_id);
+    if (!Array.isArray(items) || items.length === 0) throw new ValidationError('Invalid items');
+    if (items.length > GRANT_LIMITS.items) throw new ValidationError(GRANT_ERRORS.TOO_MANY);
+    const characterId = svc.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) throw new ConflictError(GRANT_ERRORS.NO_CHARACTER);
+    const results = svc.inventoryService.grantItems(characterId, items);
+    if (results.some((r) => r.status === 'refused')) console.warn('[game] GM item refused');
+    res.status(201).json({ character_id: characterId, results });
   } catch (error) {
     next(error);
   }
