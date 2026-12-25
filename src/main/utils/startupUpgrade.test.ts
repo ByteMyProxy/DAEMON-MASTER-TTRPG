@@ -55,6 +55,17 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(f, UPGRADE, CORE)).toEqual(COSTED);
   });
 
+  it('(#547) a Core Skill Chip with one price needs cyberware; not when the dearer row or its price is there', () => {
+    const chip = { name: 'Skill Chip', type: 'neuralware', cost: 30 };
+    const needs = (cyberware: unknown[], book = CORE) => upgradeCategories(cleanFile({}, { cyberware }), UPGRADE, book);
+    expect(needs([chip])).toEqual(['cyberware']);
+    expect(needs([chip], 'black-chrome')).toEqual([]);
+    expect(needs([chip, { ...chip, name: 'Skill Chip (x2)', cost: 90 }])).toEqual([]);
+    expect(needs([{ ...chip, notes: '30eb (Cheap) or 90eb (Dear), dearer with (x2)' }, { ...chip, name: 'Skill Chip (x2 Skills)', cost: 90 }])).toEqual([]);
+    expect(needs([{ ...chip, notes: '30eb (Cheap) or 90eb (Dear), dearer with (x2)' }])).toEqual([]);
+    expect(needs([{ ...chip, name: 'Neural Link' }])).toEqual([]);
+  });
+
   it('(#311) the cyberarm Cyberdeck under two spellings is a duplicate; in another category it is not', () => {
     const f = cleanFile({}, { cyberware: [{ name: 'Cyberdeck' }, { name: 'Cyberdeck Cyberarm Option' }] });
     expect(upgradeCategories(f, UPGRADE, CORE)).toEqual(COSTED);

@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { chipPriceTiers, requireSockets, splitChipTiers } from '../../shared/data/chipRows.js';
 import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
 import { randomUUID } from 'crypto';
 import path from 'path';
@@ -590,7 +591,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 16;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions
+export const UPGRADE_VERSION = 17;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1659,6 +1660,8 @@ interface CategoryResult {
   fashionTrend?: ReadonlyMap<string, readonly string[]>;
   /** #499: in memory only: the skill texts read from the whole book, reused by the retry. */
   skillTexts?: ReadonlyMap<string, string>;
+  /** #547: in memory only: the chips the book prices twice, reused by the retry. */
+  chipTiers?: ReadonlyMap<string, number>;
   /** #665: in memory only: the services and entertainment rows the gear table pass skipped, shared with the retry. */
   servicesDrops?: ServicesDrops;
 }
@@ -2653,7 +2656,8 @@ export class GameDataExtractor {
               const retry = await this.extractCategory(cat, context, sourceName, capFor(cat), undefined, llmRun,
                 cat === 'fashion' ? (catResults.fashion?.fashionTrend ?? new Map()) : undefined,
                 cat === 'gear' ? catResults.gear?.servicesDrops : undefined,
-                cat === 'skills' ? catResults.skills?.skillTexts : undefined);
+                cat === 'skills' ? catResults.skills?.skillTexts : undefined,
+                cat === 'cyberware' ? catResults.cyberware?.chipTiers : undefined);
               if (cat === 'lifepath' && sourceName === CORE_SLUG) {
                 catResults[cat] = mergeCoreLifepathRetry(catResults[cat]!, retry);
                 catResults[cat]!.metadata.auto_retried = true;
@@ -3732,6 +3736,8 @@ export class GameDataExtractor {
     servicesIn?: ServicesDrops,
     // #499: the skill texts of this run's first skills pass (the retry sees only parts of the book).
     skillTextsIn?: ReadonlyMap<string, string>,
+    // #547: the chip prices of this run's first cyberware pass (the retry sees only parts of the book).
+    chipTiersIn?: ReadonlyMap<string, number>,
   ): Promise<CategoryResult> {
     // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
     const evidenceCategory = isEvidenceCategory(category);
@@ -3748,6 +3754,7 @@ export class GameDataExtractor {
     const situationalTable = category === 'situational-modifiers' && evidence ? parseSituationalModifierTable(markdown) : undefined;
     // #499: each skill's own text from the book's full skill list; it wins over the LLM's description below.
     const skillTexts = category === 'skills' ? (skillTextsIn ?? (evidence ? parseSkillTexts(markdown) : new Map<string, string>())) : undefined;
+    const chipTiers = category === 'cyberware' ? (chipTiersIn ?? chipPriceTiers(markdown)) : undefined;
     const servicesDrops: ServicesDrops | undefined = category === 'gear' ? (servicesIn ?? new Map()) : undefined;
     let tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
@@ -3931,7 +3938,8 @@ export class GameDataExtractor {
     const ruleFields = trend?.applied ? [...rule, 'style_descriptors'] : rule;
     // #475: exotics take their counterpart's missing stats and their printed quality; the LLM hints are removed.
     const weaponsFinish = category === 'weapons' ? finishWeaponRows(derivedRows, this.weaponCandidates(sourceName)) : undefined;
-    const derived = weaponsFinish?.rows ?? derivedRows;
+    // #547: chips need a Chipware Socket, and a chip with two printed prices is two rows.
+    const derived = chipTiers ? splitChipTiers(requireSockets(derivedRows), chipTiers) : weaponsFinish?.rows ?? derivedRows;
     const derivedFields = [...ruleFields, ...(weaponsFinish?.derivedFields ?? []).filter(f => !ruleFields.includes(f))];
     const unresolvedCounterpartNames = weaponsFinish?.unresolvedNames ?? [];
 
@@ -4040,6 +4048,7 @@ export class GameDataExtractor {
       ...(fashionTrend && fashionTrend.size > 0 ? { fashionTrend } : {}),
       ...(servicesDrops ? { servicesDrops } : {}),
       ...(skillTexts ? { skillTexts } : {}),
+      ...(chipTiers ? { chipTiers } : {}),
     };
   }
 
