@@ -11,7 +11,7 @@ import { ValidationError } from '../errors.js';
 import { validCost } from './catalogGuards.js';
 import { catalogItemJson, exceedsItemDataCap } from './catalogItemJson.js';
 import { isShield } from './shields.js';
-import { seededInstallColumns, type CyberwareLookup } from './cyberwareInstall.js';
+import { readChosenCyberware, seededInstallColumns, type CyberwareLookup } from './cyberwareInstall.js';
 import { statMinimumsMet } from './bodyEffects.js';
 import { unpricedKey } from './unpricedKey.js';
 import { ammoRoundsPerPurchase } from './ammoUnit.js';
@@ -220,29 +220,35 @@ function resolveArmor(data: CyberpunkCharacter, lookup: CreationLookup, out: Res
 }
 
 function resolveCyberware(
-  data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[], installRules?: CyberwareLookup,
+  data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[], installRules?: CyberwareLookup, checkPlacement = false,
 ): void {
   const chosen = (data.cyberware ?? []).flatMap((cw) => {
     if (typeof cw === 'string') return [];
     const hit = lookup(`cyberware:${cw.name}`);
     return [{ cw, match: hit && hit.catalogCategory === 'cyberware' ? hit.item : null }];
   });
+  // #544: a piece that finds no place (a full body location or foundation, a surplus copy) is bought, not installed.
+  const listed = chosen.filter(({ match }) => match !== null);
+  const unplaced = new Set(installRules && checkPlacement
+    ? readChosenCyberware(listed.map(({ cw, match }) => ({ ...cyberwareInstallFields(cw), name: catalogName(match!, cw.name) })), installRules)
+      .flatMap((s, i) => (s.inactiveReason === 'invalid_placement' ? [listed[i].cw] : []))
+    : []);
   // #477 (R-S4, AS14), #487: the STAT minimums against the payload's own `stats`, BODY as raised by the other pieces.
   const met = installRules
-    ? statMinimumsMet(chosen.map(({ cw, match }) => (match ? catalogName(match, cw.name) : '')), ownField(data, 'stats'), installRules)
+    ? statMinimumsMet(chosen.map(({ cw, match }) => (match && !unplaced.has(cw) ? catalogName(match, cw.name) : '')), ownField(data, 'stats'), installRules)
     : null;
   for (const [i, { cw, match }] of chosen.entries()) {
     const key = `cyberware:${cw.name}`;
     // S4: the catalog row plus the allowlisted install fields; the client's humanity_cost/type are never stored.
     // #477 (R-S4): a catalog row whose STAT minimum the payload's stats do not meet is bought but seeded uninstalled.
-    const statUnmet = match !== null && met !== null && !met[i];
-    const install = statUnmet ? {} : cyberwareInstallFields(cw);
+    const uninstalled = unplaced.has(cw) || (match !== null && met !== null && !met[i]);
+    const install = uninstalled ? {} : cyberwareInstallFields(cw);
     const itemJson = match
       ? JSON.stringify({ ...parsed(catalogItemJson(match)), ...install })
       : JSON.stringify({ name: cw.name, ...install });
     if (exceedsItemDataCap(itemJson)) continue;
     // #288: install state lives in the columns.
-    const columns = statUnmet ? { equipped: 0 as const, slot: null } : seededInstallColumns(install);
+    const columns = uninstalled ? { equipped: 0 as const, slot: null } : seededInstallColumns(install);
     out.push({
       key: match ? key : unpricedKey('cyberware', cw.name), name: cw.name, category: 'cyberware', itemJson,
       price: match ? priceOf(match) : null, pool: poolOf('cyberware', match), equipped: columns.equipped,
@@ -303,9 +309,11 @@ function resolveAmmo(entry: GearItem, lookup: CreationLookup): ResolvedPurchase 
  * `installRules` (#477, server seed only): cyberware install rules; a row whose STAT minimum is unmet is seeded
  * uninstalled (`equipped 0`, `slot` null, no install fields) and still bought.
  * `kit` (#486): the role's starting kit; the rows it covers cost nothing.
+ * `checkPlacement` (#544): cyberware that finds no free Option Slots is seeded uninstalled too.
  */
 export function resolveCreationPurchases(
   data: CyberpunkCharacter, catalogLookup: CreationLookup, installRules?: CyberwareLookup, kit: readonly KitItem[] = [],
+  opts: { checkPlacement?: boolean } = {},
 ): ResolvedPurchase[] {
   // #476 R-S2 (C4): wrapped once, so every bucket and order list refuses a per-room vehicle the same way.
   const lookup: CreationLookup = key => {
@@ -316,7 +324,7 @@ export function resolveCreationPurchases(
   const out: ResolvedPurchase[] = [];
   resolveWeapons(data, lookup, out);
   resolveArmor(data, lookup, out);
-  resolveCyberware(data, lookup, out, installRules);
+  resolveCyberware(data, lookup, out, installRules, opts.checkPlacement);
   for (const entry of data.gear ?? []) {
     // String gear has no structured data (like string weapons/cyberware): skipped.
     if (typeof entry === 'string') continue;

@@ -12,7 +12,7 @@ import { ValidationError } from '../../../shared/errors.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS } from '../../../shared/schemas/moneyLimits.js';
 import { VEHICLE_ERRORS } from '../../../shared/data/vehicles.js';
 import {
-  SYNTHETIC_CORE, SYN_AMMO, SYN_VEHICLE, SYN_ATTACHMENT, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_CYBERDECK, SYN_WEAPON_MELEE_LIGHT,
+  SYNTHETIC_CORE, SYN_AMMO, SYN_VEHICLE, SYN_ATTACHMENT, SYN_CYBER_FOUNDATION, SYN_CYBER_SINGLE, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_CYBERDECK, SYN_WEAPON_MELEE_LIGHT,
   writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
@@ -184,13 +184,13 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
 
   it('S4: seeded cyberware stores the catalog row, never the client humanity_cost', async () => {
     const c = await cm.create({
-      data: makeChar({ cyberware: [{ name: SYN_CYBER_FOUNDATION.name, type: 'x', humanity_cost: 0, active: true, location: 'left' }] }),
+      data: makeChar({ cyberware: [{ name: SYN_CYBER_FOUNDATION.name, type: 'x', humanity_cost: 0, active: true, installed_in: 'x' }] }),
     });
     const [row] = inv.getInventory(c.id);
     const data = JSON.parse(row.item_data);
     expect(data).not.toHaveProperty('humanity_cost');
-    expect(data).toMatchObject({ name: SYN_CYBER_FOUNDATION.name, humanity_loss: SYN_CYBER_FOUNDATION.humanity_loss, location: 'left' });
-    expect(row).toMatchObject({ purchase_price: SYN_CYBER_FOUNDATION.cost, equipped: 1, slot: 'left' });
+    expect(data).toMatchObject({ name: SYN_CYBER_FOUNDATION.name, humanity_loss: SYN_CYBER_FOUNDATION.humanity_loss, active: true, installed_in: 'x' });
+    expect(row).toMatchObject({ purchase_price: SYN_CYBER_FOUNDATION.cost, equipped: 1, slot: null });
   });
 
   it('S3: unpriced rows gain no catalog stats after a later import defines them', async () => {
@@ -289,7 +289,7 @@ describe('seedFromCreation: cyberware STAT minimum (#477, R-S4)', () => {
     name: '[EXAMPLE] Frame Omega', type: 'borgware', humanity_loss: '4', cost: 500, install: 'clinic',
     requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits',
   };
-  const frameEntry = { name: FRAME.name, type: 'borgware', humanity_cost: 4, active: true, installed_in: 'Cyberarm:left' };
+  const frameEntry = { name: FRAME.name, type: 'borgware', humanity_cost: 4, active: true, installed_in: 'Cyberarm' };
 
   function withFrame(): void {
     db.close();
@@ -344,6 +344,34 @@ describe('seedFromCreation: cyberware STAT minimum (#477, R-S4)', () => {
     const c = await cm.create({ data: makeChar({ stats: legalStats({ BODY: 2 }), cyberware: [{ name: KIT.name, type: 'borgware', humanity_cost: 2, active: true }] }) });
     const kit = inv.getInventory(c.id).find(r => r.item_name === KIT.name)!;
     expect(kit.equipped).toBe(1);
+  });
+});
+
+describe('Option Slots at creation (#544)', () => {
+  const GLANDS = [1, 2, 3].map((n) => ({ name: `[EXAMPLE] Gland ${n}`, type: 'internal', humanity_loss: '1', cost: 10, install: 'clinic', slot_cost: 3 }));
+  const LENSES = [1, 2].map((n) => ({ name: `[EXAMPLE] Lens ${n}`, type: 'cyberoptics', humanity_loss: '1', cost: 10, install: 'clinic', requires: '[EXAMPLE] Visor' }));
+  const VISOR = { name: '[EXAMPLE] Visor', type: 'cyberoptics', humanity_loss: '1', cost: 10, install: 'clinic', foundational: true, slots_provided: 1 };
+  const chosen = [
+    ...GLANDS.map((g) => ({ name: g.name, type: 'internal', humanity_cost: 1, active: true })),
+    ...[VISOR, ...LENSES].map((l) => ({ name: l.name, type: 'cyberoptics', humanity_cost: 1, active: true, ...(l === VISOR ? {} : { installed_in: VISOR.name }) })),
+    { name: SYN_CYBER_SINGLE.name, type: 'fashionware', humanity_cost: 0, active: true },
+  ];
+  const seeded = async (opts?: { seedMoney: 'payload' }) => {
+    writeSyntheticCore(expansionsDir, { ...gearOverrides, cyberware: [...SYNTHETIC_CORE.cyberware, ...GLANDS, VISOR, ...LENSES] });
+    gds.reloadGameData();
+    const c = await cm.create({ data: makeChar({ cyberware: chosen as never }) }, opts);
+    return inv.getInventory(c.id).filter((r) => r.item_category === 'cyberware').map((r) => [r.item_name, r.equipped, r.item_data] as const);
+  };
+
+  it('a piece that finds no free slots is bought and stays uninstalled; the earlier ones and other locations keep theirs', async () => {
+    const rows = await seeded();
+    expect(new Set(rows.filter(([, equipped]) => equipped === 0).map(([name]) => name))).toEqual(new Set([GLANDS[2].name, LENSES[1].name]));
+    expect(rows).toHaveLength(chosen.length);
+    for (const [, equipped, data] of rows) expect(Object.hasOwn(JSON.parse(data), 'active')).toBe(equipped === 1);
+  });
+
+  it('an exported character keeps what it had installed', async () => {
+    expect((await seeded({ seedMoney: 'payload' })).every(([, equipped]) => equipped === 1)).toBe(true);
   });
 });
 

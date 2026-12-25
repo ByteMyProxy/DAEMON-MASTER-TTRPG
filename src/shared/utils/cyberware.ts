@@ -1,23 +1,8 @@
-import type { CharacterCyberware } from '../types/character.js';
-import type { Cyberware } from '../types/gamedata.js';
-
+/** Option Slots of each body location, for cyberware without a foundation (#544, Core PDF p.112, p.359, p.363, p.365; FAQ p.6). */
 export const BODY_SLOT_LIMIT = 7;
-export const BODY_SLOT_TYPES = new Set(['internal', 'external', 'fashionware']);
-
-/** Sum slot_cost for each child against catalog (default 1 if not found) */
-export function countUsedSlots(children: CharacterCyberware[], catalog: Cyberware[]): number {
-  return children.reduce((sum, child) => {
-    const cat = catalog.find((c) => c.name === child.name);
-    return sum + (cat?.slot_cost ?? 1);
-  }, 0);
-}
-
-/** Count items consuming body slots (internal + external + fashionware) */
-export function countBodySlots(cyberware: (string | CharacterCyberware)[]): number {
-  return cyberware.filter(
-    (c) => typeof c !== 'string' && BODY_SLOT_TYPES.has(c.type)
-  ).length;
-}
+export const BODY_LOCATIONS = ['fashionware', 'internal', 'external'] as const;
+export type BodyLocation = typeof BODY_LOCATIONS[number];
+export const LOCATION_FULL_TEXT = 'No free option slots in this part of the body';
 
 /**
  * The one cyberware name canonicaliser (HL lookup, piece classification, pending key). Also the catalog name match of

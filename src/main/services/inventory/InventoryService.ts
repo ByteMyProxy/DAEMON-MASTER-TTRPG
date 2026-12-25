@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -88,6 +89,7 @@ const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
   stat_unknown: 'Character STAT is not set',
   requirement_unreadable: "This cyberware's requirements could not be read",
   injury_active: 'Treat the Critical Injury first',
+  location_full: LOCATION_FULL_TEXT,
 };
 
 /** The catalog program an inventory row resolves to, by its key only (S2: never by name; an `unpriced:` key never resolves). */
@@ -1716,6 +1718,7 @@ export class InventoryService {
       const roleItems = guided ? this.startingKit(data) : [];
       const purchases = loadDeck(linkArmDecks(resolveCreationPurchases(
         data, key => this.gameDataService.getItemByKey(key), cachedCyberwareLookup(this.gameDataService.getCyberware()), roleItems,
+        { checkPlacement: mode === 'catalog' },
       )));
       if (purchases.length > CREATION_MAX_ROWS) throw new ValidationError(CREATION_ERRORS.TOO_MANY_ITEMS);
       if (mode === 'catalog' && data.patron && patronInstallMissing(purchases)) throw new ValidationError(CREATION_ERRORS.PATRON);
@@ -1740,7 +1743,7 @@ export class InventoryService {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       const paid = cashPaid(purchases, budget);
-      const ids = purchases.map(() => uuidv4());
+      const ids = purchases.map(() => uuidv4()).sort(); // sorted: rows of one moment are read in this order (#544)
       for (const [i, p] of purchases.entries()) {
         // #474: purchase_price is per purchase; quantity counts purchases (ammunition lots).
         const storedPrice = mode === 'payload' ? null : paid[i];

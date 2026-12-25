@@ -8,7 +8,7 @@ import {
 import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware } from '@shared/types/gamedata';
 import {
-  blockCapacity, borgwareBlockReason, cyberwarePrereqProblems, naturalLimbBlocked, naturalLimbOptions, optionCost,
+  blockCapacity, borgwareBlockReason, crossSlotsIn, cyberwarePrereqProblems, naturalLimbBlocked, naturalLimbOptions, optionCost,
   optionsFor, rekeyIntoLimbOnAdd, rekeyNaturalOnRemove, usedSlotsIn,
 } from './cyberwareLimbs';
 import { initialWizardState, type WizardState } from './wizardState';
@@ -92,6 +92,9 @@ describe('slot counting from the derived rules (R-A1)', () => {
     expect(optionCost(lookup, GRIP.name)).toBe(0);
     expect(optionCost(lookup, COVER.name)).toBe(0);
     expect(optionCost(lookup, SHIELD.name)).toBe(1);
+    const grip = cw(GRIP.name, { installed_in: 'natural-arm:left' });
+    expect(crossSlotsIn('Neural Link', [cw('Neural Link'), grip], lookup)).toBe(1);
+    expect(crossSlotsIn('Neural Link', [cw('Neural Link')], lookup)).toBe(0);
   });
 });
 
@@ -99,23 +102,31 @@ describe('over-full foundations (#704)', () => {
   const EYE = row({ name: '[EXAMPLE] Eye', type: 'cyberoptics', foundational: true, slots_provided: 1, max_per_character: 2 });
   const SOCKET = row({ name: '[EXAMPLE] Socket', type: 'neuralware', requires: 'Neural Link', chipware_socket: true });
   const chips = ['A', 'B'].map((n) => row({ name: `[EXAMPLE] Chip ${n}`, requires: SOCKET.name, chipware: true }));
-  const more = makeCyberwareLookup([...CATALOG, EYE, SOCKET, ...chips]);
+  const lenses = ['A', 'B'].map((n) => row({ name: `[EXAMPLE] Lens ${n}`, type: 'cyberoptics', requires: EYE.name }));
+  const gland = row({ name: '[EXAMPLE] Gland', type: 'internal', slot_cost: 4 });
+  const skins = ['A', 'B'].map((n) => row({ name: `[EXAMPLE] Skin ${n}`, type: 'external', slot_cost: 4 }));
+  const more = makeCyberwareLookup([...CATALOG, EYE, SOCKET, ...chips, ...lenses, gland, ...skins]);
   const problems = (...c: CharacterCyberware[]) => cyberwarePrereqProblems(stateWith(c), more);
   const link = cw('Neural Link');
   const socket = cw(SOCKET.name, { installed_in: 'Neural Link' });
   const chip = (n: 0 | 1) => cw(chips[n].name, { installed_in: SOCKET.name });
 
-  it('one chip fits a socket, a second needs a second socket', () => {
+  it('one chip fits a socket', () => {
     expect(problems(link, socket, chip(0))).toBe(0);
     expect(problems(link, socket, chip(0), chip(1))).toBe(1);
-    expect(problems(link, socket, socket, chip(0), chip(1))).toBe(0);
   });
 
   it('each side of a sided foundation counts on its own', () => {
     const eye = (location: 'left' | 'right') => cw(EYE.name, { location });
-    const lens = (side: string) => cw('[EXAMPLE] Lens', { installed_in: `${EYE.name}:${side}` });
-    expect(problems(eye('left'), eye('right'), lens('left'), lens('right'))).toBe(0);
-    expect(problems(eye('left'), eye('right'), lens('left'), lens('left'))).toBe(1);
+    const lens = (n: 0 | 1, side: string) => cw(lenses[n].name, { installed_in: `${EYE.name}:${side}` });
+    expect(problems(eye('left'), eye('right'), lens(0, 'left'), lens(1, 'right'))).toBe(0);
+    expect(problems(eye('left'), eye('right'), lens(0, 'left'), lens(1, 'left'))).toBe(1);
+  });
+
+  it('each body location counts its own slots by slot cost (#544)', () => {
+    const skin = (n: 0 | 1) => cw(skins[n].name);
+    expect(problems(cw(gland.name), skin(0))).toBe(0);
+    expect(problems(cw(gland.name), skin(0), skin(1))).toBe(1);
   });
 });
 
