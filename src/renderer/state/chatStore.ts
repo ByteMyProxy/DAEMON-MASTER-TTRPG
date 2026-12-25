@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { ChatMessage, MessageFeedback } from '@shared/types/chat';
 import { markDispatched } from '@/lib/chatDispatch';
 import { isOtherCampaign } from './activeCampaign';
+import { useCampaignStore } from './campaignStore';
 
 interface ChatState {
   messages: ChatMessage[];
@@ -146,3 +147,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   clearMessages: () => set({ messages: [], streamingContent: '', isStreaming: false, error: null, lastCommittedId: null }),
 }));
+
+// #742: a switch while the chat window is closed must not leave the next campaign with a chat that waits for a reply.
+useCampaignStore.subscribe((s, prev) => {
+  if (prev.activeCampaign && s.activeCampaign?.id !== prev.activeCampaign.id) useChatStore.getState().clearMessages();
+});

@@ -14,11 +14,14 @@ const handlers = new Map<string, MutationHandler>();
 // Browser-safe prototype-pollution check (no Ajv / new Function required).
 // Recursive — catches nested __proto__ inside rez, effects, or other nested objects.
 // Must stay local: cannot import from shared/schemas/chat due to CSP (no new Function).
-function hasDangerousKeys(obj: unknown): boolean {
+// Runs during render on model text, so nesting past MAX_BLOCK_DEPTH counts as dangerous instead of overflowing the stack.
+const MAX_BLOCK_DEPTH = 32;
+function hasDangerousKeys(obj: unknown, depth = 0): boolean {
   if (typeof obj !== 'object' || obj === null) return false;
+  if (depth > MAX_BLOCK_DEPTH) return true;
   const keys = Object.keys(obj);
   if (keys.includes('__proto__') || keys.includes('constructor') || keys.includes('prototype')) return true;
-  return Object.values(obj as Record<string, unknown>).some(v => hasDangerousKeys(v));
+  return Object.values(obj as Record<string, unknown>).some(v => hasDangerousKeys(v, depth + 1));
 }
 
 // Browser-safe MechanicsBlock validator.
@@ -37,7 +40,7 @@ export function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
     if (typeof b.roll !== 'object' || b.roll === null) return false;
     const r = b.roll as Record<string, unknown>;
     if (typeof r.skill !== 'string' || typeof r.base !== 'number' || typeof r.dv !== 'number') return false;
-    if (!['HIT', 'MISS', 'CRITICAL'].includes(String(r.result))) return false;
+    if (typeof r.result !== 'string' || !['HIT', 'MISS', 'CRITICAL'].includes(r.result)) return false;
   }
   if (b.damage !== undefined) {
     if (typeof b.damage !== 'object' || b.damage === null) return false;

@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import type { CyberpunkCharacter, CharacterStats } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
+import { useCampaignStore } from '@/state/campaignStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 import { getSkills } from '@shared/data/GameDataLoader';
@@ -54,7 +55,10 @@ function heatColor(level: number | undefined): string {
 }
 
 export function OverviewTab({ character, characterId, campaignId }: OverviewTabProps) {
-  const repStatus = useReputationStore((s) => s.status);
+  // The store holds the active campaign's Reputation only; a sheet of another campaign shows a dash (#742).
+  const activeCampaignId = useCampaignStore((s) => s.activeCampaign?.id);
+  const activeReputation = useReputationStore((s) => s.status);
+  const repStatus = campaignId !== undefined && campaignId === activeCampaignId ? activeReputation : null;
   const lifetimeEarned = usePlayerIpStore((s) => s.lifetimeEarned);
   const [roleUpgrading, setRoleUpgrading] = useState(false);
   const [roleUpgradeError, setRoleUpgradeError] = useState<string | null>(null);

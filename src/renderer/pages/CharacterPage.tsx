@@ -296,7 +296,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
       )}
 
       {showingCampaignDetail && !activeCharacter && !loading && (
-        <CharacterEmptyState variant="no-campaign-character" onCreateCharacter={() => setWizardState({ mode: 'create' })} />
+        <CharacterEmptyState variant="no-campaign-character" campaignId={selectedCampaignId ?? undefined} onCreateCharacter={() => setWizardState({ mode: 'create' })} />
       )}
 
       {/* Library character detail view */}

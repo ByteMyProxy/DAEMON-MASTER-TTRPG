@@ -8,6 +8,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() } };
 });
 
+vi.mock('@/components/character/AssignCharacterDialog', async () => {
+  const { createElement: el } = await import('react');
+  return { AssignCharacterDialog: ({ campaignId }: { campaignId: string }) => el('i', { 'data-assign-to': campaignId }) };
+});
+
 import { createElement, act } from 'react';
 import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -28,6 +33,7 @@ import { useDiceStore } from '@/state/diceStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
+import { useReputationStore } from '@/state/reputationStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { useOnboardingStore } from '@/state/onboardingStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
@@ -116,6 +122,22 @@ describe('the open sheet acts on its own campaign', () => {
   });
 });
 
+it('the page of a campaign without a character assigns one to that campaign, not to the active one', async () => {
+  const get = api.get.getMockImplementation()!;
+  api.get.mockImplementation(async (url: string) => (url.startsWith('/api/game/character/') ? { character: null, campaign_character_id: null, source_character_id: null } : get(url)));
+  await show(createElement(WindowContext.Provider, { value: WINDOW as never }, createElement(CharacterPage, { campaignId: B })));
+  expect(container.querySelector('[data-assign-to]')?.getAttribute('data-assign-to')).toBe(B);
+});
+
+it('a sheet of another campaign does not show the Reputation of the active one', async () => {
+  useReputationStore.setState({ status: { base: 7, corpo_heat: { level: 8, consequence_tier: '[EXAMPLE] tier' } } as never });
+  const overview = (campaignId: string) => show(createElement(CharacterSheet, { character: SHEETS[B], characterId: 'char', campaignId, defaultTab: 'overview' } as never));
+  await overview(A);
+  expect(container.textContent).toContain('[EXAMPLE] tier');
+  await overview(B);
+  expect(container.textContent).not.toContain('[EXAMPLE] tier');
+});
+
 describe('with the sheet of campaign B open, campaign A plays its own character', () => {
   beforeEach(async () => { await act(async () => { await useCharacterStore.getState().fetchCharacter(B); }); });
 
@@ -174,6 +196,12 @@ describe('with the sheet of campaign B open, campaign A plays its own character'
 });
 
 describe('a campaign switch', () => {
+  it('ends the wait for a reply of the old campaign, also with the chat window closed', async () => {
+    useChatStore.setState({ isStreaming: true, streamingContent: '[EXAMPLE]' });
+    await activate(B);
+    expect(useChatStore.getState()).toMatchObject({ isStreaming: false, streamingContent: '', messages: [] });
+  });
+
   it('leaves no roll of the old campaign for the new GM', async () => {
     useDiceStore.setState({ pendingRoll: { total: 9 }, pendingIntentText: '[EXAMPLE]', sessionHistory: [{ total: 9 }] } as never);
     await activate(A); // the same campaign read again keeps them
@@ -231,6 +259,8 @@ describe('the chat window', () => {
   it.each([
     ['a mutation without a list', 'assistant', '<!--MECHANICS\n{"state_mutations":"x"}\nMECHANICS-->'],
     ['a roll that is a text', 'assistant', '<!--MECHANICS\n{"roll":"x","state_mutations":[{"field":{"a":1},"delta":{}}]}\nMECHANICS-->'],
+    ['a result that cannot be read as text', 'assistant', '<!--MECHANICS\n{"roll":{"skill":"x","base":1,"dv":1,"result":{"toString":null}}}\nMECHANICS-->'],
+    ['a value nested very deep', 'assistant', `<!--MECHANICS\n{"state_mutations":[{"field":"inventory.add","value":${'['.repeat(20_000)}${']'.repeat(20_000)}}]}\nMECHANICS-->`],
     ['an object where the card shows a word', 'player', '<!--PLAYER_ROLL\n{"label":{"a":1},"expression":"1d10","total":{"b":2}}\nPLAYER_ROLL-->'],
     ['a list for a roll', 'player', '<!--PLAYER_ROLL\n[1]\nPLAYER_ROLL-->'],
   ])('a stored message with %s does not break it', async (_name, role, fence) => {
