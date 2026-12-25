@@ -38,7 +38,7 @@ export function isMedicalGradeRow(name: unknown, itemData: unknown): boolean {
   return isMedicalGradeFoundation(name) && readCyberwareCondition(itemData).medicalGrade;
 }
 
-/** Critical Injury (Core tables) -> the cyber foundation of that body section. Display only. */
+/** Critical Injury (Core tables) -> the cyber foundation of that body section: what an untreated one keeps out (#315). */
 const INJURY_FOUNDATIONS: ReadonlyMap<string, { display: string; foundation: string }> = new Map(
   ([
     ['Lost Eye', 'Cybereye'],

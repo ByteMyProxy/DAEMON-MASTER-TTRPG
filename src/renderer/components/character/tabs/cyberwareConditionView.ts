@@ -42,6 +42,7 @@ const REQUIREMENT_TITLES: ReadonlyMap<InstallError, string> = new Map<InstallErr
   ['stat_unknown', 'Character STAT is not set'],
   ['requirement_unreadable', "This cyberware's requirements could not be read"],
   ['natural_limb_taken', 'A natural limb holds only one piece of cyberware'],
+  ['injury_active', 'Treat the Critical Injury first'],
 ]);
 
 export function requirementInstallTitle(reason: InstallError): string | null {
@@ -116,24 +117,26 @@ export interface InjuryHint {
 }
 
 /**
- * Read-only RAW hint for active Critical Injuries whose body section holds installed cyberware (Core ~p.885: the
- * Effect still applies, the part is not destroyed). The p.319 install block is shown, not enforced.
+ * Active Critical Injuries that keep related cyberware out (Core PDF p.111, p.227; the server refuses the install,
+ * #315), whether or not the foundation is installed. With it installed the Effect applies to the cyberware (p.225).
  */
 export function injuryHints(injuries: unknown, states: readonly CyberwareState[]): InjuryHint[] {
-  const hints: InjuryHint[] = [];
-  for (const [foundation, names] of activeInjuryFoundations(injuries)) {
+  // #584: a trap's injury ends by itself after a minute and cannot be treated.
+  const lasting = activeInjuryFoundations(Array.isArray(injuries) ? injuries.filter((i) => !i?.until) : []);
+  return [...activeInjuryFoundations(injuries)].map(([foundation, names]) => {
     const canonical = canonicalCyberwareName(foundation);
     const owners = states.filter((s) => s.installed && s.instanceKey !== null && s.rules.foundational === true
       && canonicalCyberwareName(s.name) === canonical);
-    if (owners.length === 0) continue;
-    hints.push({
+    const onCyberware = owners.length > 0 ? ' The Injury Effect still applies to cyberware; Cybertech can Quick Fix or Treat it.' : '';
+    return {
       foundation,
-      lines: names.map((n) => `${n} (active): the Injury Effect still applies to cyberware (Core p.885); Cybertech can Quick Fix or Treat it; related cyberware cannot be installed until it is treated (Core p.319, not enforced here).`),
+      lines: names.map((n) => !lasting.get(foundation)?.includes(n)
+        ? `${n}: ends by itself after a minute; until then no ${foundation} or its options can be installed (Core PDF p.111).${onCyberware}`
+        : `${n}: treat it before installing a ${foundation} or its options; a Quick Fix is not enough (Core PDF p.111, p.227).${onCyberware}`),
       targets: owners.filter((s) => !s.destroyed).map((s) => ({
         id: s.id,
         label: `Mark destroyed${s.side ? ` (${s.side === 'left' ? 'L' : 'R'})` : ''}`,
       })),
-    });
-  }
-  return hints;
+    };
+  });
 }

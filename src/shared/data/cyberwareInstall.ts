@@ -13,7 +13,7 @@ import { FOUNDATION_SLOTS, canonicalCyberwareName as canon } from '../utils/cybe
 import type { CprStat } from '../combat/combatants.js';
 import { meaningNameKey } from '../types/gamedata.js';
 import { ownValue } from '../utils/rawObject.js';
-import { isMedicalGradeRow, readCyberwareCondition } from './cyberwareCondition.js';
+import { activeInjuryFoundations, isMedicalGradeRow, readCyberwareCondition } from './cyberwareCondition.js';
 import {
   limbKindOf, makeNameResolver, parseRequires, RESOLVER_BUDGET_SPENT, REQUIRES_MAX_RESOLVER_CALLS,
   type CatalogNameResolver, type LimbKind, type NameResolver, type NeedEntry, type ResolvedName, type StatMin,
@@ -46,7 +46,7 @@ export type InstallError =
   | 'parent_missing' | 'no_free_slots' | 'cross_slot_missing' | 'pair_needs_two' | 'already_on_side'
   | 'duplicate_in_parent' | 'limb_options_overflow' | 'destroyed' | 'parent_destroyed' | 'parent_medical_grade'
   | 'host_required' | 'host_not_allowed' | 'natural_limb_taken' | 'requirement_missing' | 'stat_too_low' | 'stat_unknown'
-  | 'requirement_unreadable';
+  | 'requirement_unreadable' | 'injury_active';
 
 /** Validated rule fields. `name` is the canonical catalog spelling (first entry wins), else the row name. */
 interface CyberwareRules {
@@ -135,6 +135,8 @@ export interface InstallOptions {
   host?: string;
   /** Stored character STATs (integers 1-20; anything else is unknown, #252). */
   stats?: Readonly<Partial<Record<CprStat, unknown>>>;
+  /** The character's Critical Injuries: an untreated one keeps related cyberware out (Core PDF p.111, #315). Untrusted. */
+  injuries?: unknown;
 }
 
 const FOUNDATION_SLOT_MAP: ReadonlyMap<string, number> = new Map(
@@ -844,6 +846,16 @@ function requirementError(
   return undefined;
 }
 
+const LIMB_FOUNDATIONS: Readonly<Record<LimbKind, string>> = { arm: 'cyberarm', leg: 'cyberleg' };
+
+/** The foundations a piece is or goes into (canonical names); a natural-limb piece belongs to that limb's cyberlimb. */
+function relatedFoundations(r: CyberwareRules, host: string | undefined): string[] {
+  if (r.foundational === true) return [canon(r.name)];
+  if (host !== undefined) return [canon(host)];
+  const hosts = uniqueHosts(r).map(canon);
+  return r.natural_limb === undefined ? hosts : [...hosts, LIMB_FOUNDATIONS[r.natural_limb]];
+}
+
 /** Checks whether an owned, uninstalled item may be installed (on `side`, into `opts.host`). */
 export function validateInstall(
   states: readonly CyberwareState[],
@@ -858,6 +870,10 @@ export function validateInstall(
   const r = t.rules;
   // C4: before the side checks, so the answer is the same whatever side is given.
   if (r.requires_unreadable === true) return { ok: false, reason: 'requirement_unreadable' };
+  // #315: no side is stored with an injury, so it counts for both. Before the host checks: treat it first, then buy the foundation.
+  const injured = new Set([...activeInjuryFoundations(opts.injuries).keys()].map(canon));
+  const related = relatedFoundations(r, opts.host);
+  if (related.length > 0 && related.every(f => injured.has(f))) return { ok: false, reason: 'injury_active' };
   const name = canon(t.name);
   const insts = instancesByCanonKey(states);
   const want: Side | null = side ?? null;
@@ -909,6 +925,7 @@ export function validateInstall(
     // A medical-grade host has no option slots; a natural-limb option is placed as on a natural limb.
     if (present.length > 0 && !natural) return { ok: false, reason: 'parent_medical_grade' };
     if (!natural) return { ok: false, reason: 'parent_missing' };
+    if (injured.has(LIMB_FOUNDATIONS[r.natural_limb as LimbKind])) return { ok: false, reason: 'injury_active' };
     const pieces = states.filter(s => s.id !== t.id && isValidInstalled(s) && s.parentKey === null && s.side === want
       && s.rules.natural_limb === r.natural_limb && s.rules.requires_unreadable !== true);
     if (pieces.some(p => canon(p.name) === name)) {
@@ -918,6 +935,7 @@ export function validateInstall(
       return { ok: false, reason: 'natural_limb_taken' };
     }
   } else {
+    if (injured.has(canon(inst.name))) return { ok: false, reason: 'injury_active' };
     if (inst.destroyed) return { ok: false, reason: 'parent_destroyed' };
     // R-A8: a paired option needs a usable instance of the RESOLVED host on both sides.
     const usableOn = (which: Side) => {
@@ -938,6 +956,7 @@ export function validateInstall(
 
   for (const crossName of r.cross_slots ?? []) {
     const crossKey = canon(crossName);
+    if (injured.has(crossKey)) return { ok: false, reason: 'injury_active' };
     const cross = (want ? insts.get(sideKey(crossKey, want)) : undefined) ?? insts.get(crossKey);
     const needed = cross === inst ? costOf(r) + 1 : 1;
     if (!cross || cross.free < needed) return { ok: false, reason: 'cross_slot_missing' };
