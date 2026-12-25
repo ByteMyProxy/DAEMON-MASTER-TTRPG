@@ -82,3 +82,23 @@ describe('Roll Now: role ability (#652)', () => {
     expect(useDiceStore.getState().pendingRoll).toBeNull();
   });
 });
+
+describe('Roll Now: against a person (#493)', () => {
+  it('names the opponent on the button, posts the request and shows both rolls', async () => {
+    const content = '<!--ROLL_REQUEST\n{"label":"Fast Talk","dice":"1d10","stat":"COOL","dv":15,"opposed":{"opponent":"Doorman","skill":"Human Perception","stat_value":5}}\nROLL_REQUEST-->';
+    const message = { ...useChatStore.getState().messages[0], id: 'gm-2', content };
+    await act(async () => { useChatStore.setState({ messages: [message] as never }); });
+    expect(rollNow().textContent).toContain('vs Doorman, Human Perception');
+    expect(rollNow().textContent).not.toContain('DV');
+    api.post.mockResolvedValue({
+      ...ANSWER, total: 9, stat: 4, skill: 0, modifier: 0, applied_modifiers: [], success: false,
+      opposed: { side: 'attacker', opponent: { name: 'Doorman', skill_name: 'Human Perception', total: 9, d10Roll: 4, critical: false, fumble: false, stat: 5, skill: 0, modifier: 0, applied_modifiers: [] } },
+    });
+    await act(async () => { rollNow().click(); });
+    expect(api.post).toHaveBeenCalledWith('/api/game/roll', {
+      campaign_id: A, stat_name: 'COOL', skill: 0, opposed: { opponent: 'Doorman', skill: 'Human Perception', stat_value: 5 },
+    });
+    expect(container.textContent).toContain('Doorman, Human Perception: d10(4) + stat(5) + skill(0) = 9');
+    expect(container.textContent).toContain('9 vs 9 — LOST (the Defender wins a tie)');
+  });
+});

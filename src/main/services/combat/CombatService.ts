@@ -30,7 +30,7 @@ import type {
   DefenseResolution,
   EncounterView,
   ClearJamResult,
-  SkillRollResponse,
+  SkillRollResponse, OpponentRoll,
   NpcWeaponKind, NpcWeapons, ResistOutcome,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
@@ -39,7 +39,7 @@ import { safeNumber } from '../../../shared/utils/math.js';
 import { rollPool, rollDamage, rollDice, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import {
   COMBATANT_LIMITS, CPR_STATS, DODGE_MIN_REF, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, WEAPON_ERRORS, attackSkillLevel, attackStatName,
-  cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
+  cleanCombatantSkills, cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat } from '../../../shared/combat/derivedStats.js';
 import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
@@ -54,10 +54,15 @@ import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
 import type { NpcHitUpdate } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../rolls/modifierPipeline.js';
+import type { SkillRollResult } from '../rolls/modifierPipeline.js';
+import { buildSkillCatalogMap, resolveCatalogSkill } from '../../../shared/rules/improvement.js';
+import { dedupNameKey } from '../../../shared/types/gamedata.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
 import { combineTerms, sumModifiers } from '../../../shared/dice/modifiers.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import type { RngFn } from '../../../shared/dice/index.js';
+import { OPPOSED_ERRORS, opposedSide, playerWinsOpposed, shownName } from '../../../shared/dice/opposed.js';
+import type { OpposedRequest } from '../../../shared/dice/opposed.js';
 import {
   ACTION_STAT_ERRORS,
   parseTreatmentOptions,
@@ -116,6 +121,10 @@ export interface AttackRequest {
   /** Request terms already validated and resolved by the route (#468); attacker pool only. */
   modifiers?: RollModifier[];
 }
+
+/** What the player rolls in `characterRoll`: a named STAT, or a Role Ability without one (#652). */
+type PlayerCheck = ({ statName: CprStat; roleAbility?: undefined } | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
+  & { skill: number; dv?: number; terms: readonly RollModifier[] };
 
 /** The weapon an attack uses after the row facts are applied (#470 Assumption 8b). */
 interface AttackWeapon {
@@ -1977,15 +1986,59 @@ export class CombatService {
    * POST /api/game/roll with a campaign (#470 Assumption 4). With `statName` the world-state character is required
    * (400), the STAT is read here (integer 1-20, else 409 COMBATANT_STAT_MISSING) and made effective (REF/DEX/MOVE
    * worst armor penalty, MOVE mortal wound, EMP from Humanity). With `roleAbility` (#652) `skill` is the rank and no
-   * STAT applies. Either way the `skill_check` providers add the wound term.
+   * STAT applies. Either way the `skill_check` providers add the wound term. With `opposed` (#493) the opponent is
+   * looked up first, rolls after the player, and `success` says whether the player won.
    */
   async characterRoll(
     campaignId: string,
-    opts: ({ statName: CprStat; roleAbility?: undefined } | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
-      & { skill: number; dv?: number; terms: readonly RollModifier[] },
+    opts: PlayerCheck & { opposed?: OpposedRequest },
     rng?: RngFn,
   ): Promise<SkillRollResponse> {
     await this.validateCampaign(campaignId);
+    const against = opts.opposed && this.findOpponent(campaignId, opts.opposed);
+    const roll = await this.ownRoll(campaignId, opts, rng);
+    if (!opts.opposed || !against) return roll;
+    const side = opposedSide(opts.opposed.player_skill, opts.opposed.skill, opts.opposed.side);
+    const opponent: OpponentRoll = { ...against.info, ...resolveSkillRoll(against.stat, against.level, against.terms, undefined, rng) };
+    return { ...roll, success: playerWinsOpposed(side, roll.total, opponent.total), opposed: { side, opponent } };
+  }
+
+  /**
+   * Who the player rolls against (#493): an NPC of the active encounter (by id, else by name, the ones still standing first), then
+   * the campaign's NPC record. Their stored STAT and Skill count before the GM's numbers; without a STAT the roll is refused
+   * (409, #252), without the Skill it is level 0 (Core PDF p.130). An NPC in a fight rolls with its own wounds, armor
+   * and lowered STATs, as in `ownCheck`. Synchronous, no dice.
+   */
+  private findOpponent(campaignId: string, req: OpposedRequest): { info: Omit<OpponentRoll, keyof SkillRollResult>; stat: number; level: number; terms: RollModifier[] } {
+    const key = req.opponent === undefined ? undefined : dedupNameKey(req.opponent);
+    const isThem = (id: string, name: string): boolean => (req.opponent_id !== undefined ? id === req.opponent_id : key !== undefined && dedupNameKey(name) === key);
+    const fighters = (this.encounters.getActive(campaignId)?.combatants ?? []).filter((c) => c.kind === 'npc'
+      && (isThem(c.id, c.name) || (c.npc_id !== null && c.npc_id === req.opponent_id)));
+    const fighter = fighters.find((c) => !c.defeated) ?? fighters[0];
+    const records = this.db.getDatabase().prepare('SELECT id, name, stats, skills FROM npcs WHERE campaign_id = ? ORDER BY name, id')
+      .all(campaignId) as Array<{ id: string; name: string; stats: string | null; skills: string | null }>;
+    const record = records.find((n) => (fighter?.npc_id ? n.id === fighter.npc_id : isThem(n.id, n.name)));
+    if (req.opponent_id !== undefined && !fighter && !record) throw new NotFoundError('Opponent');
+
+    const listed = resolveCatalogSkill(buildSkillCatalogMap(this.gameDataService.getAll().skills), req.skill)?.stat;
+    const statName = CPR_STATS.find((s) => s === listed) ?? req.stat;
+    const recordStats = cleanCombatantStats(record ? parseJsonObject(record.stats) : null);
+    const base = (statName && fighter?.stats[statName]) ?? (statName && recordStats[statName]) ?? req.stat_value;
+    if (base === undefined) throw new ConflictError(OPPOSED_ERRORS.NO_STAT);
+    const level = (fighter && skillLookupFromMap(fighter.skills)(req.skill))
+      ?? (record && skillLookupFromMap(cleanCombatantSkills(parseJsonObject(record.skills)))(req.skill)) ?? req.skill_value ?? 0;
+    const wound = fighter ? viewWound(fighter) : null;
+    return {
+      info: { name: shownName(fighter?.name ?? record?.name ?? req.opponent), skill_name: req.skill, ...(statName ? { stat_name: statName } : {}) },
+      stat: statName && fighter
+        ? effectiveStat(statName, base, { armorPenalty: fighter.armor_penalty, wound, timed: fighter.timed_penalties }) : base,
+      level,
+      terms: buildAppliedModifiers('skill_check', { combatant: fighter, wound }, []),
+    };
+  }
+
+  /** The player's own part of `characterRoll`. */
+  private async ownRoll(campaignId: string, opts: PlayerCheck, rng?: RngFn): Promise<SkillRollResponse> {
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
     if (opts.roleAbility) {
       // #564: the Rezzed Boosters of the active run on that Interface Ability (Core PDF p.204)

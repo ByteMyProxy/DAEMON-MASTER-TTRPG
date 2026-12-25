@@ -3,6 +3,7 @@ import { NET_RATINGS, type NetRating } from '@shared/types/netrun';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES, sanitizeGmModifiers, sumModifiers } from '@shared/dice/modifiers';
 import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 import type { RollModifier } from '@shared/dice/modifiers';
+import { playerWinsOpposed, readGmOpposed, readOpposedBlock } from '@shared/dice/opposed';
 import { CPR_STATS } from '@shared/combat/combatants';
 
 /** `campaignId` is the committed message's own campaign (#472), never the active one read later. */
@@ -154,6 +155,15 @@ export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
       if (pct !== null) block.percentile = pct;
       else delete block.percentile;
     }
+    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'opposed')) {
+      // #493: both rolls stand in the fence, so who won follows from them
+      const opposed = readOpposedBlock((parsed as Record<string, unknown>).opposed);
+      if (opposed !== null && Number.isFinite(block.total)) {
+        block.opposed = opposed;
+        block.hit = playerWinsOpposed(opposed.side, block.total, opposed.total);
+        delete block.dv;
+      } else delete block.opposed;
+    }
     return block;
   } catch { return null; }
 }
@@ -182,7 +192,8 @@ function normaliseRollRequestDice(raw: unknown): string {
  * 100 (the only field whose failure returns null); `dice` normalised to `NdM` (#471: missing count 1, `%` 100),
  * absent or malformed -> '1d10'; `stat`
  * kept only when its uppercase form is a CPR_STATS key (S2); `skill` a string <= 50; `dv` an integer 1-99; `modifiers`
- * through sanitizeGmModifiers (source 'gm'; bad entries dropped, all dropped when the sum leaves -20..20).
+ * through sanitizeGmModifiers (source 'gm'; bad entries dropped, all dropped when the sum leaves -20..20); `opposed`
+ * (#493) through readGmOpposed; it goes before `dv` (planRollNow).
  */
 export function parseRollRequestFence(text: string): RollRequestBlock | null {
   const m = text.match(ROLL_REQUEST_RE);
@@ -212,6 +223,8 @@ export function parseRollRequestFence(text: string): RollRequestBlock | null {
     const rawDv = own('dv');
     if (typeof rawDv === 'number' && Number.isInteger(rawDv) && rawDv >= 1 && rawDv <= 99) block.dv = rawDv;
     block.modifiers = sanitizeGmModifiers(own('modifiers'));
+    const opposed = readGmOpposed(own('opposed'));
+    if (opposed !== null) block.opposed = opposed;
     return block;
   } catch { return null; }
 }

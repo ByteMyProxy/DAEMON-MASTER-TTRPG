@@ -397,3 +397,34 @@ describe('POST /api/game/roll with interface_ability (#564)', () => {
     expect(stat.status).toBe(400);
   });
 });
+
+describe('POST /api/game/roll opposed (#493)', () => {
+  const against = { opponent: '[EXAMPLE] Doorman', skill: 'Human Perception', stat: 'EMP', stat_value: 5, skill_value: 4 };
+  const post = (body: Record<string, unknown>) => request(app).post('/api/game/roll').send({ stat_name: 'COOL', skill: 3, ...body });
+
+  it('answers both rolls and who won', async () => {
+    const { campaignId } = await campaign();
+    const res = await post({ campaign_id: campaignId, opposed: { ...against, side: 'defender' } });
+    expect(res.status).toBe(200);
+    const { side, opponent } = res.body.opposed;
+    expect(side).toBe('defender');
+    expect(opponent).toMatchObject({ name: '[EXAMPLE] Doorman', stat: 5, skill: 4, d10Roll: expect.any(Number) });
+    expect(res.body.success).toBe(res.body.total >= opponent.total);
+  });
+
+  it('refuses values out of range, a dv beside it, no campaign and a NET ability, with fixed texts', async () => {
+    const { campaignId } = await campaign();
+    const cases: [Record<string, unknown>, string][] = [
+      [{ campaign_id: campaignId, opposed: { ...against, stat_value: 21 } }, 'Invalid opposed roll'],
+      [{ campaign_id: campaignId, opposed: { ...against, skill_value: 11 } }, 'Invalid opposed roll'],
+      [{ campaign_id: campaignId, opposed: null }, 'Invalid opposed roll'],
+      [{ campaign_id: campaignId, dv: 13, opposed: against }, 'An opposed roll takes no dv'],
+      [{ stat_name: undefined, stat: 5, opposed: against }, 'An opposed roll needs campaign_id'],
+      [{ campaign_id: campaignId, stat_name: undefined, role_ability: true, interface_ability: 'backdoor', opposed: against }, 'An opposed roll takes no interface_ability'],
+    ];
+    for (const [body, error] of cases) {
+      const res = await post(body);
+      expect([res.status, res.body.error]).toEqual([400, error]);
+    }
+  });
+});

@@ -76,6 +76,27 @@ export function PlayerMechanicsCard({ block, onDismiss }: PlayerMechanicsCardPro
         </div>
       )}
 
+      {/* #493: the other side's own roll, and who won */}
+      {block.opposed && (
+        <>
+          <div className="mb-0.5">
+            <span className="text-text-muted">{block.opposed.name}, {block.opposed.skill_name}: </span>
+            <span>
+              d10({block.opposed.d10})
+              {block.opposed.explodingD10 !== undefined && ` +crit(${block.opposed.explodingD10})`}
+              {block.opposed.penaltyD10 !== undefined && ` -fumble(${block.opposed.penaltyD10})`}
+              {` + stat(${block.opposed.stat}) + skill(${block.opposed.skill})`}
+              {block.opposed.modifier !== 0 && ` + mod(${block.opposed.modifier})`}
+              {` = ${block.opposed.total}`}
+            </span>
+          </div>
+          <div className={block.hit ? 'text-neon-green' : 'text-danger'}>
+            {block.total} vs {block.opposed.total} — {block.hit ? 'WON' : 'LOST'}
+            {block.total === block.opposed.total && ' (the Defender wins a tie)'}
+          </div>
+        </>
+      )}
+
       {block.dv !== undefined && (
         <div className={block.hit ? 'text-neon-green' : 'text-danger'}>
           {block.total} vs DV {block.dv} — {block.hit ? 'HIT' : 'MISS'}

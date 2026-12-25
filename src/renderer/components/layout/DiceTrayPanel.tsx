@@ -449,9 +449,10 @@ export function DiceTrayPanel() {
                 </div>
                 <div className="text-text-primary text-sm font-semibold">
                   {entry.total}
-                  {entry.dv !== undefined && (
+                  {entry.opposed && ` vs ${entry.opposed.total}`}
+                  {(entry.dv !== undefined || entry.opposed) && (
                     <span className={`ml-1 text-xs ${entry.hit ? 'text-neon-green' : 'text-danger'}`}>
-                      {entry.hit ? 'HIT' : 'MISS'}
+                      {entry.opposed ? (entry.hit ? 'WON' : 'LOST') : entry.hit ? 'HIT' : 'MISS'}
                     </span>
                   )}
                   {entry.crit && (

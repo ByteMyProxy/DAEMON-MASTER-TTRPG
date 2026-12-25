@@ -20,6 +20,7 @@ import { patronForGM } from '../../shared/data/patron.js';
 import { accessRangeM } from '../../shared/netrunning/hardware.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
+import { playerWinsOpposed, readOpposedBlock } from '../../shared/dice/opposed.js';
 import { ROLL_EXPRESSION_RE } from '../../shared/dice/expression.js';
 import { capCodePoints, stripInvisible } from '../../shared/utils/displayText.js';
 import { publicErrorMessage } from '../utils/publicError.js';
@@ -145,9 +146,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         Object.entries(body.gm_context).filter(([k]) => ALLOWED_CONTEXT_KEYS.has(k)),
       );
       // Cap total serialized size to prevent system prompt stuffing
-      if (JSON.stringify(filtered).length <= 4096) {
-        gmContextSlice = filtered;
-      }
+      const { roll, ...windows } = filtered;
+      if (JSON.stringify(windows).length <= 4096) gmContextSlice = windows;
+      // #493: open windows never push the roll out; without it the GM would make up the outcome
+      if (roll !== undefined && JSON.stringify(roll).length <= 4096) gmContextSlice = { ...gmContextSlice, roll };
     }
 
     // Server-side roll context sanitization — player-controlled field that flows into GM system prompt.
@@ -155,7 +157,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     if (gmContextSlice['roll']) {
       const r = gmContextSlice['roll'] as Record<string, unknown>;
       const LABEL_RE = /^[a-zA-Z0-9 :+\-(),.!?'\u2014\u2013\[\]]{1,80}$/; // includes em/en dash and brackets used in roll labels
-      const labelOk = typeof r['label'] === 'string' && LABEL_RE.test(r['label'] as string);
+      // #493: a label the prompt does not take (a slash, an accent) costs the roll its name, never its result
+      const label = typeof r['label'] === 'string' && LABEL_RE.test(r['label']) ? r['label'] : 'Check';
       // #471 (S1): the one emitter grammar (skill check, raw dice, percentile); free text never reaches the prompt
       const exprOk = typeof r['expression'] === 'string' && ROLL_EXPRESSION_RE.test(r['expression'] as string);
       const numsOk = ['d10', 'total', 'stat', 'skill', 'modifier'].every(
@@ -167,12 +170,12 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       const explOk = r['explodingD10'] === undefined || (typeof r['explodingD10'] === 'number' && Number.isFinite(r['explodingD10'] as number));
       const penOk = r['penaltyD10'] === undefined || (typeof r['penaltyD10'] === 'number' && Number.isFinite(r['penaltyD10'] as number));
 
-      if (!labelOk || !exprOk || !numsOk || !boolsOk || !dvOk || !hitOk || !explOk || !penOk) {
+      if (!exprOk || !numsOk || !boolsOk || !dvOk || !hitOk || !explOk || !penOk) {
         delete gmContextSlice['roll'];
       } else {
         // Reconstruct from known keys only — prevents unknown keys reaching the LLM
         gmContextSlice['roll'] = {
-          label: r['label'], expression: r['expression'],
+          label, expression: r['expression'],
           d10: r['d10'], total: r['total'], stat: r['stat'], skill: r['skill'], modifier: r['modifier'],
           crit: r['crit'], fumble: r['fumble'],
           ...(r['dv'] !== undefined && { dv: r['dv'] }),
@@ -180,6 +183,18 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
           ...(r['explodingD10'] !== undefined && { explodingD10: r['explodingD10'] }),
           ...(r['penaltyD10'] !== undefined && { penaltyD10: r['penaltyD10'] }),
         };
+        // #493: the opponent's roll rebuilt from its own numbers; who won follows from the two totals, never from the client
+        // (an unusable opponent leaves the result out)
+        if (Object.hasOwn(r, 'opposed') && r['opposed'] !== undefined) {
+          const opposed = readOpposedBlock(r['opposed']);
+          const roll = gmContextSlice['roll'] as Record<string, unknown>;
+          delete roll['dv'];
+          delete roll['hit'];
+          if (opposed !== null) {
+            roll['hit'] = playerWinsOpposed(opposed.side, r['total'] as number, opposed.total);
+            roll['opposed'] = opposed;
+          }
+        }
         // #468 (S1): named terms rebuilt entry by entry (<= MODIFIER_LIMITS.appliedCount, since a server-built applied
         // list adds provider terms to the 12 request terms; LABEL_RE, integer -10..10, a known source); a bad entry is
         // dropped, never the roll. `expression` stays numeric (labels never enter it).
