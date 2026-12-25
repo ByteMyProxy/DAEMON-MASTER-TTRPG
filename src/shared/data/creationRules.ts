@@ -192,6 +192,12 @@ function pointProblem(
 function skillProblems(skills: unknown, multiplierOf: (name: string) => number, language: CharacterSkill): CreationProblem[] {
   const problems: CreationProblem[] = [];
   const levels = readSkills(skills, problems);
+  // #496 (Core PDF p.83-84): each specialty is a skill of its own, so the bare name cannot have levels.
+  for (const s of levels.values()) {
+    if (s.level > 0 && isSpecialisationBase(s.name)) {
+      problems.push({ field: `skills.${s.name}`, message: `Name the ${s.name.trim()} skill` });
+    }
+  }
   for (const floor of [...BASIC_SKILLS, language]) {
     if ((levels.get(normSkillName(floor.name))?.level ?? 0) < floor.level) {
       problems.push({ field: `skills.${floor.name}`, message: `${floor.name} is below minimum (${floor.level})` });

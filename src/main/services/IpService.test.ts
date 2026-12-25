@@ -7,7 +7,7 @@ import os from 'os';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { DatabaseService } from './database/sqlite.js';
-import { IpService } from './IpService.js';
+import { IpService, SPECIALTY_ERRORS } from './IpService.js';
 import type { IpSpendInput } from './IpService.js';
 import { ValidationError } from '../../shared/errors.js';
 import { buildSkillCatalogMap, resolveCatalogSkill } from '../../shared/rules/improvement.js';
@@ -111,8 +111,8 @@ describe('recordSpend: rule costs', () => {
   });
 
   it('Martial Arts (x2) 2 -> 3 costs 120', async () => {
-    insertCharacter({ ip: 500, skills: [{ name: 'Martial Arts', level: 2, stat: 'DEX' }] });
-    await skill('Martial Arts', 2, 120);
+    insertCharacter({ ip: 500, skills: [{ name: 'Martial Arts (Karate)', level: 2, stat: 'DEX' }] });
+    await skill('Martial Arts (Karate)', 2, 120);
     expect(readCharacter().ip).toBe(380);
   });
 
@@ -157,11 +157,11 @@ describe('recordSpend: rule costs', () => {
   });
 
   it('Martial Arts 6 -> 7 costs 280 and 9 -> 10 costs 400 (x2)', async () => {
-    insertCharacter({ ip: 5000, skills: [{ name: 'Martial Arts', level: 6, stat: 'DEX' }] });
-    await skill('Martial Arts', 6, 280);
+    insertCharacter({ ip: 5000, skills: [{ name: 'Martial Arts (Karate)', level: 6, stat: 'DEX' }] });
+    await skill('Martial Arts (Karate)', 6, 280);
     db.getDatabase().prepare('UPDATE characters SET data = json(?) WHERE campaign_id = ?')
-      .run(JSON.stringify({ ip: 5000, skills: [{ name: 'Martial Arts', level: 9, stat: 'DEX' }] }), campaignId);
-    await skill('Martial Arts', 9, 400);
+      .run(JSON.stringify({ ip: 5000, skills: [{ name: 'Martial Arts (Karate)', level: 9, stat: 'DEX' }] }), campaignId);
+    await skill('Martial Arts (Karate)', 9, 400);
     expect(readCharacter().ip).toBe(4600);
   });
 
@@ -316,14 +316,14 @@ describe('recordSpend: skill naming rules', () => {
       expect(readCharacter().skills).toEqual([]);
     });
 
-  it('stored bare Language 1 + Language (Streetslang) 2: spending Language upgrades the bare one only', async () => {
+  it('stored bare Language 1 + Language (Streetslang) 2: spending Language is refused and changes neither', async () => {
     insertCharacter({ ip: 500, skills: [
       { name: 'Language', level: 1, stat: 'INT' },
       { name: 'Language (Streetslang)', level: 2, stat: 'INT' },
     ] });
-    await skill('Language', 1, 40);
+    await expect400(skill('Language', 1, 40), SPECIALTY_ERRORS.NAME_FIRST);
     expect(skillsOf(readCharacter())).toEqual([
-      { name: 'Language', level: 2, stat: 'INT' },
+      { name: 'Language', level: 1, stat: 'INT' },
       { name: 'Language (Streetslang)', level: 2, stat: 'INT' },
     ]);
   });
@@ -339,18 +339,14 @@ describe('recordSpend: skill naming rules', () => {
     await expect400(skill(name, 0, name === 'Martial Arts' ? 40 : 20), 'Choose a specialisation');
   });
 
-  it('a stored bare Martial Arts 2 -> 3 succeeds', async () => {
+  it('a stored bare Martial Arts 2 -> 3 is refused until it is named; named, it goes on from its level (#496)', async () => {
     insertCharacter({ ip: 500, skills: [{ name: 'Martial Arts', level: 2, stat: 'DEX' }] });
-    await skill('Martial Arts', 2, 120);
-    expect(skillsOf(readCharacter())[0].level).toBe(3);
-  });
-
-  it('"martial arts" and "Martial Arts " upgrade the stored Martial Arts (x2, no duplicate, name kept)', async () => {
-    insertCharacter({ ip: 1000, skills: [{ name: 'Martial Arts', level: 2, stat: 'DEX' }] });
-    await skill('martial arts', 2, 120);
-    await skill('Martial Arts ', 3, 160);
-    expect(skillsOf(readCharacter())).toEqual([{ name: 'Martial Arts', level: 4, stat: 'DEX' }]);
-    expect(readCharacter().ip).toBe(720);
+    for (const name of ['Martial Arts', ' martial arts ']) await expect400(skill(name, 2, 120), SPECIALTY_ERRORS.NAME_FIRST);
+    expect(readCharacter().ip).toBe(500);
+    await service.nameSkill(campaignId, 'Martial Arts', 'Karate');
+    await skill('martial arts (karate)', 2, 120);
+    expect(skillsOf(readCharacter())).toEqual([{ name: 'Martial Arts (Karate)', level: 3, stat: 'DEX' }]);
+    expect(readCharacter().ip).toBe(380);
   });
 
   it('a new skill without skill_stat succeeds with the catalog stat', async () => {
@@ -381,5 +377,39 @@ describe('recordSpend: world-state mirror', () => {
     expect(skillsOf(ws)).toEqual([{ name: 'Martial Arts (judo)', level: 1, stat: 'DEX' }]);
     expect(ws.role_ability_rank).toBe(1);
     expect(ws.ip).toBe(400);
+  });
+});
+
+describe('nameSkill (#496)', () => {
+  const name = (skillName: string, spec: string) => service.nameSkill(campaignId, skillName, spec);
+
+  it('keeps level, STAT and IP, writes no history, and renames in the world state too', async () => {
+    const skills = [{ name: 'Science', level: 4, stat: 'INT' }, { name: 'Handgun', level: 2, stat: 'REF' }];
+    insertCharacter({ ip: 60, skills });
+    writeWorldState({ ip: 60, skills });
+    await name('science', ' Biology ');
+    const named = [{ name: 'Science (Biology)', level: 4, stat: 'INT' }, skills[1]];
+    expect(skillsOf(readCharacter())).toEqual(named);
+    expect(skillsOf(readWorldState().character!)).toEqual(named);
+    expect(readCharacter().ip).toBe(60);
+    expect(service.getHistory(campaignId)).toEqual([]);
+  });
+
+  it.each([
+    ['a skill that needs no specialty', 'Handgun', 'Glock', SPECIALTY_ERRORS.NOT_FOUND],
+    ['a base the character does not have', 'Play Instrument', 'Guitar', SPECIALTY_ERRORS.NOT_FOUND],
+    ['a skill that has its name', 'Language (Japanese)', 'French', SPECIALTY_ERRORS.NOT_FOUND],
+    ['a specialty the character already has', 'Language', 'japanese', SPECIALTY_ERRORS.INVALID],
+    ['characters a name cannot have', 'Language', 'a(b)', SPECIALTY_ERRORS.INVALID],
+    ['only spaces', 'Language', '  ', SPECIALTY_ERRORS.INVALID],
+  ])('refuses %s', async (_label, base, spec, error) => {
+    const skills = [{ name: 'Language', level: 1, stat: 'INT' }, { name: 'Language (Japanese)', level: 3, stat: 'INT' }, { name: 'Handgun', level: 2, stat: 'REF' }];
+    insertCharacter({ ip: 0, skills });
+    await expect400(name(base, spec), error);
+    expect(readCharacter().skills).toEqual(skills);
+  });
+
+  it('without a character is a NotFoundError', async () => {
+    await expect(name('Science', 'Biology')).rejects.toThrow('No character for campaign');
   });
 });

@@ -24,7 +24,7 @@ import {
 } from '@shared/data/creationRules';
 import { freeLanguageName, NATIVE_LANGUAGE_PLACEHOLDER, type CulturalOrigin } from '@shared/data/culturalOrigin';
 import {
-  buildSkillCatalogMap, isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill,
+  buildSkillCatalogMap, buildSpecialisedName, isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill,
 } from '@shared/rules/improvement';
 
 /** #477: at most this many names of a re-key list are applied (the component builds them, capped the same). */
@@ -85,6 +85,10 @@ export type WizardAction =
   | { type: 'ROLL_STATS'; rolls: readonly number[] }
   | { type: 'SET_STAT'; stat: keyof CharacterStats; value: number }
   | { type: 'SET_SKILL'; name: string; level: number; stat: CharacterSkill['stat'] }
+  /** #496, Complete Package and edit mode: a new specialty at level 0, or the name of a bare skill that has levels. */
+  | { type: 'ADD_SPECIALISED'; base: string; specialisation: string; stat: CharacterSkill['stat'] }
+  /** #496: takes an unbought specialty out again. */
+  | { type: 'REMOVE_SPECIALISED'; name: string }
   /** #485: names a choose-one skill of the role's list (`Science`); an unusable specialisation leaves it open. */
   | { type: 'NAME_SKILL'; base: string; specialisation: string }
   /** #485: reads the role's skill list again, after an import replaced it. */
@@ -184,6 +188,19 @@ export function guidedSkills(state: WizardState, keep: boolean): CharacterSkill[
 function withGuidedSkills(state: WizardState, keep: boolean): WizardState {
   if (!activeGuidedMethod(state)) return state;
   return { ...state, character: { ...state.character, skills: guidedSkills(state, keep) ?? initialSkills(state.character) } };
+}
+
+/** Most skills a character can hold (library schema `maxItems`). */
+const MAX_CHARACTER_SKILLS = 100;
+
+/** An added specialty nobody has bought yet; a wrong name can be taken out again. */
+export function removableSpecialty(skill: CharacterSkill): boolean {
+  return skill.level === 0 && parseSpecialised(skill.name) !== null;
+}
+
+/** True while one more specialty fits; unbought catalog rows do not count, they are never saved. */
+export function specialtyRoom(skills: readonly CharacterSkill[]): boolean {
+  return skills.filter((s) => s.level > 0 || removableSpecialty(s)).length < MAX_CHARACTER_SKILLS;
 }
 
 /** True while the origin can be chosen: always for a new character, once for a saved one without a named language. */
@@ -323,6 +340,29 @@ export function wizardReducer(
       return { ...state, character: { ...state.character, skills } };
     }
 
+    case 'ADD_SPECIALISED': {
+      if (activeGuidedMethod(state)) return state;
+      const skills = [...(state.character.skills ?? [])];
+      const name = buildSpecialisedName(action.base, action.specialisation, skills);
+      if (!name) return state;
+      const bare = skills.findIndex((s) => s.level > 0 && normSkillName(s.name) === normSkillName(action.base));
+      if (bare === -1 && !specialtyRoom(skills)) return state;
+      const { [name]: _old, ...locks } = state.locks;
+      if (bare === -1) skills.push({ name, level: 0, stat: action.stat });
+      else {
+        delete locks[skills[bare].name];
+        skills[bare] = { ...skills[bare], name };
+      }
+      return { ...state, locks, character: { ...state.character, skills } };
+    }
+
+    case 'REMOVE_SPECIALISED': {
+      const skills = state.character.skills ?? [];
+      if (!skills.some((s) => removableSpecialty(s) && s.name === action.name)) return state;
+      const { [action.name]: _lock, ...locks } = state.locks;
+      return { ...state, locks, character: { ...state.character, skills: skills.filter((s) => s.name !== action.name) } };
+    }
+
     case 'READ_SKILL_TEMPLATE':
       return withGuidedSkills(state, true);
 
@@ -346,6 +386,8 @@ export function wizardReducer(
         skills[idx] = {
           ...skills[idx], level: Math.min(CREATION_MAX_SKILL_LEVEL, Math.max(CREATION_BASIC_SKILL_MIN, action.level)),
         };
+      } else if (isSpecialisationBase(action.name) && action.level > (skills[idx]?.level ?? 0)) {
+        return state; // #496: levels only for a named specialty
       } else if (idx !== -1) {
         skills[idx] = { ...skills[idx], level: action.level };
       } else {

@@ -25,12 +25,15 @@ export interface SkillRow {
   mult: 1 | 2;
   /** IP cost of the next level, or null at the maximum / for an invalid stored level. */
   cost: number | null;
-  /** False for an unheld bare specialisation base (the PDF requires choosing one). */
+  /** False for a bare specialisation base, held or not (the PDF requires choosing one). */
   buyable: boolean;
   hint?: string;
+  /** A held bare specialisation base: it has to be named before it can be raised (#496). */
+  unnamed?: true;
 }
 
 export const SPECIALISE_HINT = 'choose a specialisation: Add specialised skill';
+export const NAME_HINT = 'name this skill first';
 
 interface StoredSkill { name: string; level: number; stat: string }
 
@@ -46,9 +49,18 @@ function storedSkills(characterSkills: unknown): StoredSkill[] {
   return out;
 }
 
+function heldRow(key: string, name: string, stat: string, level: number, map: SkillCatalogMap): SkillRow {
+  const row = makeRow(key, name, stat, level, map);
+  return row.buyable ? row : { ...row, hint: NAME_HINT, unnamed: true };
+}
+
 function makeRow(key: string, spendName: string, stat: string, level: number, map: SkillCatalogMap): SkillRow {
   const mult = skillMultiplier(map, spendName);
-  return { key, name: spendName, spendName, stat, level, mult, cost: skillIpCostOrNull(level + 1, mult), buyable: true };
+  const bare = isSpecialisationBase(spendName);
+  return {
+    key, name: spendName, spendName, stat, level, mult, cost: skillIpCostOrNull(level + 1, mult), buyable: !bare,
+    ...(bare ? { hint: SPECIALISE_HINT } : {}),
+  };
 }
 
 export function buildSkillRows(catalog: unknown, characterSkills: unknown): SkillRow[] {
@@ -66,21 +78,16 @@ export function buildSkillRows(catalog: unknown, characterSkills: unknown): Skil
     if (idx >= 0) {
       used.add(idx);
       const s = stored[idx];
-      rows.push(makeRow(`c:${target}`, s.name, entry.stat || s.stat, s.level, map));
+      rows.push(heldRow(`c:${target}`, s.name, entry.stat || s.stat, s.level, map));
       continue;
     }
-    const row = makeRow(`c:${target}`, characterSkillName(entry.name), entry.stat, 0, map);
-    if (isSpecialisationBase(row.spendName)) {
-      row.buyable = false;
-      row.hint = SPECIALISE_HINT;
-    }
-    rows.push(row);
+    rows.push(makeRow(`c:${target}`, characterSkillName(entry.name), entry.stat, 0, map));
   }
 
   stored.forEach((s, i) => {
     if (used.has(i)) return;
     const stat = s.stat || resolveCatalogSkill(map, s.name)?.stat || '';
-    rows.push(makeRow(`s:${i}`, s.name, stat, s.level, map));
+    rows.push(heldRow(`s:${i}`, s.name, stat, s.level, map));
   });
   return rows;
 }
@@ -109,6 +116,7 @@ export function spendPayload(row: SkillRow): SpendBody | null {
 export function skillUpgradeOptions(characterSkills: unknown, map: SkillCatalogMap): { label: string; cost: number }[] {
   const options: { label: string; cost: number }[] = [];
   for (const s of storedSkills(characterSkills)) {
+    if (isSpecialisationBase(s.name)) continue; // has to be named first
     const cost = skillIpCostOrNull(s.level + 1, skillMultiplier(map, s.name));
     if (cost !== null) options.push({ label: `${s.name} (${s.level}→${s.level + 1})`, cost });
   }

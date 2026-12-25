@@ -53,6 +53,12 @@ describe('randomizeSkills (Complete Package, 86 points)', () => {
     expect([...languageLevels].sort()).toEqual([4, 5, 6]);
   });
 
+  it('puts no points on a skill without its specialty (#496)', () => {
+    for (let i = 0; i < RUNS; i++) {
+      expect(randomizeSkills(fullList(), {}, CULTURAL_NAME).find((s) => s.name === 'Martial Arts')?.level).toBe(0);
+    }
+  });
+
   it('resets unlocked basics to 2 and others to 0 before distributing', () => {
     // An already-spent list must not keep its old levels as a floor
     const maxed = fullList().map(s => (s.name === CULTURAL_NAME ? s : { ...s, level: 6 }));

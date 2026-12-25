@@ -64,7 +64,7 @@ describe('buildSkillRows', () => {
     expect(karate.cost).toBe(160);
   });
 
-  it('unmatched Science / Martial Arts / Play Instrument rows are not buyable; a stored bare Martial Arts 2 is', () => {
+  it('unmatched Science / Martial Arts / Play Instrument rows are not buyable; a stored bare Martial Arts 2 has to be named first (#496)', () => {
     const rows = buildSkillRows(CATALOG, []);
     for (const name of ['Science', 'Martial Arts', 'Play Instrument']) {
       const row = rows.find(r => r.spendName === name)!;
@@ -74,8 +74,9 @@ describe('buildSkillRows', () => {
     }
     const stored = buildSkillRows(CATALOG, [{ name: 'Martial Arts', level: 2, stat: 'DEX' }]);
     const ma = stored.find(r => r.spendName === 'Martial Arts')!;
-    expect(ma.buyable).toBe(true);
-    expect(ma.cost).toBe(120);
+    expect(ma).toMatchObject({ buyable: false, unnamed: true, level: 2, hint: 'name this skill first' });
+    expect(spendPayload(ma)).toBeNull();
+    expect(rows.some(r => r.unnamed)).toBe(false);
   });
 
   it('a Level-10 row has cost null and no payload', () => {
@@ -100,13 +101,14 @@ describe('skillUpgradeOptions (OverviewTab)', () => {
     const map = buildSkillCatalogMap(CATALOG);
     const options = skillUpgradeOptions([
       { name: 'Brawling', level: 10, stat: 'DEX' },
-      { name: 'Martial Arts', level: 2, stat: 'DEX' },
+      { name: 'Martial Arts (Karate)', level: 2, stat: 'DEX' },
+      { name: 'Science', level: 1, stat: 'INT' },
       { name: 'Language (Streetslang)', level: 4, stat: 'INT' },
       null,
     ], map);
     expect(options).toEqual([
       { label: 'Language (Streetslang) (4→5)', cost: 100 },
-      { label: 'Martial Arts (2→3)', cost: 120 },
+      { label: 'Martial Arts (Karate) (2→3)', cost: 120 },
     ]);
   });
 });

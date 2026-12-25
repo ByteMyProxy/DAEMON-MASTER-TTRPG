@@ -7,7 +7,7 @@ import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import { updateJson } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
-  MAX_IMPROVEMENT_LEVEL, normSkillName, parseSpecialised, isSpecialisationBase, skillIpCost, roleIpCost,
+  MAX_IMPROVEMENT_LEVEL, normSkillName, buildSpecialisedName, parseSpecialised, isSpecialisationBase, skillIpCost, roleIpCost,
 } from '../../shared/rules/improvement.js';
 import type { CatalogSkillEntry } from '../../shared/rules/improvement.js';
 
@@ -79,6 +79,14 @@ export interface IpSpendInput {
 }
 
 const MAX_SKILLS = 100;
+
+/** Fixed texts for skills learned per specialty (#496). */
+export const SPECIALTY_ERRORS = {
+  CHOOSE: 'Choose a specialisation',
+  NAME_FIRST: 'Name this skill first: it is learned per specialty',
+  NOT_FOUND: 'No such skill without a specialty',
+  INVALID: 'Choose a valid specialty that the character does not have yet',
+} as const;
 
 /** Stored skill levels / role ranks that can still be raised by one. */
 function isStoredLevel(n: unknown): n is number {
@@ -210,9 +218,10 @@ export class IpService {
         const cat = this.resolveSkill(trimmed);
         const canonicalNew = parsed ? `${parsed.base} (${parsed.spec})` : cat?.name ?? trimmed;
         const existing = findSkill(skills, canonicalNew);
+        if (existing && isSpecialisationBase(existing.name)) throw new ValidationError(SPECIALTY_ERRORS.NAME_FIRST);
         if (!existing) {
           if (!cat) throw new ValidationError('Unknown skill');
-          if (isSpecialisationBase(canonicalNew)) throw new ValidationError('Choose a specialisation');
+          if (isSpecialisationBase(canonicalNew)) throw new ValidationError(SPECIALTY_ERRORS.CHOOSE);
           if (skills.length >= MAX_SKILLS) throw new ValidationError('Too many skills');
         }
         const canonical = existing?.name ?? canonicalNew;
@@ -287,6 +296,32 @@ export class IpService {
       if (rankUpdate !== null) {
         state.character.role_ability_rank = rankUpdate;
       }
+      return state;
+    }, WS_DEFAULT, this.dataDir);
+  }
+
+  /** #496: gives a stored bare skill (`Science`) its specialty. Free; level and STAT stay as they are. */
+  async nameSkill(campaignId: string, skillName: string, specialisation: string): Promise<void> {
+    if (!isSpecialisationBase(skillName)) throw new ValidationError(SPECIALTY_ERRORS.NOT_FOUND);
+    let name = '';
+    const conn = this.db.getDatabase();
+    conn.transaction(() => {
+      const row = conn.prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string } | undefined;
+      if (!row) throw new NotFoundError('No character for campaign');
+      const charData = JSON.parse(row.data) as CyberpunkCharacter;
+      const skills: unknown[] = Array.isArray(charData.skills) ? charData.skills : [];
+      const stored = findSkill(skills, skillName);
+      if (!stored) throw new ValidationError(SPECIALTY_ERRORS.NOT_FOUND);
+      const built = buildSpecialisedName(skillName.trim(), specialisation, skills);
+      if (!built) throw new ValidationError(SPECIALTY_ERRORS.INVALID);
+      name = stored.name = built;
+      conn.prepare('UPDATE characters SET data = json(?) WHERE campaign_id = ?').run(JSON.stringify(charData), campaignId);
+    })();
+
+    await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => {
+      const skills: unknown[] = Array.isArray(state.character?.skills) ? state.character.skills : [];
+      const stored = findSkill(skills, skillName);
+      if (stored && !findSkill(skills, name)) stored.name = name;
       return state;
     }, WS_DEFAULT, this.dataDir);
   }

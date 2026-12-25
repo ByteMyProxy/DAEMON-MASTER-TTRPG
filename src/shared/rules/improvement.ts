@@ -91,6 +91,21 @@ export function buildSkillCatalogMap(skills: unknown): SkillCatalogMap {
 export const SPECIALISATION_BASES = ['Language', 'Local Expert', 'Science', 'Martial Arts', 'Play Instrument'] as const;
 export type SpecialisationBase = typeof SPECIALISATION_BASES[number];
 
+/** What the player is asked for (Core PDF p.83-84). Local Expert covers no more than one neighborhood or community. */
+export const SPECIALISATION_PROMPTS: Readonly<Record<SpecialisationBase, string>> = Object.freeze({
+  'Language': 'Which language?',
+  'Local Expert': 'Which one neighborhood or community?',
+  'Science': 'Which field?',
+  'Martial Arts': 'Which form?',
+  'Play Instrument': 'Which instrument?',
+});
+
+/** The prompt for a base name (trimmed, case-insensitive); '' for any other name. */
+export function specialisationPrompt(base: string): string {
+  const known = BASE_BY_LOWER.get(normSkillName(base));
+  return known ? SPECIALISATION_PROMPTS[known] : '';
+}
+
 const BASE_BY_LOWER = new Map<string, SpecialisationBase>(SPECIALISATION_BASES.map(b => [b.toLowerCase(), b]));
 const MAX_SPECIALISED_NAME = 200;
 // Bounded: base 1-20 letters/spaces, one space, spec 1-100 safe chars without outer spaces.
