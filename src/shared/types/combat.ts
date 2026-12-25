@@ -4,6 +4,7 @@ import type { CprStat, DefenseMode } from '../combat/combatants.js';
 import type { WeaponQuality } from '../combat/derivedStats.js';
 import type { TimedPenalty } from '../combat/timedPenalties.js';
 import type { RollModifier } from '../dice/modifiers.js';
+import type { OpposedSide } from '../dice/opposed.js';
 
 export interface AttackResolution {
   hit: boolean;
@@ -351,6 +352,23 @@ export interface CombatStatus {
   weapons: InventoryWeaponStatus[];
 }
 
+/** The other side of an opposed check (#493): their own STAT + Skill + 1d10 with criticals. */
+export interface OpponentRoll {
+  name: string;
+  skill_name: string;
+  stat_name?: CprStat;
+  total: number;
+  d10Roll: number;
+  critical: boolean;
+  fumble: boolean;
+  explodingD10?: number;
+  penaltyD10?: number;
+  stat: number;
+  skill: number;
+  modifier: number;
+  applied_modifiers: RollModifier[];
+}
+
 /** POST /api/game/roll (#468, #470): the pool, success, the terms and, for a named STAT, its base and armor penalty. */
 export interface SkillRollResponse {
   total: number;
@@ -368,4 +386,6 @@ export interface SkillRollResponse {
   stat_name?: CprStat;
   base_stat?: number;
   armor_penalty?: number;
+  /** #493: the opponent's own roll; `success` then says whether the player won. */
+  opposed?: { side: OpposedSide; opponent: OpponentRoll };
 }

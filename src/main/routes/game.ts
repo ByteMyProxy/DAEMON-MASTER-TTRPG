@@ -5,6 +5,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { validateRequestModifiers, resolveSituational, ModifierError, MODIFIER_ERRORS } from '../../shared/dice/modifiers.js';
 import type { RollModifier, ValidateRequestOptions } from '../../shared/dice/modifiers.js';
+import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
@@ -182,11 +183,17 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     const validStat = roleAbility ? 0 : statName === undefined ? validateStat(stat, 'stat') : undefined;
     const validSkill = validateSkillLevel(skill, 'skill');
     const validDv = Object.hasOwn(body, 'dv') ? validatePositiveNumber(dv, 'dv') : undefined;
+    // #493: against a person their own roll takes the place of the DV
+    const opposed = Object.hasOwn(body, 'opposed') ? readOpposed(body.opposed) : undefined;
+    if (opposed === null) throw new ValidationError(OPPOSED_ERRORS.INVALID);
+    if (opposed && validDv !== undefined) throw new ValidationError(OPPOSED_ERRORS.WITH_DV);
+    if (opposed && !hasCampaign) throw new ValidationError(OPPOSED_ERRORS.CAMPAIGN);
+    if (opposed && interfaceAbility !== undefined) throw new ValidationError(OPPOSED_ERRORS.NET);
     const resolved = parseModifiers(body, svc, { allowGm: true });
 
     if (campaignId !== undefined) {
       res.json(await svc.combatService.characterRoll(campaignId, {
-        ...(statName !== undefined ? { statName } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved,
+        ...(statName !== undefined ? { statName } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved, opposed,
       }));
       return;
     }

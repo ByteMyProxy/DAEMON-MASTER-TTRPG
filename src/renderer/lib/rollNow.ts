@@ -8,7 +8,7 @@
  * 3. Role ability (roleAbilityName, rank integer 0-10): a server check with the rank and no STAT (#652).
  * 4. Skill: the skill's linked STAT (catalog row, then sheet entry, Core PDF p.82) wins over a GM-named STAT; a
  *    skill with no usable linked STAT, or an unknown skill, uses the GM STAT at the sheet level (else 0); with no
- *    GM STAT it is refused. A STAT-only request is a STAT check at level 0. Server checks go to POST /api/game/roll.
+ *    GM STAT it is refused. An opposed request (#493) goes along with a STAT, skill or role check only. A STAT-only request is a STAT check at level 0. Server checks go to POST /api/game/roll.
  */
 import { abilityIn } from '@shared/netrunning/programEffects';
 import type { InterfaceAbility } from '@shared/netrunning/programEffects';
@@ -21,12 +21,14 @@ import type { SkillCatalogMap } from '@shared/rules/improvement';
 import { CPR_STATS } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
 import { linkedStat } from './statDisplay';
+import type { OpposedRequest } from '@shared/dice/opposed';
 import { diceTrayRollBody, roleRollBody, validDv } from './diceTrayRoll';
 
 /** Fixed texts only (S6): never LLM text, never `err.message` of a non-ApiError. */
 export const ROLL_NOW_ERRORS = {
   UNKNOWN_SKILL: 'Roll request names an unknown skill and no STAT',
   UNSUPPORTED_DICE: 'Roll request uses dice the app does not roll',
+  OPPOSED_CHECK: 'Roll request names no STAT or skill for the player\'s side',
   NO_CHARACTER: 'No character in this campaign',
   NO_CAMPAIGN: 'Open a campaign to roll a skill check',
   FAILED: 'Roll failed',
@@ -34,11 +36,11 @@ export const ROLL_NOW_ERRORS = {
 
 export type RollNowPlan =
   | {
-    kind: 'server'; label: string; statName: CprStat; skillLevel: number; modifiers: RollModifier[]; dv?: number;
+    kind: 'server'; label: string; statName: CprStat; skillLevel: number; modifiers: RollModifier[]; dv?: number; opposed?: OpposedRequest;
     /** The GM-named STAT when the linked STAT replaced it. */
     gmStatIgnored?: CprStat;
   }
-  | { kind: 'role'; label: string; rank: number; modifiers: RollModifier[]; dv?: number; ability?: InterfaceAbility }
+  | { kind: 'role'; label: string; rank: number; modifiers: RollModifier[]; dv?: number; opposed?: OpposedRequest; ability?: InterfaceAbility }
   | { kind: 'raw'; label: string; count: number; sides: 6 | 10; dv?: number }
   | { kind: 'percentile'; label: string; dv?: number }
   | { kind: 'refused'; error: string };
@@ -62,6 +64,15 @@ function roleRank(char: RollNowCharacter, skill: string): number | undefined {
   return isLevel(char.role_ability_rank) ? char.role_ability_rank : undefined;
 }
 
+/** The person a request is rolled against: not on a Death Save, nor for a NET ability, whose contests have their own resolver (the server refuses the pair). */
+export function opposedOf(request: RollRequestBlock): OpposedRequest | undefined {
+  return DEATH_SAVE_RE.test(request.label) || netAbilityOf(request) !== undefined ? undefined : request.opposed;
+}
+
+function netAbilityOf(request: RollRequestBlock): InterfaceAbility | undefined {
+  return request.skill?.trim().toLowerCase() === 'interface' ? abilityIn(request.label) : undefined;
+}
+
 export function planRollNow(
   request: RollRequestBlock,
   char: RollNowCharacter | null | undefined,
@@ -69,7 +80,12 @@ export function planRollNow(
 ): RollNowPlan {
   const label = request.label;
   const dv = validDv(request.dv) ? request.dv : undefined;
+  const netAbility = netAbilityOf(request);
+  const asked = opposedOf(request);
   const withDv = <T extends object>(p: T): T & { dv?: number } => (dv !== undefined ? { ...p, dv } : p);
+  /** A check: against the person who resists it, else against the DV. */
+  const check = <T extends object>(p: T): T & { dv?: number; opposed?: OpposedRequest } =>
+    (asked ? { ...p, opposed: { ...asked, ...(request.skill ? { player_skill: request.skill } : {}) } } : withDv(p));
 
   if (DEATH_SAVE_RE.test(label)) return { kind: 'raw', label, count: 1, sides: 10 };
 
@@ -85,6 +101,7 @@ export function planRollNow(
   if (sides !== 6 && sides !== 10) return { kind: 'refused', error: ROLL_NOW_ERRORS.UNSUPPORTED_DICE };
   const skillName = request.skill;
   const gmStat = CPR_STATS.find((s) => s === request.stat);
+  if (asked && sides === 10 && count === 1 && gmStat === undefined && !skillName) return { kind: 'refused', error: ROLL_NOW_ERRORS.OPPOSED_CHECK };
   if (sides === 6 || count > 1 || (gmStat === undefined && !skillName)) {
     return withDv({ kind: 'raw' as const, label, count, sides: sides as 6 | 10 });
   }
@@ -93,13 +110,12 @@ export function planRollNow(
   const modifiers = [...(request.modifiers ?? [])];
 
   if (!skillName) {
-    return withDv({ kind: 'server' as const, label, statName: gmStat as CprStat, skillLevel: 0, modifiers });
+    return check({ kind: 'server' as const, label, statName: gmStat as CprStat, skillLevel: 0, modifiers });
   }
 
   const rank = roleRank(char, skillName);
   if (rank !== undefined) {
-    const ability = skillName.trim().toLowerCase() === 'interface' ? abilityIn(label) : undefined;
-    return withDv({ kind: 'role' as const, label, rank, modifiers, ...(ability ? { ability } : {}) });
+    return check({ kind: 'role' as const, label, rank, modifiers, ...(netAbility ? { ability: netAbility } : {}) });
   }
 
   const want = skillName.trim().toLowerCase();
@@ -111,19 +127,20 @@ export function planRollNow(
   const linked = known ? linkedStat({ name: skillName, stat: sheet?.stat }, catalogMap) : undefined;
 
   if (linked !== undefined) {
-    const plan = withDv({ kind: 'server' as const, label, statName: linked, skillLevel, modifiers });
+    const plan = check({ kind: 'server' as const, label, statName: linked, skillLevel, modifiers });
     return gmStat !== undefined && gmStat !== linked ? { ...plan, gmStatIgnored: gmStat } : plan;
   }
-  if (gmStat !== undefined) return withDv({ kind: 'server' as const, label, statName: gmStat, skillLevel, modifiers });
+  if (gmStat !== undefined) return check({ kind: 'server' as const, label, statName: gmStat, skillLevel, modifiers });
   return { kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL };
 }
 
 /** The `POST /api/game/roll` body of a planned check. */
 export function rollNowBody(plan: Extract<RollNowPlan, { kind: 'server' | 'role' }>, campaignId: string): Record<string, unknown> {
   const terms = plan.modifiers.map((t) => ({ source: 'gm' as const, label: t.label, value: t.value }));
-  return plan.kind === 'role'
+  const body = plan.kind === 'role'
     ? roleRollBody({ campaignId, rank: plan.rank, dv: plan.dv, terms, ability: plan.ability })
     : diceTrayRollBody({ campaignId, statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms });
+  return plan.opposed ? { ...body, opposed: plan.opposed } : body;
 }
 
 /** Apply an async Roll Now answer only for the same non-empty campaign while the panel is still mounted. */

@@ -13,6 +13,8 @@ import type { PlayerRollBlock } from '@shared/types/chat';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
 import type { InterfaceAbility } from '@shared/netrunning/programEffects';
+import { readOpposedBlock } from '@shared/dice/opposed';
+import type { SkillRollResponse } from '@shared/types/combat';
 import type { BodyEffect } from '@shared/rules/derived';
 import { linkedStat, statDisplay } from './statDisplay';
 
@@ -92,6 +94,8 @@ export interface ServerRollResponse {
   stat?: unknown;
   base_stat?: unknown;
   skill?: number;
+  /** #493: the opponent's own roll. */
+  opposed?: SkillRollResponse['opposed'];
 }
 
 /**
@@ -129,6 +133,14 @@ export function playerRollFromServer(
   if (validDv(dv)) {
     block.dv = dv;
     if (typeof resp.success === 'boolean') block.hit = resp.success;
+  }
+  if (resp.opposed) {
+    const { side, opponent } = resp.opposed;
+    const opposed = readOpposedBlock({ ...opponent, side, d10: opponent.d10Roll });
+    if (opposed) {
+      block.opposed = opposed;
+      block.hit = resp.success === true;
+    }
   }
   return chatStat.base_stat !== undefined ? { block, baseStat: chatStat.base_stat } : { block };
 }

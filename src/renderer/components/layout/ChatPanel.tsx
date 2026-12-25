@@ -40,7 +40,7 @@ import { dispatchCommittedMessage, dispatchedMessageIds, NETRUN_KEYWORDS } from 
 import { applyGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
-import { planRollNow, rollNowBody, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
+import { opposedOf, planRollNow, rollNowBody, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
 import type { RollNowPlan } from '@/lib/rollNow';
 import { playerRollFromServer } from '@/lib/diceTrayRoll';
 import type { ServerRollResponse } from '@/lib/diceTrayRoll';
@@ -148,6 +148,7 @@ function MessageBubble({
   const mechanics = !isPlayer ? mechanicsDispatcher.parseFence(fullContent) : null;
   const playerRollBlock = isPlayer ? parsePlayerRollFence(fullContent) : null;
   const rollRequest = !isPlayer ? parseRollRequestFence(fullContent) : null;
+  const rollAgainst = rollRequest ? opposedOf(rollRequest) : undefined;
   const hasGenArchFence = !isPlayer && /<!--GENERATE_ARCHITECTURE/.test(fullContent);
   const genArchPayload = hasGenArchFence ? (parseAllGenerateArchitectureFences(fullContent)[0] ?? null) : null;
 
@@ -244,7 +245,9 @@ function MessageBubble({
             className="mt-2 px-3 py-1.5 text-xs border border-neon-green/50 text-neon-green hover:bg-neon-green/10 transition-colors font-mono disabled:opacity-50 disabled:cursor-not-allowed"
           >
             🎲 Roll Now — {rollRequest.label}
-            {rollRequest.dv !== undefined && ` (DV ${rollRequest.dv})`}
+            {rollAgainst
+              ? ` (vs ${rollAgainst.opponent ? `${rollAgainst.opponent}, ` : ''}${rollAgainst.skill})`
+              : rollRequest.dv !== undefined && ` (DV ${rollRequest.dv})`}
             {rollRequest.dice && ` [${rollRequest.dice}]`}
           </button>
         )}

@@ -156,6 +156,36 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(free.slice.roll).toBeUndefined();
   });
 
+  it('#493: an opposed roll reaches the GM with both totals; who won is worked out here, not taken from the client', async () => {
+    const opposed = { side: 'attacker', name: '<b>', skill_name: 'Conceal/Reveal Object', d10: 6, stat: 5, skill: 4, modifier: 0, total: 3, note: 'x' };
+    const { slice, prompt } = await send({ ...roll(undefined), label: 'Stealth vs Ganger #2', hit: true, opposed });
+    expect(slice.roll).toMatchObject({ label: 'Check', total: 15, hit: false });
+    expect(slice.roll.opposed).toEqual({ side: 'attacker', name: 'Opponent', skill_name: 'Conceal/Reveal Object', d10: 6, stat: 5, skill: 4, modifier: 0, total: 15 });
+    expect(Object.hasOwn(slice.roll, 'dv')).toBe(false);
+    expect(prompt).toContain('"skill_name":"Conceal/Reveal Object"');
+    const bad = await send({ ...roll(undefined), opposed: { ...opposed, d10: 60 } });
+    expect(bad.slice.roll).toMatchObject({ total: 15 });
+    for (const key of ['opposed', 'dv', 'hit']) expect(Object.hasOwn(bad.slice.roll, key)).toBe(false);
+  });
+
+  it('#493: open windows over the size limit do not push the roll out', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    vi.restoreAllMocks();
+    captureSystemPrompts();
+    const buildSpy = vi.spyOn(chatService, 'buildSystemPrompt');
+    await request(app).post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'x', gm_context: { inventory: { a: 'x'.repeat(5000) }, roll: roll(undefined) } });
+    expect(Object.keys(buildSpy.mock.calls[0][1])).toEqual(['roll']);
+  });
+
+  it('#493: the system prompt asks for an opposed roll instead of an invented DV', async () => {
+    const { prompt } = await send(roll([]));
+    expect(prompt).toContain('never invent a DV and never roll or tell the opponent\'s result yourself: send "opposed"');
+    expect(prompt).toContain('Whoever sneaks is the Attacker and whoever rolls Perception is the Defender');
+    expect(prompt).toContain('the player rolls Perception against "skill":"Stealth" with "side":"defender"');
+  });
+
   it('the system prompt carries the ROLL_REQUEST modifiers field, its bounds and the never-invent and total rules', async () => {
     const { prompt } = await send(roll([]));
     expect(prompt).toContain('"modifiers" (optional, at most 12 entries');

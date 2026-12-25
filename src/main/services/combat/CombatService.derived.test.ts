@@ -573,3 +573,80 @@ describe('role-ability rolls (#652)', () => {
       .toBe(ENCOUNTER_ERRORS.NO_CHARACTER);
   });
 });
+
+describe('opposed checks (#493, Core PDF p.130)', () => {
+  const npcRecord = (campaignId: string, name: string, stats: unknown, skills: unknown): string => {
+    const id = uuidv4();
+    db.getDatabase().prepare(`INSERT INTO npcs (id, campaign_id, name, relationship, first_met, created_at, updated_at, stats, skills)
+      VALUES (?, ?, ?, 'neutral', '2026-01-01', '2026-01-01', '2026-01-01', ?, ?)`).run(id, campaignId, name, JSON.stringify(stats), JSON.stringify(skills));
+    return id;
+  };
+  /** The player: COOL 5 + 4 (or the named STAT), against someone the GM gave 5 + 4. */
+  const roll = (campaignId: string, opposed: Record<string, unknown>, dice: number[], extra: { statName?: 'COOL' | 'INT' | 'DEX'; skill?: number } = {}) =>
+    service.characterRoll(campaignId, {
+      statName: 'COOL', skill: 4, terms: [], ...extra, opposed: { skill: 'Human Perception', stat: 'EMP', stat_value: 5, skill_value: 4, ...opposed },
+    }, seq(dice));
+
+  it('player as Attacker: a tie fails, one more wins', async () => {
+    const campaignId = await setup();
+    const tie = await roll(campaignId, { opponent: '[EXAMPLE] Doorman' }, [5, 5]);
+    expect(tie).toMatchObject({ total: 14, success: false, opposed: { side: 'attacker', opponent: { total: 14, stat: 5, skill: 4, stat_name: 'EMP', skill_name: 'Human Perception' } } });
+    expect((await roll(campaignId, {}, [6, 5])).success).toBe(true);
+  });
+
+  it('player as Defender: a tie holds, one less loses', async () => {
+    const campaignId = await setup();
+    expect(await roll(campaignId, { side: 'defender' }, [5, 5])).toMatchObject({ success: true, opposed: { side: 'defender' } });
+    expect((await roll(campaignId, { side: 'defender' }, [4, 5])).success).toBe(false);
+  });
+
+  it('Stealth against Perception both ways: the one looking out wins the tie', async () => {
+    const campaignId = await setup();
+    const sneaks = await roll(campaignId, { side: 'defender', player_skill: 'Stealth', skill: 'Perception', stat: 'INT' }, [5, 5]);
+    expect(sneaks).toMatchObject({ success: false, opposed: { side: 'attacker' } });
+    const watches = await roll(campaignId, { side: 'attacker', player_skill: 'Perception', skill: 'Stealth', stat: 'DEX' }, [5, 5]);
+    expect(watches).toMatchObject({ success: true, opposed: { side: 'defender' } });
+  });
+
+  it('criticals count on both sides: a 10 adds one die, a 1 takes one off', async () => {
+    const campaignId = await setup();
+    expect(await roll(campaignId, {}, [10, 3, 10, 8])).toMatchObject({ total: 22, explodingD10: 3, success: false, opposed: { opponent: { total: 27, critical: true, explodingD10: 8 } } });
+    expect(await roll(campaignId, {}, [1, 2, 1, 9])).toMatchObject({ total: 8, penaltyD10: 2, success: true, opposed: { opponent: { total: 1, fumble: true, penaltyD10: 9 } } });
+  });
+
+  it('an NPC in the fight rolls its own STAT and Skill, armor, wounds and all, not the GM\'s numbers', async () => {
+    const campaignId = await setup();
+    encounterOf(campaignId);
+    ganger(campaignId, { stats: { DEX: 8 }, skills: { Evasion: 6 }, armor_penalty: -2, hp_max: 30, hp_current: 10 });
+    const r = await roll(campaignId, { opponent: ' [example]  ganger', skill: 'Evasion', stat: 'DEX' }, [5, 5]);
+    expect(r.opposed!.opponent).toMatchObject({ stat: 6, skill: 6, modifier: -2, total: 15, applied_modifiers: [{ source: 'wound', label: 'Seriously Wounded', value: -2 }] });
+  });
+
+  it('an NPC record counts by name or id, the catalog names the STAT, and only sound numbers in it do', async () => {
+    const campaignId = await setup();
+    const id = npcRecord(campaignId, '[EXAMPLE] Fixer', { INT: 7, EMP: 99 }, { 'Signal Reading': 6, 'Human Perception': 'high' });
+    const known = await roll(campaignId, { opponent: '[EXAMPLE] Fixer', skill: 'Signal Reading' }, [5, 5]);
+    expect(known.opposed!.opponent).toMatchObject({ stat: 7, skill: 6, stat_name: 'INT', total: 18 });
+    const loose = await roll(campaignId, { opponent_id: id }, [5, 5]);
+    expect(loose.opposed!.opponent).toMatchObject({ stat: 5, skill: 4 });
+  });
+
+  it('a fighter without the STAT falls back to its own NPC record', async () => {
+    const campaignId = await setup();
+    const id = npcRecord(campaignId, '[EXAMPLE] Boss', { EMP: 8, DEX: 6 }, { 'Human Perception': 7 });
+    encounterOf(campaignId);
+    ganger(campaignId, { npc_id: id, armor_penalty: -2 });
+    // DEX 6 of the record, lowered by the armor of the fight
+    expect((await roll(campaignId, { opponent: '[EXAMPLE] Ganger', skill: 'Evasion', stat: 'DEX' }, [5, 5])).opposed!.opponent.stat).toBe(4);
+    expect((await roll(campaignId, { opponent: '[EXAMPLE] Ganger' }, [5, 5])).opposed!.opponent).toMatchObject({ stat: 8, skill: 7 });
+    expect((await roll(campaignId, { opponent_id: id }, [5, 5])).opposed!.opponent.stat).toBe(8);
+  });
+
+  it('nobody knows the STAT: 409 before any die; no level: 0; an id of another campaign: 404', async () => {
+    const campaignId = await setup();
+    const other = npcRecord(await setup(), '[EXAMPLE] Stranger', { EMP: 5 }, {});
+    expect(await rejection(roll(campaignId, { stat_value: undefined }, []))).toBeInstanceOf(ConflictError);
+    expect((await roll(campaignId, { skill_value: undefined }, [5, 5])).opposed!.opponent.skill).toBe(0);
+    expect(await rejection(roll(campaignId, { opponent_id: other }, []))).toBeInstanceOf(NotFoundError);
+  });
+});

@@ -1,3 +1,4 @@
+import type { OpposedRequest, OpposedRollBlock } from '../dice/opposed.js';
 import type { RollModifier } from '../dice/modifiers.js';
 import type { AttackKind } from '../combat/rules.js';
 
@@ -59,6 +60,8 @@ export interface PlayerRollBlock {
   penaltyD10?: number;
   /** #471: the two d10s of a percentile roll (client display only; the expression carries the dice). */
   percentile?: { tens: number; ones: number };
+  /** #493: the opponent's own roll; there is no `dv` then, and `hit` says whether the player won. */
+  opposed?: OpposedRollBlock;
 }
 
 export interface RollRequestBlock {
@@ -69,6 +72,8 @@ export interface RollRequestBlock {
   dv?: number;
   /** #468: GM terms, sanitized by sanitizeGmModifiers (source 'gm'). */
   modifiers?: RollModifier[];
+  /** #493: against a person, in place of `dv` (readGmOpposed). */
+  opposed?: OpposedRequest;
 }
 
 export interface IpMomentFencePayload {

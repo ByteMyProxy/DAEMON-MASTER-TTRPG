@@ -1,9 +1,9 @@
 // #471 Phase 4 (plan .omc/02_plans/resolved/issue-471.md): Roll Now planning. Invented [EXAMPLE] data only.
 import { describe, it, expect } from 'vitest';
-import { planRollNow, rollNowBody, shouldApplyRollAnswer, ROLL_NOW_ERRORS, gmStatNote } from './rollNow';
+import { opposedOf, planRollNow, rollNowBody, shouldApplyRollAnswer, ROLL_NOW_ERRORS, gmStatNote } from './rollNow';
 import type { RollNowCharacter } from './rollNow';
-import { parseRollRequestFence } from './mechanicsDispatcher';
-import { rollRawDice } from './diceClient';
+import { parsePlayerRollFence, parseRollRequestFence } from './mechanicsDispatcher';
+import { rollRawDice, serializePlayerRoll } from './diceClient';
 import { diceTrayRollBody, playerRollFromServer } from './diceTrayRoll';
 import { buildSkillCatalogMap } from '@shared/rules/improvement';
 import type { RngFn } from '@shared/dice/index.js';
@@ -193,5 +193,47 @@ describe('shouldApplyRollAnswer (#471)', () => {
     expect(shouldApplyRollAnswer('c1', null, true)).toBe(false);
     expect(shouldApplyRollAnswer('c1', 'c1', false)).toBe(false);
     expect(shouldApplyRollAnswer('', '', true)).toBe(false);
+  });
+});
+
+describe('opposed requests (#493)', () => {
+  const OPP = '"opposed":{"opponent":"[EXAMPLE] Guard","skill":"Perception","stat":"INT","stat_value":5,"skill_value":4}';
+  const opposed = { opponent: '[EXAMPLE] Guard', skill: 'Perception', stat: 'INT', stat_value: 5, skill_value: 4 };
+
+  it('a skill check goes against the person and leaves a DV out', () => {
+    const plan = planRollNow(req(`{"label":"Sneak","dice":"1d10","skill":"Stealth","dv":15,${OPP}}`), CHAR, MAP);
+    expect(plan).toMatchObject({ kind: 'server', statName: 'DEX', opposed: { ...opposed, player_skill: 'Stealth' } });
+    expect(Object.hasOwn(plan, 'dv')).toBe(false);
+    if (plan.kind !== 'server') throw new Error('not a server plan');
+    expect(rollNowBody(plan, 'c')).toEqual({ campaign_id: 'c', stat_name: 'DEX', skill: 0, opposed: { ...opposed, player_skill: 'Stealth' } });
+  });
+
+  it('an unusable opposed form leaves the request with its DV', () => {
+    const plan = planRollNow(req('{"label":"Sneak","dice":"1d10","skill":"Stealth","dv":15,"opposed":{"opponent":"[EXAMPLE] Guard"}}'), CHAR, MAP);
+    expect(plan).toMatchObject({ kind: 'server', dv: 15 });
+    expect(Object.hasOwn(plan, 'opposed')).toBe(false);
+  });
+
+  it('without a STAT or skill for the player it is refused; a Death Save stays raw', () => {
+    expect(planRollNow(req(`{"label":"Contest","dice":"1d10",${OPP}}`), CHAR, MAP)).toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.OPPOSED_CHECK });
+    expect(planRollNow(req(`{"label":"Death Save","dice":"1d10",${OPP}}`), CHAR, MAP)).toEqual({ kind: 'raw', label: 'Death Save', count: 1, sides: 10 });
+  });
+
+  it('a NET ability keeps its DV: NET contests have their own resolver', () => {
+    const runner = { ...CHAR, role: 'Netrunner' } as RollNowCharacter;
+    const plan = planRollNow(req(`{"label":"Backdoor","dice":"1d10","skill":"Interface","dv":9,${OPP}}`), runner, MAP);
+    expect(plan).toMatchObject({ kind: 'role', dv: 9, ability: 'backdoor' });
+    expect(opposedOf(req(`{"label":"Backdoor","dice":"1d10","skill":"Interface","dv":9,${OPP}}`))).toBeUndefined();
+    expect(Object.hasOwn(plan, 'opposed')).toBe(false);
+  });
+
+  it('the answer becomes a block with both rolls, which survives the chat fence', () => {
+    const opponent = { name: 'Guard', skill_name: 'Perception', stat_name: 'INT' as const, total: 18, d10Roll: 9, critical: false, fumble: false, stat: 5, skill: 4, modifier: 0, applied_modifiers: [] };
+    const { block } = playerRollFromServer({ ...CANNED, success: true, opposed: { side: 'defender', opponent } }, 'Watch', 4);
+    expect(block).toMatchObject({ total: 18, hit: true, opposed: { side: 'defender', name: 'Guard', skill_name: 'Perception', d10: 9, total: 18 } });
+    expect(parsePlayerRollFence(serializePlayerRoll(block))).toMatchObject({ hit: true, opposed: block.opposed });
+    // what the fence claims about the winner is not believed
+    expect(parsePlayerRollFence(serializePlayerRoll({ ...block, hit: false }))?.hit).toBe(true);
+    expect(parsePlayerRollFence(serializePlayerRoll({ ...block, opposed: { ...block.opposed!, stat: 90 } }))?.opposed).toBeUndefined();
   });
 });
