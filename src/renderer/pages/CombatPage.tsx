@@ -205,7 +205,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const usesBody = activeKind === 'brawling' || activeKind === 'martial_arts';
   const npcBody = attacker?.stats.BODY;
   const bodyDice = isPlayerAttacker
-    ? bodyDamageDice(activeKind, character, status?.effective_stats?.BODY)
+    ? bodyDamageDice(activeKind, character, status)
     : npcBody === undefined ? null
       : activeKind === 'brawling' ? brawlingDamageDice(npcBody, false)
         : activeKind === 'martial_arts' ? martialArtsDamageDice(npcBody) : null;

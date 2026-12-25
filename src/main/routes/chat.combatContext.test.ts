@@ -7,6 +7,7 @@ import { app, llmClient, chatService, encounterService, netrunningService, comba
 import { writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
+import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import type { WorldState } from '../../shared/types/session.js';
 import type { NetrunState } from '../../shared/types/netrun.js';
 import type { CombatantView, EncounterView } from '../../shared/types/combat.js';
@@ -111,6 +112,21 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect(world.repairs).toEqual(repairs);
     expect(prompt).toContain('Never repair an item yourself: [WORLD STATE].repairs');
     expect(prompt).not.toContain('combat.armorBody.current');
+  });
+
+  it('cyberware bought at creation: only for a campaign without a character row, else the inventory says it (#317)', async () => {
+    const stored = [{ name: '[EXAMPLE] Arm', type: 'cyberlimb', humanity_loss: 7, active: true }];
+    const legacy = await createCampaign({ cyberware: stored });
+    expect(((await send(legacy)).world.character as object)).toHaveProperty('cyberware', stored);
+
+    vi.restoreAllMocks();
+    const created = await request(app).post('/api/characters').send({ data: { name: '[EXAMPLE] V', role: 'Solo', ...legalBuild(), cyberware: [], gear: [], weapons: [] } });
+    expect(created.status).toBe(201);
+    const linked = await createCampaign({ cyberware: stored });
+    expect((await request(app).post(`/api/characters/${created.body.id}/assign/${linked}`)).status).toBe(200);
+    const { world } = await send(linked);
+    expect(world.character).toMatchObject({ role: 'Solo' });
+    expect(world.character).not.toHaveProperty('cyberware');
   });
 
   it('own Black ICE: marked in the queue, and its program says what it does (#578)', async () => {

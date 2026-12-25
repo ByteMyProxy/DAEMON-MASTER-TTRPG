@@ -47,6 +47,9 @@ const STEEL_HELM = {
   name: '[EXAMPLE] Steel Helm', sp: 12, penalty: -4, covers: ['head'], cost: 500, availability: 'expensive',
   description: '[EXAMPLE] invented armor.',
 };
+// The names combat asks for; the numbers are invented.
+const ARM = { name: 'Cyberarm', type: 'cyberlimbs', install: 'hospital', humanity_loss: '0', cost: 10, foundational: true, slots_provided: 2, max_per_character: 2, description: '[EXAMPLE] arm.' };
+const ANTIBODIES = { name: 'Enhanced Antibodies', type: 'internal', install: 'mall', humanity_loss: '0', cost: 10, description: '[EXAMPLE] implant.' };
 
 let dir: string;
 let db: DatabaseService;
@@ -74,6 +77,7 @@ beforeEach(() => {
   writeSyntheticCore(expansionsDir, {
     weapons: [...SYNTHETIC_CORE.weapons, STD_PISTOL, JUNK_PISTOL, FINE_RIFLE, JUNK_KNIFE],
     armor: [...SYNTHETIC_CORE.armor, HEAVY_VEST, STEEL_HELM],
+    cyberware: [...SYNTHETIC_CORE.cyberware, ARM, ANTIBODIES],
   });
   db = new DatabaseService(path.join(dir, 'test.sqlite'));
   campaignManager = new CampaignManager(db, dir);
@@ -662,5 +666,45 @@ describe('opposed checks (#493, Core PDF p.130)', () => {
     expect(await rejection(roll(campaignId, { stat_value: undefined }, []))).toBeInstanceOf(ConflictError);
     expect((await roll(campaignId, { skill_value: undefined }, [5, 5])).opposed!.opponent.skill).toBe(0);
     expect(await rejection(roll(campaignId, { opponent_id: other }, []))).toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('combat reads working cyberware from the inventory (#317)', () => {
+  /** A stabilized character whose creation list (world-state) says it has both pieces. */
+  async function wounded(linked = true): Promise<{ campaignId: string; characterId: string }> {
+    const campaignId = await setup({}, [], { current: 10, max: 40 });
+    const state = JSON.parse(fs.readFileSync(wsPath(campaignId), 'utf8')) as WorldState;
+    Object.assign(state.character!, { stabilized: true, cyberware: ['Cyberarm', 'Enhanced Antibodies'] });
+    await writeJsonAtomic(wsPath(campaignId), state, dir);
+    return { campaignId, characterId: linked ? link(campaignId) : '' };
+  }
+  const cyber = (c: string, row: { name: string }, opts: Parameters<typeof insertRow>[3] = {}) => insertRow(c, 'cyberware', row, opts);
+
+  it.each([
+    ['nothing owned', null, false],
+    ['owned, not installed', { equipped: 0 as const }, false],
+    ['installed', { slot: 'left' }, true],
+    ['destroyed', { slot: 'left', data: { ...ARM, destroyed: true } }, false],
+    ['medical-grade', { slot: 'left', data: { ...ARM, medical_grade: true } }, false],
+  ])('Cyberarm %s', async (_label, opts, expected) => {
+    const { campaignId, characterId } = await wounded();
+    if (opts) cyber(characterId, ARM, opts);
+    expect((await service.getStatus(campaignId)).cyberarm).toBe(expected);
+  });
+
+  it.each([
+    ['installed', {}, 12],
+    ['not installed', { equipped: 0 as const }, 6],
+    ['destroyed', { data: { ...ANTIBODIES, destroyed: true } }, 6],
+  ])('a rest with Enhanced Antibodies %s', async (_label, opts, healed) => {
+    const { campaignId, characterId } = await wounded();
+    cyber(characterId, ANTIBODIES, opts);
+    expect(await service.rest(campaignId)).toMatchObject({ healed });
+  });
+
+  it('without a character row the stored list still counts', async () => {
+    const { campaignId } = await wounded(false);
+    expect((await service.getStatus(campaignId)).cyberarm).toBe(true);
+    expect(await service.rest(campaignId)).toMatchObject({ healed: 12 });
   });
 });

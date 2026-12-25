@@ -116,13 +116,15 @@ export function attackKindOptions(
 }
 
 /**
- * BODY-based damage for Brawling / Martial Arts (null for weapon attacks). `effectiveBody`: BODY with its implants, from
- * the combat status (#487); the sheet's natural BODY until the status is there.
+ * BODY-based damage for Brawling / Martial Arts (null for weapon attacks). BODY with its implants (#487) and the
+ * Cyberarm (#317) come from the combat status; the sheet's natural BODY and stored list until it is there.
  */
-export function bodyDamageDice(kind: AttackKind, character: CyberpunkCharacter, effectiveBody?: number | null): string | null {
-  const own = effectiveBody ?? character.stats?.BODY;
+export function bodyDamageDice(
+  kind: AttackKind, character: CyberpunkCharacter, status?: Pick<CombatStatus, 'effective_stats' | 'cyberarm'> | null,
+): string | null {
+  const own = status?.effective_stats?.BODY ?? character.stats?.BODY;
   const body = typeof own === 'number' ? own : Number.NaN;
-  if (kind === 'brawling') return brawlingDamageDice(body, hasCyberarm(character));
+  if (kind === 'brawling') return brawlingDamageDice(body, status?.cyberarm ?? hasCyberarm(character));
   if (kind === 'martial_arts') return martialArtsDamageDice(body);
   return null;
 }

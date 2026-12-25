@@ -488,6 +488,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ...character,
         ...(liveBalance !== null ? { money: liveBalance } : {}),
         role_ability_name: roleAbilityName(character.role),
+        // #317: the list as bought at creation; with a character row [WORLD STATE].inventory says what is in the body and works
+        ...(inventoryCharId ? { cyberware: undefined } : {}),
         // #487: bookkeeping for a changed maximum, not HP the GM can use
         hp: character.hp && { ...character.hp, carried_damage: undefined },
         // #488: what is left of the Luck Pool, always computed (undefined: no key)

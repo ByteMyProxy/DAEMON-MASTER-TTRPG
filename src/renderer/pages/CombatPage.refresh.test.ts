@@ -24,7 +24,7 @@ const STATUS = {
   hp: { current: 30, max: 40 }, on_fire: false,
   armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 } },
   critical_injuries: [], death_save_penalty: 0, inventory_character_id: null, shields: [], repairs: [], timed_penalties: [],
-  armor_penalty: 0, wound_state: 'light', wound_penalty: 0, effective_stats: { REF: null, DEX: null, MOVE: null, EMP: null, BODY: null }, weapons: [],
+  armor_penalty: 0, wound_state: 'light', wound_penalty: 0, effective_stats: { REF: null, DEX: null, MOVE: null, EMP: null, BODY: null }, cyberarm: false, weapons: [],
 };
 
 describe('CombatPage status refresh (#495)', () => {
