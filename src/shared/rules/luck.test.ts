@@ -1,6 +1,7 @@
 // #488: the Luck Pool rule (Core PDF p.73, p.131).
 import { it, expect } from 'vitest';
-import { copyLuck, currentLuck, fillLuck, maxLuck } from './luck.js';
+import { LUCK_ROLLS, copyLuck, currentLuck, fillLuck, luckTerms, maxLuck, readLuckSpent, roleLuckRoll } from './luck.js';
+import { MODIFIER_LIMITS, validateRequestModifiers } from '../dice/modifiers.js';
 
 const of = (LUCK: unknown, current_luck?: unknown) => ({ stats: { LUCK }, ...(current_luck === undefined ? {} : { current_luck }) });
 
@@ -30,4 +31,22 @@ it('copies only a usable stored value', () => {
   expect(to.current_luck).toBe(4);
   expect(copyLuck({ current_luck: 0 }, to)).toBe(true);
   expect(to.current_luck).toBe(0);
+});
+
+describe('spending Luck (#494)', () => {
+  it('names the rolls that take it (FAQ p.2)', () => {
+    expect([...LUCK_ROLLS]).toEqual(['skill_check', 'attack', 'initiative', 'charismatic_impact', 'interface']);
+    expect(['Rockerboy', 'Netrunner', 'Solo', 'Media', undefined].map(roleLuckRoll)).toEqual(['charismatic_impact', 'interface', null, null, null]);
+  });
+  it.each([[undefined, 0], [0, 0], [20, 20], [21, null], [-1, null], [1.5, null], ['2', null], [null, null], [NaN, null]])('reads %s as %s', (v, want) => {
+    expect(readLuckSpent(v)).toBe(want);
+  });
+  it('gives terms of at most 10 within the applied bounds', () => {
+    expect(luckTerms(0)).toEqual([]);
+    expect(luckTerms(3)).toEqual([{ source: 'luck', label: 'LUCK', value: 3 }]);
+    expect(luckTerms(20).map((t) => t.value)).toEqual([10, 10]);
+    expect(MODIFIER_LIMITS.appliedCount).toBe(19);
+    expect([...MODIFIER_LIMITS.appliedSum]).toEqual([-32, 61]);
+    expect(() => validateRequestModifiers(luckTerms(1))).toThrow('Invalid modifiers');
+  });
 });

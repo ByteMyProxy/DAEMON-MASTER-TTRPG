@@ -12,6 +12,8 @@ import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../..
 import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
 import type { CprStat } from '../../shared/combat/combatants.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
+import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
+import { mirrorSheet } from '../utils/mirrorSheet.js';
 
 const router = Router();
 
@@ -148,6 +150,22 @@ function parseModifiers(
   }
 }
 
+/** Points of Luck the player spends on this roll (#494); 0 is the same as none. */
+function parseLuck(body: unknown): number {
+  const luck = readLuckSpent(typeof body === 'object' && body !== null && Object.hasOwn(body, 'luck_spent') ? (body as Record<string, unknown>).luck_spent : undefined);
+  if (luck === null) throw new ValidationError(LUCK_ERRORS.INVALID);
+  return luck;
+}
+
+/** The routes that take Luck; every other one of this router refuses it (a Death Save, damage, a drone's attack), never drops it silently. */
+const LUCK_PATHS = /^\/(?:roll|attack|encounter\/[^/]+\/initiative)\/?$/i;
+router.use((req: Request, _res: Response, next: NextFunction) => {
+  try {
+    if (!LUCK_PATHS.test(req.path) && parseLuck(req.body) > 0) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
+    next();
+  } catch (error) { next(error); }
+});
+
 // 1. POST /roll - Dice roll. `modifiers` is a named term list (#468); the old numeric `modifier` is refused.
 // #470 (Assumption 4, validation order S5): `stat_name` and `campaign_id` go together (400 before any I/O) and
 // `stat_name` is one of CPR_STATS; with them the server adds the wound term, reads the STAT itself (a client `stat` is
@@ -157,6 +175,7 @@ function parseModifiers(
 // STAT; with a campaign the server adds the wound term.
 // #564: `interface_ability` (role ability of a campaign) also adds the Rezzed Boosters of the active run.
 // A client `program` term is refused everywhere.
+// #494: `luck_spent` points of the campaign character's Luck Pool go into a check (campaign rolls only).
 router.post('/roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
@@ -190,13 +209,17 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     if (opposed && !hasCampaign) throw new ValidationError(OPPOSED_ERRORS.CAMPAIGN);
     if (opposed && interfaceAbility !== undefined) throw new ValidationError(OPPOSED_ERRORS.NET);
     const resolved = parseModifiers(body, svc, { allowGm: true });
+    const luck = parseLuck(body);
 
     if (campaignId !== undefined) {
-      res.json(await svc.combatService.characterRoll(campaignId, {
-        ...(statName !== undefined ? { statName } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved, opposed,
-      }));
+      const rolled = await svc.combatService.characterRoll(campaignId, {
+        ...(statName !== undefined ? { statName } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved, opposed, luck,
+      });
+      if (luck > 0) await mirrorSheet(svc, campaignId);
+      res.json(rolled);
       return;
     }
+    if (luck > 0) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
     const applied = buildAppliedModifiers('skill_check', {}, resolved);
     res.json(resolveSkillRoll(validStat as number, validSkill, applied, validDv));
   } catch (error) {
@@ -244,6 +267,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     }
     const validDodge = validateOptionalBoolean(dodge, 'dodge') ?? false;
     const modifiers = parseModifiers(req.body as Record<string, unknown>, svc);
+    const luck = parseLuck(req.body);
 
     let weaponDamage: string | undefined;
     if (weapon_damage !== undefined || weaponInventoryId === undefined) {
@@ -259,11 +283,12 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, dv: validDv,
-      location: validLocation, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId,
+      location: validLocation, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId, luck,
     });
     // #562: for a jacked-in character an attack is the Meat Action of the Turn
     const byPlayer = svc.encounterService.getActive(validCampaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
     const result = byPlayer ? await svc.netrunningService.meatAction(validCampaignId, attack) : await attack();
+    if (luck > 0) await mirrorSheet(svc, validCampaignId);
 
     res.json(result);
   } catch (error) {
@@ -382,7 +407,10 @@ router.post('/encounter/:campaignId/initiative', async (req: Request, res: Respo
     const svc = (req as ServiceRequest).services;
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
     const terms = parseModifiers((req.body ?? {}) as Record<string, unknown>, svc);
-    res.json({ encounter: await svc.combatService.rollInitiative(campaignId, terms, (act) => svc.netrunningService.withTurn(campaignId, act)) });
+    const luck = parseLuck(req.body);
+    const encounter = await svc.combatService.rollInitiative(campaignId, terms, (act) => svc.netrunningService.withTurn(campaignId, act), luck);
+    if (luck > 0) await mirrorSheet(svc, campaignId);
+    res.json({ encounter });
   } catch (error) { next(error); }
 });
 

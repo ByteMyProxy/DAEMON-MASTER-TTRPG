@@ -32,8 +32,11 @@ import { catalogAvailability, withoutTemplates } from '@/components/catalog/cata
 import { findCatalogByName } from '@/components/character/create/compliance';
 import { apiClient } from '@/lib/api';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
+import { LuckSpinner } from '@/components/dice/LuckSpinner';
+import { luckChanged, luckToSpend, useLuckPoints, useLuckPool } from '@/lib/luckPool';
 import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
+import type { RequestTerm } from '@shared/dice/modifiers';
 import { ATTACK_KINDS, STABILIZE_SKILLS, brawlingDamageDice, martialArtsDamageDice } from '@shared/combat/rules';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '@shared/combat/derivedStats';
@@ -158,6 +161,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [dodge, setDodge] = useState(false);
   const [location, setLocation] = useState<'head' | 'body'>('body');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
+  const [luck, setLuck] = useLuckPoints(campaignId);
+  const pool = useLuckPool(campaignId);
   const [kind, setKind] = useState<AttackKind | ''>('');
   // Chosen ranged weapon skill: the player's when the weapon's skill is unknown (never guessed), an NPC's always
   const [chosenSkill, setChosenSkill] = useState('');
@@ -318,13 +323,14 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       setError(built.error);
       return;
     }
+    const spend = isPlayerAttacker ? luckToSpend(luck, pool) : 0;
     setError(null);
     setLoading(true);
     try {
       const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
         location, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dv: parsedDv, dodge: canDodge && dodge,
-        modifiers: built.terms, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
+        modifiers: built.terms, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
       }));
       setLocalResult(result);
       const atk = result.attack;
@@ -340,6 +346,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       await onAttacked().catch(() => undefined);
     } finally {
       setLoading(false);
+      if (spend > 0) {
+        setLuck(0);
+        luckChanged(campaignId);
+      }
     }
   };
 
@@ -457,6 +467,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         <div className="text-xs">
           <ModifierPicker state={picker} onChange={setPicker} />
         </div>
+        {isPlayerAttacker && <LuckSpinner pool={pool} points={luck} onChange={setLuck} disabled={loading} />}
 
         {canDodge && (
           <label className="flex items-center gap-2 text-sm">
@@ -1156,7 +1167,7 @@ interface InitiativeTrackerProps {
   campaignId: string | null;
   character: CyberpunkCharacter | null;
   encounter: EncounterView | null;
-  rollInitiative: (campaignId: string) => Promise<void>;
+  rollInitiative: (campaignId: string, modifiers?: RequestTerm[], luck?: number) => Promise<void>;
   addNpc: (campaignId: string, input: NewNpcInput) => Promise<boolean>;
   removeNpc: (campaignId: string, id: string) => Promise<void>;
   damageNpc: (campaignId: string, id: string, hit: NpcDamageInput) => Promise<CombatResult>;
@@ -1236,10 +1247,15 @@ export function InitiativeTracker({
   }, [encounter, dive, rows]);
   const rollBlocker = rollInitiativeBlocker(encounter !== null, rows);
   const player = rows.find((r) => r.kind === 'player');
+  // #494: Luck goes into the player's own roll, so only while that row has not rolled
+  const [luck, setLuck] = useLuckPoints(campaignId);
+  const pool = useLuckPool(campaignId);
+  const luckPool = player && player.initiative === null && rollBlocker === null ? pool : null;
 
   const handleRollInitiative = async () => {
     if (!campaignId) return;
-    await rollInitiative(campaignId);
+    await rollInitiative(campaignId, undefined, luckToSpend(luck, luckPool));
+    setLuck(0);
     const rolled = useCombatStore.getState().encounter?.combatants.find((c) => c.kind === 'player');
     if (rolled && rolled.initiative !== null) {
       addLogEntry(`Initiative: ${(character?.name ?? rolled.name).slice(0, 100)} rolled ${rolled.initiative}`);
@@ -1313,6 +1329,7 @@ export function InitiativeTracker({
               onClick={() => { void handleRollInitiative(); }}
             >Roll Initiative</Button>
           </span>
+          <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} />
           {rollBlocker && <span className="text-xs text-muted-foreground">{rollBlocker}</span>}
         </div>
 

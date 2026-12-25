@@ -105,7 +105,7 @@ async function validateSession(
 // ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
 
 /** Roll-term sources only the server derives; a client-sent term with one is relabelled `gm`. */
-const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed']);
+const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck']);
 
 router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
   // #332: the background region-assist queue yields to GM chat while this request runs and for a quiet period after.
@@ -210,7 +210,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
             if (typeof label !== 'string' || !LABEL_RE.test(label) || source === undefined) continue;
             if (typeof value !== 'number' || !Number.isInteger(value)
               || value < MODIFIER_LIMITS.value[0] || value > MODIFIER_LIMITS.value[1]) continue;
-            // #470/#471: server-derived sources (wound, quality, aimed) are never taken from the client;
+            // #470/#471: server-derived sources (wound, quality, aimed, luck) are never taken from the client;
             // such a term is client-reported (gm). `program` stays: the app's netrunning rolls carry it.
             terms.push({ source: SERVER_DERIVED_SOURCES.has(source) ? 'gm' : source, label, value });
           }

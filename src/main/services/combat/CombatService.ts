@@ -82,6 +82,8 @@ import {
 } from '../../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import type { GameDataService } from '../GameDataService.js';
+import { spendLuck } from '../rolls/luckPool.js';
+import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
 import { InventoryService } from '../inventory/InventoryService.js';
 import type { InventoryItem } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
@@ -120,11 +122,13 @@ export interface AttackRequest {
   weaponInventoryId?: string;
   /** Request terms already validated and resolved by the route (#468); attacker pool only. */
   modifiers?: RollModifier[];
+  /** #494: points of Luck the player spends on this attack. */
+  luck?: number;
 }
 
 /** What the player rolls in `characterRoll`: a named STAT, or a Role Ability without one (#652). */
 type PlayerCheck = ({ statName: CprStat; roleAbility?: undefined } | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
-  & { skill: number; dv?: number; terms: readonly RollModifier[] };
+  & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number };
 
 /** The weapon an attack uses after the row facts are applied (#470 Assumption 8b). */
 interface AttackWeapon {
@@ -1027,6 +1031,7 @@ export class CombatService {
     const target0 = this.encounters.getCombatant(campaignId, encounterId, targetId);
     CombatService.liveOrThrow(attacker0);
     CombatService.liveOrThrow(target0);
+    if (req.luck && attacker0.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
     if (req.weaponInventoryId !== undefined && attacker0.kind !== 'player') throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
     CombatService.npcWeapon(attacker0, attackKind); // a jam refuses early; the re-read row decides in the unit
 
@@ -1071,8 +1076,8 @@ export class CombatService {
       throw new ValidationError(RANGED_SKILL_ERROR);
     }
 
-    const roll = (attacker: AttackerSide, defender: DefenderSide) => this.rollAttack(
-      attacker, defender, { attackKind, location, dodge: req.dodge, dv: req.dv, modifiers: req.modifiers }, rng,
+    const roll = (attacker: AttackerSide, defender: DefenderSide, luck: readonly RollModifier[] = []) => this.rollAttack(
+      attacker, defender, { attackKind, location, dodge: req.dodge, dv: req.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng,
     );
     const npcAttacker = (view: CombatantView): AttackerSide => ({
       view,
@@ -1123,7 +1128,7 @@ export class CombatService {
         } else {
           side = npcAttacker(attacker);
         }
-        const r = roll(side, npcDefender(target));
+        const r = roll(side, npcDefender(target), spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack'));
         // A Poor weapon jams on a natural 1, hit or miss (stored before the miss return)
         let jammedId: string | undefined;
         if (weaponRow !== null && weaponRow.weapon.quality === 'poor' && r.attack.fumble === true) {
@@ -1865,7 +1870,7 @@ export class CombatService {
    * `turn` wraps the write itself: a run in progress starts its Round with it (#562, `NetrunningService.withTurn`).
    */
   async rollInitiative(
-    campaignId: string, terms: readonly RollModifier[], turn: (act: () => EncounterView) => Promise<EncounterView> = async (act) => act(),
+    campaignId: string, terms: readonly RollModifier[], turn: (act: () => EncounterView) => Promise<EncounterView> = async (act) => act(), luck = 0,
   ): Promise<EncounterView | null> {
     await this.validateCampaign(campaignId);
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
@@ -1881,7 +1886,7 @@ export class CombatService {
     const playerRef = baseRef === null ? null : effectiveStat('REF', baseRef, {
       armorPenalty: playerArmorPenalty, timed: readTimedPenalties(state.character?.timed_penalties),
     });
-    const view = await turn(() => this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty }));
+    const view = await turn(() => this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty, playerLuck: luck }));
     return state.character ? this.getEncounterView(campaignId) : view;
   }
 
@@ -1987,7 +1992,8 @@ export class CombatService {
    * (400), the STAT is read here (integer 1-20, else 409 COMBATANT_STAT_MISSING) and made effective (REF/DEX/MOVE
    * worst armor penalty, MOVE mortal wound, EMP from Humanity). With `roleAbility` (#652) `skill` is the rank and no
    * STAT applies. Either way the `skill_check` providers add the wound term. With `opposed` (#493) the opponent is
-   * looked up first, rolls after the player, and `success` says whether the player won.
+   * looked up first, rolls after the player, and `success` says whether the player won. Luck (#494) is spent in one
+   * transaction with the dice, after everything that can refuse the roll.
    */
   async characterRoll(
     campaignId: string,
@@ -1996,7 +2002,10 @@ export class CombatService {
   ): Promise<SkillRollResponse> {
     await this.validateCampaign(campaignId);
     const against = opts.opposed && this.findOpponent(campaignId, opts.opposed);
-    const roll = await this.ownRoll(campaignId, opts, rng);
+    const rollOwn = await this.ownRoll(campaignId, opts, rng);
+    const roll = this.db.getDatabase().transaction(() => rollOwn(
+      spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, opts.roleAbility ? 'role_ability' : 'skill_check'),
+    ))();
     if (!opts.opposed || !against) return roll;
     const side = opposedSide(opts.opposed.player_skill, opts.opposed.skill, opts.opposed.side);
     const opponent: OpponentRoll = { ...against.info, ...resolveSkillRoll(against.stat, against.level, against.terms, undefined, rng) };
@@ -2037,15 +2046,15 @@ export class CombatService {
     };
   }
 
-  /** The player's own part of `characterRoll`. */
-  private async ownRoll(campaignId: string, opts: PlayerCheck, rng?: RngFn): Promise<SkillRollResponse> {
+  /** The player's own part of `characterRoll`: reads and refuses first, and gives back the roll itself, which takes the Luck terms. */
+  private async ownRoll(campaignId: string, opts: PlayerCheck, rng?: RngFn): Promise<(luck: readonly RollModifier[]) => SkillRollResponse> {
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
     if (opts.roleAbility) {
       // #564: the Rezzed Boosters of the active run on that Interface Ability (Core PDF p.204)
       const boosts = opts.interfaceAbility !== undefined && state.netrun_state?.active
         ? boosterTerms(state.netrun_state.programs, opts.interfaceAbility, (name) => this.gameDataService.getProgramByName(name))
         : [];
-      return resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(state), ...boosts, ...opts.terms]), opts.dv, rng);
+      return (luck) => resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(state), ...boosts, ...opts.terms, ...luck]), opts.dv, rng);
     }
     if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     const hp = this.getCharacterHp(state);
@@ -2059,12 +2068,12 @@ export class CombatService {
       body: opts.statName === 'BODY' ? this.bodyEffects(campaignId) : [],
       timed: readTimedPenalties(state.character.timed_penalties),
     });
-    return {
-      ...resolveSkillRoll(stat, opts.skill, applied, opts.dv, rng),
+    return (luck) => ({
+      ...resolveSkillRoll(stat, opts.skill, [...applied, ...luck], opts.dv, rng),
       stat_name: opts.statName,
       base_stat: baseStat,
       armor_penalty: armorPenalty,
-    };
+    });
   }
 
   /** POST /api/game/clear-jam (#470): clear one weapon row's jam; no campaign character -> 404 like a foreign row. */

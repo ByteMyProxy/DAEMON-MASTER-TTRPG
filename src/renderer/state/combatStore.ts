@@ -1,3 +1,4 @@
+import { luckChanged, withLuck } from '@/lib/luckPool';
 import { create } from 'zustand';
 import { ApiError, apiClient } from '@/lib/api';
 import type {
@@ -147,7 +148,7 @@ interface CombatState {
   /** Add an NPC row on the server (starting an encounter first when none); the server rolls it mid-combat. */
   addNpc: (campaignId: string, input: NewNpcInput) => Promise<boolean>;
   /** Roll Initiative on the server for every unrolled row; `modifiers` apply to the player's roll only. */
-  rollInitiative: (campaignId: string, modifiers?: RequestTerm[]) => Promise<void>;
+  rollInitiative: (campaignId: string, modifiers?: RequestTerm[], luck?: number) => Promise<void>;
   patchCombatant: (campaignId: string, id: string, patch: CombatantPatch) => Promise<void>;
   removeNpc: (campaignId: string, id: string) => Promise<void>;
   /** #649: clear the jam of an NPC's weapon, then re-read the encounter. Rejects on a refusal (the caller shows it). */
@@ -254,14 +255,16 @@ export const useCombatStore = create<CombatState>((set, get) => {
     return true;
   },
 
-  rollInitiative: async (campaignId, modifiers) => {
+  rollInitiative: async (campaignId, modifiers, luck = 0) => {
     try {
       const { encounter } = await apiClient.post<{ encounter: EncounterView | null }>(
-        `${encounterPath(campaignId)}/initiative`, modifiers && modifiers.length > 0 ? { modifiers } : {},
+        `${encounterPath(campaignId)}/initiative`, withLuck(modifiers && modifiers.length > 0 ? { modifiers } : {}, luck),
       );
       show(campaignId, encounter);
     } catch (err) {
       fail(campaignId, err, 'Failed to roll Initiative');
+    } finally {
+      if (luck > 0) luckChanged(campaignId);
     }
   },
 

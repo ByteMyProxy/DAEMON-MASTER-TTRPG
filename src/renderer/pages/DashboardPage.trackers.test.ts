@@ -15,6 +15,7 @@ import { apiClient } from '@/lib/api';
 import { DashboardPage } from './DashboardPage';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
+import { luckChanged } from '@/lib/luckPool';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,5 +39,8 @@ it('Luck and Humanity follow the session', async () => {
   luck = 6;
   await act(async () => { useSessionStore.setState({ currentSession: { id: 's' } as never }); });
   expect(host.textContent).toContain('LUCK6 / 6');
+  luck = 4;
+  await act(async () => { luckChanged('a'); }); // #494: a roll spent two
+  expect(host.textContent).toContain('LUCK4 / 6');
   await act(async () => { root.unmount(); });
 });

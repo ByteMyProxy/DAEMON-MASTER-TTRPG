@@ -274,6 +274,8 @@ export interface AttackRequestInput {
   dodge?: boolean;
   /** #468: request terms (validated by buildRequestTerms); sent only when non-empty. */
   modifiers?: RequestTerm[];
+  /** #494: the player's Luck for this attack; sent only above 0. */
+  luck?: number;
   /** #470: the player's inventory weapon row; sent for ranged/melee only (the server refuses it for unarmed kinds). */
   weaponInventoryId?: string;
 }
@@ -301,6 +303,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
     body.weapon_inventory_id = i.weaponInventoryId;
   }
   if (i.modifiers && i.modifiers.length > 0) body.modifiers = i.modifiers;
+  if (i.luck) body.luck_spent = i.luck;
   return body;
 }
 

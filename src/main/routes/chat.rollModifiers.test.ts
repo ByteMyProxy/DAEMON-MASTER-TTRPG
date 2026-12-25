@@ -98,10 +98,10 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(slice.roll.modifiers).toEqual(terms);
   });
 
-  it('terms beyond the applied count (17) are cut', async () => {
+  it('terms beyond the applied count (19) are cut', async () => {
     const terms = Array.from({ length: 20 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: 0 }));
     const { slice } = await send(roll(terms));
-    expect(slice.roll.modifiers).toHaveLength(17);
+    expect(slice.roll.modifiers).toHaveLength(19);
   });
 
   it('an unknown source, an out-of-bounds or non-integer value, or extra keys are dropped term by term', async () => {
@@ -116,11 +116,11 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(slice.roll.modifiers).toEqual([COVER]);
   });
 
-  it('client terms with a server-derived source (wound, quality, aimed) are relabelled gm (#470, #471)', async () => {
+  it('client terms with a server-derived source (wound, quality, aimed, luck) are relabelled gm (#470, #471, #494)', async () => {
     const { slice } = await send(roll([
       { source: 'wound', label: '[EXAMPLE] Hurt', value: -2 },
       { source: 'quality', label: '[EXAMPLE] Fine', value: 1 },
-      { source: 'aimed', label: '[EXAMPLE] Aim', value: -8 },
+      { source: 'aimed', label: '[EXAMPLE] Aim', value: -8 }, { source: 'luck', label: '[EXAMPLE] Lucky', value: 3 },
       { source: 'program', label: '[EXAMPLE] Booster', value: 2 },
       COVER,
     ]));
@@ -128,6 +128,7 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
       { source: 'gm', label: '[EXAMPLE] Hurt', value: -2 },
       { source: 'gm', label: '[EXAMPLE] Fine', value: 1 },
       { source: 'gm', label: '[EXAMPLE] Aim', value: -8 },
+      { source: 'gm', label: '[EXAMPLE] Lucky', value: 3 },
       { source: 'program', label: '[EXAMPLE] Booster', value: 2 },
       COVER,
     ]);
@@ -206,6 +207,8 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     // epic #478 review: the attack kind travels with the hit (SP halving)
     expect(prompt).toContain('"ranged", "melee" (a melee weapon), "brawling" or "martial_arts"');
     expect(prompt).not.toContain('"delta":-6');
+    // #494: the player spends Luck in the app, never the GM
+    expect(prompt).toContain('never put Luck into a ROLL_REQUEST, and never offer it on a Death Save');
     expect(prompt).not.toContain('"delta": -6');
   });
 

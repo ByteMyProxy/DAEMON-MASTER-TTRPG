@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiClient, ApiError } from '@/lib/api';
+import { luckChanged } from '@/lib/luckPool';
 import type { Session, Snapshot } from '@shared/types/session';
 
 // Deduplication: if multiple callers fire fetchActiveSession concurrently (e.g. on page refresh),
@@ -126,6 +127,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set({ error: null });
     try {
       await apiClient.post(`/api/sessions/snapshots/${campaignId}/${snapshotId}/restore`, {});
+      luckChanged(campaignId); // #494: the restored pool
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to restore snapshot' });
       throw err;

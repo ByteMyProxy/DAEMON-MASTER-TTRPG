@@ -14,6 +14,8 @@ interface CharacterState {
   error: string | null;
   fetchCharacters: () => Promise<void>;
   fetchCharacter: (campaignId: string) => Promise<void>;
+  /** Reads the character again, only when this store holds the one of that campaign. */
+  refreshShown: (campaignId: string) => void;
   assignCharacter: (characterId: string, campaignId: string) => Promise<void>;
   unassignCharacter: (campaignId: string) => Promise<void>;
   exportCharacter: (campaignId: string) => Promise<LibraryCharacter>;
@@ -33,7 +35,7 @@ function showing(campaignId: string | null): void {
   latestChange++;
 }
 
-export const useCharacterStore = create<CharacterState>((set) => ({
+export const useCharacterStore = create<CharacterState>((set, get) => ({
   characters: [],
   activeCharacter: null,
   sourceCharacterId: null,
@@ -76,6 +78,10 @@ export const useCharacterStore = create<CharacterState>((set) => ({
       if (mine !== latestFetch) return;
       set({ error: err instanceof Error ? err.message : 'Failed to fetch character', loading: false });
     }
+  },
+
+  refreshShown: (campaignId) => {
+    if (shownCampaign === campaignId && get().activeCharacter) void get().fetchCharacter(campaignId);
   },
 
   assignCharacter: async (characterId: string, campaignId: string) => {
