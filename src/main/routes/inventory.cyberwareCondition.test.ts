@@ -12,6 +12,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { postInstallAverage } from '../services/inventory/__fixtures__/installAverage.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -147,7 +148,7 @@ describe('cyberware condition routes (#293)', () => {
   it('install of a destroyed row answers the fixed 400', async () => {
     const c = await createCharacter();
     const eye = insertEye(c, { destroyed: true });
-    const res = await request(app).post(url(c, eye, 'install')).send({ side: 'left', choice: 'average' });
+    const res = await postInstallAverage(app, db.getDatabase(), url(c, eye, 'install'), { side: 'left' });
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: 'Repair this cyberware before installing it' });
   });

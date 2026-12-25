@@ -22,6 +22,8 @@ const CATALOG = [
   cw('Neural Link', 'neuralware', { foundational: true, slots_provided: 5 }),
   cw('Chipware Socket', 'neuralware', { requires: 'Neural Link', chipware_socket: true }),
   cw('[EXAMPLE] Chip', 'neuralware', { requires: 'Chipware Socket', chipware: true }),
+  cw('[EXAMPLE] Bus', 'neuralware', { requires: 'Neural Link', chipware_socket: true }),
+  cw('[EXAMPLE] Bus Chip', 'neuralware', { requires: '[EXAMPLE] Bus' }),
   cw('Interface Plugs', 'neuralware', { requires: 'Neural Link' }),
   cw('[EXAMPLE] Reflex', 'neuralware', { requires: 'Neural Link' }),
   cw('Cybereye', 'cyberoptics', { foundational: true, slots_provided: 3 }),
@@ -99,6 +101,12 @@ describe('StepCyberware: several copies', () => {
     expect(build()).toEqual(['Neural Link', 'Chipware Socket>Neural Link', '[EXAMPLE] Chip>Chipware Socket']);
     await click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Remove')!);
     expect(build()).toEqual([]);
+  });
+
+  it('#546: a socket is known by its catalog mark, not by its name', async () => {
+    await show(piece('Neural Link'), piece('[EXAMPLE] Bus', { installed_in: 'Neural Link' }), piece('[EXAMPLE] Bus Chip', { installed_in: '[EXAMPLE] Bus' }));
+    await click(buttons('[EXAMPLE] Bus', 'x')[0]);
+    expect(build()).toEqual(['Neural Link']);
   });
 
   it('a paired repeat goes into both eyes and leaves them one copy per side', async () => {

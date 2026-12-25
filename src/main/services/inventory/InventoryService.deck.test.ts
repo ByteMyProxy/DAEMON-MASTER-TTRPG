@@ -10,6 +10,7 @@ import { InventoryService, type InventoryItem } from './InventoryService.js';
 import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
 import { SYN_HARDWARE, SYN_ITEM_REPAIR } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { getDataDir } from '../../utils/dataDir.js';
+import { installAverage } from './__fixtures__/installAverage.js';
 
 const CW = { humanity_loss: '1d6', cost: 100, install: 'clinic', type: 'cyberlimbs' };
 const CYBERWARE = [
@@ -175,7 +176,7 @@ describe('install and uninstall', () => {
 describe('a cyberdeck in a Cyberarm (Core PDF p.364-365)', () => {
   const arm = (side: 'left' | 'right') => {
     const id = buy('Cyberarm', 1, c, 'cyberware');
-    svc.installCyberware(c, id, side, 'average');
+    installAverage(svc, c, id, side);
     return id;
   };
   const option = () => buy('Cyberdeck', 1, c, 'cyberware');
@@ -183,7 +184,7 @@ describe('a cyberdeck in a Cyberarm (Core PDF p.364-365)', () => {
     const armId = arm('left');
     const deck = buy('Small Deck');
     const opt = option();
-    svc.installCyberware(c, opt, 'left', 'average');
+    installAverage(svc, c, opt, 'left');
     return { armId, deck, opt };
   };
 
@@ -191,19 +192,19 @@ describe('a cyberdeck in a Cyberarm (Core PDF p.364-365)', () => {
     arm('left');
     const opt = option();
     expect(() => svc.rollHumanityLossForInstall(c, opt, 'left')).toThrow(DECK_ERRORS.ARM_NEEDS_DECK);
-    expect(() => svc.installCyberware(c, opt, 'left', 'average')).toThrow(DECK_ERRORS.ARM_NEEDS_DECK);
+    expect(() => installAverage(svc, c, opt, 'left')).toThrow(DECK_ERRORS.ARM_NEEDS_DECK);
     buy('Small Deck');
     const second = buy('Other Deck');
-    expect(() => svc.installCyberware(c, opt, 'left', 'average')).toThrow(DECK_ERRORS.ARM_WHICH_DECK);
+    expect(() => installAverage(svc, c, opt, 'left')).toThrow(DECK_ERRORS.ARM_WHICH_DECK);
     svc.setEquipped(c, second, true);
-    svc.installCyberware(c, opt, 'left', 'average');
+    installAverage(svc, c, opt, 'left');
     expect(data(second).in_cyberarm).toBe('left');
   });
 
   it('gives one more slot, cannot be sold, and one of a stack goes in', () => {
     arm('left');
     const deck = buy('Small Deck', 2);
-    svc.installCyberware(c, option(), 'left', 'average');
+    installAverage(svc, c, option(), 'left');
     expect(row(deck)).toMatchObject({ quantity: 1 });
     expect(all().filter((r) => r.item_name === 'Small Deck' && !r.item_data.includes('in_cyberarm'))).toHaveLength(1);
     for (let i = 0; i < 4; i++) svc.installProgram(c, buy('Lamp'), deck);
@@ -249,7 +250,7 @@ describe('a cyberdeck in a Cyberarm (Core PDF p.364-365)', () => {
     arm('right');
     const deck = buy('Small Deck');
     const opt = option();
-    svc.installCyberware(c, opt, 'right', 'average');
+    installAverage(svc, c, opt, 'right');
     expect(data(deck).in_cyberarm).toBe('right');
     svc.uninstallCyberware(c, opt);
     expect(row(deck)).toBeUndefined();
@@ -330,8 +331,8 @@ describe('cyberdeck hardware (#571, Core PDF p.209)', () => {
     expect(() => svc.uninstallProgram(c, lock)).toThrow(DECK_ERRORS.DECK_LOCKED);
     for (const id of [deck, lock]) expect(() => svc.sellItem(c, id)).toThrow(DECK_ERRORS.DECK_LOCKED);
     // Nor does it go into a cyberarm, where taking the option out would free what is on it
-    svc.installCyberware(c, buy('Cyberarm', 1, c, 'cyberware'), 'left', 'average');
-    expect(() => svc.installCyberware(c, buy('Cyberdeck', 1, c, 'cyberware'), 'left', 'average')).toThrow(DECK_ERRORS.DECK_LOCKED);
+    installAverage(svc, c, buy('Cyberarm', 1, c, 'cyberware'), 'left');
+    expect(() => installAverage(svc, c, buy('Cyberdeck', 1, c, 'cyberware'), 'left')).toThrow(DECK_ERRORS.DECK_LOCKED);
     expect(row(deck)).toBeDefined();
   });
 

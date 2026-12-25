@@ -10,6 +10,7 @@ import { GameDataService } from '../GameDataService.js';
 import { InventoryService, readCharacterStats, type InventoryItem } from './InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { ValidationError } from '../../../shared/errors.js';
+import { installAverage } from './__fixtures__/installAverage.js';
 
 const CW = { humanity_loss: '2d6', cost: 100, install: 'clinic' };
 const CYBERARM = { ...CW, type: 'cyberlimbs', name: 'Cyberarm', foundational: true, slots_provided: 4 };
@@ -79,8 +80,8 @@ const pendingCount = (c: string) =>
 function limbsLeft(c: string): void {
   const [arm] = buy(c, 'Cyberarm');
   const [leg] = buy(c, 'Cyberleg');
-  svc.installCyberware(c, arm, 'left', 'average');
-  svc.installCyberware(c, leg, 'left', 'average');
+  installAverage(svc, c, arm, 'left');
+  installAverage(svc, c, leg, 'left');
 }
 
 describe('readCharacterStats (#477, AS3)', () => {
@@ -100,14 +101,14 @@ describe('InventoryService install with prerequisites (#477)', () => {
     limbsLeft(c);
     const [skin] = buy(c, SKIN.name);
     const before = humanity(c);
-    expect(() => svc.installCyberware(c, skin, 'left', 'average')).toThrow(ValidationError);
-    expect(() => svc.installCyberware(c, skin, 'left', 'average')).toThrow('Choose which cyberlimb');
-    expect(() => svc.installCyberware(c, skin, 'left', 'average', 'Neural Link')).toThrow('This cyberware does not fit that foundation');
+    expect(() => installAverage(svc, c, skin, 'left')).toThrow(ValidationError);
+    expect(() => installAverage(svc, c, skin, 'left')).toThrow('Choose which cyberlimb');
+    expect(() => installAverage(svc, c, skin, 'left', 'Neural Link')).toThrow('This cyberware does not fit that foundation');
     expect(humanity(c)).toBe(before);
     expect(pendingCount(c)).toBe(0);
     expect(row(skin)).toMatchObject({ equipped: 0, slot: null });
 
-    const res = svc.installCyberware(c, skin, 'left', 'average', 'Cyberleg');
+    const res = installAverage(svc, c, skin, 'left', 'Cyberleg');
     expect(res.installed).toMatchObject({ equipped: 1, slot: 'left' });
     expect(row(skin)).toMatchObject({ equipped: 1, slot: 'left' });
     expect(itemData(skin).installed_in).toBe('Cyberleg:left');
@@ -118,7 +119,7 @@ describe('InventoryService install with prerequisites (#477)', () => {
     const c = insertCharacter();
     limbsLeft(c);
     const [skin] = buy(c, SKIN.name);
-    svc.installCyberware(c, skin, 'left', 'average', ' cyberARM ');
+    installAverage(svc, c, skin, 'left', ' cyberARM ');
     expect(itemData(skin).installed_in).toBe('Cyberarm:left');
   });
 
@@ -128,39 +129,39 @@ describe('InventoryService install with prerequisites (#477)', () => {
     const ok = insertCharacter({ ...FULL_STATS, BODY: 9 });
     const frames = new Map<string, string>();
     for (const c of [low, noBody, ok]) {
-      for (const kit of buy(c, KIT.name, 2)) svc.installCyberware(c, kit, undefined, 'average');
+      for (const kit of buy(c, KIT.name, 2)) installAverage(svc, c, kit);
       frames.set(c, buy(c, FRAME.name)[0]);
     }
-    expect(() => svc.installCyberware(low, frames.get(low)!, undefined, 'average')).toThrow('A STAT requirement is not met');
-    expect(() => svc.installCyberware(noBody, frames.get(noBody)!, undefined, 'average')).toThrow('Character STAT is not set');
+    expect(() => installAverage(svc, low, frames.get(low)!)).toThrow('A STAT requirement is not met');
+    expect(() => installAverage(svc, noBody, frames.get(noBody)!)).toThrow('Character STAT is not set');
     expect(row(frames.get(low)!).equipped).toBe(0);
 
     const frame = frames.get(ok)!;
-    svc.installCyberware(ok, frame, undefined, 'average');
+    installAverage(svc, ok, frame);
     expect(row(frame)).toMatchObject({ equipped: 1, slot: null });
     expect(Object.prototype.hasOwnProperty.call(itemData(frame), 'installed_in')).toBe(false);
   });
 
   it('frame: a string BODY counts as unknown (#252)', () => {
     const c = insertCharacter({ ...FULL_STATS, BODY: '9' });
-    for (const kit of buy(c, KIT.name, 2)) svc.installCyberware(c, kit, undefined, 'average');
+    for (const kit of buy(c, KIT.name, 2)) installAverage(svc, c, kit);
     const [frame] = buy(c, FRAME.name);
-    expect(() => svc.installCyberware(c, frame, undefined, 'average')).toThrow('Character STAT is not set');
+    expect(() => installAverage(svc, c, frame)).toThrow('Character STAT is not set');
   });
 
   it('frame: one kit only -> "Install the required cyberware first"', () => {
     const c = insertCharacter({ ...FULL_STATS, BODY: 9 });
     const [kit] = buy(c, KIT.name);
-    svc.installCyberware(c, kit, undefined, 'average');
+    installAverage(svc, c, kit);
     const [frame] = buy(c, FRAME.name);
-    expect(() => svc.installCyberware(c, frame, undefined, 'average')).toThrow('Install the required cyberware first');
+    expect(() => installAverage(svc, c, frame)).toThrow('Install the required cyberware first');
   });
 
   it('a stale installed_in on a frame row is removed on install', () => {
     const c = insertCharacter({ ...FULL_STATS, BODY: 9 });
-    for (const kit of buy(c, KIT.name, 2)) svc.installCyberware(c, kit, undefined, 'average');
+    for (const kit of buy(c, KIT.name, 2)) installAverage(svc, c, kit);
     const frame = insertCw(c, FRAME.name, { installed_in: 'Cyberarm:left' });
-    svc.installCyberware(c, frame, undefined, 'average');
+    installAverage(svc, c, frame);
     expect(row(frame).equipped).toBe(1);
     expect(Object.prototype.hasOwnProperty.call(itemData(frame), 'installed_in')).toBe(false);
   });
@@ -169,20 +170,20 @@ describe('InventoryService install with prerequisites (#477)', () => {
     const c = insertCharacter();
     const [spurs] = buy(c, SPURS.name);
     const [blade] = buy(c, BLADE.name);
-    svc.installCyberware(c, spurs, 'left', 'average');
+    installAverage(svc, c, spurs, 'left');
     expect(row(spurs)).toMatchObject({ equipped: 1, slot: 'left' });
     expect(Object.prototype.hasOwnProperty.call(itemData(spurs), 'installed_in')).toBe(false);
-    expect(() => svc.installCyberware(c, blade, 'left', 'average')).toThrow('A natural limb holds only one piece of cyberware');
-    svc.installCyberware(c, blade, 'right', 'average');
+    expect(() => installAverage(svc, c, blade, 'left')).toThrow('A natural limb holds only one piece of cyberware');
+    installAverage(svc, c, blade, 'right');
     expect(row(blade)).toMatchObject({ equipped: 1, slot: 'right' });
   });
 
   it('meat option into a Cyberarm stores the cyberlimb host', () => {
     const c = insertCharacter();
     const [arm] = buy(c, 'Cyberarm');
-    svc.installCyberware(c, arm, 'right', 'average');
+    installAverage(svc, c, arm, 'right');
     const [spurs] = buy(c, SPURS.name);
-    svc.installCyberware(c, spurs, 'right', 'average');
+    installAverage(svc, c, spurs, 'right');
     expect(itemData(spurs).installed_in).toBe('Cyberarm:right');
   });
 
@@ -192,7 +193,7 @@ describe('InventoryService install with prerequisites (#477)', () => {
     gds.reloadGameData();
     const c = insertCharacter({ ...FULL_STATS, BODY: 9 });
     const [id] = buy(c, odd.name);
-    expect(() => svc.installCyberware(c, id, undefined, 'average')).toThrow("This cyberware's requirements could not be read");
+    expect(() => installAverage(svc, c, id)).toThrow("This cyberware's requirements could not be read");
   });
 });
 
@@ -208,14 +209,14 @@ describe('Humanity Loss roll with a host (#477)', () => {
     const roll = svc.rollHumanityLossForInstall(c, skin, 'left', 'Cyberleg');
     expect(roll.needs_choice).toBe(true);
     expect(pendingCount(c)).toBe(1);
-    svc.installCyberware(c, skin, 'left', 'roll', 'Cyberleg');
+    svc.installCyberware(c, skin, 'left', 'Cyberleg');
     expect(itemData(skin).installed_in).toBe('Cyberleg:left');
     expect(pendingCount(c)).toBe(0);
   });
 
   it('a STAT minimum is checked from characters.data.stats', () => {
     const c = insertCharacter({ ...FULL_STATS, BODY: 7 });
-    for (const kit of buy(c, KIT.name, 2)) svc.installCyberware(c, kit, undefined, 'average');
+    for (const kit of buy(c, KIT.name, 2)) installAverage(svc, c, kit);
     const [frame] = buy(c, FRAME.name);
     expect(() => svc.rollHumanityLossForInstall(c, frame)).toThrow('A STAT requirement is not met');
     expect(pendingCount(c)).toBe(0);
@@ -226,13 +227,13 @@ describe('install error order (#477, R-A10)', () => {
   it('a character without EMP and an already-installed item gets the EMP error first', () => {
     const c = insertCharacter({ BODY: 9 });
     const arm = insertCw(c, 'Cyberarm', {}, 1, 'left');
-    expect(() => svc.installCyberware(c, arm, 'left', 'average')).toThrow('Character EMP is not set');
+    expect(() => installAverage(svc, c, arm, 'left')).toThrow('Character EMP is not set');
   });
 
   it('unreadable character data is reported before any install rule', () => {
     const c = insertCharacter();
     const arm = insertCw(c, 'Cyberarm', {}, 1, 'left');
     raw().prepare('UPDATE characters SET data = ? WHERE id = ?').run('not json', c);
-    expect(() => svc.installCyberware(c, arm, 'left', 'average')).toThrow('Character data is unreadable');
+    expect(() => installAverage(svc, c, arm, 'left')).toThrow('Character data is unreadable');
   });
 });

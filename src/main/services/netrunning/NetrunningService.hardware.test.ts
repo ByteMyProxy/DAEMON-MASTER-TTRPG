@@ -223,6 +223,19 @@ describe('Backup Drive', () => {
     expect(row(wall)).toEqual({ equipped: 0, saved_on: hardware[0] });
   });
 
+  it('#546: nothing goes back onto a deck in a Cyberarm that is off', async () => {
+    const { id, on, deck, hardware } = await owner('asp', 'drive');
+    const wall = on(WALL);
+    db.getDatabase().prepare('UPDATE character_inventory SET equipped = 0, item_data = ? WHERE id = ?').run(JSON.stringify({ saved_on: hardware[0] }), wall);
+    const link = (json: string | null) => db.getDatabase()
+      .prepare(json === null ? "UPDATE character_inventory SET item_data = json_remove(item_data, '$.loose_arm') WHERE id = ?" : `UPDATE character_inventory SET item_data = json_set(item_data, '$.loose_arm', json('${json}')) WHERE id = ?`).run(deck);
+    link('{"arm":"x","side":"left"}');
+    await expect(service.restorePrograms(id)).rejects.toThrow();
+    expect(row(wall)).toEqual({ equipped: 0, saved_on: hardware[0] });
+    link(null);
+    expect((await service.restorePrograms(id)).restored).toEqual([WALL]);
+  });
+
   it('in a fight after the run it is the Meat Action of the character\'s own Turn', async () => {
     const { id, on } = await owner('asp', 'drive');
     on(WALL);

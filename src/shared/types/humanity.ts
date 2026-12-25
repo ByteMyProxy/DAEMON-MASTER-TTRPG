@@ -1,9 +1,8 @@
 import type { CyberpsychosisTier, HlChoice } from '../rules/humanity.js';
 
-/** `POST .../cyberware/:inventoryId/hl-roll` answer (#292). Fixed HL needs no choice; `roll_blocked` carries the server average only. */
+/** `POST .../cyberware/:inventoryId/hl-roll` answer (#292). `needs_choice` false: a fixed Humanity Loss, or one paid before (0, #546), so nothing is rolled. */
 export type HlRollResult =
   | { needs_choice: false; average: number }
-  | { needs_choice: true; roll_blocked: true; expr: string; average: number }
   | { needs_choice: true; expr: string; average: number; dice: number[]; total: number; expires_at: string };
 
 /** The `humanity` part of the install answer (#292). */

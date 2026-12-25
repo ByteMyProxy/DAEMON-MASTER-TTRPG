@@ -5,6 +5,7 @@
  * One such row is one copy. A deck built into a cyberarm has `item_data.in_cyberarm` (the side). A program a Backup Drive
  * holds (#571) is on no deck and has `item_data.saved_on` (the drive's row id); a DNA Lock has `item_data.locked_to` (its owner).
  */
+import { readLooseArm } from '../data/quickChange.js';
 import type { NetrunnerProgram } from '../types/gamedata.js';
 import { isUnpricedKey } from '../data/unpricedKey.js';
 import { isBodyweightSuit } from '../data/bodyweightSuit.js';
@@ -57,7 +58,7 @@ export interface OwnedDeck<R extends DeckRow = DeckRow> {
   /** Null: the catalog row has no slot count, so nothing can be installed or loaded (#252). */
   slots: number | null;
   side: Side | null;
-  /** A loose deck always; one in a cyberarm while its option is installed and works. */
+  /** A loose deck always; one in a cyberarm while its option is installed and works (never while the arm is off, #546). */
   usable: boolean;
 }
 
@@ -93,7 +94,7 @@ export function ownedDecks<R extends DeckRow>(rows: readonly R[], programOf: Pro
     : new Set<Side | null>();
   return decks.map((row) => {
     const side = deckSide(row);
-    return { row, side, slots: deckSlots(programOf(row), side !== null), usable: side === null || arms.has(side) };
+    return { row, side, slots: deckSlots(programOf(row), side !== null || readLooseArm(row.item_data) !== null), usable: side === null ? readLooseArm(row.item_data) === null : arms.has(side) };
   });
 }
 
@@ -108,7 +109,7 @@ export function pickDeck<R extends DeckRow>(decks: readonly OwnedDeck<R>[], want
 
 /** The loose deck that goes into a Cyberarm: the only one, else the equipped one. */
 export function pickDeckForArm<R extends DeckRow>(decks: readonly OwnedDeck<R>[]): { row: R } | { error: string } {
-  const loose = decks.filter((d) => d.side === null);
+  const loose = decks.filter((d) => d.side === null && d.usable);
   const deck = pickDeck(loose);
   return deck ? { row: deck.row } : { error: loose.length === 0 ? DECK_ERRORS.ARM_NEEDS_DECK : DECK_ERRORS.ARM_WHICH_DECK };
 }

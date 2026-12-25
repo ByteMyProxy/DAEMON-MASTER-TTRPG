@@ -108,24 +108,24 @@ describe('POST /api/inventory/:characterId/cyberware/:inventoryId/hl-roll (#292)
     expect(pendingCount(c)).toBe(0);
   });
 
-  it('a blocked re-roll returns roll_blocked with the server average', async () => {
+  it('a pending roll for other dice is void: the install refuses it, hl-roll rolls anew (#546)', async () => {
     const c = await createCharacter();
     const nl = await buy(c, 'cyberware:neural link');
     const now = Date.now();
     raw().prepare(`INSERT INTO cyberware_hl_pending (character_id, item_key, inventory_id, expr, dice, total, average, created_at, expires_at)
       VALUES (?, 'cyberware:neural link', ?, '1d6', '[2]', 2, 3, ?, ?)`)
       .run(c, nl, new Date(now).toISOString(), new Date(now + 15 * 60_000).toISOString());
-    const res = await request(app).post(hlRollUrl(c, nl)).send({});
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ needs_choice: true, roll_blocked: true, expr: '7 (2d6)', average: 7 });
-    const roll = await request(app).post(installUrl(c, nl)).send({ choice: 'roll' });
-    expect(roll.status).toBe(400);
-    expect(roll.body.error).toBe('Humanity Loss changed, take the average or wait');
+    const refused = await request(app).post(installUrl(c, nl)).send({});
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('Humanity Loss changed, roll again');
     expect(pendingCount(c)).toBe(1);
-    const avg = await request(app).post(installUrl(c, nl)).send({ choice: 'average' });
-    expect(avg.status).toBe(200);
-    expect(avg.body.humanity.humanity_after).toBe(33);
-    expect(avg.body).not.toHaveProperty('campaignId');
+    const roll = await request(app).post(hlRollUrl(c, nl)).send({});
+    expect(roll.body).toMatchObject({ needs_choice: true, expr: '7 (2d6)', average: 7 });
+    expect(roll.body.dice).toHaveLength(2);
+    const done = await request(app).post(installUrl(c, nl)).send({});
+    expect(done.status).toBe(200);
+    expect(done.body.humanity.humanity_after).toBe(40 - roll.body.total);
+    expect(done.body).not.toHaveProperty('campaignId');
   });
 
   it('missing character: 404 Inventory item not found (hl-roll, install), Character not found (therapy)', async () => {
@@ -133,7 +133,7 @@ describe('POST /api/inventory/:characterId/cyberware/:inventoryId/hl-roll (#292)
     const hl = await request(app).post(hlRollUrl(ghost, uuidv4())).send({});
     expect(hl.status).toBe(404);
     expect(hl.body.error).toBe('Inventory item not found');
-    const inst = await request(app).post(installUrl(ghost, uuidv4())).send({ choice: 'average' });
+    const inst = await request(app).post(installUrl(ghost, uuidv4())).send({});
     expect(inst.status).toBe(404);
     expect(inst.body.error).toBe('Inventory item not found');
     const th = await request(app).post(therapyUrl(ghost)).send({ kind: 'standard' });
@@ -142,21 +142,25 @@ describe('POST /api/inventory/:characterId/cyberware/:inventoryId/hl-roll (#292)
   });
 });
 
-describe('POST .../install with choice (#292)', () => {
+describe('POST .../install (#292, #546)', () => {
   it('client cannot supply a roll, amount, Humanity or exemption', async () => {
     const c = await createCharacter();
     const nl = await buy(c, 'cyberware:neural link');
-    for (const body of [{ choice: 'roll', total: 1 }, { amount: 1 }, { humanity: 99 }, { exempt: 'medical_grade' }]) {
+    for (const body of [{ total: 1 }, { dice: [1, 1] }, { amount: 1 }, { humanity: 99 }, { exempt: 'medical_grade' }]) {
       expect((await request(app).post(installUrl(c, nl)).send(body)).status).toBe(400);
     }
     expect(humanityOf(c)).toBe(40);
   });
 
-  it('choice is roll or average', async () => {
+  it('there is no average to choose (#546): any `choice` is refused, also with a roll pending', async () => {
     const c = await createCharacter();
     const nl = await buy(c, 'cyberware:neural link');
-    expect((await request(app).post(installUrl(c, nl)).send({ choice: 'maybe' })).status).toBe(400);
+    await request(app).post(hlRollUrl(c, nl)).send({});
+    for (const choice of ['average', 'roll', 'maybe']) {
+      expect((await request(app).post(installUrl(c, nl)).send({ choice })).status).toBe(400);
+    }
     expect(humanityOf(c)).toBe(40);
+    expect(pendingCount(c)).toBe(1);
   });
 
   it('roll then install applies the shown roll', async () => {
@@ -164,7 +168,7 @@ describe('POST .../install with choice (#292)', () => {
     const nl = await buy(c, 'cyberware:neural link');
     const roll = await request(app).post(hlRollUrl(c, nl)).send({});
     const total = roll.body.total as number;
-    const res = await request(app).post(installUrl(c, nl)).send({ choice: 'roll' });
+    const res = await request(app).post(installUrl(c, nl)).send({});
     expect(res.status).toBe(200);
     expect(res.body.installed).toMatchObject({ id: nl, equipped: 1 });
     expect(res.body.humanity).toMatchObject({
@@ -176,7 +180,7 @@ describe('POST .../install with choice (#292)', () => {
   it('fixed error text without item names', async () => {
     const c = await createCharacter();
     const nl = await buy(c, 'cyberware:neural link');
-    const res = await request(app).post(installUrl(c, nl)).send({ choice: 'roll' });
+    const res = await request(app).post(installUrl(c, nl)).send({});
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('Roll Humanity Loss first');
   });
@@ -184,13 +188,14 @@ describe('POST .../install with choice (#292)', () => {
   it('double click installs and deducts once', async () => {
     const c = await createCharacter();
     const nl = await buy(c, 'cyberware:neural link');
+    const { total } = (await request(app).post(hlRollUrl(c, nl)).send({})).body as { total: number };
     const [a, b] = await Promise.all([
-      request(app).post(installUrl(c, nl)).send({ choice: 'average' }),
-      request(app).post(installUrl(c, nl)).send({ choice: 'average' }),
+      request(app).post(installUrl(c, nl)).send({}),
+      request(app).post(installUrl(c, nl)).send({}),
     ]);
     expect([a.status, b.status].sort()).toEqual([200, 400]);
     expect([a.body.error, b.body.error]).toContain('Already installed');
-    expect(humanityOf(c)).toBe(33);
+    expect(humanityOf(c)).toBe(40 - total);
   });
 });
 

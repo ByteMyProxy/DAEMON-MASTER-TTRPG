@@ -6,9 +6,10 @@ import request from 'supertest';
 import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
-import { app, gameDataService } from '../server.js';
+import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { postInstallAverage } from '../services/inventory/__fixtures__/installAverage.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -78,7 +79,7 @@ describe('cyberware install routes (#288)', () => {
 
   it('404 for another character\'s inventory row', async () => {
     const eye = await buy(charA, 'cyberware:cybereye');
-    const res = await request(app).post(installUrl(charB, eye)).send({ side: 'left', choice: 'average' });
+    const res = await postInstallAverage(app, db.getDatabase(), installUrl(charB, eye), { side: 'left' });
     expect(res.status).toBe(404);
   });
 
@@ -86,10 +87,10 @@ describe('cyberware install routes (#288)', () => {
     const c = await createCharacter('Route C');
     const eye = await buy(c, 'cyberware:cybereye');
     const tele = await buy(c, 'cyberware:teleoptics');
-    const res = await request(app).post(installUrl(c, eye)).send({ side: 'left', choice: 'average' });
+    const res = await postInstallAverage(app, db.getDatabase(), installUrl(c, eye), { side: 'left' });
     expect(res.status).toBe(200);
     expect(res.body.installed).toMatchObject({ id: eye, equipped: 1, slot: 'left' });
-    expect((await request(app).post(installUrl(c, tele)).send({ side: 'left', choice: 'average' })).status).toBe(200);
+    expect((await postInstallAverage(app, db.getDatabase(), installUrl(c, tele), { side: 'left' })).status).toBe(200);
 
     const un = await request(app).post(uninstallUrl(c, eye)).send({});
     expect(un.status).toBe(200);
@@ -101,7 +102,7 @@ describe('cyberware install routes (#288)', () => {
   it('rejection body is fixed text without the item name', async () => {
     const c = await createCharacter('Route D');
     const virt = await buy(c, 'cyberware:virtuality');
-    const res = await request(app).post(installUrl(c, virt)).send({ side: 'left', choice: 'average' });
+    const res = await postInstallAverage(app, db.getDatabase(), installUrl(c, virt), { side: 'left' });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('Install the required foundation first');
     expect(JSON.stringify(res.body)).not.toContain('Virtuality');

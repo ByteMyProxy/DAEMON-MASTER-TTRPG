@@ -7,7 +7,8 @@ import type {
   CharacterArmor,
   GearItem,
 } from '@shared/types/character';
-import { getNetrunnerPrograms, getRoleTemplates, getSkillCostMultiplier, getSkills } from '@shared/data/GameDataLoader';
+import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall';
+import { getCyberware, getNetrunnerPrograms, getRoleTemplates, getSkillCostMultiplier, getSkills } from '@shared/data/GameDataLoader';
 import {
   guidedMethod, guidedTemplates, statsFromRolls, DEFAULT_CREATION_METHOD, type CreationMethod, type GuidedMethod,
 } from '@shared/data/creationMethods';
@@ -45,12 +46,12 @@ function takeName(m: Map<string, number>, name: string): boolean {
   return true;
 }
 
-const CHIP_SOCKET = 'Chipware Socket';
-
 /** Without the chips that have no socket left (one chip each, the last bought go first; kit pieces come first). */
 function dropLooseChips(cyberware: (string | CharacterCyberware)[]): (string | CharacterCyberware)[] {
-  let free = cyberware.filter((c) => typeof c !== 'string' && c.name === CHIP_SOCKET).length;
-  return cyberware.filter((c) => typeof c === 'string' || c.installed_in !== CHIP_SOCKET || free-- > 0);
+  const lookup = cachedCyberwareLookup(getCyberware());
+  const isSocket = (name: string | undefined): boolean => name !== undefined && lookup(name)?.chipware_socket === true;
+  let free = cyberware.filter((c) => typeof c !== 'string' && isSocket(c.name)).length;
+  return cyberware.filter((c) => typeof c === 'string' || !isSocket(c.installed_in) || free-- > 0);
 }
 
 export interface FashionItem {

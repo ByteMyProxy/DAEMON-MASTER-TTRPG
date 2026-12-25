@@ -11,7 +11,7 @@ import {
   humanityPanelModel,
   pieceHlLabel,
   rowCatalogHl,
-  hlChoiceView,
+  hlRollView,
   therapyAvailability,
   installResultLine,
   therapyResultLine,
@@ -44,6 +44,7 @@ import { repairStartText } from '@/lib/repairText';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { useCombatStore } from '@/state/combatStore';
 import { parseJsonObject } from '@shared/utils/rawObject';
+import { LOOSE_ARM_ERRORS, changesWithAnAction, comesOffWhole, readLooseArm, wholeArm } from '@shared/data/quickChange';
 import {
   readCyberware,
   foundationInstances,
@@ -616,28 +617,28 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     }
   }
 
-  /** Install with the chosen HL (or fixed HL), then show the result and refresh the character. */
-  async function applyInstall(id: string, side: Side | undefined, hl?: 'roll' | 'average', host?: string) {
-    const result = await installCyberware(characterId!, id, side, hl, host);
+  /** Install at the Humanity Loss the server holds (rolled, fixed or none), then show the result and refresh the character. */
+  async function applyInstall(id: string, side: Side | undefined, host?: string) {
+    const result = await installCyberware(characterId!, id, side, host);
     setChoice(null);
     setNotice(installResultLine(result));
     onCharacterChanged?.();
   }
 
-  /** Install step 1 (#292): the server rolls Humanity Loss first; fixed HL installs directly. */
+  /** Install step 1 (#292): the server rolls Humanity Loss first; a fixed one, or one paid before (#546), installs directly. */
   const install = (id: string, side?: Side, host?: string) => run(async () => {
     const roll = await hlRoll(characterId!, id, side, host);
     if (!roll.needs_choice) {
-      await applyInstall(id, side, undefined, host);
+      await applyInstall(id, side, host);
       return;
     }
     const name = states.find((s) => s.id === id)?.name ?? 'Cyberware';
     setChoice({ id, side, host, name, roll });
   });
-  const takeChoice = (hl: 'roll' | 'average') => {
+  const takeRoll = () => {
     if (!choice) return;
     const { id, side, host } = choice;
-    void run(() => applyInstall(id, side, hl, host));
+    void run(() => applyInstall(id, side, host));
   };
   const runTherapy = (kind: TherapyKind) => run(async () => {
     const result = await therapy(characterId!, kind);
@@ -652,16 +653,23 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   });
   const sell = (id: string) => run(() => sellItem(characterId!, id));
 
+  /** The loose arm a piece is in, or is (#546). */
+  const looseArm = (id: string) => (characterId && !stateById.get(id)?.installed ? readLooseArm(itemById.get(id)?.item_data) : null);
+  /** A chip or an arm on a Quick Change Mount: an Action, not surgery (#546). */
+  const isAction = (id: string): boolean => changesWithAnAction(states, id, itemById.get(id)?.item_data, lookup);
+  const looseArmHasDeck = (id: string): boolean => items.some((i) => i.item_category === 'programs' && readLooseArm(i.item_data)?.arm === id);
+
   /** Whether taking this piece out also takes out a Cyberdeck option with a deck in it (#567). */
   function breaksDeck(id: string): boolean {
-    const out = new Set(uninstallCascade(states, id));
+    const kept = new Set(comesOffWhole(states, id) ? wholeArm(states, id) : []);
+    const out = new Set(uninstallCascade(states, id).filter((x) => !kept.has(x)));
     const sides = new Set(items.filter((i) => i.item_category === 'programs').map(deckSide));
     return states.some((s) => out.has(s.id) && isArmDeckOption(s.name) && s.side !== null && sides.has(s.side));
   }
 
   /** Uninstall straight away, or ask first when options would be uninstalled or a deck would break with it. */
   function requestUninstall(id: string) {
-    if (uninstallCascade(states, id).length > 1 || breaksDeck(id)) setConfirmId(id);
+    if (!comesOffWhole(states, id) && uninstallCascade(states, id).length > 1 || breaksDeck(id)) setConfirmId(id);
     else void uninstall(id);
   }
 
@@ -678,7 +686,10 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     const cascaded = uninstallCascade(states, s.id).length - 1;
     return {
       actions: confirmId === s.id ? undefined : (
-        <ActionButton label="Uninstall" danger disabled={!canAct} onClick={() => requestUninstall(s.id)} />
+        <ActionButton
+          label={comesOffWhole(states, s.id) ? 'Take off (Action)' : isAction(s.id) ? 'Take out (Action)' : 'Uninstall'} danger disabled={!canAct}
+          title={comesOffWhole(states, s.id) ? 'The arm comes off with everything in it' : undefined} onClick={() => requestUninstall(s.id)}
+        />
       ),
       confirm: confirmId === s.id ? (
         <UninstallConfirm
@@ -827,7 +838,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   function renderInstance(n: Extract<Node, { kind: 'instance' }>) {
     const { inst, owner, children } = n;
     const pickerOpen = pickerKey === inst.key;
-    const candidates = pickerOpen ? installCandidates(states, { parentName: inst.name, side: inst.side }) : [];
+    const candidates = pickerOpen ? installCandidates(states, { parentName: inst.name, side: inst.side }).filter((c) => !looseArm(c.id)) : [];
     const typeLabel = titleCase(n.type).toUpperCase();
     const ownerCount = inst.ownerIds.length;
     const pooledOwners = ownerCount > 1
@@ -920,7 +931,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                   <div key={c.id} className="flex items-center gap-2">
                     <span className="text-[10px] flex-1 text-[#8ab4c4]" style={MONO}>{c.name}{armDeckText(c.name, 'deck')}</span>
                     <ActionButton
-                      label="Install"
+                      label={isAction(c.id) ? 'Put in (Action)' : 'Install'}
                       disabled={!canInstall || reqTitle !== null || armDeckText(c.name, 'error') !== ''}
                       title={reqTitle ?? undefined}
                       onClick={() => void install(c.id, side, inst.name)}
@@ -936,7 +947,54 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     );
   }
 
+  /** A Cyberarm that is off, with a Quick Change Mount in it (#546): it goes back whole, or is taken apart. */
+  function renderLooseArm(s: CyberwareState, side: Side) {
+    const check = validateInstall(states, s.id, side, installOptions);
+    const taken = !check.ok && check.reason === 'side_taken';
+    const reqTitle = check.ok ? null : requirementInstallTitle(check.reason);
+    return (
+      <ItemRow
+        key={s.id}
+        state={s}
+        display={display(s.id)}
+        isFoundation
+        actions={confirmId === s.id ? undefined : (
+          <>
+            {hlActionsEnabled && (
+              <ActionButton
+                label={`Put on ${side === 'left' ? 'L' : 'R'} (Action)`} disabled={!canInstall || taken || reqTitle !== null || s.destroyed}
+                title={s.destroyed ? DESTROYED_INSTALL_TITLE : taken ? 'That side is already taken' : reqTitle ?? undefined}
+                onClick={() => void install(s.id, side)}
+              />
+            )}
+            {s.destroyed && repairButton(s.id, false)}
+            <ActionButton label="Take apart" danger disabled={!canAct} onClick={() => setConfirmId(s.id)} />
+            <ActionButton
+              label={sellLabel(s.destroyed)} disabled={!canAct || looseArmHasDeck(s.id)}
+              title={looseArmHasDeck(s.id) ? LOOSE_ARM_ERRORS.HOLDS_DECK : 'Sells the arm alone; its pieces stay'} onClick={() => void sell(s.id)}
+            />
+          </>
+        )}
+        confirm={confirmId === s.id ? (
+          <div className="flex items-center gap-2 pl-1">
+            <span className="text-[10px] flex-1 text-[#ffb627]" style={RAJ}>
+              Take this arm apart? Its pieces are cyberware to install again, at a new Humanity Loss.{looseArmHasDeck(s.id) ? ` ${BREAKS_DECK_TEXT}` : ''}
+            </span>
+            <ActionButton label="Confirm" danger disabled={!canAct} onClick={() => void uninstall(s.id)} />
+            <ActionButton label="Cancel" disabled={busy} onClick={() => setConfirmId(null)} />
+          </div>
+        ) : undefined}
+      />
+    );
+  }
+
   function renderNotInstalled(s: CyberwareState) {
+    const loose = looseArm(s.id);
+    if (loose?.arm === s.id) return renderLooseArm(s, loose.side);
+    if (loose) {
+      const where = <span className="text-[9px] text-[#3a6a80]" style={RAJ}>In the Cyberarm that is off ({loose.side})</span>;
+      return <ItemRow key={s.id} state={s} display={display(s.id)} isFoundation actions={<>{where}{s.destroyed && repairButton(s.id, false)}</>} />;
+    }
     let actions: React.ReactNode = null;
     if (characterId) {
       // #477: placement comes from the derived rules. A hosted option (no natural limb) installs from its foundation's
@@ -1003,33 +1061,21 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     );
   }
 
-  /** Roll-or-average choice (#292). Cancel keeps the server's pending roll; the next Install shows it again. */
+  /** The rolled Humanity Loss before it is taken (#292, #546). Cancel keeps the server's roll; the next Install shows it again. */
   function renderChoice(c: PendingChoice) {
-    const v = hlChoiceView(c.roll, humanityModel.current, humanityModel.baseEmp);
-    const line = (o: { after: number; empAfter: number }) =>
-      `Humanity ${humanityModel.current} -> ${o.after}, EMP ${v.empBefore} -> ${o.empAfter}`;
+    const v = hlRollView(c.roll, humanityModel.current, humanityModel.baseEmp);
     return (
       <ScanPanel>
         <SectionLabel label={`Humanity Loss: ${c.name}${sideLabel(c.side ?? null)}`} />
         <div className="px-3 py-2 space-y-1.5">
-          {v.blocked ? (
-            <p className="text-[10px] text-[#ffb627]" style={RAJ}>Humanity Loss changed, take the average or wait.</p>
-          ) : (
-            <p className="text-[11px] text-[#a8c4d4]" style={MONO}>{v.rollText}</p>
-          )}
-          <div className="grid gap-1 sm:grid-cols-2">
-            {v.roll && (
-              <div className="space-y-1">
-                <p className="text-[10px] text-[#8ab4c4]" style={MONO}>Roll: {line(v.roll)}</p>
-                <ActionButton label={`Take roll (${v.roll.amount})`} disabled={busy} onClick={() => takeChoice('roll')} />
-              </div>
-            )}
-            <div className="space-y-1">
-              <p className="text-[10px] text-[#8ab4c4]" style={MONO}>Average: {line(v.average)}</p>
-              <ActionButton label={`Take average (${v.average.amount})`} disabled={busy} onClick={() => takeChoice('average')} />
-            </div>
+          <p className="text-[11px] text-[#a8c4d4]" style={MONO}>{v.rollText}</p>
+          <p className="text-[10px] text-[#8ab4c4]" style={MONO}>
+            Humanity {humanityModel.current} -&gt; {v.after}, EMP {v.empBefore} -&gt; {v.empAfter}
+          </p>
+          <div className="flex gap-1.5">
+            <ActionButton label={`Install (-${v.amount})`} disabled={busy} onClick={takeRoll} />
+            <ActionButton label="Cancel" disabled={busy} onClick={() => setChoice(null)} />
           </div>
-          <ActionButton label="Cancel" disabled={busy} onClick={() => setChoice(null)} />
         </div>
       </ScanPanel>
     );

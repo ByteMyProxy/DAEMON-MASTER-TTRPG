@@ -19,6 +19,7 @@ import { CombatService } from '../combat/CombatService.js';
 import { updateJson } from '../../utils/json.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+import { installAverage } from '../inventory/__fixtures__/installAverage.js';
 
 const NEURAL_LINK = { name: 'Neural Link', type: 'neuralware', humanity_loss: '7 (2d6)', foundational: true, slots_provided: 5, cost: 100, install: 'clinic' };
 const T0 = Date.parse('2026-11-08T10:00:00.000Z');
@@ -173,7 +174,7 @@ describe('snapshots and humanity (#292)', () => {
     inv.adjustBalance(rowId, 1000, 'funds');
     const [nl] = inv.checkout(rowId, [{ itemKey: 'cyberware:Neural Link', quantity: 1 }], 'street').items.map(i => i.id);
     const snap = await sm.saveSnapshot(campaignId, 'before-install');
-    inv.installCyberware(rowId, nl, undefined, 'average');
+    installAverage(inv, rowId, nl);
     await cm.mirrorCharacterSheet(campaignId);
     expect(dataHumanity()).toBe(33);
     expect(readWs().character?.humanity).toBe(33);

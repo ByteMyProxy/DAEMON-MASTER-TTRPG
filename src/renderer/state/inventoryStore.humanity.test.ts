@@ -33,32 +33,32 @@ describe('inventoryStore Humanity Loss actions (#292)', () => {
     expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/hl-roll`, { side: 'left' });
   });
 
-  it('installCyberware sends side and choice, refetches the inventory and returns the humanity summary', async () => {
+  it('installCyberware sends the side only, refetches the inventory and returns the humanity summary', async () => {
     const humanity = { choice: 'roll', total: 7, humanity_before: 40, humanity_after: 33 };
     post.mockResolvedValueOnce({ installed: { id: INV }, humanity });
     stubFetchInventory(1234);
-    await expect(useInventoryStore.getState().installCyberware(CHAR, INV, undefined, 'roll')).resolves.toEqual(humanity);
-    expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/install`, { choice: 'roll' });
+    await expect(useInventoryStore.getState().installCyberware(CHAR, INV)).resolves.toEqual(humanity);
+    expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/install`, {});
     expect(get).toHaveBeenCalledWith(`/api/inventory/${CHAR}/items`);
     expect(useInventoryStore.getState().balance).toBe(1234);
   });
 
   it('installCyberware rethrows the server error and does not refetch', async () => {
-    const err = new Error('Humanity Loss changed, take the average or wait');
+    const err = new Error('Humanity Loss changed, roll again');
     post.mockRejectedValueOnce(err);
-    await expect(useInventoryStore.getState().installCyberware(CHAR, INV, 'right', 'roll')).rejects.toBe(err);
-    expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/install`, { side: 'right', choice: 'roll' });
+    await expect(useInventoryStore.getState().installCyberware(CHAR, INV, 'right')).rejects.toBe(err);
+    expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/install`, { side: 'right' });
     expect(get).not.toHaveBeenCalled();
   });
 
   it('#477: installCyberware sends host only when it is given', async () => {
     post.mockResolvedValue({ installed: { id: INV }, humanity: {} });
     stubFetchInventory(0);
-    await useInventoryStore.getState().installCyberware(CHAR, INV, 'left', 'average', 'Cyberleg');
-    expect(post).toHaveBeenLastCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/install`, { side: 'left', choice: 'average', host: 'Cyberleg' });
-    await useInventoryStore.getState().installCyberware(CHAR, INV, 'left', 'average');
+    await useInventoryStore.getState().installCyberware(CHAR, INV, 'left', 'Cyberleg');
+    expect(post).toHaveBeenLastCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/install`, { side: 'left', host: 'Cyberleg' });
+    await useInventoryStore.getState().installCyberware(CHAR, INV, 'left');
     const body = post.mock.calls[post.mock.calls.length - 1][1] as Record<string, unknown>;
-    expect(body).toEqual({ side: 'left', choice: 'average' });
+    expect(body).toEqual({ side: 'left' });
     expect(Object.prototype.hasOwnProperty.call(body, 'host')).toBe(false);
   });
 

@@ -7,7 +7,7 @@ import { characterTrackers } from '@/lib/trackers';
 import {
   humanityPanelModel,
   pieceHlLabel,
-  hlChoiceView,
+  hlRollView,
   therapyAvailability,
   installResultLine,
   therapyResultLine,
@@ -109,46 +109,26 @@ describe('pieceHlLabel', () => {
   });
 });
 
-describe('hlChoiceView', () => {
-  it('2d6 roll 3+4 at Humanity 40: both options 40 -> 33, EMP 4 -> 3', () => {
-    const v = hlChoiceView({ needs_choice: true, expr: '2d6', average: 7, dice: [3, 4], total: 7, expires_at: 'x' }, 40, 8);
-    expect(v.rollText).toBe('Humanity Loss 2d6: 3 + 4 = 7 (average 7)');
-    expect(v.blocked).toBe(false);
-    expect(v.empBefore).toBe(4);
-    expect(v.roll).toEqual({ amount: 7, after: 33, empAfter: 3 });
-    expect(v.average).toEqual({ amount: 7, after: 33, empAfter: 3 });
-  });
+describe('hlRollView', () => {
+  const roll = (expr: string, dice: number[], total: number) =>
+    ({ needs_choice: true as const, expr, average: 7, dice, total, expires_at: 'x' });
 
-  it('roll 6+6 = 12 vs average 7 at Humanity 40', () => {
-    const v = hlChoiceView({ needs_choice: true, expr: '7 (2d6)', average: 7, dice: [6, 6], total: 12, expires_at: 'x' }, 40, 8);
-    expect(v.roll).toEqual({ amount: 12, after: 28, empAfter: 2 });
-    expect(v.average).toEqual({ amount: 7, after: 33, empAfter: 3 });
+  it('2d6 roll 3+4 at Humanity 40: 40 -> 33, EMP 4 -> 3, and no average is offered (#546)', () => {
+    expect(hlRollView(roll('2d6', [3, 4], 7), 40, 8))
+      .toEqual({ rollText: 'Humanity Loss 2d6: 3 + 4 = 7', empBefore: 4, amount: 7, after: 33, empAfter: 3 });
   });
 
   it('divided roll text shows the rounding', () => {
-    const v = hlChoiceView({ needs_choice: true, expr: '1d6/2 Round up', average: 2, dice: [5], total: 3, expires_at: 'x' }, 30, 8);
-    expect(v.rollText).toBe('Humanity Loss 1d6/2 Round up: 5 / 2 rounded up = 3 (average 2)');
-    expect(v.roll).toEqual({ amount: 3, after: 27, empAfter: 2 });
-  });
-
-  it('roll_blocked: only the average, from the server average', () => {
-    const v = hlChoiceView({ needs_choice: true, roll_blocked: true, expr: '4d6', average: 14, }, 20, 8);
-    expect(v.blocked).toBe(true);
-    expect(v.roll).toBeNull();
-    expect(v.rollText).toBeNull();
-    expect(v.average).toEqual({ amount: 14, after: 6, empAfter: 0 });
-    expect(v.empBefore).toBe(2);
+    expect(hlRollView(roll('1d6/2 Round up', [5], 3), 30, 8))
+      .toMatchObject({ rollText: 'Humanity Loss 1d6/2 Round up: 5 / 2 rounded up = 3', amount: 3, after: 27, empAfter: 2 });
   });
 
   it('#471: EMP never above the base (base 4 at Humanity 80)', () => {
-    const v = hlChoiceView({ needs_choice: true, expr: '2d6', average: 7, dice: [3, 4], total: 7, expires_at: 'x' }, 80, 4);
-    expect(v.empBefore).toBe(4);
-    expect(v.roll).toEqual({ amount: 7, after: 73, empAfter: 4 });
+    expect(hlRollView(roll('2d6', [3, 4], 7), 80, 4)).toMatchObject({ empBefore: 4, after: 73, empAfter: 4 });
   });
 
   it('Humanity floor is -100', () => {
-    const v = hlChoiceView({ needs_choice: true, roll_blocked: true, expr: '4d6', average: 14 }, -95, 8);
-    expect(v.average.after).toBe(-100);
+    expect(hlRollView(roll('4d6', [6, 6, 6, 6], 24), -95, 8).after).toBe(-100);
   });
 });
 

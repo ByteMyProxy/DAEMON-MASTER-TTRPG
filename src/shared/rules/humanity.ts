@@ -2,7 +2,8 @@
  * Humanity Loss rules (#292). Pure module: no I/O, RNG injected.
  *
  * - HL is preset at character creation; afterwards it is "determined by the dice in parentheses" (Core, cyberware
- *   intro). The preset equals the dice average (owner clarification); in play the player may take the average.
+ *   intro). The preset equals the dice average (owner clarification) and is for creation only (#546).
+ *   Older install records may still say `average`.
  * - EMP = tens digit of Humanity (Core PDF p.212); cyberpsychosis tiers on EMP (p.937).
  * - Therapy: standard 500eb 2d6, extreme 1000eb 4d6; maximum Humanity -2 per installed piece with HL > 0,
  *   -4 per borgware piece (p.920).

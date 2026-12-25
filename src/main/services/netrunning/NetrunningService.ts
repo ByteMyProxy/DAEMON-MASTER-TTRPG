@@ -10,6 +10,7 @@ import { AppError, ValidationError, NotFoundError, ConflictError } from '../../.
 import {
   DECK_ERRORS, deckData, deckSlots, fitsSuit, installOf, loadedRows, ownedDecks, pickDeck, rowSlotCost, slotsUsed, wearsSuit, whileTheyFit, type DeckRow, type OwnedDeck,
 } from '../../../shared/netrunning/deck.js';
+import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { foreignLocks, pieceThat, readHardware, savedOnDeck } from '../../../shared/netrunning/hardware.js';
 import { catalogProgramOf } from '../inventory/InventoryService.js';
 import { BLACK_ICE_DATA_MISSING_ERROR, DEMON_DATA_MISSING_ERROR, NET_TABLES_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete } from '../../../shared/data/iceStats.js';
@@ -3420,6 +3421,28 @@ Every File and Control Node needs a reason to exist in this place.`;
     return answer;
   }
 
+  /**
+   * #546: cyberware that goes in or out with an Action (Core PDF p.360, p.366: a chip, a Cyberarm on a Quick Change Mount).
+   * In combat it takes the Turn's Action, unless `act` is refused or `takesAnAction` says it is none after all; never in a run.
+   */
+  async changeCyberware<T>(campaignId: string, characterId: string, takesAnAction: () => boolean, act: () => T): Promise<T> {
+    await this.validateCampaign(campaignId);
+    let answer: { result: T } | undefined;
+    await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        if (state.netrun_state?.active && state.netrun_state.runner_id === characterId) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);
+        const mark = takesAnAction() ? this.takeOwnMeatAction(campaignId, state) : {};
+        answer = { result: act() };
+        return Object.keys(mark).length > 0 ? this.validateAndWrite({ ...state, ...mark }) : state;
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    ));
+    if (!answer) throw new Error('Failed to change cyberware');
+    return answer.result;
+  }
+
   /** Puts the saved programs back where there is room, oldest first; 409 when there are none or none fits. */
   private putBack(campaignId: string, run: NetrunState | null): { names: string[]; back: ActiveProgram[] } {
     const saved = run?.saved_programs ?? [];
@@ -3433,7 +3456,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     }
     const rows = this.deckRows(characterId);
     const programOf = catalogProgramOf(this.gameDataService);
-    const decks = this.decksOf(rows).filter((d) => (!run || (run.runner_id === characterId && run.deck === d.row.id)) && foreignLocks(rows, d.row.id, characterId, programOf).length === 0);
+    const decks = this.decksOf(rows).filter((d) => readLooseArm(d.row.item_data) === null && (!run || (run.runner_id === characterId && run.deck === d.row.id)) && foreignLocks(rows, d.row.id, characterId, programOf).length === 0);
     let held = 0;
     const places = MAX_PROGRAMS - (run?.programs.filter((p) => p.status !== 'destroyed').length ?? 0); // the run's list is bounded
     const put = decks.flatMap((deck) => {

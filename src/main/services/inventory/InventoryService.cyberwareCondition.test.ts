@@ -25,6 +25,7 @@ import { AppError, NotFoundError, ValidationError } from '../../../shared/errors
 import { REPAIR_ERRORS } from '../../../shared/data/itemRepair.js';
 import { SYN_ITEM_REPAIR } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { makeCyberwareLookup, readCyberware } from '../../../shared/data/cyberwareInstall.js';
+import { installAverage } from './__fixtures__/installAverage.js';
 
 const CW = { install: 'clinic' };
 const CYBEREYE = { ...CW, name: 'Cybereye', type: 'cyberoptics', cost: 100, humanity_loss: '7 (2d6)', foundational: true, slots_provided: 3, max_per_character: 2 };
@@ -306,7 +307,7 @@ describe('install and uninstall with destroyed rows (#293)', () => {
     const c = insertCharacter();
     const eye = insertRow(c, { row: CYBEREYE, extra: { destroyed: true } });
     expect(() => svc.rollHumanityLossForInstall(c, eye, 'left')).toThrow('Repair this cyberware before installing it');
-    expect(() => svc.installCyberware(c, eye, 'left', 'average')).toThrow('Repair this cyberware before installing it');
+    expect(() => installAverage(svc, c, eye, 'left')).toThrow('Repair this cyberware before installing it');
     expect(rng).not.toHaveBeenCalled();
     expect(humanityOf(c)).toBe(40);
     expect(pendingCount(c)).toBe(0);
@@ -316,7 +317,7 @@ describe('install and uninstall with destroyed rows (#293)', () => {
     const c = insertCharacter();
     insertRow(c, { row: CYBEREYE, equipped: 1, slot: 'left', extra: { destroyed: true } });
     const micro = insertRow(c, { row: MICRO });
-    expect(() => svc.installCyberware(c, micro, 'left', 'average')).toThrow('Repair the foundation first');
+    expect(() => installAverage(svc, c, micro, 'left')).toThrow('Repair the foundation first');
   });
 
   it('uninstalling a destroyed foundation cascades its options and keeps the flag', () => {
@@ -334,7 +335,7 @@ describe('install and uninstall with destroyed rows (#293)', () => {
     repaired(c, eye);
     queue = [3, 4];
     expect(svc.rollHumanityLossForInstall(c, eye, 'left')).toMatchObject({ needs_choice: true, total: 7 });
-    svc.installCyberware(c, eye, 'left', 'average');
+    installAverage(svc, c, eye, 'left');
     expect(humanityOf(c)).toBe(33);
   });
 });
@@ -503,7 +504,7 @@ describe('replaceWithMedicalGrade (#293, Core p.893/p.925)', () => {
     svc.markCyberwareDestroyed(c, eyeL);
     svc.replaceWithMedicalGrade(c, eyeL);
     const micro = insertRow(c, { row: MICRO });
-    expect(() => svc.installCyberware(c, micro, 'left', 'average')).toThrow('Medical-grade cyberware has no option slots');
+    expect(() => installAverage(svc, c, micro, 'left')).toThrow('Medical-grade cyberware has no option slots');
   });
 
   it('a forged medical_grade on a non-eligible row changes nothing (isMedicalGradeRow, security S1)', () => {
@@ -514,10 +515,10 @@ describe('replaceWithMedicalGrade (#293, Core p.893/p.925)', () => {
     queue = [3];
     expect(svc.rollHumanityLossForInstall(c, micro, 'left')).toMatchObject({ needs_choice: true, total: 2 });
     expect(rng).toHaveBeenCalledTimes(1);
-    svc.installCyberware(c, micro, 'left', 'average');
+    installAverage(svc, c, micro, 'left');
     // #294 install clamp: 2 eyes + MicroOptics -> max 34; min(40 - 2, 34) = 34.
     expect(humanityOf(c)).toBe(34);
-    expect(dataOf(micro).hl_install).toMatchObject({ choice: 'average', total: 2 });
+    expect(dataOf(micro).hl_install).toMatchObject({ choice: 'roll', total: 2 });
 
     // Forged Neural Link counts toward max: 2 eyes + Neural Link -> 40 - 6 = 34.
     const c2 = insertCharacter({ humanity: 30 });
