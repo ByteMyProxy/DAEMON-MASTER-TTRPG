@@ -9,7 +9,7 @@ import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
-import { useCharacterChanges } from '@/state/characterStore';
+import { useCampaignCharacter } from '@/lib/campaignCharacter';
 import { useBalance, useInventoryRows } from '@/lib/useInventoryRows';
 import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
 import { trackerText } from '@/lib/trackers';
@@ -121,39 +121,11 @@ export function DashboardPage() {
   const { openWindow } = useWindowManagerStore();
   const { campaigns, activeCampaign, loading, error, fetchCampaigns, fetchActiveCampaign, activateCampaign } = useCampaignStore();
   const { currentSession } = useSessionStore();
-  const luckVersion = useCharacterChanges((s) => s.version);
-  const [snapshotCharacter, setSnapshotCharacter] = useState<CyberpunkCharacter | null>(null);
-  const [sourceCharacterId, setSourceCharacterId] = useState<string | null>(null);
-  const [campaignCharacterId, setCampaignCharacterId] = useState<string | null>(null);
+  const shown = useCampaignCharacter(activeCampaign?.id);
   useEffect(() => {
     fetchCampaigns();
     fetchActiveCampaign();
   }, [fetchCampaigns, fetchActiveCampaign]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (activeCampaign?.id) {
-      apiClient.get<{ character: CyberpunkCharacter | null; source_character_id: string | null; campaign_character_id: string | null }>(
-        `/api/game/character/${encodeURIComponent(activeCampaign.id)}`
-      )
-        .then(data => {
-          if (cancelled) return;
-          setSnapshotCharacter(data.character);
-          setSourceCharacterId(data.source_character_id);
-          setCampaignCharacterId(data.campaign_character_id);
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setSnapshotCharacter(null);
-          setSourceCharacterId(null);
-          setCampaignCharacterId(null);
-        });
-    } else {
-      setSnapshotCharacter(null);
-      setSourceCharacterId(null);
-    }
-    return () => { cancelled = true; };
-  }, [activeCampaign?.id, currentSession?.id, luckVersion]); // a new session refills Luck (#488), a roll spends it (#494)
 
   return (
     <div className="p-6 space-y-6 h-full overflow-y-auto">
@@ -175,16 +147,16 @@ export function DashboardPage() {
       {activeCampaign && (
         <div className="space-y-4">
           <ActiveCampaignHero />
-          {snapshotCharacter && (
+          {shown?.character && (
             <CharacterSnapshot
-              character={snapshotCharacter}
-              characterId={(campaignCharacterId ?? sourceCharacterId) ?? undefined}
+              character={shown.character}
+              characterId={shown.characterId ?? undefined}
               campaignId={activeCampaign.id}
             />
           )}
-          {(campaignCharacterId ?? sourceCharacterId) && (
+          {shown?.characterId && (
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" onClick={() => openWindow('adjustEB', { characterId: campaignCharacterId ?? sourceCharacterId })}>
+              <Button size="sm" variant="outline" onClick={() => openWindow('adjustEB', { characterId: shown.characterId })}>
                 Adjust EB
               </Button>
               <Button

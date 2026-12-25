@@ -420,22 +420,11 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
   );
 }
 
-/**
- * The character a GM money change of `campaignId` applies to: that campaign's own character, read from the server
- * (never the shared characterStore, which may hold another campaign's character). Null when it has none.
- */
-async function gmMoneyTarget(campaignId: string): Promise<string | null> {
-  const data = await apiClient.get<{ source_character_id: string | null; campaign_character_id: string | null }>(
-    `/api/game/character/${encodeURIComponent(campaignId)}`,
-  );
-  return data.campaign_character_id ?? data.source_character_id ?? null;
-}
-
-/** Apply GM money deltas to the message campaign's character; dropped when that campaign has none. Best-effort. */
+/** Apply GM money deltas to the message campaign's own character (never the open sheet's); dropped when that campaign has none. Best-effort. */
 function applyGmMoney(campaignId: string, deltas: number[]): void {
   if (deltas.length === 0) return;
   void (async () => {
-    const characterId = await gmMoneyTarget(campaignId);
+    const { characterId } = await readCampaignCharacter(campaignId);
     if (!characterId) return;
     for (const delta of deltas) {
       await useInventoryStore.getState().adjustBalance(characterId, delta, 'GM: mechanics update', 'gm_grant');
@@ -653,22 +642,23 @@ export function ChatPanel() {
   const [input, setInput] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   // animatingIdRef tracks the last committed assistant message for fence dispatch.
-  // Written synchronously during render on the streaming→done transition.
+  // Written synchronously during render when a reply is committed.
   const animatingIdRef = useRef<string | null>(null);
-  const prevStreamingRef = useRef(false);
+  const seenCommitRef = useRef(lastCommittedId);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isCreatingSessionRef = useRef(false);
   const justCreatedSessionRef = useRef<'pending' | null>(null);
 
-  // Synchronously detect streaming→done during render (same pass as the new MessageBubble mount). Only the message
-  // this stream committed dispatches: after a failed stream (or a history browse mid-stream) the last message is not it.
-  if (prevStreamingRef.current && !isStreaming) {
+  // Synchronously detect a commit during render (same pass as the new MessageBubble mount). Only the message a stream
+  // committed dispatches, never one that history brought. Not tied to `isStreaming`: after switching away and back a
+  // reply can end while a later one still streams, or after the switch has ended the wait for it (#742).
+  if (seenCommitRef.current !== lastCommittedId) {
+    seenCommitRef.current = lastCommittedId;
     const lastMsg = messages[messages.length - 1];
     if (lastMsg?.role === 'assistant' && lastMsg.id === lastCommittedId) {
       animatingIdRef.current = lastMsg.id;
     }
   }
-  prevStreamingRef.current = isStreaming;
 
   const animatingId = animatingIdRef.current;
 
@@ -780,16 +770,15 @@ export function ChatPanel() {
     void restoreOnMount();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Another campaign has its own session and messages (sessionStore has dropped the old session by now).
+  // Another campaign has its own session and messages (the stores have dropped the old ones by now).
   const shownCampaignRef = useRef(activeCampaign?.id);
   useEffect(() => {
     const before = shownCampaignRef.current;
     shownCampaignRef.current = activeCampaign?.id;
-    if (before === undefined || before === activeCampaign?.id) return;
-    clearMessages();
+    if (before === activeCampaign?.id) return;
     setRollNowNote(null);
     if (activeCampaign?.id) void fetchActiveSession(activeCampaign.id);
-  }, [activeCampaign?.id, clearMessages, fetchActiveSession]);
+  }, [activeCampaign?.id, fetchActiveSession]);
 
   // Load history whenever the displayed session changes (current or browsing)
   const displaySessionId = browsingSession?.id ?? currentSession?.id;

@@ -158,17 +158,17 @@ export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
     // The card shows these as they are: an object there would break the whole window
     if (PLAYER_ROLL_PLAIN_FIELDS.some((k) => Object.hasOwn(parsed, k) && typeof parsed[k] === 'object' && parsed[k] !== null)) return null;
     const block = parsed as PlayerRollBlock;
-    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'modifiers')) {
+    if (Object.hasOwn(parsed, 'modifiers')) {
       const terms = playerRollTerms((parsed as Record<string, unknown>).modifiers);
       if (terms.length > 0) block.modifiers = terms;
       else delete block.modifiers;
     }
-    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'percentile')) {
+    if (Object.hasOwn(parsed, 'percentile')) {
       const pct = percentileDigits((parsed as Record<string, unknown>).percentile);
       if (pct !== null) block.percentile = pct;
       else delete block.percentile;
     }
-    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'opposed')) {
+    if (Object.hasOwn(parsed, 'opposed')) {
       // #493: both rolls stand in the fence, so who won follows from them
       const opposed = readOpposedBlock((parsed as Record<string, unknown>).opposed);
       if (opposed !== null && Number.isFinite(block.total)) {

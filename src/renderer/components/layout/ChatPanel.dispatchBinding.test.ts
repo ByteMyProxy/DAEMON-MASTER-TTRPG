@@ -220,3 +220,41 @@ describe('ChatPanel GM NPC mentions (epic #675 final review)', () => {
     expect(await creates(B)).toHaveLength(1);
   });
 });
+
+describe('switching away and back while the GM still replies (#742)', () => {
+  it('a later message keeps its fences when the earlier reply ends first, and both are applied once', async () => {
+    const hits: unknown[] = [];
+    const replies: ((id: string, text: string) => void)[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/api/chat/${A}/message`)) {
+        let ctl!: ReadableStreamDefaultController<Uint8Array>;
+        const body = new ReadableStream<Uint8Array>({ start(c) { ctl = c; } });
+        replies.push((id, text) => { ctl.enqueue(enc({ type: 'chunk', text })); ctl.enqueue(enc({ type: 'done', messageId: id })); ctl.close(); });
+        return new Response(body, { status: 200 });
+      }
+      if (url.includes('/api/game/damage')) { hits.push((JSON.parse(String(init?.body)) as { amount: number }).amount); return json({}); }
+      if (url.includes('/messages')) return json({ messages: [] });
+      if (url.includes('/sessions')) return json({ id: S_NOW, campaign_id: url.includes(B) ? B : A, started_at: '2026-01-02T00:00:00Z' });
+      return json({}, 404);
+    });
+    const activate = (id: string) => act(async () => { useCampaignStore.setState({ activeCampaign: { id, name: '[EXAMPLE]' } as Campaign }); await tick(); });
+    const hit = (delta: number) => `[EXAMPLE] reply.\n${fence({ state_mutations: [{ field: 'combat.hp', delta }] })}`;
+    const el = document.createElement('div');
+    const root = createRoot(el);
+    await activate(A);
+    await act(async () => { root.render(createElement(ChatPanel)); await tick(); });
+    const send = () => act(async () => { void useChatStore.getState().sendMessage(A, S_NOW, 'turn', {}); await tick(); });
+
+    await send();
+    await activate(B);
+    await activate(A);
+    await send();
+    await act(async () => { replies[0]!('first-reply', hit(-3)); await tick(80); });
+    expect(useChatStore.getState().isStreaming).toBe(true); // the second reply is still on its way
+    await act(async () => { replies[1]!('second-reply', hit(-7)); await tick(80); });
+    expect(useChatStore.getState().isStreaming).toBe(false);
+    expect(hits).toEqual([3, 7]);
+    await act(async () => { root.unmount(); });
+  });
+});

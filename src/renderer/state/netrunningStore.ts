@@ -3,7 +3,7 @@ import { ApiError, apiClient } from '@/lib/api';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
-import { isOtherCampaign } from '@/state/activeCampaign';
+import { isOtherCampaign, onCampaignChange } from '@/state/activeCampaign';
 import { NETRUN_ACTIONS, type NetrunActionType } from '@/lib/mechanicsDispatcher';
 import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRoll';
 import type { ActiveProgram, DefenseView, ICENode, NetrunState, NetFloor, NetRating, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
@@ -810,9 +810,7 @@ export async function dispatchNetrunAction(
 }
 
 // Everything here belongs to one campaign. The new one's run is read at once: GM fences look up ids and floors in it.
-useCampaignStore.subscribe((s, prev) => {
-  const id = s.activeCampaign?.id;
-  if (id === prev.activeCampaign?.id) return;
+onCampaignChange((id) => {
   const clear = () => { useNetrunningStore.setState({ ...NO_CAMPAIGN }); syncGMContext(null); };
   clear();
   // Closed again while its run was being read: `isOtherCampaign` cannot tell without an open campaign

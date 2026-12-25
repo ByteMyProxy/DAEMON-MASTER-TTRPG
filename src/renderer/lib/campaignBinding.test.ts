@@ -267,8 +267,9 @@ describe('a campaign switch', () => {
     await act(async () => { await store().adjustBalance('char-a', 895, '[EXAMPLE]'); });
     expect(reads()).toBe(before + 1);
     expect(container.textContent).toBe('900');
+    await act(async () => { await store().refreshBalance('char-a'); }); // after an Architecture was bought
+    expect(reads()).toBe(before + 3); // its own read, then the window's
     await act(async () => {
-      await store().refreshBalance('char-a');
       await store().fetchTransactions('char-a');
       await store().checkout('char-a', []);
       await store().installProgram('char-a', 'p', 'd');
@@ -295,6 +296,18 @@ describe('a campaign switch', () => {
 });
 
 describe('the chat window', () => {
+  it('opens the session of a campaign that is activated while none was active', async () => {
+    const fetchActiveSession = vi.fn(async () => undefined);
+    const old = useSessionStore.getState().fetchActiveSession;
+    await act(async () => { useCampaignStore.setState({ activeCampaign: null }); });
+    useSessionStore.setState({ fetchActiveSession } as never);
+    await show(createElement(ChatPanel));
+    fetchActiveSession.mockClear();
+    await activate(B);
+    expect(fetchActiveSession).toHaveBeenCalledWith(B);
+    useSessionStore.setState({ fetchActiveSession: old });
+  });
+
   it.each([
     ['a mutation without a list', 'assistant', '<!--MECHANICS\n{"state_mutations":"x"}\nMECHANICS-->'],
     ['a roll that is a text', 'assistant', '<!--MECHANICS\n{"roll":"x","state_mutations":[{"field":{"a":1},"delta":{}}]}\nMECHANICS-->'],

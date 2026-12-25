@@ -22,6 +22,9 @@ interface ChatState {
   clearMessages: () => void;
 }
 
+/** Counts the messages sent: an older reply that is still streaming never ends the wait for a newer one (#742). */
+let newestSend = 0;
+
 export const useChatStore = create<ChatState>((set, get) => ({
   messages: [],
   streamingContent: '',
@@ -45,6 +48,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   sendMessage: async (campaignId, sessionId, content, gmContextSlice) => {
+    const send = ++newestSend;
+    const ended = () => (send === newestSend ? { isStreaming: false, streamingContent: '' } : {});
     set({ isStreaming: true, streamingContent: '', error: null, lastCommittedId: null });
 
     // Optimistically append the player message
@@ -93,7 +98,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           if (!event) continue;
           if (event.type === 'chunk' && event.text) {
             fullContent += event.text;
-            if (!isOtherCampaign(campaignId)) set({ streamingContent: fullContent });
+            if (send === newestSend && !isOtherCampaign(campaignId)) set({ streamingContent: fullContent });
           } else if (event.type === 'done') {
             messageId = event.messageId ?? null;
           } else if (event.type === 'error') {
@@ -116,16 +121,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
       };
 
       set((state) => ({
-        messages: [...state.messages, assistantMsg],
-        streamingContent: '',
-        isStreaming: false,
+        // Reading the chat again after a switch may have brought the stored reply already
+        messages: [...state.messages.filter((m) => m.id !== assistantMsg.id), assistantMsg],
+        ...ended(),
         lastCommittedId: assistantMsg.id,
       }));
     } catch (err) {
       if (isOtherCampaign(campaignId)) return;
       set({
-        isStreaming: false,
-        streamingContent: '',
+        ...ended(),
         lastCommittedId: null,
         error: err instanceof Error ? err.message : 'Chat failed',
       });

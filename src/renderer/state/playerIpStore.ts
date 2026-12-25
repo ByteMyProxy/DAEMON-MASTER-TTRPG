@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import { useCampaignStore } from './campaignStore';
 import { useSessionStore } from './sessionStore';
-import { isOtherCampaign } from './activeCampaign';
+import { isOtherCampaign, onCampaignChange } from './activeCampaign';
 
 function fetchMomentsIfReady() {
   const campaignId = useCampaignStore.getState().activeCampaign?.id;
@@ -119,19 +119,13 @@ export const usePlayerIpStore = create<PlayerIpStore>((set) => ({
   clear: () => set({ moments: [], history: [], lifetimeEarned: 0, sessionOutcome: null, beats: [] }),
 }));
 
-// Campaign-reactive subscription — same pattern as npcStore
-let prevCampaignId: string | undefined;
-useCampaignStore.subscribe((state) => {
-  const campaignId = state.activeCampaign?.id;
-  if (campaignId !== prevCampaignId) {
-    prevCampaignId = campaignId;
-    usePlayerIpStore.getState().clear(); // #742: nothing of the old campaign, its suggested outcome above all
-    if (campaignId) {
-      void usePlayerIpStore.getState().fetchHistory(campaignId);
-      fetchMomentsIfReady();
-      fetchBeatsIfReady();
-    }
-  }
+// #742: nothing of the old campaign stays, its suggested outcome above all.
+onCampaignChange((campaignId) => {
+  usePlayerIpStore.getState().clear();
+  if (!campaignId) return;
+  void usePlayerIpStore.getState().fetchHistory(campaignId);
+  fetchMomentsIfReady();
+  fetchBeatsIfReady();
 });
 
 // Session-reactive subscription — fetch moments when session becomes available

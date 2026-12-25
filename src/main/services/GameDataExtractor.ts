@@ -1620,7 +1620,7 @@ async function readExpansionSnapshot(outputPath: string, sourceName: string): Pr
  * - otherwise read the metadata after reconcileExpansionMetadata (as strandedDoneStatus does): a `failed` (or unknown
  *   status) entry, or a MISSING entry, means the file is partial (e.g. the checkpoint of a crash-interrupted import:
  *   unfinished categories have no entry, the phaseBSplit rule) -> `extraction_failed`. Missing-entry rule: a missing
- *   LATE_EVIDENCE_CATEGORIES entry (`lifepath`, `situational-modifiers`) does not count (T1-A1: a file may legitimately
+ *   LATE_EVIDENCE_CATEGORIES entry does not count (T1-A1: a file may legitimately
  *   hold none, and a v5 file predates #468), and a file with no metadata object at
  *   all is a legacy file and counts as clean;
  * - `suspicious` entries count as done (critic note on the plan: a working book with a suspicious category must not

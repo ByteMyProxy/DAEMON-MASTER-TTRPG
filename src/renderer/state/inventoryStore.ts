@@ -91,6 +91,7 @@ interface InventoryState {
   replaceWithMedicalGrade: (characterId: string, inventoryId: string) => Promise<MedicalGradeResult>;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
   removeFromWishlist: (characterId: string, wishlistId: string) => Promise<void>;
+  /** After something else changed this character's money: every window that shows it reads it again. */
   refreshBalance: (characterId: string) => Promise<void>;
   transactions: Transaction[];
   fetchTransactions: (characterId: string) => Promise<void>;
@@ -147,7 +148,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
       const res = await apiClient.get<{ balance: number }>(
         `/api/inventory/${encodeURIComponent(characterId)}/balance`
       );
-      if (!holdsOther(characterId)) set({ balance: res.balance });
+      apply(characterId, { balance: res.balance });
     } catch (err) {
       console.error('[inventoryStore] refreshBalance:', err);
     }

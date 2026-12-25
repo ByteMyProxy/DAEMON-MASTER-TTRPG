@@ -6,9 +6,9 @@ import { iceQueue, unrolledRunners } from '@shared/netrunning/rules';
 import { isRunnerId } from '@shared/types/netrun';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
-import { useCampaignCharacter } from '@/lib/campaignCharacter';
+import { timePassed, useCampaignCharacter } from '@/lib/campaignCharacter';
 import { repairDoneText } from '@/lib/repairText';
-import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
+import { useInventoryStore } from '@/state/inventoryStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -706,7 +706,6 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       const result = await apiClient.post<RestResult>('/api/game/rest', { campaign_id: campaignId, pushed: restPushed });
       setRestResult(result);
       setRestPushed(false);
-      void refreshInventoryOf(inventoryCharacterId); // #495: a day of work may have finished a repair
       const parts = [`${result.reverted.length} injury effect${result.reverted.length === 1 ? '' : 's'} return`];
       if (result.reopened) parts.push('pushed it: wounds reopened, no healing');
       else parts.push(`healed ${result.healed} HP (${result.hp_before} → ${result.hp_after})`);
@@ -715,7 +714,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       }
       parts.push(...(result.repairs ?? []).map(repairDoneText));
       setLastResult(result, `Rest (end of day): ${parts.join('; ')}`);
-      await fetchStatus(campaignId);
+      await timePassed(campaignId); // #495: a day of work may have finished a repair
     } catch (err) {
       setRestError(err instanceof Error ? err.message : 'Failed');
     } finally {
