@@ -159,7 +159,7 @@ describe('inactiveLabel from derived prerequisites (#477)', () => {
     { name: 'Cyberarm', foundational: true, slots_provided: 4, max_per_character: 2 },
     { name: 'Cyberleg', foundational: true, slots_provided: 3, max_per_character: 2 },
     { name: '[EXAMPLE] Chrome Skin', type: 'cyberlimbs', requires: 'Cyberarm or Cyberleg', limb_type: 'covering', slot_cost: 0 },
-    { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware' },
+    { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware', description: 'Multiple installations stack.' },
     { name: '[EXAMPLE] Frame Omega', type: 'borgware', requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits' },
     { name: '[EXAMPLE] Odd Frame', type: 'borgware', requires: 'BODY 8 and [EXAMPLE] Unknown' },
   ]);
@@ -218,7 +218,7 @@ describe('Cyberware tab install texts (#477)', () => {
 
   it('the client check for a frame reads the character stats (Install title)', () => {
     const fl = makeCyberwareLookup([
-      { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware' },
+      { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware', description: 'Multiple installations stack.' },
       { name: '[EXAMPLE] Frame Omega', type: 'borgware', requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits' },
     ]);
     const rows = [row('k1', '[EXAMPLE] Muscle Graft Kit', 1, null), row('k2', '[EXAMPLE] Muscle Graft Kit', 1, null),

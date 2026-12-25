@@ -478,6 +478,7 @@ describe('installCyberware with Humanity Loss (#292)', () => {
     const withRow = insertCw(c, { name: 'Space Implant', data: { name: 'Space Implant', humanity_loss: '2d6' } });
     expect(svc.installCyberware(c, withRow, undefined, 'average').humanity).toMatchObject({ total: 7, humanity_after: 33 });
     for (const name of ['Blank Implant', 'Space Implant']) {
+      const c = insertCharacter(); // one of each per character (#545)
       const bare = insertCw(c, { name, data: { name } });
       expect(() => svc.installCyberware(c, bare, undefined, 'average')).toThrow('Humanity Loss for this cyberware is unknown');
       expect(() => svc.rollHumanityLossForInstall(c, bare)).toThrow('Humanity Loss for this cyberware is unknown');

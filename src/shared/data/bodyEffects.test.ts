@@ -11,7 +11,7 @@ const cw = (name: string, description: string, requires?: string): Cyberware =>
 const MESH = '[EXAMPLE] Marrow Mesh';
 const FRAME = '[EXAMPLE] Frame Nine';
 const lookup = makeCyberwareLookup([
-  cw(MESH, `Increases BODY by 2. ${REACHES} Cannot raise BODY above 10.`),
+  cw(MESH, `Increases BODY by 2. ${REACHES} Multiple installations stack. Cannot raise BODY above 10.`),
   cw(FRAME, `Increases BODY to 12. ${REACHES}`, 'BODY 8'),
   cw('[EXAMPLE] Lamp Eye', 'Glows.'),
 ]);

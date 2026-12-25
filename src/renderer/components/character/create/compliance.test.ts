@@ -674,7 +674,7 @@ import { CYBERWARE_PREREQ_ERROR } from './compliance';
 describe('checkCompliance — cyberware prerequisites (#477)', () => {
   const cyber = (r: Record<string, unknown>) => ({ humanity_loss: '0', cost: 10, install: 'clinic', type: 'cyberlimbs', ...r });
   const ARM = cyber({ name: 'Cyberarm', foundational: true, slots_provided: 4, limb_type: 'arm' });
-  const KIT = cyber({ name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware' });
+  const KIT = cyber({ name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware', description: 'Multiple installations stack.' });
   const FRAME = cyber({ name: '[EXAMPLE] Frame Omega', type: 'borgware', requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits' });
   const SPURS = cyber({ name: '[EXAMPLE] Knuckle Spurs', meat_limb: true, limb_type: 'arm', slot_cost: 2 });
   const CLAW = cyber({ name: '[EXAMPLE] Claw Kit', meat_limb: true, limb_type: 'arm', slot_cost: 3 });

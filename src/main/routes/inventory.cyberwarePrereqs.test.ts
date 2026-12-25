@@ -16,7 +16,7 @@ const CYBERWARE = [
   { ...CW, type: 'cyberlimbs', name: 'Cyberarm', foundational: true, slots_provided: 4 },
   { ...CW, type: 'cyberlimbs', name: 'Cyberleg', foundational: true, slots_provided: 3 },
   { ...CW, name: '[EXAMPLE] Chrome Skin', type: 'cyberlimbs', requires: 'Cyberarm or Cyberleg', limb_type: 'covering', slot_cost: 0 },
-  { ...CW, name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware' },
+  { ...CW, name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware', description: 'Multiple installations stack.' },
   { ...CW, name: '[EXAMPLE] Frame Omega', type: 'borgware', requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits' },
   { ...CW, name: '[EXAMPLE] Odd Frame', type: 'borgware', requires: 'BODY 8 and [EXAMPLE] Unknown' },
   { ...CW, name: '[EXAMPLE] Knuckle Spurs', type: 'cyberlimbs', meat_limb: true, limb_type: 'arm', slot_cost: 2 },
