@@ -265,6 +265,8 @@ describe('attackBody', () => {
 
   it('modifiers (#468): no key without terms, passed through with terms', () => {
     expect(attackBody({ ...base, kind: 'melee' })).not.toHaveProperty('modifiers');
+    expect(attackBody({ ...base, kind: 'melee', luck: 0 })).not.toHaveProperty('luck_spent');
+    expect(attackBody({ ...base, kind: 'melee', luck: 3 })).toMatchObject({ luck_spent: 3 }); // #494
     expect(attackBody({ ...base, kind: 'melee', modifiers: [] })).not.toHaveProperty('modifiers');
     const terms = [{ source: 'situational' as const, name: '[EXAMPLE] Smoke' }];
     expect(attackBody({ ...base, kind: 'melee', modifiers: terms }).modifiers).toEqual(terms);

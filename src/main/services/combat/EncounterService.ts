@@ -16,6 +16,8 @@
  * campaign inside that transaction and bumps `turn_version` in the same statement. `rng` is always a method parameter
  * (default CSPRNG), never request data or module state.
  */
+import { spendLuck } from '../rolls/luckPool.js';
+import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
 import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { DatabaseService } from '../database/sqlite.js';
@@ -324,6 +326,8 @@ export interface InitiativeInput {
   playerTerms: readonly RollModifier[];
   /** #470: the worst worn-armor penalty already in `playerRef` (stored in the record when non-zero). */
   playerArmorPenalty?: number;
+  /** #494: points of Luck the player spends; refused unless their row is rolled now. */
+  playerLuck?: number;
 }
 
 export class EncounterService {
@@ -660,8 +664,10 @@ export class EncounterService {
         WHERE c.encounter_id = ? AND c.initiative IS NULL AND c.defense_spot IS NULL ORDER BY c.sort, c.id`).all(campaignId, state.id) as CombatantRow[];
       const refs = rows.map((row) => row.kind === 'player' ? input.playerRef : npcRef(toView(row)));
       if (refs.some((r) => r === null)) throw new ConflictError(TURN_ERRORS.INITIATIVE_REF_MISSING);
+      if (input.playerLuck && !rows.some((row) => row.kind === 'player')) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
+      const playerTerms = [...input.playerTerms, ...spendLuck(this.db, campaignId, input.playerLuck ?? 0, 'initiative')];
       rows.forEach((row, i) => this.rollOne(
-        state, row, refs[i] as number, row.kind === 'player' ? input.playerTerms : [], rng, registry,
+        state, row, refs[i] as number, row.kind === 'player' ? playerTerms : [], rng, registry,
         row.kind === 'player' ? input.playerArmorPenalty : readArmorPenalty(row.armor_penalty),
       ));
       this.settleAndWrite(state, (id) => {

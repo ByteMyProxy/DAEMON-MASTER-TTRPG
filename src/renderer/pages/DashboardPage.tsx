@@ -10,6 +10,7 @@ import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
+import { useLuckChanges } from '@/lib/luckPool';
 import { useInventoryRows } from '@/lib/useInventoryRows';
 import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
 import { trackerText } from '@/lib/trackers';
@@ -125,6 +126,7 @@ export function DashboardPage() {
   const { openWindow } = useWindowManagerStore();
   const { campaigns, activeCampaign, loading, error, fetchCampaigns, fetchActiveCampaign, activateCampaign } = useCampaignStore();
   const { currentSession } = useSessionStore();
+  const luckVersion = useLuckChanges((s) => s.version);
   const [snapshotCharacter, setSnapshotCharacter] = useState<CyberpunkCharacter | null>(null);
   const [sourceCharacterId, setSourceCharacterId] = useState<string | null>(null);
   const [campaignCharacterId, setCampaignCharacterId] = useState<string | null>(null);
@@ -156,7 +158,7 @@ export function DashboardPage() {
       setSourceCharacterId(null);
     }
     return () => { cancelled = true; };
-  }, [activeCampaign?.id, currentSession?.id]); // a new session refills Luck (#488)
+  }, [activeCampaign?.id, currentSession?.id, luckVersion]); // a new session refills Luck (#488), a roll spends it (#494)
 
   return (
     <div className="p-6 space-y-6 h-full overflow-y-auto">

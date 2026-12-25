@@ -16,6 +16,9 @@ import { CPR_STATS } from '@shared/combat/combatants';
 import { useCatalogStore } from '@/state/catalogStore';
 import { linkedStat, statDisplay, statDisplayText } from '@/lib/statDisplay';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
+import { LuckSpinner } from '@/components/dice/LuckSpinner';
+import { luckChanged, luckToSpend, useLuckPoints, useLuckPool, withLuck } from '@/lib/luckPool';
+import { roleLuckRoll } from '@shared/rules/luck';
 import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
 import {
@@ -59,6 +62,7 @@ export function DiceTrayPanel() {
   const [lastBaseStat, setLastBaseStat] = useState<number | null>(null);
   const [skill, setSkill] = useState('');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
+  const [luck, setLuck] = useLuckPoints(activeCampaign?.id);
   const [dv, setDv] = useState('');
   const [label, setLabel] = useState('');
   const [lastRoll, setLastRoll] = useState<PlayerRollBlock | null>(null);
@@ -99,6 +103,12 @@ export function DiceTrayPanel() {
     return [roleEntry, ...base];
   }, [activeChar]);
 
+  // #652: a role ability is 1d10 + rank with no STAT; #494: only a check of the campaign's character takes Luck
+  const isRole = statName === ROLE_STAT_SENTINEL;
+  const serverStat = !!activeCampaign?.id && CPR_STATS.some((s) => s === statName);
+  const pool = useLuckPool(activeCampaign?.id);
+  const luckPool = pool && (isRole ? roleLuckRoll(pool.role) !== null : serverStat) ? pool : null;
+
   async function handleRoll() {
     setError(null);
     setSentToChat(false);
@@ -120,16 +130,16 @@ export function DiceTrayPanel() {
 
       // #471: every check rolls on the server; a campaign check names its STAT (wound term, armor, Humanity).
       // #652: a role ability is 1d10 + rank with no STAT; the campaign still adds the wound term.
-      const isRole = statName === ROLE_STAT_SENTINEL;
-      const serverStat = !!activeCampaign?.id && CPR_STATS.some((s) => s === statName);
       if (!isRole && !serverStat && (isNaN(statN) || statN < 0 || statN > 10)) { setError('Stat must be 1–10'); return; }
+      const spend = luckToSpend(luck, luckPool);
+      const campaignId = activeCampaign?.id;
       setLoading(true);
       try {
-        const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', isRole
+        const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', withLuck(isRole
           ? roleRollBody({ campaignId: activeCampaign?.id, rank: skillN, dv: dvN, terms: built.terms })
           : diceTrayRollBody({
             campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
-          }));
+          }), spend));
         // #470: the chat block shows the STAT the server rolled (armor penalty / Humanity applied), never the typed one
         const { block, baseStat } = playerRollFromServer(resp, rollLabel, skillN, dvN);
         setLastBaseStat(baseStat ?? null);
@@ -139,6 +149,10 @@ export function DiceTrayPanel() {
         setError(err instanceof ApiError ? err.message : 'Roll failed');
       } finally {
         setLoading(false);
+        if (campaignId && spend > 0) {
+          setLuck(0);
+          luckChanged(campaignId);
+        }
       }
     } else if (sides === 100) {
       // #471: percentile (tens + ones d10, 00 reads 100)
@@ -308,6 +322,7 @@ export function DiceTrayPanel() {
               )}
               {/* Modifiers (#468) + DV always shown */}
               <ModifierPicker state={picker} onChange={setPicker} />
+              <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={loading} />
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <div className="text-text-muted mb-0.5">DV (optional)</div>
