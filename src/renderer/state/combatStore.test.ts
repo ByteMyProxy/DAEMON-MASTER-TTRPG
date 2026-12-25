@@ -91,6 +91,16 @@ describe('queueRows (#469)', () => {
   });
 });
 
+describe('queueRows terms (#548)', () => {
+  it('carries the named terms of a rolled Initiative', () => {
+    const term = { source: 'cyberware' as const, label: '[EXAMPLE] Wire', value: 4 };
+    const { initiative, initiative_roll } = rolled(15);
+    const rows = queueRows(viewOf([row('a', '[EXAMPLE] A', { initiative, initiative_roll: { ...initiative_roll, applied_modifiers: [term] } }), row('b', '[EXAMPLE] B', { sort: 2 })]));
+    expect(rows.find((r) => r.id === 'a')?.applied_modifiers).toEqual([term]);
+    expect(rows.find((r) => r.id === 'b')?.applied_modifiers).toEqual([]);
+  });
+});
+
 describe('combatStore selector stability (A5)', () => {
   beforeEach(reset);
 
@@ -181,6 +191,24 @@ describe('combatStore server calls', () => {
     await useCombatStore.getState().nextTurn(CAMPAIGN);
     expect(api.get).not.toHaveBeenCalled();
     expect(useCombatStore.getState().error).toBe('Internal server error');
+  });
+
+  it('the status is read again after the fight moved on, and not after a refusal (#548)', async () => {
+    const view = viewOf([], { round: 1, active_combatant_id: PLAYER_ROW, order: [PLAYER_ROW] });
+    const statusReads = () => api.get.mock.calls.filter(([url]) => String(url).includes('/combat-status/')).length;
+    api.post.mockResolvedValue({ encounter: view });
+    api.get.mockResolvedValue({});
+    useCombatStore.getState().applyEncounter(view);
+    await useCombatStore.getState().rollInitiative(CAMPAIGN);
+    expect(statusReads()).toBe(1);
+    await useCombatStore.getState().nextTurn(CAMPAIGN);
+    expect(statusReads()).toBe(2);
+    await useCombatStore.getState().endEncounter(CAMPAIGN);
+    expect(statusReads()).toBe(3);
+    useCombatStore.getState().applyEncounter(view);
+    api.post.mockRejectedValue(new ApiError(409, 'No combatant can take a turn'));
+    await useCombatStore.getState().nextTurn(CAMPAIGN);
+    expect(statusReads()).toBe(3);
   });
 
   describe('damageNpc (#655)', () => {

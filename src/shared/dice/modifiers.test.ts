@@ -162,6 +162,6 @@ describe('roll modifiers (#468)', () => {
     expect(sumModifiers(terms)).toBe(-9);
     expect(sumModifiers([])).toBe(0);
     expect(formatModifiers(terms)).toBe('Aimed Shot -8, [EXAMPLE] Dim light -2, [EXAMPLE] Help +1');
-    expect([...ROLL_MODIFIER_SOURCES]).toEqual(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck']);
+    expect([...ROLL_MODIFIER_SOURCES]).toEqual(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck', 'cyberware']);
   });
 });

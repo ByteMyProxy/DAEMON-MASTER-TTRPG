@@ -5,6 +5,7 @@ import type { WeaponQuality } from '../combat/derivedStats.js';
 import type { TimedPenalty } from '../combat/timedPenalties.js';
 import type { RollModifier } from '../dice/modifiers.js';
 import type { OpposedSide } from '../dice/opposed.js';
+import type { SpeedwareView } from '../data/speedware.js';
 import type { RepairJob, RepairRule, RepairSkill, RepairView } from '../data/itemRepair.js';
 
 export interface AttackResolution {
@@ -341,6 +342,8 @@ export interface CombatStatus {
   wound_penalty: number;
   /** #570: STATs a Liche or a Scorpion lowered, until an hour passes. */
   timed_penalties: TimedPenalty[];
+  /** #548: the character's working Speedware, null without one (or without a character row). */
+  speedware: SpeedwareView | null;
   /**
    * #470: INT, REF, DEX, MOVE and EMP after timed penalties (#570), armor, wound and Humanity, and BODY as raised by working implants (#487); null
    * when the base STAT is missing.

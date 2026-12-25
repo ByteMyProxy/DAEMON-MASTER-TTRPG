@@ -4,6 +4,7 @@ import type { DefenseState, NetrunState } from './netrun.js';
 import type { MissionState } from './mission.js';
 import type { RenderingContext } from './rendering.js';
 import type { ConsequenceState } from './consequence.js';
+import type { SpeedwareState } from '../data/speedware.js';
 
 export interface Session {
   id: string;
@@ -131,6 +132,8 @@ export interface WorldState {
   netrun_state?: NetrunState;
   /** #562: the combat Turn (`<encounter id>:<round>`) that went to a Meat Action outside a run. */
   meat_turn_key?: string;
+  /** #548: the Speedware the character switched on; read it through `readSpeedwareState`. */
+  speedware?: SpeedwareState;
   /** #581: the Defenses in play. They stand in the building, so they outlive a run. */
   defenses?: DefenseState[];
   cyberdeck_loadout?: CyberdeckLoadout[];

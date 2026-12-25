@@ -77,6 +77,7 @@ import {
   woundActionPenalty,
   initiativeRef,
   HEAL_SKILLS,
+  ROUNDS_PER_MINUTE,
   STABILIZE_SKILLS,
   TREATMENT_KINDS,
 } from '../../../shared/combat/rules.js';
@@ -87,6 +88,9 @@ import { REPLACEMENT_ERRORS, lostPartFoundation, readReplacement } from '../../.
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
 import { mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
+import {
+  SPEEDWARE_ERRORS, readSpeedwareState, settledSpeedware, speedwareAfterHours, speedwareTerm, speedwareView, switchedOn, type SpeedwareView,
+} from '../../../shared/data/speedware.js';
 import { InventoryService } from '../inventory/InventoryService.js';
 import type { InventoryItem } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
@@ -98,8 +102,6 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 /** 11 body + 11 head table rows. */
 const MAX_STORED_INJURIES = 22;
 const HOURS_PER_DAY = 24;
-/** A Round is about 3 seconds (Core PDF p.127). */
-export const ROUNDS_PER_MINUTE = 20;
 const MAX_INJURY_SAMPLES = 1000;
 const CRITICAL_BONUS_DAMAGE = 5;
 /** Upper bound of a fixed `{ amount }` hit (invented cap, not a rule; guards #472 callers). */
@@ -982,6 +984,41 @@ export class CombatService {
     return changed;
   }
 
+  /** The character's working Speedware as it is now, null without one (#548). Changes nothing. */
+  speedwareNow(campaignId: string, state: WorldState): SpeedwareView | null {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const piece = characterId === null ? null : this.inventoryService.workingSpeedware(characterId);
+    return piece && speedwareView(piece, state.speedware, this.encounters.getActive(campaignId));
+  }
+
+  async getSpeedware(campaignId: string): Promise<SpeedwareView | null> {
+    return this.speedwareNow(campaignId, await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir));
+  }
+
+  /** Switches the character's Speedware on (#548, Core PDF p.360) and says its name; every refusal is before any change. The Action is the caller's. */
+  switchSpeedwareOn(campaignId: string, state: WorldState): string {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const piece = characterId === null ? null : this.inventoryService.workingSpeedware(characterId);
+    if (!piece) throw new ConflictError(SPEEDWARE_ERRORS.NONE);
+    if (piece.speedware.kind === 'always_on') throw new ConflictError(SPEEDWARE_ERRORS.ALWAYS_ON);
+    if (piece.speedware.kind === 'unreadable') throw new ConflictError(SPEEDWARE_ERRORS.UNREADABLE);
+    const fight = this.encounters.getActive(campaignId);
+    const now = speedwareView(piece, state.speedware, fight);
+    if (now.active) throw new ConflictError(SPEEDWARE_ERRORS.ACTIVE);
+    if (now.cooldown_hours > 0) throw new ConflictError(SPEEDWARE_ERRORS.COOLDOWN);
+    state.speedware = switchedOn(piece.id, piece.speedware, fight);
+    return piece.name;
+  }
+
+  /** The fight moved on or ended: an activated Speedware gets its last Round, or is off (#548). Changes `state`; true when it did. */
+  settleSpeedware(campaignId: string, state: WorldState): boolean {
+    const stored = readSpeedwareState(state.speedware);
+    const next = stored && settledSpeedware(stored, this.encounters.getActive(campaignId));
+    if (!next || next === stored) return false;
+    state.speedware = next;
+    return true;
+  }
+
   /** The target's own check against what a hit carries (a poison, Core PDF p.345): beaten, nothing happens; else the damage it deals. */
   private resistCheck(campaignId: string, state: WorldState, target: CombatantView, { dv, skill, dice }: ResistedDamage, rng?: RngFn): ResistOutcome {
     const roll = this.ownCheck(campaignId, state, target, { dv, skill }, rng);
@@ -1639,6 +1676,7 @@ export class CombatService {
     }
     // Time passes in whole hours, and a Liche or Scorpion lowers a STAT for one (#570, Core PDF p.208)
     if (state.character) delete state.character.timed_penalties;
+    if (state.speedware !== undefined) state.speedware = speedwareAfterHours(state.speedware, hours); // #548
     this.expireInjuries(campaignId, state); // no fight is on: every minute is over (#584)
     const next = this.validateAndWrite(state);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
@@ -1940,7 +1978,8 @@ export class CombatService {
     const playerRef = baseRef === null ? null : effectiveStat('REF', baseRef, {
       armorPenalty: playerArmorPenalty, timed: readTimedPenalties(state.character?.timed_penalties),
     });
-    const view = await turn(() => this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty, playerLuck: luck }));
+    const speedware = this.speedwareNow(campaignId, state);
+    const view = await turn(() => this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty, playerLuck: luck, playerSpeedware: speedwareTerm(speedware) }));
     return state.character ? this.getEncounterView(campaignId) : view;
   }
 
@@ -2002,6 +2041,7 @@ export class CombatService {
       wound_state: wound,
       wound_penalty: woundActionPenalty(wound),
       timed_penalties: timed,
+      speedware: this.speedwareNow(campaignId, state),
       effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
       cyberarm: this.hasCyberware(campaignId, state, 'Cyberarm'),
       weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId) : [],

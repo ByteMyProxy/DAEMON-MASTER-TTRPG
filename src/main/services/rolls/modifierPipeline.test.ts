@@ -5,6 +5,7 @@ import {
   MODIFIER_PROVIDERS,
   aimedShotProvider,
   woundProvider,
+  speedwareProvider,
   qualityProvider,
   buildAppliedModifiers,
   resolveSkillRoll,
@@ -81,7 +82,7 @@ describe('modifier pipeline (#468)', () => {
     expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider, woundProvider, qualityProvider]);
     expect(MODIFIER_PROVIDERS.defense).toEqual([woundProvider]);
     expect(MODIFIER_PROVIDERS.skill_check).toEqual([woundProvider]);
-    expect(MODIFIER_PROVIDERS.initiative).toEqual([]);
+    expect(MODIFIER_PROVIDERS.initiative).toEqual([speedwareProvider]);
     expect(Object.isFrozen(MODIFIER_PROVIDERS)).toBe(true);
     expect(Object.isFrozen(MODIFIER_PROVIDERS.attack)).toBe(true);
   });

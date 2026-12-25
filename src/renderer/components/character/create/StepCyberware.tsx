@@ -28,6 +28,7 @@ import { fitsLocation, limbKindOf, locationSlotSummary, type CyberwareLookup, ty
 import {
   additions, blockCapacity, blockReasonText, borgwareBlockReason, buildStates, crossSlotsIn, naturalLimbBlocked, naturalLimbKey, naturalLimbOptions,
   NATURAL_LIMB_FULL_TEXT, optionCost, optionsFor, placeable, rekeyIntoLimbOnAdd, rekeyNaturalOnRemove, usedSlotsIn,
+  withoutSecondSpeedware,
 } from './cyberwareLimbs';
 import { LOCATION_FULL_TEXT } from '@shared/utils/cyberware';
 import type { WizardState } from './wizardState';
@@ -1094,6 +1095,8 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
     return groups;
   }, [allCyberware]);
 
+  const offered = useMemo(() => [...withoutSecondSpeedware(filteredCyberware, allCyberware, lookup)], [filteredCyberware, allCyberware, lookup]);
+
   // Humanity tracking
   const stats = state.character.stats ?? {};
   const derived = useMemo(() => getDerivedValues(stats), [stats]);
@@ -1253,7 +1256,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
 
               <CategoryPanel
                 category={selectedCategoryData}
-                catalog={filteredCyberware}
+                catalog={offered}
                 installed={installedByCategory[selectedCategoryData.type]}
                 allCyberware={allCyberware}
                 remaining={remaining}

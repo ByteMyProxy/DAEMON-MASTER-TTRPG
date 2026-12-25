@@ -5,6 +5,9 @@
 import { ownValue } from '../utils/rawObject.js';
 import { seriouslyWoundedAt } from '../rules/derived.js';
 
+/** A Round is about 3 seconds (Core PDF p.127). */
+export const ROUNDS_PER_MINUTE = 20;
+
 export type HealSkill = 'First Aid' | 'Paramedic' | 'Surgery';
 export const HEAL_SKILLS: readonly HealSkill[] = ['First Aid', 'Paramedic', 'Surgery'];
 

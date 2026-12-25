@@ -22,6 +22,7 @@ import {
 } from './cyberwarePrereqs.js';
 import { isUnpricedKey } from './unpricedKey.js';
 import { readBodyEffect, type BodyEffect } from '../rules/derived.js';
+import { readSpeedware, type Speedware } from './speedware.js';
 
 export { limbKindOf, makeNameResolver, PREREQ_RESOLVER_BUDGET } from './cyberwarePrereqs.js';
 export type { LimbKind } from './cyberwarePrereqs.js';
@@ -48,7 +49,7 @@ export type InstallError =
   | 'parent_missing' | 'no_free_slots' | 'cross_slot_missing' | 'pair_needs_two' | 'already_on_side'
   | 'duplicate_in_parent' | 'limb_options_overflow' | 'destroyed' | 'parent_destroyed' | 'parent_medical_grade'
   | 'host_required' | 'host_not_allowed' | 'natural_limb_taken' | 'requirement_missing' | 'stat_too_low' | 'stat_unknown'
-  | 'requirement_unreadable' | 'injury_active' | 'location_full';
+  | 'requirement_unreadable' | 'injury_active' | 'location_full' | 'speedware_limit';
 
 /** Validated rule fields. `name` is the canonical catalog spelling (first entry wins), else the row name. */
 interface CyberwareRules {
@@ -82,6 +83,8 @@ interface CyberwareRules {
   location?: BodyLocation;
   /** Derived (#545): several copies may be installed, by its text or because the body holds several. */
   repeatable?: true;
+  /** Derived (#548): what a piece of Speedware does; a body takes only one. */
+  speedware?: Speedware;
 }
 
 /** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
@@ -296,6 +299,8 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver, know
   }
   const bodyEffect = readBodyEffect(ownValue(src, 'description'));
   if (bodyEffect) r.body_effect = bodyEffect;
+  const speedware = readSpeedware(name, ownValue(src, 'description'));
+  if (speedware) r.speedware = speedware;
   const type = ownValue(src, 'type');
   const location = isParent(r) || isOption(r) ? undefined : BODY_LOCATIONS.find((l) => l === type);
   if (location) r.location = location;
@@ -628,9 +633,13 @@ export function readCyberware(
   const overMax = (w: Work) => {
     const max = w.state.rules.max_per_character;
     if (w.state.medicalGrade) return false; // #316: it stands in for a natural part and never counts
+    if (w.state.rules.speedware && speedwarePlaced) return true;
     return max !== undefined && (validCount.get(canon(w.state.name)) ?? 0) >= max;
   };
+  // #548: only one Speedware, whatever it is called or goes into; one without its host takes nobody's place
+  let speedwarePlaced = false;
   const countValid = (w: Work) => {
+    if (w.state.rules.speedware && !w.parentMissing) speedwarePlaced = true;
     const key = canon(w.state.name);
     validCount.set(key, (validCount.get(key) ?? 0) + 1);
   };
@@ -793,6 +802,12 @@ function isValidInstalled(s: CyberwareState): boolean {
   return s.installed && s.inactiveReason !== 'invalid_placement';
 }
 
+/** A Speedware is in its place, working or not (#548): no other one can go in. */
+export function hasSpeedware(states: readonly CyberwareState[]): boolean {
+  return states.some((s) => s.rules.speedware !== undefined && isValidInstalled(s) && !s.medicalGrade
+    && s.inactiveReason !== 'parent_missing' && s.rules.requires_unreadable !== true);
+}
+
 /** Option Slots taken in each body location (#544): installed pieces only, a destroyed one still takes its slots. */
 export function locationSlotSummary(states: readonly CyberwareState[]): { location: BodyLocation; used: number; limit: number }[] {
   return BODY_LOCATIONS.map((location) => ({
@@ -951,6 +966,7 @@ export function validateInstall(
   const injured = new Set([...activeInjuryFoundations(opts.injuries).keys()].map(canon));
   const related = relatedFoundations(r, opts.host);
   if (related.length > 0 && related.every(f => injured.has(f))) return { ok: false, reason: 'injury_active' };
+  if (r.speedware && !t.medicalGrade && hasSpeedware(states)) return { ok: false, reason: 'speedware_limit' };
   const name = canon(t.name);
   const insts = instancesByCanonKey(states);
   const want: Side | null = side ?? null;

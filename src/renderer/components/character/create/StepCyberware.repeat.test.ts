@@ -26,6 +26,8 @@ const CATALOG = [
   cw('[EXAMPLE] Bus Chip', 'neuralware', { requires: '[EXAMPLE] Bus' }),
   cw('Interface Plugs', 'neuralware', { requires: 'Neural Link' }),
   cw('[EXAMPLE] Reflex', 'neuralware', { requires: 'Neural Link' }),
+  cw('[EXAMPLE] Nerve', 'neuralware', { requires: 'Neural Link', description: 'Always-on Speedware. [EXAMPLE]' }),
+  cw('[EXAMPLE] Coil', 'neuralware', { requires: 'Neural Link', description: 'Speedware. [EXAMPLE]' }),
   cw('Cybereye', 'cyberoptics', { foundational: true, slots_provided: 3 }),
   cw('Image Enhance', 'cyberoptics', { requires: 'Two Cybereyes', paired: true }),
   cw('[EXAMPLE] Gill Set', 'internal'),
@@ -71,6 +73,15 @@ describe('StepCyberware: several copies', () => {
   afterEach(async () => {
     await act(async () => { root.unmount(); });
     container.remove();
+  });
+
+  it('offers no second Speedware (#548)', async () => {
+    await show(piece('Neural Link'));
+    expect([buttons('[EXAMPLE] Nerve', 'plus').length, buttons('[EXAMPLE] Coil', 'plus').length]).toEqual([1, 1]);
+    await add('[EXAMPLE] Nerve');
+    expect(buttons('[EXAMPLE] Coil', 'plus')).toHaveLength(0);
+    await click(buttons('[EXAMPLE] Nerve', 'x')[0]);
+    expect(buttons('[EXAMPLE] Coil', 'plus')).toHaveLength(1);
   });
 
   it('a repeatable option can be taken again, another one not', async () => {

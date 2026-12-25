@@ -1,4 +1,5 @@
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
+import { SPEEDWARE_LIMITS } from '../data/speedware.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
 import { DEFENSE_ID_RE, DEFENSE_SAID_MAX, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, MAX_DEFENSE_WEAPONS } from '../netrunning/defenses.js';
 import { COMBATANT_LIMITS } from '../combat/combatants.js';
@@ -183,6 +184,22 @@ export const WorldStateSchema = {
       additionalProperties: false
     },
     meat_turn_key: { type: 'string' as const, maxLength: 60 },
+    speedware: {
+      type: 'object' as const,
+      required: ['item_id', 'cooldown_hours'] as const,
+      properties: {
+        item_id: { type: 'string' as const, maxLength: 60 },
+        cooldown_hours: { type: 'integer' as const, minimum: 1, maximum: SPEEDWARE_LIMITS.hours },
+        rounds: { type: 'integer' as const, minimum: 1, maximum: SPEEDWARE_LIMITS.rounds },
+        until: {
+          type: 'object' as const,
+          required: ['encounter', 'round'] as const,
+          properties: { encounter: { type: 'string' as const, maxLength: 60 }, round: { type: 'integer' as const, minimum: 1 } },
+          additionalProperties: false
+        }
+      },
+      additionalProperties: false
+    },
     defenses: {
       type: 'array' as const,
       maxItems: MAX_DEFENSES,

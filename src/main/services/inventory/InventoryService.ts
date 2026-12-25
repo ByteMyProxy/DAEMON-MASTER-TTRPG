@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
+import { SPEEDWARE_LIMIT_TEXT, type Speedware } from '../../../shared/data/speedware.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -94,6 +95,7 @@ const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
   requirement_unreadable: "This cyberware's requirements could not be read",
   injury_active: 'Treat the Critical Injury first',
   location_full: LOCATION_FULL_TEXT,
+  speedware_limit: SPEEDWARE_LIMIT_TEXT,
 };
 
 /** The catalog program an inventory row resolves to, by its key only (S2: never by name; an `unpriced:` key never resolves). */
@@ -861,6 +863,14 @@ export class InventoryService {
   hasWorkingCyberware(characterId: string, name: string): boolean {
     const wanted = canonicalCyberwareName(name);
     return this.cyberwareStates(characterId).some((s) => s.working && !s.medicalGrade && canonicalCyberwareName(s.name) === wanted);
+  }
+
+  /** The working Speedware in the body (#548), null without one; there is never a second (`readCyberware`). */
+  workingSpeedware(characterId: string): { id: string; name: string; speedware: Speedware } | null {
+    for (const { id, name, working, medicalGrade, rules } of this.cyberwareStates(characterId)) {
+      if (working && !medicalGrade && rules.speedware) return { id, name, speedware: rules.speedware };
+    }
+    return null;
   }
 
   /** The STATs an install prerequisite is checked against: BODY as raised by the working implants. */

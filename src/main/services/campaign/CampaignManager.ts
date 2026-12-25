@@ -16,12 +16,13 @@ import { isValidHumanity } from '../../../shared/rules/humanity.js';
 
 /**
  * What belongs to the character that leaves: their run (#566: its hits take programs away), their old loadout, the Meat Action
- * of their Turn, and the Defenses they countered (their Agent, not the next character's, controls those).
+ * of their Turn, their Speedware's cooldown, and the Defenses they countered (their Agent, not the next character's, controls those).
  */
 function dropCharacterState(state: WorldState): void {
   delete state.netrun_state;
   delete state.cyberdeck_loadout;
   delete state.meat_turn_key;
+  delete state.speedware;
   if (state.defenses) state.defenses = state.defenses.map(({ countered: _countered, ...d }) => d);
 }
 

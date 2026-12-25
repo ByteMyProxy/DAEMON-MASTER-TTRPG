@@ -14,6 +14,7 @@ import { parseJsonObject } from '@shared/utils/rawObject';
 import { repairRuleText } from '@/lib/repairText';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { LOCATION_FULL_TEXT, canonicalCyberwareName } from '@shared/utils/cyberware';
+import { SPEEDWARE_LIMIT_TEXT } from '@shared/data/speedware';
 import type { CyberwareInstallRules, CyberwareState, InstallError, Side } from '@shared/data/cyberwareInstall';
 
 /** Title of the disabled Install buttons of a destroyed row (same text as the server's install error). */
@@ -44,6 +45,7 @@ const REQUIREMENT_TITLES: ReadonlyMap<InstallError, string> = new Map<InstallErr
   ['natural_limb_taken', 'A natural limb holds only one piece of cyberware'],
   ['injury_active', 'Treat the Critical Injury first'],
   ['location_full', LOCATION_FULL_TEXT],
+  ['speedware_limit', SPEEDWARE_LIMIT_TEXT],
 ]);
 
 export function requirementInstallTitle(reason: InstallError): string | null {

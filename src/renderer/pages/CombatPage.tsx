@@ -27,6 +27,7 @@ import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { FireNotice } from '@/components/netrunning/FireNotice';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { DefenseAttack } from '@/components/combat/DefenseAttack';
+import { SpeedwareLine } from '@/components/combat/SpeedwareLine';
 import { RepairPanel } from '@/components/combat/RepairPanel';
 import { ReplacementPicker } from '@/components/combat/ReplacementPicker';
 import { DefensePanel } from '@/components/netrunning/DefensePanel';
@@ -39,6 +40,7 @@ import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { luckChanged, luckToSpend, useLuckPoints, useLuckPool } from '@/lib/luckPool';
 import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
+import { formatModifiers } from '@shared/dice/modifiers';
 import type { RequestTerm } from '@shared/dice/modifiers';
 import { ATTACK_KINDS, STABILIZE_SKILLS, brawlingDamageDice, martialArtsDamageDice } from '@shared/combat/rules';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
@@ -1172,7 +1174,8 @@ export function InitiativeTracker({
     setLuck(0);
     const rolled = useCombatStore.getState().encounter?.combatants.find((c) => c.kind === 'player');
     if (rolled && rolled.initiative !== null) {
-      addLogEntry(`Initiative: ${(character?.name ?? rolled.name).slice(0, 100)} rolled ${rolled.initiative}`);
+      const terms = formatModifiers(rolled.initiative_roll?.applied_modifiers ?? []);
+      addLogEntry(`Initiative: ${(character?.name ?? rolled.name).slice(0, 100)} rolled ${rolled.initiative}${terms ? ` (${terms})` : ''}`);
     }
   };
 
@@ -1246,6 +1249,7 @@ export function InitiativeTracker({
           <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} />
           {rollBlocker && <span className="text-xs text-muted-foreground">{rollBlocker}</span>}
         </div>
+        {campaignId && <SpeedwareLine key={campaignId} campaignId={campaignId} rolled={player != null && player.initiative !== null} />}
 
         <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) resetDialog(); setDialogOpen(open); }}>
           <DialogTrigger asChild>
@@ -1407,6 +1411,7 @@ export function InitiativeTracker({
                   </div>
                 )}
               </div>
+              {c.applied_modifiers.length > 0 && <p className="text-xs text-muted-foreground">Initiative: {formatModifiers(c.applied_modifiers)}</p>}
               {c.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {c.lowered.join(', ')}</p>}
               {!isPlayer && campaignId && damageForm?.id === c.id && (
                 <form

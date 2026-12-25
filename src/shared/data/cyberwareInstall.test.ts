@@ -615,3 +615,35 @@ describe('cyberwareInstall: unpriced rows', () => {
     expect(own).not.toHaveProperty('requires');
   });
 });
+
+describe('cyberwareInstall: only one Speedware (#548)', () => {
+  const speed = makeCyberwareLookup([
+    { name: 'Neural Link', foundational: true, slots_provided: 5 },
+    { name: '[EXAMPLE] Nerve', requires: 'Neural Link', slot_cost: 1, description: 'Always-on Speedware. [EXAMPLE]' },
+    { name: '[EXAMPLE] Coil', requires: 'Neural Link', slot_cost: 1, description: 'Speedware. [EXAMPLE]' },
+  ]);
+  const at = (n: number) => ({ acquired_at: `2026-01-0${n}T00:00:00.000Z` });
+  const link = row('link', 'Neural Link', 1, null, at(1));
+  const nerve = (equipped: 0 | 1) => row('nerve', '[EXAMPLE] Nerve', equipped, null, at(2));
+  const coil = (equipped: 0 | 1) => row('coil', '[EXAMPLE] Coil', equipped, null, at(3));
+  const read = (...rows: CyberwareRowInput[]) => readCyberware(rows, speed);
+  const install = (id: string, ...rows: CyberwareRowInput[]) => validateInstall(read(...rows), id);
+
+  it('a stored second one reads invalid_placement and the earlier one works', () => {
+    const states = read(link, nerve(1), coil(1));
+    expect(byId(states, 'nerve').working).toBe(true);
+    expect(byId(states, 'coil').inactiveReason).toBe('invalid_placement');
+  });
+
+  it('an earlier one without its host takes nobody\'s place', () => {
+    const lost = { ...nerve(1), item_name: '[EXAMPLE] Lost', item_data: '{"requires":"[EXAMPLE] Gone","description":"Speedware. [EXAMPLE]"}' };
+    expect(byId(read(link, lost, coil(1)), 'coil').working).toBe(true);
+  });
+  it('a loose one does not count', () => {
+    expect(byId(read(link, nerve(0), coil(1)), 'coil').working).toBe(true);
+  });
+  it('the reason comes before a full host', () => {
+    expect(install('coil', link, nerve(1), coil(0))).toMatchObject({ ok: false, reason: 'speedware_limit' });
+    expect(install('coil', link, nerve(0), coil(0)).ok).toBe(true);
+  });
+});

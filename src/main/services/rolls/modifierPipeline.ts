@@ -35,6 +35,8 @@ export interface ModifierContext {
   wound?: WoundState | null;
   /** The attacking weapon's quality: the player's inventory row (#470) or the NPC row (#649). */
   weaponQuality?: WeaponQuality;
+  /** The Initiative term of the character's Speedware (#548), read by the caller. */
+  speedware?: RollModifier;
 }
 
 export type ModifierProvider = (ctx: ModifierContext) => RollModifier[];
@@ -59,11 +61,14 @@ export const woundProvider: ModifierProvider = (ctx) => {
 export const qualityProvider: ModifierProvider = (ctx) =>
   ctx.weaponQuality === 'excellent' ? [{ source: 'quality', label: 'Excellent Quality', value: EXCELLENT_QUALITY_MODIFIER }] : [];
 
+/** Speedware (#548, Core Rulebook PDF p.360): Initiative only. */
+export const speedwareProvider: ModifierProvider = (ctx) => (ctx.speedware ? [ctx.speedware] : []);
+
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
   attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider]),
   defense: Object.freeze([woundProvider]),
   skill_check: Object.freeze([woundProvider]),
-  initiative: Object.freeze([]),
+  initiative: Object.freeze([speedwareProvider]),
 });
 
 const PROVIDER_TERM_DROPPED = '[modifiers] provider term out of bounds dropped';

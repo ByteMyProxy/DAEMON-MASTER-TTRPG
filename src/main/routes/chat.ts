@@ -107,7 +107,7 @@ async function validateSession(
 // ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
 
 /** Roll-term sources only the server derives; a client-sent term with one is relabelled `gm`. */
-const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck']);
+const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware']);
 
 router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
   // #332: the background region-assist queue yields to GM chat while this request runs and for a quiet period after.
@@ -267,6 +267,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     ]);
     ragContext = beatRagContext ? `${playerRagContext}\n${beatRagContext}` : playerRagContext;
     const character = await svc.campaignManager.exportCharacter(campaignId);
+    const speedware = await svc.combatService.getSpeedware(campaignId).catch(() => null);
     const inventoryCharId = svc.campaignManager.getCampaignCharacterId(campaignId);
     const inventory = inventoryCharId ? svc.inventoryService.getInventory(inventoryCharId) : [];
     // Inject live balance from character_money table so the GM always sees the current
@@ -500,6 +501,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         lifepath_record: lifepathForGM(character.lifepath_record),
         // #570: rebuilt the same way (undefined: no key)
         timed_penalties: timedPenaltiesForGM(character.timed_penalties),
+        // #548: what the character's Speedware does now (undefined: no key)
+        speedware: speedware ?? undefined,
         // #584: when a trap's ends, without the id of the fight
         ...(Array.isArray(character.critical_injuries) ? {
           critical_injuries: character.critical_injuries.map((i) => (i?.until ? { ...i, until: `until Round ${i.until.round}` } : i)),
