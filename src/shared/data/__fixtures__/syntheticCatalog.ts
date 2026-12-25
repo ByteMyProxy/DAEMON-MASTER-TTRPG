@@ -4,7 +4,7 @@
 // (syntheticCatalog.test.ts). Test-only: excluded from both tsconfigs and the Docker build context.
 import fs from 'fs';
 import path from 'path';
-import { CATALOG_CATEGORIES } from '../../types/gamedata.js';
+import { CATALOG_CATEGORIES, PRICE_CATEGORIES } from '../../types/gamedata.js';
 import type { CatalogCategory } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
@@ -340,6 +340,11 @@ export const SYN_NET_ARCHITECTURE = [
   ...SYN_NET_PRICES,
 ];
 
+/** #495: invented DVs and hours; the last one grows with the price. */
+export const SYN_ITEM_REPAIR = PRICE_CATEGORIES.map((category, i) => ({
+  name: `[EXAMPLE] ${category} repair`, category, dv: 8 + i, hours: 2 + 2 * i, ...(category === 'super_luxury' ? { per_eb: 5000 } : {}),
+}));
+
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
   weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
@@ -361,6 +366,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   'situational-modifiers': SYN_SITUATIONAL,
   'role-templates': SYN_ROLE_TEMPLATES,
   'net-architecture': SYN_NET_ARCHITECTURE,
+  'item-repair': SYN_ITEM_REPAIR,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

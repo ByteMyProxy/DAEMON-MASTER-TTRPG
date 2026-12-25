@@ -56,6 +56,8 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
         ...(canDodge ? { dodge } : {}), ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
       });
       setResult(done);
+      setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
+      setLocation('body');
       const also = [defenseLogText(done), resistText(done)].filter(Boolean).join('; ');
       setLastResult(done, `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} vs ${done.attack.dv})${also ? `; ${also}` : ''}`);
       await onAttacked();

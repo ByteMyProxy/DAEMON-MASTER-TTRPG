@@ -6,7 +6,7 @@
 // VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
 // free-form values can never become prototype-named map keys (SEC-4, F1).
 import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
-import { LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -517,6 +517,18 @@ function isNetArchitectureRow(i: unknown): i is CatalogItemMap['net-architecture
     (i.kind === 'lobby' ? intIn(i.roll, 1, NET_LOBBY_ROLLS) : intIn(i.roll, NET_BODY_ROLL.min, NET_BODY_ROLL.max));
 }
 
+/** #495: caps of an Item Repair row (invented; the book's values stay well inside them). */
+export const ITEM_REPAIR_LIMITS = { dvMax: 40, hoursMax: 10_000, perEbMax: 1_000_000 } as const;
+const ITEM_REPAIR_KEYS: ReadonlySet<string> = new Set(['name', 'category', 'dv', 'hours', 'per_eb', 'source']);
+
+function isItemRepairRow(i: unknown): i is CatalogItemMap['item-repair'] {
+  if (!isRec(i) || !Object.keys(i).every(k => ITEM_REPAIR_KEYS.has(k))) return false;
+  const L = ITEM_REPAIR_LIMITS;
+  return keyStr(i.name, 200) && (i.source === undefined || typeof i.source === 'string') &&
+    (PRICE_CATEGORIES as readonly unknown[]).includes(i.category) && intIn(i.dv, 1, L.dvMax) && intIn(i.hours, 1, L.hoursMax) &&
+    (i.per_eb === undefined || intIn(i.per_eb, 1, L.perEbMax));
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -533,4 +545,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   'situational-modifiers': isSituationalModifier,
   'role-templates': isRoleTemplate,
   'net-architecture': isNetArchitectureRow,
+  'item-repair': isItemRepairRow,
 };

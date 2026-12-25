@@ -8,7 +8,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { InventoryService, type InventoryItem } from './InventoryService.js';
 import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
-import { SYN_HARDWARE } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_HARDWARE, SYN_ITEM_REPAIR } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { getDataDir } from '../../utils/dataDir.js';
 
 const CW = { humanity_loss: '1d6', cost: 100, install: 'clinic', type: 'cyberlimbs' };
@@ -34,7 +34,7 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(getDataDir(), 'inv-deck-'));
   const expansionsDir = path.join(root, 'expansions');
   fs.mkdirSync(expansionsDir);
-  fs.writeFileSync(path.join(expansionsDir, 'cyberpunk-red.json'), JSON.stringify({ cyberware: CYBERWARE, programs: PROGRAMS }));
+  fs.writeFileSync(path.join(expansionsDir, 'cyberpunk-red.json'), JSON.stringify({ cyberware: CYBERWARE, programs: PROGRAMS, 'item-repair': SYN_ITEM_REPAIR }));
   db = new DatabaseService(path.join(root, 'test.sqlite'));
   const gds = new GameDataService(undefined, { expansionsDir });
   gds.init();
@@ -231,7 +231,8 @@ describe('a cyberdeck in a Cyberarm (Core PDF p.364-365)', () => {
     const lamp = buy('Lamp');
     svc.markCyberwareDestroyed(c, f.opt);
     expect(() => svc.installProgram(c, lamp, f.deck)).toThrow(DECK_ERRORS.DECK_UNUSABLE);
-    svc.repairCyberware(c, f.opt);
+    svc.startRepair(c, f.opt, 'self', () => ({ success: true }));
+    svc.passRepairHours(c, 10_000, 10_000);
     svc.installProgram(c, lamp, f.deck);
     expect(data(lamp).installed_on).toBe(f.deck);
   });

@@ -380,6 +380,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const netrunEnded = netrunState && !netrunState.active && lastGm
       ? await svc.netrunningService.endedSince(campaignId, netrunState, lastGm.created_at).catch(() => null)
       : null;
+    const repairs = svc.combatService.repairsForGM(campaignId); // #495
     // NPC context injection — inject compact summaries for AI GM awareness
     let npcContext: NpcGMSummary[] = [];
     try {
@@ -509,6 +510,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(netrunCompact                 ? { netrun_state: netrunCompact }    : {}),
       ...(netrunEnded                   ? { netrun_ended: netrunEnded }      : {}),
       ...(defenses.length > 0           ? { defenses }                       : {}),
+      ...(repairs.length > 0            ? { repairs }                        : {}),
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
       ...(beatChart                    ? { beat_chart: beatChart }           : {}),

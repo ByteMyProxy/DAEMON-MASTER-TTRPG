@@ -2,7 +2,7 @@
 // against the server.ts app, per-file DATA_DIR, literal rows in <DATA_DIR>/expansions/cyberpunk-red.json):
 //   Cybereye { cost:100, humanity_loss:'7 (2d6)', foundational:true, slots_provided:3, max_per_character:2 }
 // (the catalog row also carries destroyed: true and medical_grade: true, to check that checkout strips them).
-// Routes: POST /api/inventory/:characterId/cyberware/:inventoryId/destroy | /repair | /medical-grade, body {} only.
+// Routes: POST /api/inventory/:characterId/cyberware/:inventoryId/destroy | /medical-grade, body {} only.
 // Character: EMP 4, humanity 40, balance 1000.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
@@ -61,7 +61,7 @@ function insertEye(c: string, o: { equipped?: 0 | 1; slot?: string | null; destr
 }
 
 const url = (c: string, i: string, action: string) => `/api/inventory/${c}/cyberware/${i}/${action}`;
-const ACTIONS = ['destroy', 'repair', 'medical-grade'] as const;
+const ACTIONS = ['destroy', 'medical-grade'] as const;
 const dataOf = (id: string): Record<string, unknown> =>
   JSON.parse((raw().prepare('SELECT item_data FROM character_inventory WHERE id = ?').get(id) as { item_data: string }).item_data);
 const balanceOf = (c: string): number =>
@@ -81,13 +81,11 @@ describe('cyberware condition routes (#293)', () => {
     expect(JSON.parse(row!.item_data).destroyed).toBe(true);
   });
 
-  it('POST repair answers the hint and clears the flag', async () => {
+  it('there is no free repair any more (#495)', async () => {
     const c = await createCharacter();
     const eye = insertEye(c, { destroyed: true });
-    const res = await request(app).post(url(c, eye, 'repair')).send({});
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ repaired: true, hint: { category: 'premium', dv: 17, time: '1 Day' } });
-    expect(Object.prototype.hasOwnProperty.call(dataOf(eye), 'destroyed')).toBe(false);
+    expect((await request(app).post(url(c, eye, 'repair')).send({})).status).toBe(404);
+    expect(dataOf(eye).destroyed).toBe(true);
   });
 
   it('POST medical-grade charges 50eb', async () => {
@@ -104,11 +102,9 @@ describe('cyberware condition routes (#293)', () => {
     const c = await createCharacter();
     const eye = insertEye(c, { equipped: 1, slot: 'left' });
     expect((await request(app).post(url(c, eye, 'destroy')).send({ destroyed: false })).status).toBe(400);
-    expect((await request(app).post(url(c, eye, 'repair')).send({ dv: 5 })).status).toBe(400);
     expect((await request(app).post(url(c, eye, 'medical-grade')).send({ cost: 0 })).status).toBe(400);
     expect(Object.prototype.hasOwnProperty.call(dataOf(eye), 'destroyed')).toBe(false);
     expect(balanceOf(c)).toBe(1000);
-    expect((await request(app).post(url(c, eye, 'repair')).send({})).status).toBe(200);
   });
 
   it('UUID checks answer fixed 400 texts', async () => {

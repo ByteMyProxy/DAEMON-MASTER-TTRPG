@@ -11,10 +11,13 @@ import {
   patronInstallMissing, patronSpent, resolveCreationPurchases,
 } from '../../../shared/data/creationPurchases.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
-import { itemRepairHint, repairHintForCost } from '../../../shared/data/shieldRepair.js';
+import {
+  REPAIR_ERRORS, REPAIR_JOB_KEY, REPAIR_SKILL, readRepairJob, repairCost, repairJob, repairRule,
+  type RepairJob, type RepairKind, type RepairRule, type RepairView,
+} from '../../../shared/data/itemRepair.js';
 import { assertPurchasable } from '../../../shared/data/vehicles.js';
 import {
-  CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, cyberwareRepairCost, isMedicalGradeFoundation,
+  CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, isMedicalGradeFoundation,
   isMedicalGradeRow, readCyberwareCondition,
 } from '../../../shared/data/cyberwareCondition.js';
 import {
@@ -51,7 +54,7 @@ import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../sh
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
-  ClearJamResult, InventoryWeaponStatus, ItemRepairHint, ShieldInterposeResult, ShieldRepairResult, ShieldSummary,
+  ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary,
 } from '../../../shared/types/combat.js';
 import type { HlInstallSummary, HlRollResult, HumanityTherapyResult } from '../../../shared/types/humanity.js';
 
@@ -106,13 +109,21 @@ function parseCyberwareData(json: string): Record<string, unknown> {
 }
 
 /**
- * The one medical-grade item_data (#293): `destroyed` dropped, `medical_grade: true`, fixed 0 `hl_install`. Used by the
+ * The one medical-grade item_data (#293): `destroyed` and an open repair of the old part (#495) dropped, `medical_grade: true`, fixed 0 `hl_install`. Used by the
  * mark pre-check and by the replacement, so both measure the same bytes (S2).
  */
 function medicalGradeItemJson(data: Record<string, unknown>, at: string): string {
-  const { [CYBERWARE_DESTROYED_KEY]: _destroyed, ...rest } = data;
+  const { [CYBERWARE_DESTROYED_KEY]: _destroyed, [REPAIR_JOB_KEY]: _job, ...rest } = data;
   const hlInstall: HlInstallRecord = { expr: '0', choice: 'fixed', dice: [], rolled: null, total: 0, at };
   return JSON.stringify({ ...rest, [MEDICAL_GRADE_KEY]: true, hl_install: hlInstall });
+}
+
+/** #495: item data without its open repair. */
+function withoutRepair(itemData: string | null): string | null {
+  const data = itemData === null ? null : parseJsonObject(itemData);
+  if (!data || !Object.hasOwn(data, REPAIR_JOB_KEY)) return itemData;
+  const { [REPAIR_JOB_KEY]: _job, ...rest } = data;
+  return JSON.stringify(rest);
 }
 
 const MAX_PENDING_KEY_LENGTH = 200;
@@ -120,6 +131,8 @@ const MAX_PENDING_KEY_LENGTH = 200;
 /** #470 weapon status bounds (invented caps): rows per character and name code points. */
 const MAX_WEAPON_STATUS_ROWS = 100;
 const MAX_WEAPON_NAME = 100;
+/** #495: damaged items listed (invented cap). */
+const MAX_REPAIR_ROWS = 100;
 
 /** The character row an inventory action works on (#292): parsed data, base EMP and current Humanity. */
 interface CharacterHumanity {
@@ -177,7 +190,7 @@ export interface InventoryItem {
   slot: string | null;
 }
 
-/** One armor SP change written by ablateArmor / recoverCyberwareArmor / repairWornArmor (#270). */
+/** One armor SP change written by ablateArmor / recoverCyberwareArmor (#270). */
 export interface ArmorSpChange {
   inventory_id: string;
   name: string;
@@ -1020,6 +1033,8 @@ export class InventoryService {
       const data = parseCyberwareData(item.item_data);
       if (readCyberwareCondition(data).destroyed) return { item, changed: false };
       const itemJson = JSON.stringify({ ...data, [CYBERWARE_DESTROYED_KEY]: true });
+      // #495: a check made for lesser damage does not repair this; the hours of a failed one are still owed
+      const stored = readRepairJob(data)?.failed ? itemJson : withoutRepair(itemJson)!;
       assertItemDataCap(itemJson);
       const state = this.cyberwareStates(characterId).find(s => s.id === inventoryId);
       if (state && state.rules.foundational === true && isMedicalGradeFoundation(state.name)) {
@@ -1027,29 +1042,8 @@ export class InventoryService {
       }
       this.db.getDatabase()
         .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
-        .run(itemJson, inventoryId, characterId);
-      return { item: { ...item, item_data: itemJson }, changed: true };
-    }))();
-  }
-
-  /**
-   * Repair one owned cyberware row: removes only the `destroyed` key (medical_grade and hl_install stay). The Cybertech
-   * check, DV and time come from the price category (Core p.484, PDF p.480) and are shown, not enforced. Never touches
-   * options, Humanity, money or rng. One synchronous transaction; no await may be added inside.
-   */
-  repairCyberware(characterId: string, inventoryId: string): { item: InventoryItem; repaired: boolean; hint: ItemRepairHint | null } {
-    return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
-      const item = this.ownedCyberwareRow(characterId, inventoryId);
-      const data = parseCyberwareData(item.item_data);
-      const hint = repairHintForCost(cyberwareRepairCost(item));
-      if (!readCyberwareCondition(data).destroyed) return { item, repaired: false, hint };
-      const { [CYBERWARE_DESTROYED_KEY]: _destroyed, ...rest } = data;
-      const itemJson = JSON.stringify(rest);
-      assertItemDataCap(itemJson);
-      this.db.getDatabase()
-        .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
-        .run(itemJson, inventoryId, characterId);
-      return { item: { ...item, item_data: itemJson }, repaired: true, hint };
+        .run(stored, inventoryId, characterId);
+      return { item: { ...item, item_data: stored }, changed: true };
     }))();
   }
 
@@ -1122,55 +1116,117 @@ export class InventoryService {
     return result;
   }
 
-  /** Owned shields and their repair hints (Core Rulebook PDF p.480), built in one pass, same order. */
-  getShieldStatus(characterId: string): {
-    shields: ShieldSummary[];
-    shield_repair: Array<{ inventory_id: string; hint: ItemRepairHint | null }>;
-  } {
-    const shields: ShieldSummary[] = [];
-    const shield_repair: Array<{ inventory_id: string; hint: ItemRepairHint | null }> = [];
-    for (const { row, hp } of this.shieldRows(characterId)) {
-      shields.push({ inventory_id: row.id, name: row.item_name, current: hp.current, max: hp.max, equipped: row.equipped === 1 });
-      shield_repair.push({ inventory_id: row.id, hint: itemRepairHint(row.item_data) });
+  /** Owned shields with their HP, newest first. */
+  getShields(characterId: string): ShieldSummary[] {
+    return this.shieldRows(characterId).map(({ row, hp }) => (
+      { inventory_id: row.id, name: row.item_name, current: hp.current, max: hp.max, equipped: row.equipped === 1 }));
+  }
+
+  // ── Item repair (#495) ─────────────────────────────────────────────────────
+
+  /** What is wrong with an armor, shield or cyberware row (`damage` null: nothing); null for a row the app cannot repair. */
+  private repairFacts(row: InventoryItem): { kind: RepairKind; damage: string | null } | null {
+    const worn = (sp: { current: number; max: number } | null) => (sp && sp.current < sp.max ? `SP ${sp.current}/${sp.max}` : null);
+    if (row.item_category === 'cyberware') {
+      const data = parseJsonObject(row.item_data) ?? {};
+      if (readCyberwareCondition(data).destroyed) return { kind: 'cyberware', damage: 'destroyed' };
+      const hit = this.gameDataService.getItemByKey(row.item_key);
+      return { kind: 'cyberware', damage: worn(cyberwareArmorSp(data, hit?.catalogCategory === 'cyberware' ? hit.item : null)) };
     }
-    return { shields, shield_repair };
+    if (row.item_category !== 'armor') return null;
+    const hp = shieldRowHp(row);
+    if (hp) return { kind: 'shield', damage: hp.current < hp.max ? `HP ${hp.current}/${hp.max}` : null };
+    return { kind: 'armor', damage: worn(wornArmorSp(this.wornInput(row))) };
+  }
+
+  private repairView(row: InventoryItem): RepairView | null {
+    const facts = this.repairFacts(row);
+    if (!facts) return null;
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    const catalogItem = hit?.catalogCategory === row.item_category ? hit.item : null;
+    const rule = repairRule(repairCost(row, catalogItem), this.gameDataService.getItemRepair());
+    return {
+      inventory_id: row.id, name: InventoryService.weaponName(row.item_name), kind: facts.kind, skill: REPAIR_SKILL[facts.kind],
+      state: facts.damage ?? 'intact', ...('rule' in rule ? { rule: rule.rule } : { rule: null, problem: rule.problem }), job: readRepairJob(row.item_data),
+    };
+  }
+
+  /** The character's damaged items and the ones being repaired (at most 100). */
+  getRepairs(characterId: string): RepairView[] {
+    return this.getInventory(characterId).flatMap((row) => this.repairView(row) ?? [])
+      .filter((v) => v.job !== null || v.state !== 'intact').slice(0, MAX_REPAIR_ROWS);
+  }
+
+  private ownRow(characterId: string, inventoryId: string): InventoryItem {
+    const row = this.getInventory(characterId).find((r) => r.id === inventoryId);
+    if (!row) throw new NotFoundError('Inventory item');
+    return row;
+  }
+
+  private setItemData(characterId: string, inventoryId: string, data: object): void {
+    this.db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
+      .run(JSON.stringify(data), inventoryId, characterId);
   }
 
   /**
-   * Repair one owned shield to max HP (Core Rulebook PDF p.723 "until repaired if inorganic"; p.480 Item
-   * Repair "to perfect condition"). The TECH check, DV and time are not enforced. Equip state is untouched.
-   * A full shield is a no-op (no write). Read and write happen in one transaction.
+   * Starts a repair (Core PDF p.141-143): everything that can refuse it does so before `check` rolls, then the work goes on the
+   * item's row. Synchronous, in one transaction (a savepoint inside the caller's).
    */
-  repairShield(characterId: string, inventoryId: string): ShieldRepairResult {
+  startRepair<T extends { success: boolean }>(
+    characterId: string, inventoryId: string, by: RepairJob['by'], check: (view: RepairView, rule: RepairRule) => T,
+  ): { view: RepairView; rule: RepairRule; job: RepairJob; check: T } {
     return this.db.getDatabase().transaction(() => {
-      const row = this.db.getDatabase()
-        .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
-        .get(inventoryId, characterId) as InventoryItem | undefined;
-      if (!row) throw new NotFoundError('Inventory item');
-      const hp = shieldRowHp(row);
-      if (!hp) throw new ValidationError('Item is not a shield');
-
-      const parsed = JSON.parse(row.item_data) as Record<string, unknown>;
-      const result: ShieldRepairResult = {
-        inventory_id: row.id,
-        name: row.item_name,
-        hp_before: hp.current,
-        hp_after: hp.max,
-        hp_max: hp.max,
-        repaired: hp.current !== hp.max,
-        hint: itemRepairHint(parsed),
-      };
-      if (!result.repaired) return result;
-
-      // Dropping current_hp means full HP (same shape as a fresh purchase).
-      const itemJson = catalogItemJson(parsed);
-      // SEC: T4 — re-check the 4KB cap (snapshot restore does not enforce it)
-      assertItemDataCap(itemJson);
-      this.db.getDatabase()
-        .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
-        .run(itemJson, row.id, characterId);
-      return result;
+      const row = this.ownRow(characterId, inventoryId);
+      const view = this.repairView(row);
+      if (view?.job) throw new ConflictError(REPAIR_ERRORS.UNDER_WAY);
+      if (!view || view.state === 'intact') throw new ConflictError(REPAIR_ERRORS.NOT_DAMAGED);
+      if (!view.rule) throw new ConflictError(view.problem ?? REPAIR_ERRORS.NO_TABLE);
+      if (by === 'self' && this.getInventory(characterId).some((r) => readRepairJob(r.item_data)?.by === 'self')) throw new ConflictError(REPAIR_ERRORS.BUSY);
+      const { rule } = view;
+      const data = parseJsonObject(row.item_data) ?? {};
+      const withJob = (success: boolean) => ({ ...data, [REPAIR_JOB_KEY]: repairJob(rule, by, success) });
+      if (exceedsItemDataCap(JSON.stringify(withJob(false)))) throw new ConflictError(REPAIR_ERRORS.TOO_LARGE);
+      const rolled = check(view, rule);
+      this.setItemData(characterId, inventoryId, withJob(rolled.success));
+      return { view, rule, job: repairJob(rule, by, rolled.success), check: rolled };
     })();
+  }
+
+  /** Stops an open repair: the time spent is lost and the item stays as it is. A failed one cannot be stopped: its hours are the cost. */
+  cancelRepair(characterId: string, inventoryId: string): RepairView {
+    return this.db.getDatabase().transaction(() => {
+      const row = this.ownRow(characterId, inventoryId);
+      const view = this.repairView(row);
+      if (!view?.job) throw new ConflictError(REPAIR_ERRORS.NO_JOB);
+      if (view.job.failed) throw new ConflictError(REPAIR_ERRORS.FAILED);
+      const { [REPAIR_JOB_KEY]: _job, ...rest } = parseJsonObject(row.item_data) ?? {};
+      this.setItemData(characterId, inventoryId, rest);
+      return { ...view, job: null };
+    })();
+  }
+
+  /**
+   * Hours pass on the open repairs: `own` for what the character does, `others` for what somebody else does. A finished one
+   * leaves the item whole (or as it was, when the check had failed). It only ever shrinks a row, so nothing here refuses.
+   */
+  passRepairHours(characterId: string, own: number, others: number): RepairDone[] {
+    return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
+      const done: RepairDone[] = [];
+      for (const row of this.getInventory(characterId)) {
+        const job = readRepairJob(row.item_data);
+        const hours = job?.by === 'self' ? own : others;
+        if (!job || hours <= 0) continue;
+        const { [REPAIR_JOB_KEY]: _job, ...rest } = parseJsonObject(row.item_data) ?? {};
+        if (job.hours > hours) {
+          this.setItemData(characterId, row.id, { ...rest, [REPAIR_JOB_KEY]: { ...job, hours: job.hours - hours } });
+          continue;
+        }
+        if (!job.failed) for (const key of ['current_sp', 'current_hp', CYBERWARE_DESTROYED_KEY]) delete rest[key];
+        this.setItemData(characterId, row.id, rest);
+        done.push({ name: InventoryService.weaponName(row.item_name), success: !job.failed });
+      }
+      return done;
+    }))();
   }
 
   /**
@@ -1450,25 +1506,10 @@ export class InventoryService {
       for (const e of this.armorSourceRows(characterId)) {
         if (e.source.kind !== 'cyberware' || e.source.current >= e.source.max) continue;
         const change = this.writeCurrentSp(characterId, e, e.source.current + step);
-        if (change) changes.push(change);
-      }
-      return changes;
-    })();
-  }
-
-  /**
-   * Repair the worn armor rows covering `loc` by `amount` SP (floored), never above max; cyberware is never repaired
-   * here. Returns the rows that changed. One transaction.
-   */
-  repairWornArmor(characterId: string, loc: ArmorLocation, amount: number): ArmorSpChange[] {
-    const step = Math.max(0, Math.floor(safeNumber(amount)));
-    return this.db.getDatabase().transaction(() => {
-      const changes: ArmorSpChange[] = [];
-      if (step === 0) return changes;
-      for (const e of this.armorSourceRows(characterId)) {
-        if (e.source.kind !== 'worn' || !e.source.covers.includes(loc) || e.source.current >= e.source.max) continue;
-        const change = this.writeCurrentSp(characterId, e, e.source.current + step);
-        if (change) changes.push(change);
+        if (!change) continue;
+        changes.push(change);
+        // #495: whole again by itself, so nothing is left to repair
+        if (change.sp_after >= e.source.max) this.setItemData(characterId, e.row.id, parseJsonObject(withoutRepair(this.ownRow(characterId, e.row.id).item_data)) ?? {});
       }
       return changes;
     })();
@@ -1638,7 +1679,7 @@ export class InventoryService {
       const idOf = new Map(items.map((item, i) => [item.id, newIds[i]]));
       items.forEach((item, i) => {
         const place = item.item_category === 'programs' && item.item_data !== null
-          ? clonedProgram({ ...item, item_data: item.item_data }, items, idOf, fromId, toId) : { item_data: item.item_data, equipped: item.equipped };
+          ? clonedProgram({ ...item, item_data: item.item_data }, items, idOf, fromId, toId) : { item_data: withoutRepair(item.item_data), equipped: item.equipped };
         if (!place) return; // held by a Backup Drive that does not come along
         insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);
       });

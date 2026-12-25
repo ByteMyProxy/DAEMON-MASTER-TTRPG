@@ -196,17 +196,6 @@ describe('CombatService armor sources (#270)', () => {
     expect(currentSp(vest)).toBe(9);
   });
 
-  it('repairArmor raises the worn rows covering the location and reports the effective SP', async () => {
-    const { campaignId, vest, skin } = await setup({ skinCurrent: 3 });
-    db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ?')
-      .run(JSON.stringify({ ...BODY11, current_sp: 8 }), vest);
-    const res = await service.repairArmor(campaignId, 'body', 2);
-    expect(res).toEqual({ location: 'body', sp_before: 8, sp_after: 10 });
-    expect(currentSp(vest)).toBe(10);
-    expect(currentSp(skin)).toBe(3);
-    expect(readState(campaignId).character?.armor?.body_sp).toEqual({ current: 11, max: 11 });
-  });
-
   it('a campaign without a linked inventory character keeps the world-state armor path', async () => {
     const campaignId = await createCampaign();
     const res = await npcAttacksPlayer(service, campaignId, { stat: 8, skill: 5 }, { weaponDamage: '3d6', dv: 13, location: 'body' }, seq([5, 5, 5, 5]));
@@ -220,11 +209,9 @@ describe('CombatService armor sources (#270)', () => {
     expect(status.armor.body_source).toBeNull();
     expect(status.armor.sources).toEqual([]);
 
-    const repaired = await service.repairArmor(campaignId, 'body', 1);
-    expect(repaired).toEqual({ location: 'body', sp_before: 10, sp_after: 11 });
-    expect(readState(campaignId).character?.armor?.body_sp).toEqual({ current: 11, max: 11 });
-
     service.encounters.end(campaignId); // no day passes in a fight (#567)
+    expect(status.repairs).toEqual([]);
+    await expect(service.repair(campaignId, { inventoryId: '11111111-1111-4111-8111-111111111111', terms: [] })).rejects.toThrow('Inventory item'); // #495: no item, no repair
     const rested = await service.rest(campaignId);
     expect(rested.armor_recovered).toEqual([]);
   });

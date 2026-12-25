@@ -18,7 +18,6 @@ import type {
   DeathSaveResult,
   HealResult,
   RepairResult,
-  ShieldRepairResult,
   CombatStatus,
   DamageBreakdown,
   AttackResolution,
@@ -83,6 +82,8 @@ import {
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
+import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
+import { mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
 import { InventoryService } from '../inventory/InventoryService.js';
 import type { InventoryItem } from '../inventory/InventoryService.js';
@@ -94,6 +95,7 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 
 /** 11 body + 11 head table rows. */
 const MAX_STORED_INJURIES = 22;
+const HOURS_PER_DAY = 24;
 /** A Round is about 3 seconds (Core PDF p.127). */
 export const ROUNDS_PER_MINUTE = 20;
 const MAX_INJURY_SAMPLES = 1000;
@@ -1501,14 +1503,6 @@ export class CombatService {
         this.assertTimeCanPass(campaignId, state);
         const character = state.character;
 
-        const reverted: RestResult['reverted'] = [];
-        for (const injury of this.getInjuries(state)) {
-          if (injury.quick_fixed) {
-            delete injury.quick_fixed;
-            reverted.push({ name: injury.name, body_part: injury.body_part });
-          }
-        }
-
         const hp = this.getCharacterHp(state);
         const hpBefore = hp.current;
         let hpAfter = hpBefore;
@@ -1532,8 +1526,8 @@ export class CombatService {
           if (hpAfter >= hp.max && carriedDamage(character.hp) === 0) delete character.stabilized;
         }
 
-        result = { reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [] };
-        const { next } = this.hoursPass(campaignId, state, Infinity); // a day is over, pushed or not
+        const { next, reverted, repairs } = this.hoursPass(campaignId, state, HOURS_PER_DAY); // a day is over, pushed or not
+        result = { reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [], repairs };
         // Installed cyberware armor recovers 1 SP per day of rest (Core p.409); a pushed rest recovers none
         if (!pushed) {
           const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
@@ -1576,28 +1570,46 @@ export class CombatService {
   }
 
   /**
-   * What passing hours do. The one place for it: a rest and `passTime` come here. The caller writes `next`; it is checked before
-   * the deck hours pass, which are saved at once.
+   * What passing hours do. The one place for it: a rest (24 hours) and `passTime` come here. The caller writes `next`; it is
+   * checked before the deck and repair hours pass, which are saved at once. An hour of work on the deck is no hour of the
+   * character's own repair (#495).
    */
-  private hoursPass(campaignId: string, state: WorldState, hours: number): Pick<PassTimeResult, 'deck_jobs'> & { next: WorldState } {
+  private hoursPass(campaignId: string, state: WorldState, hours: number): Omit<PassTimeResult, 'hours'> & { next: WorldState } {
+    const reverted: RestResult['reverted'] = [];
+    if (hours >= HOURS_PER_DAY) { // a Quick Fix lasts for the rest of the day
+      for (const injury of this.getInjuries(state)) {
+        if (!injury.quick_fixed) continue;
+        delete injury.quick_fixed;
+        reverted.push({ name: injury.name, body_part: injury.body_part });
+      }
+    }
     // Time passes in whole hours, and a Liche or Scorpion lowers a STAT for one (#570, Core PDF p.208)
     if (state.character) delete state.character.timed_penalties;
     this.expireInjuries(campaignId, state); // no fight is on: every minute is over (#584)
     const next = this.validateAndWrite(state);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-    return { next, deck_jobs: characterId ? this.inventoryService.passDeckHours(characterId, hours) : [] };
+    if (!characterId) return { next, reverted, deck_jobs: [], repairs: [] };
+    return this.db.getDatabase().transaction(() => {
+      const deck_jobs = this.inventoryService.passDeckHours(characterId, hours);
+      const repairs = this.inventoryService.passRepairHours(characterId, hours - deck_jobs.length, hours);
+      // A repaired implant can move the maximum HP and the Death Save (#487)
+      const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+      const data = parseJsonObject(row?.data);
+      if (repairs.length > 0 && data && next.character) mirrorVitals(data, next.character);
+      return { next, reverted, deck_jobs, repairs };
+    })();
   }
 
   /** #567: the player says that hours pass (the app has no clock). Not while jacked in or in combat. */
   async passTime(campaignId: string, hours: number): Promise<PassTimeResult> {
     await this.validateCampaign(campaignId);
-    let result: PassTimeResult = { hours, deck_jobs: [] };
+    let result: PassTimeResult = { hours, deck_jobs: [], repairs: [], reverted: [] };
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => {
         this.assertTimeCanPass(campaignId, state);
-        const { next, deck_jobs } = this.hoursPass(campaignId, state, hours);
-        result = { hours, deck_jobs };
+        const { next, ...passed } = this.hoursPass(campaignId, state, hours);
+        result = { hours, ...passed };
         return next;
       },
       DEFAULT_WORLD_STATE,
@@ -1672,72 +1684,60 @@ export class CombatService {
     return result!;
   }
 
-  async repairArmor(
+  /**
+   * #495: starts the repair of one damaged item (Core PDF p.141-143): TECH + the skill for that item + 1d10 against the DV of its
+   * Price Category, rolled now; the hours then pass with `passTime` or a rest. `helper`: somebody else does the work with their
+   * own TECH and skill (no Luck, not the character's wounds). Refusals come before the Luck and the die.
+   */
+  async repair(
     campaignId: string,
-    location: 'head' | 'body',
-    amount: number = 1,
+    opts: { inventoryId: string; skill?: RepairSkill; helper?: { tech: number; level: number }; terms: readonly RollModifier[]; luck?: number },
+    rng?: RngFn,
   ): Promise<RepairResult> {
     await this.validateCampaign(campaignId);
-    const wsPath = this.getWorldStatePath(campaignId);
-
     let result: RepairResult | undefined;
-
     await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        if (!state.character) throw new ValidationError('No character in campaign');
-
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-        if (characterId) {
-          // Inventory mode: raise the worn rows covering the location (never cyberware); the result reports the
-          // location's effective SP before and after
-          const spBefore = effectiveArmorSp(this.inventoryService.getArmorSources(characterId), location).current;
-          const next = this.validateAndWrite(state);
-          this.inventoryService.repairWornArmor(characterId, location, amount);
-          const spAfter = effectiveArmorSp(this.inventoryService.getArmorSources(characterId), location).current;
-          result = { location, sp_before: spBefore, sp_after: spAfter };
-          return next;
-        }
-
-        const armorSp = this.getArmorSp(state);
-        const locationArmor = location === 'head' ? armorSp.head : armorSp.body;
-        const spBefore = locationArmor.current;
-        const newSp = safeNumber(Math.min(locationArmor.max, spBefore + amount));
-
-        // Update armor SP
-        if (!state.character.armor || typeof state.character.armor !== 'object') {
-          state.character.armor = {
-            head_sp: { current: 0, max: 0 },
-            body_sp: { current: 0, max: 0 },
-          };
-        }
-        const repairStructured = state.character.armor as {
-          head_sp: { current: number; max: number };
-          body_sp: { current: number; max: number };
-        };
-        if (location === 'head') repairStructured.head_sp.current = newSp;
-        else repairStructured.body_sp.current = newSp;
-
-        result = { location, sp_before: spBefore, sp_after: newSp };
-        return this.validateAndWrite(state);
-      },
+        if (!characterId) throw new NotFoundError('Inventory item');
+        this.assertTimeCanPass(campaignId, state);
+        const { view, rule, job, check } = this.inventoryService.startRepair(characterId, opts.inventoryId, opts.helper ? 'other' : 'self', ({ skill }, { dv }) => {
+          if (opts.skill !== undefined && opts.skill !== skill) throw new ValidationError(REPAIR_ERRORS.WRONG_SKILL);
+          if (opts.helper) return CombatService.repairCheck(opts.helper.tech, opts.helper.level, combineTerms(opts.terms), dv, rng);
+          const tech = this.actionTech(state, undefined);
+          const level = skillLookupFromList(this.playerSkillList(campaignId, state))(skill) ?? 0;
+          const terms = combineTerms([...this.woundTerms(state), ...opts.terms]);
+          return CombatService.repairCheck(tech, level, [...terms, ...spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, 'skill_check')], dv, rng);
+        });
+        result = { inventory_id: view.inventory_id, name: view.name, skill: view.skill, check, rule, success: check.success, job };
+        return state;
+      })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
-
     return result!;
   }
 
-  /**
-   * Repair one shield row owned by the campaign character to max HP (Core Rulebook PDF p.723, p.480).
-   * No world-state read or write. Without a campaign character this is the same 404 as a foreign row
-   * (it targets a named row id), unlike interpose's 400 'No shield equipped'.
-   */
-  async repairShield(campaignId: string, inventoryId: string): Promise<ShieldRepairResult> {
+  private static repairCheck(tech: number, level: number, terms: readonly RollModifier[], dv: number, rng?: RngFn): SkillRollResponse & { success: boolean } {
+    const roll = resolveSkillRoll(tech, level, [...terms], dv, rng);
+    return { ...roll, stat_name: 'TECH', success: roll.success === true };
+  }
+
+  /** #495: stops an open repair; the hours spent are lost. */
+  async cancelRepair(campaignId: string, inventoryId: string): Promise<RepairView> {
     await this.validateCampaign(campaignId);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     if (!characterId) throw new NotFoundError('Inventory item');
-    return this.inventoryService.repairShield(characterId, inventoryId);
+    return this.inventoryService.cancelRepair(characterId, inventoryId);
+  }
+
+  /** #495: the open repairs for the GM, without ids. */
+  repairsForGM(campaignId: string): { item: string; skill: RepairSkill; hours_left: number; by: string; failed?: true }[] {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) return [];
+    return this.inventoryService.getRepairs(characterId).flatMap(({ name, skill, job }) => (job
+      ? [{ item: name, skill, hours_left: job.hours, by: job.by === 'self' ? 'the character' : 'somebody else', ...(job.failed ? { failed: true as const } : {}) }] : []));
   }
 
   async deathSave(campaignId: string, rng?: RngFn): Promise<DeathSaveResult> {
@@ -1915,9 +1915,6 @@ export class CombatService {
     };
     const head = at('head');
     const body = at('body');
-    const shieldStatus = inventoryCharacterId
-      ? this.inventoryService.getShieldStatus(inventoryCharacterId)
-      : { shields: [], shield_repair: [] };
     // #470: derived inputs the client shows (the server applies them on every roll)
     const armorPenalty = inventoryCharacterId ? this.inventoryService.getArmorPenalty(inventoryCharacterId) : 0;
     const wound = woundState(hp.current, hp.max);
@@ -1945,8 +1942,8 @@ export class CombatService {
       critical_injuries: this.getInjuries(state),
       death_save_penalty: this.getDeathSavePenalty(state),
       inventory_character_id: inventoryCharacterId,
-      shields: shieldStatus.shields,
-      shield_repair: shieldStatus.shield_repair,
+      shields: inventoryCharacterId ? this.inventoryService.getShields(inventoryCharacterId) : [],
+      repairs: inventoryCharacterId ? this.inventoryService.getRepairs(inventoryCharacterId) : [],
       armor_penalty: armorPenalty,
       wound_state: wound,
       wound_penalty: woundActionPenalty(wound),

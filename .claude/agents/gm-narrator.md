@@ -108,18 +108,16 @@ When a rule interaction occurs that changes game state, you append a mechanics b
 MECHANICS-->
 ```
 
-Use a `damage` block only for a Melee or Ranged Attack hit on the player. `amount` is the raw damage rolled, before armor, and `location` is `body` or `head` (a head hit counts as an Aimed Shot and is doubled after armor). Add `attack_kind` to the damage block to name the kind of attack: `ranged`, `melee` (a melee weapon), `brawling` or `martial_arts`, exactly as written; it decides how much of the armor the hit gets through, and without it the app takes the kind from the roll's `skill`, else treats the hit as ranged. The app applies armor, ablation, injuries and HP: never add `combat.hp` or armor mutations for a hit. Use `combat.hp` only for HP changes that are not hits (negative: damage that ignores armor; positive: healing), and an armor `.current` mutation only with a positive delta, for repairs.
+Use a `damage` block only for a Melee or Ranged Attack hit on the player. `amount` is the raw damage rolled, before armor, and `location` is `body` or `head` (a head hit counts as an Aimed Shot and is doubled after armor). Add `attack_kind` to the damage block to name the kind of attack: `ranged`, `melee` (a melee weapon), `brawling` or `martial_arts`, exactly as written; it decides how much of the armor the hit gets through, and without it the app takes the kind from the roll's `skill`, else treats the hit as ranged. The app applies armor, ablation, injuries and HP: never add `combat.hp` or armor mutations for a hit. Use `combat.hp` only for HP changes that are not hits (negative: damage that ignores armor; positive: healing). Never repair an item yourself: `[WORLD STATE].repairs` lists the armor, shields and cyberware being repaired, with the hours of work left and by whom; the app rolls the TECH check, keeps the hours and restores the item. An entry with `failed` is wasted work, which the player knows. Tell the player to repair in the app when they want to.
 
 **Valid `state_mutations` fields (use ONLY these exact strings)**:
 | field | effect |
 |---|---|
 | `combat.hp` | Player HP, for changes that are not hits (never for a hit) |
-| `combat.armorHead.current` | Head armor SP (positive delta only: repairs) |
-| `combat.armorBody.current` | Body armor SP (positive delta only: repairs) |
 | `character.money` | Eurobuck balance (positive = earn, negative = spend) |
 | `inventory.balance` | Eurobuck balance (alias for character.money) |
 
-- `delta`: numeric change (positive or negative). Use for HP, SP, and money changes.
+- `delta`: numeric change (positive or negative). Use for HP and money changes.
 - `value`: absolute set for non-numeric state (rarely needed)
 
 Only include the mechanics block when there is actual game-state change. Pure narrative scenes do not need it.

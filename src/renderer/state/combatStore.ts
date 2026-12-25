@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { ApiError, apiClient } from '@/lib/api';
 import type {
   CombatStatus, CombatResult, CombatantView, EncounterView, HealResult, RepairResult, DeathSaveResult,
-  TreatInjuryResult, RestResult, StabilizeResult, ShieldRepairResult, NpcWeaponKind, NpcWeapons,
+  TreatInjuryResult, RestResult, StabilizeResult, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
 import { initiativeRef } from '@shared/combat/rules';
 import { timedPenaltyLines } from '@shared/combat/timedPenalties';
@@ -15,8 +15,7 @@ import type { DamageTarget } from '@/lib/damageText';
 import { isOtherCampaign } from './activeCampaign';
 
 export type CombatActionResult =
-  | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult
-  | ShieldRepairResult;
+  | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult;
 
 /** An NPC row of the server encounter (#272) in the shape CommandPalette/entityTokenizer read. */
 export interface NpcCombatant {
@@ -128,6 +127,8 @@ const errorText = (err: unknown, fallback: string) => (err instanceof Error ? er
 
 interface CombatState {
   status: CombatStatus | null;
+  /** The campaign `status` was read for: another campaign's status is never kept on screen. */
+  statusFor: string | null;
   lastResult: CombatActionResult | null;
   combatLog: string[]; // capped at 5
   /** The campaign's active server encounter (#272), or null. */
@@ -184,6 +185,7 @@ export const useCombatStore = create<CombatState>((set, get) => {
 
   return {
   status: null,
+  statusFor: null,
   lastResult: null,
   combatLog: [],
   encounter: null,
@@ -192,10 +194,11 @@ export const useCombatStore = create<CombatState>((set, get) => {
   error: null,
 
   fetchStatus: async (campaignId) => {
-    set({ loading: true, error: null });
+    const stale = get().statusFor !== campaignId && !isOtherCampaign(campaignId);
+    set({ loading: true, error: null, ...(stale ? { status: null, statusFor: null } : {}) });
     try {
       const status = await apiClient.get<CombatStatus>(`/api/game/combat-status/${encodeURIComponent(campaignId)}`);
-      set(isOtherCampaign(campaignId) ? { loading: false } : { status, loading: false });
+      set(isOtherCampaign(campaignId) ? { loading: false } : { status, statusFor: campaignId, loading: false });
     } catch (err) {
       set({ loading: false });
       fail(campaignId, err, 'Failed to load combat status');

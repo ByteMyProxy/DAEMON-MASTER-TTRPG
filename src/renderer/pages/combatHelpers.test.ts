@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
   injuryKey, injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
-  armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
+  armorSourceLabel, formatArmorRecovered, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
   weaponChoices, weaponChoiceLabel, effectiveStatLine, legacyWeaponFacts, legacyWeaponLabel,
   rollInitiativeBlocker, npcAttackLine,
 } from './combatHelpers';
@@ -192,17 +192,6 @@ describe('armor SP display (#270)', () => {
       { inventory_id: 'a', name: '[EXAMPLE] Weave', sp_before: 6, sp_after: 7 },
       { inventory_id: 'b', name: '[EXAMPLE] Plate', sp_before: 3, sp_after: 4 },
     ])).toBe('[EXAMPLE] Weave 6 → 7, [EXAMPLE] Plate 3 → 4');
-  });
-  it('accepts a repair amount only as an integer 1-50', () => {
-    expect(parseRepairAmount('')).toBeUndefined();
-    expect(parseRepairAmount('  ')).toBeUndefined();
-    expect(parseRepairAmount('1')).toBe(1);
-    expect(parseRepairAmount('50')).toBe(50);
-    expect(parseRepairAmount('51')).toBeNull();
-    expect(parseRepairAmount('0')).toBeNull();
-    expect(parseRepairAmount('2.5')).toBeNull();
-    expect(parseRepairAmount('-3')).toBeNull();
-    expect(parseRepairAmount('abc')).toBeNull();
   });
 });
 

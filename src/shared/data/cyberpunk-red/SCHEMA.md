@@ -386,6 +386,24 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **Precedence**: the first source per `kind|rating|roll` wins (prices: per kind and first floor count or DV).
 - **Existing installs**: `UPGRADE_VERSION` 12 re-extracts this category for the Core Rulebook when its file has no `net-architecture` metadata entry, 13 when it has rows but no Defense, 14 when it has rows but no prices (no LLM call).
 
+## Item Repair (`item-repair`, extracted, #495)
+
+**No rows ship.** What repairing an item takes (Core Rulebook PDF p.141) is read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getItemRepair()` in `GameDataService` (server) and `GameDataLoader` (renderer).
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `name` | string | Yes | Set in code from the printed category name, unique per row (the correction key) |
+| `category` | string | Yes | One of `PRICE_CATEGORIES` |
+| `dv` | integer 1-40 | Yes | DV of the TECH check |
+| `hours` | integer 1-10,000 | Yes | Hours of work; a week is 168, a month 720 (30 days, our convention) |
+| `per_eb` | integer 1-1,000,000 | No | The hours count once for each started step of this many eurobucks of the item's price |
+| `source` | string | No | Set by `GameDataService` at load |
+
+- **No LLM**: `parseItemRepair` (`src/main/services/repairTable.ts`) reads one printed sentence; unless all eight categories are in it exactly once, nothing is read.
+- **Completeness (Core only)**: fewer than 8 rows gives `status: suspicious`.
+- **Precedence**: the first source per `category` wins.
+- **Existing installs**: `UPGRADE_VERSION` 15 re-extracts this category for the Core Rulebook when its file has no `item-repair` metadata entry (no LLM call).
+
 ---
 
 ## Usage in Production
@@ -405,7 +423,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates` and `net-architecture`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture` and `item-repair`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

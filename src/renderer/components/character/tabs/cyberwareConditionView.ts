@@ -1,15 +1,17 @@
 /**
  * Cyberware tab view model for destroyed, repaired and medical-grade cyberware (#293). Pure: the rules come from
- * `@shared/data/cyberwareCondition`, `@shared/data/shieldRepair` and `@shared/data/cyberwareInstall`; this module
+ * `@shared/data/cyberwareCondition`, `@shared/data/itemRepair` and `@shared/data/cyberwareInstall`; this module
  * only picks the fixed texts and which controls a row gets.
  */
 import {
   MEDICAL_GRADE_COST,
   activeInjuryFoundations,
-  cyberwareRepairCost,
   isMedicalGradeFoundation,
 } from '@shared/data/cyberwareCondition';
-import { formatRepairHint, repairHintForCost } from '@shared/data/shieldRepair';
+import { REPAIR_SKILL, hoursText, readRepairJob, repairCost, repairRule } from '@shared/data/itemRepair';
+import type { ItemRepairRow } from '@shared/types/gamedata';
+import { parseJsonObject } from '@shared/utils/rawObject';
+import { repairRuleText } from '@/lib/repairText';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import type { CyberwareInstallRules, CyberwareState, InstallError, Side } from '@shared/data/cyberwareInstall';
@@ -67,9 +69,18 @@ export function inactiveLabel(s: CyberwareState, parentDestroyed = false): strin
   }
 }
 
-/** Cybertech repair DV/time from the row's price category (Item Repair, PDF p.480); shown, never rolled. */
-export function repairHintLine(row: { item_name: unknown; item_data: unknown; purchase_price: unknown }): string {
-  return `Repair: ${formatRepairHint(repairHintForCost(cyberwareRepairCost(row)), 'Cybertech')}; not rolled here.`;
+/** Marking destroyed and repairing belong to play: a library character has no campaign. */
+export const NEEDS_CAMPAIGN = 'Only for a character in a campaign';
+
+/** #495: the open repair of a destroyed row, or the check that would start one, or why there is none. */
+export function repairHintLine(
+  row: { item_name: string; item_data: string; purchase_price: number | null }, catalogItem: object | undefined, table: readonly ItemRepairRow[],
+): string {
+  const data = parseJsonObject(row.item_data);
+  const job = readRepairJob(data);
+  if (job) return `Being repaired: ${hoursText(job.hours)} left${job.failed ? ' (the check failed)' : ''}. Time passes in the Combat window, Repair tab.`;
+  const found = repairRule(repairCost({ ...row, item_data: data }, catalogItem), table);
+  return 'problem' in found ? found.problem : `Repair: ${repairRuleText({ skill: REPAIR_SKILL.cyberware, rule: found.rule })}`;
 }
 
 /** "k of N destroyed" for a pooled parent when some, but not all, owners are destroyed; else null. */

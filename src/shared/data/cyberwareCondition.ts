@@ -10,7 +10,6 @@
  * must be repaired), ~p.885 (a Critical Injury to a cyber body section applies its Effect; it never destroys it).
  */
 import { canonicalCyberwareName } from '../utils/cyberware.js';
-import { validCost } from './catalogGuards.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 
 export const CYBERWARE_DESTROYED_KEY = 'destroyed';
@@ -76,16 +75,4 @@ export function activeInjuryFoundations(injuries: unknown): Map<string, string[]
     out.set(entry.foundation, list);
   }
   return out;
-}
-
-/**
- * Cost that sets the repair price category: medical-grade 50eb, else the row's own `item_data.cost`, else
- * `purchase_price`; null when none is a valid cost.
- */
-export function cyberwareRepairCost(row: { item_name: unknown; item_data: unknown; purchase_price: unknown }): number | null {
-  if (isMedicalGradeRow(row.item_name, row.item_data)) return MEDICAL_GRADE_COST;
-  const cost = ownValue(asObject(row.item_data), 'cost');
-  if (validCost(cost)) return cost;
-  if (validCost(row.purchase_price)) return row.purchase_price;
-  return null;
 }

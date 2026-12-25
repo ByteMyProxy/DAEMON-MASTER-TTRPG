@@ -13,6 +13,7 @@ import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS } from '../../shared/
 import type { CprStat } from '../../shared/combat/combatants.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
+import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 
 const router = Router();
@@ -158,7 +159,7 @@ function parseLuck(body: unknown): number {
 }
 
 /** The routes that take Luck; every other one of this router refuses it (a Death Save, damage, a drone's attack), never drops it silently. */
-const LUCK_PATHS = /^\/(?:roll|attack|encounter\/[^/]+\/initiative)\/?$/i;
+const LUCK_PATHS = /^\/(?:roll|attack|repair|encounter\/[^/]+\/initiative)\/?$/i;
 router.use((req: Request, _res: Response, next: NextFunction) => {
   try {
     if (!LUCK_PATHS.test(req.path) && parseLuck(req.body) > 0) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
@@ -543,12 +544,12 @@ router.post('/rest', async (req: Request, res: Response, next: NextFunction) => 
   }
 });
 
-// POST /pass-time - Hours pass outside combat and the NET (#567): cyberdeck installs get done
+// POST /pass-time - Hours pass outside combat and the NET (#567): cyberdeck installs and repairs (#495) get done
 router.post('/pass-time', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { campaign_id, hours } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
-    const validHours = validateIntIn(hours, 1, 24, 'hours must be an integer from 1 to 24');
+    const validHours = validateIntIn(hours, 1, PASS_HOURS_MAX, REPAIR_ERRORS.HOURS);
     res.json(await (req as ServiceRequest).services.combatService.passTime(validCampaignId, validHours));
   } catch (error) {
     next(error);
@@ -578,44 +579,37 @@ router.post('/stabilize', async (req: Request, res: Response, next: NextFunction
   }
 });
 
-// 6. POST /repair-armor - Repair armor
-router.post('/repair-armor', async (req: Request, res: Response, next: NextFunction) => {
+// 6. POST /repair - Start repairing one damaged item (#495, Core Rulebook PDF p.141-143): a TECH check against the DV of its Price
+// Category, rolled now; the hours pass with /pass-time or /rest. The character does it (own TECH and skill, read here, Luck
+// allowed), or somebody else (`actor_tech` and `skill_level`). A foreign or unknown row and a campaign without a character
+// row -> 404 'Inventory item'.
+router.post('/repair', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, location, amount } = req.body as Record<string, unknown>;
-
+    const { campaign_id, inventory_id, skill, actor_tech, skill_level } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
-    const validLocation = validateLocation(location);
-
-    // #270: SP is whole points; an integer 1-50 (MAX_ARMOR_SP)
-    let validAmount = 1;
-    if (amount !== undefined) {
-      validAmount = validateIntIn(amount, 1, 50, DAMAGE_ROUTE_ERRORS.REPAIR_AMOUNT);
-    }
-
-    const result = await svc.combatService.repairArmor(validCampaignId, validLocation, validAmount);
-
+    const inventoryId = validateInventoryId(inventory_id);
+    const validSkill = skill === undefined ? undefined : validateOneOf(skill, REPAIR_SKILLS, REPAIR_ERRORS.WRONG_SKILL);
+    if ((actor_tech === undefined) !== (skill_level === undefined)) throw new ValidationError(REPAIR_ERRORS.HELPER);
+    const helper = actor_tech === undefined ? undefined : {
+      tech: validateIntIn(actor_tech, 1, 20, REPAIR_ERRORS.HELPER), level: validateIntIn(skill_level, 0, 10, REPAIR_ERRORS.HELPER),
+    };
+    const luck = parseLuck(req.body);
+    if (helper && luck > 0) throw new ValidationError(REPAIR_ERRORS.HELPER_LUCK);
+    const terms = parseModifiers(req.body as Record<string, unknown>, svc);
+    const result = await svc.combatService.repair(validCampaignId, { inventoryId, skill: validSkill, helper, terms, luck });
+    if (luck > 0) await mirrorSheet(svc, validCampaignId);
     res.json(result);
   } catch (error) {
     next(error);
   }
 });
 
-// 6b. POST /repair-shield - Repair one owned shield to max HP (Core Rulebook PDF p.723, p.480 Item Repair).
-// Reads only campaign_id and inventory_id; any HP/amount in the body is ignored. A foreign row, an unknown
-// row and a campaign without a campaign character all return 404 'Inventory item' (unlike interpose's 400
-// 'No shield equipped', which targets "the equipped shield" rather than a named row).
-router.post('/repair-shield', async (req: Request, res: Response, next: NextFunction) => {
+// 6b. POST /repair/cancel - Stop an open repair; the hours spent are lost.
+router.post('/repair/cancel', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const svc = (req as ServiceRequest).services;
     const { campaign_id, inventory_id } = req.body as Record<string, unknown>;
-
-    const validCampaignId = validateCampaignId(campaign_id);
-    const validInventoryId = validateInventoryId(inventory_id);
-
-    const result = await svc.combatService.repairShield(validCampaignId, validInventoryId);
-
-    res.json(result);
+    res.json(await (req as ServiceRequest).services.combatService.cancelRepair(validateCampaignId(campaign_id), validateInventoryId(inventory_id)));
   } catch (error) {
     next(error);
   }

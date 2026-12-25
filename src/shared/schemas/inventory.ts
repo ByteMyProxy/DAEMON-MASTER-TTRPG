@@ -150,7 +150,6 @@ export const validateDeckInstall = ajv.compile({
 });
 export const validateHumanityTherapy = ajv.compile(HumanityTherapySchema);
 export const validateCyberwareDestroy = ajv.compile(CyberwareConditionSchema);
-export const validateCyberwareRepair = ajv.compile(CyberwareConditionSchema);
 export const validateCyberwareMedicalGrade = ajv.compile(CyberwareConditionSchema);
 
 export function formatInventoryValidationErrors(errors: typeof validateCheckout.errors): string {

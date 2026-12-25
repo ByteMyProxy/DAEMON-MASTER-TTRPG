@@ -1,4 +1,4 @@
-// #270 Phase 2 (plan .omc/02_plans/resolved/issue-270.md): inventory-side armor sources, ablation, recovery, repair,
+// #270 Phase 2 (plan .omc/02_plans/resolved/issue-270.md): inventory-side armor sources, ablation, recovery,
 // armor equip slots and wizard armor seeding. Catalog rows are invented [EXAMPLE] data (RTG policy), written with
 // writeSyntheticCore into a fresh dir under this file's DATA_DIR.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -178,24 +178,6 @@ describe('InventoryService armor sources (#270)', () => {
       .run(JSON.stringify({ name: SKIN.name, current_sp: 2 }), skin);
     svc.recoverCyberwareArmor(c, 40);
     expect(data(skin).current_sp).toBe(7);
-  });
-
-  it('every current_sp write is clamped: repairWornArmor floors the amount and caps at max; cyberware is not repaired', () => {
-    const c = insertCharacter();
-    const body = insertRow(c, { row: BODY11, data: { ...BODY11, current_sp: 9 }, equipped: 1, slot: 'body' });
-    const skin = insertRow(c, { category: 'cyberware', row: SKIN, data: { name: SKIN.name, current_sp: 3 }, equipped: 1 });
-    expect(svc.repairWornArmor(c, 'body', 2.5)).toEqual([{ inventory_id: body, name: BODY11.name, sp_before: 9, sp_after: 11 }]);
-    expect(data(body).current_sp).toBe(11);
-    expect(data(skin).current_sp).toBe(3);
-    db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ?')
-      .run(JSON.stringify({ ...BODY11, current_sp: 3 }), body);
-    svc.repairWornArmor(c, 'body', 2.5);
-    expect(data(body).current_sp).toBe(5);
-    svc.repairWornArmor(c, 'body', 99);
-    expect(data(body).current_sp).toBe(11);
-    expect(Number.isInteger(data(body).current_sp)).toBe(true);
-    // a head repair does not touch body armor
-    expect(svc.repairWornArmor(c, 'head', 5)).toEqual([]);
   });
 
   it('checkout never stores a catalog current_sp/head_sp/body_sp; a gone catalog row falls back to the stored sp only', () => {

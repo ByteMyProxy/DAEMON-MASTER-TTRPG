@@ -1,4 +1,4 @@
-// #472: GM chat combat changes go through the server routes (`/damage`, `/heal`, `/repair-armor`), never a client HP
+// #472: GM chat combat changes go through the server routes (`/damage`, `/heal`), never a client HP
 // delta. GM output is untrusted: exact field strings, integer checks, invented caps (1 damage call and 4 `combat.*`
 // calls per message, amounts <= GM_MAX_AMOUNT), fixed texts, and a route refusal shown only when it is one of the
 // shared DAMAGE_ROUTE_ERRORS texts.
@@ -6,7 +6,7 @@ import type { MechanicsBlock } from '@shared/types/chat';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
 import { ATTACK_KINDS } from '@shared/combat/rules';
 import type { AttackKind } from '@shared/combat/rules';
-import type { CombatResult, HealResult, RepairResult } from '@shared/types/combat';
+import type { CombatResult, HealResult } from '@shared/types/combat';
 import { ApiError } from '@/lib/api';
 import { injuryNameText } from '@/lib/damageText';
 
@@ -23,6 +23,7 @@ export const GM_COMBAT_ERRORS = {
 
 export const GM_COMBAT_NOTES = {
   ARMOR_IGNORED: 'Armor loss ignored: the app applies armor ablation',
+  REPAIR_IGNORED: 'Armor repair ignored: a repair is a TECH check in the Combat window',
   DELTA_IGNORED: 'HP and armor changes ignored: the app applies the hit',
   DAMAGE_ON_MISS: 'Damage ignored: the roll missed',
 } as const;
@@ -32,7 +33,7 @@ export const GM_MAX_AMOUNT = 50;
 /** Invented cap on `combat.*` route calls per message. */
 export const GM_MAX_COMBAT_CALLS = 4;
 
-export type GmCombatPath = '/api/game/damage' | '/api/game/heal' | '/api/game/repair-armor';
+export type GmCombatPath = '/api/game/damage' | '/api/game/heal';
 
 export interface GmCombatCall {
   path: GmCombatPath;
@@ -110,9 +111,8 @@ export function planGmCombat(block: MechanicsBlock): { calls: GmCombatCall[]; re
       results.push(refused(GM_COMBAT_ERRORS.TOO_MANY));
       return;
     }
-    const armor = m.field === 'combat.armorHead.current' ? 'head'
-      : m.field === 'combat.armorBody.current' ? 'body' : null;
-    if ((m.field !== 'combat.hp' && armor === null) || m.delta === undefined) {
+    const armor = m.field === 'combat.armorHead.current' || m.field === 'combat.armorBody.current';
+    if ((m.field !== 'combat.hp' && !armor) || m.delta === undefined) {
       results.push(refused(GM_COMBAT_ERRORS.UNKNOWN_FIELD));
       return;
     }
@@ -121,9 +121,8 @@ export function planGmCombat(block: MechanicsBlock): { calls: GmCombatCall[]; re
       results.push(refused(amount));
       return;
     }
-    if (armor !== null) {
-      if (m.delta < 0) results.push(note(GM_COMBAT_NOTES.ARMOR_IGNORED));
-      else calls.push({ path: '/api/game/repair-armor', body: { location: armor, amount } });
+    if (armor) {
+      results.push(note(m.delta < 0 ? GM_COMBAT_NOTES.ARMOR_IGNORED : GM_COMBAT_NOTES.REPAIR_IGNORED));
       return;
     }
     calls.push(m.delta < 0
@@ -135,11 +134,7 @@ export function planGmCombat(block: MechanicsBlock): { calls: GmCombatCall[]; re
 
 const num = (v: unknown): string => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '?');
 
-function appliedText(call: GmCombatCall, res: unknown): string {
-  if (call.path === '/api/game/repair-armor') {
-    const r = (res ?? {}) as Partial<RepairResult>;
-    return `${call.body.location === 'head' ? 'Head' : 'Body'} SP ${num(r.sp_after)}`;
-  }
+function appliedText(res: unknown): string {
   const r = (res ?? {}) as Partial<CombatResult & HealResult>;
   let text = `HP ${num(r.hp_before)} → ${num(r.hp_after)}`;
   const injury = r.critical_injury && typeof r.critical_injury.name === 'string'
@@ -161,7 +156,7 @@ export async function runGmCombat(campaignId: string, calls: GmCombatCall[], pos
   for (const call of calls) {
     try {
       const res = await post(call.path, { campaign_id: campaignId, ...call.body });
-      out.push({ kind: 'applied', text: appliedText(call, res) });
+      out.push({ kind: 'applied', text: appliedText(res) });
     } catch (err) {
       if (err instanceof ApiError && err.status === 429) {
         out.push(refused(GM_COMBAT_ERRORS.RATE_LIMITED));

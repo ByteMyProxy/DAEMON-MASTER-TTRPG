@@ -1,4 +1,4 @@
-// Issue #293 (plan: .omc/02_plans/issue-293.md, Phase 4). inventoryStore actions for destroyed / repair / medical-grade,
+// Issue #293 (plan: .omc/02_plans/issue-293.md, Phase 4). inventoryStore actions for destroyed / medical-grade,
 // with apiClient mocked as in inventoryStore.humanity.test.ts. CHAR = '11111111-1111-4111-8111-111111111111',
 // INV = '22222222-2222-4222-8222-222222222222'.
 import { beforeEach, describe, it, expect, vi } from 'vitest';
@@ -37,16 +37,6 @@ describe('inventoryStore cyberware condition actions (#293)', () => {
     expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/destroy`, {});
     expect(get).toHaveBeenCalledWith(`/api/inventory/${CHAR}/items`);
     expect(get).toHaveBeenCalledWith(`/api/inventory/${CHAR}/balance`);
-  });
-
-  it('repairCyberware posts {} to repair and returns the server answer', async () => {
-    // server { repaired: true, hint: { category:'premium', dv:17, time:'1 Day' } } -> resolved value equal; items refetched
-    const answer = { repaired: true, hint: { category: 'premium', dv: 17, time: '1 Day' } };
-    post.mockResolvedValueOnce(answer);
-    stubFetchInventory(1000);
-    await expect(useInventoryStore.getState().repairCyberware(CHAR, INV)).resolves.toEqual(answer);
-    expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/repair`, {});
-    expect(get).toHaveBeenCalledWith(`/api/inventory/${CHAR}/items`);
   });
 
   it('replaceWithMedicalGrade posts {} to medical-grade and refetches items and balance', async () => {

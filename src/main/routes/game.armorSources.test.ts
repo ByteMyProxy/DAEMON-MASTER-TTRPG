@@ -1,5 +1,5 @@
 // #270 Phase 3 (plan .omc/02_plans/resolved/issue-270.md): with a campaign character, combat-status SP comes from the
-// inventory, so equipping armor through PATCH changes it with no other call; repair-armor repairs the worn row.
+// inventory, so equipping armor through PATCH changes it with no other call.
 // Fixture: synthetic Core catalog (invented rows) in this file's DATA_DIR.
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
@@ -49,7 +49,7 @@ async function campaignWithCharacter(): Promise<{ campaignId: string; characterI
 }
 
 describe('Game API - armor SP from the inventory (#270)', () => {
-  it('PATCH equip changes combat-status SP; repair-armor raises the worn row', async () => {
+  it('PATCH equip changes combat-status SP', async () => {
     const { campaignId, characterId, vest } = await campaignWithCharacter();
 
     let status = await request(app).get(`/api/game/combat-status/${campaignId}`);
@@ -67,15 +67,5 @@ describe('Game API - armor SP from the inventory (#270)', () => {
       { inventory_id: vest, name: SYN_BODY_ARMOR.name, kind: 'worn', covers: ['body'], current: 4, max: 7 },
     ]);
 
-    const repaired = await request(app).post('/api/game/repair-armor').send({ campaign_id: campaignId, location: 'body', amount: 2 });
-    expect(repaired.status).toBe(200);
-    expect(repaired.body).toEqual({ location: 'body', sp_before: 4, sp_after: 6 });
-
-    const bad = await request(app).post('/api/game/repair-armor').send({ campaign_id: campaignId, location: 'body', amount: 0.5 });
-    expect(bad.status).toBe(400);
-    expect(bad.body).toEqual({ error: 'amount must be an integer between 1 and 50' });
-
-    status = await request(app).get(`/api/game/combat-status/${campaignId}`);
-    expect(status.body.armor.body_sp).toEqual({ current: 6, max: 7 });
   });
 });

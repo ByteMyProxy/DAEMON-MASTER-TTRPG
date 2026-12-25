@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
-import { CATALOG_CATEGORIES, type CatalogCategory, type NetArchitectureRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, type CatalogCategory, type ItemRepairRow, type NetArchitectureRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
 import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -1105,6 +1105,14 @@ export class VectorizationService {
           ...rows.filter(isDefenseRow).flatMap(r => chunk(`defense-${meaningNameKey(r.name)}`, `${r.name} (${r.kind} NET Architecture Defense)`,
             [r.description, ...(r.trigger ? [`Default trigger: ${r.trigger}`] : []), r.data])),
         ] });
+      }
+
+      // item-repair (#495): one chunk, a line per Price Category
+      if (want('item-repair')) {
+        const lines = (real('item-repair') as unknown as ItemRepairRow[]).map(r =>
+          `${r.category.replace(/_/g, ' ')}: DV${r.dv}, ${r.hours} hours${r.per_eb === undefined ? '' : ` for every ${r.per_eb}eb of its price`}`);
+        const title = 'Repairing an item: DV and time by its Price Category';
+        cats.push({ name: 'item-repair', items: lines.length === 0 ? [] : [{ id: 'gamedata:item-repair:all', text: [title, ...lines].join('\n'), name: title }] });
       }
 
       return cats;

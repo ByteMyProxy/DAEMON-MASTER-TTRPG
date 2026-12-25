@@ -26,6 +26,7 @@ import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { FireNotice } from '@/components/netrunning/FireNotice';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { DefenseAttack } from '@/components/combat/DefenseAttack';
+import { RepairPanel } from '@/components/combat/RepairPanel';
 import { DefensePanel } from '@/components/netrunning/DefensePanel';
 import { TimedPenaltyNotice } from '@/components/netrunning/TimedPenaltyNotice';
 import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
@@ -42,16 +43,15 @@ import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFr
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '@shared/combat/derivedStats';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
 import type {
-  CombatResult, CombatStatus, EncounterView, HealResult, RepairResult, DeathSaveResult, TreatInjuryResult, RestResult,
-  ShieldRepairResult, StabilizeResult, ClearJamResult,
+  CombatResult, CombatStatus, EncounterView, HealResult, DeathSaveResult, TreatInjuryResult, RestResult,
+  StabilizeResult, ClearJamResult,
 } from '@shared/types/combat';
-import { formatRepairHint } from '@shared/data/shieldRepair';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
-  ATTACK_KIND_LABELS, MAX_REPAIR_AMOUNT, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackKindOptions,
+  ATTACK_KIND_LABELS, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackKindOptions,
   attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
-  getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, parseRepairAmount, poolBreakdown,
+  getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
   npcAttackLine, npcWeaponFor, rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
@@ -333,6 +333,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         modifiers: built.terms, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
       }));
       setLocalResult(result);
+      setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
+      setLocation('body');
       const atk = result.attack;
       const defense = defenseLogText(result);
       setLastResult(
@@ -568,21 +570,6 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
   const [healLoading, setHealLoading] = useState(false);
   const [healError, setHealError] = useState<string | null>(null);
 
-  const [repairLocation, setRepairLocation] = useState<'head' | 'body'>('body');
-  const [repairAmt, setRepairAmt] = useState('');
-  const [repairLoading, setRepairLoading] = useState(false);
-  const [repairError, setRepairError] = useState<string | null>(null);
-
-  // Shield repair (Core Rulebook PDF p.723, p.480): the selection is derived from status.shields, so a
-  // picked id that leaves the list falls back to the equipped (or first) shield.
-  const [pickedShieldId, setPickedShieldId] = useState<string | null>(null);
-  const [shieldRepairLoading, setShieldRepairLoading] = useState(false);
-  const [shieldRepairError, setShieldRepairError] = useState<string | null>(null);
-  const selectedShield = shields.find((s) => s.inventory_id === pickedShieldId) ?? equippedShield ?? shields[0];
-  const selectedShieldHint = selectedShield
-    ? status?.shield_repair?.find((e) => e.inventory_id === selectedShield.inventory_id)?.hint ?? null
-    : null;
-
   const [selectedInjury, setSelectedInjury] = useState(''); // injuryKey: `${body_part}:${name}`
   const [treatKind, setTreatKind] = useState<TreatmentKind>('quick_fix');
   const [treatSkill, setTreatSkill] = useState<HealSkill | ''>('');
@@ -633,6 +620,8 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       }
       await fetchStatus(campaignId);
       setDamageAmt('');
+      setDamageLocation('body');
+      setInterposeShield(false);
     } catch (err) {
       setDamageError(err instanceof Error ? err.message : 'Failed');
     } finally {
@@ -660,46 +649,6 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       setHealError(err instanceof Error ? err.message : 'Failed');
     } finally {
       setHealLoading(false);
-    }
-  };
-
-  const handleRepair = async () => {
-    const parsed = parseRepairAmount(repairAmt);
-    if (parsed === null) {
-      setRepairError(`Enter a whole repair amount from 1 to ${MAX_REPAIR_AMOUNT}, or leave blank for full repair`);
-      return;
-    }
-    setRepairError(null);
-    setRepairLoading(true);
-    try {
-      const body: Record<string, unknown> = { campaign_id: campaignId, location: repairLocation };
-      if (parsed !== undefined) body.amount = parsed;
-      const result = await apiClient.post<RepairResult>('/api/game/repair-armor', body);
-      setLastResult(result, `Repaired ${repairLocation} armor: SP ${result.sp_before} → ${result.sp_after}`);
-      await fetchStatus(campaignId);
-      setRepairAmt('');
-    } catch (err) {
-      setRepairError(err instanceof Error ? err.message : 'Failed');
-    } finally {
-      setRepairLoading(false);
-    }
-  };
-
-  const handleShieldRepair = async () => {
-    if (!selectedShield) return;
-    setShieldRepairError(null);
-    setShieldRepairLoading(true);
-    try {
-      const result = await apiClient.post<ShieldRepairResult>('/api/game/repair-shield', {
-        campaign_id: campaignId,
-        inventory_id: selectedShield.inventory_id,
-      });
-      setLastResult(result, `Repaired ${result.name}: HP ${result.hp_before} → ${result.hp_after}`);
-      await fetchStatus(campaignId);
-    } catch (err) {
-      setShieldRepairError(err instanceof Error ? err.message : 'Failed');
-    } finally {
-      setShieldRepairLoading(false);
     }
   };
 
@@ -755,6 +704,9 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
     try {
       const result = await apiClient.post<RestResult>('/api/game/rest', { campaign_id: campaignId, pushed: restPushed });
       setRestResult(result);
+      setRestPushed(false);
+      const { items, fetchInventory } = useInventoryStore.getState(); // #495: a day of work may have finished a repair
+      if (inventoryCharacterId && items[0]?.character_id === inventoryCharacterId) void fetchInventory(inventoryCharacterId).catch(() => undefined);
       const parts = [`${result.reverted.length} injury effect${result.reverted.length === 1 ? '' : 's'} return`];
       if (result.reopened) parts.push('pushed it: wounds reopened, no healing');
       else parts.push(`healed ${result.healed} HP (${result.hp_before} → ${result.hp_after})`);
@@ -932,56 +884,8 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
               {healError && <p className="text-danger text-sm">{healError}</p>}
             </TabsContent>
 
-            <TabsContent value="repair" className="space-y-2">
-              <div className="flex gap-2 items-center">
-                <Select value={repairLocation} onValueChange={(v) => setRepairLocation(v as 'head' | 'body')}>
-                  <SelectTrigger className="w-28" aria-label="Repair location"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="body">Body</SelectItem>
-                    <SelectItem value="head">Head</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Input
-                  type="number"
-                  min={1}
-                  max={MAX_REPAIR_AMOUNT}
-                  step={1}
-                  value={repairAmt}
-                  onChange={(e) => setRepairAmt(e.target.value)}
-                  placeholder="Amount (blank = full)"
-                  aria-label="Repair amount"
-                  className="flex-1"
-                />
-                <Button onClick={handleRepair} disabled={repairLoading}>
-                  {repairLoading ? '…' : 'Repair'}
-                </Button>
-              </div>
-              {repairError && <p className="text-danger text-sm">{repairError}</p>}
-              {inventoryCharacterId && shields.length > 0 && selectedShield && (
-                <div className="space-y-1 pt-2">
-                  <div className="flex gap-2 items-center">
-                    <span className="text-sm w-14">Shield</span>
-                    <Select value={selectedShield.inventory_id} onValueChange={(v) => setPickedShieldId(v)}>
-                      <SelectTrigger className="flex-1" aria-label="Shield to repair"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {shields.map((s) => (
-                          <SelectItem key={s.inventory_id} value={s.inventory_id}>
-                            {s.name} HP {s.current}/{s.max}{s.current === 0 ? ' destroyed' : ''}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Button
-                      onClick={handleShieldRepair}
-                      disabled={shieldRepairLoading || selectedShield.current === selectedShield.max}
-                    >
-                      {shieldRepairLoading ? '…' : 'Repair shield'}
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{formatRepairHint(selectedShieldHint)}</p>
-                  {shieldRepairError && <p className="text-danger text-sm">{shieldRepairError}</p>}
-                </div>
-              )}
+            <TabsContent value="repair">
+              <RepairPanel campaignId={campaignId} status={status} setLastResult={setLastResult} fetchStatus={fetchStatus} />
             </TabsContent>
 
             <TabsContent value="treat" className="space-y-2">
@@ -1628,7 +1532,8 @@ export function CombatPage() {
     );
   }
 
-  if (loading) return <div className="p-6 text-muted-foreground">Loading combat status…</div>;
+  // Only the first load: a refresh must not unmount the open tab, the typed fields and the result of the last action
+  if (loading && !status) return <div className="p-6 text-muted-foreground">Loading combat status…</div>;
 
   const woundBadge = status ? getWoundBadge(status.hp.current, status.hp.max) : null;
   const hpPct = status ? Math.min(100, (status.hp.current / status.hp.max) * 100) : 0;

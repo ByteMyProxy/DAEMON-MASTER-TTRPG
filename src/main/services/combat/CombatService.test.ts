@@ -191,25 +191,6 @@ describe('CombatService', () => {
     });
   });
 
-  describe('repairArmor', () => {
-    it('repairs armor SP', async () => {
-      const campaign = await createCampaignWithCharacter(40, 11);
-      // First ablate: damage [6,5,4] = 15 vs SP 11 gets through
-      const rng1 = createSeededRng([8, 6, 5, 4]);
-      await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng1);
-      // Repair
-      const result = await service.repairArmor(campaign.id, 'body');
-      expect(result.sp_before).toBe(10);
-      expect(result.sp_after).toBe(11);
-    });
-
-    it('does not exceed max SP', async () => {
-      const campaign = await createCampaignWithCharacter(40, 11);
-      const result = await service.repairArmor(campaign.id, 'body', 5);
-      expect(result.sp_after).toBe(11); // already at max
-    });
-  });
-
   describe('deathSave', () => {
     it('survives when roll + penalty is under BODY', async () => {
       const campaign = await createCampaignWithCharacter(0);

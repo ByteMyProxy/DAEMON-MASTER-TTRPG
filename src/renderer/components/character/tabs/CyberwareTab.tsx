@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { useCatalogStore } from '@/state/catalogStore';
-import { getProgramByName, getCyberware } from '@shared/data/GameDataLoader';
+import { getProgramByName, getCyberware, getItemRepair } from '@shared/data/GameDataLoader';
 import { makeHumanityLossLookup, type CyberpsychosisTier } from '@shared/rules/humanity';
 import type { HlRollResult, TherapyKind } from '@shared/types/humanity';
 import {
@@ -23,6 +23,7 @@ import {
   DESTROYED_INSTALL_TITLE,
   MEDICAL_GRADE_BADGE,
   MEDICAL_GRADE_BUTTON,
+  NEEDS_CAMPAIGN,
   canReplaceWithMedicalGrade,
   destroyConfirmText,
   hostedOptionText,
@@ -34,8 +35,13 @@ import {
   requirementInstallTitle,
   sellLabel,
 } from './cyberwareConditionView';
+import { findCatalogByName } from '../create/compliance';
 import { MEDICAL_GRADE_COST, isMedicalGradeRow } from '@shared/data/cyberwareCondition';
-import { formatRepairHint } from '@shared/data/shieldRepair';
+import { readRepairJob } from '@shared/data/itemRepair';
+import type { RepairResult } from '@shared/types/combat';
+import { apiClient } from '@/lib/api';
+import { repairStartText } from '@/lib/repairText';
+import { useCombatStore } from '@/state/combatStore';
 import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
 import { parseJsonObject } from '@shared/utils/rawObject';
 import {
@@ -419,6 +425,8 @@ function BodySlotPanel({ used, limit }: { used: number; limit: number }) {
 interface CyberwareTabProps {
   character: CyberpunkCharacter;
   characterId?: string;
+  /** The campaign whose own character this is; without one nothing is destroyed or repaired (#495). */
+  campaignId?: string;
   onNavigate?: (tab: ValidTab, category?: string, search?: string, foundation?: string) => void;
   /** Called after an install or therapy changed the character's Humanity (#292), so the page refetches it. */
   onCharacterChanged?: () => void;
@@ -445,10 +453,10 @@ function titleCase(type: string): string {
   return type.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
 }
 
-export function CyberwareTab({ character, characterId, onNavigate, onCharacterChanged, hlActionsEnabled = true }: CyberwareTabProps) {
+export function CyberwareTab({ character, characterId, campaignId, onNavigate, onCharacterChanged, hlActionsEnabled = true }: CyberwareTabProps) {
   const {
     items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, uninstallCyberware,
-    destroyCyberware, repairCyberware, replaceWithMedicalGrade,
+    destroyCyberware, replaceWithMedicalGrade,
   } = useInventoryStore();
   const lookup = useCyberwareLookup();
   const snapshotVersion = useCatalogStore((st) => st.snapshotVersion);
@@ -696,8 +704,10 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
     onCharacterChanged?.();
   });
   const repair = (id: string) => run(async () => {
-    const res = await repairCyberware(characterId!, id);
-    if (res.repaired) setNotice(`${nameOf(id)} repaired. ${formatRepairHint(res.hint, 'Cybertech')}: not rolled here.`);
+    // #495: the character's own check; modifiers, Luck, a helper and the hours are in the Combat window's Repair tab.
+    const res = await apiClient.post<RepairResult>('/api/game/repair', { campaign_id: campaignId!, inventory_id: id, skill: 'Cybertech' });
+    setNotice(repairStartText(res));
+    await Promise.all([fetchInventory(characterId!), useCombatStore.getState().fetchStatus(campaignId!)]);
     onCharacterChanged?.();
   });
   const replaceMedical = (id: string) => run(async () => {
@@ -712,7 +722,19 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
   /** Repair hint for a destroyed inventory row; null for fallback rows (no inventory row). */
   function repairText(id: string): string | null {
     const item = itemById.get(id);
-    return item ? repairHintLine(item) : null;
+    if (!item) return null;
+    if (!campaignId) return `Repair: ${NEEDS_CAMPAIGN.toLowerCase()}`;
+    return repairHintLine(item, findCatalogByName(getCyberware(), item.item_name), getItemRepair());
+  }
+
+  function repairButton(id: string, blocked: boolean): React.ReactNode {
+    const working = readRepairJob(parseJsonObject(itemById.get(id)?.item_data)) !== null;
+    return (
+      <ActionButton
+        label={working ? 'Being repaired' : 'Repair'} disabled={!canAct || !campaignId || blocked || working}
+        title={repairText(id) ?? undefined} onClick={() => void repair(id)}
+      />
+    );
   }
 
   function conditionConfirmFor(s: CyberwareState, origin: 'row' | 'injury'): React.ReactNode {
@@ -746,13 +768,12 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
             <ActionButton
               label="Mark destroyed"
               danger
-              disabled={!canAct || asking}
+              disabled={!canAct || !campaignId || asking}
+              title={campaignId ? undefined : NEEDS_CAMPAIGN}
               onClick={() => setConditionConfirm({ id: s.id, kind: 'destroy', origin: 'row' })}
             />
           )}
-          {s.destroyed && (
-            <ActionButton label="Repair" disabled={!canAct || asking} title={hint ?? undefined} onClick={() => void repair(s.id)} />
-          )}
+          {s.destroyed && repairButton(s.id, asking)}
           {canReplaceWithMedicalGrade(s) && (
             <ActionButton
               label={MEDICAL_GRADE_BUTTON}
@@ -957,9 +978,7 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
       actions = (
         <>
           {installButtons}
-          {s.destroyed && (
-            <ActionButton label="Repair" disabled={!canAct} title={repairText(s.id) ?? undefined} onClick={() => void repair(s.id)} />
-          )}
+          {s.destroyed && repairButton(s.id, false)}
           <ActionButton label={sellLabel(s.destroyed)} disabled={!canAct} onClick={() => void sell(s.id)} />
         </>
       );
@@ -1106,7 +1125,8 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
                         key={t.id}
                         label={t.label}
                         danger
-                        disabled={!canAct || conditionConfirm !== null}
+                        disabled={!canAct || !campaignId || conditionConfirm !== null}
+                        title={campaignId ? undefined : NEEDS_CAMPAIGN}
                         onClick={() => setConditionConfirm({ id: t.id, kind: 'destroy', origin: 'injury' })}
                       />
                     ))}
