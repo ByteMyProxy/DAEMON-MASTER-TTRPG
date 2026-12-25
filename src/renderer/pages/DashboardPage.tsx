@@ -5,13 +5,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
-import { useInventoryStore } from '@/state/inventoryStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
 import { useCharacterChanges } from '@/state/characterStore';
-import { useInventoryRows } from '@/lib/useInventoryRows';
+import { useBalance, useInventoryRows } from '@/lib/useInventoryRows';
 import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
 import { trackerText } from '@/lib/trackers';
 import type { CyberpunkCharacter, CharacterArmor } from '@shared/types/character';
@@ -29,15 +28,11 @@ function getArmorSP(armor: CharacterArmor | undefined): { head: SpPair | null; b
  * never the stale world-state copy. Without a campaign, the character's own armor.
  */
 function CharacterSnapshot({ character, characterId, campaignId }: { character: CyberpunkCharacter; characterId?: string; campaignId?: string }) {
-  const { balance, refreshBalance } = useInventoryStore();
+  const balance = useBalance(characterId);
   const trackers = useCharacterTrackers(character, useInventoryRows(characterId));
   const [combatArmor, setCombatArmor] = useState<{ head: SpPair; body: SpPair } | null>(null);
   const armor = campaignId ? combatArmor : getArmorSP(character.armor);
   const activeInjuries = character.critical_injuries?.filter(ci => !ci.treated) ?? [];
-
-  useEffect(() => {
-    if (characterId) refreshBalance(characterId);
-  }, [characterId, refreshBalance]);
 
   useEffect(() => {
     setCombatArmor(null);

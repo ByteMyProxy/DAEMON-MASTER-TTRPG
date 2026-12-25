@@ -1,11 +1,10 @@
 import { useEffect, useMemo } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { useInventoryStore } from '@/state/inventoryStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useReputationStore } from '@/state/reputationStore';
-import { useInventoryRows } from '@/lib/useInventoryRows';
+import { useBalance, useInventoryRows } from '@/lib/useInventoryRows';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ReputationEvent } from '@shared/types/reputation';
 import { deathSavePenalty } from '@shared/combat/rules';
@@ -28,15 +27,11 @@ interface StatusTabProps {
 const ID_TEXT = 'text-[10px] tracking-[0.14em] uppercase text-[#2a4a5a]';
 
 export function StatusTab({ character, characterId, campaignId, onSheetSaved }: StatusTabProps) {
-  const { balance, refreshBalance } = useInventoryStore();
+  const balance = useBalance(characterId);
   const openWindow = useWindowManagerStore((s) => s.openWindow);
   const injuries = character.critical_injuries;
   const wounds = character.wounds;
   const conditions = character.conditions;
-
-  useEffect(() => {
-    if (characterId) refreshBalance(characterId);
-  }, [characterId, refreshBalance]);
 
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const { rows, status: rowsStatus } = useInventoryRows(characterId);

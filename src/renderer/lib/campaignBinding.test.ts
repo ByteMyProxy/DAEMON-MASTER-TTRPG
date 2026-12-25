@@ -25,6 +25,7 @@ import { WindowContext } from '@/components/layout/WindowFrame';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { HistoryTab } from '@/components/ip/HistoryTab';
 import { CharacterPage } from '@/pages/CharacterPage';
+import { useBalance } from '@/lib/useInventoryRows';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useChatStore } from '@/state/chatStore';
@@ -33,6 +34,7 @@ import { useDiceStore } from '@/state/diceStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
+import { useNpcStore } from '@/state/npcStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { useOnboardingStore } from '@/state/onboardingStore';
@@ -196,6 +198,20 @@ describe('with the sheet of campaign B open, campaign A plays its own character'
 });
 
 describe('a campaign switch', () => {
+  it('takes the reputation, NPCs and combat of the old campaign away, also when the new one cannot be read', async () => {
+    useReputationStore.setState({ status: { base: 7, faction_modifiers: {}, corpo_heat: { level: 8, consequence_tier: 'x' } } as never });
+    useNpcStore.getState().addNpc({ id: 'n', campaign_id: A, name: '[EXAMPLE] Contact' } as never);
+    useCombatStore.setState({ status: { hp: { current: 1, max: 1 } } as never, statusFor: A, encounter: { round: 2, combatants: [], order: [] } as never, combatLog: ['[EXAMPLE] hit'] });
+    useGMContextStore.getState().registerContext('reputation', { base: 7 } as never);
+    api.get.mockRejectedValue(new Error('down'));
+    await activate(B);
+    expect(useReputationStore.getState().status).toBeNull();
+    expect(useNpcStore.getState().npcs).toEqual([]);
+    expect(useCombatStore.getState()).toMatchObject({ status: null, statusFor: null, encounter: null, combatants: [], combatLog: [] });
+    const { reputation, npc } = useGMContextStore.getState().contexts as Record<string, unknown>;
+    expect([reputation, npc]).toEqual([undefined, undefined]);
+  });
+
   it('ends the wait for a reply of the old campaign, also with the chat window closed', async () => {
     useChatStore.setState({ isStreaming: true, streamingContent: '[EXAMPLE]' });
     await activate(B);
@@ -236,6 +252,29 @@ describe('a campaign switch', () => {
     answer({ character: SHEETS[B], campaign_character_id: 'x' });
     await done;
     expect(useCharacterStore.getState().activeCharacter).toBe(SHEETS[B]);
+  });
+
+  it('money or rows changed for one character never show as another one\'s, and the changed one is read again', async () => {
+    const store = () => useInventoryStore.getState();
+    useInventoryStore.setState({ characterId: 'char-b', balance: 5, items: [], transactions: [], wishlist: [] });
+    const patch = (apiClient as unknown as Record<'patch', ReturnType<typeof vi.fn>>).patch;
+    patch.mockResolvedValue({ balance: 900 });
+    api.get.mockImplementation(async (url: string) => (url.endsWith('/balance') ? { balance: url.includes('char-a') ? 900 : 5 } : { items: [], wishlist: [], transactions: [{ id: 't' }] }));
+    api.post.mockResolvedValue({ items: [{ id: 'row-of-a' }], newBalance: 900, uninstalled: [] });
+    await show(createElement(function Money() { return createElement('b', null, String(useBalance('char-a'))); }));
+    const reads = () => api.get.mock.calls.filter(([url]) => url === '/api/inventory/char-a/balance').length;
+    const before = reads();
+    await act(async () => { await store().adjustBalance('char-a', 895, '[EXAMPLE]'); });
+    expect(reads()).toBe(before + 1);
+    expect(container.textContent).toBe('900');
+    await act(async () => {
+      await store().refreshBalance('char-a');
+      await store().fetchTransactions('char-a');
+      await store().checkout('char-a', []);
+      await store().installProgram('char-a', 'p', 'd');
+      await store().uninstallCyberware('char-a', 'c');
+    });
+    expect(store()).toMatchObject({ characterId: 'char-b', balance: 5, items: [], transactions: [] });
   });
 
   it('a late inventory answer does not replace the character opened after it', async () => {

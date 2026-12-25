@@ -229,8 +229,11 @@ describe('combatStore server calls', () => {
 
     it('an encounter answer (or failure) for a campaign that is no longer active is dropped', async () => {
       const shown = viewOf([row('B', 'Shown')]);
-      useCombatStore.getState().applyEncounter(shown);
-      const leave = () => useCampaignStore.setState({ activeCampaign: { id: '99999999-9999-4999-8999-999999999999' } as Campaign });
+      // What the campaign the player went to shows
+      const leave = () => {
+        useCampaignStore.setState({ activeCampaign: { id: '99999999-9999-4999-8999-999999999999' } as Campaign });
+        useCombatStore.getState().applyEncounter(shown);
+      };
       useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as Campaign });
       api.get.mockImplementationOnce(async () => { leave(); return { encounter: viewOf([row('N', 'Late')]) }; });
       await useCombatStore.getState().fetchEncounter(CAMPAIGN);
@@ -244,16 +247,20 @@ describe('combatStore server calls', () => {
   });
 
   describe('the player leaves the campaign during a request (epic #675 final review)', () => {
-    const leave = () => useCampaignStore.setState({ activeCampaign: { id: '99999999-9999-4999-8999-999999999999' } as Campaign });
+    const shown = viewOf([row('B', 'Shown')]);
+    // The campaign the player goes to shows its own encounter and log
+    const leave = () => {
+      useCampaignStore.setState({ activeCampaign: { id: '99999999-9999-4999-8999-999999999999' } as Campaign });
+      store().applyEncounter(shown);
+      useCombatStore.setState({ combatLog: ['kept'] as never });
+    };
     const late = async () => { leave(); return { encounter: viewOf([row('N', 'Late')]), hp: { current: 1, max: 1 } }; };
     const lateFailure = async () => { leave(); throw new ApiError(500, 'Internal server error'); };
-    const shown = viewOf([row('B', 'Shown')]);
     const store = () => useCombatStore.getState();
     beforeEach(() => {
       reset();
-      store().applyEncounter(shown);
-      useCombatStore.setState({ status: null, loading: false, combatLog: ['kept'] as never });
       useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as Campaign });
+      store().applyEncounter(viewOf([row('A', 'Left')]));
     });
     afterEach(() => { useCampaignStore.setState({ activeCampaign: null }); });
 

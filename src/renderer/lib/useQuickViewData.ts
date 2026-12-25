@@ -74,7 +74,7 @@ export function useQuickViewData(campaignId: string | null): { data: QuickViewDa
       useCharacterChanges.subscribe(refresh),
       useCombatStore.subscribe((s, p) => { if (s.status !== p.status) refresh(); }),
       useSessionStore.subscribe((s, p) => { if (s.currentSession?.id !== p.currentSession?.id) refresh(); }),
-      useInventoryStore.subscribe((s, p) => { if (s.items !== p.items || s.balance !== p.balance) refresh(); }),
+      useInventoryStore.subscribe((s, p) => { if (s.items !== p.items || s.balance !== p.balance || s.changes !== p.changes) refresh(); }),
       useCharacterStore.subscribe((s, p) => { if (s.activeCharacter !== p.activeCharacter) refresh(); }),
       usePlayerIpStore.subscribe((s, p) => { if (s.history !== p.history) refresh(); }),
       useReputationStore.subscribe((s, p) => { if (s.status !== p.status) refresh(); }),

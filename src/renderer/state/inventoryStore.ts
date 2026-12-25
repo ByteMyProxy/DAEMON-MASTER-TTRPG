@@ -58,8 +58,10 @@ interface CheckoutLineItem {
 }
 
 interface InventoryState {
-  /** Whose inventory was read last (#498). */
+  /** Whose inventory this is: the character read last (#498). An answer for another character changes nothing here (#742). */
   characterId: string | null;
+  /** Goes up with every change of any character's rows or money made here, for windows that hold their own copy. */
+  changes: number;
   balance: number | null;
   items: InventoryItem[];
   wishlist: WishlistItem[];
@@ -95,8 +97,22 @@ interface InventoryState {
   adjustBalance: (characterId: string, amount: number, description: string, source?: string) => Promise<void>;
 }
 
-export const useInventoryStore = create<InventoryState>((set, get) => ({
+export const useInventoryStore = create<InventoryState>((set, get) => {
+  const holdsOther = (characterId: string) => get().characterId !== null && get().characterId !== characterId;
+  /** Applies the server's answer to a change for `characterId`, unless another character's inventory is held (#742). */
+  const apply = (characterId: string, change: Partial<InventoryState> | ((s: InventoryState) => Partial<InventoryState>)) => {
+    const other = holdsOther(characterId);
+    set((s) => ({ ...(other ? {} : typeof change === 'function' ? change(s) : change), changes: s.changes + 1 }));
+  };
+  /** Reads the rows again after a change, unless another character's inventory was opened meanwhile. */
+  const reread = async (characterId: string) => {
+    if (holdsOther(characterId)) set((s) => ({ changes: s.changes + 1 }));
+    else await get().fetchInventory(characterId);
+  };
+
+  return {
   characterId: null,
+  changes: 0,
   balance: null,
   items: [],
   wishlist: [],
@@ -131,7 +147,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       const res = await apiClient.get<{ balance: number }>(
         `/api/inventory/${encodeURIComponent(characterId)}/balance`
       );
-      set({ balance: res.balance });
+      if (!holdsOther(characterId)) set({ balance: res.balance });
     } catch (err) {
       console.error('[inventoryStore] refreshBalance:', err);
     }
@@ -142,7 +158,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       const res = await apiClient.get<{ transactions: Transaction[] }>(
         `/api/inventory/${encodeURIComponent(characterId)}/transactions`
       );
-      set({ transactions: res.transactions });
+      if (!holdsOther(characterId)) set({ transactions: res.transactions });
     } catch (err) {
       console.error('[inventoryStore] fetchTransactions:', err);
     }
@@ -154,7 +170,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         `/api/inventory/${encodeURIComponent(characterId)}/balance`,
         { amount, description, ...(source ? { source } : {}) }
       );
-      set({ balance: res.balance });
+      apply(characterId, { balance: res.balance });
     } catch (err) {
       console.error('[inventoryStore] adjustBalance:', err);
       throw err;
@@ -167,7 +183,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         `/api/inventory/${encodeURIComponent(characterId)}/checkout`,
         { items: lineItems, source: 'street' }
       );
-      set((state) => ({
+      apply(characterId, (state) => ({
         balance: res.newBalance,
         items: [...state.items, ...res.items],
       }));
@@ -183,7 +199,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         `/api/inventory/${encodeURIComponent(characterId)}/sell`,
         { inventoryId }
       );
-      set((state) => ({
+      apply(characterId, (state) => ({
         balance: res.newBalance,
         items: state.items.filter((i) => i.id !== inventoryId),
       }));
@@ -203,7 +219,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       );
       const { equipped: equippedItem, unequipped } = result;
       const unequippedIds = new Set(unequipped.map((i) => i.id));
-      set((state) => ({
+      apply(characterId, (state) => ({
         items: state.items.map((i) => {
           if (i.id === equippedItem.id) return equippedItem;
           if (unequippedIds.has(i.id)) return unequipped.find((u) => u.id === i.id) ?? i;
@@ -221,14 +237,14 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     const { items } = await apiClient.post<{ items: InventoryItem[] }>(
       `/api/inventory/${encodeURIComponent(characterId)}/programs/${encodeURIComponent(inventoryId)}/install`, { deckId },
     );
-    set({ items });
+    apply(characterId, { items });
   },
 
   uninstallProgram: async (characterId, inventoryId) => {
     const { items } = await apiClient.post<{ items: InventoryItem[] }>(
       `/api/inventory/${encodeURIComponent(characterId)}/programs/${encodeURIComponent(inventoryId)}/uninstall`, {},
     );
-    set({ items });
+    apply(characterId, { items });
   },
 
   hlRoll: async (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => {
@@ -263,7 +279,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       console.error('[inventoryStore] installCyberware:', err);
       throw err;
     }
-    await get().fetchInventory(characterId);
+    await reread(characterId);
     return res.humanity;
   },
 
@@ -278,8 +294,8 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       console.error('[inventoryStore] therapy:', err);
       throw err;
     }
-    set({ balance: res.balance });
-    await get().fetchInventory(characterId);
+    apply(characterId, { balance: res.balance });
+    await reread(characterId);
     return res;
   },
 
@@ -293,7 +309,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       console.error('[inventoryStore] uninstallCyberware:', err);
       throw err;
     }
-    await get().fetchInventory(characterId);
+    await reread(characterId);
   },
 
   destroyCyberware: async (characterId: string, inventoryId: string) => {
@@ -307,7 +323,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       console.error('[inventoryStore] destroyCyberware:', err);
       throw err;
     }
-    await get().fetchInventory(characterId);
+    await reread(characterId);
     return res;
   },
 
@@ -322,8 +338,8 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       console.error('[inventoryStore] replaceWithMedicalGrade:', err);
       throw err;
     }
-    set({ balance: res.balance });
-    await get().fetchInventory(characterId);
+    apply(characterId, { balance: res.balance });
+    await reread(characterId);
     return res;
   },
 
@@ -333,7 +349,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
         `/api/inventory/${encodeURIComponent(characterId)}/wishlist`,
         { itemKey }
       );
-      set((state) => ({
+      apply(characterId, (state) => ({
         wishlist: state.wishlist.some((w) => w.item_key === itemKey)
           ? state.wishlist
           : [...state.wishlist, item],
@@ -349,7 +365,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       await apiClient.delete(
         `/api/inventory/${encodeURIComponent(characterId)}/wishlist/${encodeURIComponent(wishlistId)}`
       );
-      set((state) => ({
+      apply(characterId, (state) => ({
         wishlist: state.wishlist.filter((w) => w.id !== wishlistId),
       }));
     } catch (err) {
@@ -357,7 +373,8 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       throw err;
     }
   },
-}));
+  };
+});
 
 /** After something outside a sheet changed this character's rows (time passed, a repair, an item gift): reads them again only when this store holds them. Never rejects. */
 export async function refreshInventoryOf(characterId: string | null | undefined): Promise<void> {
