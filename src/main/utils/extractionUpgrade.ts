@@ -2,6 +2,7 @@ import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, t
 import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
+import { hasBaseGuidance } from '../services/skillText.js';
 import { CORE_FASHION_STYLES, COSTED_CATEGORIES, canonicalCyberarmDeckName } from '../services/extractorRules.js';
 
 /** #475: a stored weapon `damage` that is not plain dice (bounded, anchored). */
@@ -58,6 +59,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   when it has rows and none has the kind `active` (#582, UPGRADE_VERSION 13) or `price-floors` (#585, UPGRADE_VERSION
  *   14). No LLM call.
  * - `item-repair` (Core Rulebook only) when the metadata has no own entry for it (#495, UPGRADE_VERSION 15). No LLM call.
+ * - `skills` (Core Rulebook only) when fewer than half of its rows say what each Base level can do (#499, UPGRADE_VERSION
+ *   16: descriptions came from the book's short list).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -103,6 +106,9 @@ export function upgradeCategories(
     needs.add('role-templates');
   }
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'item-repair')) needs.add('item-repair');
+  const skills = rows('skills').filter(isRecord);
+  const complete = skills.filter(r => { const d = own(r, 'description'); return typeof d === 'string' && hasBaseGuidance(d); });
+  if (sourceName === CORE_SLUG && skills.length > 0 && complete.length * 2 < skills.length) needs.add('skills');
   const net = rows('net-architecture');
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'net-architecture')
     || (net.length > 0 && !['active', 'price-floors'].every(kind => net.some(r => isRecord(r) && own(r, 'kind') === kind))))) needs.add('net-architecture');

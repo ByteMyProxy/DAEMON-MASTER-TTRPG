@@ -89,6 +89,7 @@ import {
 import { parseRoleTemplates } from './roleTemplates.js';
 import { parseNetArchitectureTables } from './netTables.js';
 import { parseItemRepair } from './repairTable.js';
+import { SKILL_TEXT_MAX_CHARS, parseSkillTexts, skillTextKey } from './skillText.js';
 import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 
 export type ValidCategory = CatalogCategory;
@@ -589,7 +590,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 15;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair
+export const UPGRADE_VERSION = 16;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1357,7 +1358,7 @@ const SKILL_SCHEMA = {
     name: { type: 'string', minLength: 1, maxLength: 200 },
     stat: { type: 'string', enum: [...CHARACTER_STATS] },
     category: { type: 'string', enum: [...SKILL_CATEGORIES] },
-    description: { type: 'string', minLength: 1, maxLength: 2000 },
+    description: { type: 'string', minLength: 1, maxLength: SKILL_TEXT_MAX_CHARS },
     cost_multiplier: { type: 'integer', enum: [1, 2] },
   },
   additionalProperties: false,
@@ -1640,6 +1641,15 @@ export function outageKeptStatus(snapshot: Pick<ExpansionSnapshot, 'items' | 'me
   return partial ? 'extraction_failed' : 'extraction_complete';
 }
 
+/**
+ * #499: the book lists a skill twice, briefly and in full. The first row stays; a later one gives only its description,
+ * when that is longer and still fits the schema.
+ */
+function withLongerDescription(kept: Record<string, unknown>, later: Record<string, unknown>): Record<string, unknown> {
+  const usable = (v: unknown): number => (typeof v === 'string' && v.length <= SKILL_TEXT_MAX_CHARS ? v.trim().length : 0);
+  return usable(later.description) > usable(kept.description) ? { ...kept, description: later.description } : kept;
+}
+
 interface CategoryResult {
   metadata: ExtractionCategoryMetadata;
   items: unknown[];
@@ -1647,6 +1657,8 @@ interface CategoryResult {
   tableOwned?: true;
   /** #476 R-A6: in memory only (never written): the run's Fashion Trend map, reused by gear routing and the retry. */
   fashionTrend?: ReadonlyMap<string, readonly string[]>;
+  /** #499: in memory only: the skill texts read from the whole book, reused by the retry. */
+  skillTexts?: ReadonlyMap<string, string>;
   /** #665: in memory only: the services and entertainment rows the gear table pass skipped, shared with the retry. */
   servicesDrops?: ServicesDrops;
 }
@@ -1905,7 +1917,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   stat: 'INT' | 'REF' | 'DEX' | 'TECH' | 'COOL' | 'WILL' | 'LUCK' | 'MOVE' | 'BODY' | 'EMP'; // STAT after the dot leader
   category: 'awareness' | 'body' | 'control' | 'education' | 'fighting' | 'performance' | 'ranged_weapon' | 'social' | 'technique';
   // category = the "<Category> Skills" heading the entry is listed under (e.g. "Ranged Weapon Skills" -> ranged_weapon)
-  description: string;   // The skill's description text
+  description: string;   // What the skill covers and, where the entry prints it, what each Base level can do (at most 2000 characters)
 }`,
   'critical-injuries': `interface CriticalInjury {
   name: string;          // "Injury" column
@@ -2640,7 +2652,8 @@ export class GameDataExtractor {
               const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
               const retry = await this.extractCategory(cat, context, sourceName, capFor(cat), undefined, llmRun,
                 cat === 'fashion' ? (catResults.fashion?.fashionTrend ?? new Map()) : undefined,
-                cat === 'gear' ? catResults.gear?.servicesDrops : undefined);
+                cat === 'gear' ? catResults.gear?.servicesDrops : undefined,
+                cat === 'skills' ? catResults.skills?.skillTexts : undefined);
               if (cat === 'lifepath' && sourceName === CORE_SLUG) {
                 catResults[cat] = mergeCoreLifepathRetry(catResults[cat]!, retry);
                 catResults[cat]!.metadata.auto_retried = true;
@@ -3717,6 +3730,8 @@ export class GameDataExtractor {
     fashionTrendIn?: ReadonlyMap<string, readonly string[]>,
     // #665: gear only: the first pass's skipped services rows; the retry skips the same names and adds to the map.
     servicesIn?: ServicesDrops,
+    // #499: the skill texts of this run's first skills pass (the retry sees only parts of the book).
+    skillTextsIn?: ReadonlyMap<string, string>,
   ): Promise<CategoryResult> {
     // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
     const evidenceCategory = isEvidenceCategory(category);
@@ -3731,6 +3746,8 @@ export class GameDataExtractor {
     // #468: situational modifiers read their two-column table in code (never parseTableItems); a complete parse needs
     // no LLM pass, an incomplete one sends the evidence chunks to the LLM.
     const situationalTable = category === 'situational-modifiers' && evidence ? parseSituationalModifierTable(markdown) : undefined;
+    // #499: each skill's own text from the book's full skill list; it wins over the LLM's description below.
+    const skillTexts = category === 'skills' ? (skillTextsIn ?? (evidence ? parseSkillTexts(markdown) : new Map<string, string>())) : undefined;
     const servicesDrops: ServicesDrops | undefined = category === 'gear' ? (servicesIn ?? new Map()) : undefined;
     let tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
@@ -3855,13 +3872,16 @@ export class GameDataExtractor {
 
     // Deduplicate LLM results by dedupKey (precedence key for skills/injuries/lifepath/programs, else the #357 meaning key);
     // items without a usable key (object-valued key parts, missing name) are dropped.
-    const seen = new Set<string>();
-    const llmDeduplicated: unknown[] = [];
+    const seen = new Map<string, number>();
+    const llmDeduplicated: Record<string, unknown>[] = [];
     for (const item of rawItems) {
       const key = dedupKey(category, item);
-      if (key && !seen.has(key)) {
-        seen.add(key);
-        llmDeduplicated.push(item);
+      if (!key) continue;
+      const at = seen.get(key);
+      if (at === undefined) {
+        seen.set(key, llmDeduplicated.push(item) - 1);
+      } else if (category === 'skills') {
+        llmDeduplicated[at] = withLongerDescription(llmDeduplicated[at], item);
       }
     }
 
@@ -3887,6 +3907,10 @@ export class GameDataExtractor {
     const llmRows = category === 'weapons' ? llmDeduplicated.map(stripLlmWeaponFacts)
       : category === 'vehicles' || category === 'programs' || category === 'gear'
         ? llmDeduplicated.map(r => stripLlmTableFacts(category, r))
+        : skillTexts ? llmDeduplicated.map(r => {
+          const text = typeof r.name === 'string' ? skillTexts.get(skillTextKey(r.name)) : undefined;
+          return text === undefined ? r : { ...r, description: text };
+        })
         : llmDeduplicated;
     const { merged: deduplicated, tableOnlyCount, truncatedCount } =
       this.mergeTableAndLlmItems(tableItems, llmRows, maxItemsPerCategory, mergeOptions);
@@ -4015,6 +4039,7 @@ export class GameDataExtractor {
       ...(fashionMatrix?.complete === true ? { tableOwned: true as const } : {}),
       ...(fashionTrend && fashionTrend.size > 0 ? { fashionTrend } : {}),
       ...(servicesDrops ? { servicesDrops } : {}),
+      ...(skillTexts ? { skillTexts } : {}),
     };
   }
 

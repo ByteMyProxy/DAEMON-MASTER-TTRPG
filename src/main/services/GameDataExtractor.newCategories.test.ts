@@ -277,6 +277,46 @@ describe('skills', () => {
     expect(written.skills[0]).toMatchObject({ name: 'Concentration', stat: 'WILL', category: 'awareness', cost_multiplier: 1 });
   });
 
+  describe('descriptions (#499)', () => {
+    const FOUR = [['Glow Reading', 'INT', 'awareness'], ['Lift', 'BODY', 'body'], ['Old Songs', 'INT', 'education'], ['Small Talk', 'EMP', 'social']];
+    const full = (n: string) => `[EXAMPLE] ${n} covers sample work. At a Base 10 it is new. At a Base 14 it is good. At a Base 18 it is a legend.`;
+    const doc = (cut?: string) => FOUR.map(([n, stat, cat]) => `## ${cat} Skills\n## ${n} ..... ${stat}\n${n === cut ? full(n).slice(0, 90) : full(n)}`).join('\n');
+    const short = () => FOUR.map(([n, stat, cat]) => skill(n, stat, cat, { description: `Short ${n}.` }));
+
+    it('Awareness, Body, Education and Social rows keep category, STAT and the printed description', async () => {
+      const { written } = await run(doc(), cat => (cat === 'skills' ? short() : []));
+      expect((written.skills as any[]).map(s => [s.name, s.stat, s.category, s.description])).toEqual(FOUR.map(([n, stat, cat]) => [n, stat, cat, full(n)]));
+    });
+
+    it('an entry that is not whole in the book keeps the extracted text', async () => {
+      const { written } = await run(doc('Lift'), cat => (cat === 'skills' ? short() : []));
+      expect((written.skills as any[]).map(s => s.description)).toEqual([full('Glow Reading'), 'Short Lift.', full('Old Songs'), full('Small Talk')]);
+    });
+
+    it('the printed text also saves a row whose extracted description is missing or over the limit', async () => {
+      const rows = [undefined, '', 'x'.repeat(2001), 5].map((description, i) => skill(FOUR[i][0], FOUR[i][1], FOUR[i][2], { description }));
+      const { written } = await run(doc(), cat => (cat === 'skills' ? rows : []));
+      expect((written.skills as any[]).map(s => s.description)).toEqual(FOUR.map(([n]) => full(n)));
+    });
+
+    it('a retry uses the texts of the whole book, not of the parts it is sent', async () => {
+      // the text sits further from its heading than the lines a retry is sent
+      const far = doc().split('\n').flatMap(l => (l.includes('.....') ? [l, ...Array(60).fill('BY A. SAMPLE')] : [l])).join('\n');
+      let calls = 0;
+      const { written } = await run(far, cat => (cat === 'skills' && calls++ > 0 ? short() : []));
+      expect(written.extraction_metadata.skills).toMatchObject({ status: 'success', auto_retried: true });
+      expect((written.skills as any[]).map(s => s.description)).toEqual(FOUR.map(([n]) => full(n)));
+    });
+
+    it('of two extracted copies the longer description is kept, never one over the limit; the first row decides the rest', async () => {
+      const twice = (first: string, second: string) => run(SKILL_DOC, cat => (cat === 'skills'
+        ? [skill('Brawling', 'DEX', 'fighting', { description: first }), skill('Brawling', 'BODY', 'body', { description: second })] : []));
+      expect((await twice('Short.', 'A longer text.')).written.skills).toMatchObject([{ stat: 'DEX', category: 'fighting', description: 'A longer text.' }]);
+      expect((await twice('Short.', 'x'.repeat(2001))).written.skills).toMatchObject([{ description: 'Short.' }]);
+      expect((await twice('x'.repeat(2001), 'Short.')).written.skills).toMatchObject([{ description: 'Short.' }]);
+    });
+  });
+
   it('Core Rulebook with fewer than 66 skills gets incomplete_reason; a supplement does not', async () => {
     const core = await run(SKILL_DOC, cat => (cat === 'skills' ? [skill('Brawling')] : []), CORE_STAGING_PATH);
     expect(core.written.extraction_metadata.skills.incomplete_reason).toEqual(expect.any(String));

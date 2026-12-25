@@ -202,8 +202,12 @@ export const SYN_SKILL_X2 = {
   name: 'Zero-G Grappling', stat: 'DEX', category: 'fighting', description: 'A synthetic (x2) skill.', cost_multiplier: 2,
 };
 export const SYN_SKILL_X1 = {
-  name: 'Signal Reading', stat: 'INT', category: 'awareness', description: 'A synthetic ordinary skill.',
+  name: 'Signal Reading', stat: 'INT', category: 'awareness', description: 'A synthetic ordinary skill. At a Base 10 it is new. At a Base 14 it is good. At a Base 18 it is a legend.',
 };
+/** #499: one more per category whose linked STAT differs from the ones above. */
+export const SYN_SKILL_BODY = { name: 'Crate Hauling', stat: 'BODY', category: 'body', description: 'A synthetic body skill.' };
+export const SYN_SKILL_EDUCATION = { name: 'Tide Tables', stat: 'INT', category: 'education', description: 'A synthetic education skill.' };
+export const SYN_SKILL_SOCIAL = { name: 'Small Talk', stat: 'EMP', category: 'social', description: 'A synthetic social skill.' };
 
 // ── the rest ─────────────────────────────────────────────────────────────────
 export const SYN_GEAR = {
@@ -358,7 +362,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
     ...ICE_TYPES.map(t => SYN_ICE[t]),
   ],
   vehicles: [SYN_VEHICLE],
-  skills: [SYN_SKILL_X2, SYN_SKILL_X1],
+  skills: [SYN_SKILL_X2, SYN_SKILL_X1, SYN_SKILL_BODY, SYN_SKILL_EDUCATION, SYN_SKILL_SOCIAL],
   'critical-injuries': [...SYN_INJURIES_BODY, ...SYN_INJURIES_HEAD],
   ammunition: [SYN_AMMO],
   'weapon-attachments': [SYN_ATTACHMENT],

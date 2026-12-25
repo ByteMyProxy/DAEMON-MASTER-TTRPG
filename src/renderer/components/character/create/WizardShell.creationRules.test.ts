@@ -99,10 +99,11 @@ describe('WizardShell creation limits (#480)', () => {
   it('the free language goes 4, 5, 6 and back to 4, no further', async () => {
     await mount();
     await dot(2);
-    const row = () => [...content().querySelectorAll('.group')].find((r) => r.textContent!.includes(LANGUAGE)) as HTMLElement;
+    const button = (label: string) => content().querySelector<HTMLButtonElement>(`button[aria-label="${label} ${LANGUAGE}"]`)!;
+    const row = () => button('Raise')?.parentElement!.parentElement as HTMLElement;
     const level = () => row().querySelector('.text-neon-cyan.font-bold')!.textContent;
-    const minus = () => row().querySelectorAll('button')[0];
-    const plus = () => row().querySelectorAll('button')[1];
+    const minus = () => button('Lower');
+    const plus = () => button('Raise');
     if (!row()) for (const b of [...content().querySelectorAll('button')].filter((x) => /Education|Uncategor|Other/i.test(x.textContent!))) await click(b);
     expect(level()).toBe('4');
     expect(minus().disabled).toBe(true);
