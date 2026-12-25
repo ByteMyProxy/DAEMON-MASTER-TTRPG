@@ -15,6 +15,12 @@ async function createCampaign(): Promise<string> {
   return res.body.id as string;
 }
 
+async function startSession(campaignId: string): Promise<string> {
+  const res = await request(app).post('/api/sessions/start').send({ campaign_id: campaignId });
+  expect(res.status).toBe(201);
+  return res.body.id as string;
+}
+
 function insertCharacter(campaignId: string, ip = 0): void {
   const charId = randomUUID();
   const now = new Date().toISOString();
@@ -66,7 +72,7 @@ describe('IP API - UUID validation', () => {
 describe('IP API - POST /moments', () => {
   it('creates a moment and returns 201', async () => {
     const campaignId = await createCampaign();
-    const sessionId = randomUUID();
+    const sessionId = await startSession(campaignId);
     const res = await request(app)
       .post(`/api/campaigns/${campaignId}/ip/moments`)
       .send({ session_id: sessionId, playstyle: 'warrior', tier: 30, note: 'Took down two Maelstrom gangers solo' });
@@ -123,7 +129,7 @@ describe('IP API - GET /moments', () => {
 
   it('returns moments for the correct session', async () => {
     const campaignId = await createCampaign();
-    const sessionId = randomUUID();
+    const sessionId = await startSession(campaignId);
     await request(app)
       .post(`/api/campaigns/${campaignId}/ip/moments`)
       .send({ session_id: sessionId, playstyle: 'roleplayer', tier: 40, note: 'Convinced corp exec to defect' });
@@ -149,7 +155,7 @@ describe('IP API - POST /award', () => {
   it('records award and updates character ip balance', async () => {
     const campaignId = await createCampaign();
     insertCharacter(campaignId, 0);
-    const sessionId = randomUUID();
+    const sessionId = await startSession(campaignId);
     const res = await request(app)
       .post(`/api/campaigns/${campaignId}/ip/award`)
       .send({ session_id: sessionId, total_ip: 60, warrior_ip: 40, group_ip: 20, notes: 'Great session' });
@@ -168,7 +174,7 @@ describe('IP API - POST /award', () => {
     const campaignId = await createCampaign();
     const res = await request(app)
       .post(`/api/campaigns/${campaignId}/ip/award`)
-      .send({ session_id: randomUUID(), total_ip: 20 });
+      .send({ session_id: await startSession(campaignId), total_ip: 20 });
     expect(res.status).toBe(404);
   });
 
@@ -196,7 +202,7 @@ describe('IP API - POST /spend', () => {
     const campaignId = await createCampaign();
     insertCharacter(campaignId, 100);
     // Award first so history has an earn record, then spend
-    const sessionId = randomUUID();
+    const sessionId = await startSession(campaignId);
     await request(app)
       .post(`/api/campaigns/${campaignId}/ip/award`)
       .send({ session_id: sessionId, total_ip: 100 });
@@ -328,4 +334,28 @@ describe('IP API - POST /name-skill', () => {
     }
     expect((await nameSkill(id, { skill_name: 'Science', specialisation: 'Biology' })).status).toBe(404);
   });
+});
+
+it('refuses a session of another campaign for a moment and an award', async () => {
+  const campaignId = await createCampaign();
+  insertCharacter(campaignId, 5);
+  const foreign = await startSession(await createCampaign());
+  const moment = await request(app).post(`/api/campaigns/${campaignId}/ip/moments`)
+    .send({ session_id: foreign, playstyle: 'warrior', tier: 30, note: 'test' });
+  const award = await request(app).post(`/api/campaigns/${campaignId}/ip/award`).send({ session_id: foreign, total_ip: 20 });
+  expect([moment.status, award.status]).toEqual([400, 400]);
+  const row = db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string };
+  expect(JSON.parse(row.data).ip).toBe(5);
+});
+
+it('refuses an award that is no whole number from 0 up, and a repeated session_id when moments are read', async () => {
+  const campaignId = await createCampaign();
+  insertCharacter(campaignId, 5);
+  const session_id = await startSession(campaignId);
+  for (const total_ip of [-1, 1.5, 1e9]) {
+    const res = await request(app).post(`/api/campaigns/${campaignId}/ip/award`).send({ session_id, total_ip });
+    expect(res.status).toBe(400);
+  }
+  const res = await request(app).get(`/api/campaigns/${campaignId}/ip/moments?session_id=${session_id}&session_id=${session_id}`);
+  expect(res.status).toBe(400);
 });

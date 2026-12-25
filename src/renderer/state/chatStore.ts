@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { ChatMessage, MessageFeedback } from '@shared/types/chat';
 import { markDispatched } from '@/lib/chatDispatch';
+import { isOtherCampaign } from './activeCampaign';
 
 interface ChatState {
   messages: ChatMessage[];
@@ -35,8 +36,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const data = await res.json() as { messages: ChatMessage[] };
       // Stored history never dispatches its fences (epic #478 audit).
       markDispatched(data.messages.map((m) => m.id));
+      if (isOtherCampaign(campaignId)) return;
       set({ messages: data.messages, error: null });
     } catch (err) {
+      if (isOtherCampaign(campaignId)) return;
       set({ error: err instanceof Error ? err.message : 'Failed to load chat history' });
     }
   },
@@ -90,7 +93,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           if (!event) continue;
           if (event.type === 'chunk' && event.text) {
             fullContent += event.text;
-            set({ streamingContent: fullContent });
+            if (!isOtherCampaign(campaignId)) set({ streamingContent: fullContent });
           } else if (event.type === 'done') {
             messageId = event.messageId ?? null;
           } else if (event.type === 'error') {
@@ -100,6 +103,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
       }
 
+      // The player has moved to another campaign: the reply is stored on the server and shows in its own chat.
+      if (isOtherCampaign(campaignId)) return;
       // Commit the streamed assistant message to the messages array
       const assistantMsg: ChatMessage = {
         id: messageId ?? `streamed-${Date.now()}`,
@@ -117,6 +122,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         lastCommittedId: assistantMsg.id,
       }));
     } catch (err) {
+      if (isOtherCampaign(campaignId)) return;
       set({
         isStreaming: false,
         streamingContent: '',

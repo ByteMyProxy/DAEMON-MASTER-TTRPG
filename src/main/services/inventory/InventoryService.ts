@@ -10,6 +10,10 @@ import {
   cashPaid, creationBudget, creationCharge, creationTotals, exceedsCreationBudget, installedHumanityLoss, kitMissing, linkArmDecks, loadDeck,
   patronInstallMissing, patronSpent, resolveCreationPurchases,
 } from '../../../shared/data/creationPurchases.js';
+import {
+  GM_GRANTED_KEY, GRANT_ERRORS, freeNameFits, grantLookupOrder, readGrant, type GrantRequest, type GrantResult,
+} from '../../../shared/data/gmGrant.js';
+import { isUnpricedKey, unpricedKey } from '../../../shared/data/unpricedKey.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
 import {
   REPAIR_ERRORS, REPAIR_JOB_KEY, REPAIR_SKILL, readRepairJob, repairCost, repairJob, repairRule,
@@ -95,6 +99,47 @@ function assertItemDataCap(json: string): void {
   if (exceedsItemDataCap(json)) {
     throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
   }
+}
+
+/** An item on its way into the inventory. */
+interface ItemLine {
+  key: string;
+  name: string;
+  category: string;
+  itemJson: string;
+  quantity: number;
+  /** Per purchase; null = the catalog has no usable price. */
+  price: number | null;
+  /** One row per unit instead of one row with a quantity. */
+  perUnit: boolean;
+}
+
+const storedPerUnit = (category: string, item: Record<string, unknown>): boolean =>
+  category === 'cyberware' || category === 'weapon-attachments' || (category === 'armor' && isShield(item));
+
+/** The line of a catalog item, as the Market and the GM's gifts store it. Throws the fixed 400s. */
+function catalogLine(
+  key: string, hit: { item: Record<string, unknown>; catalogCategory: string }, quantity: number, ammoType?: string, gmGranted = false,
+): ItemLine {
+  // #476 R-S2: a per-room vehicle is never bought at its flat price (fixed text).
+  assertPurchasable(hit);
+  // SEC: T4 — enforce 4KB cap on the stored item_data JSON (milestone requirement).
+  // current_hp is stripped so a shield always starts at full HP (#286).
+  let itemJson = catalogItemJson(hit.item);
+  // #474: an ammo line is a (row, type) pair; the rounds per purchase come only from the catalog row.
+  if (hit.catalogCategory === 'ammunition') {
+    const rounds = ammoRoundsPerPurchase(hit.item, ammoType);
+    if (rounds === null) throw new ValidationError(AMMO_ERRORS.TYPE);
+    itemJson = JSON.stringify({ ...JSON.parse(itemJson), ammo_type: ammoType, rounds_per_unit: rounds });
+  } else if (ammoType !== undefined) {
+    throw new ValidationError(AMMO_ERRORS.TYPE);
+  }
+  if (gmGranted) itemJson = JSON.stringify({ ...JSON.parse(itemJson), [GM_GRANTED_KEY]: true });
+  assertItemDataCap(itemJson);
+  return {
+    key, name: typeof hit.item.name === 'string' ? hit.item.name : key, category: hit.catalogCategory, itemJson, quantity,
+    price: validCost(hit.item.cost) ? hit.item.cost : null, perUnit: storedPerUnit(hit.catalogCategory, hit.item),
+  };
 }
 
 /** The arms whose Cyberdeck option is among the cyberware taken out. */
@@ -303,34 +348,20 @@ export class InventoryService {
     this.db.getDatabase().transaction(() => {
       // 1. Resolve all items and prices server-side
       let total = 0;
-      const resolved: Array<{ key: string; item: Record<string, unknown>; itemJson: string; catalogCategory: string; quantity: number; cost: number }> = [];
+      const resolved: ItemLine[] = [];
       for (const req of items) {
         const result = this.gameDataService.getItemByKey(req.itemKey);
         if (!result) {
           // SEC (#474 S3): fixed text, the key is never echoed.
           throw new ValidationError('Item not found');
         }
-        // #476 R-S2: a per-room vehicle is never bought at its flat price (fixed text).
-        assertPurchasable(result);
-        // SEC: T4 — enforce 4KB cap on the stored item_data JSON (milestone requirement).
-        // current_hp is stripped so a shield always starts at full HP (#286).
-        let itemJson = catalogItemJson(result.item);
-        // #474: an ammo line is a (row, type) pair; the rounds per purchase come only from the catalog row.
-        if (result.catalogCategory === 'ammunition') {
-          const rounds = ammoRoundsPerPurchase(result.item, req.ammoType);
-          if (rounds === null) throw new ValidationError(AMMO_ERRORS.TYPE);
-          itemJson = JSON.stringify({ ...JSON.parse(itemJson), ammo_type: req.ammoType, rounds_per_unit: rounds });
-        } else if (req.ammoType !== undefined) {
-          throw new ValidationError(AMMO_ERRORS.TYPE);
-        }
-        assertItemDataCap(itemJson);
+        const line = catalogLine(req.itemKey, result, req.quantity, req.ammoType);
         // SEC (S1): never price a checkout from a negative/non-finite catalog cost
-        if (!validCost(result.item.cost)) {
+        if (line.price === null) {
           throw new ValidationError('Invalid item price');
         }
-        const cost = result.item.cost;
-        total += cost * req.quantity;
-        resolved.push({ key: req.itemKey, item: result.item, itemJson, catalogCategory: result.catalogCategory, quantity: req.quantity, cost });
+        total += line.price * req.quantity;
+        resolved.push(line);
       }
 
       // 2. Re-read balance inside the transaction (TOCTOU-safe)
@@ -347,50 +378,92 @@ export class InventoryService {
       ).run(characterId, newBalance, now);
 
       // 4. Insert inventory items.
-      // Cyberware is always inserted as individual quantity=1 rows so each unit
-      // can be independently slotted (e.g. left/right cybereye) and equipped.
-      // Shields likewise get one row per unit so each has its own HP (#286), and so do weapon attachments (#474).
-      const itemIds: string[] = [];
-      for (const r of resolved) {
-        const perUnit = r.catalogCategory === 'cyberware' || r.catalogCategory === 'weapon-attachments' ||
-          (r.catalogCategory === 'armor' && isShield(r.item));
-        const insertCount = perUnit ? r.quantity : 1;
-        const unitQuantity = perUnit ? 1 : r.quantity;
-        const itemData = r.itemJson;
-        const itemName = typeof r.item.name === 'string' ? r.item.name : r.key;
-
-        for (let u = 0; u < insertCount; u++) {
-          const id = uuidv4();
-          itemIds.push(id);
-          const row: InventoryItem = {
-            id,
-            character_id: characterId,
-            item_key: r.key,
-            item_name: itemName,
-            item_category: r.catalogCategory,
-            item_data: itemData,
-            quantity: unitQuantity,
-            purchase_price: r.cost,
-            acquired_at: now,
-            equipped: 0,
-            slot: null,
-          };
-          this.db.getDatabase().prepare(`
-            INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(row.id, row.character_id, row.item_key, row.item_name, row.item_category, row.item_data, row.quantity, row.purchase_price, row.acquired_at);
-          insertedItems.push(row);
-        }
-      }
+      insertedItems.push(...this.insertLines(characterId, resolved, now));
 
       // 5. Insert transaction record
       this.db.getDatabase().prepare(`
         INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
         VALUES (?, ?, 'purchase', ?, ?, ?, ?, ?)
-      `).run(uuidv4(), characterId, -total, newBalance, `Purchased ${insertedItems.length} item(s) from ${source}`, JSON.stringify(itemIds), now);
+      `).run(uuidv4(), characterId, -total, newBalance, `Purchased ${insertedItems.length} item(s) from ${source}`, JSON.stringify(insertedItems.map((i) => i.id)), now);
     })();
 
     return { items: insertedItems, newBalance: newBalance! };
+  }
+
+  /**
+   * One row per line. Cyberware is always inserted as individual quantity=1 rows so each unit can be independently slotted
+   * (e.g. left/right cybereye) and equipped. Shields likewise get one row per unit so each has its own HP (#286), and so do
+   * weapon attachments (#474). Runs inside the caller's transaction.
+   */
+  private insertLines(characterId: string, lines: readonly ItemLine[], now: string): InventoryItem[] {
+    const insert = this.db.getDatabase().prepare(`
+      INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    return lines.flatMap((line) => Array.from({ length: line.perUnit ? line.quantity : 1 }, () => {
+      const row: InventoryItem = {
+        id: uuidv4(), character_id: characterId, item_key: line.key, item_name: line.name, item_category: line.category,
+        item_data: line.itemJson, quantity: line.perUnit ? 1 : line.quantity, purchase_price: line.price,
+        acquired_at: now, equipped: 0, slot: null,
+      };
+      insert.run(row.id, row.character_id, row.item_key, row.item_name, row.item_category, row.item_data, row.quantity, row.purchase_price, row.acquired_at);
+      return row;
+    }));
+  }
+
+  /**
+   * #498: items the GM hands over (loot, a gift, a lifted wallet), free of charge. A catalog item keeps its catalog price,
+   * which is what it sells for wherever it came from (FAQ); an item the catalog does not list is stored under an
+   * `unpriced:` key without a price. A refused entry is dropped by itself, the others go in with one transaction.
+   */
+  grantItems(characterId: string, entries: readonly unknown[]): GrantResult[] {
+    return this.db.getDatabase().transaction((): GrantResult[] => {
+      const lines: ItemLine[] = [];
+      const results = entries.map((entry): GrantResult => {
+        const req = readGrant(entry);
+        if (typeof req === 'string') return { status: 'refused', reason: req };
+        try {
+          const line = this.grantLine(req);
+          lines.push(line);
+          const data = parseJsonObject(line.itemJson);
+          const rounds = data?.rounds_per_unit;
+          return {
+            status: 'granted', name: line.name, category: line.category, quantity: line.quantity, in_catalog: !isUnpricedKey(line.key),
+            ...(typeof rounds === 'number' ? { rounds: rounds * line.quantity, ammo_type: String(data?.ammo_type) } : {}),
+          };
+        } catch (err) {
+          if (!(err instanceof ValidationError)) throw err;
+          return { status: 'refused', reason: err.message };
+        }
+      });
+      if (lines.length > 0) {
+        const now = new Date().toISOString();
+        const rows = this.insertLines(characterId, lines, now);
+        this.db.getDatabase().prepare(`
+          INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
+          VALUES (?, ?, 'adjustment', 0, ?, 'Received from the GM', ?, ?)
+        `).run(uuidv4(), characterId, this.getBalanceForUpdate(characterId), JSON.stringify(rows.map((r) => r.id)), now);
+      }
+      return results;
+    })();
+  }
+
+  private grantLine(req: GrantRequest): ItemLine {
+    for (const category of grantLookupOrder(req)) {
+      const hit = this.gameDataService.getItemByKey(`${category}:${req.name}`);
+      if (!hit) continue;
+      // The key comes from the row found, never from the GM's spelling
+      const key = `${category}:${String(hit.item.name).toLowerCase()}`;
+      return catalogLine(key, hit, req.quantity, category === 'ammunition' ? req.ammoType : undefined, true);
+    }
+    if (req.isKey) throw new ValidationError(GRANT_ERRORS.UNKNOWN);
+    if (req.category === undefined) throw new ValidationError(GRANT_ERRORS.CATEGORY);
+    if (!freeNameFits(req.name)) throw new ValidationError(GRANT_ERRORS.NAME);
+    return {
+      key: unpricedKey(req.category, req.name), name: req.name, category: req.category,
+      itemJson: JSON.stringify({ name: req.name, [GM_GRANTED_KEY]: true }), quantity: req.quantity, price: null,
+      perUnit: storedPerUnit(req.category, {}),
+    };
   }
 
   /**

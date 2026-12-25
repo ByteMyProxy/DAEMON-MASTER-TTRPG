@@ -70,6 +70,14 @@ describe('Chat API - input validation', () => {
     expect(res.status).toBe(400);
   });
 
+  it('does not find a session of another campaign', async () => {
+    const other = await startSession(await createCampaign());
+    const campaignId = await createCampaign();
+    const res = await request(app).post(`/api/chat/${campaignId}/message`).send({ session_id: other, content: 'hello' });
+    expect(res.status).toBe(404);
+    expect(db.getDatabase().prepare('SELECT COUNT(*) AS n FROM messages WHERE session_id = ?').get(other)).toEqual({ n: 0 });
+  });
+
   it('rejects non-UUID session_id', async () => {
     const campaignId = await createCampaign();
     const res = await request(app)

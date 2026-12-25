@@ -58,6 +58,8 @@ interface CheckoutLineItem {
 }
 
 interface InventoryState {
+  /** Whose inventory was read last (#498). */
+  characterId: string | null;
   balance: number | null;
   items: InventoryItem[];
   wishlist: WishlistItem[];
@@ -94,6 +96,7 @@ interface InventoryState {
 }
 
 export const useInventoryStore = create<InventoryState>((set, get) => ({
+  characterId: null,
   balance: null,
   items: [],
   wishlist: [],
@@ -102,7 +105,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
   error: null,
 
   fetchInventory: async (characterId: string) => {
-    set({ loading: true, error: null });
+    set({ characterId, loading: true, error: null });
     try {
       const [balanceRes, itemsRes, wishlistRes] = await Promise.all([
         apiClient.get<{ balance: number }>(`/api/inventory/${encodeURIComponent(characterId)}/balance`),

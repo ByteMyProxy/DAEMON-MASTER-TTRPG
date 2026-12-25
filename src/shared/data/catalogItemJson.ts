@@ -15,7 +15,8 @@ export function exceedsItemDataCap(json: string): boolean {
 /**
  * Catalog item JSON without the server-only keys `current_hp` (#286), `hl_install` and `humanity_cost` (#292, S4),
  * `destroyed` and `medical_grade` (#293), `current_sp` and the legacy snapshot keys `head_sp`/`body_sp` (#270), and what
- * is installed on which cyberdeck (`installed_on`, `deck_job`, `in_cyberarm`, #567; `saved_on`, `locked_to`, #571), and an open repair (`repair_job`, #495).
+ * is installed on which cyberdeck (`installed_on`, `deck_job`, `in_cyberarm`, #567; `saved_on`, `locked_to`, #571), and an open repair (`repair_job`, #495),
+ * and that the GM gave it (`gm_granted`, #498).
  * Strips from a copy: the catalog object is never mutated.
  */
 export function catalogItemJson(item: Record<string, unknown>): string {
@@ -23,7 +24,7 @@ export function catalogItemJson(item: Record<string, unknown>): string {
     current_hp: _hp, hl_install: _hl, humanity_cost: _cost, destroyed: _destroyed, medical_grade: _medical,
     current_sp: _currentSp, head_sp: _headSp, body_sp: _bodySp,
     installed_on: _deck, deck_job: _job, in_cyberarm: _arm, saved_on: _saved, locked_to: _owner,
-    repair_job: _repair, ...clean
+    repair_job: _repair, gm_granted: _granted, ...clean
   } = item;
   return JSON.stringify(clean);
 }
