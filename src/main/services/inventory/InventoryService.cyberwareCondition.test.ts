@@ -11,7 +11,7 @@
 // with item_data = the catalog row JSON, purchase_price = cost.
 // Fixed texts: 404 'Inventory item not found'; 400 'Not a cyberware item', 'Item data is unreadable',
 // 'Repair this cyberware before installing it', 'Repair the foundation first', 'Medical-grade cyberware has no option slots',
-// 'Only destroyed cyberware can be replaced', 'Only an installed Cybereye, Cyberarm or Cyberleg can be replaced',
+// 'Only destroyed cyberware can be replaced', 'Only an installed Cybereye, Cyberaudio Suite, Cyberarm or Cyberleg can be replaced',
 // 'Insufficient funds', 'Item data exceeds 4096 byte limit'.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
@@ -32,7 +32,8 @@ const CYBERARM = { ...CW, name: 'Cyberarm', type: 'cyberlimbs', cost: 500, human
 const NEURAL_LINK = { ...CW, name: 'Neural Link', type: 'neuralware', cost: 500, humanity_loss: '7 (2d6)', foundational: true, slots_provided: 5 };
 const VIRTUALITY = { ...CW, name: 'Virtuality', type: 'cyberoptics', cost: 100, humanity_loss: '2 (1d6/2 Round up)', requires: 'Cybereye', paired: true };
 const MICRO = { ...CW, name: 'MicroOptics', type: 'cyberoptics', cost: 100, humanity_loss: '2 (1d6/2 Round up)', requires: 'Cybereye' };
-const CATALOG = [CYBEREYE, CYBERARM, NEURAL_LINK, VIRTUALITY, MICRO];
+const SUITE = { ...CW, name: 'Cyberaudio Suite', type: 'cyberaudio', cost: 500, humanity_loss: '7 (2d6)', foundational: true, slots_provided: 3, max_per_character: 1 };
+const CATALOG = [SUITE, CYBEREYE, CYBERARM, NEURAL_LINK, VIRTUALITY, MICRO];
 type CatalogRow = (typeof CATALOG)[number];
 
 const T0 = Date.parse('2026-11-08T10:00:00.000Z');
@@ -431,11 +432,19 @@ describe('replaceWithMedicalGrade (#293, Core p.893/p.925)', () => {
     expect(txRows(c).filter(t => t.type === 'adjustment')).toHaveLength(1);
   });
 
-  it('rejects anything but an installed Cybereye, Cyberarm or Cyberleg', () => {
+  it('a destroyed Cyberaudio Suite becomes one medical-grade ear (#316)', () => {
+    const c = insertCharacter();
+    const suite = insertRow(c, { row: SUITE, equipped: 1, extra: { destroyed: true } });
+    expect(svc.replaceWithMedicalGrade(c, suite)).toMatchObject({ cost: 50, balance: 950 });
+    expect(dataOf(suite)).toMatchObject({ medical_grade: true });
+    expect(readCyberware([getRow(suite)], makeCyberwareLookup(CATALOG as never))[0]).toMatchObject({ working: true, medicalGrade: true, instanceKey: null });
+  });
+
+  it('rejects anything but an installed Cybereye, Cyberaudio Suite, Cyberarm or Cyberleg', () => {
     const c = insertCharacter();
     const link = insertRow(c, { row: NEURAL_LINK, equipped: 1, extra: { destroyed: true } });
     const eye = insertRow(c, { row: CYBEREYE, extra: { destroyed: true } });
-    const text = 'Only an installed Cybereye, Cyberarm or Cyberleg can be replaced';
+    const text = 'Only an installed Cybereye, Cyberaudio Suite, Cyberarm or Cyberleg can be replaced';
     expect(() => svc.replaceWithMedicalGrade(c, link)).toThrow(text);
     expect(() => svc.replaceWithMedicalGrade(c, eye)).toThrow(text);
     expect(balanceOf(c)).toBe(1000);

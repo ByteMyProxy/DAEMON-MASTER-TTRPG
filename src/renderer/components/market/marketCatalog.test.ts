@@ -128,3 +128,9 @@ describe('wishlistCartLine (#474 A1)', () => {
     }
   });
 });
+
+it('a medical-grade part does not count as an owned copy (#316)', async () => {
+  const { ownedCopies } = await import('./marketCatalog');
+  const row = (item_data: string | null) => ({ item_key: 'cyberware:cyberaudio suite', item_name: 'Cyberaudio Suite', item_data });
+  expect(ownedCopies([row('{"medical_grade":true}'), row(null), { ...row(null), item_key: 'cyberware:cybereye' }], 'cyberware:cyberaudio suite')).toBe(1);
+});

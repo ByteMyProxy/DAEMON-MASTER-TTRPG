@@ -3,7 +3,7 @@
  *
  * Two server-only flags live in a cyberware row's `item_data`: `destroyed` and `medical_grade`. They are read
  * only here: own keys, boolean `true` only (item_data is untrusted: snapshot restore writes it unvalidated).
- * Medical-grade counts only on a Cybereye, Cyberarm or Cyberleg (`isMedicalGradeRow`); every reader uses that
+ * Medical-grade counts only on a Cybereye, Cyberaudio Suite (an ear), Cyberarm or Cyberleg (`isMedicalGradeRow`); every reader uses that
  * predicate, so a forged flag on any other row is ignored.
  *
  * Rules: Core p.893 (medical-grade: no option slots, no Humanity Loss), p.925 (50eb), p.895 (destroyed cyberware
@@ -27,7 +27,7 @@ export function readCyberwareCondition(itemData: unknown): { destroyed: boolean;
 }
 
 /** Core p.893 examples: the foundations a medical-grade replacement exists for. */
-const MEDICAL_GRADE_FOUNDATIONS: ReadonlySet<string> = new Set(['cybereye', 'cyberarm', 'cyberleg']);
+const MEDICAL_GRADE_FOUNDATIONS: ReadonlySet<string> = new Set(['cybereye', 'cyberaudio suite', 'cyberarm', 'cyberleg']);
 
 export function isMedicalGradeFoundation(name: unknown): boolean {
   return typeof name === 'string' && MEDICAL_GRADE_FOUNDATIONS.has(canonicalCyberwareName(name));
@@ -53,6 +53,49 @@ const INJURY_FOUNDATIONS: ReadonlyMap<string, { display: string; foundation: str
     ['Dismembered Leg', 'Cyberleg'],
   ] as const).map(([display, foundation]) => [canonicalCyberwareName(display), { display, foundation }]),
 );
+
+/** The injuries that take the body part away; Treatment replaces it (#316, Core PDF p.110, p.227). */
+const LOST_PARTS: ReadonlySet<string> = new Set(
+  ['Lost Eye', 'Lost Ear', 'Dismembered Arm', 'Dismembered Hand', 'Dismembered Leg'].map(canonicalCyberwareName),
+);
+
+/** The foundation whose medical-grade version stands in for the part this injury took; undefined when nothing is lost. */
+export function lostPartFoundation(injuryName: unknown): string | undefined {
+  return typeof injuryName === 'string' && LOST_PARTS.has(canonicalCyberwareName(injuryName)) ? injuryEntry(injuryName)?.foundation : undefined;
+}
+
+export const REPLACEMENT_PARTS = ['cloned', 'medical_grade'] as const;
+export type ReplacementPart = (typeof REPLACEMENT_PARTS)[number];
+/** What replaces a lost part. `bought`: paid for by itself (50eb) instead of being included in a hospital visit. */
+export interface PartReplacement { part: ReplacementPart; side?: 'left' | 'right'; bought: boolean }
+
+export const REPLACEMENT_ERRORS = {
+  INVALID: 'Invalid replacement part',
+  NOT_LOST: 'Only a lost body part is replaced',
+  SIDE: 'Choose the side of the lost part',
+  TAKEN: 'That side already has this cyberware',
+  EARS: 'Both ears are already medical-grade',
+  NO_CATALOG: 'This medical-grade part is not in the catalog; import the Core Rulebook',
+  NO_CHARACTER: 'This campaign has no inventory character: use a cloned part included in the hospital visit',
+} as const;
+
+/** A Lost Ear has no side in the app (one Cyberaudio Suite serves both ears). */
+export const lostPartHasSide = (foundation: string): boolean => foundation !== 'Cyberaudio Suite';
+
+/** Strict reader of a Treatment's `replacement` (untrusted request value): the checked choice, or the fixed error text. */
+export function readReplacement(raw: unknown, injuryName: unknown): PartReplacement | string {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return REPLACEMENT_ERRORS.INVALID;
+  if (Object.keys(raw).some((k) => k !== 'part' && k !== 'side' && k !== 'bought')) return REPLACEMENT_ERRORS.INVALID;
+  const part = REPLACEMENT_PARTS.find((p) => p === ownValue(raw, 'part'));
+  const side = ownValue(raw, 'side');
+  const bought = ownValue(raw, 'bought') ?? false;
+  if (!part || typeof bought !== 'boolean' || (side !== undefined && side !== 'left' && side !== 'right')) return REPLACEMENT_ERRORS.INVALID;
+  const foundation = lostPartFoundation(injuryName);
+  if (foundation === undefined) return REPLACEMENT_ERRORS.NOT_LOST;
+  if (side !== undefined && !lostPartHasSide(foundation)) return REPLACEMENT_ERRORS.INVALID;
+  if (part === 'medical_grade' && side === undefined && lostPartHasSide(foundation)) return REPLACEMENT_ERRORS.SIDE;
+  return { part, bought, ...(side !== undefined && { side }) };
+}
 
 function injuryEntry(injuryName: unknown): { display: string; foundation: string } | undefined {
   return typeof injuryName === 'string' ? INJURY_FOUNDATIONS.get(canonicalCyberwareName(injuryName)) : undefined;

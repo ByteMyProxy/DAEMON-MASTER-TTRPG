@@ -330,7 +330,7 @@ export function needsMet(needs: readonly NeedEntry[] | undefined, counts: Readon
   return (needs ?? []).every(n => (counts.get(meaningNameKey(n.name)) ?? 0) >= n.count);
 }
 
-/** Installed row names counted by `meaningNameKey` (R-A4), the input of `needsMet`. */
+/** Installed row names (medical-grade parts left out, #316) counted by `meaningNameKey` (R-A4), the input of `needsMet`. */
 export function countByMeaning(names: Iterable<string>): Map<string, number> {
   const counts = new Map<string, number>();
   for (const n of names) {
@@ -583,6 +583,7 @@ export function readCyberware(
 
   const overMax = (w: Work) => {
     const max = w.state.rules.max_per_character;
+    if (w.state.medicalGrade) return false; // #316: it stands in for a natural part and never counts
     return max !== undefined && (validCount.get(canon(w.state.name)) ?? 0) >= max;
   };
   const countValid = (w: Work) => {
@@ -623,8 +624,10 @@ export function readCyberware(
     } else if (s.side !== null || overMax(w)) {
       w.invalid = true;
       continue;
+    } else if (s.medicalGrade) {
+      continue; // #316: a medical-grade ear is not a Cyberaudio Suite: it shares no instance with one
     }
-    countValid(w);
+    if (!s.medicalGrade) countValid(w);
     addOwner(w);
   }
 
@@ -694,7 +697,7 @@ export function readCyberware(
   // Other required cyberware (R-A4): installed rows by meaning key, not destroyed, not invalid. #477 security review:
   // a row that is never placed (unreadable requirements, missing host) does not satisfy another row's needs either.
   // Read time never re-checks STATs (AS11).
-  const counts = countByMeaning(works.filter(w => w.state.installed && !w.invalid && !w.unreadable && !w.parentMissing && !w.state.destroyed).map(w => w.state.name));
+  const counts = countByMeaning(works.filter(w => w.state.installed && !w.invalid && !w.unreadable && !w.parentMissing && !w.state.destroyed && !w.state.medicalGrade).map(w => w.state.name));
   for (const w of works) {
     if (w.state.installed && !w.invalid && !w.unreadable && w.state.rules.needs) {
       w.needsMissing = !needsMet(w.state.rules.needs, counts);
@@ -826,7 +829,7 @@ export function installCandidates(
  * and readable (#477 security review: an unreadable row never works, so it never satisfies another row's needs).
  */
 function needsCounts(states: readonly CyberwareState[]): Map<string, number> {
-  return countByMeaning(states.filter(s => s.installed && !s.destroyed
+  return countByMeaning(states.filter(s => s.installed && !s.destroyed && !s.medicalGrade
     && s.inactiveReason !== 'invalid_placement' && s.inactiveReason !== 'parent_missing'
     && s.rules.requires_unreadable !== true).map(s => s.name));
 }
@@ -880,8 +883,8 @@ export function validateInstall(
 
   if (t.needsSide && want === null) return { ok: false, reason: 'side_required' };
   if (!t.needsSide && want !== null) return { ok: false, reason: 'side_not_allowed' };
-  const installedCount = states.filter(s => isValidInstalled(s) && canon(s.name) === name).length;
-  if (r.max_per_character !== undefined && installedCount >= r.max_per_character) {
+  const installedCount = states.filter(s => isValidInstalled(s) && !s.medicalGrade && canon(s.name) === name).length;
+  if (r.max_per_character !== undefined && !t.medicalGrade && installedCount >= r.max_per_character) {
     return { ok: false, reason: 'max_per_character' };
   }
 

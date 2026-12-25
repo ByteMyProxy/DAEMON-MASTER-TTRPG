@@ -133,7 +133,9 @@ const criticalInjuryItemSchema = {
     death_save_penalty: { type: 'integer' as const, minimum: 0, maximum: 10 },
     quick_fix: { type: 'string' as const, maxLength: 500 },
     treatment: { type: 'string' as const, maxLength: 500 },
-    quick_fixed: { type: 'boolean' as const }
+    quick_fixed: { type: 'boolean' as const },
+    replaced_by: { type: 'string' as const, enum: ['cloned', 'medical_grade'] },
+    side: { type: 'string' as const, enum: ['left', 'right'] }
   },
   additionalProperties: false
 };

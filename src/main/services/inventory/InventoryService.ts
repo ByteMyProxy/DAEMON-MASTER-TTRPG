@@ -22,7 +22,7 @@ import {
 import { assertPurchasable } from '../../../shared/data/vehicles.js';
 import {
   CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, isMedicalGradeFoundation,
-  isMedicalGradeRow, readCyberwareCondition,
+  REPLACEMENT_ERRORS, isMedicalGradeRow, lostPartHasSide, readCyberwareCondition,
 } from '../../../shared/data/cyberwareCondition.js';
 import {
   cachedCyberwareLookup, readCyberware, uninstallCascade, validateInstall,
@@ -1129,7 +1129,7 @@ export class InventoryService {
   }
 
   /**
-   * Replace an installed, destroyed Cybereye/Cyberarm/Cyberleg with medical-grade (Core p.893, 50eb p.925): the same row
+   * Replace an installed, destroyed Cybereye/Cyberaudio Suite/Cyberarm/Cyberleg with medical-grade (Core p.893, 50eb p.925): the same row
    * becomes medical-grade (0 option slots, fixed 0 HL, side kept), its options go back to inventory, 50eb is charged
    * as an adjustment. No Humanity read or write. Read, validation, item_data, cascade, money and transaction record in
    * one synchronous transaction; no await may be added inside. Cascade ids are bound placeholders.
@@ -1142,7 +1142,7 @@ export class InventoryService {
       const states = this.cyberwareStates(characterId);
       const state = states.find(s => s.id === inventoryId);
       if (!state || !state.installed || state.rules.foundational !== true || !isMedicalGradeFoundation(state.name)) {
-        throw new ValidationError('Only an installed Cybereye, Cyberarm or Cyberleg can be replaced');
+        throw new ValidationError('Only an installed Cybereye, Cyberaudio Suite, Cyberarm or Cyberleg can be replaced');
       }
       const balance = this.getBalanceForUpdate(characterId);
       if (balance < MEDICAL_GRADE_COST) throw new ValidationError('Insufficient funds');
@@ -1180,6 +1180,37 @@ export class InventoryService {
         balance: newBalance,
       };
     }))();
+  }
+
+  /**
+   * #316 (Core PDF p.110, p.226-227): the part that replaces a lost one at its Treatment. `foundation` null: a cloned part,
+   * which is no item. Every refusal is thrown here, before the check is rolled; the returned function takes the 50eb of a
+   * part `bought` by itself and puts the medical-grade row in place. Synchronous: call it in the same tick.
+   */
+  prepareReplacementPart(characterId: string, foundation: string | null, side: Side | null, bought: boolean): () => InventoryItem | null {
+    if (bought && this.getBalanceForUpdate(characterId) < MEDICAL_GRADE_COST) throw new ValidationError('Insufficient funds');
+    let line: ItemLine | null = null;
+    const nowIso = new Date(this.now()).toISOString();
+    if (foundation !== null) {
+      const name = canonicalCyberwareName(foundation);
+      const installed = this.cyberwareStates(characterId).filter((s) => s.installed && canonicalCyberwareName(s.name) === name);
+      if (lostPartHasSide(foundation) ? installed.some((s) => s.side === side) : installed.filter((s) => s.medicalGrade).length >= 2) {
+        throw new ConflictError(lostPartHasSide(foundation) ? REPLACEMENT_ERRORS.TAKEN : REPLACEMENT_ERRORS.EARS);
+      }
+      const key = `cyberware:${foundation.toLowerCase()}`;
+      const hit = this.gameDataService.getItemByKey(key);
+      if (!hit || hit.catalogCategory !== 'cyberware') throw new ConflictError(REPLACEMENT_ERRORS.NO_CATALOG);
+      const base = catalogLine(key, hit, 1);
+      line = { ...base, itemJson: medicalGradeItemJson(parseCyberwareData(base.itemJson), nowIso), price: bought ? MEDICAL_GRADE_COST : null };
+      assertItemDataCap(line.itemJson);
+    }
+    return () => this.db.getDatabase().transaction(() => {
+      if (bought) this.adjustBalance(characterId, -MEDICAL_GRADE_COST, line ? 'Medical-grade replacement' : 'Cloned replacement', 'purchase');
+      if (!line) return null;
+      const [row] = this.insertLines(characterId, [line], nowIso);
+      this.db.getDatabase().prepare('UPDATE character_inventory SET equipped = 1, slot = ? WHERE id = ? AND character_id = ?').run(side, row.id, characterId);
+      return { ...row, equipped: 1 as const, slot: side };
+    })();
   }
 
   // ── Shields (#286) ─────────────────────────────────────────────────────────

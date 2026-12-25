@@ -82,6 +82,7 @@ import {
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
+import { REPLACEMENT_ERRORS, lostPartFoundation, readReplacement } from '../../../shared/data/cyberwareCondition.js';
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
 import { mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
@@ -1425,6 +1426,8 @@ export class CombatService {
       skillLevel: number;
       actorTech?: number;
       cybertech?: boolean;
+      /** #316: what replaces a lost part (untrusted; `readReplacement`). Absent: a cloned part of the hospital visit. */
+      replacement?: unknown;
     },
     rng?: RngFn,
   ): Promise<TreatInjuryResult> {
@@ -1463,6 +1466,20 @@ export class CombatService {
         if (!option) throw new ValidationError('Skill is not an option for this injury');
         if (kind === 'quick_fix' && injury.quick_fixed) throw new ValidationError('Injury already has a Quick Fix');
 
+        // #316: a Treatment of a lost part replaces it. An injured cyberware part is not lost flesh.
+        const lost = kind === 'treatment' && cybertech !== true ? lostPartFoundation(injury.name) : undefined;
+        if (opts.replacement !== undefined && lost === undefined) throw new ValidationError(REPLACEMENT_ERRORS.NOT_LOST);
+        const replacement = lost === undefined ? undefined : readReplacement(opts.replacement === undefined ? { part: 'cloned' } : opts.replacement, injury.name);
+        if (typeof replacement === 'string') throw new ValidationError(replacement);
+        let fitPart: (() => unknown) | null = null;
+        if (lost !== undefined && replacement && (replacement.part === 'medical_grade' || replacement.bought)) {
+          const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+          if (!characterId) throw new ConflictError(REPLACEMENT_ERRORS.NO_CHARACTER);
+          if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);
+          fitPart = this.inventoryService.prepareReplacementPart(
+            characterId, replacement.part === 'medical_grade' ? lost : null, replacement.side ?? null, replacement.bought);
+        }
+
         const tech = this.actionTech(state, actorTech);
         // #470: a self-performed Quick Fix takes the patient's wound term (Treatment always has a treater)
         const hpNow = this.getCharacterHp(state);
@@ -1479,6 +1496,10 @@ export class CombatService {
           } else {
             injury.treated = true;
             delete injury.quick_fixed;
+            if (replacement) {
+              injury.replaced_by = replacement.part;
+              if (replacement.side) injury.side = replacement.side;
+            }
           }
         }
 
@@ -1493,7 +1514,9 @@ export class CombatService {
           applied_modifiers: terms,
         };
 
-        return this.validateAndWrite(state);
+        const next = this.validateAndWrite(state);
+        if (success) fitPart?.(); // the part is paid for and put in place only when the Treatment works
+        return next;
       },
       DEFAULT_WORLD_STATE,
       this.dataDir,

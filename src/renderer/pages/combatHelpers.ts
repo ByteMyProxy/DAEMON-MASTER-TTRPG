@@ -7,6 +7,7 @@ import {
   stabilizationDv, woundState,
 } from '@shared/combat/rules';
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
+import { lostPartFoundation, lostPartHasSide, type PartReplacement } from '@shared/data/cyberwareCondition';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat, weaponRowFacts } from '@shared/combat/derivedStats';
@@ -183,6 +184,23 @@ export function treatmentText(
   if (typeof stored === 'string') return stored;
   const row = catalog.find((r) => r.location === injury.body_part && r.name === injury.name);
   return typeof row?.[kind] === 'string' ? row[kind] : undefined;
+}
+
+/** #316: a cloned part of the hospital visit, what a Treatment uses when nothing else is said. */
+export const INCLUDED_CLONE: PartReplacement = { part: 'cloned', bought: false };
+
+/** The `replacement` of a treat-injury request; undefined when no natural part is replaced. */
+export function replacementBody(injuryName: string, kind: TreatmentKind, cybertech: boolean, value: PartReplacement): PartReplacement | undefined {
+  const foundation = lostPartFoundation(injuryName);
+  if (kind !== 'treatment' || cybertech || foundation === undefined) return undefined;
+  return { part: value.part, bought: value.bought, ...(value.side !== undefined && lostPartHasSide(foundation) && { side: value.side }) };
+}
+
+/** "; replaced by a cloned part (left)", or '' for an injury without a replaced part. */
+export function replacedText(injury: ActiveCriticalInjury): string {
+  if (injury.replaced_by !== 'cloned' && injury.replaced_by !== 'medical_grade') return '';
+  const side = injury.side === 'left' || injury.side === 'right' ? ` (${injury.side})` : '';
+  return `; replaced by ${injury.replaced_by === 'cloned' ? 'a cloned part' : 'medical-grade cyberware'}${side}`;
 }
 
 export type TreatChoice =

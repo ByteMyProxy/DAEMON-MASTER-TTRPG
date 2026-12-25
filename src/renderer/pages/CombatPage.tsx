@@ -28,6 +28,7 @@ import { FireNotice } from '@/components/netrunning/FireNotice';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { DefenseAttack } from '@/components/combat/DefenseAttack';
 import { RepairPanel } from '@/components/combat/RepairPanel';
+import { ReplacementPicker } from '@/components/combat/ReplacementPicker';
 import { DefensePanel } from '@/components/netrunning/DefensePanel';
 import { TimedPenaltyNotice } from '@/components/netrunning/TimedPenaltyNotice';
 import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
@@ -47,13 +48,14 @@ import type {
   CombatResult, CombatStatus, EncounterView, HealResult, DeathSaveResult, TreatInjuryResult, RestResult,
   StabilizeResult, ClearJamResult,
 } from '@shared/types/combat';
+import type { PartReplacement } from '@shared/data/cyberwareCondition';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
-  ATTACK_KIND_LABELS, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackKindOptions,
+  ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackKindOptions,
   attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
-  npcAttackLine, npcWeaponFor, rollInitiativeBlocker,
+  npcAttackLine, npcWeaponFor, replacedText, replacementBody, rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
@@ -577,6 +579,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
   const [treatLevel, setTreatLevel] = useState('');
   const [treatTech, setTreatTech] = useState('');
   const [treatCybertech, setTreatCybertech] = useState(false);
+  const [replacement, setReplacement] = useState<PartReplacement>(INCLUDED_CLONE);
   const [treatLoading, setTreatLoading] = useState(false);
   const [treatError, setTreatError] = useState<string | null>(null);
   const [treatResult, setTreatResult] = useState<TreatInjuryResult | null>(null);
@@ -685,13 +688,16 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       };
       if (tech !== null) body.actor_tech = tech;
       if (treatCybertech) body.cybertech = true;
+      const part = replacementBody(injury.name, treatKind, treatCybertech, replacement);
+      if (part) body.replacement = part;
       const result = await apiClient.post<TreatInjuryResult>('/api/game/treat-injury', body);
       setTreatResult(result);
       setLastResult(
         result,
-        `${KIND_LABELS[result.kind]} "${injury.name}" (${injury.body_part}) with ${result.skill_used}: ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})`,
+        `${KIND_LABELS[result.kind]} "${injury.name}" (${injury.body_part}) with ${result.skill_used}: ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})${replacedText(result.injury)}`,
       );
-      await fetchStatus(campaignId);
+      if (result.success) setReplacement(INCLUDED_CLONE); // a failed one keeps the choice for the next try
+      await timePassed(campaignId); // #316: a medical-grade part is a new inventory row
     } catch (err) {
       setTreatError(err instanceof Error ? err.message : 'Failed');
     } finally {
@@ -894,7 +900,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
               ) : (
                 <>
                   <div className="grid grid-cols-2 gap-2">
-                    <Select value={selectedInjury} onValueChange={(v) => { setSelectedInjury(v); setTreatSkill(''); }}>
+                    <Select value={selectedInjury} onValueChange={(v) => { setSelectedInjury(v); setTreatSkill(''); setReplacement(INCLUDED_CLONE); }}>
                       <SelectTrigger aria-label="Injury to treat">
                         <SelectValue placeholder="Select injury" />
                       </SelectTrigger>
@@ -961,6 +967,9 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                           Injured body part is cyberware (roll Cybertech against the same DV)
                         </label>
                       </div>
+                      {injury && treatKind === 'treatment' && !treatCybertech && (
+                        <ReplacementPicker injuryName={injury.name} value={replacement} onChange={setReplacement} />
+                      )}
                       {activeTreatSkill === 'Surgery' && !treatCybertech && (
                         <p className="text-xs text-muted-foreground">Surgery: Medtech only (usually an NPC Medtech).</p>
                       )}
@@ -976,7 +985,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                 <p className={`text-sm ${treatResult.success ? 'text-neon-green' : 'text-danger'}`} aria-live="polite">
                   {KIND_LABELS[treatResult.kind]} {treatResult.success ? 'successful' : 'failed'} ({treatResult.skill_used}) — Roll{' '}
                   {treatResult.roll} vs DV {treatResult.dv}
-                  {treatResult.success && (treatResult.injury.treated ? ': effect removed permanently' : ': effect removed until Rest')}
+                  {treatResult.success && (treatResult.injury.treated ? `: effect removed permanently${replacedText(treatResult.injury)}` : ': effect removed until Rest')}
                 </p>
               )}
             </TabsContent>
@@ -1633,6 +1642,7 @@ export function CombatPage() {
                       >
                         {injStatus}
                       </Badge>
+                      {inj.replaced_by && <span className="text-xs text-muted-foreground">{replacedText(inj).slice(2)}</span>}
                       {typeof inj.death_save_penalty === 'number' && inj.death_save_penalty > 0 && injStatus === 'active' && (
                         <span className="text-xs text-danger">+{inj.death_save_penalty} Death Save</span>
                       )}

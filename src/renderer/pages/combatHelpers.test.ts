@@ -4,7 +4,7 @@ import {
   injuryKey, injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
   armorSourceLabel, formatArmorRecovered, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
   weaponChoices, weaponChoiceLabel, effectiveStatLine, legacyWeaponFacts, legacyWeaponLabel,
-  rollInitiativeBlocker, npcAttackLine,
+  rollInitiativeBlocker, npcAttackLine, replacedText, replacementBody,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
 import { weaponAttackSkill } from './combatHelpers';
@@ -485,5 +485,22 @@ describe('legacyWeaponFacts (#663)', () => {
     expect(legacyWeaponLabel('[EXAMPLE] A', { damage: '2d6' })).toBe('[EXAMPLE] A (2d6)');
     expect(legacyWeaponLabel('[EXAMPLE] A', { damage_missing: true })).toBe('[EXAMPLE] A · No damage');
     expect(legacyWeaponLabel('[EXAMPLE] A', {})).toBe('[EXAMPLE] A');
+  });
+});
+
+describe('replacement part of a Treatment (#316)', () => {
+  it('is sent only for a lost natural part, with a side only where there is one', () => {
+    const value = { part: 'medical_grade', side: 'left', bought: true } as const;
+    expect(replacementBody('Lost Eye', 'treatment', false, value)).toEqual(value);
+    expect(replacementBody('Lost Ear', 'treatment', false, value)).toEqual({ part: 'medical_grade', bought: true });
+    expect(replacementBody('Lost Eye', 'quick_fix', false, value)).toBeUndefined();
+    expect(replacementBody('Lost Eye', 'treatment', true, value)).toBeUndefined();
+    expect(replacementBody('Broken Arm', 'treatment', false, value)).toBeUndefined();
+  });
+  it('says what replaced the part', () => {
+    const inj = { name: 'Lost Eye', effect: 'x', body_part: 'head', treated: true } as const;
+    expect(replacedText(inj)).toBe('');
+    expect(replacedText({ ...inj, replaced_by: 'cloned' })).toBe('; replaced by a cloned part');
+    expect(replacedText({ ...inj, replaced_by: 'medical_grade', side: 'left' })).toBe('; replaced by medical-grade cyberware (left)');
   });
 });
