@@ -9,6 +9,8 @@ export interface ResistedDamage { dv: number; skill: string; dice: { count: numb
 export interface AmmoEffect {
   /** SP lost when armor ablates, instead of 1. */
   ablate?: number;
+  /** Rubber (#553, p.345): no Critical Injury, no ablation (`ablate` 0), and a target above 1 HP is left at 1 instead of dropping below 0. */
+  spares?: true;
   /** The hit itself deals no damage. */
   noDamage?: true;
   /** The target beats the DV or takes the dice straight to HP. */
@@ -21,6 +23,8 @@ const ABLATE_RE = /\bablate armor by ([2-9]) instead of 1\b/i;
 const NO_DAMAGE_RE = /\bdeal no damage\b/i;
 const CHECK_RE = /\b(?:beat|succeed at) an? DV ?(\d{1,2}) {1,3}([A-Z][A-Za-z/ ]{2,40}?) Check\b/;
 const FAILED_RE = /\bfails is dealt (\d{1,2})d(6|10) damage directly to their HP\b/i;
+const SPARES_RES = [/\bcannot cause a Critical Injury\b/i, /\bcannot ablate armor\b/i, /\bleft at 1 HP\b/i];
+const NEEDS_RE = /^([A-Z][A-Za-z -]{2,40}) Cyberware(?: is required\b|\.?$)/;
 const PLAIN_RE = /\bno special features\b/i;
 
 /** A check to resist, and the damage straight to HP for whoever fails it. */
@@ -41,5 +45,11 @@ export function readAmmoEffect(effect: unknown): AmmoEffect {
   }
   const ablate = ABLATE_RE.exec(text);
   if (ablate) return { ablate: Number(ablate[1]) };
+  if (SPARES_RES.every((re) => re.test(text))) return { ablate: 0, spares: true };
   return PLAIN_RE.test(text) ? {} : { other: true };
+}
+
+/** The cyberware without which the ammunition does not fire (#553, Core PDF p.346), read from the row's requirements. */
+export function readAmmoNeeds(requirements: unknown): string | undefined {
+  return typeof requirements === 'string' ? NEEDS_RE.exec(requirements.slice(0, TEXT_MAX))?.[1] : undefined;
 }

@@ -5,7 +5,7 @@ import { act, createElement, type FunctionComponent } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CyberwareTab } from './tabs/CyberwareTab';
 import { GearTab } from './tabs/GearTab';
-import { resistText, weaponChoiceLabel } from '@/pages/combatHelpers';
+import { ammoText, resistText, weaponChoiceLabel } from '@/pages/combatHelpers';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { apiClient } from '@/lib/api';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -76,6 +76,52 @@ it('takes a vial out, applies it, and ends it', async () => {
   expect(post.mock.calls).toEqual([
     ['/api/inventory/c/cyberware/t/coat', { on: true }], ['/api/inventory/c/cyberware/t/release', { item_id: 'vv' }], ['/api/inventory/c/cyberware/t/coat', { on: false }],
   ]);
+});
+
+it('loads, replaces and unloads the round of a built-in gun, and shows one that is built in for good (#553)', async () => {
+  setCatalogSnapshot({
+    cyberware: [
+      cw('Winker', 'An eye. Blinker Exotic Weapon, with only a single shot in the clip, hidden.'),
+      cw('Sleeve', 'A One-Handed Ranged Weapon (any) you bring is permanently installed into the arm.'),
+      cw('Lid', 'An arm. A Tin Shield which is concealed while it is folded.'),
+    ],
+    weapons: [blade('Blinker', { type: 'exotic', skill: 'Handgun', description: 'A pistol that fires Non-Basic Arrows.' }), blade('Pocket Gun', { type: 'ranged', skill: 'Handgun', hands: 1, magazine: 4 })],
+    ammunition: [{ name: 'Biting Ammunition', cost: 25, availability: 'premium', compatible_ammo_types: ['arrow'], cost_unit: 'per_10_units', effect: '[EXAMPLE]' }],
+    armor: [{ name: 'Tin Shield', hp: 6, penalty: 0, covers: ['body'], cost: 80, availability: 'premium', description: '[EXAMPLE]' }],
+  } as never);
+  const round = (id: string, data: object = {}) => row(id, 'ammunition', 'Biting Ammunition', 0, { ammo_type: 'arrow', rounds_per_unit: 1, ...data });
+  await show(CyberwareTab, row('w', 'cyberware', 'Winker', 1), row('s', 'cyberware', 'Sleeve', 1), row('l', 'cyberware', 'Lid', 1),
+    round('a1', { in_cyberware: 'w' }), round('a22'), round('a333', { ammo_type: 'bullet' }), row('gun', 'weapons', 'Pocket Gun', 0, { in_cyberware: 's' }));
+  expect(container.textContent).toContain('Winker: Biting Ammunition');
+  expect(container.textContent).toContain('Sleeve: Pocket Gun(built in)');
+  expect(container.textContent).toContain('Lid: no shield');
+  expect(container.textContent).toContain('You own no loose Tin Shield.');
+  expect(button('Take out')).toBeUndefined();
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="Put into Winker"]')!;
+  expect([...select.options].map((o) => o.value)).toEqual(['', 'a22']);
+  await act(async () => { select.value = 'a22'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click('Load (Action)');
+  await click('Unload (Action)');
+  expect(post.mock.calls).toEqual([['/api/inventory/c/cyberware/w/hold', { item_id: 'a22' }], ['/api/inventory/c/cyberware/w/release', { item_id: 'a1' }]]);
+});
+
+it('a folded shield can be brought out from the Gear tab, but not sold (#553)', async () => {
+  await show(GearTab, POPUP, row('ss', 'armor', 'Tin Shield', 0, { hp: 6, in_cyberware: 'p' }));
+  expect(container.textContent).toContain('In Popup');
+  expect(container.querySelector('button[title="Equip shield"]')).not.toBeNull();
+  expect(button('10eb')).toBeUndefined();
+});
+
+it('says what a built-in gun has in it and what it fired (#553)', () => {
+  const w = { inventory_id: 'a', name: 'Winker', damage: '3d6', quality: 'standard' as const, jammed: false, equipped: true, quantity: 1 };
+  expect(weaponChoiceLabel({ ...w, empty: true })).toBe('Winker (3d6) · Empty');
+  expect(weaponChoiceLabel({ ...w, loaded: 'Biting' })).toBe('Winker (3d6) · Biting');
+  const text = (r: object) => ammoText(r as never);
+  expect(text({ attack: { hit: true }, damage: {} })).toBeNull();
+  expect(text({ ammo: { name: 'Biting' }, attack: { hit: false } })).toBe('Fired: Biting; the weapon is empty now');
+  expect(text({ ammo: { name: 'Biting' }, attack: { hit: true }, damage: {} })).not.toContain('GM');
+  expect(text({ ammo: { name: 'Odd', gm: true }, attack: { hit: false } })).toContain('GM settles');
+  expect(text({ ammo: { name: 'Odd' }, attack: { hit: true } })).toContain('GM settles');
 });
 
 it('the Gear tab says where a held item is, without Equip or Sell', async () => {

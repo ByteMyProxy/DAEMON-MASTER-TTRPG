@@ -41,7 +41,7 @@ import {
   cleanCombatantSkills, cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat } from '../../../shared/combat/derivedStats.js';
-import { readAmmoEffect, type ResistedDamage } from '../../../shared/combat/ammoEffects.js';
+import { readAmmoEffect, readAmmoNeeds, type AmmoEffect, type ResistedDamage } from '../../../shared/combat/ammoEffects.js';
 import { CYBERWEAPON_ERRORS, classWeapon } from '../../../shared/data/cyberweapon.js';
 import type { DefenseArm, TrapEffect } from '../../../shared/netrunning/defenseStats.js';
 import { defensePool } from '../../../shared/netrunning/defenses.js';
@@ -257,6 +257,9 @@ export interface DefenseStrike {
   modifiers?: RollModifier[];
 }
 
+/** The player's weapon row for an attack; `round` and `ammo`: what a built-in gun fires with it (#553). */
+interface CheckedWeapon { row: InventoryItem; weapon: AttackWeapon; coat: string | null; round?: InventoryItem; ammo?: AmmoEffect }
+
 /** What a hit reads from its target (#272 `applyHit`). */
 export interface HitTarget {
   hp: { current: number; max: number };
@@ -281,6 +284,8 @@ export type HitInput =
     ablate?: number;
     /** #584: a trap's damage is no Attack: no Critical Injury, and nothing more for somebody Mortally Wounded (p.187). */
     hazard?: true;
+    /** #553: Rubber (Core PDF p.345): no Critical Injury, and a target above 1 HP is left at 1 instead of dropping below 0. */
+    spares?: true;
   }
   | { kind: 'direct' | 'brain'; damage: { amount: number } };
 
@@ -603,13 +608,22 @@ export class CombatService {
    * (`attackWeapon`), not jammed (409), with damage dice when the catalog lists it (409, #662), its facts merged with the request (400 on a contradiction), and for a Poor
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
-  private checkedWeaponRow(characterId: string, req: AttackRequest): { row: InventoryItem; weapon: AttackWeapon; coat: string | null } {
-    const { row, facts, jammed, coat } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string);
+  private checkedWeaponRow(characterId: string, req: AttackRequest): CheckedWeapon {
+    const { row, facts, jammed, coat, round } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
     const weapon = mergeWeaponFacts(facts, req);
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
-    return { row, weapon, coat };
+    return { row, weapon, coat, ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
+  }
+
+  /** What the round in a built-in gun does (#553), by its catalog row; one that does not fire for this character is refused. */
+  private roundEffect(characterId: string, round: InventoryItem): AmmoEffect {
+    const hit = this.gameDataService.getItemByKey(round.item_key);
+    if (hit?.catalogCategory !== 'ammunition') return { other: true };
+    const needs = readAmmoNeeds(hit.item.requirements);
+    if (needs !== undefined && !this.inventoryService.hasWorkingCyberware(characterId, needs)) throw new ConflictError(WEAPON_ERRORS.AMMO_NEEDS);
+    return readAmmoEffect(hit.item.effect);
   }
 
   /**
@@ -681,12 +695,13 @@ export class CombatService {
     const penetrating = safeNumber(throughSp * multiplier);
 
     const sixes = sides === 6 ? rolls.filter(r => r === 6).length : 0;
-    const critical = !hit.hazard && sixes >= 2;
+    const critical = !hit.hazard && !hit.spares && sixes >= 2;
     const mortal = !hit.hazard && hpBefore <= 0 && (penetrating > 0 || critical);
-    const injury = critical || mortal ? this.rollUnheldInjury(location, target.injuries, rng) : undefined;
+    const injury = critical || (mortal && !hit.spares) ? this.rollUnheldInjury(location, target.injuries, rng) : undefined;
     // Every Critical Injury deals its Bonus Damage, also the one a Mortally Wounded target suffers (A8)
     const bonus = critical || (mortal && injury !== undefined) ? CRITICAL_BONUS_DAMAGE : 0;
-    const hpAfter = safeNumber(Math.max(0, hpBefore - penetrating - bonus));
+    const left = hpBefore - penetrating - bonus;
+    const hpAfter = safeNumber(hit.spares && hpBefore > 1 && left < 0 ? 1 : Math.max(0, left));
 
     return {
       damage: {
@@ -910,7 +925,7 @@ export class CombatService {
     let hit: HitInput | null = null;
     if (!arm.effect.noDamage) {
       const { rolls } = rollDamage(count, sides, rng);
-      hit = { kind: 'attack', damage: { rolls, sides }, location, attackKind: arm.kind, ablate: arm.effect.ablate };
+      hit = { kind: 'attack', damage: { rolls, sides }, location, attackKind: arm.kind, ablate: arm.effect.ablate, spares: arm.effect.spares };
     } else if (arm.effect.resist && target.defense_spot === null) { // nothing that lives in a Defense
       result.resist = this.resistCheck(campaignId, state, target, arm.effect.resist, rng);
       if (result.resist.damage !== undefined) hit = { kind: 'direct', damage: { amount: result.resist.damage } };
@@ -1239,7 +1254,7 @@ export class CombatService {
 
         // #470 (A4): the weapon row and the worn-armor penalty re-read here are authoritative (character id, facts,
         // quality, jam, cap; armor equipped while the attack awaited)
-        let weaponRow: { characterId: string; row: InventoryItem; weapon: AttackWeapon; coat: string | null } | null = null;
+        let weaponRow: { characterId: string } & CheckedWeapon | null = null;
         const unitCharacterId = playerAttack !== null ? this.campaignManager.getCampaignCharacterId(campaignId) : null;
         if (playerAttack !== null && req.weaponInventoryId !== undefined) {
           const characterId = unitCharacterId;
@@ -1285,16 +1300,22 @@ export class CombatService {
           common.jammed_inventory_id = jammedId;
         }
         if (npcJammed) common.weapon_jammed = true;
+        const ammo = weaponRow?.ammo;
+        if (weaponRow?.round && ammo) { // #553: fired, hit or miss
+          this.inventoryService.useRound(weaponRow.characterId, weaponRow.round);
+          common.ammo = { name: InventoryService.weaponName(weaponRow.round.item_name), ...(ammo.other ? { gm: true as const } : {}) };
+        }
         if (!r.attack.hit) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
 
         let hit: HitInput | null;
-        if (weaponRow !== null && weaponRow.coat !== null) {
-          // #552 (Core PDF p.355, FAQ): the poison instead of the weapon's damage, and only for what is alive
-          common.coated_with = weaponRow.coat;
-          const poison = target.defense_spot === null ? this.poisonOf(weaponRow.coat) : undefined;
+        const coat = weaponRow?.coat ?? null;
+        if (coat !== null || ammo?.noDamage) {
+          // #552, #553 (Core PDF p.345, p.355, FAQ): the poison instead of the weapon's damage, and only for what is alive
+          if (coat !== null) common.coated_with = coat;
+          const poison = target.defense_spot !== null ? undefined : coat !== null ? this.poisonOf(coat) : ammo?.resist;
           if (poison) common.resist = this.resistCheck(campaignId, state0, target, poison, rng);
           hit = common.resist?.damage === undefined ? null : { kind: 'direct', damage: { amount: common.resist.damage } };
-        } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides }, location, attackKind };
+        } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides }, location, attackKind, ablate: ammo?.ablate, spares: ammo?.spares };
         if (hit === null) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
         const applied = this.npcHit(target, hit, rng);
         const result: CombatResult = {

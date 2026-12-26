@@ -388,6 +388,8 @@ export function weaponChoiceLabel(w: InventoryWeaponStatus): string {
   if (w.damage_missing) parts.push('No damage');
   if (w.jammed) parts.push('Jammed');
   if (w.coated_with) parts.push(w.coated_with);
+  if (w.empty) parts.push('Empty');
+  if (w.loaded) parts.push(w.loaded);
   return parts.join(' · ');
 }
 
@@ -477,6 +479,13 @@ export function resistText({ resist, coated_with, attack }: Pick<CombatResult, '
   const { dv, skill, dice, total, passed, damage } = resist;
   if (total === undefined) return `${skill} DV ${dv}, or ${dice.count}d${dice.sides} straight to HP: the GM settles it`;
   return `${skill}: ${total}${modifierNote(resist.applied_modifiers)} vs DV ${dv} — ${passed ? 'resisted' : `${damage} straight to HP`}`;
+}
+
+/** #553: the round a built-in gun fired, hit or miss, or null. What the server does not work out is the GM's, also on a miss (a second chance to hit). */
+export function ammoText({ ammo, resist, damage, attack }: Pick<CombatResult, 'ammo' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
+  if (!ammo) return null;
+  const rest = ammo.gm || (attack?.hit && !resist && !damage);
+  return `Fired: ${ammo.name}; the weapon is empty now${rest ? '. The GM settles what else this ammunition does' : ''}`;
 }
 
 /** Skills the Add NPC dialog offers (one weapon skill per NPC; Evasion has its own field). */

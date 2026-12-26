@@ -935,6 +935,7 @@ if (!isTestRun) {
       }
     },
     startIife: (phaseS) => {
+      inventoryService.supplyAllShields();
       const phaseSAsync = startPhaseSAsync(startupDeps, phaseS);
       void startIife(phaseS, phaseSAsync);
     },

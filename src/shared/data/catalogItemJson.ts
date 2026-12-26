@@ -18,7 +18,7 @@ export function exceedsItemDataCap(json: string): boolean {
  * is installed on which cyberdeck (`installed_on`, `deck_job`, `in_cyberarm`, #567; `saved_on`, `locked_to`, #571), and an open repair (`repair_job`, #495),
  * that the GM gave it (`gm_granted`, #498), and what was paid for or is in a Cyberarm that is off (`hl_paid`, `active`, `loose_arm`, #546),
  * and the Skill a chip was made for (`chip_skill`, #550), and which implant an item is in and what is on the fangs
- * (`in_cyberware`, `coated_with`, #552).
+ * (`in_cyberware`, `coated_with`, #552), and that an option has brought its own shield (`came_with`, #553).
  * Strips from a copy: the catalog object is never mutated.
  */
 export function catalogItemJson(item: Record<string, unknown>): string {
@@ -27,7 +27,7 @@ export function catalogItemJson(item: Record<string, unknown>): string {
     current_sp: _currentSp, head_sp: _headSp, body_sp: _bodySp,
     installed_on: _deck, deck_job: _job, in_cyberarm: _arm, saved_on: _saved, locked_to: _owner,
     repair_job: _repair, gm_granted: _granted, hl_paid: _paid, active: _active, loose_arm: _loose, chip_skill: _chip,
-    in_cyberware: _holder, coated_with: _coat, ...clean
+    in_cyberware: _holder, coated_with: _coat, came_with: _came, ...clean
   } = item;
   return JSON.stringify(clean);
 }

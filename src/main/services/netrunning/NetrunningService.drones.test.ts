@@ -47,11 +47,12 @@ const BLADE = 'Practice Cleaver';
 const AMMO = [
   { ...SYN_AMMO, effect: 'An invented round with no special features.' },
   { ...SYN_AMMO, name: 'Piercing Rounds', effect: 'An invented round. Hits ablate armor by 2 instead of 1.' },
+  { ...SYN_AMMO, name: 'Padded Rounds', effect: 'Invented: it cannot cause a Critical Injury, it cannot ablate armor, and a target is left at 1 HP.' },
   { ...SYN_AMMO, name: 'Venom Rounds', effect: 'Invented: they deal no damage. The target must beat a DV13 Grit Check. Anyone who fails is dealt 2d6 damage directly to their HP.' },
 ];
 const CARRIER = {
   name: '[EXAMPLE] Carrier', kind: 'active', data: '5 MOVE•20HP',
-  description: 'Equipped with 1 of the following: • Training Sidearm with 3 Piercing Rounds • Training Sidearm with 3 Venom Rounds DV11 Electronics/Security Tech to counter',
+  description: 'Equipped with 1 of the following: • Training Sidearm with 3 Piercing Rounds • Training Sidearm with 3 Padded Rounds • Training Sidearm with 3 Venom Rounds DV11 Electronics/Security Tech to counter',
 };
 const DEMON = { type: 'demon', name: GREMLIN.name };
 const node = (defenses: object[], dv = 9) => ({ type: 'control_node', name: '[EXAMPLE] Door', dv, defenses });
@@ -282,6 +283,13 @@ describe('special ammunition', () => {
     await writeJsonAtomic(wsPath(), { ...ws, character: { ...ws.character!, armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 7, max: 7 } } } }, dir);
     await its('Training Sidearm with 3 Piercing Rounds', seq(5, 5, 4));
     expect((await world()).character).toMatchObject({ hp: { current: 38 }, armor: { body_sp: { current: 5 } } });
+  });
+
+  it('soft rounds leave the armor alone and nobody below 1 HP, without a Critical Injury', async () => {
+    const ws = await world();
+    await writeJsonAtomic(wsPath(), { ...ws, character: { ...ws.character!, hp: { current: 3, max: 40 }, armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 7, max: 7 } } } }, dir);
+    await its('Training Sidearm with 3 Padded Rounds', seq(5, 5, 6, 6));
+    expect((await world()).character).toMatchObject({ hp: { current: 1 }, armor: { body_sp: { current: 7 } }, critical_injuries: [] });
   });
 
   it('a poison: no damage, a check of the target, and dice straight to HP when it fails', async () => {

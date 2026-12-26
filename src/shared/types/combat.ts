@@ -91,6 +91,8 @@ export interface CombatResult {
   resist?: ResistOutcome;
   /** #552: the hit carried this poison instead of the weapon's damage. Without `resist`: nothing alive was hit, or the GM settles it. */
   coated_with?: string;
+  /** #553: the round a built-in gun fired, also on a miss. `gm`: it does more than the server works out. */
+  ammo?: { name: string; gm?: true };
 }
 
 /** #582: a check against a poison and the like. Without `total` the target's STAT or the skill is unknown: the GM's to settle. */
@@ -217,6 +219,9 @@ export interface ShieldSummary {
   current: number;
   max: number;
   equipped: boolean;
+  /** #553: the option it is folded into, and whether it can come out of it (that works, and there is HP left). */
+  held_in?: string;
+  usable?: boolean;
 }
 
 /** One owned weapon row of the campaign character (#470): facts from the live catalog row, else its item_data. */
@@ -236,6 +241,11 @@ export interface InventoryWeaponStatus {
   cyberweapon?: true;
   /** #552: the vial that was applied to it. */
   coated_with?: string;
+  /** #553: a gun with a single round: what is in it, or that nothing is. */
+  loaded?: string;
+  empty?: true;
+  /** Of an empty one: the owned rounds that fit, one row per ammunition. */
+  loads?: { item_id: string; name: string }[];
 }
 
 /** POST /api/game/clear-jam (#470). */

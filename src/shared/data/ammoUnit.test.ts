@@ -78,7 +78,8 @@ describe('display texts', () => {
     expect(ammoHoldingText({ ammo_type: 'grenade', rounds_per_unit: 1 }, 1)).toBe('1 round, grenade');
     expect(ammoHoldingText({ ammo_type: '<img>', rounds_per_unit: 10 }, 2)).toBe('20 rounds');
     expect(ammoHoldingText({ ammo_type: 'bullet' }, 2)).toBeNull();
-    expect(ammoHoldingText({ ammo_type: 'bullet', rounds_per_unit: 7 }, 2)).toBeNull();
+    expect(ammoHoldingText({ ammo_type: 'bullet', rounds_per_unit: 9 }, 1)).toBe('9 rounds, bullet'); // an opened lot (#553)
+    for (const bad of [0, 11, 2.5, '9']) expect(ammoHoldingText({ ammo_type: 'bullet', rounds_per_unit: bad }, 2)).toBeNull();
     expect(ammoHoldingText(null, 2)).toBeNull();
     expect(ammoHoldingText({ ammo_type: 'bullet', rounds_per_unit: 10 }, 0)).toBeNull();
   });
