@@ -5,6 +5,7 @@ import type {
   AreaAttackResult, SuppressionResult, CombatStatus, CombatResult, CombatantView, EncounterView, HealResult, RepairResult, DeathSaveResult,
   TreatInjuryResult, RestResult, StabilizeResult, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
+import { conditionLine } from '@/lib/grapple';
 import { initiativeRef } from '@shared/combat/rules';
 import { timedPenaltyLines } from '@shared/combat/timedPenalties';
 import { TURN_ERRORS } from '@shared/combat/combatants';
@@ -96,6 +97,10 @@ export interface QueueRow {
   mustTakeCover: boolean;
   /** #525 */
   shield: CombatantView['shield'];
+  /** #526: Grapple, Prone, Unconscious, as one line. */
+  condition: string;
+  prone: boolean;
+  unconscious: boolean;
 }
 
 /**
@@ -120,6 +125,9 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     lowered: timedPenaltyLines(c.timed_penalties ?? []),
     mustTakeCover: c.must_take_cover === true && !c.defeated,
     shield: c.shield ?? null,
+    condition: c.defeated ? '' : conditionLine(c, (id) => byId.get(id)?.name ?? '?'),
+    prone: c.prone === true,
+    unconscious: c.unconscious === true,
   });
   const out: QueueRow[] = [];
   const seen = new Set<string>();
@@ -171,6 +179,8 @@ interface CombatState {
   setCover: (campaignId: string, id: string, must: boolean) => Promise<void>;
   /** #525: an NPC takes its shield in hand or drops it, an Action. */
   setNpcShield: (campaignId: string, id: string, inHand: boolean) => Promise<void>;
+  /** #526: what the table says; it takes no Action. */
+  setCondition: (campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean }) => Promise<void>;
   /**
    * #655: a GM-entered hit on an NPC through the server's hit function (SP, ablation, injuries), then a re-read of the
    * encounter (skipped when another campaign became active meanwhile). Rejects on a refusal (the caller shows it).
@@ -345,6 +355,14 @@ export const useCombatStore = create<CombatState>((set, get) => {
   setNpcShield: async (campaignId, id, inHand) => {
     try {
       await apiClient.post(`${combatantPath(campaignId, id)}/shield`, { in_hand: inHand });
+    } finally {
+      await get().fetchEncounter(campaignId);
+    }
+  },
+
+  setCondition: async (campaignId, id, change) => {
+    try {
+      await apiClient.post(`${combatantPath(campaignId, id)}/condition`, change);
     } finally {
       await get().fetchEncounter(campaignId);
     }

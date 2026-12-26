@@ -64,6 +64,9 @@ import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText
 import { limbKindOf } from '../../../shared/data/cyberwarePrereqs.js';
 import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, ammoChoices, ammoKey, ammoName, feedOf, inWeapon, isFired, isLoose, isShell, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
 import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimedShot.js';
+import { GRAPPLE_ERRORS, handsBusy } from '../../../shared/combat/grapple.js';
+import type { CombatantView } from '../../../shared/types/combat.js';
+import { EncounterService } from '../combat/EncounterService.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, handsFree, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
@@ -152,6 +155,21 @@ function withoutKey(itemData: string, key: string): string {
   delete data[key];
   return JSON.stringify(data);
 }
+
+/** #526: who took the item out of the character's hand (a row of the fight). */
+const TAKEN_KEY = 'taken_by';
+const takenBy = (itemData: string | null): string | undefined => {
+  const id = ownValue(parseJsonObject(itemData), TAKEN_KEY);
+  return typeof id === 'string' ? id : undefined;
+};
+/** In the hand again: neither on the ground nor anybody else's. */
+/** Out of the hand, and who has it (#521, #526), for the status of the character. */
+const outOfHand = (itemData: string | null): { dropped?: true; taken_by?: string } => {
+  if (!isDropped(parseJsonObject(itemData))) return {};
+  const taker = takenBy(itemData);
+  return { dropped: true, ...(taker ? { taken_by: taker } : {}) };
+};
+const inHandAgain = (itemData: string): string => withoutKey(withoutKey(itemData, DROPPED_KEY), TAKEN_KEY);
 
 /** An item on its way into the inventory. */
 interface ItemLine {
@@ -648,7 +666,11 @@ export class InventoryService {
       throw new ValidationError(DECK_ERRORS.USE_THE_TAB);
     }
 
-    if (equipped && isDropped(parseJsonObject(item.item_data))) item.item_data = withoutKey(item.item_data, DROPPED_KEY); // #521: picked up
+    if (equipped && isDropped(parseJsonObject(item.item_data))) { // #521: picked up
+      this.assertNotTaken(characterId, item.item_data);
+      item.item_data = inHandAgain(item.item_data);
+    }
+    if (equipped && shieldRow && this.fighterOf(characterId)?.shield) throw new ConflictError(GRAPPLE_ERRORS.SHIELD); // #526: a person or a body
 
     const unequipped: InventoryItem[] = [];
 
@@ -724,6 +746,17 @@ export class InventoryService {
     })();
 
     return result;
+  }
+
+  /** #526: the character's row in the campaign's fight: the Grapple they are in and the body they hold. */
+  private fighterOf(characterId: string): CombatantView | undefined {
+    const campaignId = this.campaignOf(characterId);
+    return campaignId === null ? undefined : new EncounterService(this.db).getActive(campaignId)?.combatants.find((c) => c.kind === 'player');
+  }
+
+  private assertNotTaken(characterId: string, itemData: string): void {
+    const campaignId = this.campaignOf(characterId);
+    if (campaignId !== null && new EncounterService(this.db).holds(campaignId, takenBy(itemData))) throw new ConflictError(GRAPPLE_ERRORS.HELD);
   }
 
   /** The hands as the inventory has them. Injuries are the fight's to say. */
@@ -1139,7 +1172,8 @@ export class InventoryService {
       if (!this.fits(state.rules.holds, item)) {
         throw new ValidationError(CYBERWEAPON_ERRORS.WRONG_ITEM);
       }
-      const itemJson = JSON.stringify({ ...parseJsonObject(withoutKey(item.item_data, DROPPED_KEY)), ...(round ? { rounds_per_unit: 1 } : {}), [IN_CYBERWARE_KEY]: holderId });
+      this.assertNotTaken(characterId, item.item_data);
+      const itemJson = JSON.stringify({ ...parseJsonObject(inHandAgain(item.item_data)), ...(round ? { rounds_per_unit: 1 } : {}), [IN_CYBERWARE_KEY]: holderId });
       assertItemDataCap(itemJson);
       if (inside) this.setItemData(characterId, inside.id, withoutKey(inside.item_data, IN_CYBERWARE_KEY));
       if (round) this.takeRound(characterId, item);
@@ -1911,12 +1945,12 @@ export class InventoryService {
     return worn.find(({ row }) => row.slot === 'shield') ?? worn[0];
   }
 
-  /** #525: the shield the character could put in the way; one that is not part of an arm needs an arm to hold it. */
+  /** #525: the shield the character could put in the way; one that is not part of an arm needs an arm to hold it, and a Grapple or a body has one already (#526). */
   shieldInHand(characterId: string, injuries: WeaponHold['injuries']): ShieldView | null {
     const shield = this.equippedShield(characterId);
     if (!shield) return null;
     const { row, hp } = shield;
-    const in_hand = this.holderOf(characterId, row) !== undefined || !this.grip(characterId, { injuries, body: null }).armless;
+    const in_hand = this.holderOf(characterId, row) !== undefined || this.grip(characterId, { injuries, body: null }).shieldless > 0;
     return { name: InventoryService.weaponName(row.item_name), current: hp.current, max: hp.max, in_hand };
   }
 
@@ -1941,7 +1975,7 @@ export class InventoryService {
       return {
         inventory_id: row.id, name: row.item_name, current: hp.current, max: hp.max, equipped: row.equipped === 1,
         ...(holder ? { held_in: InventoryService.weaponName(holder.name), usable: holder.working && !hp.destroyed } : {}),
-        ...(row.equipped !== 1 && isDropped(parseJsonObject(row.item_data)) ? { dropped: true as const } : {}),
+        ...(row.equipped !== 1 ? outOfHand(row.item_data) : {}),
       };
     });
   }
@@ -2234,7 +2268,11 @@ export class InventoryService {
   }
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
-  private grip(characterId: string, hold: WeaponHold): { free: number; /** Without the shield. */ shieldless: number; armless: boolean; shieldArm: string | null; body: number | null } {
+  private grip(characterId: string, hold: WeaponHold): {
+    free: number; /** Without the shield. */ shieldless: number; armless: boolean; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
+  } {
+    const fighter = this.fighterOf(characterId);
+    const busy = fighter ? handsBusy(fighter) : 0;
     const states = this.cyberwareStates(characterId);
     const rows = this.getInventory(characterId);
     const shield = rows.find((r) => r.equipped === 1 && shieldRowHp(r) !== null);
@@ -2243,11 +2281,12 @@ export class InventoryService {
       const link = r.item_category === 'cyberware' ? this.looseArmOf(characterId, r) : null;
       return link?.arm === r.id && !states.some((s) => s.installed && s.side === link.side && limbKindOf(s.name) === 'arm') ? [link.side] : [];
     });
-    const shieldless = handsFree(states, false, hold.injuries, off);
+    const arms = handsFree(states, false, hold.injuries, off);
     return {
-      free: handsFree(states, shield !== undefined, hold.injuries, off),
-      shieldless,
-      armless: shieldless === 0,
+      free: Math.max(0, handsFree(states, shield !== undefined, hold.injuries, off) - busy),
+      shieldless: Math.max(0, arms - busy),
+      armless: arms === 0,
+      grappling: fighter?.grapple != null,
       shieldArm: (option && states.find((s) => s.id === option)?.parentKey) || null,
       body: hold.body,
     };
@@ -2259,7 +2298,13 @@ export class InventoryService {
       if (grip.shieldArm !== null && implant.parentKey === grip.shieldArm) return CLOSE_ERRORS.SHIELD_ARM;
       return grip.armless && implant.rules.hosts?.some((h) => limbKindOf(h) === 'arm') ? CLOSE_ERRORS.HANDS : null;
     }
+    if (grip.grappling && !canHold(facts, 1, grip.body)) return GRAPPLE_ERRORS.TWO_HANDED;
     return canHold(facts, grip.free, grip.body) ? null : CLOSE_ERRORS.HANDS;
+  }
+
+  /** #526: hands that hold nothing the app knows to take one: a shield, the other side of a Grapple, a body. A weapon can be let go. */
+  freeHands(characterId: string, injuries: WeaponHold['injuries']): number {
+    return this.grip(characterId, { injuries, body: null }).free;
   }
 
   /** #271: a burst: that many rounds out of the magazine, which may be several rows. Inside the attack unit. */
@@ -2441,12 +2486,12 @@ export class InventoryService {
    * #497: one unit of the row leaves the hand; the rest of a stack stays equipped. It lies somewhere until it is picked up (#521).
    * Returns the row as it is now. Inside the attack unit.
    */
-  throwWeapon(characterId: string, row: InventoryItem): InventoryItem {
+  throwWeapon(characterId: string, row: InventoryItem, taker?: string): InventoryItem {
     this.splitStack(characterId, row, row.equipped);
     this.fold(characterId, row.id);
-    const itemJson = JSON.stringify({ ...parseJsonObject(row.item_data), [DROPPED_KEY]: true });
-    // Left out when it would not leave room for the jam of a Poor weapon
-    if (!exceedsItemDataCap(InventoryService.jammedItemJson({ item_data: itemJson }))) this.setItemData(characterId, row.id, itemJson);
+    const itemJson = JSON.stringify({ ...parseJsonObject(row.item_data), [DROPPED_KEY]: true, ...(taker ? { [TAKEN_KEY]: taker } : {}) });
+    // Left out when it would not leave room for the jam of a Poor weapon; what somebody took is never still there (#526)
+    if (taker || !exceedsItemDataCap(InventoryService.jammedItemJson({ item_data: itemJson }))) this.setItemData(characterId, row.id, itemJson);
     return this.ownRow(characterId, row.id);
   }
 
@@ -2460,12 +2505,31 @@ export class InventoryService {
     return this.heldRow(characterId, id) !== undefined;
   }
 
-  /** #521: the item is shot out of the hand; its name. Inside the attack unit, which has just checked `isHeld`. */
-  dropHeld(characterId: string, id: string): string {
+  /** #521: the item is shot out of the hand, or somebody takes it (#526); its name. Inside the attack unit, which has just checked `isHeld`. */
+  dropHeld(characterId: string, id: string, taker?: string): string {
     const row = this.heldRow(characterId, id);
     if (!row) throw new ConflictError(AIM_ERRORS.NOT_HELD);
-    this.throwWeapon(characterId, row);
+    this.throwWeapon(characterId, row, taker);
     return InventoryService.weaponName(row.item_name);
+  }
+
+  /** #526: the character's own item, in the hands of `taker`. */
+  isTakenBy(characterId: string, id: string, taker: string): boolean {
+    const row = this.getInventory(characterId).find((r) => r.id === id);
+    return row !== undefined && row.equipped !== 1 && takenBy(row.item_data) === taker;
+  }
+
+  /** #526: won back, so it is in hand; its name. Inside the unit that has checked `isTakenBy`. */
+  takeBack(characterId: string, id: string): string {
+    const row = this.ownRow(characterId, id);
+    this.db.getDatabase().prepare('UPDATE character_inventory SET equipped = 1, slot = ?, item_data = ? WHERE id = ? AND character_id = ?')
+      .run(shieldRowHp(row) ? 'shield' : row.slot, inHandAgain(row.item_data), id, characterId);
+    return InventoryService.weaponName(row.item_name);
+  }
+
+  /** #526: whether any shield is in the way of taking a person in front, a broken or popped-out one too. */
+  hasShieldOut(characterId: string): boolean {
+    return this.equippedShield(characterId) !== undefined;
   }
 
   /** #521: on the ground, so that taking it is an Action. */
@@ -2587,7 +2651,7 @@ export class InventoryService {
         jammed: !own && InventoryService.isJammed(row.item_data),
         equipped: usable,
         quantity: row.quantity,
-        ...(!usable && isDropped(parseJsonObject(row.item_data)) ? { dropped: true as const } : {}),
+        ...(!usable ? outOfHand(row.item_data) : {}),
         ...(grenade ? { grenade: true as const } : {}),
         ...(implant ? { cyberweapon: true as const } : {}),
         ...(coat !== null ? { coated_with: coat } : {}),
@@ -2844,7 +2908,7 @@ export class InventoryService {
           place.item_data = idOf.has(weapon) ? JSON.stringify({ ...parseJsonObject(free), [IN_WEAPON_KEY]: idOf.get(weapon) }) : free;
         }
         if (isFired(place.item_data)) place.item_data = withoutKey(place.item_data!, FIRED_KEY); // #522: a copy is in no fight
-        if (isDropped(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, DROPPED_KEY); // #521
+        if (isDropped(parseJsonObject(place.item_data))) place.item_data = inHandAgain(place.item_data!); // #521
         if (coatedWith(place.item_data) !== null) place.item_data = withoutKey(place.item_data!, COATED_KEY);
         if (item.item_category === 'cyberware' && readShorted(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, SHORTED_KEY); // #555
         insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);

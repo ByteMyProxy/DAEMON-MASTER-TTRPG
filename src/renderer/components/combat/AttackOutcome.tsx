@@ -1,6 +1,7 @@
 import type { CombatResult } from '@shared/types/combat';
 import { rangeText } from '@/lib/attackRange';
 import { burstText } from '@/lib/fireModes';
+import { humanShieldText } from '@/lib/grapple';
 import { aimedText, ammoText, defenseLogText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
 
 /** What the last attack did, die by die. */
@@ -31,6 +32,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
       )}
       {ammo && <div>{ammo}</div>}
       {result.shield && <div>{shieldText(result.shield)}</div>}
+      {result.human_shield && <div className="text-warning">{humanShieldText(result.human_shield)}</div>}
       {resisted && <div className="text-warning">{resisted}</div>}
       {result.damage && !resisted && (
         <>

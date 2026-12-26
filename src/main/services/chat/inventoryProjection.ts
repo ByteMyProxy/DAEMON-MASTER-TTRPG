@@ -2,7 +2,7 @@ import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import { isDropped } from '../../../shared/combat/aimedShot.js';
-import { parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import {
   readCyberware, type CyberwareLookup, type CyberwareState, type InactiveReason,
@@ -35,6 +35,8 @@ interface GMInventoryItem {
   coated_with?: string;
   /** Shot out of the hand or thrown, and not picked up yet (#521). */
   on_the_ground?: true;
+  /** #526: somebody took it out of the character's hand. */
+  taken_from_hand?: true;
 }
 
 type ProjectionRow = {
@@ -103,7 +105,7 @@ export function projectInventoryForGM(
       const inside = loadedRows(ammunition, id);
       projected.magazine = inside.length === 0 ? `empty, holds ${size}` : `${inside.reduce((sum, r) => sum + roundsOf(r), 0)} of ${size}, ${ammoName(inside[0])}`;
     }
-    if (equipped !== 1 && isDropped(parseJsonObject(item_data))) projected.on_the_ground = true;
+    if (equipped !== 1 && isDropped(parseJsonObject(item_data))) projected[ownValue(parseJsonObject(item_data), 'taken_by') === undefined ? 'on_the_ground' : 'taken_from_hand'] = true;
     const hp = shieldRowHp({ item_category, item_data });
     if (hp) projected.shield_hp = { current: hp.current, max: hp.max };
     return projected;

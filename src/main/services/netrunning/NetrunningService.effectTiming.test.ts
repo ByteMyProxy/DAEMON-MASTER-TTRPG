@@ -13,6 +13,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import { readJson, writeJsonAtomic } from '../../utils/json.js';
+import { GRAPPLE_ERRORS } from '../../../shared/combat/grapple.js';
 import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
 import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
 import { SYN_ICE, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
@@ -236,9 +237,26 @@ describe('a fire after the run (Core PDF p.207)', () => {
     expect(await hp(id)).toBe(56);
   });
 
+  it('an Unconscious runner does not move either (#526)', async () => {
+    const id = await dive(...START);
+    fight(id);
+    const me = encounters.getActive(id)!.combatants.find((c) => c.kind === 'player')!.id;
+    const from = (await run(id)).current_floor;
+    const to = from === 0 ? 1 : from - 1;
+    encounters.setUnconscious(id, me, true);
+    await refused(service.navigateToFloor(id, to), GRAPPLE_ERRORS.UNCONSCIOUS);
+    expect((await run(id)).current_floor).toBe(from);
+    encounters.setUnconscious(id, me, false);
+    expect((await service.navigateToFloor(id, to)).current_floor).toBe(to);
+  });
+
   it('in combat a Meat Action of the own Turn puts it out, once', async () => {
     const id = await burnt();
     fight(id);
+    const me = encounters.getActive(id)!.combatants.find((c) => c.kind === 'player')!.id;
+    encounters.setUnconscious(id, me, true);
+    await refused(service.extinguishFire(id), GRAPPLE_ERRORS.UNCONSCIOUS); // #526
+    encounters.setUnconscious(id, me, false);
     const s = await service.extinguishFire(id);
     expect(types(s)).toEqual(['slide_penalty']);
     expect((await world(id)).meat_turn_key).toBeDefined();

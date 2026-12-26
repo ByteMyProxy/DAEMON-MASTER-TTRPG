@@ -277,6 +277,23 @@ describe('their Turn', () => {
     expect((await run(id)).turn_number).toBe(2);
   });
 
+  it('somebody who holds them costs them 2 on every roll; Unconscious they do nothing, and are looked at once (#526)', async () => {
+    const id = await dive();
+    const vex = fight(id, 'player');
+    await service.placeRunner(id, { name: VEX });
+    const thug = encounters.addNpc(id, { name: '[EXAMPLE] Thug', stats: { BODY: 5 }, skills: {}, hp_max: 20 }).id;
+    encounters.startGrapple(id, thug, vex);
+    const before = await hpOf(id);
+    // Two Zaps, each 4 + 2 = 6 against 1 + 6 - 2 = 5; without the Grapple they would hit
+    await next(id, seq(2, 6, 2, 6));
+    expect(await hpOf(id)).toBe(before);
+    encounters.setUnconscious(id, vex, true);
+    await next(id, seq()); // the player
+    await next(id, seq()); // Vex again
+    const s = await service.getNetrunStatus(id);
+    expect(said(s!).at(-1)).toContain('is Unconscious and does nothing');
+  });
+
   it('acting first in Round 1 they can already cost the runner a NET Action of that Round', async () => {
     const id = await dive();
     const vex = fight(id, 'vex');

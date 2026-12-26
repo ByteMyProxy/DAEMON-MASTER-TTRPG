@@ -1,3 +1,4 @@
+import { readGrapples } from '../../../shared/combat/grapple.js';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import fs from 'fs/promises';
@@ -51,9 +52,24 @@ export class CampaignManager {
     this.inventoryService = inventoryService;
   }
 
-  /** #519: whoever plays now has not used their Action of this Round; that goes with `meat_turn_key`. Nor did anybody keep them down (#523). */
-  private freeAction(campaignId: string): void {
-    this.db.getDatabase().prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0 WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
+  /**
+   * #519: whoever plays now has not used their Action of this Round; that goes with `meat_turn_key`. Nor did anybody keep them down (#523),
+   * hold them or knock them out, or take anything out of a hand (#526): it lies on the ground.
+   */
+  private freshRow(campaignId: string): void {
+    const db = this.db.getDatabase();
+    db.prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0, conditions = NULL WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
+    const held = db.prepare("SELECT e.id, e.grapples, c.id AS player FROM encounters e JOIN encounter_combatants c ON c.encounter_id = e.id AND c.kind = 'player' WHERE e.campaign_id = ? AND e.grapples IS NOT NULL")
+      .all(campaignId) as { id: string; grapples: string; player: string }[];
+    for (const { id, grapples, player } of held) {
+      const left = readGrapples(grapples).filter((g) => g.attacker !== player && g.defender !== player);
+      db.prepare('UPDATE encounters SET grapples = ? WHERE id = ?').run(left.length > 0 ? JSON.stringify(left) : null, id);
+    }
+    for (const [column, at] of [['weapons', '$.ranged.taken_by'], ['weapons', '$.melee.taken_by'], ['shield', '$.taken_by']]) {
+      db.prepare(`UPDATE encounter_combatants SET ${column} = json_remove(${column}, '${at}') WHERE kind = 'npc'
+        AND CASE WHEN json_valid(${column}) THEN json_extract(${column}, '${at}') END = (SELECT p.id FROM encounter_combatants p WHERE p.encounter_id = encounter_combatants.encounter_id AND p.kind = 'player')
+        AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)`).run(campaignId);
+    }
   }
 
   private validateCampaignName(name: string): void {
@@ -266,7 +282,7 @@ export class CampaignManager {
         (state) => {
           state.character = character;
           dropCharacterState(state);
-          this.freeAction(campaignId);
+          this.freshRow(campaignId);
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
@@ -352,7 +368,7 @@ export class CampaignManager {
         (state) => {
           state.character = null;
           dropCharacterState(state);
-          this.freeAction(campaignId);
+          this.freshRow(campaignId);
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,

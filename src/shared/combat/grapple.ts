@@ -1,0 +1,148 @@
+/**
+ * Grab, Grapple, Choke, Throw and Human Shield (#526, Core Rulebook PDF p.128-129, p.168-170, p.177-178, p.183-185, FAQ p.4). Pure, shared by
+ * server and renderer. A combatant is in one Grapple at a time, as its attacker or its defender.
+ */
+import type { GrappleView, ShieldView } from '../types/combat.js';
+import type { AttackKind } from './rules.js';
+import { usesRange } from './rules.js';
+import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
+
+/** What the winner of a Grab gets. */
+export const GRAB_GOALS = ['hold', 'take', 'break'] as const;
+export type GrabGoal = (typeof GRAB_GOALS)[number];
+
+/** What somebody does without a roll. `release` alone costs no Action. */
+export const GRAPPLE_ACTS = ['choke', 'throw', 'human_shield', 'release', 'drop_body'] as const;
+export type GrappleAct = (typeof GRAPPLE_ACTS)[number];
+
+/** The penalty to every Action of both sides (p.178). */
+export const GRAPPLE_PENALTY = -2;
+/** Successive Rounds of Choking after which the target is out whatever its HP (p.178). */
+export const KNOCKOUT_CHOKES = 3;
+
+export const GRAPPLE_ERRORS = {
+  /** 400s */
+  GOAL: 'goal must be hold, take or break',
+  ITEM: 'item names what to take, and only that',
+  ACT: 'act must be choke, throw, human_shield, release or drop_body',
+  NO_ROLL: 'Nothing is rolled for this, so it takes no modifiers',
+  CONDITION: 'prone or unconscious must be true or false',
+  /** 409s */
+  SELF: 'Nobody grabs themselves',
+  DEFENSE: 'A Defense neither grabs nor is grabbed',
+  NO_HAND: 'A Grab needs a free hand',
+  BUSY: 'One of the two is already in a Grapple: it has to be broken or let go first',
+  NOTHING_TO_BREAK: 'The target holds nobody',
+  NOT_IN_HAND: 'The target does not hold that in hand',
+  NOT_ATTACKER: 'Only the attacker in a Grapple can do that',
+  NO_BODY: 'The BODY of the combatant is not known',
+  SHIELD: 'There is already a shield in hand',
+  NO_CORPSE: 'There is no body in hand',
+  TWO_HANDED: 'Nobody in a Grapple can use a weapon that needs two hands',
+  UNCONSCIOUS: 'This combatant is Unconscious',
+  NOT_PRONE: 'This combatant is not Prone',
+  HELD: 'Somebody else holds this now: it takes a Grab to get it back',
+  /** A Human Shield in the way */
+  MELEE: 'A Human Shield does not stop a Melee Attack',
+  HEAD: 'A Human Shield does not stop an Aimed Shot at the head',
+  OWN_SHOT: 'Nobody hides behind themselves',
+  NO_DODGE: 'A Human Shield cannot dodge a Ranged Attack',
+  BLAST: 'Whether a Human Shield helps against a blast is for the GM to say',
+} as const;
+
+/** One Grapple as stored: rows of the encounter it is stored with. `human_shield`: the defender is equipped as one; the BODY they leave behind. */
+export interface StoredGrapple { attacker: string; defender: string; chokes?: { count: number; round: number }; human_shield?: number }
+
+/** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. */
+export interface StoredConditions { prone?: true; unconscious?: number; corpse?: { of: string; current: number; max: number } }
+
+const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
+  const v = ownValue(o, key);
+  return typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : undefined;
+};
+const idOf = (o: object | null, key: string): string | undefined => {
+  const v = ownValue(o, key);
+  return typeof v === 'string' && v !== '' && v.length <= 100 ? v : undefined;
+};
+const ROUND_MAX = Number.MAX_SAFE_INTEGER;
+/** A BODY as a shield's HP: the bounds of a combatant's STAT. */
+const BODY = [1, 20] as const;
+
+/** The stored Grapples; an entry that cannot be read, or names somebody twice, is left out. */
+export function readGrapples(json: unknown): StoredGrapple[] {
+  if (typeof json !== 'string') return [];
+  let raw: unknown;
+  try { raw = JSON.parse(json); } catch { return []; }
+  if (!Array.isArray(raw)) return [];
+  const out: StoredGrapple[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const o = asObject(entry);
+    const [attacker, defender] = [idOf(o, 'attacker'), idOf(o, 'defender')];
+    if (!attacker || !defender || attacker === defender || seen.has(attacker) || seen.has(defender)) continue;
+    seen.add(attacker).add(defender);
+    const c = asObject(ownValue(o, 'chokes'));
+    const [count, round] = [intIn(c, 'count', 1, KNOCKOUT_CHOKES), intIn(c, 'round', 1, ROUND_MAX)];
+    const body = intIn(o, 'human_shield', ...BODY);
+    out.push({ attacker, defender, ...(count && round ? { chokes: { count, round } } : {}), ...(body ? { human_shield: body } : {}) });
+  }
+  return out;
+}
+
+export function readConditions(json: unknown): StoredConditions {
+  const o = parseJsonObject(json);
+  const c = asObject(ownValue(o, 'corpse'));
+  const unconscious = intIn(o, 'unconscious', 0, ROUND_MAX);
+  const [of, max] = [idOf(c, 'of'), intIn(c, 'max', ...BODY)];
+  const current = max === undefined ? undefined : intIn(c, 'current', 0, max);
+  return {
+    ...(ownValue(o, 'prone') === true ? { prone: true as const } : {}),
+    ...(unconscious === undefined ? {} : { unconscious }),
+    ...(of && max !== undefined && current !== undefined ? { corpse: { of, current, max } } : {}),
+  };
+}
+
+/** Whether somebody is out in this Round: the last one is the one stored. */
+export const isOut = (c: StoredConditions, round: number | null): boolean =>
+  c.unconscious !== undefined && (c.unconscious === 0 || round === null || round <= c.unconscious);
+
+/** The side of a Grapple somebody is on, or null. */
+export function grappleOf(grapples: readonly StoredGrapple[], id: string): GrappleView | null {
+  const g = grapples.find((x) => x.attacker === id || x.defender === id);
+  if (!g) return null;
+  const attacker = g.attacker === id;
+  return { role: attacker ? 'attacker' : 'defender', other: attacker ? g.defender : g.attacker, chokes: g.chokes?.count ?? 0, human_shield: g.human_shield !== undefined };
+}
+
+/** The person or body somebody holds in front of them; null: neither. */
+export function heldBody(grapples: readonly StoredGrapple[], conditions: StoredConditions, id: string): ShieldView | null {
+  const g = grapples.find((x) => x.attacker === id && x.human_shield !== undefined);
+  if (g) return { name: 'Human Shield', current: 0, max: 0, in_hand: true, kind: 'human', of: g.defender };
+  const c = conditions.corpse;
+  return c ? { name: 'Corpse shield', current: c.current, max: c.max, in_hand: true, kind: 'corpse', of: c.of } : null;
+}
+
+/** What of somebody's hands a Grapple or a body takes: one for either. */
+export const handsBusy = (view: { grapple: GrappleView | null; shield: ShieldView | null }): number =>
+  (view.grapple?.role === 'attacker' ? 1 : 0) + (view.shield?.kind === 'corpse' ? 1 : 0);
+
+/** Held in front of somebody: no dodging a Ranged Attack (p.185). */
+export const isHumanShield = (view: { grapple: GrappleView | null }): boolean => view.grapple?.role === 'defender' && view.grapple.human_shield;
+
+/** The count after a Choke in this Round: one in the Round before goes on, any other starts over. */
+export function nextChoke(before: StoredGrapple['chokes'], round: number): { count: number; round: number } {
+  if (before?.round === round) return before;
+  return { count: before?.round === round - 1 ? Math.min(KNOCKOUT_CHOKES, before.count + 1) : 1, round };
+}
+
+/** Whether a Choke leaves this target at 1 HP and out: it had more than 1 and would go below 0. */
+export const chokeSpares = (hp: number, body: number): boolean => hp > 1 && hp - body < 0;
+
+/** Why what somebody holds in front of them cannot be put in the way of this attack; null: it can. A person is no shield like any other (p.185). */
+export function shieldProblem(shield: ShieldView, attack: { kind: AttackKind; head?: boolean; blast?: boolean; attackerId: string }): string | null {
+  if (shield.kind !== 'human') return null;
+  if (attack.blast) return GRAPPLE_ERRORS.BLAST;
+  if (!usesRange(attack.kind)) return GRAPPLE_ERRORS.MELEE;
+  if (attack.head) return GRAPPLE_ERRORS.HEAD;
+  return shield.of === attack.attackerId ? GRAPPLE_ERRORS.OWN_SHOT : null;
+}

@@ -1,4 +1,5 @@
 import { isAreaWeapon } from '../../../shared/combat/aimedShot.js';
+import { GRAPPLE_ERRORS, GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { randomUUID } from 'crypto';
 import path from 'path';
@@ -993,6 +994,7 @@ Every File and Control Node needs a reason to exist in this place.`;
   /** One move: active ICE left behind pursues, ICE slid past earlier lies in wait again, and arrival can be an ambush. */
   private goTo(campaignId: string, state: WorldState, netrun: NetrunState, floor: number, rng?: RngFn): NetrunState {
     this.assertTurn(campaignId);
+    this.combatService.assertPlayerAwake(campaignId); // a move spends no NET Action, so `spend` does not ask (#526)
     const problem = moveProblem(netrun, floor);
     if (problem) throw new ConflictError(problem);
     const down = depthDelta(netrun.floors, floor, netrun.current_floor) >= 0;
@@ -1085,7 +1087,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         continue;
       }
       const mine = facts.node.spd + rollD10(rng);
-      const theirs = isRunner(prey) ? this.runnerRoll(prey, 0, rng) : prey.spd! + rollD10(rng);
+      const theirs = isRunner(prey) ? this.runnerRoll(campaignId, prey, 0, rng) : prey.spd! + rollD10(rng);
       const log = `TRAP: ${own.name} SPD ${mine} vs ${prey.name} ${isRunner(prey) ? 'Interface' : 'SPD'} ${theirs} — `;
       const sent = { ...atRest(own), sent: { target: isRunner(prey) ? prey.id : this.nodeId(prey), met: topMet(next) + 1 } };
       next = { ...next, programs: next.programs.map((p) => (p.id === id ? sent : p)) };
@@ -1110,7 +1112,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const def = hunted && this.program(hunted.name)?.stats?.def;
       if (hunted && typeof def !== 'number') return note(`does nothing, the data of ${hunted.name} is missing from the catalog`);
       const attack = facts.node.atk + rollD10(rng);
-      const defence = typeof def === 'number' ? def + rollD10(rng) : this.runnerRoll(foe, 0, rng);
+      const defence = typeof def === 'number' ? def + rollD10(rng) : this.runnerRoll(campaignId, foe, 0, rng);
       const line = `ATK ${attack} vs ${foe.name}${hunted ? `'s ${hunted.name} DEF` : ' Interface'} ${defence} — `;
       return attack > defence ? this.ownIceEffect(campaignId, netrun, facts.node, foe, `YOUR ICE: ${own.name} ${line}HIT`, true, rng, hunted?.id) : note(`${line}MISS`);
     }
@@ -1432,7 +1434,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const roll = rollPool(0, run.interface_rank, modifier, rng);
       const prey = enemy && program && !effect ? programOf(enemy, this.program)! : undefined;
       const iceRoll = prey ? this.program(prey.name)!.stats!.def! + rollD10(rng)
-        : isRunner(foe) ? this.runnerRoll(foe, 0, rng)
+        : isRunner(foe) ? this.runnerRoll(campaignId, foe, 0, rng)
         : (isDemon(foe) ? foe.interface : foe.def) + rollD10(rng);
       const success = roll.total > iceRoll;
       const damage = success && !effect ? rollDice(dice.count, dice.sides, rng).total : undefined;
@@ -1855,6 +1857,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    */
   private spend(campaignId: string, netrun: NetrunState, cost = 1): Pick<NetrunState, 'net_actions_remaining' | 'turn_action'> {
     this.assertTurn(campaignId);
+    this.combatService.assertPlayerAwake(campaignId);
     if (netrun.turn_action === 'meat') throw new ConflictError(NETRUN_ERRORS.MEAT_TAKEN);
     const left = spendNetActions(netrun.net_actions_remaining, cost);
     if (left === null) throw new ConflictError(NETRUN_ERRORS.NO_NET_ACTIONS);
@@ -2106,9 +2109,15 @@ Every File and Control Node needs a reason to exist in this place.`;
     };
   }
 
-  /** Interface + 1d10 of an enemy Netrunner with their wounds, as any character rolls it (FAQ p.2). */
-  private runnerRoll({ interface: rank, hp }: EnemyRunner, atk: number, rng?: RngFn): number {
-    return rollPool(0, rank, atk + sumModifiers(this.combatService.woundTermsFor(hp)), rng).total;
+  /** Their row of the fight, for what the run does not hold (#526). */
+  private fighterOf(campaignId: string, { combatant }: Pick<EnemyRunner, 'combatant'>): CombatantView | null {
+    return (combatant && this.encounters.npcOf(campaignId, combatant.encounter, combatant.id)?.npc) || null;
+  }
+
+  /** Interface + 1d10 of an enemy Netrunner with their wounds, as any character rolls it (FAQ p.2), and what a Grapple takes (#526). */
+  private runnerRoll(campaignId: string, runner: EnemyRunner, atk: number, rng?: RngFn): number {
+    const grapple = this.fighterOf(campaignId, runner)?.grapple ? GRAPPLE_PENALTY : 0;
+    return rollPool(0, runner.interface, atk + sumModifiers(this.combatService.woundTermsFor(runner.hp)) + grapple, rng).total;
   }
 
   /**
@@ -2123,6 +2132,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     const first = me(netrun);
     if (!first || first.acted === key) return netrun;
     const note = (run: NetrunState, text: string): NetrunState => ({ ...run, encounter_log: [...run.encounter_log, `NETRUNNER: ${first.name} ${text}`] });
+    if (this.fighterOf(campaignId, first)?.unconscious) return note(this.withRunner(netrun, id, { acted: key }), 'is Unconscious and does nothing'); // #526
     const effects = first.status_effects ?? [];
     const fewer = effects.reduce((sum, e) => (e.type === 'net_actions_penalty' ? sum + e.value : sum), 0);
     const lasting = effects.filter((e) => e.type !== 'net_actions_penalty'); // it was for this Turn
@@ -2147,7 +2157,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         const running = this.used({ ...defender, status: 'rezzed', rez: defender.rez && { ...defender.rez, current: defender.rez.max } });
         next = note(this.withRunner(next, id, { programs: now.programs.map((p) => (p === defender ? running : p)) }), `runs ${defender.name}`);
       } else if (attacker) next = this.runnerAttack(campaignId, state, next, now, attacker, nextTurn, rng);
-      else next = this.zapAtYou(campaignId, state, next, `NETRUNNER ZAP: ${now.name}`, () => this.runnerRoll(now, 0, rng), rng);
+      else next = this.zapAtYou(campaignId, state, next, `NETRUNNER ZAP: ${now.name}`, () => this.runnerRoll(campaignId, now, 0, rng), rng);
     }
     const burning = next.active ? me(next) : undefined;
     const fire = burning?.status_effects?.find(isFire);
@@ -2185,7 +2195,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     const candidates = this.preyOf(netrun, attacker) ?? [];
     const target = candidates.length > 0 ? pick(candidates) : undefined;
     const mine = target ? this.program(target.name)!.stats!.def! + rollD10(rng) : this.interfaceRoll(campaignId, state, netrun, rng);
-    const theirs = this.runnerRoll(me, flak ? 0 : row.stats!.atk!, rng);
+    const theirs = this.runnerRoll(campaignId, me, flak ? 0 : row.stats!.atk!, rng);
     const spent = this.withRunner(netrun, me.id, { programs: me.programs.map((p) => (p === attacker ? this.used({ ...p, status: 'spent' }) : p)) });
     const line = `NETRUNNER ATTACK: ${me.name} ${theirs} (${attacker.name}${flak ? `, ATK 0: ${flak.name}` : ''}) vs ${target ? `${target.name} DEF` : 'You'} ${mine} — `;
     if (theirs <= mine) return { ...spent, encounter_log: [...spent.encounter_log, `${line}MISS`] };
@@ -2924,7 +2934,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     // Without a named weapon a DV means a shot; with both kinds left and no DV nobody can tell
     const use = arm?.usable ? arm : aim.dv !== undefined ? shot ?? blow : shot && blow ? undefined : shot ?? blow;
     if (!use) return 'Its attack is due: say which weapon it uses';
-    const carries = this.combatService.canInterpose(campaignId, state, target); // #525
+    const carries = this.combatService.canInterpose(campaignId, state, target, { kind: use.kind!, blast: isAreaWeapon(use.kind!, use.name), attackerId: entry.combatant?.id ?? '' }); // #525
     const interpose = carries && aim.interpose === true;
     if (use.kind !== 'ranged') {
       if (carries && aim.interpose === undefined) return 'Its attack is due: say whether its target puts their shield in the way';
@@ -2949,6 +2959,7 @@ Every File and Control Node needs a reason to exist in this place.`;
   /** #557: refuses what the player does as the character while the GM plays them. */
   assertByPlayer(campaignId: string): void {
     this.combatService.assertPlayerControls(this.campaignManager.getCampaignCharacterId(campaignId));
+    this.combatService.assertPlayerAwake(campaignId); // also without a character row (#526)
   }
 
   /** #582: makes the attack that is due, whoever ordered it. It costs no Action: the order did. */
@@ -3435,6 +3446,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    */
   private takeOwnMeatAction(campaignId: string, state: WorldState): Pick<WorldState, 'meat_turn_key'> {
     this.assertTurn(campaignId);
+    this.combatService.assertPlayerAwake(campaignId);
     const run = state.netrun_state;
     const key = this.turnPoint(campaignId)?.key;
     if (run?.active) this.assertMeatAction(run);

@@ -15,6 +15,7 @@ import { COVER_HP_MAX } from '../../shared/combat/blast.js';
 import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatService.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
+import { GRAB_GOALS, GRAPPLE_ACTS, GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
 import { CLOSE_ERRORS, isUnarmed } from '../../shared/combat/closeCombat.js';
 import { COMBATANT_LIMITS, CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { DISTANCE_ERROR, MAX_DISTANCE } from '../../shared/data/attackBonus.js';
@@ -170,7 +171,7 @@ function parseLuck(body: unknown): number {
 }
 
 /** The routes that take Luck; every other one of this router refuses it (a Death Save, damage, a drone's attack), never drops it silently. */
-const LUCK_PATHS = /^\/(?:roll|attack|area-attack|repair|encounter\/[^/]+\/initiative)\/?$/i;
+const LUCK_PATHS = /^\/(?:roll|attack|area-attack|grab|repair|encounter\/[^/]+\/initiative)\/?$/i;
 router.use((req: Request, _res: Response, next: NextFunction) => {
   try {
     if (!LUCK_PATHS.test(req.path) && parseLuck(req.body) > 0) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
@@ -262,6 +263,7 @@ const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy
 /** #557: while the GM plays the campaign's character (extreme cyberpsychosis), the player does not act as them. */
 function assertByPlayer(svc: ServiceRequest['services'], campaignId: string): void {
   svc.combatService.assertPlayerControls(svc.campaignManager.getCampaignCharacterId(campaignId));
+  svc.combatService.assertPlayerAwake(campaignId); // also without a character row (#526)
 }
 
 /** A short name that is only looked up, never shown back. */
@@ -420,6 +422,48 @@ router.post('/area-attack', async (req: Request, res: Response, next: NextFuncti
   }
 });
 
+/** What a combatant does that is no attack: the player's is theirs to do, and the Meat Action of a run unless it is `free` (#526). */
+async function rowAction<T>(svc: ServiceRequest['services'], campaignId: string, id: string, act: () => Promise<T>, free = false): Promise<T> {
+  const byPlayer = svc.encounterService.getActive(campaignId)?.combatants.some((c) => c.kind === 'player' && c.id === id);
+  if (!byPlayer) return act();
+  assertByPlayer(svc, campaignId);
+  return free ? act() : svc.netrunningService.meatAction(campaignId, act);
+}
+
+// #526 (Core PDF p.128, p.177): a Grab, an opposed check that holds somebody, takes what they hold, or breaks a Grapple. The server rolls both.
+router.post('/grab', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const body = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(body.campaign_id);
+    const attackerId = validateUuidField(body.attacker_id, 'attacker_id');
+    const targetId = validateUuidField(body.target_id, 'target_id');
+    const goal = validateOneOf(body.goal, GRAB_GOALS, GRAPPLE_ERRORS.GOAL);
+    const item = body.item;
+    if (item !== undefined && !isValidUUID(item as string) && !(typeof item === 'string' && /^(?:own:)?(?:ranged|melee|shield)$/.test(item))) throw new ValidationError(GRAPPLE_ERRORS.ITEM);
+    if (typeof body.in_reach !== 'boolean') throw new ValidationError(CLOSE_ERRORS.REACH_REQUIRED);
+    if (!body.in_reach) throw new ConflictError(CLOSE_ERRORS.OUT_OF_REACH);
+    const luck = parseLuck(req.body);
+    const modifiers = parseModifiers(body, svc);
+    const result = await rowAction(svc, campaignId, attackerId, () => svc.combatService.grab(campaignId, { attackerId, targetId, goal, item: item as string | undefined, modifiers, luck }));
+    if (luck > 0) await mirrorSheet(svc, campaignId);
+    res.json(result);
+  } catch (error) { next(error); }
+});
+
+// #526 (p.178, p.184): Choke, Throw, Human Shield, letting go, dropping a body. No roll.
+router.post('/grapple', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const body = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(body.campaign_id);
+    const id = validateUuidField(body.combatant_id, 'combatant_id');
+    const act = validateOneOf(body.act, GRAPPLE_ACTS, GRAPPLE_ERRORS.ACT);
+    if (body.modifiers !== undefined) throw new ValidationError(GRAPPLE_ERRORS.NO_ROLL);
+    res.json(await rowAction(svc, campaignId, id, () => svc.combatService.grappleAct(campaignId, id, act), act === 'release'));
+  } catch (error) { next(error); }
+});
+
 // #582: an attack of a drone that is due (Core PDF p.214), with its own weapon. The order was the Action, so this costs none.
 router.post('/defense-attack', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -535,6 +579,31 @@ router.post('/encounter/:campaignId/combatants/:combatantId/cover', async (req: 
     if (typeof must !== 'boolean') throw new ValidationError('must must be true or false');
     svc.encounterService.setCover(campaignId, combatantId, must);
     res.json({ must_take_cover: must });
+  } catch (error) { next(error); }
+});
+
+// #526 (Core PDF p.128): Get Up, an Action.
+router.post('/encounter/:campaignId/combatants/:combatantId/get-up', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    await rowAction(svc, campaignId, combatantId, async () => svc.encounterService.getUp(campaignId, combatantId));
+    res.json({ prone: false });
+  } catch (error) { next(error); }
+});
+
+// #526: somebody goes down or out for a reason the app does not roll, or is awake again. What the table says, for the player's row too: no Action, no Turn.
+router.post('/encounter/:campaignId/combatants/:combatantId/condition', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const body = asObject(req.body);
+    const change = { prone: validateOptionalBoolean(ownValue(body, 'prone'), 'prone'), unconscious: validateOptionalBoolean(ownValue(body, 'unconscious'), 'unconscious') };
+    if (change.prone === undefined && change.unconscious === undefined) throw new ValidationError(GRAPPLE_ERRORS.CONDITION);
+    const { prone, unconscious } = svc.encounterService.setCondition(campaignId, combatantId, change);
+    res.json({ prone, unconscious });
   } catch (error) { next(error); }
 });
 
@@ -670,6 +739,7 @@ router.post('/treat-injury', async (req: Request, res: Response, next: NextFunct
       throw new ValidationError("actor_tech is required for a Treatment (it cannot be self-performed)");
     }
 
+    if (validTech === undefined) svc.combatService.assertPlayerAwake(validCampaignId); // #526
     const result = await svc.combatService.treatInjury(validCampaignId, {
       injuryName: validInjuryName,
       bodyPart: validBodyPart,
@@ -778,6 +848,7 @@ router.post('/stabilize', async (req: Request, res: Response, next: NextFunction
     const validLevel = validateLevel(skill_level, 'skill_level');
     const validTech = validateOptionalTech(actor_tech);
 
+    if (validTech === undefined) svc.combatService.assertPlayerAwake(validCampaignId); // #526
     const result = await svc.combatService.stabilize(validCampaignId, {
       skill: validSkill,
       skillLevel: validLevel,

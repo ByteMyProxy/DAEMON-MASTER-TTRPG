@@ -3,6 +3,7 @@ import { COVER_HP_MAX } from '@shared/combat/blast';
 import { BURST_ROUNDS, FIRE_ERRORS, SUPPRESSION, type AreaMode } from '@shared/combat/fireModes';
 import { shieldUp } from '@shared/combat/shield';
 import { ammoText, defenseLogText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
+import { humanShieldText } from '@/lib/grapple';
 import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, InventoryWeaponStatus, SuppressionResult } from '@shared/types/combat';
 
 export type FireMode = 'single' | 'autofire' | AreaMode;
@@ -46,7 +47,8 @@ export function areaTargetText(t: AreaTargetResult, { attack, area }: Pick<AreaA
   const blast = area === 'blast';
   const defense = t.defense ? defenseLogText({ defense: t.defense, attack }) : null;
   if (t.dodged) return `${t.name}: out of the way${defense ? ` (${defense})` : ''}`;
-  if (t.open) return `${t.name}: in cover; the GM says whether it reaches them`;
+  if (t.open) return `${t.name}: ${t.cover || t.shield ? 'in cover' : 'behind something or somebody'}; the GM says whether it reaches them`;
+  if (t.human_shield) return `${t.name}: unhurt; ${humanShieldText(t.human_shield)}`;
   if (t.cover && t.cover.left > 0) return `${t.name}: unhurt, the cover holds (${t.cover.left} of ${t.cover.hp} HP left)`;
   if (t.shield && !t.damage && !t.resist && !(t.shield.destroyed && blast)) return `${t.name}: unhurt, ${shieldText(t.shield)}`;
   const resisted = resistText(t);

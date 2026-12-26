@@ -287,7 +287,7 @@ describe('EncounterService (#272)', () => {
     db.close();
     db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
     svc = new EncounterService(db);
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(53);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(54);
     expect(svc.getActive(c)?.id).toBe(enc.id);
   });
 
@@ -327,6 +327,19 @@ describe('EncounterService (#272)', () => {
       db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
       svc = new EncounterService(db);
       expect(svc.getActive(c)).toMatchObject({ id: enc.id, combatants: [{ shield: null }] });
+    }
+  });
+
+  it('migration v54 adds Grapples and conditions to stored encounters, none, and runs twice without harm (#526)', () => {
+    const c = addCampaign();
+    const enc = svc.start(c, 'P').encounter;
+    raw().exec('ALTER TABLE encounters DROP COLUMN grapples; ALTER TABLE encounter_combatants DROP COLUMN conditions');
+    for (let run = 0; run < 2; run++) {
+      raw().prepare('DELETE FROM schema_version WHERE version >= 54').run();
+      db.close();
+      db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
+      svc = new EncounterService(db);
+      expect(svc.getActive(c)).toMatchObject({ id: enc.id, combatants: [{ grapple: null, prone: false, unconscious: false, can_move: true }] });
     }
   });
 

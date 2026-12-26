@@ -10,6 +10,9 @@ import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib
 import { defenseLogText, poolBreakdown, resistText, shieldText, targetDodges } from '@/pages/combatHelpers';
 import { AIM_ERRORS, isAreaWeapon } from '@shared/combat/aimedShot';
 import { shieldUp } from '@shared/combat/shield';
+import { shieldProblem } from '@shared/combat/grapple';
+import { humanShieldText } from '@/lib/grapple';
+import { InTheWay } from './InTheWay';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
 import type { CombatResult, CombatantView } from '@shared/types/combat';
 import type { DefenseView, DefenseWeaponView } from '@shared/types/netrun';
@@ -49,8 +52,9 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   const canDodge = ranged && target !== undefined && targetDodges(target, [attacker, ...targets], defenses);
   const avoids = avoid?.of === target?.id ? avoid?.how : undefined; // the target also changes by itself
   const dodge = canDodge && avoids === 'dodge';
-  const shield = shieldUp(target?.shield) ? target.shield : null;
-  const interpose = shield !== null && avoids === 'shield';
+  const shield = !target?.unconscious && shieldUp(target?.shield) ? target.shield : null;
+  const cannot = shield && weapon ? shieldProblem(shield, { kind: weapon.kind ?? 'melee', head: location === 'head', blast: areaAttack, attackerId: attacker.id }) : null;
+  const interpose = shield !== null && cannot === null && avoids === 'shield';
   const why = gmControlled ? CONTROL_ERRORS.GM : drone.problem ?? (weapon ? (drone.ready ? null : DEFENSE_ERRORS.NOT_READY) : DEFENSE_ERRORS.NO_WEAPON);
 
   const strike = async () => {
@@ -69,7 +73,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
       setResult(done);
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
       setLocation('body');
-      const also = [defenseLogText(done), shieldText(done.shield), resistText(done)].filter(Boolean).join('; ');
+      const also = [defenseLogText(done), shieldText(done.shield), humanShieldText(done.human_shield), resistText(done)].filter(Boolean).join('; ');
       setLastResult(done, `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} vs ${done.attack.dv})${also ? `; ${also}` : ''}`);
       await onAttacked();
     } catch (err) {
@@ -133,10 +137,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
           </label>
         )}
         {shield && (
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={interpose} onCheckedChange={(v) => setAvoid(v === true ? { of: target?.id, how: 'shield' } : null)} />
-            The target puts the shield in the way ({shield.name}, HP {shield.current}/{shield.max})
-          </label>
+          <InTheWay shield={shield} problem={cannot} checked={interpose} onChange={(on) => setAvoid(on ? { of: target?.id, how: 'shield' } : null)} nameOf={(id) => targets.find((c) => c.id === id)?.name} />
         )}
         {why && <p className="text-xs text-warning" role="status">{why}</p>}
         {error && <p className="text-danger text-sm" role="alert">{error}</p>}
