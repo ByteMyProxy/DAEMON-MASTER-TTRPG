@@ -1,3 +1,5 @@
+import { SIDES } from '../data/cyberwareMounts.js';
+
 export const SnapshotEnvelopeSchema = {
   type: 'object',
   required: ['snapshot_version', 'captured_at', 'world_state', 'messages'],
@@ -44,7 +46,7 @@ export const SnapshotEnvelopeSchema = {
               acquired_at: { type: 'string' },
               equipped: { type: 'integer', enum: [0, 1] },
               // v4 (#288); not required, v2/v3 files have no slot
-              slot: { type: ['string', 'null'], enum: ['head', 'body', 'set', 'left', 'right', 'shield', null] }
+              slot: { type: ['string', 'null'], enum: ['head', 'body', 'set', 'shield', ...SIDES, null] }
             },
             additionalProperties: false
           }

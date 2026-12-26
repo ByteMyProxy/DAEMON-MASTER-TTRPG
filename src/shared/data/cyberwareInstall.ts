@@ -1,7 +1,7 @@
 /**
  * Cyberware install state shared by server and renderer (issue #288).
  *
- * Installed = `equipped = 1`; side = `slot` ('left' | 'right' | NULL). An option's parent is derived
+ * Installed = `equipped = 1`; side = `slot` (`Side` of cyberwareMounts.ts, or NULL). An option's parent is derived
  * from its catalog `requires` plus its side; nothing else is persisted. Rules come from the catalog
  * (via `makeCyberwareLookup`), else from validated row `item_data` fields.
  *
@@ -27,6 +27,9 @@ import { readChipLevel, readPainEditor } from './skillChip.js';
 import { readAttackBonus, readsSmartgun, type AttackBonus } from './attackBonus.js';
 import { readCyberweapon, readHolds, type Cyberweapon, type CyberwareHolds } from './cyberweapon.js';
 import { readSpeedware, type Speedware } from './speedware.js';
+import {
+  MOUNT_ERRORS, NATURAL_SIDES, SIDES, isNaturalSide, isSide, readExtraSlots, readMount, type Mount, type Side,
+} from './cyberwareMounts.js';
 
 export { limbKindOf, makeNameResolver, PREREQ_RESOLVER_BUDGET } from './cyberwarePrereqs.js';
 export type { LimbKind } from './cyberwarePrereqs.js';
@@ -42,7 +45,7 @@ export interface CyberwareRowInput {
   acquired_at?: string;
 }
 
-export type Side = 'left' | 'right';
+export type { Side } from './cyberwareMounts.js';
 
 export type InactiveReason =
   | 'needs_pair' | 'parent_missing' | 'parent_not_working' | 'cross_slot_missing' | 'destroyed' | 'invalid_placement'
@@ -53,7 +56,7 @@ export type InstallError =
   | 'parent_missing' | 'no_free_slots' | 'cross_slot_missing' | 'pair_needs_two' | 'already_on_side'
   | 'duplicate_in_parent' | 'limb_options_overflow' | 'destroyed' | 'parent_destroyed' | 'parent_medical_grade'
   | 'host_required' | 'host_not_allowed' | 'natural_limb_taken' | 'requirement_missing' | 'stat_too_low' | 'stat_unknown'
-  | 'requirement_unreadable' | 'injury_active' | 'location_full' | 'speedware_limit';
+  | 'requirement_unreadable' | 'injury_active' | 'location_full' | 'speedware_limit' | 'mount_missing';
 
 /** Validated rule fields. `name` is the canonical catalog spelling (first entry wins), else the row name. */
 interface CyberwareRules {
@@ -103,6 +106,10 @@ interface CyberwareRules {
   cyberweapon?: Cyberweapon;
   /** Derived (#552): the piece holds one owned item (a popup weapon, the vial of the fangs). */
   holds?: CyberwareHolds;
+  /** Derived (#554): the places it adds for arms or eyes. */
+  mount?: Mount;
+  /** Derived (#554): the Option Slots it adds to the foundation it is in. */
+  extra_slots?: number;
 }
 
 /** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
@@ -125,6 +132,8 @@ export interface CyberwareState {
   instanceKey: string | null;
   /** Keys of foundation instances in which a cross slot was taken. */
   crossKeys: string[];
+  /** #554: row id of the mount this arm or eye is on, or of the array whose extra slots this option is in; else null. */
+  carrierId: string | null;
   working: boolean;
   inactiveReason?: InactiveReason;
   acquired_at: string;
@@ -147,7 +156,7 @@ export interface FoundationInstance {
   pooled: boolean;
   /** True when an owner is medical-grade (0 option slots, hosts no option). */
   medicalGrade: boolean;
-  /** True when EVERY owner is destroyed (a pooled socket degrades only when all sockets are). */
+  /** True when EVERY owner is destroyed or on a destroyed mount (a pooled socket degrades only when all sockets are). */
   destroyed: boolean;
 }
 
@@ -331,6 +340,13 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver, know
   if (cyberweapon) r.cyberweapon = cyberweapon;
   const holds = readHolds(ownValue(src, 'description'));
   if (holds) r.holds = holds;
+  const mount = r.foundational === true || isOption(r) ? undefined : readMount(ownValue(src, 'description'));
+  if (mount) r.mount = mount;
+  const extra = r.foundational !== true && r.hosts?.length === 1 ? readExtraSlots(ownValue(src, 'description')) : undefined;
+  if (extra && canon(r.hosts![0]).startsWith(extra.kind)) {
+    r.extra_slots = extra.count;
+    if (extra.free) r.slot_cost = 0;
+  }
   const type = ownValue(src, 'type');
   const location = isParent(r) || isOption(r) ? undefined : BODY_LOCATIONS.find((l) => l === type);
   if (location) r.location = location;
@@ -431,11 +447,11 @@ export function seededInstallColumns(itemData: unknown): { equipped: 0 | 1; slot
   if (!isRawObject(itemData)) return { equipped: 0, slot: null };
   if (itemData.active === false) return { equipped: 0, slot: null };
   const location = itemData.location;
-  if (location === 'left' || location === 'right') return { equipped: 1, slot: location };
+  if (isSide(location)) return { equipped: 1, slot: location };
   const installedIn = itemData.installed_in;
   if (typeof installedIn === 'string') {
-    if (installedIn.endsWith(':left')) return { equipped: 1, slot: 'left' };
-    if (installedIn.endsWith(':right')) return { equipped: 1, slot: 'right' };
+    const suffix = installedIn.slice(installedIn.lastIndexOf(':') + 1);
+    if (installedIn.includes(':') && isSide(suffix)) return { equipped: 1, slot: suffix };
   }
   return { equipped: 1, slot: null };
 }
@@ -483,7 +499,7 @@ function uniqueHosts(r: CyberwareRules): string[] {
 }
 
 /**
- * `item_data.installed_in` of a multi-host row (R-S5): split at the LAST ':'; a `left`/`right` suffix gives the side,
+ * `item_data.installed_in` of a multi-host row (R-S5): split at the LAST ':'; a side as suffix gives the side,
  * which must equal the row's side; otherwise the whole string is a bare host name and the row must be unsided.
  */
 function installedInHost(installedIn: string | undefined, side: Side | null, hostNames: readonly string[] = []): string | undefined {
@@ -493,7 +509,7 @@ function installedInHost(installedIn: string | undefined, side: Side | null, hos
   if (side === null && hostNames.some(h => canon(h) === canon(installedIn))) return installedIn;
   const i = installedIn.lastIndexOf(':');
   const suffix = i >= 0 ? installedIn.slice(i + 1) : '';
-  const tokenSide: Side | null = suffix === 'left' || suffix === 'right' ? suffix : null;
+  const tokenSide: Side | null = isSide(suffix) ? suffix : null;
   if (tokenSide !== side) return undefined;
   return tokenSide === null ? installedIn : installedIn.slice(0, i);
 }
@@ -515,10 +531,6 @@ function instKey(name: string, side: Side | null): string {
   return sideKey(canon(name), side);
 }
 
-function otherSide(side: Side): Side {
-  return side === 'left' ? 'right' : 'left';
-}
-
 interface Work {
   /** Rules before the medical-grade slot override (parent rules by name). */
   baseRules: CyberwareRules;
@@ -533,6 +545,8 @@ interface Work {
   /** Own `item_data.installed_in` string (<= 200), the host choice of a multi-host row. */
   installedIn: string | undefined;
   parent: Inst | null;
+  /** #554: the mount this arm or eye is on, or the array whose extra slots this option is in. */
+  carrier: Work | null;
 }
 
 interface Inst {
@@ -542,6 +556,8 @@ interface Inst {
   owners: Work[];
   capacity: number;
   used: number;
+  /** Slots an array adds (#554): counted for placement even while it is destroyed. */
+  extra: { by: Work; count: number } | null;
   children: Work[];
   pooled: boolean;
   working: boolean;
@@ -609,7 +625,7 @@ export function readCyberware(
     let rules = isUnpricedKey(row.item_key) ? undefined : lookup(row.item_name);
     if (!rules) rules = sanitizeRules(row.item_name, isRawObject(parsed) ? parsed : {}, fallbackResolver(), false);
     const medicalGrade = isMedicalGradeRow(row.item_name, parsed);
-    const side: Side | null = row.slot === 'left' || row.slot === 'right' ? row.slot : null;
+    const side: Side | null = isSide(row.slot) ? row.slot : null;
     const installedIn = isRawObject(parsed) ? ownValue(parsed, 'installed_in') : undefined;
     return {
       baseRules: rules,
@@ -624,6 +640,7 @@ export function readCyberware(
         parentKey: null,
         instanceKey: null,
         crossKeys: [],
+        carrierId: null,
         working: false,
         acquired_at: row.acquired_at ?? '',
         destroyed: readCyberwareCondition(parsed).destroyed || isDestroyed(row.id),
@@ -637,6 +654,7 @@ export function readCyberware(
       needsMissing: false,
       installedIn: typeof installedIn === 'string' && installedIn.length <= 200 ? installedIn : undefined,
       parent: null,
+      carrier: null,
     };
   });
 
@@ -659,12 +677,14 @@ export function readCyberware(
   const instances = new Map<string, Inst>(); // keyed by instKey
   const validCount = new Map<string, number>(); // keyed by canonical name
   const naturalLimb = new Map<string, Work[]>(); // keyed by `${side}:${kind}`
+  const places = new Map<string, Map<Side, Work>>(); // #554: places on mounts, keyed by the canonical foundation name
 
   const overMax = (w: Work) => {
     const max = w.state.rules.max_per_character;
     if (w.state.medicalGrade) return false; // #316: it stands in for a natural part and never counts
     if (w.state.rules.speedware && speedwarePlaced) return true;
-    return max !== undefined && (validCount.get(canon(w.state.name)) ?? 0) >= max;
+    const key = canon(w.state.name);
+    return max !== undefined && (validCount.get(key) ?? 0) >= max + (places.get(key)?.size ?? 0);
   };
   // #548: only one Speedware, whatever it is called or goes into; one without its host takes nobody's place
   let speedwarePlaced = false;
@@ -680,7 +700,7 @@ export function readCyberware(
     const mapKey = instKey(r.name, side);
     let inst = instances.get(mapKey);
     if (!inst) {
-      inst = { key: sideKey(r.name, side), name: r.name, owners: [], capacity: 0, used: 0, children: [], pooled: r.chipware_socket === true, working: false, medicalGrade: false };
+      inst = { key: sideKey(r.name, side), name: r.name, owners: [], capacity: 0, used: 0, extra: null, children: [], pooled: r.chipware_socket === true, working: false, medicalGrade: false };
       instances.set(mapKey, inst);
     }
     inst.owners.push(w);
@@ -695,7 +715,28 @@ export function readCyberware(
   const parents = works.filter(w => isParent(w.state.rules) && !isOption(w.state.rules));
   const standalone = works.filter(w => !isParent(w.state.rules) && !isOption(w.state.rules));
   const optionParents = works.filter(w => isOption(w.state.rules) && isParent(w.state.rules));
-  const options = works.filter(w => isOption(w.state.rules) && !isParent(w.state.rules));
+  const allOptions = works.filter(w => isOption(w.state.rules) && !isParent(w.state.rules));
+  // #554: a piece that adds slots comes before the pieces that may need them
+  const options = [...allOptions.filter(w => w.state.rules.extra_slots), ...allOptions.filter(w => !w.state.rules.extra_slots)];
+
+  // Standalone items carry no side; each body location has its own Option Slots (#544).
+  const locationUsed = new Map<BodyLocation, number>();
+  const placeStandalone = (w: Work) => {
+    if (!w.state.installed) return;
+    const { location, mount } = w.state.rules;
+    const used = location ? (locationUsed.get(location) ?? 0) + costOf(w.state.rules) : 0;
+    if (w.badSlot || w.state.side !== null || overMax(w) || used > BODY_SLOT_LIMIT) { w.invalid = true; return; }
+    if (location) locationUsed.set(location, used);
+    countValid(w);
+    if (!mount) return;
+    const at = places.get(canon(mount.foundation)) ?? new Map<Side, Work>();
+    for (const side of mount.sides) if (!at.has(side)) at.set(side, w);
+    places.set(canon(mount.foundation), at);
+  };
+
+  // Pass A0 (#554): mounts, before the arms and eyes on them.
+  const mounts = standalone.filter(w => w.state.rules.mount);
+  mounts.forEach(placeStandalone);
 
   // Pass A: foundations and sockets.
   for (const w of parents) {
@@ -703,7 +744,10 @@ export function readCyberware(
     const s = w.state;
     if (w.badSlot) { w.invalid = true; continue; }
     if (s.needsSide) {
-      if (s.side === null || overMax(w) || instances.has(instKey(s.name, s.side))) { w.invalid = true; continue; }
+      const mount = s.side === null || isNaturalSide(s.side) ? null : places.get(canon(s.name))?.get(s.side);
+      if (s.side === null || mount === undefined || overMax(w) || instances.has(instKey(s.name, s.side))) { w.invalid = true; continue; }
+      w.carrier = mount;
+      s.carrierId = mount?.state.id ?? null;
     } else if (s.side !== null || overMax(w)) {
       w.invalid = true;
       continue;
@@ -714,16 +758,8 @@ export function readCyberware(
     addOwner(w);
   }
 
-  // Pass B: standalone items carry no side; each body location has its own Option Slots (#544).
-  const locationUsed = new Map<BodyLocation, number>();
-  for (const w of standalone) {
-    if (!w.state.installed) continue;
-    const { location } = w.state.rules;
-    const used = location ? (locationUsed.get(location) ?? 0) + costOf(w.state.rules) : 0;
-    if (w.badSlot || w.state.side !== null || overMax(w) || used > BODY_SLOT_LIMIT) { w.invalid = true; continue; }
-    if (location) locationUsed.set(location, used);
-    countValid(w);
-  }
+  // Pass B: the other standalone items.
+  standalone.filter(w => !w.state.rules.mount).forEach(placeStandalone);
 
   // Pass C: options (option parents first so their instances exist before their children).
   for (const w of [...optionParents, ...options]) {
@@ -752,12 +788,19 @@ export function readCyberware(
     if (inst) {
       s.parentKey = inst.key;
       const name = canon(s.name);
-      if (inst.used + costOf(r) > inst.capacity) { w.invalid = true; continue; }
+      const used = inst.used + costOf(r);
+      if (used > inst.capacity + (inst.extra?.count ?? 0)) { w.invalid = true; continue; }
+      if (r.extra_slots && inst.extra) { w.invalid = true; continue; } // one array per foundation
       if (!inst.pooled && r.repeatable !== true && inst.children.some(c => canon(c.state.name) === name)) { w.invalid = true; continue; }
+      if (used > inst.capacity && inst.extra) {
+        w.carrier = inst.extra.by;
+        s.carrierId = inst.extra.by.state.id;
+      }
+      if (r.extra_slots) inst.extra = { by: w, count: r.extra_slots };
       inst.children.push(w);
-      inst.used += costOf(r);
+      inst.used = used;
       w.parent = inst;
-    } else if (r.natural_limb !== undefined && s.side !== null) {
+    } else if (r.natural_limb !== undefined && s.side !== null && isNaturalSide(s.side)) {
       // One piece per natural limb, keyed by side and kind; Standard Hand/Foot never count (AS6).
       const limbKey = `${s.side}:${r.natural_limb}`;
       const limb = naturalLimb.get(limbKey) ?? [];
@@ -771,9 +814,13 @@ export function readCyberware(
     countValid(w);
     for (const crossName of r.cross_slots ?? []) {
       const cross = instances.get(instKey(crossName, s.side)) ?? instances.get(canon(crossName));
-      if (cross && cross.used + 1 <= cross.capacity) {
+      if (cross && cross.used + 1 <= cross.capacity + (cross.extra?.count ?? 0)) {
         cross.used += 1;
         s.crossKeys.push(cross.key);
+        if (cross.used > cross.capacity && cross.extra && !w.carrier) {
+          w.carrier = cross.extra.by;
+          s.carrierId = cross.extra.by.state.id;
+        }
       } else {
         w.crossMissing = true;
       }
@@ -795,11 +842,10 @@ export function readCyberware(
   const partnerOk = (w: Work): boolean => {
     const s = w.state;
     if (s.side === null) return false;
-    const want = otherSide(s.side);
     const name = canon(s.name);
     return works.some(p => p !== w && p.state.installed && !p.invalid && !p.unreadable && !p.parentMissing
-      && p.state.side === want && canon(p.state.name) === name && !p.state.destroyed
-      && (p.parent === null || p.parent.owners.some(o => !o.state.destroyed)));
+      && p.state.side !== null && p.state.side !== s.side && canon(p.state.name) === name && !p.state.destroyed
+      && (p.parent === null || p.parent.owners.some(o => !o.state.destroyed && !o.carrier?.state.destroyed)));
   };
   const setWorking = (w: Work) => {
     const s = w.state;
@@ -809,7 +855,7 @@ export function readCyberware(
     else if (w.invalid) reason = 'invalid_placement';
     else if (s.destroyed) reason = 'destroyed';
     else if (w.parentMissing) reason = 'parent_missing';
-    else if (w.parent && !w.parent.working) reason = 'parent_not_working';
+    else if ((w.parent && !w.parent.working) || (w.carrier && !w.carrier.state.working)) reason = 'parent_not_working';
     else if (w.crossMissing) reason = 'cross_slot_missing';
     else if (w.needsMissing) reason = 'requirement_missing';
     else if (s.rules.paired === true && isOption(s.rules) && !partnerOk(w)) reason = 'needs_pair';
@@ -819,7 +865,7 @@ export function readCyberware(
   const refreshInstances = () => {
     for (const inst of instances.values()) inst.working = inst.owners.some(o => o.state.working);
   };
-  for (const w of [...parents, ...standalone]) setWorking(w);
+  for (const w of [...mounts, ...parents, ...standalone]) setWorking(w);
   refreshInstances();
   for (const w of optionParents) setWorking(w);
   refreshInstances();
@@ -867,6 +913,7 @@ export function readChosenCyberware(entries: readonly { name: string }[], lookup
 /** Foundation instances (sided per side; non-sided parents pooled by name) in state order. */
 export function foundationInstances(states: readonly CyberwareState[]): FoundationInstance[] {
   const byKey = new Map<string, FoundationInstance>();
+  const down = new Set(states.filter((s) => s.rules.mount && s.destroyed).map((s) => s.id));
   for (const s of states) {
     if (s.instanceKey === null) continue;
     let inst = byKey.get(s.instanceKey);
@@ -889,7 +936,7 @@ export function foundationInstances(states: readonly CyberwareState[]): Foundati
     inst.capacity += capacityOf(s.rules);
     inst.ownerIds.push(s.id);
     if (s.medicalGrade) inst.medicalGrade = true;
-    if (!s.destroyed) inst.destroyed = false;
+    if (!s.destroyed && !(s.carrierId !== null && down.has(s.carrierId))) inst.destroyed = false;
   }
   for (const s of states) {
     if (s.parentKey !== null && isValidInstalled(s)) {
@@ -897,6 +944,7 @@ export function foundationInstances(states: readonly CyberwareState[]): Foundati
       if (inst) {
         inst.children.push(s);
         inst.used += costOf(s.rules);
+        if (s.rules.extra_slots && !s.destroyed) inst.capacity += s.rules.extra_slots;
       }
     }
     for (const k of s.crossKeys) {
@@ -913,7 +961,29 @@ function instancesByCanonKey(states: readonly CyberwareState[]): Map<string, Fou
   return new Map(foundationInstances(states).map(i => [instKey(i.name, i.side), i]));
 }
 
-/** Slot counter for one foundation: two entries (left, right) for a sided foundation, else one. */
+/** The installed mount with a place for this foundation on this side (#554), working or not. */
+function mountFor(states: readonly CyberwareState[], foundation: string, side: Side): CyberwareState | undefined {
+  return states.find((s) => isValidInstalled(s) && s.rules.mount !== undefined && canon(s.rules.mount.foundation) === canon(foundation)
+    && s.rules.mount.sides.includes(side));
+}
+
+/** Where this foundation (or a piece that goes into it) can sit: left and right, and the places on installed mounts (#554). */
+export function sidesFor(states: readonly CyberwareState[], foundation: string): Side[] {
+  return SIDES.filter((side) => isNaturalSide(side) || mountFor(states, foundation, side) !== undefined);
+}
+
+/** Why a mount or array cannot be taken out (#554): something is on it or in the slots it adds. Null: nothing in the way. */
+export function uninstallBlock(states: readonly CyberwareState[], id: string): string | null {
+  const t = states.find((s) => s.id === id);
+  if (!t || !t.installed) return null;
+  if (t.rules.mount) return states.some((s) => s.installed && s.carrierId === id) ? MOUNT_ERRORS.IN_USE : null;
+  if (!t.rules.extra_slots || t.parentKey === null || !isValidInstalled(t)) return null;
+  const own = states.reduce((sum, s) => sum + (s.instanceKey === t.parentKey ? capacityOf(s.rules) : 0), 0);
+  const inst = foundationInstances(states).find((i) => i.key === t.parentKey);
+  return inst && inst.used - costOf(t.rules) > own ? MOUNT_ERRORS.SLOTS_IN_USE : null;
+}
+
+/** Slot counter for one foundation: an entry per place (left, right, and those on mounts) for a sided foundation, else one. */
 export function foundationSlotSummary(
   states: readonly CyberwareState[],
   foundationName: string,
@@ -924,7 +994,7 @@ export function foundationSlotSummary(
     ?? states.find(s => canon(s.name) === name)?.rules
     ?? { name: foundationName };
   const insts = instancesByCanonKey(states);
-  const sides: (Side | null)[] = isSidedFoundation(rules) ? ['left', 'right'] : [null];
+  const sides: (Side | null)[] = isSidedFoundation(rules) ? sidesFor(states, foundationName) : [null];
   return sides.map(side => {
     const key = sideKey(rules.name, side);
     const inst = insts.get(instKey(rules.name, side));
@@ -1003,8 +1073,15 @@ export function validateInstall(
 
   if (t.needsSide && want === null) return { ok: false, reason: 'side_required' };
   if (!t.needsSide && want !== null) return { ok: false, reason: 'side_not_allowed' };
+  const extraSide = want !== null && !isNaturalSide(want);
+  if (extraSide && !isOption(r)) {
+    const mount = mountFor(states, t.name, want);
+    if (!mount) return { ok: false, reason: 'mount_missing' };
+    if (mount.destroyed) return { ok: false, reason: 'parent_destroyed' };
+  }
+  const allowed = isSidedFoundation(r) ? sidesFor(states, t.name).length - NATURAL_SIDES.length : 0;
   const installedCount = states.filter(s => isValidInstalled(s) && !s.medicalGrade && canon(s.name) === name).length;
-  if (r.max_per_character !== undefined && !t.medicalGrade && installedCount >= r.max_per_character) {
+  if (r.max_per_character !== undefined && !t.medicalGrade && installedCount >= r.max_per_character + allowed) {
     return { ok: false, reason: 'max_per_character' };
   }
 
@@ -1043,7 +1120,7 @@ export function validateInstall(
   const usable = present.filter(i => !i.medicalGrade);
   if (usable.length > 1) return { ok: false, reason: 'host_required' };
   const inst: FoundationInstance | undefined = usable[0];
-  const natural = r.natural_limb !== undefined && opts.host === undefined && want !== null;
+  const natural = r.natural_limb !== undefined && opts.host === undefined && want !== null && !extraSide;
 
   if (!inst) {
     // A medical-grade host has no option slots; a natural-limb option is placed as on a natural limb.
@@ -1061,15 +1138,16 @@ export function validateInstall(
   } else {
     if (injured.has(canon(inst.name))) return { ok: false, reason: 'injury_active' };
     if (inst.destroyed) return { ok: false, reason: 'parent_destroyed' };
-    // R-A8: a paired option needs a usable instance of the RESOLVED host on both sides.
+    // R-A8: a paired option needs usable instances of the RESOLVED host on two sides.
     const usableOn = (which: Side) => {
       const i = insts.get(instKey(inst.name, which));
       return i !== undefined && !i.medicalGrade && !i.destroyed;
     };
-    if (r.paired === true && r.natural_limb === undefined && t.needsSide && !(usableOn('left') && usableOn('right'))) {
+    if (r.paired === true && r.natural_limb === undefined && t.needsSide && SIDES.filter(usableOn).length < 2) {
       return { ok: false, reason: 'pair_needs_two' };
     }
     if (inst.free < costOf(r)) return { ok: false, reason: 'no_free_slots' };
+    if (r.extra_slots && inst.children.some(c => c.rules.extra_slots)) return { ok: false, reason: 'duplicate_in_parent' };
     if (!inst.pooled && r.repeatable !== true && inst.children.some(c => canon(c.name) === name)) {
       return { ok: false, reason: r.paired === true ? 'already_on_side' : 'duplicate_in_parent' };
     }

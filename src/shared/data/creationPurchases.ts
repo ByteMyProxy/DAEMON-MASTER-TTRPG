@@ -7,6 +7,7 @@
  * p.97/p.185 (head and body armor are separate purchases), p.350 (a set covers both, one item), p.197/p.209 (programs
  * and hardware share the deck's slots).
  */
+import type { Side } from './cyberwareMounts.js';
 import { ValidationError } from '../errors.js';
 import { validCost } from './catalogGuards.js';
 import { CHIP_SKILL_KEY, readChipSkill } from './skillChip.js';
@@ -61,7 +62,7 @@ export interface ResolvedPurchase {
   /** #567: the index of the deck this program or hardware is installed on. */
   onDeck?: number;
   /** #567: a deck built into this Cyberarm. */
-  inArm?: 'left' | 'right';
+  inArm?: Side;
 }
 
 /** The fixed 400 for a wizard shield the catalog does not list (the create is refused, never dropped). */
@@ -464,7 +465,7 @@ export function linkArmDecks(purchases: readonly ResolvedPurchase[]): ResolvedPu
       out[i] = { ...p, equipped: 0, slot: null };
       return;
     }
-    const inArm = p.slot as 'left' | 'right';
+    const inArm = p.slot as Side;
     out[deck] = { ...out[deck], inArm, itemJson: JSON.stringify({ ...parsed(out[deck].itemJson), in_cyberarm: inArm }) };
   });
   return out;

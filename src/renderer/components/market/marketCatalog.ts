@@ -3,6 +3,7 @@ import {
 } from '@shared/data/GameDataLoader';
 import { ammoRoundsPerPurchase, ammoUnitText, purchasableAmmoTypes } from '@shared/data/ammoUnit';
 import { isMedicalGradeRow } from '@shared/data/cyberwareCondition';
+import type { CyberwareLookup } from '@shared/data/cyberwareInstall';
 import type { CartItem } from '@/state/cartStore';
 
 export interface CatalogEntry {
@@ -197,4 +198,18 @@ export function checkoutLines(items: readonly Pick<CartItem, 'itemKey' | 'quanti
 /** Owned rows of a catalog item that count toward its `max_per_character`: a medical-grade part does not (#316). */
 export function ownedCopies(items: readonly { item_key: string; item_name: string; item_data: string | null }[], itemKey: string): number {
   return items.filter((i) => i.item_key === itemKey && !isMedicalGradeRow(i.item_name, i.item_data)).length;
+}
+
+/** `max_per_character` of a catalog item, plus the places an owned mount adds for it (#554). */
+export function ownedLimit(
+  entry: Pick<CatalogEntry, 'name' | 'category' | 'max_per_character'>,
+  items: readonly { item_category: string; item_name: string }[],
+  lookup: CyberwareLookup,
+): number | undefined {
+  if (entry.max_per_character === undefined || entry.category !== 'cyberware') return entry.max_per_character;
+  const places = items.map((i) => {
+    const mount = i.item_category === 'cyberware' ? lookup(i.item_name)?.mount : undefined;
+    return mount?.foundation.toLowerCase() === entry.name.toLowerCase() ? mount.sides.length : 0;
+  });
+  return entry.max_per_character + Math.max(0, ...places);
 }

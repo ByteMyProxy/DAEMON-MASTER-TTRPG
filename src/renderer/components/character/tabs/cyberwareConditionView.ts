@@ -14,6 +14,7 @@ import { parseJsonObject } from '@shared/utils/rawObject';
 import { repairRuleText } from '@/lib/repairText';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { LOCATION_FULL_TEXT, canonicalCyberwareName } from '@shared/utils/cyberware';
+import { MOUNT_ERRORS, sideShort, sideSuffix } from '@shared/data/cyberwareMounts';
 import { SPEEDWARE_LIMIT_TEXT } from '@shared/data/speedware';
 import type { CyberwareInstallRules, CyberwareState, InstallError, Side } from '@shared/data/cyberwareInstall';
 
@@ -22,10 +23,6 @@ export const DESTROYED_INSTALL_TITLE = 'Repair this cyberware before installing 
 export const MEDICAL_GRADE_BUTTON = `Replace with medical-grade (${MEDICAL_GRADE_COST}eb)`;
 export const MEDICAL_GRADE_BADGE = 'Medical-grade (no slots, no HL)';
 export const DESTROYED_BADGE = 'Destroyed';
-
-function sideText(side: Side | null): string {
-  return side ? ` (${side})` : '';
-}
 
 /** "needs <prerequisites>" from the derived rules (#477), never the raw `requires` text. */
 function needsText(s: CyberwareState): string {
@@ -46,6 +43,7 @@ const REQUIREMENT_TITLES: ReadonlyMap<InstallError, string> = new Map<InstallErr
   ['injury_active', 'Treat the Critical Injury first'],
   ['location_full', LOCATION_FULL_TEXT],
   ['speedware_limit', SPEEDWARE_LIMIT_TEXT],
+  ['mount_missing', MOUNT_ERRORS.MISSING],
 ]);
 
 export function requirementInstallTitle(reason: InstallError): string | null {
@@ -68,6 +66,7 @@ export function inactiveLabel(s: CyberwareState, parentDestroyed = false): strin
     case 'cross_slot_missing': return `inactive: needs ${(s.rules.cross_slots ?? []).join(', ')}`;
     case 'parent_not_working':
       if (parentDestroyed) return 'inactive: foundation destroyed';
+      if (s.carrierId !== null) return s.rules.foundational ? 'inactive: its mount is destroyed' : 'inactive: its extra slot is destroyed';
       return needsText(s);
     default: return needsText(s);
   }
@@ -103,12 +102,12 @@ export function canReplaceWithMedicalGrade(s: CyberwareState): boolean {
 }
 
 export function destroyConfirmText(name: string, side: Side | null): string {
-  return `Mark ${name}${sideText(side)} destroyed? It stops working until repaired; its options stay installed but inactive.`;
+  return `Mark ${name}${sideSuffix(side)} destroyed? It stops working until repaired; its options stay installed but inactive.`;
 }
 
 export function medicalGradeConfirmText(name: string, side: Side | null, options: number): string {
   const back = options === 0 ? 'No options to return' : `${options} ${options === 1 ? 'option goes' : 'options go'} back to the inventory`;
-  return `Replace ${name}${sideText(side)} with medical-grade for ${MEDICAL_GRADE_COST}eb? ${back}; no option slots; no Humanity Loss.`;
+  return `Replace ${name}${sideSuffix(side)} with medical-grade for ${MEDICAL_GRADE_COST}eb? ${back}; no option slots; no Humanity Loss.`;
 }
 
 export interface InjuryHint {
@@ -138,7 +137,7 @@ export function injuryHints(injuries: unknown, states: readonly CyberwareState[]
         : `${n}: treat it before installing a ${foundation} or its options; a Quick Fix is not enough (Core PDF p.111, p.227).${onCyberware}`),
       targets: owners.filter((s) => !s.destroyed).map((s) => ({
         id: s.id,
-        label: `Mark destroyed${s.side ? ` (${s.side === 'left' ? 'L' : 'R'})` : ''}`,
+        label: `Mark destroyed${s.side ? ` (${sideShort(s.side)})` : ''}`,
       })),
     };
   });

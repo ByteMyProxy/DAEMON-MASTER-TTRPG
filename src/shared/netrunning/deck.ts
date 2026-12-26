@@ -9,6 +9,7 @@ import { readLooseArm } from '../data/quickChange.js';
 import type { NetrunnerProgram } from '../types/gamedata.js';
 import { isUnpricedKey } from '../data/unpricedKey.js';
 import { isBodyweightSuit } from '../data/bodyweightSuit.js';
+import { isSide, sideText } from '../data/cyberwareMounts.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput, type Side } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { ownValue, parseJsonObject } from '../utils/rawObject.js';
@@ -73,7 +74,7 @@ export const isArmDeckOption = (name: string): boolean => canonicalCyberwareName
 
 export function deckSide(row: Pick<DeckRow, 'item_data'>): Side | null {
   const side = ownValue(parseJsonObject(row.item_data), 'in_cyberarm');
-  return side === 'left' || side === 'right' ? side : null;
+  return isSide(side) ? side : null;
 }
 
 /** Slots of a deck by its catalog row, one more in a cyberarm; null without a readable count. */
@@ -115,7 +116,7 @@ export function pickDeckForArm<R extends DeckRow>(decks: readonly OwnedDeck<R>[]
 }
 
 export const deckLabel = (deck: Pick<OwnedDeck, 'row' | 'side'>): string =>
-  deck.side === null ? deck.row.item_name : `${deck.row.item_name} (${deck.side} Cyberarm)`;
+  deck.side === null ? deck.row.item_name : `${deck.row.item_name} (${sideText(deck.side)} Cyberarm)`;
 
 /** Where a row is installed and its open job; null when it is on no deck. */
 export function installOf(row: Pick<DeckRow, 'item_data' | 'equipped'>): { deck: string; job: DeckJob | null } | null {

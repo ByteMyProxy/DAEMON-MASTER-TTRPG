@@ -1,3 +1,4 @@
+import { NATURAL_SIDES, sideShort, sideSuffix } from '@shared/data/cyberwareMounts';
 import { deckSide, isArmDeckOption, ownedDecks, pickDeckForArm } from '@shared/netrunning/deck';
 import { programOfRow, toDeckRows } from './deckView';
 import { useState, useEffect, useMemo } from 'react';
@@ -54,7 +55,10 @@ import {
   foundationInstances,
   installCandidates,
   locationSlotSummary,
+  optionSlotCost,
   validateInstall,
+  sidesFor,
+  uninstallBlock,
   uninstallCascade,
   seededInstallColumns,
   type CyberwareRowInput,
@@ -123,10 +127,6 @@ function readDisplay(name: string, itemData: string | null): RowDisplay {
 
 function displayOf(map: ReadonlyMap<string, RowDisplay>, id: string): RowDisplay {
   return map.get(id) ?? { type: 'Other', humanityCost: '?' };
-}
-
-function sideLabel(side: Side | null): string {
-  return side ? ` (${side})` : '';
 }
 
 function errorText(err: unknown): string {
@@ -307,7 +307,7 @@ function UninstallConfirm({
   return (
     <div className="flex items-center gap-2 px-2 py-1.5 rounded-sm border border-[#f03a47]/40 bg-[#f03a47]/5 mt-0.5">
       <span className="text-[10px] tracking-[0.08em] flex-1 text-[#f03a47]" style={RAJ}>
-        Uninstall {name}{sideLabel(side)}?
+        Uninstall {name}{sideSuffix(side)}?
         {cascaded > 0 && ` This also uninstalls ${cascaded} ${cascaded === 1 ? 'option' : 'options'}.`}
         {breaksDeck && ` ${BREAKS_DECK_TEXT}`}
       </span>
@@ -369,7 +369,7 @@ function ItemRow({
           style={MONO}
         >
           {state.name}
-          {sideLabel(state.side)}
+          {sideSuffix(state.side)}
         </span>
 
         <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -694,11 +694,12 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   function uninstallControls(s: CyberwareState) {
     if (!characterId) return { actions: undefined, confirm: undefined };
     const cascaded = uninstallCascade(states, s.id).length - 1;
+    const block = uninstallBlock(states, s.id); // #554
     return {
       actions: confirmId === s.id ? undefined : (
         <ActionButton
-          label={comesOffWhole(states, s.id) ? 'Take off (Action)' : isAction(s.id) ? 'Take out (Action)' : 'Uninstall'} danger disabled={!canAct}
-          title={comesOffWhole(states, s.id) ? 'The arm comes off with everything in it' : undefined} onClick={() => requestUninstall(s.id)}
+          label={comesOffWhole(states, s.id) ? 'Take off (Action)' : isAction(s.id) ? 'Take out (Action)' : 'Uninstall'} danger disabled={!canAct || block !== null}
+          title={block ?? (comesOffWhole(states, s.id) ? 'The arm comes off with everything in it' : undefined)} onClick={() => requestUninstall(s.id)}
         />
       ),
       confirm: confirmId === s.id ? (
@@ -718,7 +719,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
 
   const nameOf = (id: string): string => {
     const s = stateById.get(id);
-    return s ? `${s.name}${sideLabel(s.side)}` : 'Cyberware';
+    return s ? `${s.name}${sideSuffix(s.side)}` : 'Cyberware';
   };
   const markDestroyed = (id: string) => run(async () => {
     const res = await destroyCyberware(characterId!, id);
@@ -848,7 +849,10 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   function renderInstance(n: Extract<Node, { kind: 'instance' }>) {
     const { inst, owner, children } = n;
     const pickerOpen = pickerKey === inst.key;
-    const candidates = pickerOpen ? installCandidates(states, { parentName: inst.name, side: inst.side }).filter((c) => !looseArm(c.id)) : [];
+    const owned = installCandidates(states, { parentName: inst.name, side: inst.side }).filter((c) => !looseArm(c.id));
+    // #554: a full foundation still takes a piece that needs no slot (a Sensor Array)
+    const open = inst.free > 0 || (!inst.medicalGrade && owned.some((c) => optionSlotCost(c.rules) === 0));
+    const candidates = pickerOpen ? owned : [];
     const typeLabel = titleCase(n.type).toUpperCase();
     const ownerCount = inst.ownerIds.length;
     const pooledOwners = ownerCount > 1
@@ -888,7 +892,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
             </div>
           );
         })}
-        {(children.length > 0 || inst.free > 0) && (
+        {(children.length > 0 || open) && (
           <div className="pl-1 mt-0.5 space-y-0.5">
             {children.map((child, ci) => {
               const childCtl = installedControls(child);
@@ -899,14 +903,14 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                   state={child}
                   display={display(child.id)}
                   hlTaken={hlTakenById.get(child.id)}
-                  isLast={ci === children.length - 1 && inst.free === 0}
+                  isLast={ci === children.length - 1 && !open}
                   actions={childCtl.actions}
                   confirm={childCtl.confirm}
                   parentDestroyed={parent?.destroyed === true}
                 />
               );
             })}
-            {inst.free > 0 && characterId && hlActionsEnabled && !inst.destroyed && (
+            {open && characterId && hlActionsEnabled && !inst.destroyed && (
               <div className="flex items-center gap-2 min-h-[22px]">
                 <span className="text-[#1e3045] text-xs select-none w-4 flex-shrink-0" style={MONO}>└─</span>
                 <button
@@ -972,7 +976,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
           <>
             {hlActionsEnabled && (
               <ActionButton
-                label={`Put on ${side === 'left' ? 'L' : 'R'} (Action)`} disabled={!canInstall || taken || reqTitle !== null || s.destroyed}
+                label={`Put on ${sideShort(side)} (Action)`} disabled={!canInstall || taken || reqTitle !== null || s.destroyed}
                 title={s.destroyed ? DESTROYED_INSTALL_TITLE : taken ? 'That side is already taken' : reqTitle ?? undefined}
                 onClick={() => void install(s.id, side)}
               />
@@ -1002,7 +1006,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     const loose = looseArm(s.id);
     if (loose?.arm === s.id) return renderLooseArm(s, loose.side);
     if (loose) {
-      const where = <span className="text-[9px] text-[#3a6a80]" style={RAJ}>In the Cyberarm that is off ({loose.side})</span>;
+      const where = <span className="text-[9px] text-[#3a6a80]" style={RAJ}>In the Cyberarm that is off{sideSuffix(loose.side)}</span>;
       return <ItemRow key={s.id} state={s} display={display(s.id)} isFoundation actions={<>{where}{s.destroyed && repairButton(s.id, false)}</>} />;
     }
     let actions: React.ReactNode = null;
@@ -1023,14 +1027,14 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
           </span>,
         );
       } else if (s.needsSide) {
-        for (const side of ['left', 'right'] as const) {
+        for (const side of r.foundational ? sidesFor(states, s.name) : NATURAL_SIDES) {
           const check = validateInstall(states, s.id, side, opts);
           const taken = !check.ok && check.reason === 'side_taken';
           const reqTitle = check.ok ? null : requirementInstallTitle(check.reason);
           installButtons.push(
             <ActionButton
               key={side}
-              label={`Install ${side === 'left' ? 'L' : 'R'}`}
+              label={`Install ${sideShort(side)}`}
               disabled={!canInstall || taken || reqTitle !== null || s.destroyed}
               title={s.destroyed ? DESTROYED_INSTALL_TITLE : taken ? 'That side is already taken' : reqTitle ?? undefined}
               onClick={() => void install(s.id, side)}
@@ -1076,7 +1080,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     const v = hlRollView(c.roll, humanityModel.current, humanityModel.baseEmp);
     return (
       <ScanPanel>
-        <SectionLabel label={`Humanity Loss: ${c.name}${sideLabel(c.side ?? null)}`} />
+        <SectionLabel label={`Humanity Loss: ${c.name}${sideSuffix(c.side ?? null)}`} />
         <div className="px-3 py-2 space-y-1.5">
           <p className="text-[11px] text-[#a8c4d4]" style={MONO}>{v.rollText}</p>
           <p className="text-[10px] text-[#8ab4c4]" style={MONO}>

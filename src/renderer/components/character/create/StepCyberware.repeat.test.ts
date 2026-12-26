@@ -30,6 +30,11 @@ const CATALOG = [
   cw('[EXAMPLE] Coil', 'neuralware', { requires: 'Neural Link', description: 'Speedware. [EXAMPLE]' }),
   cw('Cybereye', 'cyberoptics', { foundational: true, slots_provided: 3 }),
   cw('Image Enhance', 'cyberoptics', { requires: 'Two Cybereyes', paired: true }),
+  cw('Cyberaudio Suite', 'cyberaudio', { foundational: true, slots_provided: 1 }),
+  cw('[EXAMPLE] Tuner', 'cyberaudio', { requires: 'Cyberaudio Suite' }),
+  cw('[EXAMPLE] Radio', 'cyberaudio', { requires: 'Cyberaudio Suite' }),
+  cw('[EXAMPLE] Array', 'borgware', { requires: 'Cyberaudio Suite',
+    description: '[EXAMPLE] Whoever wears it can install 5 additional Cyberaudio Options, and it does not take up a Cyberaudio Option Slot.' }),
   cw('[EXAMPLE] Gill Set', 'internal'),
   cw('Toxin Binders', 'internal'),
   cw('[EXAMPLE] Muscle Kit', 'borgware', { description: 'Multiple installations stack.' }),
@@ -167,5 +172,19 @@ describe('StepCyberware: several copies', () => {
     await add('[EXAMPLE] Frame');
     expect(checkCompliance(state).some((w) => w.field === 'cyberware' && w.severity === 'error')).toBe(false);
     expect(build()).toEqual(['[EXAMPLE] Gill Set', 'Toxin Binders', 'Toxin Binders', '[EXAMPLE] Muscle Kit', '[EXAMPLE] Muscle Kit', '[EXAMPLE] Frame']);
+  });
+
+  it.each(['Borgware', 'Cyberaudio'])('an array added under %s makes room in a full suite (#554)', async (from) => {
+    await show(piece('Cyberaudio Suite'), piece('[EXAMPLE] Tuner', { installed_in: 'Cyberaudio Suite' }));
+    await category('Cyberaudio');
+    expect(buttons('[EXAMPLE] Radio', 'plus')).toHaveLength(0);
+    if (from !== 'Cyberaudio') await category(from); // a second click closes it
+    await add('[EXAMPLE] Array');
+    if (from !== 'Cyberaudio') await category('Cyberaudio');
+    await add('[EXAMPLE] Radio');
+    expect(build()).toEqual(['Cyberaudio Suite', ...['Tuner', 'Array', 'Radio'].map((n) => `[EXAMPLE] ${n}>Cyberaudio Suite`)]);
+    expect(checkCompliance(state).filter((w) => w.severity === 'error').map((w) => w.message)).not.toContain('Cyberware prerequisites or placement not met');
+    await click(buttons('[EXAMPLE] Array', 'x')[0]);
+    expect(checkCompliance(state).map((w) => w.message)).toContain('Cyberware prerequisites or placement not met');
   });
 });

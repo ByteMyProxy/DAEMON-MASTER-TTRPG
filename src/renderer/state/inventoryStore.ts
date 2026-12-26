@@ -1,3 +1,4 @@
+import type { Side } from '@shared/data/cyberwareMounts';
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import type { HlInstallSummary, HlRollResult, HumanityTherapyResult, TherapyKind } from '@shared/types/humanity';
@@ -76,9 +77,9 @@ interface InventoryState {
   installProgram: (characterId: string, inventoryId: string, deckId: string) => Promise<void>;
   uninstallProgram: (characterId: string, inventoryId: string) => Promise<void>;
   /** Server-held Humanity Loss roll before install (#292); the server keeps it until install or expiry. */
-  hlRoll: (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => Promise<HlRollResult>;
+  hlRoll: (characterId: string, inventoryId: string, side?: Side, host?: string) => Promise<HlRollResult>;
   /** Server-validated cyberware install (#288) with the Humanity Loss the server rolled (#292, #546); refetches the inventory afterwards. */
-  installCyberware: (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => Promise<HlInstallSummary>;
+  installCyberware: (characterId: string, inventoryId: string, side?: Side, host?: string) => Promise<HlInstallSummary>;
   /** #550: the Skill a Skill Chip was made for, chosen once; refetches the inventory afterwards. */
   nameSkillChip: (characterId: string, inventoryId: string, skill: string) => Promise<void>;
   /** #552: puts an owned item into an implant, takes it out, or applies the vial in it. */
@@ -250,9 +251,9 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     apply(characterId, { items });
   },
 
-  hlRoll: async (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => {
+  hlRoll: async (characterId: string, inventoryId: string, side?: Side, host?: string) => {
     try {
-      const body: { side?: 'left' | 'right'; host?: string } = {};
+      const body: { side?: Side; host?: string } = {};
       if (side) body.side = side;
       if (host !== undefined) body.host = host;
       return await apiClient.post<HlRollResult>(
@@ -265,10 +266,10 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     }
   },
 
-  installCyberware: async (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => {
+  installCyberware: async (characterId: string, inventoryId: string, side?: Side, host?: string) => {
     let res: { installed: InventoryItem; humanity: HlInstallSummary };
     try {
-      const body: { side?: 'left' | 'right'; host?: string } = {};
+      const body: { side?: Side; host?: string } = {};
       if (side) body.side = side;
       if (host !== undefined) body.host = host;
       res = await apiClient.post<{ installed: InventoryItem; humanity: HlInstallSummary }>(

@@ -134,3 +134,15 @@ it('a medical-grade part does not count as an owned copy (#316)', async () => {
   const row = (item_data: string | null) => ({ item_key: 'cyberware:cyberaudio suite', item_name: 'Cyberaudio Suite', item_data });
   expect(ownedCopies([row('{"medical_grade":true}'), row(null), { ...row(null), item_key: 'cyberware:cybereye' }], 'cyberware:cyberaudio suite')).toBe(1);
 });
+
+it('an owned mount raises the limit of the arms or eyes it carries (#554)', async () => {
+  const { ownedLimit } = await import('./marketCatalog');
+  const { makeCyberwareLookup } = await import('@shared/data/cyberwareInstall');
+  const lookup = makeCyberwareLookup([{ name: '[EXAMPLE] Eye Mount', type: 'borgware', description: '[EXAMPLE] The wearer can mount up to 5 additional Cybereyes on it.' }]);
+  const eye = { name: 'Cybereye', category: 'cyberware', max_per_character: 2 };
+  const mount = { item_category: 'cyberware', item_name: '[EXAMPLE] Eye Mount' };
+  expect(ownedLimit(eye, [], lookup)).toBe(2);
+  expect(ownedLimit(eye, [mount, mount], lookup)).toBe(7);
+  expect(ownedLimit({ ...eye, name: 'Cyberarm' }, [mount], lookup)).toBe(2);
+  expect(ownedLimit({ ...eye, max_per_character: undefined }, [mount], lookup)).toBeUndefined();
+});

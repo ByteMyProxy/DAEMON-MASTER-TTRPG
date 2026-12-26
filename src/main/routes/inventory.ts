@@ -1,3 +1,4 @@
+import type { Side } from '../../shared/data/cyberwareMounts.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
@@ -111,7 +112,7 @@ router.patch('/:characterId/items/:inventoryId', (req: Request, res: Response, n
     if (!validateEquip(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateEquip.errors));
     }
-    const { equipped, slot } = req.body as { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'left' | 'right' | 'shield' };
+    const { equipped, slot } = req.body as { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'shield' | Side };
     const svc = (req as ServiceRequest).services;
     const result = svc.inventoryService.setEquipped(req.params.characterId, req.params.inventoryId, equipped, slot);
     res.json(result);
@@ -126,7 +127,7 @@ router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request,
     if (!validateCyberwareInstall(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareInstall.errors));
     }
-    const { side, host } = req.body as { side?: 'left' | 'right'; host?: string };
+    const { side, host } = req.body as { side?: Side; host?: string };
     const svc = (req as ServiceRequest).services;
     const injuries = await svc.combatService.injuriesOf(req.params.characterId);
     // Last await before the install: a run that starts meanwhile is seen.
@@ -146,7 +147,7 @@ router.post('/:characterId/cyberware/:inventoryId/hl-roll', async (req: Request,
     if (!validateCyberwareHlRoll(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareHlRoll.errors));
     }
-    const { side, host } = req.body as { side?: 'left' | 'right'; host?: string };
+    const { side, host } = req.body as { side?: Side; host?: string };
     const svc = (req as ServiceRequest).services;
     const injuries = await svc.combatService.injuriesOf(req.params.characterId);
     res.json(svc.inventoryService.rollHumanityLossForInstall(req.params.characterId, req.params.inventoryId, side, host, injuries));

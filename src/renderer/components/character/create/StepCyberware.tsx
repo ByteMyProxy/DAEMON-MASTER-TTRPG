@@ -341,7 +341,7 @@ function FoundationBlock({
   const [expandedOptionName, setExpandedOptionName] = useState<string | null>(null);
 
   // #477 R-A1: capacity and costs from the derived rules (a Cyberleg without slots_provided gets its 3).
-  const totalSlots = blockCapacity(lookup, foundation.name);
+  const totalSlots = blockCapacity(lookup, foundation.name, children);
   const installedInValue = installedInKey(foundation.name, location);
   const usedSlots = usedSlotsIn(children, lookup) + crossSlotsIn(installedInValue, allCyberware, lookup);
 
@@ -608,7 +608,10 @@ function CategoryPanel({
   // Shared expansion state for body-slot and borgware sections
   const [expandedItemName, setExpandedItemName] = useState<string | null>(null);
 
-  const categoryCatalog = catalog.filter((c) => c.type === category.type);
+  // #554: a piece that adds slots to a foundation (a Sensor Array, sold as borgware) is also listed with that foundation
+  const slotHost = (c: Cyberware) => (lookup(c.name)?.extra_slots ? lookup(c.name)?.hosts?.[0] : undefined);
+  const categoryCatalog = catalog.filter((c) => c.type === category.type
+    || catalog.some((f) => f.foundational && f.type === category.type && slotHost(c) === f.name));
   const itemRemaining = category.type === 'fashionware' ? fashionRemaining : remaining;
 
   /* ─── NEURALWARE SPECIAL CASE ─── */
@@ -1049,7 +1052,7 @@ function CategoryPanel({
                 isExpanded={expandedItemName === item.name}
                 pairedBlocked={alreadyInstalled && !canRepeat(item, '', allCyberware, lookup)}
                 blockedReason={reason === null ? undefined : blockReasonText(reason)}
-                installedInValue=""
+                installedInValue={slotHost(item) ?? ''}
                 onAdd={onAdd}
                 onToggleExpand={() =>
                   setExpandedItemName(expandedItemName === item.name ? null : item.name)
