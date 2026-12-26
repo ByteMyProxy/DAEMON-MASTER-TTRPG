@@ -79,6 +79,8 @@ interface InventoryState {
   hlRoll: (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => Promise<HlRollResult>;
   /** Server-validated cyberware install (#288) with the Humanity Loss the server rolled (#292, #546); refetches the inventory afterwards. */
   installCyberware: (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => Promise<HlInstallSummary>;
+  /** #550: the Skill a Skill Chip was made for, chosen once; refetches the inventory afterwards. */
+  nameSkillChip: (characterId: string, inventoryId: string, skill: string) => Promise<void>;
   /** Humanity Loss therapy (#292); refetches the inventory and balance afterwards. */
   therapy: (characterId: string, kind: TherapyKind) => Promise<HumanityTherapyResult>;
   /** Uninstalls the item and its cascaded options (#288); refetches the inventory afterwards. */
@@ -277,6 +279,19 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     }
     await reread(characterId);
     return res.humanity;
+  },
+
+  nameSkillChip: async (characterId: string, inventoryId: string, skill: string) => {
+    try {
+      await apiClient.post<{ item: InventoryItem }>(
+        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/chip-skill`,
+        { skill }
+      );
+    } catch (err) {
+      console.error('[inventoryStore] nameSkillChip:', err);
+      throw err;
+    }
+    await reread(characterId);
   },
 
   therapy: async (characterId: string, kind: TherapyKind) => {

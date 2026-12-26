@@ -15,6 +15,10 @@ import { buildSkillRows, spendPayload } from './skillRows';
 import type { SkillRow } from './skillRows';
 import { useSkillText } from '../skillText';
 import { useCatalogStore } from '@/state/catalogStore';
+import { complianceCyberwareLookup } from '../create/compliance';
+import { useInventoryRows } from '@/lib/useInventoryRows';
+import { chipGear } from '@shared/data/chipGear';
+import { chipTerm } from '@shared/data/skillChip';
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
@@ -22,16 +26,20 @@ import { ScanPanel } from '@/components/ui/scan-panel';
 
 interface SkillsTabProps {
   character: CyberpunkCharacter;
+  /** Its inventory says which Skills are on a working Skill Chip (#550). */
+  characterId?: string;
   /** The campaign this sheet belongs to, which need not be the active one (#742). Without it (a library character) nothing can be bought. */
   campaignId?: string;
 }
 
-export function SkillsTab({ character, campaignId }: SkillsTabProps) {
+export function SkillsTab({ character, characterId, campaignId }: SkillsTabProps) {
   // Catalog rows matched to stored skills (Skill naming rules) plus every other stored skill as its own row
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const catalogSkills = useMemo(() => getSkills(), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const about = useSkillText(catalogSkills);
+  const { rows } = useInventoryRows(characterId);
+  const { chips } = useMemo(() => chipGear(rows, complianceCyberwareLookup()), [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const skills = useMemo(() => buildSkillRows(getSkills(), character.skills), [character.skills, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const specialisationBases = SPECIALISATION_BASES.filter((b) => catalogMap.has(normSkillName(b)));
   const [specBase, setSpecBase] = useState<string>('');
@@ -144,6 +152,11 @@ export function SkillsTab({ character, campaignId }: SkillsTabProps) {
           {upgradeError}
         </p>
       )}
+      {chips.length > 0 && (
+        <p className="text-[10px] text-[#a8c4d4] px-1" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+          On Skill Chips: {chips.map((c) => `${c.skill} ${c.level}`).join(', ')}
+        </p>
+      )}
       {specialisationBases.length > 0 && (
         <ScanPanel>
           <div className="flex items-center gap-1.5 px-3 py-1.5">
@@ -228,6 +241,7 @@ export function SkillsTab({ character, campaignId }: SkillsTabProps) {
                   const canAfford = upgradeCost !== null && currentIp >= upgradeCost;
                   const isDouble = skill.mult === 2;
                   const isUpgrading = upgrading === skill.key;
+                  const chip = chipTerm(chips, skill.name, skill.level);
                   return (
                     <div key={skill.key} className={`px-1 -mx-1 ${skillIdx % 2 === 1 ? 'bg-[#0d1e2e]' : ''}`}>
                     <div className="flex items-center gap-2 min-h-[20px]">
@@ -273,6 +287,7 @@ export function SkillsTab({ character, campaignId }: SkillsTabProps) {
                       >
                         {skill.level}
                       </span>
+                      {chip && <span className="text-[9px] text-[#00f0ff]" title="Used at this level because of a Skill Chip">chip {skill.level + chip.value}</span>}
 
                       {/* IP cost + upgrade button */}
                       <span

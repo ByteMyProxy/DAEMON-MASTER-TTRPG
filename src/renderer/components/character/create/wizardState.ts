@@ -115,6 +115,8 @@ export type WizardAction =
   | { type: 'ADD_CYBERWARE'; cyberware: CharacterCyberware; rekeyIntoLimb?: readonly string[] }
   | { type: 'ADD_CYBERWARE_PAIRED'; item: CharacterCyberware; pairedItem: CharacterCyberware }
   | { type: 'REMOVE_CYBERWARE'; index: number }
+  /** #550: the Skill of the Skill Chip at this place; without one it is open again. */
+  | { type: 'SET_CHIP_SKILL'; index: number; skill?: string }
   /** #477 R-A9: `rekeyNatural` (from `rekeyNaturalOnRemove`) names children that move back to the natural limb. */
   | { type: 'REMOVE_CYBERWARE_CASCADE'; foundationName: string; location?: 'left' | 'right'; rekeyNatural?: readonly string[] }
   | { type: 'REMOVE_CYBERWARE_PAIRED'; name: string; foundationName: string }
@@ -556,6 +558,15 @@ export function wizardReducer(
           cyberware: dropLooseChips(cyberware),
         },
       };
+    }
+
+    case 'SET_CHIP_SKILL': {
+      const cyberware = [...(state.character.cyberware || [])];
+      const chip = cyberware[action.index];
+      if (!chip || typeof chip === 'string') return state;
+      const { chip_skill: _old, ...rest } = chip;
+      cyberware[action.index] = action.skill === undefined ? rest : { ...rest, chip_skill: action.skill };
+      return { ...state, character: { ...state.character, cyberware } };
     }
 
     case 'REMOVE_CYBERWARE_CASCADE': {

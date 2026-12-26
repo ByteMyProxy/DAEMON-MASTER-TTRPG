@@ -20,6 +20,7 @@ import { readTimedPenalties } from '@shared/combat/timedPenalties';
 import { woundState } from '@shared/combat/rules';
 import { inventoryBodyEffects } from '@shared/data/bodyEffects';
 import { complianceCyberwareLookup, snapshotCreationLookup } from '../create/compliance';
+import { chipGear } from '@shared/data/chipGear';
 import { WoundTracker } from './WoundTracker';
 import { patronText } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
@@ -77,6 +78,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
     () => inventoryBodyEffects(rows, complianceCyberwareLookup()),
     [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const painless = useMemo(() => chipGear(rows, complianceCyberwareLookup()).painless, [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleUpgradeRoleAbility() {
     const currentRank = character.role_ability_rank ?? 0;
@@ -178,7 +180,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
                 style={{ width: `${Math.min(100, hpPct)}%`, backgroundColor: hpBarColor, boxShadow: `0 0 6px ${hpBarColor}50` }}
               />
             </div>
-            <WoundTracker hp={hp} />
+            <WoundTracker hp={hp} painless={painless} />
           </div>
         ) : (
           <p

@@ -52,7 +52,7 @@ import type { CprStat, DefenseMode, SkillLookup } from '../../../shared/combat/c
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
 import type { NpcHitUpdate } from './EncounterService.js';
-import { buildAppliedModifiers, resolveSkillRoll } from '../rolls/modifierPipeline.js';
+import { buildAppliedModifiers, resolveSkillRoll, type ModifierContext } from '../rolls/modifierPipeline.js';
 import type { SkillRollResult } from '../rolls/modifierPipeline.js';
 import { buildSkillCatalogMap, isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill } from '../../../shared/rules/improvement.js';
 import { dedupNameKey } from '../../../shared/types/gamedata.js';
@@ -91,6 +91,8 @@ import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
 import {
   SPEEDWARE_ERRORS, readSpeedwareState, settledSpeedware, speedwareAfterHours, speedwareTerm, speedwareView, switchedOn, type SpeedwareView,
 } from '../../../shared/data/speedware.js';
+import { NO_CHIP_GEAR, type ChipGear } from '../../../shared/data/chipGear.js';
+import { attackChipTerm, chipTerm, type SkillChipView } from '../../../shared/data/skillChip.js';
 import { SKILL_BONUS_ERRORS, bonusesFor, skillBonusTerms, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { InventoryService } from '../inventory/InventoryService.js';
 import type { InventoryItem } from '../inventory/InventoryService.js';
@@ -217,8 +219,14 @@ interface DefenderSide {
   armorPenalty?: number;
   combatNumber?: number;
   helpless?: true;
+  /** #550: the Skill Chips and the Pain Editor of the campaign's character; an NPC has none. */
+  chips?: readonly SkillChipView[];
+  painless?: boolean;
 }
-interface AttackerSide { view: CombatantView; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality }
+interface AttackerSide {
+  view: CombatantView; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality;
+  chip?: RollModifier | null; painless?: boolean;
+}
 type RolledAttack = Pick<CombatResult, 'attack' | 'defense' | 'attacker_id' | 'target_id' | 'target_kind'>;
 
 /** #649: an NPC's STATs after its row's armor penalty (echoed only when it has one). */
@@ -778,6 +786,7 @@ export class CombatService {
     };
     return {
       view, ref: effective('REF'), dex: effective('DEX'), skills: skillLookupFromList(this.playerSkillList(campaignId, state)), wound, armorPenalty,
+      ...this.chipGear(campaignId),
     };
   }
 
@@ -817,7 +826,7 @@ export class CombatService {
     // #468/#470: provider terms (Aimed Shot, wound, quality) then the request terms; synchronous, inside the unit
     const aimed = req.location === 'head';
     const attackTerms = buildAppliedModifiers('attack', {
-      combatant: attacker.view, aimed, attackKind, wound: attacker.wound, weaponQuality: attacker.quality,
+      combatant: attacker.view, aimed, attackKind, wound: attacker.wound, weaponQuality: attacker.quality, chip: attacker.chip, painless: attacker.painless,
     }, req.modifiers ?? []);
     const modifier = sumModifiers(attackTerms);
     const pool = rollPool(attacker.stat, attacker.skill, modifier, rng);
@@ -825,7 +834,9 @@ export class CombatService {
     let defense: DefenseResolution = mode === 'dv' ? { mode, dv: threshold } : { mode };
     if (opposed) {
       const evasion = defender.combatNumber !== undefined ? 0 : evasionLevel(defender.skills);
-      const defenseTerms = buildAppliedModifiers('defense', { combatant: defender.view, aimed, attackKind, wound: defender.wound }, []);
+      const defenseTerms = buildAppliedModifiers('defense', {
+        combatant: defender.view, aimed, attackKind, wound: defender.wound, chip: chipTerm(defender.chips ?? [], 'Evasion', evasion), painless: defender.painless,
+      }, []);
       const d = rollPool(own, evasion, sumModifiers(defenseTerms), rng);
       threshold = d.total;
       defense = {
@@ -877,7 +888,11 @@ export class CombatService {
     if (strike.combatNumber === undefined) {
       const own = this.characterSide(campaignId, state, view);
       const stat = CombatService.statOrThrow(attackStatName(arm.kind) === 'REF' ? own.ref : own.dex);
-      attacker = { view, stat, skill: attackSkillLevel(arm.kind, arm.skill, own.skills), wound: own.wound, armorPenalty: own.armorPenalty };
+      const skill = attackSkillLevel(arm.kind, arm.skill, own.skills);
+      attacker = {
+        view, stat, skill, wound: own.wound, armorPenalty: own.armorPenalty,
+        chip: attackChipTerm(own.chips ?? [], arm.kind, arm.skill, skill), painless: own.painless,
+      };
     }
     const defender = target.kind === 'player' ? this.characterSide(campaignId, state, target) : this.npcDefender(campaignId, state, target);
     const r = this.rollAttack(attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, dv: strike.dv, modifiers: strike.modifiers }, rng);
@@ -995,6 +1010,18 @@ export class CombatService {
     return characterId === null ? [] : this.inventoryService.skillBonuses(characterId);
   }
 
+  /** What the character's Skill Chips and Pain Editor do now (#550, Core PDF p.361); nothing without a character row. */
+  chipGear(campaignId: string): ChipGear {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    return characterId === null ? NO_CHIP_GEAR : this.inventoryService.chipGear(characterId);
+  }
+
+  /** What the cyberware does to the character's own check with a Skill they have at `own` (#549, #550). */
+  private ownGear(campaignId: string, skill: string, own: number, claimed?: readonly string[]): Pick<ModifierContext, 'cyberware' | 'chip' | 'painless'> {
+    const { chips, painless } = this.chipGear(campaignId);
+    return { cyberware: this.cyberwareTerms(campaignId, skill, claimed), chip: chipTerm(chips, skill, own), painless };
+  }
+
   /** Its terms on the character's own check with a Skill. A bonus for certain checks only counts when `claimed` names its piece. */
   private cyberwareTerms(campaignId: string, skill: string, claimed: readonly string[] = []): RollModifier[] {
     const views = this.skillBonuses(campaignId);
@@ -1059,9 +1086,10 @@ export class CombatService {
       };
     } else own = { base: stat && target.stats[stat], skills: skillLookupFromMap(target.skills), wound: viewWound(target), armorPenalty: target.armor_penalty, timed: target.timed_penalties };
     if (!stat || own.base === null || own.base === undefined) return null;
-    const cyberware = target.kind === 'player' ? this.cyberwareTerms(campaignId, skill) : [];
-    const terms = buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound, cyberware }, []);
-    const roll = rollPool(effectiveStat(stat, own.base, own), own.skills(skill) ?? 0, sumModifiers(terms), rng);
+    const level = own.skills(skill) ?? 0;
+    const gear = target.kind === 'player' ? this.ownGear(campaignId, skill, level) : {};
+    const terms = buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound, ...gear }, []);
+    const roll = rollPool(effectiveStat(stat, own.base, own), level, sumModifiers(terms), rng);
     return { total: roll.total, passed: checkAgainstDV(roll.total, dv), ...(terms.length > 0 ? { applied_modifiers: terms } : {}) };
   }
 
@@ -1202,10 +1230,15 @@ export class CombatService {
         let side: AttackerSide;
         if (playerAttack !== null) {
           const armorPenalty = unitCharacterId !== null ? this.inventoryService.getArmorPenalty(unitCharacterId) : 0;
+          const weaponSkill = weaponRow?.weapon.skill ?? req.weaponSkill;
+          const skill = attackSkillLevel(attackKind, weaponSkill, playerAttack.skills);
+          const { chips, painless } = this.chipGear(campaignId);
           side = {
             view: attacker,
             stat: effectiveStat(statName, playerAttack.baseStat, { armorPenalty, wound: playerAttack.wound, timed: playerAttack.timed }),
-            skill: attackSkillLevel(attackKind, weaponRow?.weapon.skill ?? req.weaponSkill, playerAttack.skills),
+            skill,
+            chip: attackChipTerm(chips, attackKind, weaponSkill, skill),
+            painless,
             wound: playerAttack.wound,
             armorPenalty,
             quality: weaponRow?.weapon.quality,
@@ -1551,7 +1584,7 @@ export class CombatService {
         const hpNow = this.getCharacterHp(state);
         const terms = actorTech === undefined
           ? buildAppliedModifiers('skill_check', {
-            wound: woundState(hpNow.current, hpNow.max), cyberware: this.cyberwareTerms(campaignId, cybertech ? 'Cybertech' : skill),
+            wound: woundState(hpNow.current, hpNow.max), ...this.ownGear(campaignId, cybertech ? 'Cybertech' : skill, skillLevel),
           }, [])
           : [];
         const modifier = sumModifiers(terms);
@@ -1762,7 +1795,7 @@ export class CombatService {
 
         const tech = this.actionTech(state, opts.actorTech);
         // #470: self-stabilization (no treater TECH) takes the patient's wound term
-        const terms = opts.actorTech === undefined ? buildAppliedModifiers('skill_check', { wound: ws, cyberware: this.cyberwareTerms(campaignId, opts.skill) }, []) : [];
+        const terms = opts.actorTech === undefined ? buildAppliedModifiers('skill_check', { wound: ws, ...this.ownGear(campaignId, opts.skill, opts.skillLevel) }, []) : [];
         const modifier = sumModifiers(terms);
         const poolResult = rollPool(tech, opts.skillLevel, modifier, rng);
         const success = checkAgainstDV(poolResult.total, dv);
@@ -1822,7 +1855,8 @@ export class CombatService {
           if (opts.helper) return CombatService.repairCheck(opts.helper.tech, opts.helper.level, combineTerms(opts.terms), dv, rng);
           const tech = this.actionTech(state, undefined);
           const level = skillLookupFromList(this.playerSkillList(campaignId, state))(skill) ?? 0;
-          const terms = combineTerms([...this.woundTerms(state), ...this.cyberwareTerms(campaignId, skill), ...opts.terms]);
+          const hp = this.getCharacterHp(state);
+          const terms = buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max), ...this.ownGear(campaignId, skill, level) }, opts.terms);
           return CombatService.repairCheck(tech, level, [...terms, ...spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, 'skill_check')], dv, rng);
         });
         result = { inventory_id: view.inventory_id, name: view.name, skill: view.skill, check, rule, success: check.success, job };
@@ -2034,6 +2068,7 @@ export class CombatService {
     // #470: derived inputs the client shows (the server applies them on every roll)
     const armorPenalty = inventoryCharacterId ? this.inventoryService.getArmorPenalty(inventoryCharacterId) : 0;
     const wound = woundState(hp.current, hp.max);
+    const woundIgnored = wound === 'serious' && this.chipGear(campaignId).painless;
     const timed = readTimedPenalties(state.character.timed_penalties);
     const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId), timed };
     const effectiveOf = (name: 'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY'): number | null => {
@@ -2062,7 +2097,8 @@ export class CombatService {
       repairs: inventoryCharacterId ? this.inventoryService.getRepairs(inventoryCharacterId) : [],
       armor_penalty: armorPenalty,
       wound_state: wound,
-      wound_penalty: woundActionPenalty(wound),
+      wound_penalty: woundIgnored ? 0 : woundActionPenalty(wound),
+      wound_ignored: woundIgnored,
       timed_penalties: timed,
       speedware: this.speedwareNow(campaignId, state),
       effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
@@ -2086,14 +2122,14 @@ export class CombatService {
    * The character's wound term for a check (#470), [] without a world-state character (#652: a dive can run without
    * one). Synchronous: NetrunningService calls it inside its `updateJson` updater.
    */
-  woundTerms(state: WorldState): RollModifier[] {
+  woundTerms(campaignId: string, state: WorldState): RollModifier[] {
     if (!state.character) return [];
-    return this.woundTermsFor(this.getCharacterHp(state));
+    return this.woundTermsFor(this.getCharacterHp(state), this.chipGear(campaignId).painless);
   }
 
-  /** The wound term of anyone with these HP (Core PDF p.187). */
-  woundTermsFor({ current, max }: { current: number; max: number }): RollModifier[] {
-    return buildAppliedModifiers('skill_check', { wound: woundState(current, max) }, []);
+  /** The wound term of anyone with these HP (Core PDF p.187). `painless`: the character's Pain Editor, never an NPC's. */
+  woundTermsFor({ current, max }: { current: number; max: number }, painless = false): RollModifier[] {
+    return buildAppliedModifiers('skill_check', { wound: woundState(current, max), painless }, []);
   }
 
   /** The player's level in a skill, 0 without it (#571). */
@@ -2169,13 +2205,13 @@ export class CombatService {
       const boosts = opts.interfaceAbility !== undefined && state.netrun_state?.active
         ? boosterTerms(state.netrun_state.programs, opts.interfaceAbility, (name) => this.gameDataService.getProgramByName(name))
         : [];
-      return (luck) => resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(state), ...boosts, ...opts.terms, ...luck]), opts.dv, rng);
+      return (luck) => resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(campaignId, state), ...boosts, ...opts.terms, ...luck]), opts.dv, rng);
     }
     if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     const hp = this.getCharacterHp(state);
     const wound = woundState(hp.current, hp.max);
-    const cyberware = opts.skillName === undefined ? [] : this.cyberwareTerms(campaignId, opts.skillName, opts.cyberware);
-    const applied = buildAppliedModifiers('skill_check', { wound, cyberware }, opts.terms);
+    const gear = opts.skillName === undefined ? { painless: this.chipGear(campaignId).painless } : this.ownGear(campaignId, opts.skillName, opts.skill, opts.cyberware);
+    const applied = buildAppliedModifiers('skill_check', { wound, ...gear }, opts.terms);
     const baseStat = CombatService.statOrThrow(this.playerStat(state, opts.statName));
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     const armorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;

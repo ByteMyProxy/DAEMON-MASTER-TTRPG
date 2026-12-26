@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
+import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 import {
   validateCheckout,
@@ -13,6 +14,7 @@ import {
   validateCyberwareUninstall,
   validateCyberwareHlRoll,
   validateDeckInstall,
+  validateChipSkill,
   validateHumanityTherapy,
   validateCyberwareDestroy,
   validateCyberwareMedicalGrade,
@@ -145,6 +147,17 @@ router.post('/:characterId/cyberware/:inventoryId/hl-roll', async (req: Request,
     const svc = (req as ServiceRequest).services;
     const injuries = await svc.combatService.injuriesOf(req.params.characterId);
     res.json(svc.inventoryService.rollHumanityLossForInstall(req.params.characterId, req.params.inventoryId, side, host, injuries));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/cyberware/:inventoryId/chip-skill — the Skill a Skill Chip was made for, chosen once (#550)
+router.post('/:characterId/cyberware/:inventoryId/chip-skill', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateChipSkill(req.body)) throw new ValidationError(CHIP_ERRORS.INVALID);
+    const { skill } = req.body as { skill: string };
+    res.json({ item: (req as ServiceRequest).services.inventoryService.nameSkillChip(req.params.characterId, req.params.inventoryId, skill) });
   } catch (error) { next(error); }
 });
 

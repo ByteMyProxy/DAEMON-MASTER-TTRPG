@@ -374,7 +374,7 @@ export function weaponChoiceLabel(w: InventoryWeaponStatus): string {
  * to Actions`. A STAT equal to its base prints alone; a missing effective STAT is left out.
  */
 export function effectiveStatLine(
-  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties'>>,
+  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties' | 'wound_ignored'>>,
   base: Readonly<Partial<Record<'REF' | 'DEX' | 'MOVE', number>>>,
 ): string {
   const parts: string[] = [];
@@ -389,6 +389,7 @@ export function effectiveStatLine(
     parts.push(b !== undefined && b !== eff ? `${name} ${eff} (${b}, ${why.join(', ')})` : `${name} ${eff}`);
   }
   const label = status.wound_state === 'serious' ? 'Seriously Wounded' : status.wound_state === 'mortal' ? 'Mortally Wounded' : null;
+  if (status.wound_ignored) parts.push('Seriously Wounded, no penalty (Pain Editor)');
   if (label !== null && status.wound_penalty !== 0) parts.push(`${label} ${status.wound_penalty} to Actions`);
   return parts.join(' · ');
 }

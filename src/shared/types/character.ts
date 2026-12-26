@@ -63,6 +63,8 @@ export interface CharacterCyberware {
   active: boolean;
   location?: 'left' | 'right';   // For paired foundations (Cybereye, Cyberarm, Cyberleg)
   installed_in?: string;          // Parent foundation + side (e.g., "Neural Link", "Cybereye:left", "Cyberarm:right")
+  /** #550: the Skill a Skill Chip was made for, as chosen at creation; later the inventory row has it. */
+  chip_skill?: string;
 }
 
 export interface CharacterArmor {

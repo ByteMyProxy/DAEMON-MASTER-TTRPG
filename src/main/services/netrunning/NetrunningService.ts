@@ -1023,7 +1023,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       if (ice.status !== 'active' || !next.active || (ice.met !== undefined && !again.includes(ice.id))) continue;
       if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
       const id = this.nodeId(ice);
-      const mine = this.interfaceRoll(state, next, rng, boosterTerms(next.programs, 'speed', this.program));
+      const mine = this.interfaceRoll(campaignId, state, next, rng, boosterTerms(next.programs, 'speed', this.program));
       const theirs = ice.spd + rollD10(rng);
       const caught = theirs > mine;
       next = {
@@ -1247,8 +1247,8 @@ Every File and Control Node needs a reason to exist in this place.`;
    * The server's own Interface roll (#652): 1d10 + the role rank + the
    * character's wound term (FAQ p.2). No STAT is in the check (Core PDF p.199), so a STAT penalty (Liche) never lowers it.
    */
-  private interfaceRoll(state: WorldState, netrun: NetrunState, rng?: RngFn, terms: readonly RollModifier[] = []): number {
-    return rollPool(0, netrun.interface_rank, sumModifiers([...this.combatService.woundTerms(state), ...terms]), rng).total;
+  private interfaceRoll(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn, terms: readonly RollModifier[] = []): number {
+    return rollPool(0, netrun.interface_rank, sumModifiers([...this.combatService.woundTerms(campaignId, state), ...terms]), rng).total;
   }
 
   /**
@@ -1420,7 +1420,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const atk = flak ? 0 : row?.stats?.atk ?? 0;
       const terms: RollModifier[] = [
         ...(program ? (atk === 0 ? [] : [{ source: 'program' as const, label: program.name, value: atk }]) : boosterTerms(run.programs, 'zap', this.program)),
-        ...this.combatService.woundTerms(state),
+        ...this.combatService.woundTerms(campaignId, state),
       ];
       const modifier = sumModifiers(terms);
       const roll = rollPool(0, run.interface_rank, modifier, rng);
@@ -1608,7 +1608,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const penalty = run.status_effects.filter((e) => e.type === 'slide_penalty').reduce((sum, e) => sum + e.value, 0);
       const terms: RollModifier[] = [
         ...(penalty > 0 ? [{ source: 'program' as const, label: 'Slide penalty', value: -penalty }] : []),
-        ...this.combatService.woundTerms(state),
+        ...this.combatService.woundTerms(campaignId, state),
       ];
       const modifier = sumModifiers(terms);
       const roll = rollPool(0, run.interface_rank, modifier, rng);
@@ -1642,7 +1642,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       (state) => {
         const { rank } = this.interfaceSheet(campaignId, state);
         const mark = this.takeOwnMeatAction(campaignId, state);
-        const terms = this.combatService.woundTerms(state);
+        const terms = this.combatService.woundTerms(campaignId, state);
         const modifier = sumModifiers(terms);
         const roll = rollPool(0, rank, modifier, rng);
         const run = state.netrun_state?.active ? NetrunningService.meatTaken(this.getNetrun(state), `SCANNER: You ${roll.total} (Meat Action)`) : undefined;
@@ -1986,7 +1986,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     if (kind === 'anti-program' && !target) return note('finds no program running, nothing to attack');
     const def = target && this.program(target.name)?.stats?.def;
     if (target && def === undefined) return note(`does nothing, the data of ${target.name} is missing from the catalog`);
-    const mine = def === undefined ? this.interfaceRoll(state, netrun, rng) : def + rollD10(rng);
+    const mine = def === undefined ? this.interfaceRoll(campaignId, state, netrun, rng) : def + rollD10(rng);
     const theirs = ice.atk + rollD10(rng);
     const line = `ATK ${theirs} vs ${target ? `${target.name} DEF` : 'You'} ${mine}`;
     return theirs > mine
@@ -2055,7 +2055,7 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /** One Zap at the runner (Core PDF p.202): `attack` against Interface + 1d10. It is no program, so Flak and Shield do not stop it. */
   private zapAtYou(campaignId: string, state: WorldState, netrun: NetrunState, who: string, attack: () => number, rng?: RngFn): NetrunState {
-    const mine = this.interfaceRoll(state, netrun, rng);
+    const mine = this.interfaceRoll(campaignId, state, netrun, rng);
     const theirs = attack();
     const line = `${who} ${theirs} vs You ${mine} — `;
     if (theirs <= mine) return { ...netrun, encounter_log: [...netrun.encounter_log, `${line}MISS`] };
@@ -2172,7 +2172,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     const flak = defenderThat(netrun.programs, 'flak', this.program);
     const candidates = this.preyOf(netrun, attacker) ?? [];
     const target = candidates.length > 0 ? pick(candidates) : undefined;
-    const mine = target ? this.program(target.name)!.stats!.def! + rollD10(rng) : this.interfaceRoll(state, netrun, rng);
+    const mine = target ? this.program(target.name)!.stats!.def! + rollD10(rng) : this.interfaceRoll(campaignId, state, netrun, rng);
     const theirs = this.runnerRoll(me, flak ? 0 : row.stats!.atk!, rng);
     const spent = this.withRunner(netrun, me.id, { programs: me.programs.map((p) => (p === attacker ? this.used({ ...p, status: 'spent' }) : p)) });
     const line = `NETRUNNER ATTACK: ${me.name} ${theirs} (${attacker.name}${flak ? `, ATK 0: ${flak.name}` : ''}) vs ${target ? `${target.name} DEF` : 'You'} ${mine} — `;
@@ -3559,8 +3559,8 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   /** One Interface Check: Interface + Rezzed Boosters + wounds + 1d10. Whoever calls it has spent the NET Actions. */
-  private check(run: NetrunState, state: WorldState, ability: InterfaceAbility, rng?: RngFn): ServerRoll {
-    const terms = [...boosterTerms(run.programs, ability, this.program), ...this.combatService.woundTerms(state)];
+  private check(campaignId: string, run: NetrunState, state: WorldState, ability: InterfaceAbility, rng?: RngFn): ServerRoll {
+    const terms = [...boosterTerms(run.programs, ability, this.program), ...this.combatService.woundTerms(campaignId, state)];
     const modifier = sumModifiers(terms);
     return { ...rollPool(0, run.interface_rank, modifier, rng), modifier, applied_modifiers: terms };
   }
@@ -3581,7 +3581,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const problem = abilityProblem(run, ability, (f) => this.floorDvOf(run, f));
       if (problem) throw new ConflictError(problem);
       const spent = { ...run, ...this.spend(campaignId, run) };
-      const roll = this.check(run, state, ability, rng);
+      const roll = this.check(campaignId, run, state, ability, rng);
       const { success, log, change } = this.abilityEffect(spent, ability, roll.total);
       result = { success, log, roll };
       return { ...spent, ...change, encounter_log: [...run.encounter_log, log] };
@@ -3715,7 +3715,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         result = { log: `VIRUS: ${paid} of ${virus.cost} NET Actions done` };
         return { ...spent, virus: { ...virus, spent: paid }, encounter_log: [...run.encounter_log, result.log] };
       }
-      const roll = this.check(run, state, 'virus', rng);
+      const roll = this.check(campaignId, run, state, 'virus', rng);
       const success = checkAgainstDV(roll.total, virus.dv);
       const level = run.floors[run.current_floor].level;
       const log = `VIRUS: You ${roll.total} — ${success ? 'PLANTED' : 'IT DOES NOT TAKE'}`;

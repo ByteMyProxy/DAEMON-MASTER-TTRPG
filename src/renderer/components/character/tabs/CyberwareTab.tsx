@@ -1,6 +1,8 @@
 import { deckSide, isArmDeckOption, ownedDecks, pickDeckForArm } from '@shared/netrunning/deck';
 import { programOfRow, toDeckRows } from './deckView';
 import { useState, useEffect, useMemo } from 'react';
+import { chipSkillOf } from '@shared/data/skillChip';
+import { ChipSkillPicker } from '../ChipSkillPicker';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -462,7 +464,7 @@ function titleCase(type: string): string {
 export function CyberwareTab({ character, characterId, campaignId, onNavigate, onCharacterChanged, hlActionsEnabled = true }: CyberwareTabProps) {
   const {
     items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, uninstallCyberware,
-    destroyCyberware, replaceWithMedicalGrade,
+    destroyCyberware, replaceWithMedicalGrade, nameSkillChip,
   } = useInventoryStore();
   const lookup = useCyberwareLookup();
   const snapshotVersion = useCatalogStore((st) => st.snapshotVersion);
@@ -516,6 +518,11 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   );
   const installOptions = { stats: installStats, injuries: character.critical_injuries };
   const instances = useMemo(() => foundationInstances(states), [states]);
+  /** #550: every Skill Chip that is owned, installed or not, with the Skill it was made for. */
+  const skillChips = useMemo(() => {
+    const data = new Map(rows.map((r) => [r.id, r.item_data]));
+    return states.flatMap((s) => (s.rules.chip_level === undefined ? [] : [{ state: s, level: s.rules.chip_level, skill: chipSkillOf(data.get(s.id)) }]));
+  }, [rows, states]);
   const stateById = useMemo(() => new Map(states.map((s) => [s.id, s])), [states]);
   const instanceByKey = useMemo(() => new Map(instances.map((i) => [i.key, i])), [instances]);
   // Inventory rows by id (with purchase_price) for the repair hint; empty for fallback rows.
@@ -1189,6 +1196,35 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                   const s = stateById.get(t.id);
                   return s ? <div key={t.id}>{conditionConfirmFor(s, 'injury')}</div> : null;
                 })}
+              </div>
+            ))}
+          </div>
+        </ScanPanel>
+      )}
+
+      {skillChips.length > 0 && (
+        <ScanPanel>
+          <SectionLabel label="Skill Chips" />
+          <div className="px-3 py-2 space-y-1.5">
+            {skillChips.map(({ state: s, level, skill }) => (
+              <div key={s.id} className="text-[10px] text-[#8ab4c4]" style={MONO}>
+                {skill !== undefined
+                  ? `${s.name}: ${skill}, level ${level}${s.working ? '' : ' (not working)'}`
+                  : (
+                    <div className="space-y-1">
+                      <span>{s.name}, level {level}: which Skill was it made for? It cannot be changed afterwards.</span>
+                      {characterId && (
+                        <ChipSkillPicker
+                          chipName={s.name} action="Set for good" disabled={!canAct}
+                          onChoose={(chosen) => void run(async () => {
+                            await nameSkillChip(characterId, s.id, chosen);
+                            setNotice(`${s.name}: ${chosen}.`);
+                            onCharacterChanged?.();
+                          })}
+                        />
+                      )}
+                    </div>
+                  )}
               </div>
             ))}
           </div>

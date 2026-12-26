@@ -32,12 +32,12 @@ const REQUEST_SUM = Object.freeze([-20, 20] as const);
  * server-built applied list (`applied_modifiers`, a PLAYER_ROLL fence, a chat roll context) is read under the applied
  * bounds below: the request bounds widened by these terms' extremes (aimed -8 + Mortally Wounded -4; Excellent +1,
  * a Booster stack of up to two `program` terms, #564, a Luck spend of up to two, #494,
- * up to three `cyberware` terms on a skill check, #549; one on Initiative, #548).
+ * up to three `cyberware` terms and a Skill Chip on a skill check, #549, #550; one on Initiative, #548).
  */
-const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality', 'program', 'program', 'luck', 'luck', 'cyberware', 'cyberware', 'cyberware']);
+const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality', 'program', 'program', 'luck', 'luck', 'cyberware', 'cyberware', 'cyberware', 'cyberware']);
 const PROVIDER_MIN = AIMED_SHOT_MODIFIER + Math.min(WOUND_ACTION_PENALTY.serious, WOUND_ACTION_PENALTY.mortal);
 const TERM_MAX = 10;
-const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER + 7 * TERM_MAX;
+const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER + 8 * TERM_MAX;
 
 export const MODIFIER_LIMITS = Object.freeze({
   count: REQUEST_COUNT,

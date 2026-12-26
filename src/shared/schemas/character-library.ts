@@ -27,7 +27,8 @@ const cyberwareItemSchema = {
         humanity_cost: { type: 'number' as const, minimum: 0, maximum: 100 },
         active: { type: 'boolean' as const },
         location: { type: 'string' as const, enum: ['left', 'right'] },
-        installed_in: { type: 'string' as const, maxLength: 200 }
+        installed_in: { type: 'string' as const, maxLength: 200 },
+        chip_skill: { type: 'string' as const, maxLength: 60 } // #550
       },
       additionalProperties: false
     }

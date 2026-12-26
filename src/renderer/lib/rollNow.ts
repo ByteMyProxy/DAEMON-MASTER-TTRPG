@@ -18,6 +18,8 @@ import type { CyberpunkCharacter } from '@shared/types/character';
 import { roleAbilityName } from '@shared/types/character';
 import { isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill } from '@shared/rules/improvement';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
+import { withChipSkills } from '@shared/data/chipGear';
+import type { SkillChipView } from '@shared/data/skillChip';
 import { CPR_STATS, SKILL_NAME_RE } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
 import { linkedStat } from './statDisplay';
@@ -80,6 +82,8 @@ export function planRollNow(
   request: RollRequestBlock,
   char: RollNowCharacter | null | undefined,
   catalogMap: SkillCatalogMap,
+  /** #550: a Skill the character only has on a chip is on no sheet; it rolls at level 0 and the server adds the chip. */
+  chips: readonly SkillChipView[] = [],
 ): RollNowPlan {
   const label = request.label;
   const dv = validDv(request.dv) ? request.dv : undefined;
@@ -122,11 +126,14 @@ export function planRollNow(
   }
 
   const want = skillName.trim().toLowerCase();
-  const held = (Array.isArray(char.skills) ? char.skills : []).filter((s) => typeof s?.name === 'string');
+  const held = withChipSkills(
+    (Array.isArray(char.skills) ? char.skills : []).filter((s) => typeof s?.name === 'string'), chips, (name) => ({ name, level: 0, stat: '' }),
+  );
+  const onChip = (name: string): boolean => chips.some((c) => normSkillName(c.skill) === normSkillName(name));
   let sheet = held.find((s) => s.name.toLowerCase() === want);
   if (!sheet && isSpecialisationBase(skillName)) {
     // #496: the sheet has the skill per specialty; the only one of its kind is meant
-    const own = held.filter((s) => isLevel(s.level) && s.level > 0 && normSkillName(parseSpecialised(s.name.trim())?.base ?? '') === want);
+    const own = held.filter((s) => ((isLevel(s.level) && s.level > 0) || onChip(s.name)) && normSkillName(parseSpecialised(s.name.trim())?.base ?? '') === want);
     if (own.length > 1) return { kind: 'refused', error: ROLL_NOW_ERRORS.WHICH_SPECIALTY };
     sheet = own[0];
   }

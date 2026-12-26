@@ -1,6 +1,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
 import { SPEEDWARE_LIMIT_TEXT, type Speedware } from '../../../shared/data/speedware.js';
+import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
+import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
 import { skillBonusViews, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
 import { DatabaseService } from '../database/sqlite.js';
@@ -879,6 +881,30 @@ export class InventoryService {
     return skillBonusViews(this.cyberwareStates(characterId), (this.gameDataService.getAll().skills as Skill[]).map((s) => s.name));
   }
 
+  /** What the character's working Skill Chips and Pain Editor do (#550). Synchronous (also read inside `updateJson` updaters). */
+  chipGear(characterId: string): ChipGear {
+    return chipGear(this.cyberwareRows(characterId), cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  /**
+   * Says which Skill a Skill Chip was made for (#550, Core PDF p.361): once, in or out of its socket. The row is read
+   * again in the transaction; no await may be added inside.
+   */
+  nameSkillChip(characterId: string, inventoryId: string, skill: unknown): InventoryItem {
+    return this.db.getDatabase().transaction(() => {
+      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      const state = this.cyberwareStates(characterId).find((s) => s.id === inventoryId);
+      if (state?.rules.chip_level === undefined) throw new ValidationError(CHIP_ERRORS.NOT_A_CHIP);
+      if (chipSkillOf(item.item_data) !== undefined) throw new ConflictError(CHIP_ERRORS.NAMED);
+      const chosen = readChipSkill(skill, state.name, buildSkillCatalogMap(this.gameDataService.getAll().skills));
+      if ('error' in chosen) throw new ValidationError(chosen.error);
+      const itemJson = JSON.stringify({ ...parseCyberwareData(item.item_data), [CHIP_SKILL_KEY]: chosen.skill });
+      assertItemDataCap(itemJson);
+      this.setItemData(characterId, inventoryId, itemJson);
+      return { ...item, item_data: itemJson };
+    })();
+  }
+
   /** The STATs an install prerequisite is checked against: BODY as raised by the working implants. */
   private installStats(characterId: string, stats: CharacterHumanity['stats']): CharacterHumanity['stats'] {
     return raisedStats(stats, this.bodyEffects(characterId));
@@ -1027,6 +1053,7 @@ export class InventoryService {
       if (!states.some((s) => inArm.has(s.id) && isQuickChangeMount(s.name) && !s.destroyed)) throw new ValidationError(LOOSE_ARM_ERRORS.MOUNT);
     }
     const rules = states.find((s) => s.id === item.id)?.rules;
+    if (rules?.chip_level !== undefined && chipSkillOf(item.item_data) === undefined) throw new ValidationError(CHIP_ERRORS.CHOOSE);
     const paid = link !== null || (rules !== undefined && isChip(rules, cachedCyberwareLookup(this.gameDataService.getCyberware())) && isHlPaid(item.item_data));
     return { check, link, paid, states };
   }
@@ -1828,7 +1855,7 @@ export class InventoryService {
       const roleItems = guided ? this.startingKit(data) : [];
       const purchases = loadDeck(linkArmDecks(resolveCreationPurchases(
         data, key => this.gameDataService.getItemByKey(key), cachedCyberwareLookup(this.gameDataService.getCyberware()), roleItems,
-        { checkPlacement: mode === 'catalog' },
+        { checkPlacement: mode === 'catalog', skills: buildSkillCatalogMap(this.gameDataService.getAll().skills) },
       )));
       if (purchases.length > CREATION_MAX_ROWS) throw new ValidationError(CREATION_ERRORS.TOO_MANY_ITEMS);
       if (mode === 'catalog' && data.patron && patronInstallMissing(purchases)) throw new ValidationError(CREATION_ERRORS.PATRON);

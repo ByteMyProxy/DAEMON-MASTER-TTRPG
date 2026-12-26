@@ -342,6 +342,8 @@ export interface CombatStatus {
   /** #470: the world-state wound state and its Action penalty (0, -2 or -4). */
   wound_state: WoundState;
   wound_penalty: number;
+  /** #550: Seriously Wounded, but a Pain Editor makes the character ignore it (`wound_penalty` is 0). */
+  wound_ignored: boolean;
   /** #570: STATs a Liche or a Scorpion lowered, until an hour passes. */
   timed_penalties: TimedPenalty[];
   /** #548: the character's working Speedware, null without one (or without a character row). */
