@@ -30,6 +30,7 @@ import {
 import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import type { QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
+import { blastView, readBlast, type WaitingBlast } from '../../../shared/combat/blast.js';
 import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, type Rof, type TurnAction } from '../../../shared/combat/attackAction.js';
 import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
@@ -405,6 +406,7 @@ export class EncounterService {
     const state = this.turnState(campaignId);
     if (state === null) return null;
     const combatants = this.views(state);
+    const blast = this.waitingBlast(campaignId);
     return {
       id: state.id,
       campaign_id: campaignId,
@@ -413,7 +415,19 @@ export class EncounterService {
       active_combatant_id: liveActive(state, combatants),
       turn_version: state.version,
       order: orderOf(combatants),
+      blast: blast && blastView(blast),
     };
+  }
+
+  /** #524: a blast that missed and goes off where the GM says, or null. */
+  waitingBlast(campaignId: string): WaitingBlast | null {
+    const row = this.db.prepare("SELECT blast FROM encounters WHERE campaign_id = ? AND status = 'active'").get(campaignId) as { blast: unknown } | undefined;
+    return readBlast(row?.blast);
+  }
+
+  /** Inside the caller's transaction; null: it has landed. */
+  setWaitingBlast(campaignId: string, blast: WaitingBlast | null): void {
+    this.db.prepare("UPDATE encounters SET blast = ? WHERE campaign_id = ? AND status = 'active'").run(blast && JSON.stringify(blast), campaignId);
   }
 
   /** #579: an NPC row by its encounter, ended ones included. Null: that encounter is gone; `npc` null: the row is. */

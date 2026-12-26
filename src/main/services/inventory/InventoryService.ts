@@ -2397,7 +2397,7 @@ export class InventoryService {
   }
 
   /** A thrown grenade does what it does out of a launcher (Core PDF p.177), so its dice are those of the catalog's one (#252). */
-  private grenadeFacts(): WeaponRowFacts {
+  grenadeFacts(): WeaponRowFacts {
     const launcher = namedWeapon(this.gameDataService.getAll().weapons as Weapon[], 'Grenade Launcher');
     const damage = launcher && weaponRowFacts(null, { ...launcher }).damage;
     return { quality: 'standard', kind: 'thrown', skill: 'Athletics', ...(damage === undefined ? { damage_missing: true as const } : { damage }) };

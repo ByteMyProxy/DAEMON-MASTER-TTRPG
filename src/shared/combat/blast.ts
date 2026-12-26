@@ -1,0 +1,63 @@
+/**
+ * Explosives (#524, Core Rulebook PDF p.175, FAQ p.2, p.5): a grenade or rocket hurts everybody around the square it is aimed at. Pure, server
+ * and UI. A blast that misses its DV still goes off, where the GM says: it waits in `encounters.blast` until somebody says who is there.
+ */
+import type { BlastView } from '../types/combat.js';
+import type { AmmoEffect } from './ammoEffects.js';
+import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
+
+/** Length of a side of the area, in m/yds; the aimed-at square is its centre. */
+export const BLAST_AREA = 10;
+/** Invented cap; the HP of cover come from the GM. */
+export const COVER_HP_MAX = 1000;
+
+/** What a blast does to whoever is in it: the attack roll they dodge, and one roll of the dice for everybody. */
+export interface Blast { total: number; dv: number; attackKind: 'ranged' | 'thrown'; dice: { count: number; sides: number }; effect: AmmoEffect }
+
+/** One that missed and has not landed yet. */
+export interface WaitingBlast extends Blast { id: string; attacker_id: string; attacker: string; weapon: string; ammo?: string }
+
+const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
+  const v = ownValue(o, key);
+  return typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : undefined;
+};
+const text = (o: object | null, key: string): string | undefined => {
+  const v = ownValue(o, key);
+  return typeof v === 'string' && v !== '' && v.length <= 500 ? v : undefined;
+};
+const readDice = (o: object | null): { count: number; sides: number } | null => {
+  const [count, sides] = [intIn(o, 'count', 1, 20), intIn(o, 'sides', 2, 12)];
+  return count === undefined || sides === undefined ? null : { count, sides };
+};
+
+/** `readAmmoEffect` as it was stored; null when a part of it cannot be read. */
+function readEffect(o: object | null): AmmoEffect | null {
+  if (!o) return null;
+  const ablate = intIn(o, 'ablate', 0, 9);
+  const raw = asObject(ownValue(o, 'resist'));
+  const [dv, skill, dice] = [intIn(raw, 'dv', 1, 99), text(raw, 'skill'), readDice(asObject(ownValue(raw, 'dice')))];
+  if (raw && (dv === undefined || skill === undefined || !dice)) return null;
+  return {
+    ...(ablate === undefined ? {} : { ablate }),
+    ...(raw ? { resist: { dv: dv!, skill: skill!, dice: { count: dice!.count, sides: dice!.sides as 6 | 10 } } } : {}),
+    ...(ownValue(o, 'spares') === true ? { spares: true as const } : {}),
+    ...(ownValue(o, 'noDamage') === true ? { noDamage: true as const } : {}),
+    ...(ownValue(o, 'other') === true ? { other: true as const } : {}),
+  };
+}
+
+/** The stored blast; null when there is none or it cannot be read. */
+export function readBlast(json: unknown): WaitingBlast | null {
+  const o = parseJsonObject(json);
+  const [id, attacker_id, attacker, weapon, ammo] = ['id', 'attacker_id', 'attacker', 'weapon', 'ammo'].map((k) => text(o, k));
+  const [total, dv] = [intIn(o, 'total', -1000, 1000), intIn(o, 'dv', 0, 1000)];
+  const [dice, effect, kind] = [readDice(asObject(ownValue(o, 'dice'))), readEffect(asObject(ownValue(o, 'effect'))), ownValue(o, 'attackKind')];
+  if (!id || !attacker_id || !attacker || !weapon || total === undefined || dv === undefined || !dice || !effect || (kind !== 'ranged' && kind !== 'thrown')) return null;
+  return { id, attacker_id, attacker, weapon, total, dv, dice, effect, attackKind: kind, ...(ammo ? { ammo } : {}) };
+}
+
+export const blastView = (b: WaitingBlast): BlastView =>
+  ({ id: b.id, attacker_id: b.attacker_id, attacker: b.attacker, weapon: b.weapon, total: b.total, ...(b.effect.other && b.ammo ? { gm_rule: b.ammo } : {}) });
+
+/** What the damage does to the cover somebody is behind: it holds as long as the damage would not destroy it. */
+export const coverLeft = (hp: number, damage: number): number => Math.max(0, hp - damage);

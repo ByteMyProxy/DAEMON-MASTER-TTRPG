@@ -6,7 +6,7 @@ import { app, campaignManager, combatService, db, gameDataService, inventoryServ
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_RANGE_TABLE, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { NETRUN_ERRORS } from '../../shared/netrunning/rules.js';
-import { AIM_ERRORS } from '../../shared/combat/aimedShot.js';
+import { FIRE_ERRORS } from '../../shared/combat/fireModes.js';
 import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
 import type { CombatResult, CombatStatus, EncounterView } from '../../shared/types/combat.js';
@@ -22,7 +22,7 @@ const seed = (over: object = {}) => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
     weapons: [blade('Tin Knife'), blade('Junk Knife', { quality: 'poor' }), weapon('Curved Stick', { type: 'exotic', skill: 'Athletics', damage: '1d6' }),
       weapon('Quick Pistol', { type: 'ranged', skill: 'Handgun', magazine: 8 }), LAUNCHER],
-    ammunition: [...SYNTHETIC_CORE.ammunition, ammo('Plain Ammunition', 'It has no special features.'), ammo('Odd Ammunition', '[EXAMPLE] It hums.')],
+    ammunition: [...SYNTHETIC_CORE.ammunition, ammo('Plain Ammunition', 'It has no special features.')],
     'range-table': TABLE, ...over,
   } as never);
   gameDataService.reloadGameData();
@@ -129,21 +129,17 @@ describe('a thrown weapon', () => {
   });
 });
 
-describe('a thrown grenade', () => {
-  it('has the dice of the launcher, is used up one at a time, and is never aimed', async () => {
+describe('a grenade', () => {
+  it('is in the list of what can be thrown, and is never an attack on one person (#524)', async () => {
     const s = await scene();
     const g = s.grenade('Plain', 2);
     expect((await s.status()).weapons).toMatchObject([{ inventory_id: g, name: 'Plain Ammunition (grenade)', kind: 'thrown', damage: '3d6', grenade: true, equipped: true, quantity: 2 }]);
-    await expect(s.toss(g, [], { location: 'head' })).rejects.toThrow(AIM_ERRORS.AREA_ATTACK);
-    expect(await s.toss(g, [5, 4, 4, 4])).toMatchObject({ attack: { stat: 7, skill: 4 }, ammo: { name: 'Plain Ammunition' }, thrown: true, damage: { raw_damage: 12 } });
-    expect(s.rows()).toMatchObject([{ id: g, quantity: 1 }]);
-    expect(await s.toss(g, [2], { distance: 25 })).toMatchObject({ attack: { hit: false }, ammo: { name: 'Plain Ammunition' } });
-    expect(s.rows()).toEqual([]);
+    for (const location of ['body', 'head'] as const) await expect(s.toss(g, [], { location })).rejects.toThrow(FIRE_ERRORS.BLAST_ONLY);
+    expect(s.rows()).toMatchObject([{ id: g, quantity: 2 }]);
   });
 
-  it('that does more is said to be the GM\'s; one loaded into an implant, or no grenade, cannot be thrown', async () => {
+  it('one loaded into an implant, or no grenade, cannot be thrown', async () => {
     const s = await scene();
-    expect(await s.toss(s.grenade('Odd'), [5, 1, 1, 1])).toMatchObject({ ammo: { gm: true } });
     const g = s.grenade();
     const setData = (more: object) => db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ?')
       .run(JSON.stringify({ ...JSON.parse(s.rows().find((r) => r.id === g)!.item_data), ...more }), g);
@@ -151,8 +147,6 @@ describe('a thrown grenade', () => {
     expect((await s.http(g)).status).toBe(404);
     setData({ ammo_type: 'grenade' });
     expect((await s.http(g, { attack_kind: 'ranged', weapon_type: 'Pistol' })).status).toBe(400); // it is thrown, not shot
-    seed({ weapons: [blade('Tin Knife')] });
-    try { expect(await said(s.http(g))).toEqual([409, WEAPON_ERRORS.NO_DAMAGE]); } finally { seed(); }
     expect(s.rows()).toMatchObject([{ id: g, quantity: 1 }]);
   });
 });

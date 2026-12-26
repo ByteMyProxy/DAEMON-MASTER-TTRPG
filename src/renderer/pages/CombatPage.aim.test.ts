@@ -16,7 +16,6 @@ import { pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE } from '@shared/data/__fixtures__/syntheticCatalog';
-import { AIM_ERRORS } from '@shared/combat/aimedShot';
 import type { ActiveCriticalInjury, CyberpunkCharacter } from '@shared/types/character';
 import type { CombatantView, CombatStatus } from '@shared/types/combat';
 
@@ -107,12 +106,12 @@ describe('Aimed Shots in the Attack form (#521)', () => {
     expect(button('Attack (')?.disabled).toBe(true);
   });
 
-  it('a Defense has no legs or hands, and an area attack is never aimed', async () => {
+  it('a Defense has no legs or hands, and an explosive is never aimed at a person (#524)', async () => {
     await show([YOU, combatant('turret', { sort: 2, defense_spot: 'top' })]);
     expect(await options('location')).toEqual(['Body', 'Head (Aimed Shot, -8)']);
     await show([YOU, combatant('ganger', { sort: 2 })], status([LAUNCHER]));
-    expect(await options('location')).toEqual(['Body']);
-    expect(container.textContent).toContain(AIM_ERRORS.AREA_ATTACK);
+    for (const field of ['location', 'target']) expect(container.querySelector(`[aria-labelledby="attack-${field}-label"]`), field).toBeNull();
+    expect(container.textContent).toContain('never at a person');
   });
 
   it("an NPC's weapon on the ground stops the attack until it is picked up", async () => {

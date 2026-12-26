@@ -287,7 +287,7 @@ describe('EncounterService (#272)', () => {
     db.close();
     db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
     svc = new EncounterService(db);
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(51);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(52);
     expect(svc.getActive(c)?.id).toBe(enc.id);
   });
 
@@ -314,6 +314,19 @@ describe('EncounterService (#272)', () => {
       db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
       svc = new EncounterService(db);
       expect(svc.getActive(c)).toMatchObject({ id: enc.id, combatants: [{ kind: 'player', must_take_cover: false }] });
+    }
+  });
+
+  it('migration v52 adds the blast to stored encounters, none, and runs twice without harm (#524)', () => {
+    const c = addCampaign();
+    const enc = svc.start(c, 'P').encounter;
+    raw().exec('ALTER TABLE encounters DROP COLUMN blast');
+    for (let run = 0; run < 2; run++) {
+      raw().prepare('DELETE FROM schema_version WHERE version >= 52').run();
+      db.close();
+      db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
+      svc = new EncounterService(db);
+      expect(svc.getActive(c)).toMatchObject({ id: enc.id, blast: null });
     }
   });
 });

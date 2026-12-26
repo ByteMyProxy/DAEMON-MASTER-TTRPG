@@ -118,16 +118,24 @@ export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist'
   name: string;
   /** Out of the area in time: nothing happened to them. */
   dodged?: true;
+  /** #524: the HP the cover had and has; as long as some are left, whoever is behind it is unhurt. */
+  cover?: { hp: number; left: number };
+  /** #524: a blast without damage against somebody in cover: whether it reaches them is the GM's to say. */
+  open?: true;
 }
 
 /** #271: `POST /api/game/area-attack`: one attack roll, one roll of the damage, everybody in the area. */
-export interface AreaAttackResult extends Pick<CombatResult, 'attack' | 'ammo' | 'weapon_jammed' | 'jammed_inventory_id'> {
+export interface AreaAttackResult extends Pick<CombatResult, 'attack' | 'ammo' | 'weapon_jammed' | 'jammed_inventory_id' | 'range' | 'thrown'> {
   area: AreaMode;
   attacker_id: string;
   /** As rolled, the same for everybody; absent when the attack missed. */
   damage_rolls?: number[];
   /** Empty when the attack missed. */
   targets: AreaTargetResult[];
+  /** #524: a blast that missed: the GM says where it lands, and then it hurts who is there. */
+  waiting?: BlastView;
+  /** #524: that blast, now that somebody has said who is in it. */
+  placed?: true;
 }
 
 /** #523: one roll of Suppressive Fire, as `poolBreakdown` prints it. */
@@ -234,6 +242,20 @@ export interface EncounterView {
   turn_version: number;
   /** Rolled combatant ids in queue order (defeated included). */
   order: string[];
+  /** #524: a grenade or rocket that missed: it still goes off, once somebody says where. */
+  blast: BlastView | null;
+}
+
+/** #524: what is known of a blast that waits to be placed. */
+export interface BlastView {
+  id: string;
+  attacker_id: string;
+  attacker: string;
+  weapon: string;
+  /** The attack roll a dodge has to beat. */
+  total: number;
+  /** The ammunition, when it has a rule the app does not know: the GM settles that first. */
+  gm_rule?: string;
 }
 
 /** The defender's side of an attack (#272). */

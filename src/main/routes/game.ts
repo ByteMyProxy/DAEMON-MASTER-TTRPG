@@ -10,7 +10,9 @@ import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS, usesRange } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
-import { AREA_MODES, FIRE_ERRORS } from '../../shared/combat/fireModes.js';
+import { AREA_MODES, FIRE_ERRORS, type AreaMode } from '../../shared/combat/fireModes.js';
+import { COVER_HP_MAX } from '../../shared/combat/blast.js';
+import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatService.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, isUnarmed } from '../../shared/combat/closeCombat.js';
@@ -269,6 +271,25 @@ function optionalName(value: unknown, error: string): string | undefined {
   return value;
 }
 
+/** What the client says of the weapon itself: its dice, and for a ranged one its Skill and type; needed (`all`) when it names neither a row nor a catalog weapon. */
+function readTypedWeapon({ weapon_damage, weapon_skill, weapon_type }: Record<'weapon_damage' | 'weapon_skill' | 'weapon_type', unknown>, kind: AttackKind, all: boolean): { weaponDamage?: string; weaponSkill?: string; weaponType?: string } {
+  let weaponSkill: string | undefined;
+  let weaponType: string | undefined;
+  if (kind === 'ranged') {
+    weaponType = optionalName(weapon_type, RANGE_ERRORS.TYPE_INVALID);
+    if (weapon_skill !== undefined || all) weaponSkill = validateOneOf(weapon_skill, RANGED_WEAPON_SKILLS, RANGED_SKILL_ERROR);
+  }
+  if (isUnarmed(kind)) {
+    if (weapon_damage !== undefined) throw new ValidationError(CLOSE_ERRORS.DICE); // #520
+    return { weaponSkill, weaponType };
+  }
+  if (weapon_damage === undefined && !all) return { weaponSkill, weaponType };
+  const dice = typeof weapon_damage === 'string' ? /^(\d+)d(\d+)$/.exec(weapon_damage) : null;
+  if (!dice) throw new ValidationError(WEAPON_DAMAGE_FORMAT_ERROR);
+  if (parseInt(dice[1], 10) > 20 || parseInt(dice[2], 10) > 12) throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
+  return { weaponDamage: weapon_damage as string, weaponSkill, weaponType };
+}
+
 // 2. POST /attack - Resolve an attack between two combatants of the campaign's active encounter (#272).
 // The attacker's STAT/skill and the defender's values are read on the server; attacker_stat/attacker_skill are ignored.
 // #470: a player's ranged/melee attack names its inventory weapon (`weapon_inventory_id`); the row's damage, skill and
@@ -305,8 +326,6 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       ? 'ranged'
       : validateOneOf(attack_kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
     const fireMode = fire_mode === undefined ? undefined : validateOneOf(fire_mode, ['autofire'] as const, FIRE_ERRORS.MODE); // #271
-    let weaponSkill: string | undefined;
-    let weaponType: string | undefined;
     let validDistance: number | undefined;
     if (usesRange(validKind)) {
       if (distance === undefined) throw new ValidationError(RANGE_ERRORS.DISTANCE_REQUIRED);
@@ -315,30 +334,12 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       if (typeof in_reach !== 'boolean') throw new ValidationError(CLOSE_ERRORS.REACH_REQUIRED);
       if (!in_reach) throw new ConflictError(CLOSE_ERRORS.OUT_OF_REACH);
     }
-    if (validKind === 'ranged') {
-      weaponType = optionalName(weapon_type, RANGE_ERRORS.TYPE_INVALID);
-      if (weapon_skill !== undefined || (weaponInventoryId === undefined && weaponName === undefined)) {
-        weaponSkill = validateOneOf(weapon_skill, RANGED_WEAPON_SKILLS, RANGED_SKILL_ERROR);
-      }
-    }
     const validDodge = validateOptionalBoolean(dodge, 'dodge') ?? false;
     const npcCyberarm = validateOptionalBoolean(cyberarm, 'cyberarm');
     const modifiers = parseModifiers(req.body as Record<string, unknown>, svc);
     const luck = parseLuck(req.body);
 
-    let weaponDamage: string | undefined;
-    if (isUnarmed(validKind)) {
-      if (weapon_damage !== undefined) throw new ValidationError(CLOSE_ERRORS.DICE); // #520
-    } else if (weapon_damage !== undefined || (weaponInventoryId === undefined && weaponName === undefined)) {
-      if (typeof weapon_damage !== 'string' || !/^\d+d\d+$/.test(weapon_damage)) {
-        throw new ValidationError(WEAPON_DAMAGE_FORMAT_ERROR);
-      }
-      const dmgParts = weapon_damage.match(/^(\d+)d(\d+)$/);
-      if (dmgParts && (parseInt(dmgParts[1], 10) > 20 || parseInt(dmgParts[2], 10) > 12)) {
-        throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
-      }
-      weaponDamage = weapon_damage;
-    }
+    const { weaponDamage, weaponSkill, weaponType } = readTypedWeapon({ weapon_damage, weapon_skill, weapon_type }, validKind, weaponInventoryId === undefined && weaponName === undefined);
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
@@ -358,18 +359,33 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
   }
 });
 
-/** #271: who stands in the area, as the player says it; fixed 400 for anything else. */
-function readAreaTargets(raw: unknown, attackerId: string): { id: string; dodge: boolean }[] {
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > COMBATANT_LIMITS.combatants) throw new ValidationError(FIRE_ERRORS.TARGETS);
-  const targets = raw.map((t: unknown) => {
+/** #271, #524: who stands in the area, as the player says it; fixed 400 for anything else. A blast may hit nobody, or whoever threw it, and asks for cover. */
+function readAreaTargets(raw: unknown, mode: AreaMode, attackerId?: string): AreaTarget[] {
+  const blast = mode === 'blast';
+  const refuse = () => new ValidationError(blast ? FIRE_ERRORS.BLAST_TARGETS : FIRE_ERRORS.TARGETS);
+  if (!Array.isArray(raw) || raw.length < (blast ? 0 : 1) || raw.length > COMBATANT_LIMITS.combatants) throw refuse();
+  const targets = raw.map((t: unknown): AreaTarget => {
     const o = asObject(t);
-    const [id, dodge] = [ownValue(o, 'id'), ownValue(o, 'dodge')];
-    if (typeof t === 'string' || !isValidUUID(id as string) || (dodge !== undefined && typeof dodge !== 'boolean')) throw new ValidationError(FIRE_ERRORS.TARGETS);
-    return { id: id as string, dodge: dodge === true };
+    const [id, dodge, cover] = [ownValue(o, 'id'), ownValue(o, 'dodge'), ownValue(o, 'cover_hp')];
+    if (typeof t === 'string' || !isValidUUID(id as string) || (dodge !== undefined && typeof dodge !== 'boolean')) throw refuse();
+    if (cover !== undefined && (!blast || typeof cover !== 'number' || !Number.isInteger(cover) || cover < 1 || cover > COVER_HP_MAX)) throw refuse();
+    return { id: id as string, dodge: dodge === true, ...(cover === undefined ? {} : { cover_hp: cover as number }) };
   });
-  if (new Set(targets.map((t) => t.id)).size !== targets.length) throw new ValidationError(FIRE_ERRORS.TARGETS);
-  if (targets.some((t) => t.id === attackerId)) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
+  if (new Set(targets.map((t) => t.id)).size !== targets.length) throw refuse();
+  if (!blast && targets.some((t) => t.id === attackerId)) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
   return targets;
+}
+
+/** #524: how a blast gets to the square it is aimed at. The DV comes from the range table (#519); a grenade's dice from the catalog. */
+function readBlastShot(body: Record<string, unknown>, unnamed: boolean): Pick<AreaAttackRequest, 'attackKind' | 'distance' | 'weaponDamage' | 'weaponSkill' | 'weaponType'> {
+  if (body.dv !== undefined) throw new ValidationError(RANGE_ERRORS.DV_FROM_TABLE);
+  const attackKind = body.attack_kind === undefined ? 'ranged' : validateOneOf(body.attack_kind, ['ranged', 'thrown'] as const, FIRE_ERRORS.BLAST_KIND);
+  if (body.distance === undefined) throw new ValidationError(RANGE_ERRORS.DISTANCE_REQUIRED);
+  const { weapon_damage, weapon_skill, weapon_type } = body;
+  return {
+    attackKind, distance: validateIntIn(body.distance, 0, MAX_DISTANCE, DISTANCE_ERROR),
+    ...readTypedWeapon({ weapon_damage, weapon_skill, weapon_type }, attackKind, attackKind === 'ranged' && unnamed),
+  };
 }
 
 // #271: one attack at everybody in an area (Core PDF p.175). The server rolls everything; the client says who stands in it.
@@ -380,12 +396,13 @@ router.post('/area-attack', async (req: Request, res: Response, next: NextFuncti
     const campaignId = validateCampaignId(body.campaign_id);
     const attackerId = validateUuidField(body.attacker_id, 'attacker_id');
     const luck = parseLuck(req.body);
-    const request = {
-      encounterId: validateUuidField(body.encounter_id, 'encounter_id'), attackerId,
-      mode: validateOneOf(body.mode, AREA_MODES, FIRE_ERRORS.AREA_MODE),
-      targets: readAreaTargets(body.targets, attackerId),
-      weaponInventoryId: body.weapon_inventory_id === undefined ? undefined : validateUuidField(body.weapon_inventory_id, 'weapon_inventory_id'),
-      weaponName: optionalName(body.weapon_name, WEAPON_ERRORS.NAME),
+    const mode = validateOneOf(body.mode, AREA_MODES, FIRE_ERRORS.AREA_MODE);
+    const weaponInventoryId = body.weapon_inventory_id === undefined ? undefined : validateUuidField(body.weapon_inventory_id, 'weapon_inventory_id');
+    const weaponName = optionalName(body.weapon_name, WEAPON_ERRORS.NAME);
+    const request: AreaAttackRequest = {
+      encounterId: validateUuidField(body.encounter_id, 'encounter_id'), attackerId, mode, weaponInventoryId, weaponName,
+      targets: readAreaTargets(body.targets, mode, attackerId),
+      ...(mode === 'blast' ? readBlastShot(body, weaponInventoryId === undefined && weaponName === undefined) : {}),
       modifiers: parseModifiers(body, svc), luck,
     };
     if (request.weaponInventoryId !== undefined && request.weaponName !== undefined) throw new ValidationError(WEAPON_ERRORS.NAME_AND_ROW);
@@ -438,6 +455,17 @@ router.post('/encounter', async (req: Request, res: Response, next: NextFunction
     const campaignId = validateCampaignId((req.body as Record<string, unknown>).campaign_id);
     const { created, encounter } = await svc.combatService.startEncounter(campaignId);
     res.status(created ? 201 : 200).json({ encounter });
+  } catch (error) { next(error); }
+});
+
+// #524: the GM says where a blast that missed goes off, so who is in it. No attack of its own, and no Action.
+router.post('/encounter/:campaignId/blast', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const blastId = validateUuidField(body.blast_id, 'blast_id');
+    res.json(await svc.combatService.placeBlast(campaignId, blastId, readAreaTargets(body.targets, 'blast')));
   } catch (error) { next(error); }
 });
 

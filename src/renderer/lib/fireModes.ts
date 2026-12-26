@@ -1,4 +1,5 @@
-/** #271: how the Attack form offers Autofire, shotgun shells and Suppressive Fire. Pure; the server decides. */
+/** #271: how the Attack form offers Autofire, shotgun shells, Suppressive Fire and explosives (#524). Pure; the server decides. */
+import { COVER_HP_MAX } from '@shared/combat/blast';
 import { BURST_ROUNDS, FIRE_ERRORS, SUPPRESSION, type AreaMode } from '@shared/combat/fireModes';
 import { ammoText, defenseLogText, poolBreakdown, resistText } from '@/pages/combatHelpers';
 import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, InventoryWeaponStatus, SuppressionResult } from '@shared/types/combat';
@@ -11,19 +12,23 @@ export function fireModes(weapon: { autofire?: number; shells?: true; shell?: tr
   return ['single', ...(weapon?.autofire !== undefined ? ['autofire' as const] : []), ...(weapon?.suppressive ? ['suppressive' as const] : []), ...(weapon?.shells ? ['shell' as const] : [])];
 }
 
-export const FIRE_LABELS: Readonly<Record<FireMode, string>> = { single: 'Single shot', autofire: `Autofire (${BURST_ROUNDS} rounds)`, shell: 'Shotgun shell (everybody in front)', suppressive: `Suppressive Fire (${BURST_ROUNDS} rounds, hurts nobody)` };
+export const FIRE_LABELS: Readonly<Record<FireMode, string>> = { single: 'Single shot', autofire: `Autofire (${BURST_ROUNDS} rounds)`, shell: 'Shotgun shell (everybody in front)', suppressive: `Suppressive Fire (${BURST_ROUNDS} rounds, hurts nobody)`, blast: 'Blast' };
 
 /** Why a burst or Suppressive Fire cannot be fired from this magazine; '' when it can, or when nobody counts its rounds. */
 export const burstProblem = (own: Pick<InventoryWeaponStatus, 'rounds' | 'untracked'> | undefined): string =>
   (own?.rounds && !own.untracked && own.rounds.count < BURST_ROUNDS ? FIRE_ERRORS.TOO_FEW : '');
 
-/** Who stands in the area, and who of them dodges. */
-export interface AreaPick { hit: ReadonlySet<string>; dodge: ReadonlySet<string> }
-export const NOBODY: AreaPick = { hit: new Set(), dodge: new Set() };
+/** Who stands in the area, who of them dodges, and the HP of what they are behind, as typed (#524). */
+export interface AreaPick { hit: ReadonlySet<string>; dodge: ReadonlySet<string>; cover: ReadonlyMap<string, string> }
+export const NOBODY: AreaPick = { hit: new Set(), dodge: new Set(), cover: new Map() };
 
-/** The `targets` of an area attack: only who is still there, and a dodge only of who can. */
-export const areaTargets = (pick: AreaPick, there: readonly CombatantView[], canDodge: (c: CombatantView) => boolean): { id: string; dodge: boolean }[] =>
-  there.filter((c) => pick.hit.has(c.id)).map((c) => ({ id: c.id, dodge: pick.dodge.has(c.id) && canDodge(c) }));
+/** Why these cover HP cannot be sent; '' when they can. An empty field is no cover, and who is no longer there has none. */
+export const coverProblem = (pick: AreaPick, there: readonly Pick<CombatantView, 'id'>[]): string =>
+  ([...pick.cover].some(([id, hp]) => pick.hit.has(id) && there.some((c) => c.id === id) && hp !== '' && !(/^\d+$/.test(hp) && Number(hp) >= 1 && Number(hp) <= COVER_HP_MAX)) ? `Cover has 1 to ${COVER_HP_MAX} HP; leave it empty for no cover` : '');
+
+/** The `targets` of an area attack: only who is still there, a dodge only of who can, and cover where it was asked for. */
+export const areaTargets = (pick: AreaPick, there: readonly CombatantView[], canDodge: (c: CombatantView) => boolean): { id: string; dodge: boolean; cover_hp?: number }[] =>
+  there.filter((c) => pick.hit.has(c.id)).map((c) => ({ id: c.id, dodge: pick.dodge.has(c.id) && canDodge(c), ...(pick.cover.get(c.id) ? { cover_hp: Number(pick.cover.get(c.id)) } : {}) }));
 
 /** What a burst spent, and on a hit what its dice were multiplied by; '' for another attack. */
 export function burstText({ autofire }: Pick<CombatResult, 'autofire'>): string {
@@ -35,9 +40,12 @@ export function burstText({ autofire }: Pick<CombatResult, 'autofire'>): string 
 export function areaTargetText(t: AreaTargetResult, attack: AreaAttackResult['attack']): string {
   const defense = t.defense ? defenseLogText({ defense: t.defense, attack }) : null;
   if (t.dodged) return `${t.name}: out of the way${defense ? ` (${defense})` : ''}`;
+  if (t.open) return `${t.name}: in cover; the GM says whether it reaches them`;
+  if (t.cover && t.cover.left > 0) return `${t.name}: unhurt, the cover holds (${t.cover.left} of ${t.cover.hp} HP left)`;
   const resisted = resistText(t);
   const parts = [
     ...(defense ? [`did not dodge (${defense})`] : []),
+    ...(t.cover ? ['the cover is destroyed'] : []),
     ...(resisted ? [resisted] : t.damage ? [`${t.damage.raw_damage} against SP ${t.damage.armor_sp}`] : ['the GM settles what it does']),
     ...(t.hp_before !== t.hp_after || t.damage ? [`HP ${t.hp_before} → ${t.hp_after}`] : []),
     ...(t.critical_injury ? [`Critical Injury: ${t.critical_injury.name}`] : []),
@@ -46,7 +54,8 @@ export function areaTargetText(t: AreaTargetResult, attack: AreaAttackResult['at
   return `${t.name}: ${parts.join('; ')}`;
 }
 
-export const areaRollText = (r: AreaAttackResult): string => `${r.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(r.attack, r.attack.rollResult)} vs ${r.attack.dv})`;
+/** A blast that missed goes off all the same; where is the GM's to say (Core PDF p.175). */
+export const areaRollText = (r: AreaAttackResult): string => `${r.placed ? 'The blast goes off where the GM said; ' : ''}${r.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(r.attack, r.attack.rollResult)} vs ${r.attack.dv})${r.waiting ? '. It still goes off: the GM says where' : ''}${(r.placed || (r.area === 'blast' && r.attack.hit)) && r.targets.length === 0 ? '. Nobody is in it' : ''}`;
 
 /** What a loser of Suppressive Fire has to do (Core PDF p.175). */
 export const COVER_TEXT = 'Has to get to cover with the next Move Action, and Run as the Action when that is not enough';
@@ -68,9 +77,9 @@ export function suppressionLogText(shooter: string, weapon: string, r: Suppressi
 
 /** An area attack for the log. */
 export function areaLogText(attacker: string, weapon: string, r: AreaAttackResult): string {
-  const ammo = ammoText({ ammo: r.ammo }); // each target says itself what is left to the GM
+  const ammo = ammoText({ ammo: r.ammo, thrown: r.ammo && r.thrown }); // each target says itself what is left to the GM
   return [
-    `${attacker.slice(0, 100)} fires a shotgun shell with ${weapon}: ${areaRollText(r)}`,
+    `${attacker.slice(0, 100)}${r.area === 'shell' ? ' fires a shotgun shell' : ''} with ${weapon}: ${areaRollText(r)}`,
     ...(r.damage_rolls ? [`damage ${r.damage_rolls.join(' + ')}`] : []),
     ...r.targets.map((t) => areaTargetText(t, r.attack)),
     ...(ammo ? [ammo] : []),
