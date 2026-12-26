@@ -291,7 +291,8 @@ export const WorldStateSchema = {
               target: { type: 'string' as const, maxLength: 60 },
               dv: { type: 'integer' as const, minimum: 1, maximum: 30 },
               weapon: DEFENSE_WEAPON,
-              dodge: { type: 'boolean' as const }
+              dodge: { type: 'boolean' as const },
+              interpose: { type: 'boolean' as const }
             },
             additionalProperties: false
           },

@@ -287,7 +287,7 @@ describe('EncounterService (#272)', () => {
     db.close();
     db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
     svc = new EncounterService(db);
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(52);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(53);
     expect(svc.getActive(c)?.id).toBe(enc.id);
   });
 
@@ -315,6 +315,28 @@ describe('EncounterService (#272)', () => {
       svc = new EncounterService(db);
       expect(svc.getActive(c)).toMatchObject({ id: enc.id, combatants: [{ kind: 'player', must_take_cover: false }] });
     }
+  });
+
+  it('migration v53 adds the shield to stored combatants, none, and runs twice without harm (#525)', () => {
+    const c = addCampaign();
+    const enc = svc.start(c, 'P').encounter;
+    raw().exec('ALTER TABLE encounter_combatants DROP COLUMN shield');
+    for (let run = 0; run < 2; run++) {
+      raw().prepare('DELETE FROM schema_version WHERE version >= 53').run();
+      db.close();
+      db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
+      svc = new EncounterService(db);
+      expect(svc.getActive(c)).toMatchObject({ id: enc.id, combatants: [{ shield: null }] });
+    }
+  });
+
+  it('a stored shield that cannot be read is none (#525)', () => {
+    const c = addCampaign();
+    svc.start(c, 'P');
+    const { id } = svc.addNpc(c, { name: '[EXAMPLE] Guard', hp_max: 10, shield: { current: 4, max: 5 } });
+    const stored = (shield: string) => { raw().prepare('UPDATE encounter_combatants SET shield = ? WHERE id = ?').run(shield, id); return svc.getActive(c)!.combatants.find((x) => x.id === id)!.shield; };
+    expect(stored('{"current":4,"max":5,"in_hand":true}')).toEqual({ name: 'Shield', current: 4, max: 5, in_hand: true });
+    for (const bad of ['x', '[]', '{"current":6,"max":5}', '{"current":1,"max":999}', '{"max":5}']) expect(stored(bad), bad).toBeNull();
   });
 
   it('migration v52 adds the blast to stored encounters, none, and runs twice without harm (#524)', () => {

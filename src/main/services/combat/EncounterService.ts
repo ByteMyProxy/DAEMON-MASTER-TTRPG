@@ -44,8 +44,9 @@ import { MODIFIER_PROVIDERS, buildAppliedModifiers, checkedProviderTerm } from '
 import type { ModifierRegistry } from '../rolls/modifierPipeline.js';
 import { validateNewCombatant, validatePatchCombatant } from '../../../shared/schemas/encounter.js';
 import type { CombatantInput } from '../../../shared/schemas/encounter.js';
-import type { CombatantArmor, CombatantView, EncounterView, InitiativeRoll, NpcWeaponKind, NpcWeapons } from '../../../shared/types/combat.js';
+import type { CombatantArmor, CombatantView, EncounterView, InitiativeRoll, NpcWeaponKind, NpcWeapons, ShieldInterposeResult, ShieldView } from '../../../shared/types/combat.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
+import { NPC_SHIELD_HP, SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 
 /** Ended encounters kept per campaign; older ones are deleted (cascade) when a new encounter starts. */
 const ENDED_KEEP = 20;
@@ -76,6 +77,7 @@ interface CombatantRow {
   defense_spot: unknown;
   turn_action: unknown;
   take_cover: unknown;
+  shield: unknown;
 }
 
 /** The active encounter's turn state as stored (`active` raw, possibly naming no row). */
@@ -161,6 +163,20 @@ function mergeWeapons(stored: NpcWeapons, input: Partial<Record<NpcWeaponKind, W
 
 /** #649: stored penalty, an integer -10..0; anything else reads as 0. */
 const readArmorPenalty = (v: unknown): number => isIntIn(v, ARMOR_PENALTY_RANGE[0], ARMOR_PENALTY_RANGE[1]) ? v : 0;
+
+/** #525: what is stored of a shield; null for none, or one that cannot be read. */
+function readShield(json: unknown): ShieldView | null {
+  const o = parseJsonObject(json);
+  const [current, max] = [ownValue(o, 'current'), ownValue(o, 'max')];
+  return isIntIn(max, ...NPC_SHIELD_HP) && isIntIn(current, 0, max) ? { name: 'Shield', current, max, in_hand: ownValue(o, 'in_hand') === true } : null;
+}
+
+/** A shield as the GM enters it, for the column; one that was there stays where it was, a new one is in hand. */
+function shieldJson(stored: ShieldView | null, input: { current: number; max: number } | null): string | null {
+  if (input === null) return null;
+  if (input.current > input.max) throw new ValidationError(INVALID);
+  return JSON.stringify({ current: input.current, max: input.max, in_hand: stored?.in_hand ?? true });
+}
 
 /** #580: STATs lowered for an hour, NULL for none. */
 function readTimed(json: unknown): TimedPenalty[] {
@@ -265,6 +281,7 @@ function toView(row: CombatantRow): CombatantView {
     armor_penalty: armorPenalty,
     timed_penalties: timed,
     weapons: row.kind === 'player' ? null : readWeapons(row.weapons),
+    shield: typeof row.defense_spot === 'string' ? null : readShield(row.shield),
     can_dodge: ref !== undefined && effectiveStat('REF', ref, { armorPenalty, timed }) >= DODGE_MIN_REF,
     initiative: isInitiativeValue(row.initiative) ? row.initiative : null,
     defense_spot: row.kind === 'npc' && typeof row.defense_spot === 'string' ? row.defense_spot : null,
@@ -324,7 +341,7 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
   c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties,
-  c.defense_spot, c.turn_action, c.take_cover`;
+  c.defense_spot, c.turn_action, c.take_cover, c.shield`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -553,11 +570,11 @@ export class EncounterService {
         .get(encId) as { n: number; top: number | null };
       if (n >= COMBATANT_LIMITS.combatants) throw new ConflictError(ENCOUNTER_ERRORS.ENCOUNTER_FULL);
       this.db.prepare(`INSERT INTO encounter_combatants (id, encounter_id, kind, name, npc_id, stats, skills, hp_current, hp_max,
-        armor, critical_injuries, death_save_penalty, defeated, sort, created_at, weapons, armor_penalty)
-        VALUES (?, ?, 'npc', ?, ?, ?, ?, ?, ?, ?, '[]', 0, 0, ?, ?, ?, ?)`).run(
+        armor, critical_injuries, death_save_penalty, defeated, sort, created_at, weapons, armor_penalty, shield)
+        VALUES (?, ?, 'npc', ?, ?, ?, ?, ?, ?, ?, '[]', 0, 0, ?, ?, ?, ?, ?)`).run(
         id, encId, name, input.npc_id ?? null, mapJson(input.stats), mapJson(input.skills), hpCurrent, hpMax,
         JSON.stringify(armor), (top ?? 0) + 1, now(), JSON.stringify(mergeWeapons(readWeapons(null), input.weapon_quality)),
-        input.armor_penalty ?? 0);
+        input.armor_penalty ?? 0, shieldJson(null, input.shield ?? null));
       const state = this.requireTurnState(campaignId);
       if (state.round !== null) {
         const row = this.combatantRow(campaignId, encId, id) as CombatantRow;
@@ -617,6 +634,10 @@ export class EncounterService {
         set.push('weapons = ?'); values.push(JSON.stringify(mergeWeapons(readWeapons(row.weapons), input.weapon_quality)));
       }
       if (input.armor_penalty !== undefined) { set.push('armor_penalty = ?'); values.push(input.armor_penalty); }
+      if (input.shield !== undefined) {
+        if (typeof row.defense_spot === 'string') throw new ConflictError(SHIELD_ERRORS.DEFENSE);
+        set.push('shield = ?'); values.push(shieldJson(readShield(row.shield), input.shield));
+      }
       if (input.defeated !== undefined) { set.push('defeated = ?'); values.push(input.defeated ? 1 : 0); }
       this.db.prepare(`UPDATE encounter_combatants SET ${set.join(', ')} WHERE id = ? AND encounter_id = ? AND kind = 'npc'`)
         .run(...values, row.id, row.encounter_id);
@@ -713,6 +734,47 @@ export class EncounterService {
       }
       return { combatant: this.getCombatant(campaignId, row.encounter_id, row.id), was };
     })();
+  }
+
+  /** #525: an NPC takes their shield in hand or drops it, their Action (Core PDF p.127). Player row -> 409. */
+  setShield(campaignId: string, id: string, inHand: boolean): CombatantView {
+    return this.db.transaction(() => {
+      const row = this.requireCombatantRow(campaignId, id);
+      if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
+      const shield = toView(row).shield;
+      if (!shield) throw new ConflictError(SHIELD_ERRORS.NOT_CARRIED);
+      if (shield.in_hand !== inHand) {
+        const round = this.requireTurnState(campaignId).round;
+        if (actionNow(readTurnAction(row.turn_action), round) !== null) throw new ConflictError(ATTACK_ERRORS.USED);
+        this.writeShield(row, { ...shield, in_hand: inHand });
+        if (round !== null) this.writeAction(row, OTHER_ACTION(round));
+      }
+      return this.getCombatant(campaignId, row.encounter_id, row.id);
+    })();
+  }
+
+  /** #521: the shield is shot out of the NPC's hand. Synchronous, inside the attack's atomic unit. */
+  dropShield(campaignId: string, id: string): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    const shield = toView(row).shield;
+    if (shield) this.writeShield(row, { ...shield, in_hand: false });
+  }
+
+  /** #525: the NPC's shield takes this damage; what it cannot take is lost. Synchronous, inside the attack's atomic unit. */
+  damageShield(campaignId: string, id: string, amount: number): ShieldInterposeResult {
+    const row = this.requireCombatantRow(campaignId, id);
+    const shield = toView(row).shield;
+    if (!shieldUp(shield)) throw new ConflictError(SHIELD_ERRORS.NONE);
+    const after = Math.max(0, shield.current - amount);
+    this.writeShield(row, { ...shield, current: after });
+    return {
+      name: shield.name, hp_before: shield.current, hp_after: after, hp_max: shield.max,
+      absorbed: shield.current - after, excess_lost: Math.max(0, amount - shield.current), destroyed: after === 0,
+    };
+  }
+
+  private writeShield(row: CombatantRow, { current, max, in_hand }: ShieldView): void {
+    this.db.prepare('UPDATE encounter_combatants SET shield = ? WHERE id = ? AND encounter_id = ?').run(JSON.stringify({ current, max, in_hand }), row.id, row.encounter_id);
   }
 
   /** `row` must come from a campaign-scoped read in the caller's transaction (`combatantRow`, `requireCombatantRow`). */

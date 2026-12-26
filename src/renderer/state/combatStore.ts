@@ -40,6 +40,8 @@ export interface NewNpcInput {
   /** #649: the worst worn-armor penalty (-10..0) and the quality of each weapon (absent = 0 / standard). */
   armor_penalty?: number;
   weapon_quality?: Partial<Record<NpcWeaponKind, NpcWeapons[NpcWeaponKind]['quality']>>;
+  /** #525 */
+  shield?: { current: number; max: number };
 }
 
 /** Fields the Combat window PATCHes on an NPC row. */
@@ -92,6 +94,8 @@ export interface QueueRow {
   lowered: string[];
   /** #523: has to get to cover. */
   mustTakeCover: boolean;
+  /** #525 */
+  shield: CombatantView['shield'];
 }
 
 /**
@@ -115,6 +119,7 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     defense: c.defense_spot != null,
     lowered: timedPenaltyLines(c.timed_penalties ?? []),
     mustTakeCover: c.must_take_cover === true && !c.defeated,
+    shield: c.shield ?? null,
   });
   const out: QueueRow[] = [];
   const seen = new Set<string>();
@@ -164,6 +169,8 @@ interface CombatState {
   pickUpNpcWeapon: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
   /** #523 */
   setCover: (campaignId: string, id: string, must: boolean) => Promise<void>;
+  /** #525: an NPC takes its shield in hand or drops it, an Action. */
+  setNpcShield: (campaignId: string, id: string, inHand: boolean) => Promise<void>;
   /**
    * #655: a GM-entered hit on an NPC through the server's hit function (SP, ablation, injuries), then a re-read of the
    * encounter (skipped when another campaign became active meanwhile). Rejects on a refusal (the caller shows it).
@@ -214,8 +221,9 @@ export const useCombatStore = create<CombatState>((set, get) => {
       const status = await apiClient.get<CombatStatus>(`/api/game/combat-status/${encodeURIComponent(campaignId)}`);
       const { status: before, statusFor } = get();
       set(isOtherCampaign(campaignId) ? { loading: false } : { status, statusFor: campaignId, loading: false });
-      // #555: an outage ended with a Round or the fight: the rows say it too, so an open sheet reads them again
-      if (get().status === status && before && statusFor === campaignId && JSON.stringify(before.shorted) !== JSON.stringify(status.shorted)) {
+      // #555, #525: an outage ended, or a shield took a hit: the rows say it too, so an open sheet reads them again
+      const inRows = (s: CombatStatus) => JSON.stringify([s.shorted, s.shields]);
+      if (get().status === status && before && statusFor === campaignId && inRows(before) !== inRows(status)) {
         void refreshInventoryOf(status.inventory_character_id);
       }
     } catch (err) {
@@ -329,6 +337,14 @@ export const useCombatStore = create<CombatState>((set, get) => {
   setCover: async (campaignId, id, must) => {
     try {
       await apiClient.post(`${combatantPath(campaignId, id)}/cover`, { must });
+    } finally {
+      await get().fetchEncounter(campaignId);
+    }
+  },
+
+  setNpcShield: async (campaignId, id, inHand) => {
+    try {
+      await apiClient.post(`${combatantPath(campaignId, id)}/shield`, { in_hand: inHand });
     } finally {
       await get().fetchEncounter(campaignId);
     }

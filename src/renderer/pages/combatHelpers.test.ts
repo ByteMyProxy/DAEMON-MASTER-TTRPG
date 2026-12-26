@@ -376,8 +376,14 @@ describe('defenseLogText', () => {
 describe('parseNpcDialog', () => {
   const fields: NpcDialogFields = {
     name: ' [EXAMPLE] Goon ', hp: '30', headSp: '7', bodySp: '11', ref: '8', dex: '', body: '6',
-    evasion: '4', will: '', concentration: '', autofire: '', weaponSkill: 'Handgun', weaponSkillLevel: '5', armorPenalty: '', rangedQuality: '', meleeQuality: '',
+    evasion: '4', will: '', concentration: '', autofire: '', weaponSkill: 'Handgun', weaponSkillLevel: '5', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '',
   };
+
+  it('a shield with its HP (#525); blank is none', () => {
+    expect(parseNpcDialog({ ...fields, shieldHp: ' 10 ' })).toMatchObject({ ok: true, input: { shield: { current: 10, max: 10 } } });
+    expect((parseNpcDialog(fields) as { input: object }).input).not.toHaveProperty('shield');
+    for (const shieldHp of ['0', '101', '-1', 'x']) expect(parseNpcDialog({ ...fields, shieldHp })).toEqual({ ok: false, error: 'Shield HP must be a whole number between 1 and 100' });
+  });
 
   it('WILL, Concentration and Autofire for Suppressive Fire (#523); blank is absent, out of range is refused', () => {
     const r = parseNpcDialog({ ...fields, will: '4', concentration: '0', autofire: '3' });

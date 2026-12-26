@@ -43,7 +43,7 @@ import type {
   EncounterView,
   ClearJamResult,
   SkillRollResponse, OpponentRoll,
-  NpcWeaponKind, NpcWeapons, ResistOutcome,
+  NpcWeaponKind, NpcWeapons, ResistOutcome, ShieldInterposeResult, ShieldView,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
@@ -102,6 +102,7 @@ import { MAGAZINE_ERRORS, ammoName, isShell } from '../../../shared/data/magazin
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, type AreaMode } from '../../../shared/combat/fireModes.js';
 import { blastView, coverLeft, type Blast } from '../../../shared/combat/blast.js';
 import { AIM_ERRORS, BROKEN_LEG, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
+import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
@@ -156,6 +157,8 @@ export interface AttackRequest {
   /** #271: absent = one shot at one target. */
   fireMode?: 'autofire' | AreaMode;
   dodge: boolean;
+  /** #525: the target puts their shield in the way instead of dodging. */
+  interpose?: boolean;
   /**
    * #470: the player's inventory weapon row (required for a ranged/melee player attack in a campaign with a linked
    * character). Quality, damage, skill and kind come from the row (catalog first), re-read inside the atomic unit.
@@ -182,11 +185,11 @@ export interface AreaAttackRequest extends Pick<AttackRequest, 'encounterId' | '
   attackKind?: 'ranged' | 'thrown';
   targets: readonly AreaTarget[];
 }
-/** `cover_hp` (#524): the HP of what they are behind, as the GM says; only a blast reads it. */
-export interface AreaTarget { id: string; dodge: boolean; cover_hp?: number }
+/** `cover_hp` (#524): the HP of what they are behind, as the GM says; only a blast reads it. `interpose` (#525): their own shield instead. */
+export interface AreaTarget { id: string; dodge: boolean; cover_hp?: number; interpose?: boolean }
 
 /** Somebody in an area, read before anything is spent. */
-interface InArea { view: CombatantView; defender: DefenderSide; evades: number | null; cover?: number }
+interface InArea { view: CombatantView; defender: DefenderSide; evades: number | null; cover?: number; interpose?: boolean }
 
 /** STAT, Skill level and named terms of one roll, before the die. */
 interface OwnPool { stat: number; skill: number; terms: RollModifier[] }
@@ -209,6 +212,8 @@ interface AttackWeapon {
   shells?: true;
   suppressive?: true;
 }
+
+const sum = (rolls: readonly number[]): number => rolls.reduce((total, r) => total + r, 0);
 
 const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms';
 
@@ -320,6 +325,8 @@ export interface DefenseStrike {
   combatNumber?: number;
   dv?: number;
   dodge: boolean;
+  /** #525 */
+  interpose?: boolean;
   location: 'head' | 'body';
   modifiers?: RollModifier[];
 }
@@ -695,6 +702,13 @@ export class CombatService {
     }
     if (target.kind === 'npc') {
       const kind = req.heldItem;
+      if (kind === 'shield') {
+        if (!target.shield?.in_hand) throw new ConflictError(AIM_ERRORS.NOT_HELD);
+        return () => {
+          this.encounters.dropShield(campaignId, target.id);
+          return { name: target.shield!.name };
+        };
+      }
       if (kind !== 'ranged' && kind !== 'melee') throw new ValidationError(AIM_ERRORS.ITEM_REQUIRED);
       if (!target.weapons || target.weapons[kind].dropped) throw new ConflictError(AIM_ERRORS.NOT_HELD);
       return () => {
@@ -706,6 +720,26 @@ export class CombatService {
     const id = req.heldItem as string;
     if (characterId === null || !this.inventoryService.isHeld(characterId, id)) throw new ConflictError(AIM_ERRORS.NOT_HELD);
     return () => ({ name: this.inventoryService.dropHeld(characterId, id) });
+  }
+
+  /** #525: the shield a combatant could put in the way now; the player's is the equipped one of the inventory. */
+  shieldOf(campaignId: string, state: WorldState, view: CombatantView): ShieldView | null {
+    if (view.kind === 'npc') return view.shield;
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    return characterId === null || !state.character ? null : this.inventoryService.shieldInHand(characterId, this.getInjuries(state));
+  }
+
+  /** #525: refuses a shield in the way that is not there, or next to a dodge or other cover. */
+  private checkInterpose(campaignId: string, state: WorldState, view: CombatantView, req: { interpose?: boolean; dodge: boolean; cover_hp?: number }): void {
+    if (!req.interpose) return;
+    if (req.dodge || req.cover_hp !== undefined) throw new ValidationError(SHIELD_ERRORS.NOT_BOTH);
+    if (!shieldUp(this.shieldOf(campaignId, state, view))) throw new ConflictError(SHIELD_ERRORS.NONE);
+  }
+
+  /** #525: the shield in the way takes the damage, and what it cannot take is lost. Written at once, inside the attack unit. */
+  private hitShield(campaignId: string, view: CombatantView, amount: number): ShieldInterposeResult {
+    if (view.kind === 'npc') return this.encounters.damageShield(campaignId, view.id, amount);
+    return this.inventoryService.damageEquippedShield(this.campaignManager.getCampaignCharacterId(campaignId)!, amount);
   }
 
   private static liveOrThrow(c: CombatantView): void {
@@ -972,6 +1006,11 @@ export class CombatService {
     return { ...none, combatNumber: pool.combat_number };
   }
 
+  /** Whether a combatant could put a shield in the way now, so somebody has to say if they do (#525). */
+  canInterpose(campaignId: string, state: WorldState, view: CombatantView): boolean {
+    return shieldUp(this.shieldOf(campaignId, state, view));
+  }
+
   /** Whether a combatant can dodge a shot now, so somebody has to say if they do (REF 8, a drone as whoever runs it). */
   canDodge(campaignId: string, state: WorldState, view: CombatantView): boolean {
     const side = view.kind === 'player' ? this.characterSide(campaignId, state, view) : this.npcDefender(campaignId, state, view);
@@ -982,10 +1021,11 @@ export class CombatService {
    * The rolls of one attack, shared by every attack (#272, #582): the defender's d10, if they roll one, then the attacker's (FAQ p.13:
    * a dodge is rolled first and is the DV), both with criticals; the caller rolls the damage. Synchronous.
    */
-  private rollAttack(attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'modifiers'> & { dv?: number }, rng?: RngFn): RolledAttack {
+  private rollAttack(attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number }, rng?: RngFn): RolledAttack {
     const { attackKind } = req;
     // Nobody runs that drone, so it does nothing to avoid a hit: a Melee Attack lands, a shot only has its DV to beat (#582)
-    const mode: DefenseMode | 'cannot_dodge' | 'stat_missing' = defender.helpless && !usesRange(attackKind) ? 'none'
+    // #525: whoever puts a shield in the way does nothing else against the attack
+    const mode: DefenseMode | 'cannot_dodge' | 'stat_missing' = req.interpose ? (usesRange(attackKind) ? 'dv' : 'none') : defender.helpless && !usesRange(attackKind) ? 'none'
       : defender.helpless ? (req.dodge ? 'cannot_dodge' : 'dv')
         : defender.combatNumber !== undefined ? (!usesRange(attackKind) ? 'opposed' : req.dodge ? 'dodge' : 'dv')
           : defenseMode(attackKind, req.dodge, defender.ref);
@@ -1062,6 +1102,7 @@ export class CombatService {
     CombatService.liveOrThrow(target);
     if (target.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     if (target.kind === 'npc' && target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+    this.checkInterpose(campaignId, state, target, strike);
 
     let attacker: AttackerSide = { view, stat: strike.combatNumber ?? 0, skill: 0, wound: null };
     if (strike.combatNumber === undefined) {
@@ -1074,12 +1115,18 @@ export class CombatService {
       };
     }
     const defender = target.kind === 'player' ? this.characterSide(campaignId, state, target) : this.npcDefender(campaignId, state, target);
-    const r = this.rollAttack(attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, dv: strike.dv, modifiers: strike.modifiers }, rng);
+    const r = this.rollAttack(attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, interpose: strike.interpose, dv: strike.dv, modifiers: strike.modifiers }, rng);
 
     const hpBefore = target.kind === 'player' ? this.getCharacterHp(state).current : target.hp!.current;
     const result: CombatResult = { ...r, hp_before: hpBefore, hp_after: hpBefore, death_save_required: false };
     if (!r.attack.hit) return result;
     const rolls = arm.effect.noDamage ? [] : rollDamage(count, sides, rng).rolls;
+    if (strike.interpose) {
+      const shield = this.hitShield(campaignId, target, sum(rolls));
+      // What explodes is no single attack: the shield is cover (Core PDF p.175)
+      if (!isAreaWeapon(arm.kind, arm.name) || !shield.destroyed) return { ...result, shield };
+      result.shield = shield;
+    }
     return { ...result, ...this.landRound(campaignId, state, target, { rolls, sides, location, attackKind: arm.kind }, arm.effect, rng) };
   }
 
@@ -1423,6 +1470,7 @@ export class CombatService {
     const burst = req.fireMode === 'autofire'; // #271
     const noBurst = burst ? autofireProblem(attackKind, location) : null;
     if (noBurst !== null) throw new ValidationError(noBurst);
+    if (req.interpose && req.dodge) throw new ValidationError(SHIELD_ERRORS.NOT_BOTH);
     if ((location === 'held_item') !== (req.heldItem !== undefined)) throw new ValidationError(location === 'held_item' ? AIM_ERRORS.ITEM_REQUIRED : AIM_ERRORS.ITEM_ONLY);
     this.encounters.requireActive(campaignId, encounterId);
     const attacker0 = this.encounters.getCombatant(campaignId, encounterId, attackerId);
@@ -1492,7 +1540,7 @@ export class CombatService {
     // #521: a leg and a held item are hit behind the body armor
     const landing = { location: hitLocation(location), ...(location === 'leg' ? { aim: 'leg' as const } : {}) };
     const roll = (attacker: AttackerSide, defender: DefenderSide, luck: readonly RollModifier[] = []) => this.rollAttack(
-      attacker, defender, { attackKind, location, dodge: req.dodge, dv: range?.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng,
+      attacker, defender, { attackKind, location, dodge: req.dodge, interpose: req.interpose, dv: range?.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng,
     );
     // #271 (Core PDF p.174): a burst rolls its own dice and multiplies them by how far the attack beat its DV
     const burstOf = (attack: AttackResolution, weapon: AttackWeapon | null): Pick<CombatResult, 'autofire'> => (burst
@@ -1532,6 +1580,7 @@ export class CombatService {
         CombatService.liveOrThrow(attacker);
         if (target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
         const drop = this.checkAim(campaignId, target, req);
+        this.checkInterpose(campaignId, state0, target, req);
 
         // #470 (A4): the weapon row and the worn-armor penalty re-read here are authoritative (character id, facts,
         // quality, jam, cap; armor equipped while the attack awaited)
@@ -1598,6 +1647,10 @@ export class CombatService {
 
         let hit: HitInput | null;
         const coat = weaponRow?.coat ?? null;
+        if (req.interpose) { // #525: neither the poison nor what the round does gets past the shield
+          const amount = coat !== null || ammo?.noDamage ? 0 : sum(rollDamage(dmg.count, dmg.sides, rng).rolls) * (common.autofire?.times ?? 1);
+          return { result: { ...common, shield: this.hitShield(campaignId, target, amount), hp_after: hpBefore, death_save_required: false } };
+        }
         if (coat !== null || ammo?.noDamage) {
           // #552, #553 (Core PDF p.345, p.355, FAQ): the poison instead of the weapon's damage, and only for what is alive
           if (coat !== null) common.coated_with = coat;
@@ -1633,6 +1686,7 @@ export class CombatService {
         CombatService.liveOrThrow(target);
         if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
         const drop = this.checkAim(campaignId, target, req);
+        this.checkInterpose(campaignId, state, target, req);
 
         const hp = this.getCharacterHp(state);
         const side = npcAttacker(attacker);
@@ -1652,6 +1706,11 @@ export class CombatService {
         }
 
         const { rolls } = rollDamage(dmg.count, dmg.sides, rng);
+        if (req.interpose) {
+          result = { ...common, shield: this.hitShield(campaignId, target, sum(rolls) * (common.autofire?.times ?? 1)), hp_after: hp.current, death_save_required: false };
+          if (jamNpc(side, r.attack)) result.weapon_jammed = true;
+          return state;
+        }
         const applied = this.applyHitToPlayer(
           campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind }, rng,
         );
@@ -1750,36 +1809,41 @@ export class CombatService {
 
   /** Who is in the area: there, standing, with HP to lose, and quick enough when they mean to dodge; else the whole attack is refused. */
   private inArea(campaignId: string, state: WorldState, encounterId: string, targets: readonly AreaTarget[]): InArea[] {
-    return targets.map(({ id, dodge, cover_hp }) => {
+    return targets.map((target) => {
+      const { id, dodge, cover_hp, interpose } = target;
       const view = this.encounters.getCombatant(campaignId, encounterId, id);
       CombatService.liveOrThrow(view);
       if (view.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
       if (view.kind === 'npc' && view.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
       const defender = view.kind === 'player' ? this.characterSide(campaignId, state, view) : this.npcDefender(campaignId, state, view);
       if (dodge && !this.canDodge(campaignId, state, view)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
-      return { view, defender, evades: dodge ? CombatService.statOrThrow(defender.combatNumber ?? defender.dex) : null, cover: cover_hp };
+      this.checkInterpose(campaignId, state, view, target);
+      return { view, defender, evades: dodge ? CombatService.statOrThrow(defender.combatNumber ?? defender.dex) : null, cover: cover_hp, interpose };
     });
   }
 
   /**
    * What an area attack does to everybody in it (Core PDF p.175): each dodge against the one attack roll (a tie dodges a
    * shell; a blast has to be beaten, p.175), one roll of the damage, then each on
-   * their own. Cover holds unless the damage would destroy it. Synchronous, inside the attack unit.
+   * their own. Cover holds unless the damage would destroy it, and against a blast a shield is no more than cover (#525). Synchronous, inside
+   * the attack unit.
    */
   private landArea(campaignId: string, state: WorldState, mode: AreaMode, targets: readonly InArea[], { total, attackKind, dice, effect }: Blast, rng?: RngFn): Pick<AreaAttackResult, 'damage_rolls' | 'targets'> {
     const dodges = targets.map(({ defender, evades }) => (evades === null ? undefined : CombatService.rollDefense(defender, 'dodge', evades, { aimed: false, attackKind }, rng)));
     const { sides } = dice;
     const rolls = effect.noDamage || targets.length === 0 ? [] : rollDamage(dice.count, sides, rng).rolls;
-    const damage = rolls.reduce((sum, r) => sum + r, 0);
-    return { ...(rolls.length > 0 ? { damage_rolls: rolls } : {}), targets: targets.map(({ view, cover: coverHp }, i): AreaTargetResult => {
+    const damage = sum(rolls);
+    return { ...(rolls.length > 0 ? { damage_rolls: rolls } : {}), targets: targets.map(({ view, cover: coverHp, interpose }, i): AreaTargetResult => {
       const defense = dodges[i];
       const hp = view.kind === 'player' ? this.getCharacterHp(state).current : view.hp!.current;
       const who: AreaTargetResult = { target_id: view.id, target_kind: view.kind, name: view.name, hp_before: hp, hp_after: hp, death_save_required: false, ...(defense ? { defense } : {}) };
       if (defense && (mode === 'blast' ? defense.total! > total : defense.total! >= total)) return { ...who, dodged: true };
-      if (coverHp !== undefined && effect.noDamage) return { ...who, open: true };
+      if ((coverHp !== undefined || (interpose && mode === 'blast')) && effect.noDamage) return { ...who, open: true };
+      const shield = interpose ? { shield: this.hitShield(campaignId, view, damage) } : {};
+      if (shield.shield && (mode !== 'blast' || !shield.shield.destroyed)) return { ...who, ...shield };
       const cover = coverHp === undefined ? {} : { cover: { hp: coverHp, left: coverLeft(coverHp, damage) } };
       if (cover.cover && cover.cover.left > 0) return { ...who, ...cover };
-      return { ...who, ...cover, ...this.landRound(campaignId, state, view, { rolls, sides, location: 'body', attackKind }, effect, rng) };
+      return { ...who, ...cover, ...shield, ...this.landRound(campaignId, state, view, { rolls, sides, location: 'body', attackKind }, effect, rng) };
     }) };
   }
 
@@ -1813,12 +1877,13 @@ export class CombatService {
   private suppress(campaignId: string, state: WorldState, attacker: CombatantView, own: (CheckedWeapon & { characterId: string }) | undefined, req: AreaAttackRequest, rng?: RngFn): SuppressionResult {
     const shooter = this.ownPool(campaignId, state, attacker, { stat: 'REF', skill: AUTOFIRE_SKILL }, req.modifiers);
     if (shooter === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
-    const targets = req.targets.map(({ id, dodge }) => {
-      if (dodge) throw new ValidationError(FIRE_ERRORS.NO_DODGE);
+    const targets = req.targets.map(({ id, dodge, interpose }) => {
+      if (dodge || interpose) throw new ValidationError(FIRE_ERRORS.NO_DODGE);
       const view = this.encounters.getCombatant(campaignId, req.encounterId, id);
       CombatService.liveOrThrow(view);
       if (view.defense_spot !== null) throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
       if (view.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      if (this.canInterpose(campaignId, state, view)) throw new ConflictError(SHIELD_ERRORS.BEHIND);
       return { view, pool: this.ownPool(campaignId, state, view, { stat: 'WILL', skill: SUPPRESSION.skill }) };
     });
 
@@ -1913,6 +1978,8 @@ export class CombatService {
       if (!state.character) throw new ValidationError(DAMAGE_ROUTE_ERRORS.NO_CHARACTER);
       const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
       if (!characterId) throw new ValidationError(DAMAGE_ROUTE_ERRORS.NO_SHIELD);
+      // #525: without an arm to hold it, a shield is in nobody's way
+      if (this.inventoryService.shieldInHand(characterId, this.getInjuries(state))?.in_hand === false) throw new ValidationError(DAMAGE_ROUTE_ERRORS.NO_SHIELD);
       const dmg = Math.max(0, Math.floor(safeNumber(amount)));
       const shield = this.inventoryService.damageEquippedShield(characterId, dmg);
       const hpNow = this.getCharacterHp(state).current;
@@ -2751,6 +2818,7 @@ export class CombatService {
         death_save_penalty: status.death_save_penalty,
         armor_penalty: status.armor_penalty,
         weapons: null,
+        shield: this.shieldOf(campaignId, state, c),
         can_dodge: status.effective_stats.REF !== null && status.effective_stats.REF >= DODGE_MIN_REF,
         // #519: any other Action of the Round counts too
         turn_action: actionNow(c.turn_action, view.round) ?? (view.round !== null && actionTaken(state, `${view.id}:${view.round}`) ? OTHER_ACTION(view.round) : null),
@@ -2841,6 +2909,7 @@ export class CombatService {
       death_save_penalty: this.getDeathSavePenalty(state),
       inventory_character_id: inventoryCharacterId,
       shields: inventoryCharacterId ? this.inventoryService.getShields(inventoryCharacterId) : [],
+      in_cover: inventoryCharacterId !== null && shieldUp(this.inventoryService.shieldInHand(inventoryCharacterId, this.getInjuries(state))),
       repairs: inventoryCharacterId ? this.inventoryService.getRepairs(inventoryCharacterId) : [],
       armor_penalty: armorPenalty,
       wound_state: wound,

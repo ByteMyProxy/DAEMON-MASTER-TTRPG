@@ -8,6 +8,7 @@ import { app, campaignManager, gameDataService, inventoryService } from '../serv
 import { getDataDir } from '../utils/dataDir.js';
 import { readFileSync } from 'fs';
 import { writeJsonAtomic } from '../utils/json.js';
+import { SHIELD_ERRORS } from '../../shared/combat/shield.js';
 import { CLOSE_ERRORS } from '../../shared/combat/closeCombat.js';
 import { ENCOUNTER_ERRORS } from '../../shared/combat/combatants.js';
 import { atDv, SYNTHETIC_CORE, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
@@ -149,7 +150,7 @@ describe('hands', () => {
     const [pole8, gun8] = [await strong.own('weapons:long pole'), strong.buy('weapons:long gun')];
     expect(ok(await strong.equip(strong.buy('armor:tin shield'))).body.warnings).toBeUndefined();
     ok(await strong.hit('melee', { weapon_inventory_id: pole8 }));
-    expect(ok(await strong.equip(gun8)).body.warnings).toEqual(['two_handed_weapon']); // the other way round
+    expect(await said(strong.equip(gun8))).toEqual([409, SHIELD_ERRORS.NO_HAND]); // the other way round (#525)
     expect(ok(await strong.equip(strong.buy('weapons:any stick'))).body.warnings).toBeUndefined(); // about the weapon taken up, not the gun
     // thrown, the weapon is still a melee one
     expect((await strong.hit('thrown', { weapon_inventory_id: pole8, distance: atDv(13) })).body.error).not.toBe(CLOSE_ERRORS.HANDS);

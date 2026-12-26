@@ -196,6 +196,9 @@ export class DatabaseService {
     if (currentVersion < 52) {
       this.migrateToV52();
     }
+    if (currentVersion < 53) {
+      this.migrateToV53();
+    }
   }
 
   private migrateToV14(): void {
@@ -1643,6 +1646,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'blast')) this.db.exec('ALTER TABLE encounters ADD COLUMN blast TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(52);
+    })();
+  }
+
+  /** #525: the shield a combatant carries (`readShield`); NULL = none. */
+  private migrateToV53(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'shield')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN shield TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(53);
     })();
   }
 

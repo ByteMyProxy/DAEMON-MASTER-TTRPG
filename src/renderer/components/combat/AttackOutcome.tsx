@@ -1,7 +1,7 @@
 import type { CombatResult } from '@shared/types/combat';
 import { rangeText } from '@/lib/attackRange';
 import { burstText } from '@/lib/fireModes';
-import { aimedText, ammoText, defenseLogText, poolBreakdown, resistText } from '@/pages/combatHelpers';
+import { aimedText, ammoText, defenseLogText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
 
 /** What the last attack did, die by die. */
 export function AttackOutcome({ result }: { result: CombatResult }) {
@@ -30,6 +30,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
         <div className="text-warning font-semibold">[WEAPON JAMMED]</div>
       )}
       {ammo && <div>{ammo}</div>}
+      {result.shield && <div>{shieldText(result.shield)}</div>}
       {resisted && <div className="text-warning">{resisted}</div>}
       {result.damage && !resisted && (
         <>

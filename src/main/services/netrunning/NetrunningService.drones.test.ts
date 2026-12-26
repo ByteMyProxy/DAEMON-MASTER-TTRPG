@@ -14,6 +14,7 @@ import type { LLMClient } from '../llm/LLMClient.js';
 import { readJson, writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError } from '../../../shared/errors.js';
 import { CONTROL_ERRORS } from '../../../shared/rules/cyberpsychosis.js';
+import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { SYNTHETIC_CORE, SYN_AMMO, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
@@ -57,6 +58,10 @@ const CARRIER = {
   description: 'Equipped with 1 of the following: • Training Sidearm with 3 Piercing Rounds • Training Sidearm with 3 Padded Rounds • Training Sidearm with 3 Venom Rounds DV11 Electronics/Security Tech to counter',
 };
 const SHOTGUN = { ...SYN_WEAPON_PISTOL, name: '[EXAMPLE] Boomstick', skill: 'Shoulder Arms', ammo_type: 'slug', alt_fire: { shotgun_shell: true } };
+const LOBBER = {
+  name: '[EXAMPLE] Lobber', kind: 'active', data: '5 MOVE•20HP',
+  description: 'Equipped with 1 of the following: • Practice Grenade Launcher with 3 Practice Rounds • Practice Grenade Launcher with 3 Venom Rounds DV11 Electronics/Security Tech to counter',
+};
 const DEMON = { type: 'demon', name: GREMLIN.name };
 const node = (defenses: object[], dv = 9) => ({ type: 'control_node', name: '[EXAMPLE] Door', dv, defenses });
 const lab = (...floors: object[]) => service.importArchitecture(id, 'lab', [{ type: 'empty' }, ...floors]);
@@ -70,7 +75,7 @@ beforeEach(async () => {
   const campaigns = new CampaignManager(db, dir);
   encounters = new EncounterService(db);
   writeSyntheticCore(path.join(dir, 'expansions'), {
-    weapons: [...SYNTHETIC_CORE.weapons, SHOTGUN] as never, programs: [...SYNTHETIC_CORE.programs, GREMLIN] as never, ammunition: AMMO as never, 'net-architecture': [...SYNTHETIC_CORE['net-architecture'], CARRIER] as never,
+    weapons: [...SYNTHETIC_CORE.weapons, SHOTGUN, { ...SYN_WEAPON_PISTOL, name: 'Practice Grenade Launcher', damage: '3d6' }] as never, programs: [...SYNTHETIC_CORE.programs, GREMLIN] as never, ammunition: AMMO as never, 'net-architecture': [...SYNTHETIC_CORE['net-architecture'], CARRIER, LOBBER] as never,
     skills: [...SYNTHETIC_CORE.skills, { ...SYNTHETIC_CORE.skills[0] as object, name: 'Grit', stat: 'WILL' }] as never,
   });
   gds = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
@@ -228,6 +233,23 @@ describe('an attack of a Demon\'s drone', () => {
     expect((await seen(WALKER))).not.toHaveProperty('aim');
   });
 
+  it('asks for a shield the target could put in the way, a blade too, and the shield takes it (#525)', async () => {
+    const { guard } = await ready([GUN, BLADE], { target: 'Guard', dv: 13, weapon: 'Training Sidearm' });
+    await service.withTurn(id, () => encounters.patch(id, guard, { shield: { current: 5, max: 5 } }));
+    expect((await its(seq())).said).toBe('Its attack is due: say whether its target puts their shield in the way');
+    await said(WALKER, { interpose: true });
+    expect((await its(seq(5, 1, 2))).said).toBe(`${GUN} at Guard: 16 vs 13 — HIT: Shield takes 3 (2 HP left) (2 left)`);
+    await refused(said(WALKER, { interpose: true, dodge: true }), SHIELD_ERRORS.NOT_BOTH, 400);
+    await said(WALKER, { weapon: BLADE });
+    expect((await its(seq(4, 3, 4))).said).toBe(`${BLADE} at Guard: the shield is in the way — HIT: Shield takes 2 and is destroyed`);
+    // broken, it is in nobody's way: the answer that stands no longer counts, and nobody is asked again
+    await said(WALKER, { weapon: 'Training Sidearm' });
+    expect((await its(seq(5, 1, 2))).said).toBe(`${GUN} at Guard: 16 vs 13 — HIT: 3 damage, 3 to HP (1 left)`);
+    expect((await service.getDefenses(id, true))[0].aim).toMatchObject({ interpose: true });
+    await said(WALKER, { dodge: true });
+    expect((await service.getDefenses(id, true))[0].aim).not.toHaveProperty('interpose');
+  });
+
   it('a dodge said for a target that cannot make one is no refusal', async () => {
     await ready([GUN], { target: 'V', dv: 13, dodge: true });
     expect((await its(seq(5, 1, 2))).said).toBe(`${GUN} at V: 16 vs 13 — HIT: 3 damage, 3 to HP (2 left)`);
@@ -272,6 +294,32 @@ describe('an attack of a Demon\'s drone', () => {
 });
 
 const setDefense = async (over: object) => { const ws = await world(); await writeJsonAtomic(wsPath(), { ...ws, defenses: ws.defenses!.map((d) => ({ ...d, ...over })) }, dir); };
+
+describe('a grenade or rocket of a Defense against a shield (#525)', () => {
+  const its = async (rounds: string, hp: number, rng: RngFn) => {
+    await lab(node([{ name: LOBBER.name, weapons: [`Practice Grenade Launcher with 3 ${rounds}`] }]), DEMON);
+    const { guard } = await fight();
+    await service.withTurn(id, () => encounters.patch(id, guard, { shield: { current: hp, max: hp } }));
+    await said(LOBBER.name, { triggered: true, target: 'Guard', dv: 13, interpose: true });
+    await next(); await next(rng);
+    return seen(LOBBER.name);
+  };
+
+  it('the shield is cover: it holds, or the whole damage goes through', async () => {
+    expect((await its('Practice Rounds', 12, seq(5, 3, 4, 4))).said).toContain('16 vs 13 — HIT: Shield takes 11 (1 HP left) (2 left)');
+    expect(row('Guard')!.hp!.current).toBe(20);
+  });
+
+  it('destroyed, it reaches them as well', async () => {
+    expect((await its('Practice Rounds', 11, seq(5, 3, 4, 4))).said).toContain('HIT: Shield takes 11 and is destroyed | 11 damage, 11 to HP');
+    expect(row('Guard')!.hp!.current).toBe(9);
+  });
+
+  it('without damage it is the GM\'s to settle', async () => {
+    expect((await its('Venom Rounds', 11, seq(5))).said).toContain('does besides is yours to settle');
+    expect(row('Guard')).toMatchObject({ hp: { current: 20 }, shield: { current: 11 } });
+  });
+});
 
 describe('special ammunition', () => {
   const its = async (weapon: string, rng: RngFn, target = 'V') => {

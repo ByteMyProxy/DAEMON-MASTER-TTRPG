@@ -3,6 +3,7 @@
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
+import { NPC_SHIELD_HP } from '@shared/combat/shield';
 import { isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import {
   hasCyberarm, injuryEffectActive, parseTreatmentOptions,
@@ -24,7 +25,7 @@ import type { CriticalInjuryRecord, Weapon } from '@shared/types/gamedata';
 import type { DefenseView } from '@shared/types/netrun';
 import { droneDodges } from '@shared/netrunning/defenses';
 import type {
-  ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, NpcWeapons,
+  ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, NpcWeapons, ShieldInterposeResult,
 } from '@shared/types/combat';
 
 // Moved to the shared combatant rules (#272); re-exported for the page and its tests.
@@ -315,6 +316,8 @@ export interface AttackRequestInput {
   weaponName?: string;
   /** Ranged and thrown: the target dodges instead of the DV. */
   dodge?: boolean;
+  /** #525: the target puts a shield in the way instead of any defense of their own. */
+  interpose?: boolean;
   /** #468: request terms (validated by buildRequestTerms); sent only when non-empty. */
   modifiers?: RequestTerm[];
   /** #494: the player's Luck for this attack; sent only above 0. */
@@ -348,8 +351,9 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   }
   if (usesRange(i.kind)) {
     body.distance = i.distance;
-    body.dodge = i.dodge === true;
+    body.dodge = i.dodge === true && !i.interpose;
   }
+  if (i.interpose) body.interpose = true;
   if (!usesRange(i.kind)) body.in_reach = true; // the form attacks only a target within reach (#520)
   if (i.kind === 'brawling' && i.cyberarm) body.cyberarm = true;
   if (!isUnarmed(i.kind)) {
@@ -364,7 +368,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
 }
 
 /** #524: `POST /api/game/area-attack` for a grenade or rocket: aimed at a place, with everybody in the blast. */
-export function blastBody(i: Omit<AttackRequestInput, 'targetId' | 'location'>, targets: readonly { id: string; dodge: boolean; cover_hp?: number }[]): Record<string, unknown> {
+export function blastBody(i: Omit<AttackRequestInput, 'targetId' | 'location'>, targets: readonly { id: string; dodge: boolean; cover_hp?: number; interpose?: true }[]): Record<string, unknown> {
   const { target_id: _target, location: _location, dodge: _dodge, ...body } = attackBody({ ...i, targetId: '', location: 'body' });
   return { ...body, mode: 'blast', targets };
 }
@@ -378,7 +382,10 @@ export const aimText = (area: AttackArea): string => (isAimed(area) ? ` (Aimed S
 export function heldItems(target: CombatantView | undefined, status: Pick<CombatStatus, 'weapons' | 'shields'> | null): { value: string; name: string }[] {
   if (!target || target.defense_spot !== null) return [];
   if (target.kind === 'npc') {
-    return (['ranged', 'melee'] as const).filter((k) => target.weapons && !target.weapons[k].dropped).map((k) => ({ value: k, name: k === 'ranged' ? 'Ranged weapon' : 'Melee weapon' }));
+    return [
+      ...(['ranged', 'melee'] as const).filter((k) => target.weapons && !target.weapons[k].dropped).map((k) => ({ value: k as string, name: k === 'ranged' ? 'Ranged weapon' : 'Melee weapon' })),
+      ...(target.shield?.in_hand ? [{ value: 'shield', name: target.shield.name }] : []),
+    ];
   }
   return [
     ...(status?.weapons ?? []).filter((w) => w.equipped && !w.cyberweapon && !w.grenade),
@@ -538,13 +545,20 @@ export function poolBreakdown(p: {
 }
 
 /** The defender's side of an attack result as one line; null for a result without a defense (pre-#272 shape). */
-export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'>): string | null {
+export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'> & Partial<Pick<CombatResult, 'shield'>>, interposed = result.shield !== undefined): string | null {
   const d = result.defense;
   if (!d) return null;
   if (d.mode === 'dv') return `Defense: DV ${d.dv ?? result.attack.dv}`;
-  if (d.mode === 'none') return 'Defense: none, it cannot defend itself';
+  if (d.mode === 'none') return interposed ? 'Defense: none, a shield is in the way' : 'Defense: none, it cannot defend itself';
   const label = d.mode === 'dodge' ? 'Dodge' : 'Defense';
   return `${label}: ${poolBreakdown(d, d.total)} (${d.combat_number ? 'Combat Number' : 'DEX + Evasion'})`;
+}
+
+/** #525: what the shield in the way took; '' without one. */
+export function shieldText(shield: ShieldInterposeResult | undefined): string {
+  if (!shield) return '';
+  const { name, absorbed, hp_before, hp_after, destroyed, excess_lost } = shield;
+  return `${name} takes ${absorbed} (HP ${hp_before} → ${hp_after})${destroyed ? `, destroyed${excess_lost > 0 ? `; ${excess_lost} lost` : ''}` : ''}`;
 }
 
 /** Whether a target can dodge a shot; a drone without a DEX of its own does it as whoever runs it (#582), an emplaced Defense never (#583). */
@@ -564,9 +578,9 @@ export function resistText({ resist, coated_with, attack }: Pick<CombatResult, '
 }
 
 /** #553: the round a built-in gun fired, hit or miss, or null; #497: what was thrown. What the server does not work out is the GM's, also on a miss (a second chance to hit). */
-export function ammoText({ ammo, thrown, resist, damage, attack }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
+export function ammoText({ ammo, thrown, resist, damage, attack, shield }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack' | 'shield'>>): string | null {
   if (!ammo) return thrown ? 'The weapon is no longer in hand until somebody picks it up' : null;
-  const rest = ammo.gm || (attack?.hit && !resist && !damage);
+  const rest = (ammo.gm && !shield) || (attack?.hit && !resist && !damage && !shield); // #525: a shield stops all of it
   const left = ammo.left === undefined ? '' : ammo.left > 0 ? `; ${ammo.left} left` : '; the weapon is empty now';
   return `${thrown ? 'Thrown' : 'Fired'}: ${ammo.name}${left}${rest ? '. The GM settles what else this ammunition does' : ''}`;
 }
@@ -595,6 +609,8 @@ export interface NpcDialogFields {
   /** #649: '' = standard. */
   rangedQuality: string;
   meleeQuality: string;
+  /** #525: '' = no shield. */
+  shieldHp: string;
 }
 
 export interface NpcDialogInput {
@@ -605,6 +621,7 @@ export interface NpcDialogInput {
   armor: { head: { current: number; max: number }; body: { current: number; max: number } };
   armor_penalty?: number;
   weapon_quality?: Partial<Record<NpcWeaponKind, WeaponQuality>>;
+  shield?: { current: number; max: number };
 }
 
 export type NpcDialogResult = { ok: true; input: NpcDialogInput } | { ok: false; error: string };
@@ -679,6 +696,11 @@ export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
     const quality = WEAPON_QUALITIES.find((q) => q === text);
     if (quality === undefined) return { ok: false, error: 'Choose a weapon quality from the list' };
     if (quality !== 'standard') input.weapon_quality = { ...input.weapon_quality, [kind]: quality };
+  }
+  if (f.shieldHp.trim() !== '') {
+    const shield = strictInt(f.shieldHp, ...NPC_SHIELD_HP);
+    if (shield === null) return { ok: false, error: rangeError('Shield HP', NPC_SHIELD_HP) };
+    input.shield = { current: shield, max: shield };
   }
   return { ok: true, input };
 }

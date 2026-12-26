@@ -11,9 +11,10 @@ import { ChatService } from '../services/chat/ChatService.js';
 import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
 import { cachedCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
 import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
+import type { CyberpunkCharacter } from '../../shared/types/character.js';
 import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
-import type { BeatChart, BeatType } from '../../shared/types/session.js';
+import type { BeatChart, BeatType, WorldState } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
 import { currentLuck } from '../../shared/rules/luck.js';
 import { roleAbilityName } from '../../shared/types/character.js';
@@ -61,7 +62,9 @@ function combatName(name: string): string {
  * the round, the active combatant's name and up to 30 rolled rows in queue order. Non-fatal: any failure reads as
  * Roleplaying Time.
  */
-function turnSummary(svc: ServiceRequest['services'], campaignId: string, run: Pick<NetrunState, 'floors' | 'programs' | 'netrunners'>): Record<string, unknown> {
+function turnSummary(
+  svc: ServiceRequest['services'], campaignId: string, run: Pick<NetrunState, 'floors' | 'programs' | 'netrunners'>, character: CyberpunkCharacter | null,
+): Record<string, unknown> {
   try {
     const view = svc.encounterService.getActive(campaignId);
     if (view === null) return { time: 'Roleplaying Time' };
@@ -79,12 +82,15 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string, run: P
     }
     // #523: also before Initiative, when there is no queue
     const kept = view.combatants.filter((c) => c.must_take_cover && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
+    // #525: the player's shield comes from the inventory, an NPC's from its row
+    const shielded = view.combatants.filter((c) => !c.defeated && svc.combatService.canInterpose(campaignId, { character } as WorldState, c)).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     return {
       time: 'Combat Time',
       round: view.round,
       active_combatant: active ? combatName(active.name) : null,
       queue,
       ...(kept.length > 0 ? { must_take_cover: kept } : {}),
+      ...(shielded.length > 0 ? { behind_shield: shielded } : {}),
       ...(view.blast ? { blast_to_place: { by: combatName(view.blast.attacker), weapon: combatName(view.blast.weapon) } } : {}), // #524
     };
   } catch {
@@ -558,7 +564,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
       ...(beatChart                    ? { beat_chart: beatChart }           : {}),
-      combat: turnSummary(svc, campaignId, netrunState?.active ? netrunState : { floors: [], programs: [] }),
+      combat: turnSummary(svc, campaignId, netrunState?.active ? netrunState : { floors: [], programs: [] }, character),
     });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(

@@ -64,6 +64,7 @@ import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText
 import { limbKindOf } from '../../../shared/data/cyberwarePrereqs.js';
 import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, ammoChoices, ammoKey, ammoName, feedOf, inWeapon, isFired, isLoose, isShell, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
 import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimedShot.js';
+import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, handsFree, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { inventoryArmorPenalty, weaponRowFacts, wornArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
@@ -93,7 +94,7 @@ import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../sh
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
-  ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary, ShortedView,
+  ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary, ShieldView, ShortedView,
 } from '../../../shared/types/combat.js';
 import type { HlInstallSummary, HlRollResult, HumanityLoss, SculptResult, SurgeryResult, TherapyResult } from '../../../shared/types/humanity.js';
 
@@ -615,8 +616,9 @@ export class InventoryService {
    * SEC: Filters by BOTH id AND character_id to prevent cross-character access.
    * When equipping armor, auto-unequips any existing armor that covers the same slot.
    * Shields (#286) go to slot 'shield' (at most one equipped) and never evict or get evicted by head/body armor.
+   * `actionsCount` (#525): in a fight or a run nothing is swapped for free, so a second shield is refused.
    */
-  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'shield' | Side): { equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] } {
+  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'shield' | Side, actionsCount = false): { equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] } {
     // SEC: ownership check — item must belong to this character
     const item = this.db.getDatabase()
       .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
@@ -658,6 +660,7 @@ export class InventoryService {
           .all(characterId, inventoryId) as InventoryItem[];
         for (const existing of equippedArmor) {
           if (!shieldRowHp(existing)) continue;
+          if (actionsCount) throw new ConflictError(SHIELD_ERRORS.ONE);
           this.db.getDatabase()
             .prepare('UPDATE character_inventory SET equipped = 0, slot = NULL WHERE id = ? AND character_id = ?')
             .run(existing.id, characterId);
@@ -684,6 +687,12 @@ export class InventoryService {
       const resolved = resolveArmorSlot(input, armorForced);
       newSlot = resolved;
       incomingCovers = resolved === null ? [] : resolved === 'set' ? ['head', 'body'] : [resolved];
+    }
+
+    if (equipped && item.equipped !== 1 && isWeapon(item)) { // #525 (Core PDF p.183)
+      const grip = this.bareGrip(characterId);
+      const facts = this.weaponFacts(item);
+      if (!canHold(facts, grip.free, grip.body) && canHold(facts, grip.shieldless, grip.body)) throw new ConflictError(SHIELD_ERRORS.NO_HAND);
     }
 
     const result = this.db.getDatabase().transaction(() => {
@@ -717,11 +726,16 @@ export class InventoryService {
     return result;
   }
 
-  /** #520: something in hand (or `only` this) that cannot be used as things are (a shield takes one arm). Injuries are the fight's to say. */
-  private handsWarning(characterId: string, only?: string): { warnings?: string[] } {
+  /** The hands as the inventory has them. Injuries are the fight's to say. */
+  private bareGrip(characterId: string): ReturnType<InventoryService['grip']> {
     const stats = this.storedVitals(characterId)?.data.stats as CharacterHumanity['stats'] | undefined;
     const body = stats ? ownValue(this.installStats(characterId, stats), 'BODY') : undefined;
-    const grip = this.grip(characterId, { injuries: [], body: typeof body === 'number' ? body : null });
+    return this.grip(characterId, { injuries: [], body: typeof body === 'number' ? body : null });
+  }
+
+  /** #520: something in hand (or `only` this) that cannot be used as things are (a shield takes one arm). */
+  private handsWarning(characterId: string, only?: string): { warnings?: string[] } {
+    const grip = this.bareGrip(characterId);
     const stuck = this.getInventory(characterId).some((r) => (only === undefined ? r.equipped === 1 : r.id === only) && isWeapon(r) && !canHold(this.weaponFacts(r), grip.free, grip.body));
     return stuck ? { warnings: ['two_handed_weapon'] } : {};
   }
@@ -1891,6 +1905,34 @@ export class InventoryService {
     return result;
   }
 
+  /** The equipped one. Prefers slot 'shield' over an older row without a slot, then the newest. */
+  private equippedShield(characterId: string): { row: InventoryItem; hp: ShieldHp } | undefined {
+    const worn = this.shieldRows(characterId).filter(({ row }) => row.equipped === 1);
+    return worn.find(({ row }) => row.slot === 'shield') ?? worn[0];
+  }
+
+  /** #525: the shield the character could put in the way; one that is not part of an arm needs an arm to hold it. */
+  shieldInHand(characterId: string, injuries: WeaponHold['injuries']): ShieldView | null {
+    const shield = this.equippedShield(characterId);
+    if (!shield) return null;
+    const { row, hp } = shield;
+    const in_hand = this.holderOf(characterId, row) !== undefined || !this.grip(characterId, { injuries, body: null }).armless;
+    return { name: InventoryService.weaponName(row.item_name), current: hp.current, max: hp.max, in_hand };
+  }
+
+  isShieldRow(characterId: string, id: string): boolean {
+    const row = this.getInventory(characterId).find((r) => r.id === id);
+    return row !== undefined && shieldRowHp(row) !== null;
+  }
+
+  /** #525 (Core PDF p.127, p.366): whether taking this shield in hand, or dropping it, is an Action. A Popup Shield with HP left comes out and folds away without one. */
+  shieldTakesAction(characterId: string, id: string, equipped: boolean): boolean {
+    const row = this.getInventory(characterId).find((r) => r.id === id);
+    const hp = row && shieldRowHp(row);
+    if (!row || !hp || (row.equipped === 1) === equipped) return false;
+    return hp.destroyed || this.holderOf(characterId, row) === undefined;
+  }
+
   /** Owned shields with their HP, newest first. */
   getShields(characterId: string): ShieldSummary[] {
     const states = new Map(this.cyberwareStates(characterId).map((s) => [s.id, s]));
@@ -2020,19 +2062,9 @@ export class InventoryService {
   damageEquippedShield(characterId: string, amount: number): ShieldInterposeResult {
     const dmg = Math.max(0, Math.floor(safeNumber(amount)));
     return this.db.getDatabase().transaction(() => {
-      // Prefer slot 'shield', then newest; id breaks acquired_at ties (checkout rows share one timestamp).
-      // `slot IS 'shield'` (not `=`) so a NULL slot (restored snapshot) sorts as 0, not NULL.
-      const rows = this.db.getDatabase()
-        .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' AND equipped = 1
-                  ORDER BY (slot IS 'shield') DESC, acquired_at DESC, id DESC`)
-        .all(characterId) as InventoryItem[];
-      let shield: InventoryItem | undefined;
-      let hp: ShieldHp | null = null;
-      for (const row of rows) {
-        hp = shieldRowHp(row);
-        if (hp) { shield = row; break; }
-      }
-      if (!shield || !hp) throw new ValidationError('No shield equipped');
+      const found = this.equippedShield(characterId);
+      if (!found) throw new ValidationError('No shield equipped');
+      const { row: shield, hp } = found;
       if (hp.destroyed) throw new ValidationError('Shield is destroyed');
 
       const hpAfter = Math.min(hp.max, Math.max(0, hp.current - dmg));
@@ -2202,7 +2234,7 @@ export class InventoryService {
   }
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
-  private grip(characterId: string, hold: WeaponHold): { free: number; armless: boolean; shieldArm: string | null; body: number | null } {
+  private grip(characterId: string, hold: WeaponHold): { free: number; /** Without the shield. */ shieldless: number; armless: boolean; shieldArm: string | null; body: number | null } {
     const states = this.cyberwareStates(characterId);
     const rows = this.getInventory(characterId);
     const shield = rows.find((r) => r.equipped === 1 && shieldRowHp(r) !== null);
@@ -2211,9 +2243,11 @@ export class InventoryService {
       const link = r.item_category === 'cyberware' ? this.looseArmOf(characterId, r) : null;
       return link?.arm === r.id && !states.some((s) => s.installed && s.side === link.side && limbKindOf(s.name) === 'arm') ? [link.side] : [];
     });
+    const shieldless = handsFree(states, false, hold.injuries, off);
     return {
       free: handsFree(states, shield !== undefined, hold.injuries, off),
-      armless: handsFree(states, false, hold.injuries, off) === 0,
+      shieldless,
+      armless: shieldless === 0,
       shieldArm: (option && states.find((s) => s.id === option)?.parentKey) || null,
       body: hold.body,
     };
