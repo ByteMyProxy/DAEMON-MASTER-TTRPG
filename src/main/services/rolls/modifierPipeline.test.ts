@@ -4,6 +4,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   MODIFIER_PROVIDERS,
   aimedShotProvider,
+  attackGearProvider,
   chipProvider,
   woundProvider,
   cyberwareSkillProvider,
@@ -93,7 +94,7 @@ describe('modifier pipeline (#468)', () => {
 
   it('providers are keyed by roll kind (attack, defense, skill_check, initiative) and the registry is frozen', () => {
     expect(Object.keys(MODIFIER_PROVIDERS).sort()).toEqual(['attack', 'defense', 'initiative', 'skill_check']);
-    expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider, woundProvider, qualityProvider, chipProvider]);
+    expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider]);
     expect(MODIFIER_PROVIDERS.defense).toEqual([woundProvider, chipProvider]);
     expect(MODIFIER_PROVIDERS.skill_check).toEqual([woundProvider, cyberwareSkillProvider, chipProvider]);
     expect(MODIFIER_PROVIDERS.initiative).toEqual([speedwareProvider]);

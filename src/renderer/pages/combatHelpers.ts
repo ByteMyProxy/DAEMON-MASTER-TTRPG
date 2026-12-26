@@ -11,6 +11,7 @@ import { lostPartFoundation, lostPartHasSide, type PartReplacement } from '@shar
 import { modifierNote } from '@shared/dice/modifiers';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
+import { MAX_DISTANCE, attackBonusTerms, type AttackBonusView } from '@shared/data/attackBonus';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat, weaponRowFacts } from '@shared/combat/derivedStats';
 import type { WeaponQuality } from '@shared/combat/derivedStats';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
@@ -280,6 +281,8 @@ export interface AttackRequestInput {
   weaponSkill?: string;
   /** Ranged only. */
   dv?: number;
+  /** Ranged only (#551): m/yds to the target, when the player said so. */
+  distance?: number;
   /** Ranged only: the target dodges instead of the DV. */
   dodge?: boolean;
   /** #468: request terms (validated by buildRequestTerms); sent only when non-empty. */
@@ -308,6 +311,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
     body.weapon_skill = i.weaponSkill;
     body.dv = i.dv;
     body.dodge = i.dodge === true;
+    if (i.distance !== undefined) body.distance = i.distance;
   }
   if (i.weaponInventoryId !== undefined && (i.kind === 'ranged' || i.kind === 'melee')) {
     body.weapon_inventory_id = i.weaponInventoryId;
@@ -315,6 +319,23 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   if (i.modifiers && i.modifiers.length > 0) body.modifiers = i.modifiers;
   if (i.luck) body.luck_spent = i.luck;
   return body;
+}
+
+/** #551: the distance field: empty = not said (undefined), null = not a whole number in range. */
+export function readDistance(text: string): number | undefined | null {
+  const t = text.trim();
+  if (t === '') return undefined;
+  const n = /^\d{1,5}$/.test(t) ? Number(t) : NaN;
+  return n <= MAX_DISTANCE ? n : null;
+}
+
+/** #551: what the cyberoptics do for the attack as it stands, or what is missing for the bonus at long range; '' = nothing. */
+export function attackBonusLine(bonuses: readonly AttackBonusView[], attack: Parameters<typeof attackBonusTerms>[1]): string {
+  const terms = attackBonusTerms(bonuses, attack);
+  const added = terms.length > 0 ? `Added by cyberware: ${terms.map((t) => `${t.label} +${t.value}`).join(', ')}` : '';
+  const far = attack.kind === 'ranged' && attack.distance === undefined ? bonuses.find((b) => b.kind === 'range') : undefined;
+  const hint = far?.kind === 'range' ? `${far.name}: +${far.value} from ${far.min_range} m/yds. Enter the distance to use it.` : '';
+  return [added, hint].filter(Boolean).join('. ');
 }
 
 /**

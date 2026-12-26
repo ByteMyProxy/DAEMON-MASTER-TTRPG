@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+// #551: the Attack form asks for the distance only when a cyberoptic needs it, says what is added, and forgets the distance
+// when the target changes, also by itself. All data is invented; network calls are stubs.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() } };
+});
+
+import { createElement, act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
+import { ApiError, apiClient } from '@/lib/api';
+import { AttackForm } from './CombatPage';
+import { attackBonusLine } from './combatHelpers';
+import { useCombatStore } from '@/state/combatStore';
+import type { AttackBonusView } from '@shared/data/attackBonus';
+import type { CombatantView, CombatStatus, EncounterView } from '@shared/types/combat';
+import type { CyberpunkCharacter } from '@shared/types/character';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
+const [PLAYER, FIRST, SECOND, PISTOL] = ['3', '4', '5', '6'].map((n) => `${n.repeat(8)}-${n.repeat(4)}-4${n.repeat(3)}-8${n.repeat(3)}-${n.repeat(12)}`);
+const api = apiClient as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> };
+const TELE: AttackBonusView = { name: 'TeleOptics', kind: 'range', min_range: 30, value: 3 };
+const SCOPE: AttackBonusView = { name: 'Targeting Scope', kind: 'aimed', value: 2 };
+
+const combatant = (id: string, extra: Partial<CombatantView> = {}): CombatantView => ({
+  id, kind: 'npc', name: `[EXAMPLE] ${id.slice(0, 1)}`, npc_id: null, sort: 1, hp: { current: 20, max: 20 },
+  armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } }, stats: { REF: 6, DEX: 6 }, skills: {},
+  critical_injuries: [], death_save_penalty: 0, armor_penalty: 0, timed_penalties: [], weapons: null,
+  defeated: false, can_dodge: false, initiative: null, initiative_roll: null, ...extra,
+} as CombatantView);
+const view = (firstDown = false): EncounterView => ({
+  id: 'e', campaign_id: CAMPAIGN, round: null, active_combatant_id: null, turn_version: 0, order: [],
+  combatants: [combatant(PLAYER, { kind: 'player' }), combatant(FIRST, { sort: 2, defeated: firstDown }), combatant(SECOND, { sort: 3 })],
+});
+const STATUS = {
+  inventory_character_id: 'c', effective_stats: { REF: 6, DEX: 6, MOVE: 5, EMP: 5 },
+  weapons: [{ inventory_id: PISTOL, name: '[EXAMPLE] Pistol', quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged', jammed: false, equipped: true }],
+} as unknown as CombatStatus;
+
+function Harness() {
+  const encounter = useCombatStore((s) => s.encounter);
+  return createElement(AttackForm, {
+    campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter,
+    setLastResult: () => undefined, onAttacked: async () => undefined, status: STATUS,
+  });
+}
+
+describe('attackBonusLine', () => {
+  it('still says what the distance would add when another bonus already counts', () => {
+    const line = attackBonusLine([TELE, SCOPE], { kind: 'ranged', aimed: true });
+    expect(line).toContain('Targeting Scope +2');
+    expect(line).toContain('TeleOptics: +3 from 30 m/yds');
+    expect(attackBonusLine([TELE, SCOPE], { kind: 'ranged', aimed: true, distance: 5 })).toBe('Added by cyberware: Targeting Scope +2');
+  });
+});
+
+describe('AttackForm with cyberoptics (#551)', () => {
+  let container: HTMLElement;
+  let root: Root;
+  const field = () => container.querySelector<HTMLInputElement>('#attack-distance');
+  const type = (text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text);
+    field()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const attack = () => act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!.click(); });
+  const show = async (attack_bonuses: AttackBonusView[]) => {
+    api.get.mockResolvedValue({ character: { name: 'V' }, attack_bonuses });
+    await act(async () => {
+      useCombatStore.getState().applyEncounter(view());
+      root.render(createElement(Harness));
+    });
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.post.mockRejectedValue(new ApiError(409, 'Stub'));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => { root.unmount(); });
+    container.remove();
+  });
+
+  it('asks for the distance, says what it does and sends it', async () => {
+    await show([TELE, SCOPE]);
+    expect(container.textContent).toContain('TeleOptics: +3 from 30 m/yds. Enter the distance to use it.');
+    await type('29');
+    expect(container.textContent).not.toContain('TeleOptics');
+    await type('30');
+    expect(container.textContent).toContain('Added by cyberware: TeleOptics +3');
+    await attack();
+    expect(api.post).toHaveBeenCalledWith('/api/game/attack', expect.objectContaining({ target_id: FIRST, distance: 30 }));
+  });
+
+  it('refuses a distance that is no number, and sends none when nothing is typed', async () => {
+    await show([TELE]);
+    await type('far');
+    await attack();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Distance must be a whole number');
+    expect(api.post).not.toHaveBeenCalled();
+    await type('');
+    await attack();
+    expect(api.post.mock.calls[0][1]).not.toHaveProperty('distance');
+  });
+
+  it('forgets the distance when the target goes down and the next one takes its place', async () => {
+    await show([TELE]);
+    await type('60');
+    await act(async () => { useCombatStore.getState().applyEncounter(view(true)); });
+    expect(field()!.value).toBe('');
+    await attack();
+    expect(api.post.mock.calls[0][1]).toMatchObject({ target_id: SECOND });
+    expect(api.post.mock.calls[0][1]).not.toHaveProperty('distance');
+  });
+
+  it('no field without a piece that needs it', async () => {
+    await show([SCOPE]);
+    expect(field()).toBeNull();
+    expect(container.textContent).not.toContain('Targeting Scope'); // not an Aimed Shot
+  });
+});

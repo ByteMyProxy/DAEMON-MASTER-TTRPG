@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
 import { SPEEDWARE_LIMIT_TEXT, type Speedware } from '../../../shared/data/speedware.js';
+import { attackGear, type AttackGear } from '../../../shared/data/attackGear.js';
 import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
 import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
 import { skillBonusViews, type SkillBonusView } from '../../../shared/data/skillBonus.js';
@@ -884,6 +885,19 @@ export class InventoryService {
   /** What the character's working Skill Chips and Pain Editor do (#550). Synchronous (also read inside `updateJson` updaters). */
   chipGear(characterId: string): ChipGear {
     return chipGear(this.cyberwareRows(characterId), cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  /** What the character's working cyberware does to their attacks (#551). Synchronous (also read inside the attack unit). */
+  attackGear(characterId: string): AttackGear {
+    return attackGear(this.cyberwareRows(characterId), cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  /**
+   * Working Interface Plugs or a Subdermal Grip (#551, Core PDF p.116, p.367), for the Smartgun Link of the Gear epic. Plugs
+   * that are plugged into something else at the moment (a Cyberdeck) are not looked at here.
+   */
+  hasSmartgunConnection(characterId: string): boolean {
+    return this.attackGear(characterId).smartgun;
   }
 
   /**

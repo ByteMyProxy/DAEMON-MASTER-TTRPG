@@ -42,6 +42,8 @@ export interface ModifierContext {
   cyberware?: readonly RollModifier[];
   /** What a Skill Chip adds to the character's own level in this Skill (#550), read by the caller. */
   chip?: RollModifier | null;
+  /** What the character's cyberoptics add to this attack (#551), its conditions already checked by the caller. */
+  attackGear?: readonly RollModifier[];
   /** A working Pain Editor (#550): Seriously Wounded costs nothing. */
   painless?: boolean;
 }
@@ -81,8 +83,11 @@ export const cyberwareSkillProvider: ModifierProvider = (ctx) => [...(ctx.cyberw
 /** Skill Chip (#550, Core Rulebook PDF p.361): the character's own checks with that Skill, attacks and Evasion included. */
 export const chipProvider: ModifierProvider = (ctx) => (ctx.chip ? [ctx.chip] : []);
 
+/** Targeting Scope, TeleOptics (#551, Core Rulebook PDF p.362): the player's own attacks only. */
+export const attackGearProvider: ModifierProvider = (ctx) => [...(ctx.attackGear ?? [])];
+
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
-  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider]),
+  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider]),
   defense: Object.freeze([woundProvider, chipProvider]),
   skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, chipProvider]),
   initiative: Object.freeze([speedwareProvider]),
