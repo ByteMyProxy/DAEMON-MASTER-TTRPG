@@ -61,6 +61,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   when it has rows and none has the kind `active` (#582, UPGRADE_VERSION 13) or `price-floors` (#585, UPGRADE_VERSION
  *   14). No LLM call.
  * - `item-repair` (Core Rulebook only) when the metadata has no own entry for it (#495, UPGRADE_VERSION 15). No LLM call.
+ * - `medical-services` (Core Rulebook only) when the metadata has no own entry for it (#556, UPGRADE_VERSION 19). No LLM call.
  * - `skills` (Core Rulebook only) when fewer than half of its rows say what each Base level can do (#499, UPGRADE_VERSION
  *   16: descriptions came from the book's short list).
  * - `cyberware` (Core Rulebook only) when it has a Skill Chip row and neither a second one for (x2) Skills nor a text to
@@ -110,6 +111,7 @@ export function upgradeCategories(
     needs.add('role-templates');
   }
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'item-repair')) needs.add('item-repair');
+  if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'medical-services')) needs.add('medical-services');
   const skills = rows('skills').filter(isRecord);
   const complete = skills.filter(r => { const d = own(r, 'description'); return typeof d === 'string' && hasBaseGuidance(d); });
   if (sourceName === CORE_SLUG && skills.length > 0 && complete.length * 2 < skills.length) needs.add('skills');

@@ -10,13 +10,14 @@ import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { useCatalogStore } from '@/state/catalogStore';
 import { getProgramByName, getCyberware, getItemRepair } from '@shared/data/GameDataLoader';
 import { makeHumanityLossLookup, type CyberpsychosisTier } from '@shared/rules/humanity';
-import type { HlRollResult, TherapyKind } from '@shared/types/humanity';
+import type { HlRollResult } from '@shared/types/humanity';
+import type { TherapyOrder } from '@shared/rules/therapy';
+import { TherapyControls } from './TherapyControls';
 import {
   humanityPanelModel,
   pieceHlLabel,
   rowCatalogHl,
   hlRollView,
-  therapyAvailability,
   installResultLine,
   therapyResultLine,
   TIER_LABEL,
@@ -98,11 +99,6 @@ const TIER_COLOR: Readonly<Record<CyberpsychosisTier, string>> = {
   cyberpsychosis:            '#f03a47',
   extreme:                   '#f03a47',
 };
-
-const THERAPY_KINDS: readonly { kind: TherapyKind; label: string; dv: number }[] = [
-  { kind: 'standard', label: 'Standard therapy 500eb (2d6)', dv: 15 },
-  { kind: 'extreme', label: 'Extreme therapy 1,000eb (4d6)', dv: 17 },
-];
 
 const VENUE_STYLE: Record<InstallVenue, string> = {
   mall:     'text-[#4a7a9a] border-[#4a7a9a]/50',
@@ -478,7 +474,6 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const hlLookup = useMemo(() => makeHumanityLossLookup(getCyberware()), [snapshotVersion]);
   const [choice, setChoice] = useState<PendingChoice | null>(null);
-  const [therapyConfirm, setTherapyConfirm] = useState<TherapyKind | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -495,7 +490,6 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     if (characterId) void fetchInventory(characterId);
     // A choice, confirm or result line belongs to the character it was opened for.
     setChoice(null);
-    setTherapyConfirm(null);
     setConditionConfirm(null);
     setNotice(null);
   }, [characterId, fetchInventory]);
@@ -654,9 +648,8 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     const { id, side, host } = choice;
     void run(() => applyInstall(id, side, host));
   };
-  const runTherapy = (kind: TherapyKind) => run(async () => {
-    const result = await therapy(characterId!, kind);
-    setTherapyConfirm(null);
+  const runTherapy = (order: TherapyOrder) => run(async () => {
+    const result = await therapy(characterId!, order);
     setNotice(therapyResultLine(result));
     onCharacterChanged?.();
   });
@@ -1119,34 +1112,11 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   }
 
   const therapyControls = characterId && hlActionsEnabled ? (
-    <div className="pt-1 border-t border-[#1a2a3a] space-y-1">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {THERAPY_KINDS.map(({ kind, label }) => {
-          const { disabledReason } = therapyAvailability(kind, balance, humanityModel.current, humanityModel.max);
-          return (
-            <ActionButton
-              key={kind}
-              label={label}
-              disabled={!canAct || disabledReason !== null || therapyConfirm !== null}
-              title={disabledReason ?? undefined}
-              onClick={() => setTherapyConfirm(kind)}
-            />
-          );
-        })}
-      </div>
-      <p className="text-[9px] text-[#3a6a80]" style={RAJ}>
-        Medtech check DV15/DV17 and 1 week are not rolled here; materials are not charged.
-      </p>
-      {therapyConfirm && (
-        <div className="flex items-center gap-2 px-2 py-1.5 rounded-sm border border-[#ffb627]/40 bg-[#ffb627]/5">
-          <span className="text-[10px] tracking-[0.08em] flex-1 text-[#ffb627]" style={RAJ}>
-            {THERAPY_KINDS.find((t) => t.kind === therapyConfirm)?.label}: pay and roll? Restores up to {humanityModel.therapyCap} (Medtech DV{THERAPY_KINDS.find((t) => t.kind === therapyConfirm)?.dv} not enforced).
-          </span>
-          <ActionButton label={busy ? 'Working…' : 'Confirm'} disabled={busy} onClick={() => void runTherapy(therapyConfirm)} />
-          <ActionButton label="Cancel" disabled={busy} onClick={() => setTherapyConfirm(null)} />
-        </div>
-      )}
-    </div>
+    <TherapyControls
+      key={characterId}
+      addictions={character.addictions ?? []} balance={balance} current={humanityModel.current} max={humanityModel.max}
+      inCampaign={campaignId !== undefined} disabled={!canAct} onTherapy={runTherapy}
+    />
   ) : undefined;
 
   return (

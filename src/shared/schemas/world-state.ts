@@ -1,4 +1,6 @@
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
+import { THERAPY_BY } from '../rules/therapy.js';
+import { THERAPY_KINDS } from '../types/gamedata.js';
 import { SPEEDWARE_LIMITS } from '../data/speedware.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
 import { DEFENSE_ID_RE, DEFENSE_SAID_MAX, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, MAX_DEFENSE_WEAPONS } from '../netrunning/defenses.js';
@@ -184,6 +186,17 @@ export const WorldStateSchema = {
       additionalProperties: false
     },
     meat_turn_key: { type: 'string' as const, maxLength: 60 },
+    therapy_done: {
+      type: 'object' as const,
+      required: ['kind', 'by', 'success', 'at'] as const,
+      properties: {
+        kind: { type: 'string' as const, enum: THERAPY_KINDS },
+        by: { type: 'string' as const, enum: THERAPY_BY },
+        success: { type: 'boolean' as const },
+        at: { type: 'string' as const, maxLength: 40 }
+      },
+      additionalProperties: false
+    },
     speedware: {
       type: 'object' as const,
       required: ['item_id', 'cooldown_hours'] as const,

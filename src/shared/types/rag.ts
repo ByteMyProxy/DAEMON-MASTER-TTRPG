@@ -101,6 +101,7 @@ export interface ExtractionMetadata {
   'role-templates'?: ExtractionCategoryMetadata;          // #484: likewise
   'net-architecture'?: ExtractionCategoryMetadata;        // #573: likewise
   'item-repair'?: ExtractionCategoryMetadata;             // #495: likewise
+  'medical-services'?: ExtractionCategoryMetadata;        // #556: likewise
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe
   normalization_version?: number;

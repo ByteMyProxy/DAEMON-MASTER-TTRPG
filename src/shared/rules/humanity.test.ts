@@ -4,7 +4,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   parseHumanityLoss, humanityLossAverage, rollHumanityLoss, readHlInstall, pieceHl, maxHumanity,
-  installedHlPieces, makeHumanityLossLookup, effectiveEmp, cyberpsychosisTier, THERAPY, therapyResult,
+  installedHlPieces, makeHumanityLossLookup, effectiveEmp, cyberpsychosisTier, therapyResult,
   canonicalCyberwareName, sameHlDice, loweredEmp,
 } from './humanity.js';
 import { effectiveStat } from '../combat/derivedStats.js';
@@ -238,12 +238,6 @@ describe('loweredEmp (#471, Core PDF p.81, p.118)', () => {
 });
 
 describe('therapy (#292, Core p.920)', () => {
-  // THERAPY.standard = { cost 500, 2d6 }, THERAPY.extreme = { cost 1000, 4d6 }
-  it('therapy table: standard 500eb 2d6, extreme 1000eb 4d6', () => {
-    expect(THERAPY.standard).toEqual({ cost: 500, dice: { count: 2, sides: 6, divisor: 1 } });
-    expect(THERAPY.extreme).toEqual({ cost: 1000, dice: { count: 4, sides: 6, divisor: 1 } });
-  });
-  // current 25, max 32, rolled 12 (rng [6,6]) -> after 32, restored 7; current 25, max 40, rolled 5 -> 30, restored 5
   it('therapyResult caps at the maximum', () => {
     expect(therapyResult(25, 32, 12)).toEqual({ after: 32, restored: 7 });
     expect(therapyResult(25, 40, 5)).toEqual({ after: 30, restored: 5 });

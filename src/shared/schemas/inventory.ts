@@ -1,3 +1,5 @@
+import { RECOVERY_LIMITS, THERAPY_BY } from '../rules/therapy.js';
+import { THERAPY_KINDS } from '../types/gamedata.js';
 import Ajv from 'ajv';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 import { AMMO_TYPES } from '../data/catalogGuards.js';
@@ -110,12 +112,16 @@ export const CyberwareHlRollSchema = {
   additionalProperties: false,
 };
 
-// #292: Humanity Loss therapy (Core p.920).
+// #292, #556: therapy (Core PDF p.230-231); `therapyOrderProblem` checks what belongs together.
 export const HumanityTherapySchema = {
   type: 'object' as const,
-  required: ['kind'] as const,
+  required: ['kind', 'by'] as const,
   properties: {
-    kind: { type: 'string' as const, enum: ['standard', 'extreme'] as const },
+    kind: { type: 'string' as const, enum: THERAPY_KINDS },
+    by: { type: 'string' as const, enum: [...THERAPY_BY, 'self'] as const },
+    tech: { type: 'integer' as const },
+    skill_level: { type: 'integer' as const },
+    addiction: { type: 'string' as const, minLength: 1, maxLength: RECOVERY_LIMITS.name },
   },
   additionalProperties: false,
 };

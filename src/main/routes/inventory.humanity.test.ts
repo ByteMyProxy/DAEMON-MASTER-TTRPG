@@ -10,6 +10,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { SYN_MEDICAL } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
@@ -31,7 +32,7 @@ const baseCharacter = {
 
 beforeAll(() => {
   fs.mkdirSync(path.dirname(coreFile), { recursive: true });
-  fs.writeFileSync(coreFile, JSON.stringify({ cyberware: CYBERWARE }));
+  fs.writeFileSync(coreFile, JSON.stringify({ cyberware: CYBERWARE, 'medical-services': SYN_MEDICAL }));
   gameDataService.reloadGameData();
 });
 
@@ -136,7 +137,7 @@ describe('POST /api/inventory/:characterId/cyberware/:inventoryId/hl-roll (#292)
     const inst = await request(app).post(installUrl(ghost, uuidv4())).send({});
     expect(inst.status).toBe(404);
     expect(inst.body.error).toBe('Inventory item not found');
-    const th = await request(app).post(therapyUrl(ghost)).send({ kind: 'standard' });
+    const th = await request(app).post(therapyUrl(ghost)).send({ kind: 'standard', by: 'clinic' });
     expect(th.status).toBe(404);
     expect(th.body.error).toBe('Character not found');
   });
@@ -202,23 +203,23 @@ describe('POST .../install (#292, #546)', () => {
 describe('POST /api/inventory/:characterId/humanity/therapy (#292)', () => {
   it('validates kind, required keys, extra keys and the character UUID', async () => {
     const c = await createCharacter({ humanity: 20 });
-    for (const body of [{}, { kind: 'deluxe' }, { kind: 'standard', cost: 0 }]) {
+    for (const body of [{}, { kind: 'standard' }, { kind: 'deluxe', by: 'clinic' }, { kind: 'standard', by: 'clinic', cost: 0 }]) {
       expect((await request(app).post(therapyUrl(c)).send(body)).status).toBe(400);
     }
-    expect((await request(app).post(therapyUrl('not-a-uuid')).send({ kind: 'standard' })).status).toBe(400);
+    expect((await request(app).post(therapyUrl('not-a-uuid')).send({ kind: 'standard', by: 'clinic' })).status).toBe(400);
     expect(humanityOf(c)).toBe(20);
   });
 
   it('charges and restores', async () => {
     const c = await createCharacter({ humanity: 20 });
     raw().prepare('INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, 500, ?)').run(c, new Date().toISOString());
-    const res = await request(app).post(therapyUrl(c)).send({ kind: 'standard' });
+    const res = await request(app).post(therapyUrl(c)).send({ kind: 'standard', by: 'clinic' });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ kind: 'standard', cost: 500, balance: 0, max: 40 });
-    expect(res.body.humanity_after).toBeLessThanOrEqual(40);
-    expect(res.body.humanity_after).toBe(20 + res.body.restored);
+    expect(res.body).toMatchObject({ kind: 'standard', price: 420, balance: 80, hours: 0, humanity: { max: 40 } });
+    expect(res.body.humanity.after).toBeLessThanOrEqual(40);
+    expect(res.body.humanity.after).toBe(20 + res.body.humanity.restored);
     expect(res.body).not.toHaveProperty('campaignId');
-    expect(humanityOf(c)).toBe(res.body.humanity_after);
+    expect(humanityOf(c)).toBe(res.body.humanity.after);
   });
 });
 

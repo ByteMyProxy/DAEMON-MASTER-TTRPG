@@ -49,6 +49,9 @@ function readField(field: typeof SHEET_FIELDS[number], v: unknown): SheetFields[
   }
 }
 
+/** The addictions a stored character has, cleaned. */
+export const readAddictions = (data: object): string[] => (readField('addictions', ownValue(data, 'addictions')) as string[] | undefined) ?? [];
+
 /** Sets or clears every sheet field `from` has (own keys only); `exact` also clears the fields it lacks. */
 export function copySheetFields(from: object, to: object, exact: boolean): void {
   const target = to as Record<string, unknown>;

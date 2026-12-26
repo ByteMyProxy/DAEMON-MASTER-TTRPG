@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
-import { CATALOG_CATEGORIES, type CatalogCategory, type ItemRepairRow, type NetArchitectureRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
 import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -1113,6 +1113,22 @@ export class VectorizationService {
           `${r.category.replace(/_/g, ' ')}: DV${r.dv}, ${r.hours} hours${r.per_eb === undefined ? '' : ` for every ${r.per_eb}eb of its price`}`);
         const title = 'Repairing an item: DV and time by its Price Category';
         cats.push({ name: 'item-repair', items: lines.length === 0 ? [] : [{ id: 'gamedata:item-repair:all', text: [title, ...lines].join('\n'), name: title }] });
+      }
+
+      // medical-services (#556): one chunk per kind, a line per row
+      if (want('medical-services')) {
+        const rows = real('medical-services') as unknown as MedicalServiceRow[];
+        const line = (r: MedicalServiceRow): string => (r.kind === 'trauma' ? `${r.name}: Humanity Loss ${r.humanity_loss}. ${r.description}`
+          : `${r.name}: ${r.cost}eb${'venue' in r ? ` at a ${r.venue}` : ''}, or a Medtech's check against DV${r.dv}${'materials' in r ? ` with materials for ${r.materials}eb` : ''}`
+            + `${r.kind === 'therapy' && r.dice ? `; gives back ${r.dice} Humanity` : ''}${r.kind === 'bodysculpt' && r.humanity_loss ? `; Humanity Loss ${r.humanity_loss}` : ''}`);
+        const titles: Record<MedicalServiceKind, string> = {
+          therapy: 'Therapy: price, DV and effect', install: 'Installing cyberware: price and surgery DV by place',
+          bodysculpt: 'Bodysculpting: price, surgery DV and Humanity Loss', trauma: 'Mental trauma: Humanity Loss',
+        };
+        cats.push({ name: 'medical-services', items: MEDICAL_SERVICE_KINDS.flatMap((kind) => {
+          const lines = rows.filter((r) => r.kind === kind).map(line);
+          return lines.length === 0 ? [] : [{ id: `gamedata:medical-services:${kind}`, text: [titles[kind], ...lines].join('\n'), name: titles[kind] }];
+        }) });
       }
 
       return cats;

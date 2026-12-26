@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import { CLEAN_HOURS, RECOVERY_LIMITS } from '../rules/therapy.js';
 import { BRANCH_SCHEMA } from '../data/lifepathBranches.js';
 import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
 import { CREATION_METHODS } from '../data/creationMethods.js';
@@ -275,10 +276,17 @@ export const LibraryCharacterSchema = {
     lifestyle: { type: 'string' as const, maxLength: SHEET_LIMITS.text },
     rent_due_eb: { type: 'integer' as const, minimum: 0, maximum: SHEET_LIMITS.rent },
     hp_max_override: { type: 'integer' as const, minimum: 1, maximum: SHEET_LIMITS.hpMax },
-    lifepath_record: lifepathRecordSchema
+    lifepath_record: lifepathRecordSchema,
+    // #556: server-owned, a client value is ignored
+    addiction_recovery: {
+      type: 'array' as const, maxItems: RECOVERY_LIMITS.entries, items: {
+        type: 'object' as const, required: ['name', 'hours_left'] as const, additionalProperties: false,
+        properties: { name: { type: 'string' as const, maxLength: RECOVERY_LIMITS.name }, hours_left: { type: 'integer' as const, minimum: 1, maximum: CLEAN_HOURS } }
+      }
+    }
   },
   additionalProperties: false,
-  maxProperties: 38
+  maxProperties: 39
 };
 
 /** Body of `PATCH /api/characters/:id/sheet` (#487): at least one sheet field; null clears it. */

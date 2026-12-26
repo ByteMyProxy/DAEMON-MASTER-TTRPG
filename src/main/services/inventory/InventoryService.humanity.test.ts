@@ -27,6 +27,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { InventoryService, type InventoryItem } from './InventoryService.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { SYN_MEDICAL } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { installAverage } from './__fixtures__/installAverage.js';
 
 const CW = { cost: 100, install: 'clinic' };
@@ -55,7 +56,7 @@ let svc: InventoryService;
 
 function makeService(cyberware: unknown[]): InventoryService {
   const expansionsDir = fs.mkdtempSync(path.join(root, 'expansions-'));
-  fs.writeFileSync(path.join(expansionsDir, 'cyberpunk-red.json'), JSON.stringify({ cyberware }));
+  fs.writeFileSync(path.join(expansionsDir, 'cyberpunk-red.json'), JSON.stringify({ cyberware, 'medical-services': SYN_MEDICAL }));
   gds = new GameDataService(undefined, { expansionsDir });
   gds.init();
   return new InventoryService(db, gds, { rng, now: () => clock });
@@ -561,39 +562,41 @@ describe('checkout strips server-only keys (#292, S4)', () => {
   });
 });
 
-describe('humanityTherapy (#292, Core p.920)', () => {
+describe('therapy at a clinic (#292, #556)', () => {
+  // SYN_MEDICAL: standard 420eb, 3d6; extreme 930eb, 5d6
+  const clinic = (c: string, kind: 'standard' | 'extreme') => svc.prepareTherapy(c, { kind, by: 'clinic' })();
   const txns = (c: string) => raw().prepare('SELECT type, amount, description FROM character_transactions WHERE character_id = ?').all(c) as Array<{ type: string; amount: number; description: string }>;
 
-  it('standard therapy restores 2d6 capped at the maximum and charges 500eb', () => {
+  it('standard therapy restores the dice of the catalog, capped at the maximum, and charges its price', () => {
     const c = insertCharacter({ humanity: 25 });
     insertCw(c, { name: 'Neural Link', equipped: 1 });
     insertCw(c, { name: 'Hidden Holster', equipped: 1 });
     insertCw(c, { name: 'Grafted Muscle', equipped: 1 });
     setBalance(c, 600);
-    queue = [6, 6];
-    const res = svc.humanityTherapy(c, 'standard');
-    expect(res).toMatchObject({ kind: 'standard', cost: 500, dice: [6, 6], rolled: 12, restored: 7, humanity_before: 25, humanity_after: 32, max: 32, balance: 100 });
+    queue = [6, 6, 1];
+    const res = clinic(c, 'standard');
+    expect(res).toMatchObject({ kind: 'standard', by: 'clinic', price: 420, check: null, success: true, hours: 0, balance: 180, humanity: { dice: [6, 6, 1], rolled: 13, restored: 7, before: 25, after: 32, max: 32 } });
     expect(humanityOf(c)).toBe(32);
-    expect(balanceOf(c)).toBe(100);
-    expect(txns(c)).toEqual([{ type: 'adjustment', amount: -500, description: 'Humanity therapy (standard)' }]);
+    expect(balanceOf(c)).toBe(180);
+    expect(txns(c)).toEqual([{ type: 'adjustment', amount: -420, description: 'Therapy (Standard Humanity Loss)' }]);
   });
 
-  it('extreme therapy restores 4d6 and charges 1000eb', () => {
+  it('extreme therapy has its own price and dice', () => {
     const c = insertCharacter({ humanity: 10 });
     setBalance(c, 1000);
-    queue = [1, 2, 3, 4];
-    const res = svc.humanityTherapy(c, 'extreme');
-    expect(res).toMatchObject({ kind: 'extreme', cost: 1000, rolled: 10, humanity_after: 20, max: 40, balance: 0 });
-    expect(humanityOf(c)).toBe(20);
-    expect(balanceOf(c)).toBe(0);
+    queue = [1, 2, 3, 4, 1];
+    const res = clinic(c, 'extreme');
+    expect(res).toMatchObject({ kind: 'extreme', price: 930, balance: 70, humanity: { rolled: 11, after: 21, max: 40 } });
+    expect(humanityOf(c)).toBe(21);
+    expect(balanceOf(c)).toBe(70);
   });
 
   it('maximum uses the catalog classification, not client-written row fields', () => {
     const c = insertCharacter({ humanity: 30 });
     insertCw(c, { name: 'Grafted Muscle', data: { name: 'Grafted Muscle', type: 'cyberoptics', humanity_cost: 0, active: true }, equipped: 1 });
     setBalance(c, 500);
-    queue = [6, 6];
-    expect(svc.humanityTherapy(c, 'standard')).toMatchObject({ max: 36, humanity_after: 36 });
+    queue = [6, 6, 6];
+    expect(clinic(c, 'standard')).toMatchObject({ humanity: { max: 36, after: 36 } });
   });
 
   it('an equipped but inactive piece still lowers the maximum', () => {
@@ -601,17 +604,17 @@ describe('humanityTherapy (#292, Core p.920)', () => {
     insertCw(c, { name: 'Virtuality', equipped: 1, slot: 'left' });
     insertCw(c, { name: 'Hidden Holster', equipped: 0 });
     setBalance(c, 500);
-    queue = [6, 6];
-    expect(svc.humanityTherapy(c, 'standard')).toMatchObject({ max: 38, humanity_after: 38, restored: 8 });
+    queue = [6, 6, 6];
+    expect(clinic(c, 'standard')).toMatchObject({ humanity: { max: 38, after: 38, restored: 8 } });
   });
 
   it('rejects insufficient funds without rolling', () => {
     const c = insertCharacter({ humanity: 30 });
-    setBalance(c, 499);
-    expect(() => svc.humanityTherapy(c, 'standard')).toThrow('Insufficient funds');
+    setBalance(c, 419);
+    expect(() => clinic(c, 'standard')).toThrow('Insufficient funds');
     expect(rng).not.toHaveBeenCalled();
     expect(humanityOf(c)).toBe(30);
-    expect(balanceOf(c)).toBe(499);
+    expect(balanceOf(c)).toBe(419);
   });
 
   it('rejects therapy at maximum', () => {
@@ -620,7 +623,7 @@ describe('humanityTherapy (#292, Core p.920)', () => {
     insertCw(c, { name: 'Hidden Holster', equipped: 1 });
     insertCw(c, { name: 'Grafted Muscle', equipped: 1 });
     setBalance(c, 600);
-    expect(() => svc.humanityTherapy(c, 'standard')).toThrow('Humanity is already at its maximum');
+    expect(() => clinic(c, 'standard')).toThrow('Humanity is already at its maximum');
     expect(balanceOf(c)).toBe(600);
     expect(txns(c)).toHaveLength(0);
     expect(rng).not.toHaveBeenCalled();
@@ -629,7 +632,7 @@ describe('humanityTherapy (#292, Core p.920)', () => {
   it('reports the maximum before insufficient funds (same order as the client)', () => {
     const c = insertCharacter({ humanity: 40 });
     setBalance(c, 100);
-    expect(() => svc.humanityTherapy(c, 'standard')).toThrow('Humanity is already at its maximum');
+    expect(() => clinic(c, 'standard')).toThrow('Humanity is already at its maximum');
     expect(balanceOf(c)).toBe(100);
     expect(txns(c)).toHaveLength(0);
     expect(rng).not.toHaveBeenCalled();
@@ -640,8 +643,8 @@ describe('humanityTherapy (#292, Core p.920)', () => {
     setBalance(c, 600);
     const before = charData(c);
     const ghost = uuidv4();
-    expect(() => svc.humanityTherapy(ghost, 'standard')).toThrow(NotFoundError);
-    expect(() => svc.humanityTherapy(ghost, 'standard')).toThrow('Character not found');
+    expect(() => clinic(ghost, 'standard')).toThrow(NotFoundError);
+    expect(() => clinic(ghost, 'standard')).toThrow('Character not found');
     expect(rng).not.toHaveBeenCalled();
     expect(balanceOf(ghost)).toBeUndefined();
     expect(txns(ghost)).toHaveLength(0);

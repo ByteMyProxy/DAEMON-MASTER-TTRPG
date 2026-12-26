@@ -406,6 +406,30 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **Precedence**: the first source per `category` wins.
 - **Existing installs**: `UPGRADE_VERSION` 15 re-extracts this category for the Core Rulebook when its file has no `item-repair` metadata entry (no LLM call).
 
+## Medical Services (`medical-services`, extracted, #556)
+
+**No rows ship.** The four medical tables of the Core Rulebook (PDF p.227-232: therapy, cyberware installation, bodysculpting, and what trauma costs in Humanity) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getMedicalServices()` in `GameDataService` (server) and `GameDataLoader` (renderer).
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `name` | string | Yes | As printed, with the kind of therapy, venue or sculpting |
+| `kind` | string | Yes | `therapy`, `install`, `bodysculpt` or `trauma` |
+| `therapy` | string | therapy | `addiction`, `standard` or `extreme` |
+| `venue` | string | install, bodysculpt | `mall`, `clinic` or `hospital` |
+| `sculpt` | string | bodysculpt | `standard` or `exotic` |
+| `dv` | integer | all but trauma | DV of the Medtech's check |
+| `cost` | number | all but trauma | Price of the bought service |
+| `materials` | number | therapy, bodysculpt | What a Medtech who does it needs |
+| `dice` | string | standard and extreme therapy | Humanity it gives back, `Nd6` |
+| `humanity_loss` | string | trauma, exotic sculpting | `Nd6` |
+| `description` | string | trauma | The printed examples |
+| `source` | string | No | Set by `GameDataService` at load |
+
+- **No LLM**: `parseMedicalTables` (`src/main/services/medicalTables.ts`) takes each table by its header; a table with an unclear row is left out whole.
+- **Completeness (Core only)**: fewer than 12 rows gives `status: suspicious`.
+- **Precedence**: the first source per `kind` and name wins (therapy: per `therapy`).
+- **Existing installs**: `UPGRADE_VERSION` 19 re-extracts this category for the Core Rulebook when its file has no `medical-services` metadata entry (no LLM call).
+
 ---
 
 ## Usage in Production
@@ -425,7 +449,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture` and `item-repair`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair` and `medical-services`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

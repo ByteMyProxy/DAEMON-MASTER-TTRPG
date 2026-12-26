@@ -1,3 +1,6 @@
+import type { TherapyBy } from '../rules/therapy.js';
+import type { SkillRollResponse } from './combat.js';
+import type { TherapyKind } from './gamedata.js';
 import type { CyberpsychosisTier, HlChoice } from '../rules/humanity.js';
 
 /** `POST .../cyberware/:inventoryId/hl-roll` answer (#292). `needs_choice` false: a fixed Humanity Loss, or one paid before (0, #546), so nothing is rolled. */
@@ -21,17 +24,20 @@ export interface HlInstallSummary {
   tier_after: CyberpsychosisTier;
 }
 
-export type TherapyKind = 'standard' | 'extreme';
-
-/** `POST .../humanity/therapy` answer (#292). */
-export interface HumanityTherapyResult {
+/** `POST .../humanity/therapy` answer (#292, #556). */
+export interface TherapyResult {
   kind: TherapyKind;
-  cost: number;
-  dice: number[];
-  rolled: number;
-  restored: number;
-  humanity_before: number;
-  humanity_after: number;
-  max: number;
+  by: TherapyBy;
+  /** What was paid: the clinic's price, or the Medtech's materials. */
+  price: number;
   balance: number;
+  /** The Medtech's roll; null at a clinic, whose service works. */
+  check: (SkillRollResponse & { dv: number }) | null;
+  success: boolean;
+  /** Hours that passed in the campaign; 0 without one. */
+  hours: number;
+  /** What a successful Humanity therapy gave back. */
+  humanity?: { dice: number[]; rolled: number; restored: number; before: number; after: number; max: number };
+  /** The addiction a successful therapy ended. */
+  addiction?: string;
 }

@@ -4,9 +4,8 @@
  * - HL is preset at character creation; afterwards it is "determined by the dice in parentheses" (Core, cyberware
  *   intro). The preset equals the dice average (owner clarification) and is for creation only (#546).
  *   Older install records may still say `average`.
- * - EMP = tens digit of Humanity (Core PDF p.212); cyberpsychosis tiers on EMP (p.937).
- * - Therapy: standard 500eb 2d6, extreme 1000eb 4d6; maximum Humanity -2 per installed piece with HL > 0,
- *   -4 per borgware piece (p.920).
+ * - EMP = tens digit of Humanity (Core PDF p.80-81); cyberpsychosis tiers on EMP (p.233).
+ * - Maximum Humanity -2 per installed piece with HL > 0, -4 per borgware piece (p.230). Therapy: `therapy.ts`.
  */
 import { defaultRng, rollDice, type RngFn } from '../dice/index.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
@@ -215,11 +214,6 @@ export function cyberpsychosisTier(humanity: number): CyberpsychosisTier {
   if (emp === 1) return 'borderline_cyberpsychosis';
   return humanity < 0 ? 'extreme' : 'cyberpsychosis';
 }
-
-export const THERAPY: { readonly standard: { cost: 500; dice: HlDice }; readonly extreme: { cost: 1000; dice: HlDice } } = {
-  standard: { cost: 500, dice: { count: 2, sides: 6, divisor: 1 } },
-  extreme: { cost: 1000, dice: { count: 4, sides: 6, divisor: 1 } },
-};
 
 /** Restore `rolled` Humanity, capped at the maximum; never lowers the current value. */
 export function therapyResult(current: number, max: number, rolled: number): { after: number; restored: number } {

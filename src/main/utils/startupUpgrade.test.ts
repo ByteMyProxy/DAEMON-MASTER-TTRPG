@@ -26,7 +26,7 @@ function cleanFile(meta: Record<string, unknown> = {}, extra: Record<string, unk
   return {
     extraction_metadata: {
       weapons: { status: 'success', count: 1 }, lifepath: { status: 'success', count: 0 },
-      'situational-modifiers': { status: 'success', count: 0 }, 'role-templates': { status: 'success', count: 0 }, 'net-architecture': { status: 'success', count: 0 }, 'item-repair': { status: 'success', count: 0 },
+      'situational-modifiers': { status: 'success', count: 0 }, 'role-templates': { status: 'success', count: 0 }, 'net-architecture': { status: 'success', count: 0 }, 'item-repair': { status: 'success', count: 0 }, 'medical-services': { status: 'success', count: 0 },
       extracted_at: '2026-11-28T00:00:00.000Z', normalization_version: NORM, ...meta,
     },
     weapons: [{ name: 'Heavy Pistol', cost: 100 }],
@@ -231,7 +231,7 @@ describe('upgradeCategories (#358)', () => {
     // the only lifepath-like key sits under __proto__ (an own data property after JSON.parse): it must not count
     const proto = JSON.parse('{"extraction_metadata": {"__proto__": {"lifepath": {"status":"success","count":0}}}, "weapons": []}');
     // (#468: a Core file with no own situational-modifiers entry needs that category too)
-    expect(upgradeCategories(proto, UPGRADE, CORE)).toEqual(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair']);
+    expect(upgradeCategories(proto, UPGRADE, CORE)).toEqual(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services']);
     // a category that is not an array is a shape readExpansionSnapshot rejects: never work
     expect(upgradeCategories({ ...withoutLifepath(), weapons: { name: 'x' } }, UPGRADE, CORE)).toEqual([]);
   });

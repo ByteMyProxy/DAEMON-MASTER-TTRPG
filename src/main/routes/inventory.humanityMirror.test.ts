@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { app, db, gameDataService, campaignManager } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { SYN_MEDICAL } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import { postInstallAverage } from '../services/inventory/__fixtures__/installAverage.js';
 
@@ -29,7 +30,7 @@ const baseCharacter = {
 
 beforeAll(() => {
   fs.mkdirSync(path.dirname(coreFile), { recursive: true });
-  fs.writeFileSync(coreFile, JSON.stringify({ cyberware: CYBERWARE }));
+  fs.writeFileSync(coreFile, JSON.stringify({ cyberware: CYBERWARE, 'medical-services': SYN_MEDICAL }));
   gameDataService.reloadGameData();
 });
 
@@ -102,10 +103,10 @@ describe('campaign character mirror (#292)', () => {
   it('therapy mirrors too', async () => {
     const { campaignId, rowId } = await campaignWithCharacter(20);
     raw().prepare('INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, 500, ?)').run(rowId, new Date().toISOString());
-    const res = await request(app).post(`/api/inventory/${rowId}/humanity/therapy`).send({ kind: 'standard' });
+    const res = await request(app).post(`/api/inventory/${rowId}/humanity/therapy`).send({ kind: 'standard', by: 'clinic' });
     expect(res.status).toBe(200);
-    expect(res.body.humanity_after).toBeGreaterThan(20);
-    expect(dataHumanity(rowId)).toBe(res.body.humanity_after);
-    expect(wsHumanity(campaignId)).toBe(res.body.humanity_after);
+    expect(res.body.humanity.after).toBeGreaterThan(20);
+    expect(dataHumanity(rowId)).toBe(res.body.humanity.after);
+    expect(wsHumanity(campaignId)).toBe(res.body.humanity.after);
   });
 });

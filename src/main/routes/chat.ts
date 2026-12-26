@@ -1,3 +1,4 @@
+import { recoveryView } from '../../shared/rules/therapy.js';
 import { activeRunners, iceQueue, isBurning, isLocked, passwordCloses, unrolledRunners } from '../../shared/netrunning/rules.js';
 import { DEFAULT_NET_RATING, type NetrunState } from '../../shared/types/netrun.js';
 import { Router, Request, Response, NextFunction } from 'express';
@@ -381,11 +382,16 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ? { active: false, status_effects: netrunState!.status_effects.filter((e) => e.type === 'cyberdeck_fire') } // #569
       : null;
     // #568: what happened in a run that ended since the GM last spoke, once
-    const lastGm = history.filter((m) => m.role === 'assistant').at(-1);
-    const netrunEnded = netrunState && !netrunState.active && lastGm
-      ? await svc.netrunningService.endedSince(campaignId, netrunState, lastGm.created_at).catch(() => null)
+    // (in any session: a new one brings nothing up again; from the message they answered, so nothing is missed while they write).
+    // The time of that answer first, in its own step: a campaign can have thousands of messages.
+    const lastSpoke = (svc.db.getDatabase().prepare(`
+      SELECT COALESCE((SELECT MAX(p.created_at) FROM messages p WHERE p.campaign_id = @id AND p.role = 'player' AND p.created_at <= a.at), a.at) AS at
+      FROM (SELECT MAX(created_at) AS at FROM messages WHERE campaign_id = @id AND role = 'assistant') a`).get({ id: campaignId }) as { at: string | null }).at ?? undefined;
+    const netrunEnded = netrunState && !netrunState.active && lastSpoke
+      ? await svc.netrunningService.endedSince(campaignId, netrunState, lastSpoke).catch(() => null)
       : null;
     const repairs = svc.combatService.repairsForGM(campaignId); // #495
+    const therapy = await svc.combatService.therapyForGM(campaignId, lastSpoke).catch(() => undefined); // #556: once
     // NPC context injection — inject compact summaries for AI GM awareness
     let npcContext: NpcGMSummary[] = [];
     try {
@@ -503,6 +509,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         lifepath_record: lifepathForGM(character.lifepath_record),
         // #570: rebuilt the same way (undefined: no key)
         timed_penalties: timedPenaltiesForGM(character.timed_penalties),
+        // #556: the drugs the character got clean of within a year (undefined: no key)
+        addiction_recovery: recoveryView(character.addiction_recovery),
         // #548: what the character's Speedware does now (undefined: no key)
         speedware: speedware ?? undefined,
         // #549: what the cyberware adds to Skills (undefined: no key)
@@ -524,6 +532,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(netrunEnded                   ? { netrun_ended: netrunEnded }      : {}),
       ...(defenses.length > 0           ? { defenses }                       : {}),
       ...(repairs.length > 0            ? { repairs }                        : {}),
+      ...(therapy                       ? { therapy }                        : {}),
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
       ...(beatChart                    ? { beat_chart: beatChart }           : {}),

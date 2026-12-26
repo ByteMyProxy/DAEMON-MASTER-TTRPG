@@ -23,7 +23,7 @@ import { GameDataService } from '../GameDataService.js';
 import { InventoryService, type InventoryItem } from './InventoryService.js';
 import { AppError, NotFoundError, ValidationError } from '../../../shared/errors.js';
 import { REPAIR_ERRORS } from '../../../shared/data/itemRepair.js';
-import { SYN_ITEM_REPAIR } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_ITEM_REPAIR, SYN_MEDICAL } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { makeCyberwareLookup, readCyberware } from '../../../shared/data/cyberwareInstall.js';
 import { installAverage } from './__fixtures__/installAverage.js';
 
@@ -52,7 +52,7 @@ let svc: InventoryService;
 
 function makeService(cyberware: unknown[]): InventoryService {
   const expansionsDir = fs.mkdtempSync(path.join(root, 'expansions-'));
-  fs.writeFileSync(path.join(expansionsDir, 'cyberpunk-red.json'), JSON.stringify({ cyberware, 'item-repair': SYN_ITEM_REPAIR }));
+  fs.writeFileSync(path.join(expansionsDir, 'cyberpunk-red.json'), JSON.stringify({ cyberware, 'item-repair': SYN_ITEM_REPAIR, 'medical-services': SYN_MEDICAL }));
   const gds = new GameDataService(undefined, { expansionsDir });
   gds.init();
   return new InventoryService(db, gds, { rng, now: () => T0 });
@@ -418,8 +418,8 @@ describe('replaceWithMedicalGrade (#293, Core p.893/p.925)', () => {
     const { eyeL } = eyeSet(c);
     svc.markCyberwareDestroyed(c, eyeL);
     svc.replaceWithMedicalGrade(c, eyeL);
-    queue = [6, 6];
-    expect(svc.humanityTherapy(c, 'standard')).toMatchObject({ humanity_after: 36, max: 36 });
+    queue = [6, 6, 6];
+    expect(svc.prepareTherapy(c, { kind: 'standard', by: 'clinic' })()).toMatchObject({ humanity: { after: 36, max: 36 } });
   });
 
   it('rejects a row that is not destroyed (also the double-click case) without charging', () => {
@@ -525,8 +525,8 @@ describe('replaceWithMedicalGrade (#293, Core p.893/p.925)', () => {
     insertRow(c2, { row: CYBEREYE, equipped: 1, slot: 'left' });
     insertRow(c2, { row: CYBEREYE, equipped: 1, slot: 'right' });
     insertRow(c2, { row: NEURAL_LINK, equipped: 1, extra: { medical_grade: true } });
-    queue = [6, 6];
-    expect(svc.humanityTherapy(c2, 'standard')).toMatchObject({ humanity_after: 34, max: 34 });
+    queue = [6, 6, 6];
+    expect(svc.prepareTherapy(c2, { kind: 'standard', by: 'clinic' })()).toMatchObject({ humanity: { after: 34, max: 34 } });
   });
 });
 

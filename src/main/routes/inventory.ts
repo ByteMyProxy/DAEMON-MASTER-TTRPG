@@ -1,3 +1,4 @@
+import { therapyOrderProblem, type TherapyOrder } from '../../shared/rules/therapy.js';
 import type { Side } from '../../shared/data/cyberwareMounts.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError } from '../../shared/errors.js';
@@ -221,18 +222,21 @@ router.post('/:characterId/programs/:inventoryId/uninstall', (req: Request, res:
   } catch (error) { next(error); }
 });
 
-// POST /api/inventory/:characterId/humanity/therapy — Humanity Loss therapy (#292, Core p.920)
+// POST /api/inventory/:characterId/humanity/therapy — therapy at a clinic or by another Medtech (#292, #556, Core PDF p.230-231)
 router.post('/:characterId/humanity/therapy', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!validateHumanityTherapy(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateHumanityTherapy.errors));
     }
-    const { kind } = req.body as { kind: 'standard' | 'extreme' };
-    const svc = (req as ServiceRequest).services;
-    const { campaignId, ...result } = svc.inventoryService.humanityTherapy(req.params.characterId, kind);
-    await mirrorSheet(svc, campaignId);
-    res.json(result);
+    const problem = therapyOrderProblem(req.body);
+    if (problem) throw new ValidationError(problem);
+    const order = req.body as TherapyOrder;
+    const { inventoryService, combatService } = (req as ServiceRequest).services;
+    const campaignId = inventoryService.campaignOf(req.params.characterId);
+    res.json(campaignId === null
+      ? inventoryService.prepareTherapy(req.params.characterId, order)() // nothing keeps time outside a campaign
+      : await combatService.therapy(campaignId, req.params.characterId, order));
   } catch (error) { next(error); }
 });
 
