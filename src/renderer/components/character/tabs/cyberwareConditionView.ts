@@ -23,6 +23,9 @@ export const DESTROYED_INSTALL_TITLE = 'Repair this cyberware before installing 
 export const MEDICAL_GRADE_BUTTON = `Replace with medical-grade (${MEDICAL_GRADE_COST}eb)`;
 export const MEDICAL_GRADE_BADGE = 'Medical-grade (no slots, no HL)';
 export const DESTROYED_BADGE = 'Destroyed';
+export const SHORTED_BADGE = 'Shorted out';
+export const SHORT_OUT_TITLE = 'The GM chose this piece for an EMP: it does not work for 1 minute (20 Rounds in a fight)';
+export const WORKS_AGAIN_TITLE = 'Ends the outage now. It also ends after its Rounds, with the fight, or when an hour passes';
 
 /** "needs <prerequisites>" from the derived rules (#477), never the raw `requires` text. */
 function needsText(s: CyberwareState): string {
@@ -63,11 +66,12 @@ export function inactiveLabel(s: CyberwareState, parentDestroyed = false): strin
     case 'needs_pair': return 'inactive: needs pair';
     case 'invalid_placement': return 'inactive: invalid placement';
     case 'destroyed': return 'inactive: destroyed';
+    case 'shorted': return 'inactive: shorted out';
     case 'cross_slot_missing': return `inactive: needs ${(s.rules.cross_slots ?? []).join(', ')}`;
     case 'parent_not_working':
       if (parentDestroyed) return 'inactive: foundation destroyed';
-      if (s.carrierId !== null) return s.rules.foundational ? 'inactive: its mount is destroyed' : 'inactive: its extra slot is destroyed';
-      return needsText(s);
+      if (s.carrierId !== null) return s.rules.foundational ? 'inactive: its mount does not work' : 'inactive: its extra slot does not work';
+      return 'inactive: its foundation does not work';
     default: return needsText(s);
   }
 }

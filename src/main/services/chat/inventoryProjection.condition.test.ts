@@ -43,6 +43,14 @@ describe('projectInventoryForGM destroyed / medical-grade (#293)', () => {
     expect(p).toEqual({ ...BASE, item_name: 'Cybereye', equipped: false, condition: 'destroyed' });
   });
 
+  it('a shorted eye and its options (#555), installed or not', () => {
+    const [eyeL, , , , microL] = projectInventoryForGM(eyeRows({ eyeL: '{"shorted":{}}' }), lookup);
+    expect(eyeL).toEqual({ ...BASE, item_name: 'Cybereye', equipped: false, inactive: true, inactive_reason: 'shorted', condition: 'shorted out' });
+    expect(microL.inactive_reason).toBe('parent_not_working');
+    const [loose] = projectInventoryForGM([cw('eye-x', 'Cybereye', null, '{"shorted":{}}', 0)], lookup);
+    expect(loose).toEqual({ ...BASE, item_name: 'Cybereye', equipped: false, condition: 'shorted out' });
+  });
+
   it('a medical-grade installed eye is working and labelled', () => {
     const [p] = projectInventoryForGM([cw('eye-l', 'Cybereye', 'left', '{"medical_grade":true}')], lookup);
     expect(p).toEqual({ ...BASE, item_name: 'Cybereye', equipped: true, condition: 'medical_grade' });

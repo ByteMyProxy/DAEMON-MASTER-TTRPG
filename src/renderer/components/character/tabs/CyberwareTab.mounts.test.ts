@@ -79,7 +79,7 @@ describe('CyberwareTab: mounts', () => {
 
   it('an arm on a destroyed mount says so', async () => {
     await show(row('m', '[EXAMPLE] Arm Mount', null, { destroyed: true }), row('ll', 'Cyberarm', 'lower-left'));
-    expect(container.textContent).toContain('inactive: its mount is destroyed');
+    expect(container.textContent).toContain('inactive: its mount does not work');
   });
 
   it('a loose arm whose mount is gone can only be taken apart', async () => {

@@ -86,7 +86,7 @@ describe('inactiveLabel', () => {
     const rows = [row('eye-l', 'Cybereye', 1, 'left', D), row('micro-l', 'MicroOptics', 1, 'left')];
     expect(inactiveLabel(stateOf(rows, 'eye-l'))).toBe('inactive: destroyed');
     expect(inactiveLabel(stateOf(rows, 'micro-l'), true)).toBe('inactive: foundation destroyed');
-    expect(inactiveLabel(stateOf(rows, 'micro-l'), false)).toBe('inactive: needs Cybereye');
+    expect(inactiveLabel(stateOf(rows, 'micro-l'), false)).toBe('inactive: its foundation does not work');
   });
 
   it('working and uninstalled rows have no label', () => {

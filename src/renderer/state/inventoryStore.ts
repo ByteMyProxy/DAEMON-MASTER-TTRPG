@@ -90,6 +90,8 @@ interface InventoryState {
   uninstallCyberware: (characterId: string, inventoryId: string) => Promise<void>;
   /** Marks one cyberware row destroyed (#293); refetches the inventory afterwards. */
   destroyCyberware: (characterId: string, inventoryId: string) => Promise<CyberwareDestroyResult>;
+  /** #555: one piece is out of order after an EMP (`on`), or works again; refetches the inventory afterwards. */
+  setShorted: (characterId: string, inventoryId: string, on: boolean) => Promise<void>;
   /** 50eb medical-grade replacement of a destroyed installed Cybereye/Cyberarm/Cyberleg (#293); refetches inventory and balance. */
   replaceWithMedicalGrade: (characterId: string, inventoryId: string) => Promise<MedicalGradeResult>;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
@@ -352,6 +354,16 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     }
     await reread(characterId);
     return res;
+  },
+
+  setShorted: async (characterId: string, inventoryId: string, on: boolean) => {
+    try {
+      await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/shorted`, { on });
+    } catch (err) {
+      console.error('[inventoryStore] setShorted:', err);
+      throw err;
+    }
+    await reread(characterId);
   },
 
   replaceWithMedicalGrade: async (characterId: string, inventoryId: string) => {

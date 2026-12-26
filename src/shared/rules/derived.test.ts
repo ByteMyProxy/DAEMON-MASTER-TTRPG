@@ -70,7 +70,7 @@ describe('derivedVitals', () => {
     expect(at({ BODY: 6, WILL: 5 }, { hp_max_override: 55 })).toEqual({ hpMax: 55, deathSave: 6 });
     for (const bad of [0, 111, 1.5, '55', null]) expect(at({ BODY: 6, WILL: 5 }, { hp_max_override: bad }).hpMax).toBe(40);
   });
-  it('a destroyed implant keeps the HP and drops the Death Save (FAQ p.20)', () => {
+  it('a destroyed implant keeps the HP and drops the Death Save (FAQ p.6)', () => {
     expect(derivedVitals({ stats: { BODY: 8, WILL: 6 } }, { hp: [{ kind: 'set', value: 12 }], working: [] })).toEqual({ hpMax: 55, deathSave: 8 });
   });
 });

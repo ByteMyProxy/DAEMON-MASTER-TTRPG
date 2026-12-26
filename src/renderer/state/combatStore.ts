@@ -13,6 +13,7 @@ import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { npcDamageBody } from '@/lib/damageText';
 import type { DamageTarget } from '@/lib/damageText';
 import { isOtherCampaign, onCampaignChange } from './activeCampaign';
+import { refreshInventoryOf } from './inventoryStore';
 
 export type CombatActionResult =
   | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult;
@@ -205,7 +206,12 @@ export const useCombatStore = create<CombatState>((set, get) => {
     set({ loading: true, error: null, ...(stale ? { status: null, statusFor: null } : {}) });
     try {
       const status = await apiClient.get<CombatStatus>(`/api/game/combat-status/${encodeURIComponent(campaignId)}`);
+      const { status: before, statusFor } = get();
       set(isOtherCampaign(campaignId) ? { loading: false } : { status, statusFor: campaignId, loading: false });
+      // #555: an outage ended with a Round or the fight: the rows say it too, so an open sheet reads them again
+      if (get().status === status && before && statusFor === campaignId && JSON.stringify(before.shorted) !== JSON.stringify(status.shorted)) {
+        void refreshInventoryOf(status.inventory_character_id);
+      }
     } catch (err) {
       set({ loading: false });
       fail(campaignId, err, 'Failed to load combat status');

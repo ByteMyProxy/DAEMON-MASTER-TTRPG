@@ -29,6 +29,7 @@ import { FireNotice } from '@/components/netrunning/FireNotice';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { DefenseAttack } from '@/components/combat/DefenseAttack';
 import { SpeedwareLine } from '@/components/combat/SpeedwareLine';
+import { ShortedLine } from '@/components/combat/ShortedLine';
 import { RepairPanel } from '@/components/combat/RepairPanel';
 import { ReplacementPicker } from '@/components/combat/ReplacementPicker';
 import { DefensePanel } from '@/components/netrunning/DefensePanel';
@@ -1290,6 +1291,7 @@ export function InitiativeTracker({
           <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} />
           {rollBlocker && <span className="text-xs text-muted-foreground">{rollBlocker}</span>}
         </div>
+        {campaignId && <ShortedLine campaignId={campaignId} />}
         {campaignId && <SpeedwareLine key={campaignId} campaignId={campaignId} rolled={player != null && player.initiative !== null} />}
 
         <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) resetDialog(); setDialogOpen(open); }}>

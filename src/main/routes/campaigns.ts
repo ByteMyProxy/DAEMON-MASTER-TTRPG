@@ -167,8 +167,10 @@ router.post(
       if (typeof exported.death_save === 'number') {
         const body = exported.stats?.BODY;
         const rowId = svc.campaignManager.getCampaignCharacterId(campaignId);
-        const effects = rowId ? svc.inventoryService.bodyEffects(rowId).working : [];
-        if (typeof body === 'number') exported.death_save = Math.min(exported.death_save, effectiveBody(body, effects));
+        // #555: nothing is shorted out in the copy, so an outage does not lower its Death Save either
+        const effects = rowId ? svc.inventoryService.bodyEffectsUnshorted(rowId).working : [];
+        const out = rowId !== null && svc.inventoryService.getShorted(rowId).length > 0;
+        if (typeof body === 'number') exported.death_save = out ? effectiveBody(body, effects) : Math.min(exported.death_save, effectiveBody(body, effects));
         exported.death_save = Math.min(exported.death_save, 20);
       }
 

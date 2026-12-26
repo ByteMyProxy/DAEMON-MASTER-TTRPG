@@ -163,6 +163,8 @@ export const validateCoat = ajv.compile({
   additionalProperties: false,
   properties: { on: { type: 'boolean' } },
 });
+/** #555: shorted out, or working again. */
+export const validateShorted = validateCoat;
 /** #567: install on this deck (its inventory row id). */
 export const validateDeckInstall = ajv.compile({
   type: 'object',

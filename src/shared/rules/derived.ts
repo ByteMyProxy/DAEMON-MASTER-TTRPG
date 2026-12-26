@@ -6,7 +6,7 @@
  * - Seriously Wounded threshold (p.80): half the maximum, rounded up; the state applies below it (p.187).
  * - Death Save (p.80): BODY.
  * - Cyberware that raises BODY for good also moves the maximum HP and the Death Save (p.366, p.368). A frame that is
- *   put out of action lowers BODY and the Death Save until it works again, but not the HP (FAQ p.20).
+ *   put out of action lowers BODY and the Death Save until it works again, but not the HP (FAQ p.6).
  */
 import { ownValue } from '../utils/rawObject.js';
 
@@ -24,7 +24,7 @@ export interface BodyEffect {
   cap?: number;
 }
 
-/** The effects of a character's installed pieces: `hp` counts one that is destroyed, `working` does not (FAQ p.20). */
+/** The effects of a character's installed pieces: `hp` counts one that is destroyed or shorted out, `working` does not (FAQ p.6). */
 export interface BodyEffects {
   hp: readonly BodyEffect[];
   working: readonly BodyEffect[];

@@ -1,7 +1,7 @@
 import { MOUNT_ERRORS, sideText } from '../../../shared/data/cyberwareMounts.js';
 import { v4 as uuidv4 } from 'uuid';
 import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
-import { SPEEDWARE_LIMIT_TEXT, type Speedware } from '../../../shared/data/speedware.js';
+import { SPEEDWARE_LIMIT_TEXT, type Fight, type Speedware } from '../../../shared/data/speedware.js';
 import { attackGear, type AttackGear } from '../../../shared/data/attackGear.js';
 import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
 import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
@@ -32,7 +32,7 @@ import {
 import { assertPurchasable } from '../../../shared/data/vehicles.js';
 import {
   CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, isMedicalGradeFoundation,
-  REPLACEMENT_ERRORS, isMedicalGradeRow, lostPartHasSide, readCyberwareCondition,
+  REPLACEMENT_ERRORS, SHORTED_ERRORS, SHORTED_KEY, isMedicalGradeRow, lostPartHasSide, readCyberwareCondition, readShorted, settledShorted, type Shorted,
 } from '../../../shared/data/cyberwareCondition.js';
 import {
   cachedCyberwareLookup, readCyberware, uninstallBlock, uninstallCascade, validateInstall,
@@ -54,7 +54,7 @@ import {
   THERAPY, therapyResult, type HlInstallRecord, type ParsedHl,
 } from '../../../shared/rules/humanity.js';
 import { derivedVitals, shiftHp, type BodyEffects, type Vitals } from '../../../shared/rules/derived.js';
-import { inventoryBodyEffects, raisedStats } from '../../../shared/data/bodyEffects.js';
+import { inventoryBodyEffects, raisedStats, unshorted } from '../../../shared/data/bodyEffects.js';
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
 import {
@@ -72,7 +72,7 @@ import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../sh
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
-  ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary,
+  ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary, ShortedView,
 } from '../../../shared/types/combat.js';
 import type { HlInstallSummary, HlRollResult, HumanityTherapyResult } from '../../../shared/types/humanity.js';
 
@@ -185,7 +185,7 @@ function parseCyberwareData(json: string): Record<string, unknown> {
  * mark pre-check and by the replacement, so both measure the same bytes (S2).
  */
 function medicalGradeItemJson(data: Record<string, unknown>, at: string): string {
-  const { [CYBERWARE_DESTROYED_KEY]: _destroyed, [REPAIR_JOB_KEY]: _job, ...rest } = data;
+  const { [CYBERWARE_DESTROYED_KEY]: _destroyed, [SHORTED_KEY]: _shorted, [REPAIR_JOB_KEY]: _job, ...rest } = data;
   const hlInstall: HlInstallRecord = { expr: '0', choice: 'fixed', dice: [], rolled: null, total: 0, at };
   return JSON.stringify({ ...rest, [MEDICAL_GRADE_KEY]: true, hl_install: hlInstall });
 }
@@ -213,6 +213,8 @@ const MAX_WEAPON_STATUS_ROWS = 100;
 const MAX_WEAPON_NAME = 100;
 /** #495: damaged items listed (invented cap). */
 const MAX_REPAIR_ROWS = 100;
+/** The most outages one status names (#555). */
+const SHORTED_LIST_MAX = 100;
 
 /** The character row an inventory action works on (#292): parsed data, base EMP and current Humanity. */
 interface CharacterHumanity {
@@ -895,6 +897,11 @@ export class InventoryService {
     return inventoryBodyEffects(this.cyberwareRows(characterId), cachedCyberwareLookup(this.gameDataService.getCyberware()));
   }
 
+  /** The same without the outages (#555): what the implants do once those are over. */
+  bodyEffectsUnshorted(characterId: string): BodyEffects {
+    return inventoryBodyEffects(unshorted(this.cyberwareRows(characterId)), cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
   /** Whether a working piece of this name is in the body (#317); a medical-grade part is no cyberware for such a rule (Core PDF p.227). */
   hasWorkingCyberware(characterId: string, name: string): boolean {
     const wanted = canonicalCyberwareName(name);
@@ -1487,7 +1494,8 @@ export class InventoryService {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       const data = parseCyberwareData(item.item_data);
       if (readCyberwareCondition(data).destroyed) return { item, changed: false };
-      const itemJson = JSON.stringify({ ...data, [CYBERWARE_DESTROYED_KEY]: true });
+      const { [SHORTED_KEY]: _shorted, ...kept } = data; // #555: it does not come back by itself any more
+      const itemJson = JSON.stringify({ ...kept, [CYBERWARE_DESTROYED_KEY]: true });
       // #495: a check made for lesser damage does not repair this; the hours of a failed one are still owed
       const stored = readRepairJob(data)?.failed ? itemJson : withoutRepair(itemJson)!;
       assertItemDataCap(itemJson);
@@ -1500,6 +1508,60 @@ export class InventoryService {
         .run(stored, inventoryId, characterId);
       return { item: { ...item, item_data: stored }, changed: true };
     }))();
+  }
+
+  // ── Shorted out by an EMP (#555, Core PDF p.345, p.348) ───────────────────
+
+  /**
+   * Puts one piece out of order for a minute, or ends that (`shorted` null: never refused). Its Death Save and shield follow
+   * through `withVitals`; the caller mirrors them. One synchronous transaction; no await may be added inside.
+   */
+  setShorted(characterId: string, inventoryId: string, shorted: Shorted | null): { item: InventoryItem } {
+    return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
+      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      const { [SHORTED_KEY]: _was, ...data } = parseCyberwareData(item.item_data);
+      if (shorted) {
+        const state = this.cyberwareStates(characterId).find((s) => s.id === inventoryId);
+        if (!state?.installed || state.inactiveReason === 'invalid_placement') throw new ValidationError(SHORTED_ERRORS.NOT_INSTALLED);
+        if (state.destroyed) throw new ValidationError(SHORTED_ERRORS.DESTROYED);
+        if (state.medicalGrade) throw new ValidationError(SHORTED_ERRORS.MEDICAL_GRADE);
+        // Room for the Round it gets later, too
+        assertItemDataCap(JSON.stringify({ ...data, [SHORTED_KEY]: { until: { encounter: inventoryId, round: Number.MAX_SAFE_INTEGER } } }));
+      }
+      const itemJson = JSON.stringify(shorted ? { ...data, [SHORTED_KEY]: shorted } : data);
+      this.setItemData(characterId, inventoryId, itemJson);
+      return { item: { ...item, item_data: itemJson } };
+    }))();
+  }
+
+  /** Every piece that is out, also one that was taken out of the body meanwhile. */
+  private shortedRows(characterId: string): { row: InventoryItem; shorted: Shorted }[] {
+    return this.getInventory(characterId).flatMap((row) => {
+      const shorted = row.item_category === 'cyberware' ? readShorted(parseJsonObject(row.item_data)) : null;
+      return shorted ? [{ row, shorted }] : [];
+    });
+  }
+
+  getShorted(characterId: string): ShortedView[] {
+    return this.shortedRows(characterId).slice(0, SHORTED_LIST_MAX).map(({ row, shorted: { until } }) => ({
+      id: row.id, name: row.item_name, ...(until?.round === undefined ? {} : { last_round: until.round - 1 }),
+    }));
+  }
+
+  /** After a change of the fight, or with `over` once time has passed: outages get their Rounds or end. True when one did. */
+  settleShorted(characterId: string, fight: Fight, over = false): boolean {
+    const moved = this.shortedRows(characterId).flatMap(({ row, shorted }) => {
+      const next = over ? null : settledShorted(shorted, fight);
+      return next === shorted ? [] : [{ row, next }];
+    });
+    if (moved.length === 0) return false;
+    this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
+      for (const { row, next } of moved) {
+        const { [SHORTED_KEY]: _was, ...data } = parseCyberwareData(row.item_data);
+        this.setItemData(characterId, row.id, JSON.stringify(next ? { ...data, [SHORTED_KEY]: next } : data));
+      }
+    }))();
+    return true;
   }
 
   /**
@@ -1804,6 +1866,7 @@ export class InventoryService {
         if (penalty !== 0) source.penalty = penalty;
         out.push({ source, row });
       } else {
+        if (readShorted(parseJsonObject(row.item_data))) continue; // #555: it stops nothing until it works again
         // SEC (#474 S4): the SP read takes the catalog row only when the key names a cyberware row.
         const hit = this.gameDataService.getItemByKey(row.item_key);
         const sp = cyberwareArmorSp(parseJsonObject(row.item_data) ?? {}, hit?.catalogCategory === 'cyberware' ? hit.item : null);
@@ -1818,8 +1881,8 @@ export class InventoryService {
   }
 
   /**
-   * The character's armor SP sources: equipped worn armor (not shields) with SP, and installed, non-destroyed cyberware
-   * armor (covers head and body, Core p.409). Order acquired_at, id.
+   * The character's armor SP sources: equipped worn armor (not shields) with SP, and installed cyberware armor
+   * that is neither destroyed nor shorted out (covers head and body, Core p.409). Order acquired_at, id.
    */
   getArmorSources(characterId: string): ArmorSource[] {
     return this.armorSourceRows(characterId).map(r => r.source);
@@ -2231,6 +2294,7 @@ export class InventoryService {
           place.item_data = idOf.has(holder) ? JSON.stringify({ ...parseJsonObject(free), [IN_CYBERWARE_KEY]: idOf.get(holder) }) : free;
         }
         if (coatedWith(place.item_data) !== null) place.item_data = withoutKey(place.item_data!, COATED_KEY);
+        if (item.item_category === 'cyberware' && readShorted(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, SHORTED_KEY); // #555
         insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);
       });
 

@@ -97,7 +97,10 @@ router.post('/snapshots/:campaignId/:id/restore', async (req: Request, res: Resp
 
     await svc.sessionManager.restoreSnapshot(req.params.id, req.params.campaignId);
     const characterId = svc.campaignManager.getCampaignCharacterId(req.params.campaignId);
-    if (characterId !== null) svc.inventoryService.supplyShields(characterId); // #553: one from before the shield came with its option
+    if (characterId !== null) {
+      svc.inventoryService.supplyShields(characterId); // #553: one from before the shield came with its option
+      await svc.combatService.settleShortedNow(req.params.campaignId); // #555: an outage of a fight that is not on now is over
+    }
 
     res.json({ success: true });
   } catch (error) {

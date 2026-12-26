@@ -31,7 +31,7 @@ describe('inventoryBodyEffects', () => {
     expect(body([row(MESH, { item_category: 'gear' })])).toEqual({ hp: 6, working: 6 });
     expect(body([])).toEqual({ hp: 6, working: 6 });
   });
-  it('a destroyed piece counts for HP only (FAQ p.20)', () => {
+  it('a destroyed piece counts for HP only (FAQ p.6)', () => {
     expect(body([row(MESH, { item_data: '{"destroyed":true}' })])).toEqual({ hp: 8, working: 6 });
   });
   it('an effect in client-readable item data is not read', () => {
