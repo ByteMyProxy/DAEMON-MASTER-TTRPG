@@ -11,6 +11,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { safeParseItemData, detailStatRows, detailDescription, armorSlotChoice } from './gearDetail';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
+import { heldIn } from '@shared/data/cyberweapon';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
@@ -284,6 +285,11 @@ interface InventoryRowProps {
   onNavigate?: GearTabProps['onNavigate'];
 }
 
+/** #552: the implant a row is in; its link counts only while that implant is owned. */
+function useHolderName(item: InventoryItem): string | null {
+  return useInventoryStore((s) => s.items.find((i) => i.item_category === 'cyberware' && i.id === heldIn(item.item_data))?.item_name ?? null);
+}
+
 function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
   const isEquipped = item.equipped === 1;
   const parsed = safeParseItemData(item.item_data);
@@ -301,6 +307,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
     && armorSlotChoice(parsed, armorEntry) === 'either';
   // Cyberware install state is owned by the Cyberware tab (#288): no equip or sell here.
   const isCyberware = item.item_category === 'cyberware';
+  const holder = useHolderName(item);
   return (
     <div>
       <div
@@ -327,7 +334,9 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
               ×{item.quantity}{holding !== null && ` (${holding})`}
             </span>
           )}
-          {isCyberware ? (
+          {holder !== null ? (
+            <span className="text-[10px] text-text-muted font-mono px-1">In {holder}</span>
+          ) : isCyberware ? (
             <Button
               variant="ghost"
               size="sm"
@@ -388,7 +397,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
               </Button>
             )
           )}
-          {!isCyberware && (
+          {!isCyberware && holder === null && (
             <Button
               variant="ghost"
               size="sm"

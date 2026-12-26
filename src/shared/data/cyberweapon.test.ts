@@ -1,0 +1,65 @@
+// #552: reading cyberweapons and what an implant holds (Core PDF p.116, p.355, p.364-368). Invented [EXAMPLE] texts and dice.
+import { describe, it, expect } from 'vitest';
+import type { Weapon } from '../types/gamedata.js';
+import { classWeapon, coatedWith, fitsHolder, heldIn, readCyberweapon, readHolds } from './cyberweapon.js';
+import { makeCyberwareLookup } from './cyberwareInstall.js';
+
+const POPUP = 'Cyberarm Option A One-Handed Light, Medium, or Heavy Melee Weapon (any at all) is installed in the arm and folds away.';
+const FANGS = 'Teeth. An Excellent Quality Medium Melee Weapon (3d4 damage, 1 ROF) nobody sees. A Vial of Nettle or Bramble (sold apart, pg. 9 ) can be kept and stored behind them.';
+
+describe('a cyberweapon', () => {
+  it.each([
+    ['Cyberarm Option. Spoons. A Light Melee Weapon (3d4 damage, 2 ROF) that hides.', { melee_class: 'light', damage: '3d4' }],
+    ['A tail. A Very Heavy Melee Weapon (5D8, 1 ROF) that hides.', { melee_class: 'very_heavy', damage: '5d8' }],
+    ['Hook in the heel. Heavy Melee Weapon. Hides well.', { melee_class: 'heavy' }],
+    [FANGS, { melee_class: 'medium', damage: '3d4', excellent: true }],
+  ])('%s', (text, want) => expect(readCyberweapon(text)).toEqual(want));
+
+  it.each([undefined, 7, '', POPUP, 'A Poor Quality Light Melee Weapon (3d4 damage, 2 ROF).', 'It cuts like a Light Melee Weapon.', 'Adds +2 to Melee Weapon Skill.', 'A Heavy Weapon.'])(
+    'none in %j', (text) => expect(readCyberweapon(text)).toBeUndefined());
+
+  it('takes missing dice from the plain weapon of its class', () => {
+    const w = (name: string, more: object) => ({ name, type: 'melee', melee_class: 'light', damage: '3d4', ...more }) as Weapon;
+    const rows = [w('a', { type: 'exotic' }), w('b', { source: 'template' }), w('c', { damage: 'none' }), w('d', { melee_class: 'heavy' }), w('e', {})];
+    expect(classWeapon(rows, 'light')?.name).toBe('e');
+    expect(classWeapon([...rows, w('Light Melee Weapon', { damage: '1d4' })], 'light')?.damage).toBe('1d4');
+    expect(classWeapon(rows, 'medium')).toBeUndefined();
+  });
+});
+
+describe('what an implant holds', () => {
+  it('reads classes and vials', () => {
+    expect(readHolds(POPUP)).toEqual({ what: 'melee', classes: ['light', 'medium', 'heavy'] });
+    expect(readHolds(FANGS)).toEqual({ what: 'vial', names: ['Vial of Nettle', 'Vial of Bramble'] });
+    for (const text of [undefined, 3, '', 'A One-Handed Launcher is installed.', 'A Vial of Nettle or Bramble is sold apart.']) expect(readHolds(text)).toBeUndefined();
+  });
+
+  it('fits by category, class and hands', () => {
+    const popup = readHolds(POPUP)!;
+    expect(fitsHolder(popup, 'weapons', { melee_class: 'heavy' })).toBe(true);
+    expect(fitsHolder(popup, 'weapons', { melee_class: 'medium', hands: 1 })).toBe(true);
+    for (const item of [{ melee_class: 'very_heavy' }, { melee_class: 'heavy', hands: 2 }, { type: 'ranged' }, {}]) expect(fitsHolder(popup, 'weapons', item)).toBe(false);
+    expect(fitsHolder(popup, 'gear', { melee_class: 'heavy' })).toBe(false);
+    const fangs = readHolds(FANGS)!;
+    expect(fitsHolder(fangs, 'gear', { name: 'vial of bramble' })).toBe(true);
+    expect(fitsHolder(fangs, 'gear', { name: 'Vial of Water' })).toBe(false);
+    expect(fitsHolder(fangs, 'weapons', { name: 'Vial of Bramble' })).toBe(false);
+  });
+
+  it('is on the rules of the piece', () => {
+    const rules = makeCyberwareLookup([{ name: '[EXAMPLE] Fangs', type: 'fashionware', description: FANGS }])('[EXAMPLE] Fangs');
+    expect(rules).toMatchObject({ cyberweapon: { melee_class: 'medium' }, holds: { what: 'vial' } });
+  });
+
+  it('reads own keys only, and nothing overlong', () => {
+    expect(heldIn('{"in_cyberware":"x"}')).toBe('x');
+    expect(coatedWith('{"coated_with":"Vial"}')).toBe('Vial');
+    for (const bad of [null, '', 'no json', '{"in_cyberware":5}', '{"in_cyberware":""}', JSON.stringify({ in_cyberware: 'x'.repeat(101) })]) expect(heldIn(bad)).toBeNull();
+  });
+
+  it('is quick for a long text', () => {
+    const start = Date.now();
+    for (const unit of ['One-Handed Light, ', 'Vial of ab or ', '. A Very ', ' ', 'One-Handed Light Melee Weapon ']) { readCyberweapon(unit.repeat(100_000)); readHolds(unit.repeat(100_000)); }
+    expect(Date.now() - start).toBeLessThan(300);
+  });
+});

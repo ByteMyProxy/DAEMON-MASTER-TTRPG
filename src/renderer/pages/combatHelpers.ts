@@ -387,6 +387,7 @@ export function weaponChoiceLabel(w: InventoryWeaponStatus): string {
   if (w.quality !== 'standard') parts.push(QUALITY_LABELS[w.quality]);
   if (w.damage_missing) parts.push('No damage');
   if (w.jammed) parts.push('Jammed');
+  if (w.coated_with) parts.push(w.coated_with);
   return parts.join(' · ');
 }
 
@@ -470,9 +471,9 @@ export function targetDodges(target: CombatantView, all: readonly CombatantView[
   return drone.problem === undefined && droneDodges(drone.controller, all.some((c) => c.kind === 'player' && c.can_dodge));
 }
 
-/** #582: the check against what a hit carries, or null. */
-export function resistText({ resist }: Pick<CombatResult, 'resist'>): string | null {
-  if (!resist) return null;
+/** #582: the check against what a hit carries, or null. #552: poison on a cyberweapon says so also without a check. */
+export function resistText({ resist, coated_with, attack }: Pick<CombatResult, 'resist' | 'coated_with'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
+  if (!resist) return coated_with !== undefined && attack?.hit ? `${coated_with} instead of weapon damage: it does nothing to a machine, else the GM settles it` : null;
   const { dv, skill, dice, total, passed, damage } = resist;
   if (total === undefined) return `${skill} DV ${dv}, or ${dice.count}d${dice.sides} straight to HP: the GM settles it`;
   return `${skill}: ${total}${modifierNote(resist.applied_modifiers)} vs DV ${dv} — ${passed ? 'resisted' : `${damage} straight to HP`}`;

@@ -148,6 +148,20 @@ export const validateChipSkill = ajv.compile({
   additionalProperties: false,
   properties: { skill: { type: 'string', maxLength: 60 } },
 });
+/** #552: the owned item (its inventory row id) that goes into an implant or comes out of it. */
+export const validateHeldItem = ajv.compile({
+  type: 'object',
+  required: ['item_id'],
+  additionalProperties: false,
+  properties: { item_id: { type: 'string', maxLength: 60 } },
+});
+/** #552: apply the stored vial, or its half hour is over. */
+export const validateCoat = ajv.compile({
+  type: 'object',
+  required: ['on'],
+  additionalProperties: false,
+  properties: { on: { type: 'boolean' } },
+});
 /** #567: install on this deck (its inventory row id). */
 export const validateDeckInstall = ajv.compile({
   type: 'object',

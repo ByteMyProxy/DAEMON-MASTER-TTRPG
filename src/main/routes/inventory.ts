@@ -3,6 +3,7 @@ import { ValidationError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
+import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 import {
   validateCheckout,
@@ -15,6 +16,8 @@ import {
   validateCyberwareHlRoll,
   validateDeckInstall,
   validateChipSkill,
+  validateCoat,
+  validateHeldItem,
   validateHumanityTherapy,
   validateCyberwareDestroy,
   validateCyberwareMedicalGrade,
@@ -158,6 +161,34 @@ router.post('/:characterId/cyberware/:inventoryId/chip-skill', (req: Request, re
     if (!validateChipSkill(req.body)) throw new ValidationError(CHIP_ERRORS.INVALID);
     const { skill } = req.body as { skill: string };
     res.json({ item: (req as ServiceRequest).services.inventoryService.nameSkillChip(req.params.characterId, req.params.inventoryId, skill) });
+  } catch (error) { next(error); }
+});
+
+/** #552: the owned item goes into the implant (`hold`) or comes out of it (`release`), outside a fight and a run. */
+for (const change of ['hold', 'release'] as const) {
+  router.post(`/:characterId/cyberware/:inventoryId/${change}`, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { characterId, inventoryId } = req.params;
+      if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+      if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+      const { item_id } = (req.body ?? {}) as { item_id: string };
+      if (!validateHeldItem(req.body) || !isValidUUID(item_id)) throw new ValidationError(CYBERWEAPON_ERRORS.INVALID);
+      const { combatService, inventoryService } = (req as ServiceRequest).services;
+      // Last await before the write: a fight or run that starts meanwhile is seen.
+      await combatService.assertNoFightOrRun(characterId);
+      res.json(change === 'hold' ? inventoryService.holdItem(characterId, inventoryId, item_id) : inventoryService.releaseItem(characterId, inventoryId, item_id));
+    } catch (error) { next(error); }
+  });
+}
+
+// POST /api/inventory/:characterId/cyberware/:inventoryId/coat — the vial goes onto the fangs, no Action (#552)
+router.post('/:characterId/cyberware/:inventoryId/coat', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateCoat(req.body)) throw new ValidationError(CYBERWEAPON_ERRORS.INVALID);
+    const { on } = req.body as { on: boolean };
+    res.json((req as ServiceRequest).services.inventoryService.setCoat(req.params.characterId, req.params.inventoryId, on));
   } catch (error) { next(error); }
 });
 

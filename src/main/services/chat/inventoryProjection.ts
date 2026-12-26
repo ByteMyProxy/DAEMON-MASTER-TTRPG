@@ -1,4 +1,5 @@
 import { readLooseArm } from '../../../shared/data/quickChange.js';
+import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import {
   readCyberware, type CyberwareLookup, type CyberwareState, type InactiveReason,
@@ -19,6 +20,10 @@ interface GMInventoryItem {
   condition?: 'destroyed' | 'medical_grade';
   /** A Cyberarm taken off with its Quick Change Mount, and what is in it (#546). */
   in_loose_arm?: true;
+  /** The implant a weapon or a vial is in (#552). */
+  held_in?: string;
+  /** The vial applied to a cyberweapon (#552). */
+  coated_with?: string;
 }
 
 type ProjectionRow = {
@@ -66,8 +71,12 @@ export function projectInventoryForGM(
       }
       if (state?.destroyed) projected.condition = 'destroyed';
       else if (state?.medicalGrade) projected.condition = 'medical_grade';
+      const coat = coatedWith(item_data);
+      if (coat !== null) projected.coated_with = coat;
       return projected;
     }
+    const holder = states.get(heldIn(item_data) ?? '');
+    if (holder) projected.held_in = holder.name;
     const hp = shieldRowHp({ item_category, item_data });
     if (hp) projected.shield_hp = { current: hp.current, max: hp.max };
     return projected;

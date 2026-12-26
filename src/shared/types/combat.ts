@@ -89,6 +89,8 @@ export interface CombatResult {
   target_kind?: CombatantKind;
   /** #582: the target's check against what the hit carries, instead of damage. */
   resist?: ResistOutcome;
+  /** #552: the hit carried this poison instead of the weapon's damage. Without `resist`: nothing alive was hit, or the GM settles it. */
+  coated_with?: string;
 }
 
 /** #582: a check against a poison and the like. Without `total` the target's STAT or the skill is unknown: the GM's to settle. */
@@ -230,6 +232,10 @@ export interface InventoryWeaponStatus {
   jammed: boolean;
   equipped: boolean;
   quantity: number;
+  /** #552: an implant, or a weapon held by one. */
+  cyberweapon?: true;
+  /** #552: the vial that was applied to it. */
+  coated_with?: string;
 }
 
 /** POST /api/game/clear-jam (#470). */
