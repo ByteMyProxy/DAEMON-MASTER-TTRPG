@@ -40,6 +40,8 @@ export type RollNowPlan =
     kind: 'server'; label: string; statName: CprStat; skillLevel: number; modifiers: RollModifier[]; dv?: number; opposed?: OpposedRequest;
     /** The GM-named STAT when the linked STAT replaced it. */
     gmStatIgnored?: CprStat;
+    /** #549: the Skill as the sheet has it. */
+    skillName?: string;
   }
   | { kind: 'role'; label: string; rank: number; modifiers: RollModifier[]; dv?: number; opposed?: OpposedRequest; ability?: InterfaceAbility }
   | { kind: 'raw'; label: string; count: number; sides: 6 | 10; dv?: number }
@@ -130,22 +132,23 @@ export function planRollNow(
   }
   const skillLevel = sheet && isLevel(sheet.level) ? sheet.level : 0;
   const known = sheet !== undefined || resolveCatalogSkill(catalogMap, skillName) !== undefined;
+  const rolled = { kind: 'server' as const, label, skillLevel, modifiers, skillName: sheet?.name ?? skillName };
   const linked = known ? linkedStat({ name: skillName, stat: sheet?.stat }, catalogMap) : undefined;
 
   if (linked !== undefined) {
-    const plan = check({ kind: 'server' as const, label, statName: linked, skillLevel, modifiers });
+    const plan = check({ ...rolled, statName: linked });
     return gmStat !== undefined && gmStat !== linked ? { ...plan, gmStatIgnored: gmStat } : plan;
   }
-  if (gmStat !== undefined) return check({ kind: 'server' as const, label, statName: gmStat, skillLevel, modifiers });
+  if (gmStat !== undefined) return check({ ...rolled, statName: gmStat });
   return { kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL };
 }
 
-/** The `POST /api/game/roll` body of a planned check. */
-export function rollNowBody(plan: Extract<RollNowPlan, { kind: 'server' | 'role' }>, campaignId: string): Record<string, unknown> {
+/** The `POST /api/game/roll` body of a planned check. `cyberware`: the pieces whose condition the player ticked (#549). */
+export function rollNowBody(plan: Extract<RollNowPlan, { kind: 'server' | 'role' }>, campaignId: string, cyberware: readonly string[] = []): Record<string, unknown> {
   const terms = plan.modifiers.map((t) => ({ source: 'gm' as const, label: t.label, value: t.value }));
   const body = plan.kind === 'role'
     ? roleRollBody({ campaignId, rank: plan.rank, dv: plan.dv, terms, ability: plan.ability })
-    : diceTrayRollBody({ campaignId, statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms });
+    : diceTrayRollBody({ campaignId, statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms, skillName: plan.skillName, cyberware });
   return plan.opposed ? { ...body, opposed: plan.opposed } : body;
 }
 

@@ -301,6 +301,8 @@ describe('canonicalCyberwareName / sameHlDice (#292, A5, A6)', () => {
     expect(canonicalCyberwareName('Ｃｙｂｅｒｅｙｅ')).toBe('cybereye');
     expect(canonicalCyberwareName('  Neural LINK\t')).toBe('neural link');
     expect(canonicalCyberwareName('   ')).toBe('');
+    // #549: a new import can print the sign with or without the space; owned items are found by this name
+    expect(canonicalCyberwareName('[EXAMPLE] Shell ® Coat')).toBe(canonicalCyberwareName('[EXAMPLE] Shell® Coat'));
   });
   it('sameHlDice compares the dice signature, not the expression string', () => {
     const d = (s: string) => parseHumanityLoss(s)?.dice ?? null;

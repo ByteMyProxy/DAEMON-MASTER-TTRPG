@@ -6,11 +6,12 @@
  * (REF/DEX/MOVE) or Humanity (EMP). Otherwise (no campaign, or no STAT key) the body is the old free roll with the
  * typed `stat`: the server refuses a campaign roll without `stat_name`. A role ability uses `roleRollBody` (#652).
  */
-import { CPR_STATS } from '@shared/combat/combatants';
+import { CPR_STATS, SKILL_NAME_RE } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import type { CyberpunkCharacter } from '@shared/types/character';
+import { plainSkill } from '@shared/data/skillBonus';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
 import type { InterfaceAbility } from '@shared/netrunning/programEffects';
 import { readOpposedBlock } from '@shared/dice/opposed';
@@ -27,6 +28,15 @@ export interface DiceTrayRollInput {
   /** #471: optional; sent only when `validDv` holds (finite integer >= 1). */
   dv?: number;
   terms: readonly RequestTerm[];
+  /** #549: the Skill, for the cyberware that adds to it, and the pieces whose condition the player ticked. */
+  skillName?: string;
+  cyberware?: readonly string[];
+}
+
+/** The name the server takes for a Skill: a specialty it cannot ("Language (Español)") goes by its base, which has the bonuses anyway. */
+function sentSkillName(name: string | undefined): string | undefined {
+  const own = name?.trim() ?? '';
+  return [own, plainSkill(own)].find((n) => SKILL_NAME_RE.test(n));
 }
 
 /** #471 (S5): a DV is sent only as a finite integer >= 1. */
@@ -44,6 +54,11 @@ export function diceTrayRollBody(i: DiceTrayRollInput): Record<string, unknown> 
   if (i.campaignId && statName !== undefined) {
     body.campaign_id = i.campaignId;
     body.stat_name = statName;
+    const skillName = sentSkillName(i.skillName);
+    if (skillName !== undefined) {
+      body.skill_name = skillName;
+      if (i.cyberware?.length) body.cyberware = [...i.cyberware];
+    }
   } else {
     body.stat = i.stat;
   }

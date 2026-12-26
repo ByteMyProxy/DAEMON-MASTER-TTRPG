@@ -29,6 +29,15 @@ describe('item key grammar', () => {
     expect(validateWishlist({ itemKey: k.slice(0, 256) })).toBe(true);
   });
 
+  it.each(['armor:example®', 'cyberware:example™ covering', 'gear:example frame ß (beta)', 'weapons:maker "example" launcher', 'gear:café'])('a printed sign or quote is no reason to refuse %s (#549)', (key) => {
+    expect(checkout({ itemKey: key, quantity: 1 })).toBe(true);
+    expect(validateWishlist({ itemKey: key })).toBe(true);
+  });
+
+  it.each(['gear:<b>', 'gear:a\nb', 'gear:a\u200bb', 'gear:Example®'])('still refuses %j', (key) => {
+    expect(checkout({ itemKey: key, quantity: 1 })).toBe(false);
+  });
+
   it('the category part has no overlapping nested quantifier (structural, no time bound)', () => {
     expect(ITEM_KEY_CATEGORY_PATTERN).toBe('[a-z]+(?:-[a-z]+)*');
     expect(ITEM_KEY_PATTERN.startsWith(`^${ITEM_KEY_CATEGORY_PATTERN}:`)).toBe(true);

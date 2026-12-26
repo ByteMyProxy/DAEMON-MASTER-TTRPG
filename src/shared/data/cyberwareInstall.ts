@@ -22,6 +22,7 @@ import {
 } from './cyberwarePrereqs.js';
 import { isUnpricedKey } from './unpricedKey.js';
 import { readBodyEffect, type BodyEffect } from '../rules/derived.js';
+import { readSkillBonuses, type SkillBonus } from './skillBonus.js';
 import { readSpeedware, type Speedware } from './speedware.js';
 
 export { limbKindOf, makeNameResolver, PREREQ_RESOLVER_BUDGET } from './cyberwarePrereqs.js';
@@ -85,6 +86,8 @@ interface CyberwareRules {
   repeatable?: true;
   /** Derived (#548): what a piece of Speedware does; a body takes only one. */
   speedware?: Speedware;
+  /** Derived (#549): what its text adds to Skills. */
+  skill_bonuses?: SkillBonus[];
 }
 
 /** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
@@ -301,6 +304,8 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver, know
   if (bodyEffect) r.body_effect = bodyEffect;
   const speedware = readSpeedware(name, ownValue(src, 'description'));
   if (speedware) r.speedware = speedware;
+  const skillBonuses = readSkillBonuses(name, ownValue(src, 'description'));
+  if (skillBonuses.length > 0) r.skill_bonuses = skillBonuses;
   const type = ownValue(src, 'type');
   const location = isParent(r) || isOption(r) ? undefined : BODY_LOCATIONS.find((l) => l === type);
   if (location) r.location = location;

@@ -37,6 +37,8 @@ export interface ModifierContext {
   weaponQuality?: WeaponQuality;
   /** The Initiative term of the character's Speedware (#548), read by the caller. */
   speedware?: RollModifier;
+  /** The Skill bonuses of the character's cyberware on this check (#549), read by the caller. */
+  cyberware?: readonly RollModifier[];
 }
 
 export type ModifierProvider = (ctx: ModifierContext) => RollModifier[];
@@ -64,10 +66,13 @@ export const qualityProvider: ModifierProvider = (ctx) =>
 /** Speedware (#548, Core Rulebook PDF p.360): Initiative only. */
 export const speedwareProvider: ModifierProvider = (ctx) => (ctx.speedware ? [ctx.speedware] : []);
 
+/** Skill bonuses of cyberware (#549, Core Rulebook PDF p.359-368): the player's own Skill Checks only. */
+export const cyberwareSkillProvider: ModifierProvider = (ctx) => [...(ctx.cyberware ?? [])];
+
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
   attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider]),
   defense: Object.freeze([woundProvider]),
-  skill_check: Object.freeze([woundProvider]),
+  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider]),
   initiative: Object.freeze([speedwareProvider]),
 });
 

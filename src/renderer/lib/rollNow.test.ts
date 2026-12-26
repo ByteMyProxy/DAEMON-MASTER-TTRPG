@@ -52,7 +52,7 @@ describe('planRollNow (#471)', () => {
   it('wrong GM STAT: the linked STAT wins, with a note; the server answer becomes the chat block', () => {
     const plan = planRollNow(req('{"label":"[EXAMPLE] Shoot","dice":"1d10","stat":"COOL","skill":"Handgun","dv":13}'), CHAR, MAP);
     expect(plan).toEqual({
-      kind: 'server', label: '[EXAMPLE] Shoot', statName: 'REF', skillLevel: 4, modifiers: [], dv: 13, gmStatIgnored: 'COOL',
+      kind: 'server', label: '[EXAMPLE] Shoot', statName: 'REF', skillLevel: 4, modifiers: [], dv: 13, gmStatIgnored: 'COOL', skillName: 'Handgun',
     });
     expect(gmStatNote('COOL', 'REF')).toBe('GM named COOL; rolled with the linked STAT REF');
     if (plan.kind !== 'server') throw new Error('expected server');
@@ -214,7 +214,8 @@ describe('opposed requests (#493)', () => {
     expect(plan).toMatchObject({ kind: 'server', statName: 'DEX', opposed: { ...opposed, player_skill: 'Stealth' } });
     expect(Object.hasOwn(plan, 'dv')).toBe(false);
     if (plan.kind !== 'server') throw new Error('not a server plan');
-    expect(rollNowBody(plan, 'c')).toEqual({ campaign_id: 'c', stat_name: 'DEX', skill: 0, opposed: { ...opposed, player_skill: 'Stealth' } });
+    expect(rollNowBody(plan, 'c')).toEqual({ campaign_id: 'c', stat_name: 'DEX', skill: 0, skill_name: 'Stealth', opposed: { ...opposed, player_skill: 'Stealth' } });
+    expect(rollNowBody(plan, 'c', ['[EXAMPLE] Ears'])).toMatchObject({ skill_name: 'Stealth', cyberware: ['[EXAMPLE] Ears'] }); // #549
   });
 
   it('an unusable opposed form leaves the request with its DV', () => {

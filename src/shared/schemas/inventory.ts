@@ -7,12 +7,13 @@ const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0
 
 // SEC: itemKey pattern — category:name, e.g. "weapons:knife"
 // Allows chars actually present in catalog item names: ()/.&'β∑ plus standard alphanum/space/hyphen/underscore
+// and, since #549, quotes, trademark signs and accented small letters: without them those items could not be bought.
 // ('[' and ']' are allowed in names; kept as defense-in-depth only).
 // Primary security control is catalog lookup (server rejects unknown keys); this is defense-in-depth.
 // #474: the category part is hyphen-separated lowercase runs (`weapon-attachments`). The separator '-' is outside
 // [a-z], so the runs never overlap (no nested quantifier over overlapping classes, CWE-1333).
 export const ITEM_KEY_CATEGORY_PATTERN = '[a-z]+(?:-[a-z]+)*';
-export const ITEM_KEY_PATTERN = `^${ITEM_KEY_CATEGORY_PATTERN}:[a-z0-9 ()/&'._\\[\\]\u03b2\u2211-]+$`;
+export const ITEM_KEY_PATTERN = `^${ITEM_KEY_CATEGORY_PATTERN}:[a-z0-9 ()/&'"._\\[\\]\u00a9\u00ae\u2120\u2122\u00df-\u00f6\u00f8-\u00ff\u03b2\u2211-]+$`;
 /** Catalog names are <= 200 characters (catalogGuards `base`), so a key never needs more. */
 export const ITEM_KEY_MAX_LENGTH = 256;
 

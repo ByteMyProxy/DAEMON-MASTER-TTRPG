@@ -25,7 +25,7 @@ import type { Defense, DefenseState, DefenseView, NetFloor, NetrunState, NetStat
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
-import { sumModifiers, type RollModifier } from '../../../shared/dice/modifiers.js';
+import { modifierNote, sumModifiers, type RollModifier } from '../../../shared/dice/modifiers.js';
 import type { GameDataService } from '../GameDataService.js';
 import {
   attackDice, attackerReadable, boosterTerms, type InterfaceAbility, brainArmor, defenderThat, iceAttackProblem, iceClass, iceHunts, iceReadable, nothingToWipe, ownIceProblem, programOf, readPersonnelEffect, readProgramEffect, wipeable,
@@ -211,6 +211,8 @@ const plainNames = (raw: unknown, max: number): string[] => (Array.isArray(raw) 
 const LOOT_LOG_MAX = 100;
 /** A Demon's hold on a Control Node. `RUNNER` as holder means the character, so no Demon can have that name there. */
 const demonHold = ({ id, name }: DemonNode, check: number): NonNullable<NetFloor['control']> => ({ by: name === RUNNER ? 'Demon' : name, check, demon: id });
+/** The terms of a check in a stored line: a term can carry a piece's name from the catalog (#549). */
+const termNote = (terms?: readonly RollModifier[]): string => { const note = modifierNote(terms); return note && ` ${plainText(note, 200)}`; };
 const orderLine = ({ name }: Pick<Defense, 'name'>, order: DefenseOrder): string => (order === 'use' ? `You use ${name} with your own Skills` : `You switch ${name} ${order}`);
 /** #582: what an attack of a drone did, for the log, the player and the GM. */
 function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injury: injury, resist }: CombatResult, left?: number): string {
@@ -219,7 +221,7 @@ function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, 
   if (injury) said.push(`Critical Injury: ${plainText(injury.name, 60)}`);
   if (resist) {
     said.push(resist.total === undefined ? `${resist.skill} DV ${resist.dv} or ${resist.dice.count}d${resist.dice.sides} straight to HP: yours to settle`
-      : `${resist.skill} ${resist.total} vs DV ${resist.dv}: ${resist.passed ? 'RESISTED' : `${resist.damage} straight to HP`}`);
+      : `${resist.skill} ${resist.total}${termNote(resist.applied_modifiers)} vs DV ${resist.dv}: ${resist.passed ? 'RESISTED' : `${resist.damage} straight to HP`}`);
   }
   if (attack.hit && arm.effect.other) said.push(`what ${arm.ammo ? plainText(arm.ammo, 60) : 'it'} does besides is yours to settle`);
   if (attack.hit && hp === 0) said.push('at 0 HP');
@@ -232,7 +234,7 @@ function areaLines(hits: readonly AreaOutcome[]): string[] {
   if (hits.length === 0) return ['nobody of flesh is in its area'];
   const open = (h: AreaOutcome) => h.resist.total === undefined;
   return [...hits.filter(open), ...hits.filter((h) => !open(h))].map(({ name, resist, hp_after: hp }) => `${plainText(name, 30)}: ${
-    resist.total === undefined ? 'yours to settle' : `${resist.total} — ${resist.passed ? 'RESISTED' : `${resist.damage} to HP${hp === 0 ? ', at 0 HP' : ''}`}`}`);
+    resist.total === undefined ? 'yours to settle' : `${resist.total}${termNote(resist.applied_modifiers)} — ${resist.passed ? 'RESISTED' : `${resist.damage} to HP${hp === 0 ? ', at 0 HP' : ''}`}`}`);
 }
 const TRAP_DUE = 'Triggered: say whom it catches';
 const TRAP_GM = 'The GM settles what it does';
@@ -244,7 +246,7 @@ function trapLines(hits: readonly TrapOutcome[], round: number | null): string[]
     if (damage) did.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP${hp === 0 ? ', at 0 HP' : ''}`);
     if (injury) did.push(`Critical Injury: ${plainText(injury.name, 60)}`);
     if (injuries) did.push(`${injuries.map((i) => plainText(i, 60)).join(', ')} for a minute (until Round ${(round ?? 1) + ROUNDS_PER_MINUTE})`);
-    const rolled = check ? `${check.skill} ${check.total} vs DV ${check.dv}: ${check.passed ? 'SAFE' : 'CAUGHT'}` : '';
+    const rolled = check ? `${check.skill} ${check.total}${termNote(check.applied_modifiers)} vs DV ${check.dv}: ${check.passed ? 'SAFE' : 'CAUGHT'}` : '';
     const effect = check?.passed ? '' : did.length > 0 ? did.join(' | ') : 'no damage';
     return `${plainText(name, 30)}: ${open ? 'yours to settle' : [rolled, effect].filter((s) => s !== '').join(', ')}`;
   });
@@ -3062,7 +3064,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const { counter_dv: dv } = assertCounter(await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir));
       const skill = await this.combatService.playerSkillLevel(campaignId, LOCK_SKILL);
       // Rolled before the write; a refusal inside it throws the roll away unseen
-      roll = await this.combatService.characterRoll(campaignId, { statName: 'TECH', skill, dv, terms: [] }, rng);
+      roll = await this.combatService.characterRoll(campaignId, { statName: 'TECH', skillName: LOCK_SKILL, skill, dv, terms: [] }, rng);
       await this.changeWorld(campaignId, (state) => {
         const entry = assertCounter(state);
         if (roll?.success) this.putDefense(state, { ...entry, countered: true, triggered: undefined, targets: undefined });
@@ -3513,7 +3515,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     const dv = Math.max(...locks().map((row) => readHardware(programOf(row)).lockDv ?? 0));
     const skill = await this.combatService.playerSkillLevel(campaignId, LOCK_SKILL);
     // Rolled before the write; a refusal inside it throws the roll away unseen
-    const roll = await this.combatService.characterRoll(campaignId, { statName: 'TECH', skill, dv, terms: [] }, rng);
+    const roll = await this.combatService.characterRoll(campaignId, { statName: 'TECH', skillName: LOCK_SKILL, skill, dv, terms: [] }, rng);
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {

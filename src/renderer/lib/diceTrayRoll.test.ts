@@ -20,6 +20,16 @@ describe('diceTrayRollBody (#470)', () => {
     expect(diceTrayRollBody({ ...base, campaignId: null, statName: 'REF' })).toEqual({ stat: 8, skill: 4, dv: 15 });
   });
 
+  it('#549: the Skill and the claimed pieces go with a campaign STAT check only', () => {
+    const own = { ...base, campaignId: 'c1', statName: 'REF', skillName: '[EXAMPLE] Humming' };
+    expect(diceTrayRollBody({ ...own, skillName: 'Humming', cyberware: ['[EXAMPLE] Ear'] })).toMatchObject({ skill_name: 'Humming', cyberware: ['[EXAMPLE] Ear'] });
+    expect(diceTrayRollBody({ ...own, skillName: 'Humming', cyberware: [] })).not.toHaveProperty('cyberware');
+    // a specialty the server's name rule does not take goes by its Skill, and any other name is left out
+    expect(diceTrayRollBody({ ...own, skillName: 'Language (Español)' })).toHaveProperty('skill_name', 'Language');
+    for (const skillName of ['Ñandú', '', undefined]) expect(diceTrayRollBody({ ...own, skillName, cyberware: ['a'] })).toEqual({ campaign_id: 'c1', stat_name: 'REF', skill: 4, dv: 15 });
+    expect(diceTrayRollBody({ ...own, campaignId: null, skillName: 'Humming', cyberware: ['a'] })).toEqual({ stat: 8, skill: 4, dv: 15 });
+  });
+
   it('terms are sent only when present', () => {
     const terms = [{ source: 'manual' as const, label: '[EXAMPLE] Help', value: 1 }];
     expect(diceTrayRollBody({ ...base, campaignId: undefined, statName: undefined, terms }).modifiers).toEqual(terms);

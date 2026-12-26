@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { characterChanged, useCampaignCharacter } from '@/lib/campaignCharacter';
+import type { CampaignCharacter } from '@/lib/campaignCharacter';
 import { currentLuck, roleLuckRoll } from '@shared/rules/luck';
 import { roleAbilityName } from '@shared/types/character';
 import type { RollRequestBlock } from '@shared/types/chat';
@@ -14,7 +15,11 @@ export interface LuckPool { left: number; role: string }
 
 /** The Luck Pool of a campaign's character (#494). Null while unknown, after a failed read, and without a pool (no character of its own, no LUCK STAT). */
 export function useLuckPool(campaignId: string | null | undefined): LuckPool | null {
-  const own = useCampaignCharacter(campaignId);
+  return useLuckPoolOf(useCampaignCharacter(campaignId));
+}
+
+/** The same for a character that is already read. */
+export function useLuckPoolOf(own: (CampaignCharacter & { failed: boolean }) | null): LuckPool | null {
   const left = own?.campaignCharacterId && !own.failed ? currentLuck(own.character) : null;
   const role = String(own?.character?.role ?? '');
   return useMemo(() => (left === null ? null : { left, role }), [left, role]);

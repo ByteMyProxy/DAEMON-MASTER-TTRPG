@@ -91,6 +91,7 @@ import { parseRoleTemplates } from './roleTemplates.js';
 import { parseNetArchitectureTables } from './netTables.js';
 import { parseItemRepair } from './repairTable.js';
 import { SKILL_TEXT_MAX_CHARS, parseSkillTexts, skillTextKey } from './skillText.js';
+import { parseCyberwareTexts } from './cyberwareText.js';
 import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 
 export type ValidCategory = CatalogCategory;
@@ -591,7 +592,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 17;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price
+export const UPGRADE_VERSION = 18;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1662,6 +1663,8 @@ interface CategoryResult {
   skillTexts?: ReadonlyMap<string, string>;
   /** #547: in memory only: the chips the book prices twice, reused by the retry. */
   chipTiers?: ReadonlyMap<string, number>;
+  /** #549: cyberware only: each piece's own text, handed to the retry. */
+  cyberwareTexts?: ReadonlyMap<string, string>;
   /** #665: in memory only: the services and entertainment rows the gear table pass skipped, shared with the retry. */
   servicesDrops?: ServicesDrops;
 }
@@ -2657,7 +2660,8 @@ export class GameDataExtractor {
                 cat === 'fashion' ? (catResults.fashion?.fashionTrend ?? new Map()) : undefined,
                 cat === 'gear' ? catResults.gear?.servicesDrops : undefined,
                 cat === 'skills' ? catResults.skills?.skillTexts : undefined,
-                cat === 'cyberware' ? catResults.cyberware?.chipTiers : undefined);
+                cat === 'cyberware' ? catResults.cyberware?.chipTiers : undefined,
+                cat === 'cyberware' ? catResults.cyberware?.cyberwareTexts : undefined);
               if (cat === 'lifepath' && sourceName === CORE_SLUG) {
                 catResults[cat] = mergeCoreLifepathRetry(catResults[cat]!, retry);
                 catResults[cat]!.metadata.auto_retried = true;
@@ -3738,6 +3742,8 @@ export class GameDataExtractor {
     skillTextsIn?: ReadonlyMap<string, string>,
     // #547: the chip prices of this run's first cyberware pass (the retry sees only parts of the book).
     chipTiersIn?: ReadonlyMap<string, number>,
+    // #549: the cyberware texts of this run's first pass, for the same reason.
+    cyberwareTextsIn?: ReadonlyMap<string, string>,
   ): Promise<CategoryResult> {
     // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
     const evidenceCategory = isEvidenceCategory(category);
@@ -3755,6 +3761,8 @@ export class GameDataExtractor {
     // #499: each skill's own text from the book's full skill list; it wins over the LLM's description below.
     const skillTexts = category === 'skills' ? (skillTextsIn ?? (evidence ? parseSkillTexts(markdown) : new Map<string, string>())) : undefined;
     const chipTiers = category === 'cyberware' ? (chipTiersIn ?? chipPriceTiers(markdown)) : undefined;
+    // #549: each piece's own text from the book's item tables; it wins over the LLM's shorter one below.
+    const cyberwareTexts = category === 'cyberware' ? (cyberwareTextsIn ?? parseCyberwareTexts(markdown)) : undefined;
     const servicesDrops: ServicesDrops | undefined = category === 'gear' ? (servicesIn ?? new Map()) : undefined;
     let tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
@@ -3929,7 +3937,12 @@ export class GameDataExtractor {
     ).length;
 
     // Every path (table and LLM rows): stripProtoKeys -> stripConfidence -> deriveFields -> validateItems.
-    const protoSafe = deduplicated.map(item => (isPlainObject(item) ? stripProtoKeys(item) : item));
+    const protoSafe = deduplicated.map(item => {
+      if (!isPlainObject(item)) return item;
+      const safe = stripProtoKeys(item);
+      const text = typeof safe.name === 'string' ? cyberwareTexts?.get(meaningNameKey(safe.name)) : undefined;
+      return text === undefined ? safe : { ...safe, description: text };
+    });
     const confidenceFree = this.stripConfidence(protoSafe);
     // #476 AS6: the printed Fashion Trend words win over the LLM's for every row of a style the table lists.
     const trend = fashionTrend && fashionTrend.size > 0 ? applyFashionTrend(confidenceFree, fashionTrend) : undefined;
@@ -4049,6 +4062,7 @@ export class GameDataExtractor {
       ...(servicesDrops ? { servicesDrops } : {}),
       ...(skillTexts ? { skillTexts } : {}),
       ...(chipTiers ? { chipTiers } : {}),
+      ...(cyberwareTexts ? { cyberwareTexts } : {}),
     };
   }
 

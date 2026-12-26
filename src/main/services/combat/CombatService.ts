@@ -91,6 +91,7 @@ import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
 import {
   SPEEDWARE_ERRORS, readSpeedwareState, settledSpeedware, speedwareAfterHours, speedwareTerm, speedwareView, switchedOn, type SpeedwareView,
 } from '../../../shared/data/speedware.js';
+import { SKILL_BONUS_ERRORS, bonusesFor, skillBonusTerms, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { InventoryService } from '../inventory/InventoryService.js';
 import type { InventoryItem } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
@@ -133,7 +134,11 @@ export interface AttackRequest {
 }
 
 /** What the player rolls in `characterRoll`: a named STAT, or a Role Ability without one (#652). */
-type PlayerCheck = ({ statName: CprStat; roleAbility?: undefined } | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
+type PlayerCheck = ({
+  statName: CprStat; roleAbility?: undefined;
+  /** #549: the Skill, for the cyberware that adds to it, and the pieces whose condition the player says is met. */
+  skillName?: string; cyberware?: readonly string[];
+} | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
   & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number };
 
 /** The weapon an attack uses after the row facts are applied (#470 Assumption 8b). */
@@ -194,7 +199,7 @@ function viewWound(view: CombatantView): WoundState | null {
 /** What a trap did to one target (#584). `open`: the GM settles it, nothing was rolled for it. */
 export interface TrapOutcome {
   id: string; name: string; open?: true;
-  check?: { skill: string; dv: number; total: number; passed: boolean };
+  check?: { skill: string; dv: number; total: number; passed: boolean; applied_modifiers?: RollModifier[] };
   damage?: DamageBreakdown; hp_after?: number; critical_injury?: ActiveCriticalInjury;
   injuries?: string[];
 }
@@ -984,6 +989,21 @@ export class CombatService {
     return changed;
   }
 
+  /** What the character's cyberware adds to Skills now (#549); [] without a character row, which has no inventory. */
+  skillBonuses(campaignId: string): SkillBonusView[] {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    return characterId === null ? [] : this.inventoryService.skillBonuses(characterId);
+  }
+
+  /** Its terms on the character's own check with a Skill. A bonus for certain checks only counts when `claimed` names its piece. */
+  private cyberwareTerms(campaignId: string, skill: string, claimed: readonly string[] = []): RollModifier[] {
+    const views = this.skillBonuses(campaignId);
+    if (claimed.some((name) => !bonusesFor(views, skill).some((v) => v.name === name && v.when !== undefined))) {
+      throw new ConflictError(SKILL_BONUS_ERRORS.NONE);
+    }
+    return skillBonusTerms(views, skill, claimed);
+  }
+
   /** The character's working Speedware as it is now, null without one (#548). Changes nothing. */
   speedwareNow(campaignId: string, state: WorldState): SpeedwareView | null {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
@@ -1027,7 +1047,7 @@ export class CombatService {
   }
 
   /** A combatant's own STAT + Skill + 1d10 against a DV (a tie fails); null when their sheet does not say the STAT (#252). */
-  private ownCheck(campaignId: string, state: WorldState, target: CombatantView, { dv, skill }: { dv: number; skill: string }, rng?: RngFn): { total: number; passed: boolean } | null {
+  private ownCheck(campaignId: string, state: WorldState, target: CombatantView, { dv, skill }: { dv: number; skill: string }, rng?: RngFn): { total: number; passed: boolean; applied_modifiers?: RollModifier[] } | null {
     const name = (this.gameDataService.getAll().skills as Skill[]).find((s) => s.name.toLowerCase() === skill.toLowerCase())?.stat;
     const stat = CPR_STATS.find((s) => s === name);
     let own: { base: number | null | undefined; skills: SkillLookup; wound: WoundState | null; armorPenalty: number; timed: readonly TimedPenalty[] };
@@ -1039,9 +1059,10 @@ export class CombatService {
       };
     } else own = { base: stat && target.stats[stat], skills: skillLookupFromMap(target.skills), wound: viewWound(target), armorPenalty: target.armor_penalty, timed: target.timed_penalties };
     if (!stat || own.base === null || own.base === undefined) return null;
-    const terms = buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound }, []);
+    const cyberware = target.kind === 'player' ? this.cyberwareTerms(campaignId, skill) : [];
+    const terms = buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound, cyberware }, []);
     const roll = rollPool(effectiveStat(stat, own.base, own), own.skills(skill) ?? 0, sumModifiers(terms), rng);
-    return { total: roll.total, passed: checkAgainstDV(roll.total, dv) };
+    return { total: roll.total, passed: checkAgainstDV(roll.total, dv), ...(terms.length > 0 ? { applied_modifiers: terms } : {}) };
   }
 
   /** One hit on any combatant, written at once: only inside a SQLite transaction that a later throw rolls back. */
@@ -1529,7 +1550,9 @@ export class CombatService {
         // #470: a self-performed Quick Fix takes the patient's wound term (Treatment always has a treater)
         const hpNow = this.getCharacterHp(state);
         const terms = actorTech === undefined
-          ? buildAppliedModifiers('skill_check', { wound: woundState(hpNow.current, hpNow.max) }, [])
+          ? buildAppliedModifiers('skill_check', {
+            wound: woundState(hpNow.current, hpNow.max), cyberware: this.cyberwareTerms(campaignId, cybertech ? 'Cybertech' : skill),
+          }, [])
           : [];
         const modifier = sumModifiers(terms);
         const poolResult = rollPool(tech, skillLevel, modifier, rng);
@@ -1739,7 +1762,7 @@ export class CombatService {
 
         const tech = this.actionTech(state, opts.actorTech);
         // #470: self-stabilization (no treater TECH) takes the patient's wound term
-        const terms = opts.actorTech === undefined ? buildAppliedModifiers('skill_check', { wound: ws }, []) : [];
+        const terms = opts.actorTech === undefined ? buildAppliedModifiers('skill_check', { wound: ws, cyberware: this.cyberwareTerms(campaignId, opts.skill) }, []) : [];
         const modifier = sumModifiers(terms);
         const poolResult = rollPool(tech, opts.skillLevel, modifier, rng);
         const success = checkAgainstDV(poolResult.total, dv);
@@ -1799,7 +1822,7 @@ export class CombatService {
           if (opts.helper) return CombatService.repairCheck(opts.helper.tech, opts.helper.level, combineTerms(opts.terms), dv, rng);
           const tech = this.actionTech(state, undefined);
           const level = skillLookupFromList(this.playerSkillList(campaignId, state))(skill) ?? 0;
-          const terms = combineTerms([...this.woundTerms(state), ...opts.terms]);
+          const terms = combineTerms([...this.woundTerms(state), ...this.cyberwareTerms(campaignId, skill), ...opts.terms]);
           return CombatService.repairCheck(tech, level, [...terms, ...spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, 'skill_check')], dv, rng);
         });
         result = { inventory_id: view.inventory_id, name: view.name, skill: view.skill, check, rule, success: check.success, job };
@@ -2151,7 +2174,8 @@ export class CombatService {
     if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     const hp = this.getCharacterHp(state);
     const wound = woundState(hp.current, hp.max);
-    const applied = buildAppliedModifiers('skill_check', { wound }, opts.terms);
+    const cyberware = opts.skillName === undefined ? [] : this.cyberwareTerms(campaignId, opts.skillName, opts.cyberware);
+    const applied = buildAppliedModifiers('skill_check', { wound, cyberware }, opts.terms);
     const baseStat = CombatService.statOrThrow(this.playerStat(state, opts.statName));
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     const armorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;

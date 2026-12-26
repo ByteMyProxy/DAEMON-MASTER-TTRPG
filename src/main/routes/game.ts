@@ -9,7 +9,8 @@ import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
-import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
+import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE } from '../../shared/combat/combatants.js';
+import { SKILL_BONUS_ERRORS, SKILL_BONUS_LIMITS } from '../../shared/data/skillBonus.js';
 import type { CprStat } from '../../shared/combat/combatants.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
@@ -168,6 +169,20 @@ router.use((req: Request, _res: Response, next: NextFunction) => {
   } catch (error) { next(error); }
 });
 
+/** #549: the Skill of a campaign check and the conditional pieces claimed for it; fixed 400 for anything else. */
+function readRolledSkill(body: Record<string, unknown>, hasStat: boolean): { skillName?: string; cyberware?: string[] } {
+  if (!Object.hasOwn(body, 'skill_name')) {
+    if (Object.hasOwn(body, 'cyberware')) throw new ValidationError(SKILL_BONUS_ERRORS.INVALID);
+    return {};
+  }
+  const { skill_name: skillName, cyberware = [] } = body;
+  if (!hasStat || typeof skillName !== 'string' || !SKILL_NAME_RE.test(skillName) || !Array.isArray(cyberware)
+    || cyberware.length > SKILL_BONUS_LIMITS.claimed || !cyberware.every((n) => typeof n === 'string' && n.length <= 200)) {
+    throw new ValidationError(SKILL_BONUS_ERRORS.INVALID);
+  }
+  return { skillName, cyberware };
+}
+
 // 1. POST /roll - Dice roll. `modifiers` is a named term list (#468); the old numeric `modifier` is refused.
 // #470 (Assumption 4, validation order S5): `stat_name` and `campaign_id` go together (400 before any I/O) and
 // `stat_name` is one of CPR_STATS; with them the server adds the wound term, reads the STAT itself (a client `stat` is
@@ -177,6 +192,8 @@ router.use((req: Request, _res: Response, next: NextFunction) => {
 // STAT; with a campaign the server adds the wound term.
 // #564: `interface_ability` (role ability of a campaign) also adds the Rezzed Boosters of the active run.
 // A client `program` term is refused everywhere.
+// #549: `skill_name` (with `stat_name`) adds the Skill bonuses of the character's cyberware; `cyberware` names the pieces
+// whose condition ("Checks which include sight") the player says this check meets.
 // #494: `luck_spent` points of the campaign character's Luck Pool go into a check (campaign rolls only).
 router.post('/roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -212,10 +229,11 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     if (opposed && interfaceAbility !== undefined) throw new ValidationError(OPPOSED_ERRORS.NET);
     const resolved = parseModifiers(body, svc, { allowGm: true });
     const luck = parseLuck(body);
+    const own = readRolledSkill(body, statName !== undefined);
 
     if (campaignId !== undefined) {
       const rolled = await svc.combatService.characterRoll(campaignId, {
-        ...(statName !== undefined ? { statName } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved, opposed, luck,
+        ...(statName !== undefined ? { statName, ...own } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved, opposed, luck,
       });
       if (luck > 0) await mirrorSheet(svc, campaignId);
       res.json(rolled);
@@ -749,6 +767,7 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
       corpo_heat: data.corpo_heat,
       source_character_id: data.source_character_id,
       campaign_character_id: data.campaign_character_id,
+      skill_bonuses: svc.combatService.skillBonuses(campaignId), // #549: what the cyberware adds to Skills
     });
   } catch (error) { next(error); }
 });

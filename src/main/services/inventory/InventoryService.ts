@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
 import { SPEEDWARE_LIMIT_TEXT, type Speedware } from '../../../shared/data/speedware.js';
+import { skillBonusViews, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -58,7 +59,7 @@ import {
   type LooseArm,
 } from '../../../shared/data/quickChange.js';
 import { foreignLocks, readHardware } from '../../../shared/netrunning/hardware.js';
-import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
+import type { NetrunnerProgram, Skill } from '../../../shared/types/gamedata.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
@@ -871,6 +872,11 @@ export class InventoryService {
       if (working && !medicalGrade && rules.speedware) return { id, name, speedware: rules.speedware };
     }
     return null;
+  }
+
+  /** The Skill bonuses of the working cyberware in the body (#549). */
+  skillBonuses(characterId: string): SkillBonusView[] {
+    return skillBonusViews(this.cyberwareStates(characterId), (this.gameDataService.getAll().skills as Skill[]).map((s) => s.name));
   }
 
   /** The STATs an install prerequisite is checked against: BODY as raised by the working implants. */

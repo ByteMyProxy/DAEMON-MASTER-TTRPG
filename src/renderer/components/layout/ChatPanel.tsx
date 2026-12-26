@@ -44,8 +44,11 @@ import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
-import { readCampaignCharacter } from '@/lib/campaignCharacter';
-import { luckChanged, luckToSpend, takesLuck, useLuckPool, withLuck } from '@/lib/luckPool';
+import { SkillBonusPicker } from '@/components/dice/SkillBonusPicker';
+import { bonusesFor, claimedNow } from '@shared/data/skillBonus';
+import type { SkillBonusView } from '@shared/data/skillBonus';
+import { readCampaignCharacter, useCampaignCharacter } from '@/lib/campaignCharacter';
+import { luckChanged, luckToSpend, takesLuck, useLuckPoolOf, withLuck } from '@/lib/luckPool';
 import type { LuckPool } from '@/lib/luckPool';
 import { opposedOf, planRollNow, rollNowBody, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
 import type { RollNowPlan } from '@/lib/rollNow';
@@ -138,6 +141,7 @@ function MessageBubble({
   onFeedback,
   onRollRequest,
   luck: pool = null,
+  skillBonuses = [],
   rollDisabled = false,
   combatOutcomes,
 }: {
@@ -146,9 +150,11 @@ function MessageBubble({
   combatOutcomes?: GmCombatOutcome[];
   campaignId: string;
   onFeedback: (messageId: string, type: 'up' | 'down' | 'regen') => void;
-  onRollRequest?: (request: RollRequestBlock, luck: number) => void;
+  onRollRequest?: (request: RollRequestBlock, luck: number, cyberware: string[]) => void;
   /** The Luck the player can put into a check (#494). */
   luck?: LuckPool | null;
+  /** What the character's cyberware adds to Skills (#549). */
+  skillBonuses?: readonly SkillBonusView[];
   /** #471: a Roll Now is in flight. */
   rollDisabled?: boolean;
 }) {
@@ -160,6 +166,8 @@ function MessageBubble({
   const playerRollBlock = isPlayer ? parsePlayerRollFence(fullContent) : null;
   const rollRequest = !isPlayer ? parseRollRequestFence(fullContent) : null;
   const [luck, setLuck] = useState(0);
+  const [claimed, setClaimed] = useState<string[]>([]);
+  const bonuses = rollRequest?.dice === '1d10' && rollRequest.skill ? bonusesFor(skillBonuses, rollRequest.skill) : [];
   const luckPool = rollRequest && pool && takesLuck(rollRequest, pool.role) ? pool : null;
   const rollAgainst = rollRequest ? opposedOf(rollRequest) : undefined;
   const hasGenArchFence = !isPlayer && /<!--GENERATE_ARCHITECTURE/.test(fullContent);
@@ -254,7 +262,7 @@ function MessageBubble({
         {rollRequest && onRollRequest && (
           <div className="mt-2 flex flex-wrap items-center gap-3">
           <button
-            onClick={() => { setLuck(0); onRollRequest(rollRequest, luckToSpend(luck, luckPool)); }}
+            onClick={() => { setLuck(0); setClaimed([]); onRollRequest(rollRequest, luckToSpend(luck, luckPool), claimedNow(bonuses, claimed)); }}
             disabled={rollDisabled}
             className="px-3 py-1.5 text-xs border border-neon-green/50 text-neon-green hover:bg-neon-green/10 transition-colors font-mono disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -265,6 +273,7 @@ function MessageBubble({
             {rollRequest.dice && ` [${rollRequest.dice}]`}
           </button>
           <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={rollDisabled} />
+          <SkillBonusPicker bonuses={bonuses} claimed={claimed} onChange={setClaimed} disabled={rollDisabled} />
           </div>
         )}
 
@@ -804,7 +813,8 @@ export function ChatPanel() {
   // #471: Roll Now plans with the skill catalog (linked STAT); skill and role-ability checks roll on the server.
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const skillCatalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
-  const luckPool = useLuckPool(activeCampaign?.id); // #494: known before any click, also with no sheet open
+  const own = useCampaignCharacter(activeCampaign?.id);
+  const luckPool = useLuckPoolOf(own); // #494: known before any click, also with no sheet open
   const [rollNowBusy, setRollNowBusy] = useState(false);
   const [rollNowNote, setRollNowNote] = useState<string | null>(null);
   const rollNowBusyRef = useRef(false);
@@ -814,7 +824,7 @@ export function ChatPanel() {
     return () => { mountedRef.current = false; };
   }, []);
 
-  const handleRollNow = useCallback(async (request: RollRequestBlock, luck: number) => {
+  const handleRollNow = useCallback(async (request: RollRequestBlock, luck: number, cyberware: string[]) => {
     if (rollNowBusyRef.current) return;
     setRollNowNote(null);
     const campaignId = useCampaignStore.getState().activeCampaign?.id ?? '';
@@ -847,7 +857,7 @@ export function ChatPanel() {
         return;
       }
       if (plan.kind !== 'server' && plan.kind !== 'role') return; // dice plans never need a character
-      const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', withLuck(rollNowBody(plan, campaignId), luck));
+      const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', withLuck(rollNowBody(plan, campaignId, cyberware), luck));
       if (!stillCurrent()) return;
       const level = plan.kind === 'role' ? plan.rank : plan.skillLevel;
       setPendingRoll(playerRollFromServer(resp, plan.label, level, plan.dv).block);
@@ -1062,7 +1072,8 @@ export function ChatPanel() {
                 message={msg}
                 campaignId={activeCampaign?.id ?? ''}
                 onFeedback={handleFeedback}
-                onRollRequest={(r, luck) => { void handleRollNow(r, luck); }}
+                onRollRequest={(r, luck, cyberware) => { void handleRollNow(r, luck, cyberware); }}
+                skillBonuses={own?.skillBonuses}
                 luck={luckPool}
                 rollDisabled={rollNowBusy}
                 combatOutcomes={combatOutcomes.get(msg.id)}

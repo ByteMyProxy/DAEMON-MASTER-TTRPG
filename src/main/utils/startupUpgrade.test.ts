@@ -66,6 +66,13 @@ describe('upgradeCategories (#358)', () => {
     expect(needs([{ ...chip, name: 'Neural Link' }])).toEqual([]);
   });
 
+  it('(#549) Core cyberware is needed while a text gives a bonus to Skills without naming them', () => {
+    const needs = (description: string, book = CORE) => upgradeCategories(cleanFile({}, { cyberware: [{ name: '[EXAMPLE] Tuner', description }] }), UPGRADE, book);
+    expect(needs('[EXAMPLE] Adds +2 to multiple Skills.')).toEqual(['cyberware']);
+    expect(needs('[EXAMPLE] Adds +2 to multiple Skills.', 'black-chrome')).toEqual([]);
+    expect(needs('[EXAMPLE] Adds +2 to Humming and Whistling Skills.')).toEqual([]);
+  });
+
   it('(#311) the cyberarm Cyberdeck under two spellings is a duplicate; in another category it is not', () => {
     const f = cleanFile({}, { cyberware: [{ name: 'Cyberdeck' }, { name: 'Cyberdeck Cyberarm Option' }] });
     expect(upgradeCategories(f, UPGRADE, CORE)).toEqual(COSTED);
