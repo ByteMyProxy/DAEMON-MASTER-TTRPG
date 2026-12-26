@@ -24,6 +24,7 @@ export const MEDICAL_GRADE_BUTTON = `Replace with medical-grade (${MEDICAL_GRADE
 export const MEDICAL_GRADE_BADGE = 'Medical-grade (no slots, no HL)';
 export const DESTROYED_BADGE = 'Destroyed';
 export const SHORTED_BADGE = 'Shorted out';
+export const SHIELDED_BADGE = 'EMP-shielded';
 export const SHORT_OUT_TITLE = 'The GM chose this piece for an EMP: it does not work for 1 minute (20 Rounds in a fight)';
 export const WORKS_AGAIN_TITLE = 'Ends the outage now. It also ends after its Rounds, with the fight, or when an hour passes';
 

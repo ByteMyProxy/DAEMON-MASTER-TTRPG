@@ -40,7 +40,15 @@ export const SHORTED_ERRORS = {
   NOT_INSTALLED: 'Only installed cyberware can be shorted out',
   DESTROYED: 'This cyberware is destroyed already',
   MEDICAL_GRADE: 'A medical-grade part has no electronics to short out',
+  SHIELDED: 'This limb is shielded: an EMP cannot short it out',
 } as const;
+
+const EMP_SHIELD_RE = /\bcyberlimb and (?:its |all )?installed options cannot be (?:rendered|made) inoperable by EMP\b/i;
+
+/** The piece keeps the limb it is in, and all that limb's options, from being shorted out (#559, Core PDF p.368). Other wording: no (#252). */
+export function readEmpShield(description: unknown): boolean {
+  return typeof description === 'string' && EMP_SHIELD_RE.test(description.slice(0, 4000).split(/\s+/).join(' '));
+}
 
 /** The stored outage, cleaned (item_data is untrusted); null when the piece is not shorted out. */
 export function readShorted(itemData: unknown): Shorted | null {

@@ -15,7 +15,7 @@ import {
 import type { CprStat } from '../combat/combatants.js';
 import { meaningNameKey } from '../types/gamedata.js';
 import { ownValue } from '../utils/rawObject.js';
-import { activeInjuryFoundations, isMedicalGradeRow, readCyberwareCondition, readShorted } from './cyberwareCondition.js';
+import { activeInjuryFoundations, isMedicalGradeRow, readCyberwareCondition, readEmpShield, readShorted } from './cyberwareCondition.js';
 import {
   limbKindOf, makeNameResolver, parseRequires, RESOLVER_BUDGET_SPENT, REQUIRES_MAX_RESOLVER_CALLS,
   type CatalogNameResolver, type LimbKind, type NameResolver, type NeedEntry, type ResolvedName, type StatMin,
@@ -110,6 +110,8 @@ interface CyberwareRules {
   mount?: Mount;
   /** Derived (#554): the Option Slots it adds to the foundation it is in. */
   extra_slots?: number;
+  /** Derived (#559): it keeps the limb it is in from being shorted out. */
+  emp_shield?: true;
 }
 
 /** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
@@ -141,6 +143,8 @@ export interface CyberwareState {
   destroyed: boolean;
   /** #555: out of order for a minute after an EMP. It keeps its place and slots, and counts for `needs`. */
   shorted: boolean;
+  /** #559: a limb with a shielding that is not destroyed, or a piece in it: a stored outage is ignored. */
+  shielded: boolean;
   /** `isMedicalGradeRow`: 0 option slots, hosts no option (#293, Core p.893). */
   medicalGrade: boolean;
 }
@@ -349,6 +353,7 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver, know
     r.extra_slots = extra.count;
     if (extra.free) r.slot_cost = 0;
   }
+  if (r.hosts?.some((h) => limbKindOf(h) !== undefined) && readEmpShield(ownValue(src, 'description'))) r.emp_shield = true;
   const type = ownValue(src, 'type');
   const location = isParent(r) || isOption(r) ? undefined : BODY_LOCATIONS.find((l) => l === type);
   if (location) r.location = location;
@@ -647,6 +652,7 @@ export function readCyberware(
         acquired_at: row.acquired_at ?? '',
         destroyed: readCyberwareCondition(parsed).destroyed || isDestroyed(row.id),
         shorted: readShorted(parsed) !== null,
+        shielded: false,
         medicalGrade,
       },
       invalid: false,
@@ -841,7 +847,19 @@ export function readCyberware(
     }
   }
 
+  // #559: a shielding protects the limb it is in and every option there, itself included
+  for (const inst of instances.values()) {
+    if (limbKindOf(inst.name) === undefined || !inst.children.some(c => c.state.rules.emp_shield && !c.state.destroyed)) continue;
+    for (const w of [...inst.owners, ...inst.children]) {
+      w.state.shielded = true;
+      w.state.shorted = false;
+    }
+  }
+
   const isOut = (w: Work): boolean => w.state.destroyed || w.state.shorted;
+  /** What a piece sits on (a mount, an array) is down. A shielded limb goes on working on a mount that is only shorted out. */
+  const carrierDown = (w: Work): boolean =>
+    w.carrier !== null && (w.state.shielded ? w.carrier.state.destroyed : isOut(w.carrier));
   // Working state: parents before their children (same order as placement).
   const partnerOk = (w: Work): boolean => {
     const s = w.state;
@@ -849,7 +867,7 @@ export function readCyberware(
     const name = canon(s.name);
     return works.some(p => p !== w && p.state.installed && !p.invalid && !p.unreadable && !p.parentMissing
       && p.state.side !== null && p.state.side !== s.side && canon(p.state.name) === name && !isOut(p)
-      && (p.parent === null || p.parent.owners.some(o => !isOut(o) && !(o.carrier && isOut(o.carrier)))));
+      && (p.parent === null || p.parent.owners.some(o => !isOut(o) && !carrierDown(o))));
   };
   const setWorking = (w: Work) => {
     const s = w.state;
@@ -860,7 +878,7 @@ export function readCyberware(
     else if (s.destroyed) reason = 'destroyed';
     else if (s.shorted) reason = 'shorted';
     else if (w.parentMissing) reason = 'parent_missing';
-    else if ((w.parent && !w.parent.working) || (w.carrier && !w.carrier.state.working)) reason = 'parent_not_working';
+    else if ((w.parent && !w.parent.working) || (w.carrier && !w.carrier.state.working && (carrierDown(w) || w.carrier.state.inactiveReason !== 'shorted'))) reason = 'parent_not_working';
     else if (w.crossMissing) reason = 'cross_slot_missing';
     else if (w.needsMissing) reason = 'requirement_missing';
     else if (s.rules.paired === true && isOption(s.rules) && !partnerOk(w)) reason = 'needs_pair';
@@ -913,6 +931,14 @@ export function readChosenCyberware(entries: readonly { name: string }[], lookup
     const { equipped, slot } = seededInstallColumns(e);
     return { id: String(i).padStart(6, '0'), item_name: e.name, item_data: JSON.stringify({ installed_in: ownValue(e, 'installed_in') }), equipped, slot };
   }), lookup);
+}
+
+/**
+ * Pieces of a creation build that would be installed without doing anything: no room, no foundation, no partner in the
+ * other limb. They are bought but not installed, and the wizard asks for a change (#544, #559).
+ */
+export function hasNoPlace(s: CyberwareState): boolean {
+  return s.inactiveReason === 'invalid_placement' || s.inactiveReason === 'parent_missing' || s.inactiveReason === 'needs_pair';
 }
 
 /** Foundation instances (sided per side; non-sided parents pooled by name) in state order. */

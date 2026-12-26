@@ -14,7 +14,7 @@ import { CHIP_SKILL_KEY, readChipSkill } from './skillChip.js';
 import type { SkillCatalogMap } from '../rules/improvement.js';
 import { catalogItemJson, exceedsItemDataCap } from './catalogItemJson.js';
 import { isShield } from './shields.js';
-import { readChosenCyberware, seededInstallColumns, type CyberwareLookup } from './cyberwareInstall.js';
+import { hasNoPlace, readChosenCyberware, seededInstallColumns, type CyberwareLookup } from './cyberwareInstall.js';
 import { statMinimumsMet } from './bodyEffects.js';
 import { unpricedKey } from './unpricedKey.js';
 import { ammoRoundsPerPurchase } from './ammoUnit.js';
@@ -237,11 +237,11 @@ function resolveCyberware(
     const hit = lookup(`cyberware:${cw.name}`);
     return [{ cw, match: hit && hit.catalogCategory === 'cyberware' ? hit.item : null }];
   });
-  // #544: a piece that finds no place (a full body location or foundation, a surplus copy) is bought, not installed.
+  // #544, #559: a piece that finds no place (a full body location or foundation, a surplus copy, no foundation or partner) is bought, not installed.
   const listed = chosen.filter(({ match }) => match !== null);
   const unplaced = new Set(installRules && checkPlacement
     ? readChosenCyberware(listed.map(({ cw, match }) => ({ ...cyberwareInstallFields(cw), name: catalogName(match!, cw.name) })), installRules)
-      .flatMap((s, i) => (s.inactiveReason === 'invalid_placement' ? [listed[i].cw] : []))
+      .flatMap((s, i) => (hasNoPlace(s) ? [listed[i].cw] : []))
     : []);
   // #477 (R-S4, AS14), #487: the STAT minimums against the payload's own `stats`, BODY as raised by the other pieces.
   const met = installRules

@@ -13,7 +13,8 @@ import type { CyberpunkCharacter } from '@shared/types/character';
 
 const cw = (name: string, more: object = {}) =>
   ({ name, type: 'cyberlimbs', cost: 100, install: 'clinic', humanity_loss: '7 (2d6)', availability: 'premium', description: '[EXAMPLE] Invented.', ...more });
-const CATALOG = [cw('Cyberarm', { foundational: true, slots_provided: 4, limb_type: 'arm' }), cw('[EXAMPLE] Tool', { requires: 'Cyberarm', slot_cost: 1 })];
+const CATALOG = [cw('Cyberarm', { foundational: true, slots_provided: 4, limb_type: 'arm' }), cw('[EXAMPLE] Tool', { requires: 'Cyberarm', slot_cost: 1 }),
+  cw('[EXAMPLE] Weave', { requires: 'Cyberarm', description: '[EXAMPLE] Cyberlimb and installed options cannot be made inoperable by EMP bursts.' })];
 const character = {
   name: '[EXAMPLE] Vex', role: 'Solo', humanity: 40, cyberware: [],
   stats: { INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 6, EMP: 6 },
@@ -61,6 +62,11 @@ describe('CyberwareTab: shorted out', () => {
     expect(button('Short out (EMP)')).toHaveLength(1); // the tool only
     await click('Works again');
     expect(setShorted).toHaveBeenCalledWith('c', 'a', false);
+  });
+  it('a shielded arm says so and has no switch, nor has what is in it (#559)', async () => {
+    await show(CAMPAIGN, row('a', 'Cyberarm', 'left'), row('bb', '[EXAMPLE] Tool', 'left'), row('ccc', '[EXAMPLE] Weave', 'left'));
+    expect(container.textContent!.split('EMP-shielded')).toHaveLength(2); // on the arm only
+    expect(button('Short out (EMP)')).toHaveLength(0);
   });
   it('a piece out of the body keeps its badge and can still be ended', async () => {
     await show(CAMPAIGN, row('a', 'Cyberarm', 'off', { shorted: {} }));

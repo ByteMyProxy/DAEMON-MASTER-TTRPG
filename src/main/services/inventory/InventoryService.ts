@@ -1721,6 +1721,7 @@ export class InventoryService {
         if (!state?.installed || state.inactiveReason === 'invalid_placement') throw new ValidationError(SHORTED_ERRORS.NOT_INSTALLED);
         if (state.destroyed) throw new ValidationError(SHORTED_ERRORS.DESTROYED);
         if (state.medicalGrade) throw new ValidationError(SHORTED_ERRORS.MEDICAL_GRADE);
+        if (state.shielded) throw new ValidationError(SHORTED_ERRORS.SHIELDED);
         // Room for the Round it gets later, too
         assertItemDataCap(JSON.stringify({ ...data, [SHORTED_KEY]: { until: { encounter: inventoryId, round: Number.MAX_SAFE_INTEGER } } }));
       }
@@ -1739,7 +1740,11 @@ export class InventoryService {
   }
 
   getShorted(characterId: string): ShortedView[] {
-    return this.shortedRows(characterId).slice(0, SHORTED_LIST_MAX).map(({ row, shorted: { until } }) => ({
+    const rows = this.shortedRows(characterId);
+    if (rows.length === 0) return [];
+    // #559: a stored outage of a shielded limb is ignored; it still ends with the others
+    const shielded = new Set(this.cyberwareStates(characterId).filter((s) => s.shielded).map((s) => s.id));
+    return rows.filter(({ row }) => !shielded.has(row.id)).slice(0, SHORTED_LIST_MAX).map(({ row, shorted: { until } }) => ({
       id: row.id, name: row.item_name, ...(until?.round === undefined ? {} : { last_round: until.round - 1 }),
     }));
   }
@@ -2064,7 +2069,7 @@ export class InventoryService {
         if (penalty !== 0) source.penalty = penalty;
         out.push({ source, row });
       } else {
-        if (readShorted(parseJsonObject(row.item_data))) continue; // #555: it stops nothing until it works again
+        if (readShorted(parseJsonObject(row.item_data))) continue; // #555: it stops nothing until it works again (no limb option gives SP: a shielding, #559, plays no part)
         // SEC (#474 S4): the SP read takes the catalog row only when the key names a cyberware row.
         const hit = this.gameDataService.getItemByKey(row.item_key);
         const sp = cyberwareArmorSp(parseJsonObject(row.item_data) ?? {}, hit?.catalogCategory === 'cyberware' ? hit.item : null);

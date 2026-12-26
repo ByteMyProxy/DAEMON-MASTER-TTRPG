@@ -18,6 +18,8 @@ interface GMInventoryItem {
   inactive_reason?: InactiveReason;
   /** Destroyed or medical-grade cyberware (issue #293); medical-grade only via `isMedicalGradeRow`. */
   condition?: 'destroyed' | 'shorted out' | 'medical_grade';
+  /** A limb with a shielding, or an option in it: no EMP can short it out (#559). */
+  emp_shielded?: true;
   /** A Cyberarm taken off with its Quick Change Mount, and what is in it (#546). */
   in_loose_arm?: true;
   /** The implant a weapon or a vial is in (#552). */
@@ -72,6 +74,7 @@ export function projectInventoryForGM(
       if (state?.destroyed) projected.condition = 'destroyed';
       else if (state?.shorted) projected.condition = 'shorted out';
       else if (state?.medicalGrade) projected.condition = 'medical_grade';
+      if (state?.shielded) projected.emp_shielded = true;
       const coat = coatedWith(item_data);
       if (coat !== null) projected.coated_with = coat;
       return projected;

@@ -16,6 +16,8 @@ const MESH = '[EXAMPLE] Marrow Mesh';
 const PLATE = '[EXAMPLE] Skin Plate';
 const EYE = 'Cybereye';
 const LAMP = '[EXAMPLE] Lamp';
+const ARM = 'Cyberarm';
+const WEAVE = '[EXAMPLE] Hardened Weave';
 const REACHES = 'This changes the HP and Death Save of the wearer.';
 const cw = (name: string, description: string, more: object = {}) =>
   ({ name, type: 'borgware', humanity_loss: '0', cost: 100, install: 'clinic', description: `[EXAMPLE] ${description}`, ...more });
@@ -29,6 +31,8 @@ beforeAll(() => {
     cw(PLATE, 'Armor plates under the skin, SP9 in the body and head.', { type: 'external', sp: 9 }),
     cw(EYE, 'An eye.', { type: 'cyberoptics', foundational: true, slots_provided: 3 }),
     cw(LAMP, 'Glows.', { type: 'cyberoptics', requires: EYE, slot_cost: 1 }),
+    cw(ARM, 'An arm.', { type: 'cyberlimbs', foundational: true, slots_provided: 4, limb_type: 'arm' }),
+    cw(WEAVE, 'Cyberlimb and installed options cannot be made inoperable by EMP bursts.', { type: 'cyberlimbs', requires: ARM, limb_type: 'both' }),
   ] }));
   gameDataService.reloadGameData();
 });
@@ -56,7 +60,7 @@ async function scene(...names: string[]) {
   const items: string[] = [];
   for (const name of names) {
     const item = buy(name);
-    const res = await post(item, 'install', name === EYE || name === LAMP ? { side: 'left' } : {});
+    const res = await post(item, 'install', [EYE, LAMP, ARM, WEAVE].includes(name) ? { side: 'left' } : {});
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     items.push(item);
   }
@@ -279,4 +283,20 @@ describe('refusals', () => {
     expect((await a.post(b.items[0], 'shorted', { on: true })).status).toBe(404);
     expect(flag(b.items[0])).toBeUndefined();
   });
+});
+
+it('a shielded limb cannot be shorted out, and an outage it had is ignored but still ends (#559)', async () => {
+  const s = await scene(ARM, WEAVE, EYE);
+  const [arm, weave, eye] = s.items;
+  for (const item of [arm, weave]) {
+    const res = await s.post(item, 'shorted', { on: true });
+    expect([res.status, res.body]).toEqual([400, { error: SHORTED_ERRORS.SHIELDED }]);
+    expect(flag(item)).toBeUndefined();
+  }
+  await s.emp(eye);
+  raw().prepare("UPDATE character_inventory SET item_data = json_set(item_data, '$.shorted', json('{}')) WHERE id = ?").run(arm);
+  expect((await status(s.id)).shorted.map((x: { name: string }) => x.name)).toEqual([EYE]);
+  await s.emp(weave, false); // ending is never refused
+  expect((await pass(s.id)).status).toBe(200);
+  expect([flag(arm), flag(eye)]).toEqual([undefined, undefined]);
 });

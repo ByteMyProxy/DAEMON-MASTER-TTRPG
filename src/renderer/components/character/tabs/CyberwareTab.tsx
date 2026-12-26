@@ -31,6 +31,7 @@ import {
 } from './humanityView';
 import {
   DESTROYED_BADGE,
+  SHIELDED_BADGE,
   SHORTED_BADGE,
   SHORT_OUT_TITLE,
   WORKS_AGAIN_TITLE,
@@ -388,6 +389,7 @@ function ItemRow({
           )}
           {destroyed && <ConditionBadge label={DESTROYED_BADGE} danger />}
           {state.shorted && !state.installed && <ConditionBadge label={SHORTED_BADGE} danger />}
+          {isFoundation && state.shielded && <ConditionBadge label={SHIELDED_BADGE} />}
           {destroyedNote && <ConditionBadge label={destroyedNote} danger />}
           {state.medicalGrade && <ConditionBadge label={MEDICAL_GRADE_BADGE} />}
           {display.install && <VenueBadge venue={display.install} />}
@@ -842,7 +844,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
               onClick={() => setConditionConfirm({ id: s.id, kind: 'destroy', origin: 'row' })}
             />
           )}
-          {s.installed && !s.destroyed && !s.shorted && !s.medicalGrade && s.inactiveReason !== 'invalid_placement' && campaignId && (
+          {s.installed && !s.destroyed && !s.shorted && !s.shielded && !s.medicalGrade && s.inactiveReason !== 'invalid_placement' && campaignId && (
             <ActionButton label="Short out (EMP)" danger disabled={!canAct || asking} title={SHORT_OUT_TITLE} onClick={() => void shortOut(s.id, true)} />
           )}
           {worksAgainButton(s)}

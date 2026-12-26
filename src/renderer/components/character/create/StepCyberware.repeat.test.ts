@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createElement, act, useReducer } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { checkCompliance } from './compliance';
+import { checkCompliance, CYBERWARE_PREREQ_ERROR } from './compliance';
 import { StepCyberware } from './StepCyberware';
 import { initialWizardState, wizardReducer, type WizardState } from './wizardState';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -36,6 +36,10 @@ const CATALOG = [
   cw('[EXAMPLE] Array', 'borgware', { requires: 'Cyberaudio Suite',
     description: '[EXAMPLE] Whoever wears it can install 5 additional Cyberaudio Options, and it does not take up a Cyberaudio Option Slot.' }),
   cw('[EXAMPLE] Gill Set', 'internal'),
+  cw('Cyberarm', 'cyberlimbs', { foundational: true, slots_provided: 4, limb_type: 'arm' }),
+  cw('[EXAMPLE] Spurs', 'cyberlimbs', { meat_limb: true, limb_type: 'arm' }),
+  cw('[EXAMPLE] Claws', 'cyberlimbs', { meat_limb: true, limb_type: 'arm' }),
+  cw('Standard Hand', 'cyberlimbs', { meat_limb: true, limb_type: 'arm' }),
   cw('Toxin Binders', 'internal'),
   cw('[EXAMPLE] Muscle Kit', 'borgware', { description: 'Multiple installations stack.' }),
   cw('[EXAMPLE] Frame', 'borgware', { requires: 'BODY 2 and 2 [EXAMPLE] Muscle Kits' }),
@@ -87,6 +91,27 @@ describe('StepCyberware: several copies', () => {
     expect(buttons('[EXAMPLE] Coil', 'plus')).toHaveLength(0);
     await click(buttons('[EXAMPLE] Nerve', 'x')[0]);
     expect(buttons('[EXAMPLE] Coil', 'plus')).toHaveLength(1);
+  });
+
+  it('a natural arm takes one piece, and a Standard Hand beside it (#559)', async () => {
+    await show();
+    await category('Cyberlimbs');
+    await add('[EXAMPLE] Spurs');
+    expect(build()).toEqual(['[EXAMPLE] Spurs>natural-arm:left']);
+    expect(checkCompliance(state).some((w) => w.message === CYBERWARE_PREREQ_ERROR)).toBe(false);
+    expect(buttons('[EXAMPLE] Claws', 'plus').map((b) => b.disabled)).toEqual([true, false]); // the right arm is free
+    expect(container.textContent).toContain('A natural limb holds only one piece of cyberware');
+    expect(buttons('Standard Hand', 'plus').map((b) => b.disabled)).toEqual([false, false]);
+  });
+
+  it('a Sensor Array is offered only with its Suite (#559)', async () => {
+    await show();
+    await category('Borgware');
+    expect(buttons('[EXAMPLE] Array', 'plus').map((b) => b.disabled)).toEqual([true]);
+    expect(container.textContent).toContain('Needs other cyberware first');
+    await show(piece('Cyberaudio Suite'));
+    await category('Borgware');
+    expect(buttons('[EXAMPLE] Array', 'plus').map((b) => b.disabled)).toEqual([false]);
   });
 
   it('a repeatable option can be taken again, another one not', async () => {
