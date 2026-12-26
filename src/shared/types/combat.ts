@@ -1,6 +1,7 @@
 import type { Rof, TurnAction } from '../combat/attackAction.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
+import type { AreaMode } from '../combat/fireModes.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
 import type { WeaponQuality } from '../combat/derivedStats.js';
@@ -104,8 +105,29 @@ export interface CombatResult {
   damage_dice?: string;
   /** #553, #522: the round that was fired, also on a miss. `gm`: it does more than the server works out; `left`: in the magazine. */
   ammo?: { name: string; gm?: true; left?: number };
+  /** #271: a burst; `times`: what its dice were multiplied by, on a hit. */
+  autofire?: { rounds: number; max: number; times?: number };
   /** #519: the entry of the range table a ranged attack was made on (`dv`: what a target that does not dodge defends with). */
   range?: { weapon: string; from: number; to: number; dv: number };
+}
+
+/** #271: what an area attack did to one combatant. */
+export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'critical_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
+  target_id: string;
+  target_kind: CombatantKind;
+  name: string;
+  /** Out of the area in time: nothing happened to them. */
+  dodged?: true;
+}
+
+/** #271: `POST /api/game/area-attack`: one attack roll, one roll of the damage, everybody in the area. */
+export interface AreaAttackResult extends Pick<CombatResult, 'attack' | 'ammo' | 'weapon_jammed' | 'jammed_inventory_id'> {
+  area: AreaMode;
+  attacker_id: string;
+  /** As rolled, the same for everybody; absent when the attack missed. */
+  damage_rolls?: number[];
+  /** Empty when the attack missed. */
+  targets: AreaTargetResult[];
 }
 
 /** #582: a check against a poison and the like. Without `total` the target's STAT or the skill is unknown: the GM's to settle. */
@@ -275,6 +297,11 @@ export interface InventoryWeaponStatus {
   arrows?: { item_id: string; name: string; rounds: number }[];
   /** #522: a ranged weapon whose ammunition the app does not track, since the catalog does not say it (exotics, #598). */
   untracked?: true;
+  /** #271: its Autofire number; and whether a shotgun shell is loaded, so it hits everybody in front. */
+  autofire?: number;
+  shell?: true;
+  /** #271: fires shells and slugs, and the app does not know what is loaded (`untracked`). */
+  shells?: true;
   /** #520: why it cannot be used now (`CLOSE_ERRORS`): not enough free hands, or its arm is busy. */
   hands_problem?: string;
   /** Of a gun with a magazine, or an empty built-in one: the owned loose rounds that fit, one entry per ammunition. */

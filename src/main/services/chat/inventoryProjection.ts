@@ -1,5 +1,5 @@
 import { readLooseArm } from '../../../shared/data/quickChange.js';
-import { inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
+import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import { isDropped } from '../../../shared/combat/aimedShot.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
@@ -101,7 +101,7 @@ export function projectInventoryForGM(
     const size = (item_category === 'weapons' || item_category === 'weapon') && item_key ? magazineSize({ item_key }) : null;
     if (size !== null) {
       const inside = loadedRows(ammunition, id);
-      projected.magazine = inside.length === 0 ? `empty, holds ${size}` : `${inside.reduce((sum, r) => sum + roundsOf(r), 0)} of ${size}, ${inside[0].item_name}`;
+      projected.magazine = inside.length === 0 ? `empty, holds ${size}` : `${inside.reduce((sum, r) => sum + roundsOf(r), 0)} of ${size}, ${ammoName(inside[0])}`;
     }
     if (equipped !== 1 && isDropped(parseJsonObject(item_data))) projected.on_the_ground = true;
     const hp = shieldRowHp({ item_category, item_data });

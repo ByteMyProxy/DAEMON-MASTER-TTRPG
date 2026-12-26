@@ -16,7 +16,7 @@ import { ConflictError } from '../../../shared/errors.js';
 import { CONTROL_ERRORS } from '../../../shared/rules/cyberpsychosis.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
-import { SYNTHETIC_CORE, SYN_AMMO, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_AMMO, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { atRange } from '../combat/__fixtures__/encounter.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { NetrunState } from '../../../shared/types/netrun.js';
@@ -56,6 +56,7 @@ const CARRIER = {
   name: '[EXAMPLE] Carrier', kind: 'active', data: '5 MOVE•20HP',
   description: 'Equipped with 1 of the following: • Training Sidearm with 3 Piercing Rounds • Training Sidearm with 3 Padded Rounds • Training Sidearm with 3 Venom Rounds DV11 Electronics/Security Tech to counter',
 };
+const SHOTGUN = { ...SYN_WEAPON_PISTOL, name: '[EXAMPLE] Boomstick', skill: 'Shoulder Arms', ammo_type: 'slug', alt_fire: { shotgun_shell: true } };
 const DEMON = { type: 'demon', name: GREMLIN.name };
 const node = (defenses: object[], dv = 9) => ({ type: 'control_node', name: '[EXAMPLE] Door', dv, defenses });
 const lab = (...floors: object[]) => service.importArchitecture(id, 'lab', [{ type: 'empty' }, ...floors]);
@@ -69,7 +70,7 @@ beforeEach(async () => {
   const campaigns = new CampaignManager(db, dir);
   encounters = new EncounterService(db);
   writeSyntheticCore(path.join(dir, 'expansions'), {
-    programs: [...SYNTHETIC_CORE.programs, GREMLIN] as never, ammunition: AMMO as never, 'net-architecture': [...SYNTHETIC_CORE['net-architecture'], CARRIER] as never,
+    weapons: [...SYNTHETIC_CORE.weapons, SHOTGUN] as never, programs: [...SYNTHETIC_CORE.programs, GREMLIN] as never, ammunition: AMMO as never, 'net-architecture': [...SYNTHETIC_CORE['net-architecture'], CARRIER] as never,
     skills: [...SYNTHETIC_CORE.skills, { ...SYNTHETIC_CORE.skills[0] as object, name: 'Grit', stat: 'WILL' }] as never,
   });
   gds = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
@@ -453,6 +454,21 @@ describe('as a target', () => {
     await facing();
     await setDefense({ countered: true });
     expect(await at('melee', seq(4, 9, 3, 4))).toMatchObject({ attack: { hit: true, dv: 10 }, defense: { mode: 'opposed', stat: 6 } });
+  });
+
+  it('is hit by a shotgun shell like anybody else in front, and never fires one (#271)', async () => {
+    await facing(DEMON);
+    encounters.addNpc(id, { name: 'Bystander', hp_max: 20 });
+    const shell = (attacker: string, targets: { id: string; dodge: boolean }[], rng: RngFn) => combat.areaAttack(id, {
+      encounterId: encounters.getActive(id)!.id, attackerId: row(attacker)!.id, mode: 'shell', weaponName: SHOTGUN.name, targets,
+    }, rng);
+    const both = [{ id: row(WALKER)!.id, dodge: true }, { id: row('Bystander')!.id, dodge: false }];
+    // attack 5 + 9 = 14; its Combat Number 11 + 2 = 13 does not reach it
+    expect((await shell('Guard', both, seq(9, 2, 3, 3, 4))).targets).toMatchObject([
+      { name: WALKER, defense: { combat_number: true, total: 13 }, hp_before: 18, hp_after: 8 }, { hp_after: 10 },
+    ]);
+    expect(row(WALKER)!.hp!.current).toBe(8);
+    await refused(shell(WALKER, [both[1]], seq()), ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
   });
 
   it('it never attacks through the Attack form\'s own route', async () => {

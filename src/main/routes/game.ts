@@ -10,9 +10,11 @@ import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS, usesRange } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
+import { AREA_MODES, FIRE_ERRORS } from '../../shared/combat/fireModes.js';
+import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, isUnarmed } from '../../shared/combat/closeCombat.js';
-import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
+import { COMBATANT_LIMITS, CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { DISTANCE_ERROR, MAX_DISTANCE } from '../../shared/data/attackBonus.js';
 import { SKILL_BONUS_ERRORS, SKILL_BONUS_LIMITS } from '../../shared/data/skillBonus.js';
 import type { CprStat } from '../../shared/combat/combatants.js';
@@ -166,7 +168,7 @@ function parseLuck(body: unknown): number {
 }
 
 /** The routes that take Luck; every other one of this router refuses it (a Death Save, damage, a drone's attack), never drops it silently. */
-const LUCK_PATHS = /^\/(?:roll|attack|repair|encounter\/[^/]+\/initiative)\/?$/i;
+const LUCK_PATHS = /^\/(?:roll|attack|area-attack|repair|encounter\/[^/]+\/initiative)\/?$/i;
 router.use((req: Request, _res: Response, next: NextFunction) => {
   try {
     if (!LUCK_PATHS.test(req.path) && parseLuck(req.body) > 0) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
@@ -279,7 +281,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const svc = (req as ServiceRequest).services;
     const {
       campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge,
-      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item, ammo_inventory_id,
+      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item, ammo_inventory_id, fire_mode,
     } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
@@ -302,6 +304,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const validKind: AttackKind = attack_kind === undefined
       ? 'ranged'
       : validateOneOf(attack_kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
+    const fireMode = fire_mode === undefined ? undefined : validateOneOf(fire_mode, ['autofire'] as const, FIRE_ERRORS.MODE); // #271
     let weaponSkill: string | undefined;
     let weaponType: string | undefined;
     let validDistance: number | undefined;
@@ -339,7 +342,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
-      location: area, heldItem: held_item as string | undefined, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId, arrowId, luck, cyberarm: npcCyberarm,
+      location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, modifiers, weaponInventoryId, arrowId, luck, cyberarm: npcCyberarm,
     });
     // #562: for a jacked-in character an attack is the Meat Action of the Turn
     const byPlayer = svc.encounterService.getActive(validCampaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
@@ -349,6 +352,50 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       : await attack();
     if (luck > 0) await mirrorSheet(svc, validCampaignId);
 
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** #271: who stands in the area, as the player says it; fixed 400 for anything else. */
+function readAreaTargets(raw: unknown, attackerId: string): { id: string; dodge: boolean }[] {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > COMBATANT_LIMITS.combatants) throw new ValidationError(FIRE_ERRORS.TARGETS);
+  const targets = raw.map((t: unknown) => {
+    const o = asObject(t);
+    const [id, dodge] = [ownValue(o, 'id'), ownValue(o, 'dodge')];
+    if (typeof t === 'string' || !isValidUUID(id as string) || (dodge !== undefined && typeof dodge !== 'boolean')) throw new ValidationError(FIRE_ERRORS.TARGETS);
+    return { id: id as string, dodge: dodge === true };
+  });
+  if (new Set(targets.map((t) => t.id)).size !== targets.length) throw new ValidationError(FIRE_ERRORS.TARGETS);
+  if (targets.some((t) => t.id === attackerId)) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
+  return targets;
+}
+
+// #271: one attack at everybody in an area (Core PDF p.175). The server rolls everything; the client says who stands in it.
+router.post('/area-attack', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const body = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(body.campaign_id);
+    const attackerId = validateUuidField(body.attacker_id, 'attacker_id');
+    const luck = parseLuck(req.body);
+    const request = {
+      encounterId: validateUuidField(body.encounter_id, 'encounter_id'), attackerId,
+      mode: validateOneOf(body.mode, AREA_MODES, FIRE_ERRORS.AREA_MODE),
+      targets: readAreaTargets(body.targets, attackerId),
+      weaponInventoryId: body.weapon_inventory_id === undefined ? undefined : validateUuidField(body.weapon_inventory_id, 'weapon_inventory_id'),
+      weaponName: optionalName(body.weapon_name, WEAPON_ERRORS.NAME),
+      modifiers: parseModifiers(body, svc), luck,
+    };
+    if (request.weaponInventoryId !== undefined && request.weaponName !== undefined) throw new ValidationError(WEAPON_ERRORS.NAME_AND_ROW);
+    const attack = () => svc.combatService.areaAttack(campaignId, request);
+    const byPlayer = svc.encounterService.getActive(campaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
+    if (byPlayer) assertByPlayer(svc, campaignId);
+    const result = byPlayer
+      ? await svc.netrunningService.meatAction(campaignId, attack, undefined, () => svc.encounterService.attackGoesOn(campaignId))
+      : await attack();
+    if (luck > 0) await mirrorSheet(svc, campaignId);
     res.json(result);
   } catch (error) {
     next(error);

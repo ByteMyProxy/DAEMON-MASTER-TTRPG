@@ -1,6 +1,6 @@
 // #522: how a weapon is fed, and which ammunition is loose. Invented data.
 import { describe, expect, it } from 'vitest';
-import { ammoChoices, feedOf, inWeapon, isFired, isLoose, loadedRows, roundsOf } from './magazine';
+import { ammoChoices, ammoKey, ammoName, feedOf, inWeapon, isFired, isLoose, loadedRows, roundsOf } from './magazine';
 import { catalogItemJson } from './catalogItemJson';
 
 const gun = (more: object = {}) => ({ type: 'ranged', magazine: 8, ammo_type: 'bullet', description: '', ...more }) as never;
@@ -14,6 +14,11 @@ describe('feedOf', () => {
     expect(feedOf(gun({ ammo_type: 'arrow', magazine: undefined }))).toEqual({ type: 'arrow', nonBasic: false, size: null });
     expect(feedOf(gun({ ammo_type: 'arrow', magazine: 1 }))?.size).toBe(1);
   });
+  it('a shotgun takes shells next to its slugs, when the catalog says so (#271)', () => {
+    const slug = (alt_fire?: object) => gun({ ammo_type: 'slug', alt_fire });
+    expect(feedOf(slug({ shotgun_shell: true }))).toEqual({ type: 'slug', also: 'shell', nonBasic: false, size: 8 });
+    for (const w of [slug(), slug({ shotgun_shell: 'yes' }), slug(Object.create({ shotgun_shell: true })), gun({ alt_fire: { shotgun_shell: true } })]) expect(feedOf(w)).not.toHaveProperty('also');
+  });
   it.each([0, -1, 1.5, 201, Number.NaN, '8', undefined])('never guesses a magazine of %s', (magazine) => {
     expect(feedOf(gun({ magazine }))).toBeNull();
   });
@@ -23,6 +28,14 @@ describe('feedOf', () => {
 });
 
 describe('ammunition rows', () => {
+  it('one entry bought as slugs and as shells is two kinds (#271)', () => {
+    const [slug, shell, plain] = ['slug', 'shell', 'bullet'].map((ammo_type, i) => row(String(i), lot({ ammo_type })));
+    expect(new Set([slug, shell, plain].map(ammoKey)).size).toBe(3);
+    expect([slug, shell, plain].map(ammoName)).toEqual(['ammunition:a (slug)', 'ammunition:a (shell)', 'ammunition:a']);
+    const item = () => ({ name: 'A', compatible_ammo_types: ['slug', 'shell'] });
+    expect(ammoChoices({ type: 'slug', also: 'shell', nonBasic: false, size: 4 }, [slug, shell, plain], item).map((c) => c.item_id)).toEqual(['1', '0']);
+    expect(ammoChoices({ type: 'slug', nonBasic: false, size: 4 }, [slug, shell, plain], item).map((c) => c.item_id)).toEqual(['0']);
+  });
   it('reads the marks as own values only', () => {
     expect(inWeapon({ in_weapon: 'w' })).toBe('w');
     for (const bad of [{}, { in_weapon: 1 }, { in_weapon: '' }, { in_weapon: 'x'.repeat(101) }, '{', null, Object.create({ in_weapon: 'w' })]) expect(inWeapon(bad)).toBeNull();
