@@ -1,7 +1,8 @@
 /** #271: how the Attack form offers Autofire, shotgun shells, Suppressive Fire and explosives (#524). Pure; the server decides. */
 import { COVER_HP_MAX } from '@shared/combat/blast';
 import { BURST_ROUNDS, FIRE_ERRORS, SUPPRESSION, type AreaMode } from '@shared/combat/fireModes';
-import { ammoText, defenseLogText, poolBreakdown, resistText } from '@/pages/combatHelpers';
+import { shieldUp } from '@shared/combat/shield';
+import { ammoText, defenseLogText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
 import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, InventoryWeaponStatus, SuppressionResult } from '@shared/types/combat';
 
 export type FireMode = 'single' | 'autofire' | AreaMode;
@@ -18,17 +19,21 @@ export const FIRE_LABELS: Readonly<Record<FireMode, string>> = { single: 'Single
 export const burstProblem = (own: Pick<InventoryWeaponStatus, 'rounds' | 'untracked'> | undefined): string =>
   (own?.rounds && !own.untracked && own.rounds.count < BURST_ROUNDS ? FIRE_ERRORS.TOO_FEW : '');
 
-/** Who stands in the area, who of them dodges, and the HP of what they are behind, as typed (#524). */
-export interface AreaPick { hit: ReadonlySet<string>; dodge: ReadonlySet<string>; cover: ReadonlyMap<string, string> }
-export const NOBODY: AreaPick = { hit: new Set(), dodge: new Set(), cover: new Map() };
+/** Who stands in the area, who of them dodges, puts a shield in the way (#525), and the HP of what they are behind, as typed (#524). */
+export interface AreaPick { hit: ReadonlySet<string>; dodge: ReadonlySet<string>; shield: ReadonlySet<string>; cover: ReadonlyMap<string, string> }
+export const NOBODY: AreaPick = { hit: new Set(), dodge: new Set(), shield: new Set(), cover: new Map() };
 
-/** Why these cover HP cannot be sent; '' when they can. An empty field is no cover, and who is no longer there has none. */
-export const coverProblem = (pick: AreaPick, there: readonly Pick<CombatantView, 'id'>[]): string =>
-  ([...pick.cover].some(([id, hp]) => pick.hit.has(id) && there.some((c) => c.id === id) && hp !== '' && !(/^\d+$/.test(hp) && Number(hp) >= 1 && Number(hp) <= COVER_HP_MAX)) ? `Cover has 1 to ${COVER_HP_MAX} HP; leave it empty for no cover` : '');
+/** Why these cover HP cannot be sent; '' when they can. An empty field is no cover, and who is no longer there, or behind a shield, has none. */
+export const coverProblem = (pick: AreaPick, there: readonly Pick<CombatantView, 'id' | 'shield'>[]): string =>
+  ([...pick.cover].some(([id, hp]) => pick.hit.has(id) && there.some((c) => c.id === id && !behindShield(pick, c)) && hp !== '' && !(/^\d+$/.test(hp) && Number(hp) >= 1 && Number(hp) <= COVER_HP_MAX)) ? `Cover has 1 to ${COVER_HP_MAX} HP; leave it empty for no cover` : '');
+
+/** #525: whoever puts a shield in the way neither dodges nor is behind other cover; one that is gone is in nobody's way. */
+export const behindShield = (pick: AreaPick, c: Pick<CombatantView, 'id' | 'shield'>): boolean => pick.shield.has(c.id) && shieldUp(c.shield);
 
 /** The `targets` of an area attack: only who is still there, a dodge only of who can, and cover where it was asked for. */
-export const areaTargets = (pick: AreaPick, there: readonly CombatantView[], canDodge: (c: CombatantView) => boolean): { id: string; dodge: boolean; cover_hp?: number }[] =>
-  there.filter((c) => pick.hit.has(c.id)).map((c) => ({ id: c.id, dodge: pick.dodge.has(c.id) && canDodge(c), ...(pick.cover.get(c.id) ? { cover_hp: Number(pick.cover.get(c.id)) } : {}) }));
+export const areaTargets = (pick: AreaPick, there: readonly CombatantView[], canDodge: (c: CombatantView) => boolean): { id: string; dodge: boolean; cover_hp?: number; interpose?: true }[] =>
+  there.filter((c) => pick.hit.has(c.id)).map((c) => (behindShield(pick, c) ? { id: c.id, dodge: false, interpose: true }
+    : { id: c.id, dodge: pick.dodge.has(c.id) && canDodge(c), ...(pick.cover.get(c.id) ? { cover_hp: Number(pick.cover.get(c.id)) } : {}) }));
 
 /** What a burst spent, and on a hit what its dice were multiplied by; '' for another attack. */
 export function burstText({ autofire }: Pick<CombatResult, 'autofire'>): string {
@@ -37,13 +42,16 @@ export function burstText({ autofire }: Pick<CombatResult, 'autofire'>): string 
 }
 
 /** One combatant in the area, as one line. */
-export function areaTargetText(t: AreaTargetResult, attack: AreaAttackResult['attack']): string {
+export function areaTargetText(t: AreaTargetResult, { attack, area }: Pick<AreaAttackResult, 'attack' | 'area'>): string {
+  const blast = area === 'blast';
   const defense = t.defense ? defenseLogText({ defense: t.defense, attack }) : null;
   if (t.dodged) return `${t.name}: out of the way${defense ? ` (${defense})` : ''}`;
   if (t.open) return `${t.name}: in cover; the GM says whether it reaches them`;
   if (t.cover && t.cover.left > 0) return `${t.name}: unhurt, the cover holds (${t.cover.left} of ${t.cover.hp} HP left)`;
+  if (t.shield && !t.damage && !t.resist && !(t.shield.destroyed && blast)) return `${t.name}: unhurt, ${shieldText(t.shield)}`;
   const resisted = resistText(t);
   const parts = [
+    ...(t.shield ? [shieldText(t.shield)] : []),
     ...(defense ? [`did not dodge (${defense})`] : []),
     ...(t.cover ? ['the cover is destroyed'] : []),
     ...(resisted ? [resisted] : t.damage ? [`${t.damage.raw_damage} against SP ${t.damage.armor_sp}`] : ['the GM settles what it does']),
@@ -81,7 +89,7 @@ export function areaLogText(attacker: string, weapon: string, r: AreaAttackResul
   return [
     `${attacker.slice(0, 100)}${r.area === 'shell' ? ' fires a shotgun shell' : ''} with ${weapon}: ${areaRollText(r)}`,
     ...(r.damage_rolls ? [`damage ${r.damage_rolls.join(' + ')}`] : []),
-    ...r.targets.map((t) => areaTargetText(t, r.attack)),
+    ...r.targets.map((t) => areaTargetText(t, r)),
     ...(ammo ? [ammo] : []),
     ...(r.weapon_jammed ? ['[WEAPON JAMMED]'] : []),
   ].join('; ');

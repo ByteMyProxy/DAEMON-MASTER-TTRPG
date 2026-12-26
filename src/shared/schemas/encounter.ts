@@ -8,6 +8,7 @@ import Ajv from 'ajv';
 import { COMBATANT_LIMITS, CPR_STATS, PROTO_NAMES, SKILL_NAME_PATTERN } from '../combat/combatants.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES } from '../combat/derivedStats.js';
 import type { WeaponQuality } from '../combat/derivedStats.js';
+import { NPC_SHIELD_HP } from '../combat/shield.js';
 
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
 
@@ -57,6 +58,13 @@ const COMMON = {
   armor: ARMOR_SCHEMA,
   weapon_quality: WEAPON_QUALITY_SCHEMA,
   armor_penalty: int(ARMOR_PENALTY_RANGE),
+  shield: {
+    type: 'object' as const,
+    nullable: true,
+    required: ['current', 'max'],
+    properties: { current: int([0, NPC_SHIELD_HP[1]]), max: int(NPC_SHIELD_HP) },
+    additionalProperties: false,
+  },
 };
 
 export const NEW_COMBATANT_SCHEMA = {
@@ -84,6 +92,8 @@ export interface CombatantInput {
   weapon_quality?: { ranged?: WeaponQuality; melee?: WeaponQuality };
   /** #649: the worst worn-armor penalty (-10..0), when the NPC's STATs do not already include it. */
   armor_penalty?: number;
+  /** #525: the HP of the NPC's shield; null: none. Whether it is in hand is a matter of Actions (`setShield`). */
+  shield?: { current: number; max: number } | null;
   npc_id?: string;
   defeated?: boolean;
 }

@@ -4,7 +4,8 @@ import type { InstallResult } from '../../shared/types/humanity.js';
 import { therapyOrderProblem, type TherapyOrder } from '../../shared/rules/therapy.js';
 import type { Side } from '../../shared/data/cyberwareMounts.js';
 import { Router, Request, Response, NextFunction } from 'express';
-import { ValidationError } from '../../shared/errors.js';
+import { ConflictError, ValidationError } from '../../shared/errors.js';
+import { SHIELD_ERRORS } from '../../shared/combat/shield.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
@@ -114,8 +115,15 @@ router.post('/:characterId/sell', async (req: Request, res: Response, next: Next
     const { inventoryId } = req.body as { inventoryId: string };
     const svc = (req as ServiceRequest).services;
     await svc.combatService.assertNotInRun(req.params.characterId, inventoryId);
-    const result = svc.inventoryService.sellItem(req.params.characterId, inventoryId);
-    res.json(result);
+    const { characterId } = req.params;
+    const sell = () => svc.inventoryService.sellItem(characterId, inventoryId);
+    const campaignId = svc.inventoryService.campaignOf(characterId);
+    if (campaignId === null || !svc.inventoryService.isShieldRow(characterId, inventoryId)) return res.json(sell());
+    // #525: a sale is no way past the Action of dropping a shield; it takes none itself
+    res.json(await svc.netrunningService.ownAction(campaignId, (actionsCount) => {
+      if (actionsCount && svc.inventoryService.shieldTakesAction(characterId, inventoryId, false)) throw new ConflictError(SHIELD_ERRORS.ONE);
+      return sell();
+    }, '', () => false));
   } catch (error) { next(error); }
 });
 
@@ -130,12 +138,16 @@ router.patch('/:characterId/items/:inventoryId', byPlayer, async (req: Request, 
     const { equipped, slot } = req.body as { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'shield' | Side };
     const svc = (req as ServiceRequest).services;
     const { characterId, inventoryId } = req.params;
-    const equip = () => svc.inventoryService.setEquipped(characterId, inventoryId, equipped, slot);
+    const equip = (actionsCount = false) => svc.inventoryService.setEquipped(characterId, inventoryId, equipped, slot, actionsCount);
     const onTheGround = () => svc.inventoryService.isOnTheGround(characterId, inventoryId);
     const campaignId = svc.inventoryService.campaignOf(characterId);
     // #521: picking something up is an Action (Core PDF p.127)
-    const pickUp = equipped && campaignId !== null && onTheGround();
-    res.json(pickUp ? await svc.netrunningService.ownAction(campaignId, equip, 'PICK UP: an item from the ground', onTheGround) : equip());
+    const pickUp = () => equipped && onTheGround();
+    // #525: and so is taking a shield in hand or dropping it
+    const shield = svc.inventoryService.isShieldRow(characterId, inventoryId);
+    if (campaignId === null || (!shield && !pickUp())) return res.json(equip());
+    const log = pickUp() ? 'PICK UP: an item from the ground' : equipped ? 'SHIELD: taken in hand' : 'SHIELD: dropped';
+    res.json(await svc.netrunningService.ownAction(campaignId, equip, log, () => pickUp() || (shield && svc.inventoryService.shieldTakesAction(characterId, inventoryId, equipped))));
   } catch (error) { next(error); }
 });
 

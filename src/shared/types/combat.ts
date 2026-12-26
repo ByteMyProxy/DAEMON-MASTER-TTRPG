@@ -120,6 +120,8 @@ export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist'
   dodged?: true;
   /** #524: the HP the cover had and has; as long as some are left, whoever is behind it is unhurt. */
   cover?: { hp: number; left: number };
+  /** #525: they put their shield in the way. A blast that destroys it hurts them as well. */
+  shield?: ShieldInterposeResult;
   /** #524: a blast without damage against somebody in cover: whether it reaches them is the GM's to say. */
   open?: true;
 }
@@ -202,6 +204,8 @@ export interface CombatantView {
   timed_penalties: TimedPenalty[];
   /** #649: NPC weapon quality and jam; null for the player, whose weapons are inventory rows. */
   weapons: NpcWeapons | null;
+  /** #525: what they carry against attacks (`shieldUp`); the player's from the inventory, an NPC's as entered. */
+  shield: ShieldView | null;
   /** REF >= 8 after the armor penalty (FAQ p.13): the combatant may dodge ranged attacks. */
   can_dodge: boolean;
   /** Initiative total (#469); null until rolled. Tie-breaks never change it. */
@@ -276,9 +280,18 @@ export interface DefenseResolution {
   armor_penalty?: number;
 }
 
+/** #525: the shield of a combatant. */
+export interface ShieldView {
+  name: string;
+  current: number;
+  max: number;
+  in_hand: boolean;
+}
+
 /** Outcome of interposing the equipped shield (Core Rulebook p.723: the shield takes the entire attack). */
 export interface ShieldInterposeResult {
-  inventory_id: string;
+  /** Absent for an NPC's. */
+  inventory_id?: string;
   name: string;
   hp_before: number;
   hp_after: number;
@@ -452,6 +465,8 @@ export interface CombatStatus {
   inventory_character_id: string | null;
   /** Owned shields of the campaign character (empty without a character row). */
   shields: ShieldSummary[];
+  /** #525: behind a shield in hand that has HP left. */
+  in_cover: boolean;
   /** Damaged items and open repairs (#495; empty without a character row). */
   repairs: RepairView[];
   /** #470: the worst worn-armor penalty (-10..0; 0 without a character row). */

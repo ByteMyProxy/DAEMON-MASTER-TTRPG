@@ -1,3 +1,5 @@
+import { isAreaWeapon } from '../../../shared/combat/aimedShot.js';
+import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { randomUUID } from 'crypto';
 import path from 'path';
 import fs from 'fs/promises';
@@ -104,13 +106,13 @@ export interface DefenseInput {
   targets?: string[];
   /** #584: the targets saw the trap and try to cross; the pit has spikes; who is no longer on it. */
   perceived?: boolean; spikes?: boolean; off_it?: string[];
-  /** #582: whom it attacks (id or name), the DV of a shot from where it stands, with which weapon, whether the target dodges. */
-  target?: string; dv?: number; weapon?: string; dodge?: boolean;
+  /** #582: whom it attacks (id or name), the DV of a shot from where it stands, with which weapon, whether the target dodges or puts a shield in the way (#525). */
+  target?: string; dv?: number; weapon?: string; dodge?: boolean; interpose?: boolean;
 }
 
 /** #582: an attack of a drone that is due. `combatantId`: its row in the tracker. */
 export interface DefenseAttackInput {
-  combatantId: string; targetId: string; weapon: string; dv?: number; dodge: boolean; location: 'head' | 'body'; modifiers?: RollModifier[];
+  combatantId: string; targetId: string; weapon: string; dv?: number; dodge: boolean; interpose?: boolean; location: 'head' | 'body'; modifiers?: RollModifier[];
 }
 
 export interface AbilityResult {
@@ -215,17 +217,20 @@ const demonHold = ({ id, name }: DemonNode, check: number): NonNullable<NetFloor
 const termNote = (terms?: readonly RollModifier[]): string => { const note = modifierNote(terms); return note && ` ${plainText(note, 200)}`; };
 const orderLine = ({ name }: Pick<Defense, 'name'>, order: DefenseOrder): string => (order === 'use' ? `You use ${name} with your own Skills` : `You switch ${name} ${order}`);
 /** #582: what an attack of a drone did, for the log, the player and the GM. */
-function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injury: injury, resist }: CombatResult, left?: number): string {
+function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injury: injury, resist, shield }: CombatResult, left?: number): string {
   const said: string[] = [];
+  if (shield) said.push(`${plainText(shield.name, 60)} takes ${shield.absorbed}${shield.destroyed ? ' and is destroyed' : ` (${shield.hp_after} HP left)`}`);
   if (damage && damage.kind === 'attack') said.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP`);
   if (injury) said.push(`Critical Injury: ${plainText(injury.name, 60)}`);
   if (resist) {
     said.push(resist.total === undefined ? `${resist.skill} DV ${resist.dv} or ${resist.dice.count}d${resist.dice.sides} straight to HP: yours to settle`
       : `${resist.skill} ${resist.total}${termNote(resist.applied_modifiers)} vs DV ${resist.dv}: ${resist.passed ? 'RESISTED' : `${resist.damage} straight to HP`}`);
   }
-  if (attack.hit && arm.effect.other) said.push(`what ${arm.ammo ? plainText(arm.ammo, 60) : 'it'} does besides is yours to settle`);
+  // #525: a round the shield stopped does nothing more; what explodes without damage may reach whoever is behind it
+  const besides = shield && !damage ? arm.effect.noDamage && arm.kind !== undefined && isAreaWeapon(arm.kind, arm.name) : arm.effect.other;
+  if (attack.hit && besides) said.push(`what ${arm.ammo ? plainText(arm.ammo, 60) : 'it'} does besides is yours to settle`);
   if (attack.hit && hp === 0) said.push('at 0 HP');
-  const versus = defense?.mode === 'none' ? 'nothing defends' : `${attack.rollResult} vs ${attack.dv}`;
+  const versus = defense?.mode === 'none' ? (shield ? 'the shield is in the way' : 'nothing defends') : `${attack.rollResult} vs ${attack.dv}`;
   return `${plainText(arm.name, 100)} at ${target}: ${versus} — ${attack.hit ? 'HIT' : 'MISS'}${said.length > 0 ? `: ${said.join(' | ')}` : ''}${left === undefined ? '' : ` (${left} left)`}`;
 }
 const AREA_DUE = 'Its attack is due: say who is in its area';
@@ -2919,12 +2924,19 @@ Every File and Control Node needs a reason to exist in this place.`;
     // Without a named weapon a DV means a shot; with both kinds left and no DV nobody can tell
     const use = arm?.usable ? arm : aim.dv !== undefined ? shot ?? blow : shot && blow ? undefined : shot ?? blow;
     if (!use) return 'Its attack is due: say which weapon it uses';
-    if (use.kind !== 'ranged') return { targetId: target.id, weapon: use.name, dodge: false, location: 'body' };
+    const carries = this.combatService.canInterpose(campaignId, state, target); // #525
+    const interpose = carries && aim.interpose === true;
+    if (use.kind !== 'ranged') {
+      if (carries && aim.interpose === undefined) return 'Its attack is due: say whether its target puts their shield in the way';
+      return { targetId: target.id, weapon: use.name, dodge: false, interpose, location: 'body' };
+    }
     // The player reads this too: whom it is after is the GM's to tell
     if (aim.dv === undefined) return 'Its attack is due: say the DV to hit its target from where it stands';
     const dodges = this.combatService.canDodge(campaignId, state, target);
-    if (dodges && aim.dodge === undefined) return 'Its attack is due: say whether its target dodges';
-    return { targetId: target.id, weapon: use.name, dv: aim.dv, dodge: dodges && aim.dodge === true, location: 'body' };
+    const dodge = dodges && aim.dodge === true;
+    const open = [...(dodges && !interpose && aim.dodge === undefined ? ['dodges'] : []), ...(carries && !dodge && aim.interpose === undefined ? ['puts their shield in the way'] : [])];
+    if (open.length > 0) return `Its attack is due: say whether its target ${open.join(' or ')}`;
+    return { targetId: target.id, weapon: use.name, dv: aim.dv, dodge, interpose, location: 'body' };
   }
 
   /** The order of a character who runs a drone: its attack is due, made with their own Skills (Core PDF p.214). */
@@ -3046,15 +3058,18 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   /** Whom a drone attacks from now on; what the GM leaves out stays as it was, for a new target only its own. */
-  private aimed(campaignId: string, entry: DefenseState, { target, dv, weapon, dodge }: DefenseInput): DefenseState['aim'] {
-    if (target === undefined && dv === undefined && weapon === undefined && dodge === undefined) return entry.aim;
+  private aimed(campaignId: string, entry: DefenseState, { target, dv, weapon, dodge, interpose }: DefenseInput): DefenseState['aim'] {
+    if ([target, dv, weapon, dodge, interpose].every((v) => v === undefined)) return entry.aim;
+    if (dodge && interpose) throw new ValidationError(SHIELD_ERRORS.NOT_BOTH);
     const id = target === undefined ? entry.aim?.target : this.namedRow(campaignId, target).row.id;
     if (id === undefined) throw new ValidationError(DEFENSE_TARGET_ERROR);
     if (id === entry.combatant?.id) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
     if (weapon !== undefined && !this.arm(entry, weapon)) throw new ValidationError(DEFENSE_ERRORS.NO_WEAPON);
     return {
       ...(id === entry.aim?.target ? entry.aim : { target: id }),
-      ...(dv === undefined ? {} : { dv }), ...(weapon === undefined ? {} : { weapon: this.arm(entry, weapon)!.name }), ...(dodge === undefined ? {} : { dodge }),
+      ...(dv === undefined ? {} : { dv }), ...(weapon === undefined ? {} : { weapon: this.arm(entry, weapon)!.name }), ...(dodge === undefined ? {} : { dodge }), ...(interpose === undefined ? {} : { interpose }),
+      // Nobody does both: the newer word counts
+      ...(dodge ? { interpose: undefined } : interpose ? { dodge: undefined } : {}),
     };
   }
 
@@ -3477,9 +3492,9 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /**
    * An Action of the character that only changes the inventory, in or out of a run: loading or unloading a built-in gun (#553, Core PDF
-   * p.170), picking something up (#521, p.127). None when `act` is refused, or when `needed` says it is none after all.
+   * p.170), picking something up (#521, p.127), a shield in or out of the hand (#525). `act` is told whether anybody counts Actions now. None when `act` is refused, or when `needed` says it is none after all.
    */
-  async ownAction<T>(campaignId: string, act: () => T, log: string, needed: () => boolean = () => true): Promise<T> {
+  async ownAction<T>(campaignId: string, act: (actionsCount: boolean) => T, log: string, needed: () => boolean = () => true): Promise<T> {
     await this.validateCampaign(campaignId);
     let answer: { result: T } | undefined;
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
@@ -3487,7 +3502,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       (stored) => this.db.getDatabase().transaction(() => {
         const counts = needed();
         const state = { ...stored, ...(counts ? this.takeOwnMeatAction(campaignId, stored) : {}) };
-        answer = { result: act() };
+        answer = { result: act(state.netrun_state?.active === true || this.turnPoint(campaignId) !== null) };
         if (counts && state.netrun_state?.active) state.netrun_state = NetrunningService.meatTaken(this.getNetrun(state), `${log} (Meat Action)`);
         return this.validateAndWrite(state);
       })(),

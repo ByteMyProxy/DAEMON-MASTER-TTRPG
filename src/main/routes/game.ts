@@ -302,7 +302,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const svc = (req as ServiceRequest).services;
     const {
       campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge,
-      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item, ammo_inventory_id, fire_mode,
+      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item, ammo_inventory_id, fire_mode, interpose,
     } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
@@ -321,7 +321,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const area = location === undefined ? 'body' : validateOneOf(location, ATTACK_AREAS, AIM_ERRORS.AREA);
     // #521: an NPC's weapon by its kind, or the player's inventory row; whose it is, the service checks
     if (area !== 'held_item' && held_item !== undefined) throw new ValidationError(AIM_ERRORS.ITEM_ONLY);
-    if (area === 'held_item' && held_item !== 'ranged' && held_item !== 'melee' && !isValidUUID(held_item as string)) throw new ValidationError(AIM_ERRORS.ITEM_REQUIRED);
+    if (area === 'held_item' && held_item !== 'ranged' && held_item !== 'melee' && held_item !== 'shield' && !isValidUUID(held_item as string)) throw new ValidationError(AIM_ERRORS.ITEM_REQUIRED);
     const validKind: AttackKind = attack_kind === undefined
       ? 'ranged'
       : validateOneOf(attack_kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
@@ -343,7 +343,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
-      location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, modifiers, weaponInventoryId, arrowId, luck, cyberarm: npcCyberarm,
+      location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, interpose: validateOptionalBoolean(interpose, 'interpose'), modifiers, weaponInventoryId, arrowId, luck, cyberarm: npcCyberarm,
     });
     // #562: for a jacked-in character an attack is the Meat Action of the Turn
     const byPlayer = svc.encounterService.getActive(validCampaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
@@ -366,10 +366,11 @@ function readAreaTargets(raw: unknown, mode: AreaMode, attackerId?: string): Are
   if (!Array.isArray(raw) || raw.length < (blast ? 0 : 1) || raw.length > COMBATANT_LIMITS.combatants) throw refuse();
   const targets = raw.map((t: unknown): AreaTarget => {
     const o = asObject(t);
-    const [id, dodge, cover] = [ownValue(o, 'id'), ownValue(o, 'dodge'), ownValue(o, 'cover_hp')];
+    const [id, dodge, cover, interpose] = [ownValue(o, 'id'), ownValue(o, 'dodge'), ownValue(o, 'cover_hp'), ownValue(o, 'interpose')];
     if (typeof t === 'string' || !isValidUUID(id as string) || (dodge !== undefined && typeof dodge !== 'boolean')) throw refuse();
     if (cover !== undefined && (!blast || typeof cover !== 'number' || !Number.isInteger(cover) || cover < 1 || cover > COVER_HP_MAX)) throw refuse();
-    return { id: id as string, dodge: dodge === true, ...(cover === undefined ? {} : { cover_hp: cover as number }) };
+    if (interpose !== undefined && typeof interpose !== 'boolean') throw refuse();
+    return { id: id as string, dodge: dodge === true, ...(interpose === true ? { interpose: true } : {}), ...(cover === undefined ? {} : { cover_hp: cover as number }) };
   });
   if (new Set(targets.map((t) => t.id)).size !== targets.length) throw refuse();
   if (!blast && targets.some((t) => t.id === attackerId)) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
@@ -424,14 +425,14 @@ router.post('/defense-attack', async (req: Request, res: Response, next: NextFun
   try {
     const svc = (req as ServiceRequest).services;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const { weapon, dv, dodge } = body;
+    const { weapon, dv, dodge, interpose } = body;
     const campaignId = validateCampaignId(body.campaign_id);
     const combatantId = validateUuidField(body.combatant_id, 'combatant_id');
     const targetId = validateUuidField(body.target_id, 'target_id');
     if (typeof weapon !== 'string' || weapon === '' || weapon.length > 100) throw new ValidationError('weapon must be a string with max 100 characters');
     if (dv !== undefined && (typeof dv !== 'number' || !Number.isInteger(dv) || dv < 1 || dv > 30)) throw new ValidationError('dv must be an integer from 1 to 30');
     res.json(await svc.netrunningService.defenseAttack(campaignId, {
-      combatantId, targetId, weapon, dv, dodge: validateOptionalBoolean(dodge, 'dodge') ?? false,
+      combatantId, targetId, weapon, dv, dodge: validateOptionalBoolean(dodge, 'dodge') ?? false, interpose: validateOptionalBoolean(interpose, 'interpose'),
       location: validateLocation(body.location), modifiers: parseModifiers(body, svc),
     }));
   } catch (error) {
@@ -509,6 +510,18 @@ for (const change of ['clear-jam', 'pick-up'] as const) router.post(`/encounter/
       throw new ValidationError('attack_kind must be ranged or melee');
     }
     res.json(svc.encounterService[change === 'clear-jam' ? 'clearNpcJam' : 'pickUpNpcWeapon'](campaignId, combatantId, kind));
+  } catch (error) { next(error); }
+});
+
+// #525: an NPC takes their shield in hand or drops it (an Action). The player's is an inventory item.
+router.post('/encounter/:campaignId/combatants/:combatantId/shield', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const inHand = ownValue(asObject(req.body), 'in_hand');
+    if (typeof inHand !== 'boolean') throw new ValidationError('in_hand must be true or false');
+    res.json({ combatant: svc.encounterService.setShield(campaignId, combatantId, inHand) });
   } catch (error) { next(error); }
 });
 

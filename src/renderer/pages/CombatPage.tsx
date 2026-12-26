@@ -68,11 +68,12 @@ import type {
   StabilizeResult, ClearJamResult,
 } from '@shared/types/combat';
 import type { PartReplacement } from '@shared/data/cyberwareCondition';
+import { NPC_SHIELD_HP, SHIELD_ERRORS, shieldUp } from '@shared/combat/shield';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
   ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackBonusLine, attackKindOptions,
-  ammoText, attackStatName, blastBody, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
+  ammoText, attackStatName, blastBody, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, shieldText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   AREA_LABELS, aimEffect, aimText, aimedText, getWoundBadge, heldItems, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
   npcAttackLine, npcWeaponFor, replacedText, replacementBody, rollInitiativeBlocker,
   stabilizeDvFor, treatableChoices, treatableInjury, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
@@ -187,7 +188,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [selectedWeapon, setSelectedWeapon] = useState('');
   const [attackerId, setAttackerId] = useState('');
   const [targetId, setTargetId] = useState('');
-  const [dodge, setDodge] = useState(false);
+  const [avoid, setAvoid] = useState<{ of?: string; how: 'dodge' | 'shield' } | null>(null); // #525: one or the other, and only of the target it was chosen for
   // #519: belongs to the pair and the weapon it was chosen for; the target also changes by itself (a defeated one)
   const [range, setRange] = useState<{ of: string; choice: RangeChoice }>({ of: '', choice: NO_RANGE });
   // #519: the catalog weapon of each NPC, by row and kind; none = its dice and skill are typed in
@@ -328,9 +329,13 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.weapons !== undefined);
   const dodges = (c: CombatantView) => targetDodges(c, live, defenses);
   const canDodge = usesRange(activeKind) && target !== undefined && dodges(target);
+  const avoids = avoid?.of === target?.id ? avoid?.how : undefined; // the target also changes by itself
+  const dodge = canDodge && avoids === 'dodge';
+  const shield = !wide && shieldUp(target?.shield) ? target.shield : null;
+  const interpose = shield !== null && avoids === 'shield';
   // Core PDF p.175: whoever has the REF can dodge a shell too, once it hits
   const areaPick = area.of === weaponOf ? area.pick : NOBODY;
-  const inArea = blast ? live : suppress ? targets.filter((c) => c.defense_spot === null) : targets; // a blast can catch whoever threw it
+  const inArea = blast ? live : suppress ? targets.filter((c) => c.defense_spot === null && !shieldUp(c.shield)) : targets; // a blast can catch whoever threw it
   const canLeave = suppress ? () => false : dodges; // nobody dodges Suppressive Fire
   const inFront = areaTargets(areaPick, inArea, canLeave);
   const nobody = wide ? !blast && inFront.length === 0 : !target; // a blast can go off where nobody stands
@@ -368,7 +373,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const attackerField = (
     <div className="space-y-1">
       <label className="text-xs text-muted-foreground" id="attack-attacker-label">Attacker</label>
-      <Select value={attacker?.id ?? ''} onValueChange={(v) => { setAttackerId(v); setTargetId(''); setKind(''); setChosenSkill(''); setDodge(false); }}>
+      <Select value={attacker?.id ?? ''} onValueChange={(v) => { setAttackerId(v); setTargetId(''); setKind(''); setChosenSkill(''); setAvoid(null); }}>
         <SelectTrigger aria-labelledby="attack-attacker-label">
           <SelectValue placeholder="Choose the attacker" />
         </SelectTrigger>
@@ -475,7 +480,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       if (!target) return;
       const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
-        location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge: canDodge && dodge,
+        location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge, interpose,
         cyberarm: npcArm, distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
         modifiers: built.terms, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
         arrowId: arrow?.item_id, autofire: burst,
@@ -491,7 +496,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       const table = rangeText(result);
       setLastResult(
         result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${result.autofire ? `; ${burstText(result)}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${result.shield ? `; ${shieldText(result.shield)}` : ''}${result.autofire ? `; ${burstText(result)}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await onAttacked();
       if (result.ammo || result.thrown || result.dropped) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
@@ -521,7 +526,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           {attackerField}
           {!wide && <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="attack-target-label">Target</label>
-            <Select value={target?.id ?? ''} onValueChange={(v) => { setTargetId(v); setDodge(false); }}>
+            <Select value={target?.id ?? ''} onValueChange={(v) => { setTargetId(v); setAvoid(null); }}>
               <SelectTrigger aria-labelledby="attack-target-label">
                 <SelectValue placeholder="No target" />
               </SelectTrigger>
@@ -656,12 +661,13 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         </div>
         {wide && (
           <AreaTargets
-            cover={blast}
+            cover={blast} shield={!suppress}
             label={blast ? `In the blast: within the ${BLAST_AREA} by ${BLAST_AREA} m/yds around the aimed-at square` : suppress ? SUPPRESSION_LABEL : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`} targets={inArea} canDodge={canLeave} value={areaPick}
             note={suppress ? willNote : undefined}
             onChange={(pick) => setArea({ of: weaponOf, pick })}
           />
         )}
+        {suppress && targets.some((c) => shieldUp(c.shield)) && <p className="text-xs text-muted-foreground" role="status">{SHIELD_ERRORS.BEHIND}.</p>}
         {ranged && rows.length === 0 && (
           <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, rows)} label="range table" />
         )}
@@ -675,8 +681,14 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
 
         {canDodge && !wide && (
           <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={dodge} onCheckedChange={(v) => setDodge(v === true)} />
+            <Checkbox checked={dodge} onCheckedChange={(v) => setAvoid(v === true ? { of: target?.id, how: 'dodge' } : null)} />
             The target dodges (DEX + Evasion + 1d10 replaces the DV of the range table)
+          </label>
+        )}
+        {shield && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={interpose} onCheckedChange={(v) => setAvoid(v === true ? { of: target?.id, how: 'shield' } : null)} />
+            The target puts the shield in the way ({shield.name}, HP {shield.current}/{shield.max}): it takes all of a hit
           </label>
         )}
         {closeUp && (
@@ -708,7 +720,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         {blast && <p className="text-xs text-muted-foreground">Aimed at a place, never at a person. One roll of the damage for everybody in it, on the body; cover holds unless the damage destroys it. A miss still goes off, where the GM says.</p>}
         {blastProblem && <p className="text-xs text-warning" role="status">{blastProblem}.</p>}
         {location === 'held_item' && !heldItem && <p className="text-xs text-warning" role="status">The target holds nothing to aim at.</p>}
-        {!usesRange(activeKind) && (
+        {!usesRange(activeKind) && !interpose && (
           <p className="text-xs text-muted-foreground">The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>
         )}
         {(activeKind === 'melee' || activeKind === 'martial_arts') && (
@@ -1072,7 +1084,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                   disabled={shieldBusy || status?.gm_controlled === true || (!s.equipped && s.usable === false)}
                   onClick={() => void handleShieldEquip(s.inventory_id, !s.equipped)}
                 >
-                  {s.equipped ? 'Drop' : s.dropped ? 'Pick up (Action)' : 'Equip'}
+                  {s.held_in && !s.dropped ? (s.equipped ? (s.current === 0 ? 'Fold away (Action)' : 'Fold away') : 'Bring out') : s.equipped ? 'Drop (Action)' : s.dropped ? 'Pick up (Action)' : 'Take in hand (Action)'}
                 </Button>
               </div>
             ))}
@@ -1348,7 +1360,7 @@ interface InitiativeTrackerProps {
 
 const EMPTY_NPC_DIALOG: NpcDialogFields = {
   name: '', hp: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '', will: '', concentration: '', autofire: '',
-  weaponSkill: '', weaponSkillLevel: '', armorPenalty: '', rangedQuality: '', meleeQuality: '',
+  weaponSkill: '', weaponSkillLevel: '', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '',
 };
 
 const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; label: string; placeholder: string }> = [
@@ -1367,6 +1379,7 @@ const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; labe
     label: `Armor penalty (${ARMOR_PENALTY_RANGE[0]} to ${ARMOR_PENALTY_RANGE[1]}; only if REF/DEX above are not already lowered)`,
     placeholder: '0',
   },
+  { key: 'shieldHp', label: `Shield HP (${NPC_SHIELD_HP[0]}–${NPC_SHIELD_HP[1]}, blank = no shield)`, placeholder: '10' },
 ];
 
 const NPC_DIALOG_QUALITY_FIELDS: ReadonlyArray<{ key: 'rangedQuality' | 'meleeQuality'; label: string }> = [
@@ -1391,6 +1404,17 @@ export function InitiativeTracker({
 }: InitiativeTrackerProps) {
   const openWindow = useWindowManagerStore((s) => s.openWindow)
   const setCover = useCombatStore((s) => s.setCover);
+  const setNpcShield = useCombatStore((s) => s.setNpcShield);
+  const [shieldProblem, setShieldProblem] = useState<{ id: string; text: string } | null>(null);
+  const holdShield = async (id: string, inHand: boolean) => {
+    if (!campaignId) return;
+    setShieldProblem(null);
+    try {
+      await setNpcShield(campaignId, id, inHand);
+    } catch (err) {
+      setShieldProblem({ id, text: err instanceof Error ? err.message : 'Failed' });
+    }
+  };
   const [dialogOpen, setDialogOpen] = useState(false);
   const [fields, setFields] = useState<NpcDialogFields>(EMPTY_NPC_DIALOG);
   const [dialogError, setDialogError] = useState<string | null>(null);
@@ -1669,6 +1693,20 @@ export function InitiativeTracker({
               </div>
               {c.applied_modifiers.length > 0 && <p className="text-xs text-muted-foreground">Initiative: {formatModifiers(c.applied_modifiers)}</p>}
               {c.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {c.lowered.join(', ')}</p>}
+              {c.shield && campaignId && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-muted-foreground">
+                    {c.shield.name} <span className="font-mono">HP {c.shield.current}/{c.shield.max}</span>
+                    {c.shield.current === 0 ? ' destroyed' : c.shield.in_hand ? ' in hand: in cover' : ' not in hand'}
+                  </span>
+                  {!isPlayer && !c.defeated && (
+                    <Button size="sm" variant="outline" onClick={() => void holdShield(c.id, !c.shield?.in_hand)} aria-label={`${c.name} ${c.shield.in_hand ? 'drops the shield' : 'takes the shield'}`}>
+                      {c.shield.in_hand ? 'Drop (Action)' : 'Take in hand (Action)'}
+                    </Button>
+                  )}
+                  {shieldProblem?.id === c.id && <span className="w-full text-danger" role="alert">{shieldProblem.text}</span>}
+                </div>
+              )}
               {c.mustTakeCover && campaignId && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-warning" role="status">{COVER_TEXT}.</span>

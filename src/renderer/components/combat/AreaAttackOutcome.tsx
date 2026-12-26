@@ -9,7 +9,7 @@ export function AreaAttackOutcome({ result }: { result: AreaAttackResult }) {
     <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30" aria-live="polite">
       <div className={result.attack.hit ? 'text-neon-green font-semibold' : 'text-danger font-semibold'}>{areaRollText(result)}</div>
       {result.damage_rolls && <div>Damage for everybody hit: {result.damage_rolls.join(' + ')}</div>}
-      {result.targets.map((t) => <div key={t.target_id}>{areaTargetText(t, result.attack)}</div>)}
+      {result.targets.map((t) => <div key={t.target_id}>{areaTargetText(t, result)}</div>)}
       {ammo && <div>{ammo}</div>}
       {result.weapon_jammed && <div className="text-warning font-semibold">[WEAPON JAMMED]</div>}
     </div>

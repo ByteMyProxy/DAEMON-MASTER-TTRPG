@@ -79,6 +79,7 @@ export interface DefenseAim {
   dv?: number;            // to hit from where it stands, for a ranged weapon
   weapon?: string;
   dodge?: boolean;        // whether the target dodges, for one who can
+  interpose?: boolean;    // whether they put their shield in the way instead (#525)
 }
 
 /** A Defense in play as the player and the GM see it. `counter_dv`, `run_by`, `run_cn`, `aim` and `targets` (names): for the GM only. */

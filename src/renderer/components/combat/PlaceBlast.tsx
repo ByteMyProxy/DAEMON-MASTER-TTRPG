@@ -60,7 +60,7 @@ export function PlaceBlast({ campaignId, encounter, onPlaced }: PlaceBlastProps)
             </p>
             {blast.gm_rule && <p className="text-xs text-warning" role="status">{blast.gm_rule} has a rule of its own: settle it with the GM first. If it hits after all, choose who was in the first area.</p>}
             <AreaTargets
-              label={`Inside the ${BLAST_AREA} by ${BLAST_AREA} m/yds around where it lands`} targets={live} canDodge={canDodge} cover value={pick}
+              label={`Inside the ${BLAST_AREA} by ${BLAST_AREA} m/yds around where it lands`} targets={live} canDodge={canDodge} cover shield value={pick}
               onChange={(next) => setArea({ of: blast.id, pick: next })}
             />
             {problem && <p className="text-xs text-warning" role="status">{problem}.</p>}

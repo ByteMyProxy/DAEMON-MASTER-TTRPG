@@ -7,8 +7,9 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib/modifierForm';
-import { defenseLogText, poolBreakdown, resistText, targetDodges } from '@/pages/combatHelpers';
+import { defenseLogText, poolBreakdown, resistText, shieldText, targetDodges } from '@/pages/combatHelpers';
 import { AIM_ERRORS, isAreaWeapon } from '@shared/combat/aimedShot';
+import { shieldUp } from '@shared/combat/shield';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
 import type { CombatResult, CombatantView } from '@shared/types/combat';
 import type { DefenseView, DefenseWeaponView } from '@shared/types/netrun';
@@ -28,7 +29,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   const [weaponName, setWeaponName] = useState('');
   const [targetId, setTargetId] = useState('');
   const [dv, setDv] = useState('');
-  const [dodge, setDodge] = useState(false);
+  const [avoid, setAvoid] = useState<{ of?: string; how: 'dodge' | 'shield' } | null>(null); // #525: one or the other, and only of the target it was chosen for
   const [aimedAt, setLocation] = useState<'head' | 'body'>('body');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [busy, setBusy] = useState(false);
@@ -46,6 +47,10 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   const areaAttack = weapon?.kind !== undefined && isAreaWeapon(weapon.kind, weapon.name); // #521: never aimed (FAQ)
   const location = areaAttack ? 'body' : aimedAt;
   const canDodge = ranged && target !== undefined && targetDodges(target, [attacker, ...targets], defenses);
+  const avoids = avoid?.of === target?.id ? avoid?.how : undefined; // the target also changes by itself
+  const dodge = canDodge && avoids === 'dodge';
+  const shield = shieldUp(target?.shield) ? target.shield : null;
+  const interpose = shield !== null && avoids === 'shield';
   const why = gmControlled ? CONTROL_ERRORS.GM : drone.problem ?? (weapon ? (drone.ready ? null : DEFENSE_ERRORS.NOT_READY) : DEFENSE_ERRORS.NO_WEAPON);
 
   const strike = async () => {
@@ -59,12 +64,12 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
     try {
       const done = await attack(campaignId, {
         combatant_id: attacker.id, target_id: target.id, weapon: weapon.name, location, ...(ranged ? { dv: n } : {}),
-        ...(canDodge ? { dodge } : {}), ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
+        ...(canDodge ? { dodge } : {}), ...(interpose ? { interpose } : {}), ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
       });
       setResult(done);
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
       setLocation('body');
-      const also = [defenseLogText(done), resistText(done)].filter(Boolean).join('; ');
+      const also = [defenseLogText(done), shieldText(done.shield), resistText(done)].filter(Boolean).join('; ');
       setLastResult(done, `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} vs ${done.attack.dv})${also ? `; ${also}` : ''}`);
       await onAttacked();
     } catch (err) {
@@ -83,7 +88,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
           {attackerField}
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="drone-target-label">Target</label>
-            <Select value={target?.id ?? ''} onValueChange={(v) => { setTargetId(v); setDodge(false); }}>
+            <Select value={target?.id ?? ''} onValueChange={(v) => { setTargetId(v); setAvoid(null); }}>
               <SelectTrigger aria-labelledby="drone-target-label"><SelectValue placeholder="No target" /></SelectTrigger>
               <SelectContent>
                 {targets.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}{c.kind === 'player' ? ' (you)' : ''}</SelectItem>)}
@@ -123,8 +128,14 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
         <div className="text-xs"><ModifierPicker state={picker} onChange={setPicker} /></div>
         {canDodge && (
           <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={dodge} onCheckedChange={(v) => setDodge(v === true)} />
+            <Checkbox checked={dodge} onCheckedChange={(v) => setAvoid(v === true ? { of: target?.id, how: 'dodge' } : null)} />
             The target dodges (its roll replaces the DV)
+          </label>
+        )}
+        {shield && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={interpose} onCheckedChange={(v) => setAvoid(v === true ? { of: target?.id, how: 'shield' } : null)} />
+            The target puts the shield in the way ({shield.name}, HP {shield.current}/{shield.max})
           </label>
         )}
         {why && <p className="text-xs text-warning" role="status">{why}</p>}

@@ -97,7 +97,7 @@ describe('migration v43 (#469)', () => {
     db.close();
     db = new DatabaseService(DB_FILE());
     svc = new EncounterService(db);
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(52);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(53);
     const cols = (raw().prepare('PRAGMA table_info(encounters)').all() as { name: string }[]).map((x) => x.name);
     expect(cols.filter((n) => n === 'turn_version')).toHaveLength(1);
 

@@ -264,7 +264,7 @@ describe('what is refused', () => {
   it('an unknown area, an item that is missing, misplaced or misshapen', async () => {
     const s = await scene();
     expect(await said(s.http({ location: 'arm' }))).toEqual([400, AIM_ERRORS.AREA]);
-    for (const held_item of [undefined, null, 7, ['melee'], 'shield', {}]) expect(await said(s.http({ location: 'held_item', held_item }))).toEqual([400, AIM_ERRORS.ITEM_REQUIRED]);
+    for (const held_item of [undefined, null, 7, ['melee'], 'lamp', {}]) expect(await said(s.http({ location: 'held_item', held_item }))).toEqual([400, AIM_ERRORS.ITEM_REQUIRED]);
     expect(await said(s.http({ location: 'leg', held_item: 'melee' }))).toEqual([400, AIM_ERRORS.ITEM_ONLY]);
     expect(await said(s.http({ held_item: 'melee' }))).toEqual([400, AIM_ERRORS.ITEM_ONLY]);
     const knife = await s.own('weapons:tin knife');
