@@ -1,3 +1,4 @@
+import { sculptOrderProblem, type SculptOrder } from '../../shared/rules/bodysculpt.js';
 import { therapyOrderProblem, type TherapyOrder } from '../../shared/rules/therapy.js';
 import type { Side } from '../../shared/data/cyberwareMounts.js';
 import { Router, Request, Response, NextFunction } from 'express';
@@ -21,6 +22,7 @@ import {
   validateCoat,
   validateShorted,
   validateHeldItem,
+  validateBodysculpt,
   validateHumanityTherapy,
   validateCyberwareDestroy,
   validateCyberwareMedicalGrade,
@@ -36,6 +38,14 @@ async function withItsAction<T>(
   const takes = (): boolean => svc.inventoryService.takesAnAction(characterId, inventoryId, change);
   const campaignId = svc.inventoryService.campaignOf(characterId);
   return campaignId !== null && takes() ? svc.netrunningService.changeCyberware(campaignId, characterId, takes, act) : act();
+}
+
+/** #557: while the GM plays the character, the player does not act as them; what earns or restores Humanity stays open. */
+function byPlayer(req: Request, _res: Response, next: NextFunction): void {
+  try {
+    (req as ServiceRequest).services.combatService.assertPlayerControls(req.params.characterId);
+    next();
+  } catch (error) { next(error); }
 }
 
 // ── Balance ──────────────────────────────────────────────────────────────────
@@ -78,7 +88,7 @@ router.get('/:characterId/items', (req: Request, res: Response, next: NextFuncti
 });
 
 // POST /api/inventory/:characterId/checkout
-router.post('/:characterId/checkout', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/checkout', byPlayer, (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!validateCheckout(req.body)) {
@@ -107,7 +117,7 @@ router.post('/:characterId/sell', async (req: Request, res: Response, next: Next
 });
 
 // PATCH /api/inventory/:characterId/items/:inventoryId — equip/unequip
-router.patch('/:characterId/items/:inventoryId', (req: Request, res: Response, next: NextFunction) => {
+router.patch('/:characterId/items/:inventoryId', byPlayer, (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -122,7 +132,7 @@ router.patch('/:characterId/items/:inventoryId', (req: Request, res: Response, n
 });
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/install — the only write path for install state (#288)
-router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/install', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -142,7 +152,7 @@ router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request,
 });
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/hl-roll — server-held Humanity Loss roll before install (#292)
-router.post('/:characterId/cyberware/:inventoryId/hl-roll', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/hl-roll', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -169,7 +179,7 @@ router.post('/:characterId/cyberware/:inventoryId/chip-skill', (req: Request, re
 
 /** #552, #553: the owned item goes into the implant (`hold`) or comes out of it (`release`): a round with an Action, all else outside a fight and a run. */
 for (const change of ['hold', 'release'] as const) {
-  router.post(`/:characterId/cyberware/:inventoryId/${change}`, async (req: Request, res: Response, next: NextFunction) => {
+  router.post(`/:characterId/cyberware/:inventoryId/${change}`, byPlayer, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { characterId, inventoryId } = req.params;
       if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
@@ -191,7 +201,7 @@ for (const change of ['hold', 'release'] as const) {
 }
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/coat — the vial goes onto the fangs, no Action (#552)
-router.post('/:characterId/cyberware/:inventoryId/coat', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/coat', byPlayer, (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -202,7 +212,7 @@ router.post('/:characterId/cyberware/:inventoryId/coat', (req: Request, res: Res
 });
 
 // POST /api/inventory/:characterId/programs/:inventoryId/install — on a cyberdeck; takes an hour (#567)
-router.post('/:characterId/programs/:inventoryId/install', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/programs/:inventoryId/install', byPlayer, (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -214,7 +224,7 @@ router.post('/:characterId/programs/:inventoryId/install', (req: Request, res: R
 });
 
 // POST /api/inventory/:characterId/programs/:inventoryId/uninstall — off its cyberdeck; takes an hour (#567)
-router.post('/:characterId/programs/:inventoryId/uninstall', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/programs/:inventoryId/uninstall', byPlayer, (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -237,6 +247,22 @@ router.post('/:characterId/humanity/therapy', async (req: Request, res: Response
     res.json(campaignId === null
       ? inventoryService.prepareTherapy(req.params.characterId, order)() // nothing keeps time outside a campaign
       : await combatService.therapy(campaignId, req.params.characterId, order));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/bodysculpt — a new look, bought or by another Medtech (#557, Core PDF p.227-228)
+router.post('/:characterId/bodysculpt', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateBodysculpt(req.body)) throw new ValidationError(formatInventoryValidationErrors(validateBodysculpt.errors));
+    const problem = sculptOrderProblem(req.body);
+    if (problem) throw new ValidationError(problem);
+    const order = req.body as SculptOrder;
+    const { inventoryService, combatService } = (req as ServiceRequest).services;
+    const campaignId = inventoryService.campaignOf(req.params.characterId);
+    res.json(campaignId === null
+      ? inventoryService.prepareBodysculpt(req.params.characterId, order)() // nothing keeps time outside a campaign
+      : await combatService.bodysculpt(campaignId, req.params.characterId, order));
   } catch (error) { next(error); }
 });
 

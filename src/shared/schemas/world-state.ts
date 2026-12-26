@@ -1,6 +1,8 @@
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
+import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
+import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
 import { THERAPY_BY } from '../rules/therapy.js';
-import { THERAPY_KINDS } from '../types/gamedata.js';
+import { SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
 import { SPEEDWARE_LIMITS } from '../data/speedware.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
 import { DEFENSE_ID_RE, DEFENSE_SAID_MAX, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, MAX_DEFENSE_WEAPONS } from '../netrunning/defenses.js';
@@ -193,6 +195,31 @@ export const WorldStateSchema = {
         kind: { type: 'string' as const, enum: THERAPY_KINDS },
         by: { type: 'string' as const, enum: THERAPY_BY },
         success: { type: 'boolean' as const },
+        at: { type: 'string' as const, maxLength: 40 }
+      },
+      additionalProperties: false
+    },
+    trauma_done: { // #557
+      type: 'object' as const,
+      required: ['message_id', 'at'] as const,
+      properties: {
+        message_id: { type: 'string' as const, maxLength: 60 },
+        event: { type: 'string' as const, maxLength: 200 },
+        lost: { type: 'integer' as const, minimum: 0, maximum: 2 * HUMANITY_MAX },
+        humanity: { type: 'number' as const, minimum: HUMANITY_MIN, maximum: HUMANITY_MAX },
+        at: { type: 'string' as const, maxLength: 40 }
+      },
+      additionalProperties: false
+    },
+    bodysculpt_done: { // #557
+      type: 'object' as const,
+      required: ['type', 'by', 'success', 'change', 'lost', 'at'] as const,
+      properties: {
+        type: { type: 'string' as const, enum: SCULPT_TYPES },
+        by: { type: 'string' as const, enum: SCULPT_BY },
+        success: { type: 'boolean' as const },
+        change: { type: 'string' as const, maxLength: 2 * SCULPT_CHANGE_MAX },
+        lost: { type: 'integer' as const, minimum: 0, maximum: 2 * HUMANITY_MAX },
         at: { type: 'string' as const, maxLength: 40 }
       },
       additionalProperties: false

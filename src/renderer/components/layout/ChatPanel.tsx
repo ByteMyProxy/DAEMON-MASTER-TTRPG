@@ -36,6 +36,7 @@ import {
   stripSessionOutcomeFence,
   parseAllSessionBeatFences,
   stripSessionBeatFences,
+  stripHumanityLossFence,
 } from '@/lib/mechanicsDispatcher';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
 import { dispatchCommittedMessage, dispatchedMessageIds, NETRUN_KEYWORDS } from '@/lib/chatDispatch';
@@ -67,6 +68,9 @@ import { useOnboardingStore } from '@/state/onboardingStore';
 import { CHAT_REMINDER, chatReminderVisible } from '@/components/onboarding/featureGate';
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
+import { HumanityLossButton } from './HumanityLossButton';
+import { GmControlNotice, useGmControlled } from '@/components/character/GmControl';
+import { readHumanityLossFence } from '@shared/rules/trauma';
 import type { ChatMessage, MechanicsBlock, PlayerRollBlock, RollRequestBlock } from '@shared/types/chat';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 
@@ -144,8 +148,11 @@ function MessageBubble({
   skillBonuses = [],
   rollDisabled = false,
   combatOutcomes,
+  newest = false,
 }: {
   message: ChatMessage;
+  /** #557: the last message of the session that is played now; only that one can cost Humanity. */
+  newest?: boolean;
   /** #472: outcomes of this message's GM combat changes (only for messages dispatched in this page session). */
   combatOutcomes?: GmCombatOutcome[];
   campaignId: string;
@@ -185,6 +192,8 @@ function MessageBubble({
   if (!isPlayer) displayText = stripIpMomentFences(displayText);
   if (!isPlayer) displayText = stripSessionOutcomeFence(displayText);
   if (!isPlayer) displayText = stripSessionBeatFences(displayText);
+  const humanityEvent = isPlayer ? null : readHumanityLossFence(fullContent);
+  if (!isPlayer) displayText = stripHumanityLossFence(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
   const npcCount = useNpcStore((s) => s.npcs.length);
@@ -231,7 +240,7 @@ function MessageBubble({
               </ReactMarkdown>
             )}
           </div>
-        ) : (!mechanics && !rollRequest) ? (
+        ) : (!mechanics && !rollRequest && !humanityEvent) ? (
           /* Truly empty GM response — no narrative, no mechanics, no roll request.
              When the raw content was all-fence (NETRUN_ACTION only), the fence has
              already been dispatched; show a dim acknowledgement so the player knows
@@ -275,6 +284,10 @@ function MessageBubble({
           <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={rollDisabled} />
           <SkillBonusPicker bonuses={bonuses} claimed={claimed} onChange={setClaimed} disabled={rollDisabled} />
           </div>
+        )}
+
+        {humanityEvent && (
+          <HumanityLossButton campaignId={campaignId} messageId={message.id} event={humanityEvent} newest={newest} />
         )}
 
         {genArchPayload && (
@@ -342,7 +355,7 @@ function StreamingBubble({ content }: { content: string }) {
     <div className="flex justify-start mb-3">
       <div className="w-full bg-void border border-border rounded px-3 py-2 text-sm text-text-primary break-words">
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={GM_MARKDOWN_COMPONENTS}>
-          {stripGenerateArchitectureFence(content)}
+          {stripHumanityLossFence(stripGenerateArchitectureFence(content))}
         </ReactMarkdown>
         <span className="inline-block w-1.5 h-3.5 bg-neon-cyan ml-0.5 animate-pulse align-middle" />
       </div>
@@ -789,6 +802,17 @@ export function ChatPanel() {
     if (activeCampaign?.id) void fetchActiveSession(activeCampaign.id);
   }, [activeCampaign?.id, fetchActiveSession]);
 
+  // #557: who plays the character, and which Humanity Loss was taken, also with no other window open
+  const gmControlled = useGmControlled(activeCampaign?.id);
+  const sheetCharacter = useCharacterStore((s) => (activeCampaign && s.campaignId === activeCampaign.id ? s.campaignCharacterId : undefined));
+  useEffect(() => {
+    const id = activeCampaign?.id;
+    if (!id) return;
+    const { statusFor, status, fetchStatus } = useCombatStore.getState();
+    // Read again too when the sheet shows that the campaign has another character now
+    if (statusFor !== id || (sheetCharacter !== undefined && (status?.inventory_character_id ?? null) !== sheetCharacter)) void fetchStatus(id);
+  }, [activeCampaign?.id, sheetCharacter]);
+
   // Load history whenever the displayed session changes (current or browsing)
   const displaySessionId = browsingSession?.id ?? currentSession?.id;
   useEffect(() => {
@@ -974,6 +998,8 @@ export function ChatPanel() {
         </div>
       )}
 
+      <GmControlNotice controlled={gmControlled} />
+
       {/* Session sub-header */}
       {activeCampaign && (
         <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border/50 bg-void/30 flex-shrink-0">
@@ -1066,7 +1092,7 @@ export function ChatPanel() {
           </div>
         ) : (
           <>
-            {messages.map((msg) => (
+            {messages.map((msg, i) => (
               <MessageBubble
                 key={msg.id}
                 message={msg}
@@ -1077,6 +1103,7 @@ export function ChatPanel() {
                 luck={luckPool}
                 rollDisabled={rollNowBusy}
                 combatOutcomes={combatOutcomes.get(msg.id)}
+                newest={!isBrowsing && !isStreaming && i === messages.length - 1}
               />
             ))}
             {isStreaming && <StreamingBubble content={streamingContent} />}

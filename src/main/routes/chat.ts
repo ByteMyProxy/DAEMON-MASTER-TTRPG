@@ -1,4 +1,6 @@
+import { cyberpsychosisForGM } from '../../shared/rules/cyberpsychosis.js';
 import { recoveryView } from '../../shared/rules/therapy.js';
+import { humanityEventsForGM } from '../../shared/rules/trauma.js';
 import { activeRunners, iceQueue, isBurning, isLocked, passwordCloses, unrolledRunners } from '../../shared/netrunning/rules.js';
 import { DEFAULT_NET_RATING, type NetrunState } from '../../shared/types/netrun.js';
 import { Router, Request, Response, NextFunction } from 'express';
@@ -391,7 +393,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ? await svc.netrunningService.endedSince(campaignId, netrunState, lastSpoke).catch(() => null)
       : null;
     const repairs = svc.combatService.repairsForGM(campaignId); // #495
-    const therapy = await svc.combatService.therapyForGM(campaignId, lastSpoke).catch(() => undefined); // #556: once
+    const { therapy, trauma, bodysculpting } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
+      .catch(() => ({ therapy: undefined, trauma: undefined, bodysculpting: undefined }));
+    const humanityEvents = inventoryCharId ? humanityEventsForGM(svc.gameDataService.getMedicalServices()) : undefined;
     // NPC context injection — inject compact summaries for AI GM awareness
     let npcContext: NpcGMSummary[] = [];
     try {
@@ -511,6 +515,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         timed_penalties: timedPenaltiesForGM(character.timed_penalties),
         // #556: the drugs the character got clean of within a year (undefined: no key)
         addiction_recovery: recoveryView(character.addiction_recovery),
+        // #557: how far the cyberpsychosis has gone, and who plays the character (undefined: no key)
+        gm_controlled: undefined,
+        cyberpsychosis: cyberpsychosisForGM(character, inventoryCharId !== null),
         // #548: what the character's Speedware does now (undefined: no key)
         speedware: speedware ?? undefined,
         // #549: what the cyberware adds to Skills (undefined: no key)
@@ -533,6 +540,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(defenses.length > 0           ? { defenses }                       : {}),
       ...(repairs.length > 0            ? { repairs }                        : {}),
       ...(therapy                       ? { therapy }                        : {}),
+      ...(trauma                        ? { trauma }                         : {}),
+      ...(bodysculpting                 ? { bodysculpting }                  : {}),
+      ...(humanityEvents                ? { humanity_events: humanityEvents } : {}),
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
       ...(beatChart                    ? { beat_chart: beatChart }           : {}),

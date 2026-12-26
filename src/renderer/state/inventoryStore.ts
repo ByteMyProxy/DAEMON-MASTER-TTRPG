@@ -2,7 +2,8 @@ import type { Side } from '@shared/data/cyberwareMounts';
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import type { TherapyOrder } from '@shared/rules/therapy';
-import type { HlInstallSummary, HlRollResult, TherapyResult } from '@shared/types/humanity';
+import type { SculptOrder } from '@shared/rules/bodysculpt';
+import type { HlInstallSummary, HlRollResult, SculptResult, TherapyResult } from '@shared/types/humanity';
 
 export interface InventoryItem {
   id: string;
@@ -87,6 +88,8 @@ interface InventoryState {
   changeHolder: (characterId: string, holderId: string, change: { hold: string } | { release: string } | { coat: boolean }) => Promise<void>;
   /** Humanity Loss therapy (#292); refetches the inventory and balance afterwards. */
   therapy: (characterId: string, order: TherapyOrder) => Promise<TherapyResult>;
+  /** A new look (#557); refetches the inventory and balance afterwards. */
+  bodysculpt: (characterId: string, order: SculptOrder) => Promise<SculptResult>;
   /** Uninstalls the item and its cascaded options (#288); refetches the inventory afterwards. */
   uninstallCyberware: (characterId: string, inventoryId: string) => Promise<void>;
   /** Marks one cyberware row destroyed (#293); refetches the inventory afterwards. */
@@ -324,6 +327,13 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
       console.error('[inventoryStore] therapy:', err);
       throw err;
     }
+    apply(characterId, { balance: res.balance });
+    await reread(characterId);
+    return res;
+  },
+
+  bodysculpt: async (characterId: string, order: SculptOrder) => {
+    const res = await apiClient.post<SculptResult>(`/api/inventory/${encodeURIComponent(characterId)}/bodysculpt`, order);
     apply(characterId, { balance: res.balance });
     await reread(characterId);
     return res;

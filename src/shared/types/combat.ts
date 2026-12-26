@@ -373,6 +373,10 @@ export interface CombatStatus {
   cyberarm: boolean;
   /** #555: cyberware that is out of order after an EMP (at most 100). */
   shorted: ShortedView[];
+  /** #557: extreme cyberpsychosis: the GM plays the character. */
+  gm_controlled: boolean;
+  /** #557: the message whose Humanity Loss was taken last; null without one. */
+  trauma_message_id: string | null;
   /** #470: the character's weapon rows (at most 100, equipped first; empty without a character row). */
   weapons: InventoryWeaponStatus[];
 }

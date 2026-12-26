@@ -219,6 +219,21 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(prompt).not.toContain('"delta": -6');
   });
 
+  it('#557: Humanity in play reads the same in the system prompt and the gm-narrator persona file', async () => {
+    const flat = (s: string) => s.replace(/\\n|\s+/g, ' ');
+    const prompt = flat((await send(roll([]))).prompt);
+    const persona = flat(readFileSync(join(process.cwd(), '.claude/agents/gm-narrator.md'), 'utf8'));
+    for (const [from, to] of [
+      ['When something happens to the character that matches an entry of [WORLD STATE].humanity_events', 'Show its weight once.'],
+      ['[WORLD STATE].bodysculpting (when present)', 'its price and Humanity Loss are already applied.'],
+      ['[WORLD STATE].character.cyberpsychosis (when present)', 'Humanity is never a state_mutations field.'],
+    ]) {
+      const text = prompt.slice(prompt.indexOf(from), prompt.indexOf(to) + to.length);
+      expect(text.startsWith(from) && text.length > 200).toBe(true);
+      expect(persona).toContain(text);
+    }
+  });
+
   it('#472: the gm-narrator persona file carries the same damage-block rules and no HP-delta hit example', () => {
     const persona = readFileSync(join(process.cwd(), '.claude/agents/gm-narrator.md'), 'utf8');
     expect(persona).toContain('raw damage rolled, before armor');

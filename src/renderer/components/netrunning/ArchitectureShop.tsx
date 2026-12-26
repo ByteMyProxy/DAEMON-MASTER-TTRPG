@@ -1,3 +1,5 @@
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis'
+import { useGmControlled } from '@/components/character/GmControl'
 import { useEffect, useMemo, useState } from 'react'
 import { apiClient } from '@/lib/api'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
@@ -69,8 +71,9 @@ export function ArchitectureShop({ campaignId, characterId, onBought }: { campai
     : type === 'demon' ? { type, name: demons[0]?.name } : { type, dv: dvs[0] }
 
   const quote = prices ? quoteArchitecture(floors, prices, catalog) : { problem: SHOP_ERRORS.NO_PRICES }
+  const gmControlled = useGmControlled(campaignId) // #557
   const slug = name.trim().replace(/ /g, '_')
-  const reason = !characterId ? SHOP_ERRORS.NO_CHARACTER
+  const reason = gmControlled ? CONTROL_ERRORS.GM : !characterId ? SHOP_ERRORS.NO_CHARACTER
     : 'problem' in quote ? quote.problem
     : !/^[a-zA-Z0-9_-]{1,100}$/.test(slug) ? 'Give it a name of letters, digits, spaces, - and _'
     : taken.some((a) => a.name === slug) ? SHOP_ERRORS.NAME_TAKEN

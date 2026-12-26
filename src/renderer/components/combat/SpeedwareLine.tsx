@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { apiClient } from '@/lib/api';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
+import { useGmControlled } from '@/components/character/GmControl';
 import type { SpeedwareView } from '@shared/data/speedware';
 
 const hours = (n: number) => `${n} hour${n === 1 ? '' : 's'}`;
@@ -19,6 +20,7 @@ export function speedwareText(s: SpeedwareView): string {
 /** #548: the character's Speedware next to Roll Initiative. `rolled`: their Initiative of this fight is rolled already. */
 export function SpeedwareLine({ campaignId, rolled }: { campaignId: string; rolled: boolean }) {
   const speedware = useCombatStore((s) => (s.statusFor === campaignId ? s.status?.speedware : null));
+  const gmControlled = useGmControlled(campaignId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!speedware) return null;
@@ -39,7 +41,7 @@ export function SpeedwareLine({ campaignId, rolled }: { campaignId: string; roll
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span>{speedwareText(speedware)}</span>
-      {ready && <Button size="sm" variant="outline" disabled={busy} onClick={() => { void activate(); }}>Activate (Action)</Button>}
+      {ready && <Button size="sm" variant="outline" disabled={busy || gmControlled} onClick={() => { void activate(); }}>Activate (Action)</Button>}
       {ready && rolled && <span>It counts for Initiative rolls only, and yours is already rolled.</span>}
       {error && <span role="alert" className="text-danger">{error}</span>}
     </div>

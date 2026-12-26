@@ -252,6 +252,11 @@ const WEAPON_DAMAGE_FORMAT_ERROR = 'weapon_damage must be in format XdY (e.g., "
 const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms';
 
 // 2. POST /attack - Resolve an attack between two combatants of the campaign's active encounter (#272).
+/** #557: while the GM plays the campaign's character (extreme cyberpsychosis), the player does not act as them. */
+function assertByPlayer(svc: ServiceRequest['services'], campaignId: string): void {
+  svc.combatService.assertPlayerControls(svc.campaignManager.getCampaignCharacterId(campaignId));
+}
+
 // The attacker's STAT/skill and the defender's values are read on the server; attacker_stat/attacker_skill are ignored.
 // #470: a player's ranged/melee attack names its inventory weapon (`weapon_inventory_id`); the row's damage, skill and
 // kind win (a differing client value -> 400), so with an id `weapon_damage`/`weapon_skill` are checked only when sent
@@ -310,6 +315,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     });
     // #562: for a jacked-in character an attack is the Meat Action of the Turn
     const byPlayer = svc.encounterService.getActive(validCampaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
+    if (byPlayer) assertByPlayer(svc, validCampaignId);
     const result = byPlayer ? await svc.netrunningService.meatAction(validCampaignId, attack) : await attack();
     if (luck > 0) await mirrorSheet(svc, validCampaignId);
 
@@ -598,6 +604,18 @@ router.post('/grant-items', async (req: Request, res: Response, next: NextFuncti
   }
 });
 
+// POST /humanity-loss - the Humanity Loss of an event in the GM's newest message (#557, Core Rulebook PDF p.232): the player takes it,
+// the server reads the message, rolls and applies. 409 `TRAUMA_ERRORS` for any other message, a second time, or without catalog data.
+router.post('/humanity-loss', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, message_id } = (req.body ?? {}) as Record<string, unknown>;
+    const campaignId = validateCampaignId(campaign_id);
+    res.json(await (req as ServiceRequest).services.combatService.takeHumanityLoss(campaignId, validateUuidField(message_id, 'message_id')));
+  } catch (error) {
+    next(error);
+  }
+});
+
 // 5c. POST /stabilize - TECH + First Aid or Paramedic + 1d10 vs the Wound State DV
 router.post('/stabilize', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -636,6 +654,7 @@ router.post('/repair', async (req: Request, res: Response, next: NextFunction) =
     const helper = actor_tech === undefined ? undefined : {
       tech: validateIntIn(actor_tech, 1, 20, REPAIR_ERRORS.HELPER), level: validateIntIn(skill_level, 0, 10, REPAIR_ERRORS.HELPER),
     };
+    if (!helper) assertByPlayer(svc, validCampaignId);
     const luck = parseLuck(req.body);
     if (helper && luck > 0) throw new ValidationError(REPAIR_ERRORS.HELPER_LUCK);
     const terms = parseModifiers(req.body as Record<string, unknown>, svc);
@@ -665,6 +684,7 @@ router.post('/clear-jam', async (req: Request, res: Response, next: NextFunction
     const { campaign_id, inventory_id } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
     const validInventoryId = validateInventoryId(inventory_id);
+    assertByPlayer(svc, validCampaignId);
     res.json(await svc.netrunningService.meatAction(validCampaignId, () => svc.combatService.clearJam(validCampaignId, validInventoryId), (r) => r.was_jammed));
   } catch (error) {
     next(error);
@@ -675,8 +695,9 @@ router.post('/clear-jam', async (req: Request, res: Response, next: NextFunction
 router.post('/speedware', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id } = req.body as Record<string, unknown>;
-    res.json(await svc.netrunningService.activateSpeedware(validateCampaignId(campaign_id)));
+    const campaignId = validateCampaignId((req.body as Record<string, unknown>).campaign_id);
+    assertByPlayer(svc, campaignId);
+    res.json(await svc.netrunningService.activateSpeedware(campaignId));
   } catch (error) {
     next(error);
   }

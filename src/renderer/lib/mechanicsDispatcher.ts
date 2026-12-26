@@ -1,3 +1,4 @@
+import { withoutHumanityLossFences } from '@shared/rules/trauma';
 import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock, IpMomentFencePayload } from '@shared/types/chat';
 import { NET_RATINGS, type NetRating } from '@shared/types/netrun';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES, sanitizeGmModifiers, sumModifiers } from '@shared/dice/modifiers';
@@ -599,6 +600,10 @@ export function stripGenerateArchitectureFence(text: string): string {
   return text
     .replace(/<!--GENERATE_ARCHITECTURE\s+[\s\S]*?\s+GENERATE_ARCHITECTURE-->/g, '')
     .trim();
+}
+
+export function stripHumanityLossFence(text: string): string {
+  return withoutHumanityLossFences(text);
 }
 
 // -- IP_MOMENT fence -------------------------------------------------------

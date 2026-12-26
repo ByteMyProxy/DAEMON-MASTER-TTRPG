@@ -8,6 +8,8 @@ import { useCatalogStore } from '@/state/catalogStore'
 import { getProgramByName } from '@shared/data/GameDataLoader'
 import { iceHunts } from '@shared/netrunning/programEffects'
 import { NETRUN_ERRORS, encounteredIce, foesInReach, huntingIce, isDemon, isLocked, isRunner, standingFoe } from '@shared/netrunning/rules'
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis'
+import { GmControlNotice, useGmControlled } from '@/components/character/GmControl'
 import { DefensePanel } from './DefensePanel'
 import { DiveStatusBar } from './DiveStatusBar'
 import { FireNotice } from './FireNotice'
@@ -30,6 +32,7 @@ export function NetrunningWindow() {
   const { state, defenses, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, switchProgram, restorePrograms, loading, error } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
   const waiting = useCombatStore(runnerWaits)
+  const gmControlled = useGmControlled(campaignId)
   const rolled = useCombatStore((s) => (s.encounter?.round ?? null) !== null)
   const [showJackOutModal, setShowJackOutModal] = useState(false)
   const [elapsed, setElapsed] = useState(0)
@@ -82,10 +85,11 @@ export function NetrunningWindow() {
         <span className="font-['Rajdhani',sans-serif] text-[14px] font-semibold tracking-[0.2em] text-[#4A7A9A] uppercase">
           Not In A Dive
         </span>
+        <GmControlNotice controlled={gmControlled} />
         <FireNotice campaignId={campaignId} />
         <div className="w-full max-w-[560px]"><DefensePanel key={campaignId} campaignId={campaignId} /></div>
         <div className="w-full max-w-[560px] rounded-sm border border-[#152233] bg-[#0B1826] p-1.5">
-          <ScannerButton campaignId={campaignId} />
+          <ScannerButton campaignId={campaignId} blocked={gmControlled ? CONTROL_ERRORS.GM : null} />
         </div>
         {state && state.encounter_log.length > 0 && (
           <div className="w-full max-w-[560px]">
@@ -114,15 +118,17 @@ export function NetrunningWindow() {
   // Calculate program slots
   const slotsUsed = state.programs.reduce((sum, p) => sum + (p.status === 'destroyed' ? 0 : p.slots ?? 1), 0)
     + (state.hardware ?? []).reduce((sum, h) => sum + (h.in_suit ? 0 : h.slots), 0)
-  const meatBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
+  // #557: the GM plays a character with negative Humanity; ending the Turn, jacking out and the fire stay with the player
+  const meatBlocked = gmControlled ? CONTROL_ERRORS.GM : waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
     : state.blind_in_meatspace ? NETRUN_ERRORS.BLIND_MEAT
     : state.turn_action === 'net' ? NETRUN_ERRORS.NET_TAKEN
     : state.turn_action === 'meat' ? NETRUN_ERRORS.MEAT_USED
     : null
-  const netBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
+  const noNetAction = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
     : state.turn_action === 'meat' ? NETRUN_ERRORS.MEAT_TAKEN
     : state.net_actions_remaining < 1 ? NETRUN_ERRORS.NO_NET_ACTIONS
     : null
+  const netBlocked = gmControlled ? CONTROL_ERRORS.GM : noNetAction
 
   return (
     <div className="flex-1 flex flex-col bg-[#030810] relative overflow-hidden w-full h-full">
@@ -163,6 +169,7 @@ export function NetrunningWindow() {
         onExtinguishFire={() => { if (campaignId) void extinguishFire(campaignId) }}
       />
 
+      <GmControlNotice controlled={gmControlled} />
       {error && <div role="alert" className="px-3 py-1 text-[11px] text-[#FF2040] font-['JetBrains_Mono',monospace] z-10">{error.replace(/^\w*Error: /, '')}</div>}
 
       {/* ICE Pursuit Banner */}
@@ -175,7 +182,7 @@ export function NetrunningWindow() {
           <FloorList
             run={state}
             defenses={defenses}
-            busy={loading}
+            busy={loading || gmControlled}
             onNavigate={(idx) => { if (campaignId) void navigateToFloor(campaignId, idx) }}
           />
           <ProgramLoadout
@@ -222,7 +229,7 @@ export function NetrunningWindow() {
       {/* Jack Out Modal */}
       <JackOutModal
         open={showJackOutModal}
-        safeBlockReason={netBlocked ?? (isLocked(state) ? NETRUN_ERRORS.LOCKED_IN : null)}
+        safeBlockReason={noNetAction ?? (isLocked(state) ? NETRUN_ERRORS.LOCKED_IN : null)}
         hits={encounteredIce(state.floors).map((i) => i.name)}
         onSafe={handleSafeJackOut}
         onUnsafe={handleUnsafeJackOut}

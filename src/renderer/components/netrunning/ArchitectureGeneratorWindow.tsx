@@ -10,6 +10,8 @@ import { useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows'
 import { jackInDecks, programOfRow, toDeckRows } from '@/components/character/tabs/deckView'
 import { architectureFollowUp } from '@/state/netrunErrors'
 import { useInventoryStore } from '@/state/inventoryStore'
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis'
+import { useGmControlled } from '@/components/character/GmControl'
 import { ArchitectureShop } from './ArchitectureShop'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
@@ -92,7 +94,8 @@ export function ArchitectureGeneratorWindow() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog reads
   }, [rows, selectedDeck, characterId, catalogVersion])
-  const blocked = 'error' in sheet ? sheet.error
+  const gmControlled = useGmControlled(campaignId)
+  const blocked = gmControlled ? CONTROL_ERRORS.GM : 'error' in sheet ? sheet.error
     : kit?.error ?? (kit !== null && cyberdecks.length === 0 ? NETRUN_ERRORS.NO_DECK : locked ? DECK_ERRORS.DECK_LOCKED : null)
 
   useEffect(() => {

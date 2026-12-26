@@ -137,6 +137,8 @@ export interface CyberpunkCharacter extends SheetFields {
   timed_penalties?: TimedPenalty[];
   /** A year clean after an addiction therapy, per drug (#556); server-owned. */
   addiction_recovery?: AddictionRecovery[];
+  /** The GM plays the character (#557, `isGmControlled`); server-owned, always stored with `humanity`. */
+  gm_controlled?: boolean;
   /** What is left of the LUCK STAT this game session (#488); absent = full. Set on the server: read it with `currentLuck`. */
   current_luck?: number;
   /** Death Save threshold: BODY with its working implants (a Death Save must roll under it). Set on the server (#487). */

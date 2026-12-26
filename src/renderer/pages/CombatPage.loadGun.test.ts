@@ -40,12 +40,12 @@ describe('AttackForm with a built-in gun (#553)', () => {
   let root: Root;
   const onAttacked = vi.fn(async () => undefined);
   const attack = () => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!;
-  const show = (w: InventoryWeaponStatus) => act(() => {
+  const show = (w: InventoryWeaponStatus, more: Partial<CombatStatus> = {}) => act(() => {
     root.render(createElement(AttackForm, {
       campaignId: CAMPAIGN,
       character: { name: 'V', role: 'Solo', stats: { BODY: 6 } } as unknown as CyberpunkCharacter,
       encounter, setLastResult: () => undefined, onAttacked,
-      status: { inventory_character_id: 'c', weapons: [w] } as unknown as CombatStatus,
+      status: { inventory_character_id: 'c', weapons: [w], ...more } as unknown as CombatStatus,
     }));
   });
   beforeEach(() => {
@@ -79,5 +79,12 @@ describe('AttackForm with a built-in gun (#553)', () => {
     show(weapon({ damage: '2d6', loaded: 'Biting' }));
     expect(container.textContent).not.toContain('Empty');
     expect(attack().disabled).toBe(false);
+  });
+
+  it('#557: while the GM plays the character, neither the attack nor loading is the player\'s', () => {
+    show(weapon({ damage: '2d6', loaded: 'Biting' }), { gm_controlled: true });
+    expect(attack().disabled).toBe(true);
+    show(weapon({ damage: '2d6', empty: true, loads: [{ item_id: 'a', name: 'Biting' }] }), { gm_controlled: true });
+    expect([...container.querySelectorAll('button')].find((b) => b.textContent === 'Load (Action)')!.disabled).toBe(true);
   });
 });

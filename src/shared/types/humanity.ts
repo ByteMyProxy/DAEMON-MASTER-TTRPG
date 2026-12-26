@@ -1,6 +1,7 @@
+import type { SculptBy } from '../rules/bodysculpt.js';
 import type { TherapyBy } from '../rules/therapy.js';
 import type { SkillRollResponse } from './combat.js';
-import type { TherapyKind } from './gamedata.js';
+import type { SculptType, TherapyKind } from './gamedata.js';
 import type { CyberpsychosisTier, HlChoice } from '../rules/humanity.js';
 
 /** `POST .../cyberware/:inventoryId/hl-roll` answer (#292). `needs_choice` false: a fixed Humanity Loss, or one paid before (0, #546), so nothing is rolled. */
@@ -22,6 +23,39 @@ export interface HlInstallSummary {
   max_before: number;
   max_after: number;
   tier_after: CyberpsychosisTier;
+}
+
+/** What an event (#557) or a surgery took: `dice` as rolled, `after` never below the minimum. */
+export interface HumanityLoss {
+  dice: number[];
+  rolled: number;
+  before: number;
+  after: number;
+  /** The GM plays the character from now on. */
+  gm_controlled: boolean;
+}
+
+/** `POST /api/game/humanity-loss` answer (#557). */
+export interface TraumaResult extends HumanityLoss {
+  character_id: string;
+  event: string;
+}
+
+/** `POST .../bodysculpt` answer (#557). */
+export interface SculptResult {
+  type: SculptType;
+  by: SculptBy;
+  /** What was paid: the service, or the Medtech's materials. */
+  price: number;
+  balance: number;
+  /** The Medtech's roll; null for a bought surgery, which works. */
+  check: (SkillRollResponse & { dv: number }) | null;
+  success: boolean;
+  /** Hours that passed in the campaign; 0 without one. */
+  hours: number;
+  change: string;
+  /** What an Exotic one that is not therapeutic took. */
+  humanity?: HumanityLoss;
 }
 
 /** `POST .../humanity/therapy` answer (#292, #556). */

@@ -2926,6 +2926,11 @@ Every File and Control Node needs a reason to exist in this place.`;
     return this.arms(fielded).some((a) => a.usable) ? { ...fielded, ready: by, said: 'Its attack is due, with your own Skills' } : fielded;
   }
 
+  /** #557: refuses what the player does as the character while the GM plays them. */
+  assertByPlayer(campaignId: string): void {
+    this.combatService.assertPlayerControls(this.campaignManager.getCampaignCharacterId(campaignId));
+  }
+
   /** #582: makes the attack that is due, whoever ordered it. It costs no Action: the order did. */
   async defenseAttack(campaignId: string, input: DefenseAttackInput, rng?: RngFn): Promise<{ result: CombatResult; state: NetrunState | null; defenses: DefenseView[] }> {
     await this.validateCampaign(campaignId);
@@ -2936,6 +2941,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const controller = controllerOf(entry, state.netrun_state);
       const problem = defenseProblem(entry, controller);
       if (problem) throw new ConflictError(problem);
+      if (controller === 'runner' || controller === 'agent') this.assertByPlayer(campaignId); // #557
       if (entry.ready !== controller) throw new ConflictError(DEFENSE_ERRORS.NOT_READY);
       const struck = this.strike(campaignId, state, { ...entry, ...(controller === 'demon' || controller === 'nobody' ? { acted: this.roundKey(campaignId, state.netrun_state?.turn_number ?? 0) } : {}) }, input, rng);
       result = struck.result;

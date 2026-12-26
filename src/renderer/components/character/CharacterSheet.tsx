@@ -12,6 +12,8 @@ import { getProgramByName } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useInventoryRows } from '@/lib/useInventoryRows';
 import { showCyberdeckTab } from './tabs/deckView';
+import { isGmControlled } from '@shared/rules/cyberpsychosis';
+import { GmControlContext, GmControlNotice } from './GmControl';
 
 interface CharacterSheetProps {
   character: CyberpunkCharacter;
@@ -84,7 +86,10 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
   // The open Cyberdeck tab can disappear (its deck was sold): show the Overview instead of an empty sheet.
   const shownTab = activeTab === 'cyberdeck' && !hasCyberdeck ? 'overview' : activeTab;
 
+  const gmControlled = campaignId !== undefined && characterId !== undefined && isGmControlled(character); // #557
+
   return (
+    <GmControlContext.Provider value={gmControlled}>
     <div className="space-y-4">
       <div className="flex items-center gap-3">
         <h3 className="text-xl font-bold text-primary">{character.name}</h3>
@@ -93,6 +98,8 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
           <span className="text-xs font-mono uppercase tracking-widest text-text-muted">"{character.handle}"</span>
         )}
       </div>
+
+      <GmControlNotice controlled={gmControlled} />
 
       <Tabs value={shownTab} onValueChange={(v) => setActiveTab(sanitizeTab(v))}>
         <TabsList>
@@ -148,5 +155,6 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
         )}
       </Tabs>
     </div>
+    </GmControlContext.Provider>
   );
 }

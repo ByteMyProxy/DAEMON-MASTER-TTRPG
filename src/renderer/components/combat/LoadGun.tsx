@@ -8,11 +8,13 @@ interface LoadGunProps {
   campaignId: string;
   characterId: string;
   gun: InventoryWeaponStatus;
+  /** #557: the GM plays the character. */
+  disabled?: boolean;
   onLoaded: () => Promise<void>;
 }
 
 /** #553: an empty built-in gun in the Attack form: which owned round goes in. Loading it is an Action. */
-export function LoadGun({ campaignId, characterId, gun, onLoaded }: LoadGunProps) {
+export function LoadGun({ campaignId, characterId, gun, disabled = false, onLoaded }: LoadGunProps) {
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +41,7 @@ export function LoadGun({ campaignId, characterId, gun, onLoaded }: LoadGunProps
           <select aria-label="Round to load" className="bg-transparent border border-border py-1 pl-2 pr-8 text-xs" value={item} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
             {loads.map((l) => <option key={l.item_id} value={l.item_id}>{l.name}</option>)}
           </select>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => { void load(); }}>Load (Action)</Button>
+          <Button variant="outline" size="sm" disabled={busy || disabled} onClick={() => { void load(); }}>Load (Action)</Button>
         </>
       )}
       {error && <span role="alert" className="text-danger">{error}</span>}

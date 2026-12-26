@@ -34,6 +34,16 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     return value;
   }
 
+  /** #557: while the GM plays the character, the player starts nothing as them; what a GM fence posts and the ways out stay open. */
+  function byPlayer(req: Request, _res: Response, next: NextFunction): void {
+    try {
+      service.assertByPlayer(req.params.campaignId);
+      next();
+    } catch (error) {
+      next(error);
+    }
+  }
+
   function validateDifficulty(difficulty: unknown): asserts difficulty is NetRating {
     if (!isNetRating(difficulty)) throw new ValidationError(NET_RATING_ERROR);
   }
@@ -136,7 +146,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
   });
 
   // POST /meat-action/:campaignId - the runner spends the Turn in Meatspace (#562)
-  router.post('/meat-action/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  router.post('/meat-action/:campaignId', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
@@ -210,7 +220,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
   });
 
   // POST /buy-architecture/:campaignId - the character buys a NET Architecture (#585): { name, floors, total }
-  router.post('/buy-architecture/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  router.post('/buy-architecture/:campaignId', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
@@ -263,7 +273,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
   });
 
   // POST /jack-in/:campaignId - Jack in to an architecture
-  router.post('/jack-in/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  router.post('/jack-in/:campaignId', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
@@ -478,7 +488,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
   });
 
   // POST /defense-action/:campaignId - a character counters a Defense in Meatspace, or runs a countered one with an Agent (#581)
-  router.post('/defense-action/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  router.post('/defense-action/:campaignId', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
@@ -542,7 +552,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
   });
 
   // POST /restore-programs/:campaignId - what the Backup Drive holds goes back on the deck (a Meat Action, #571)
-  router.post('/restore-programs/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  router.post('/restore-programs/:campaignId', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
@@ -553,7 +563,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
   });
 
   // POST /unlock-deck/:campaignId - one check against somebody else's DNA Lock, rolled here (#571)
-  router.post('/unlock-deck/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  router.post('/unlock-deck/:campaignId', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);

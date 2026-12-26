@@ -15,6 +15,8 @@ import { DefenseAttack } from './DefenseAttack';
 import { defenseLogText, resistText, targetDodges } from '@/pages/combatHelpers';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
+import { useCombatStore } from '@/state/combatStore';
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
 import type { Campaign } from '@shared/types/campaign';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
@@ -89,6 +91,16 @@ describe('a drone as the attacker', () => {
     expect([attackButton().disabled, host.textContent!.includes(DEFENSE_ERRORS.IDLE)]).toEqual([true, true]);
     await show(drone({ weapons: [{ name: '[EXAMPLE] Gun', kind: 'ranged', ammo: 0 }] }), alone);
     expect([attackButton().disabled, host.textContent!.includes(DEFENSE_ERRORS.NO_WEAPON)]).toEqual([true, true]);
+  });
+
+  it('#557: while the GM plays the character, a Defense of theirs does not attack from here, one of a Demon does', async () => {
+    useCombatStore.setState({ statusFor: CAMPAIGN, status: { gm_controlled: true } as never });
+    await show(drone({ controller: 'runner' }), alone);
+    expect(attackButton().disabled).toBe(true);
+    expect(host.textContent).toContain(CONTROL_ERRORS.GM);
+    await show(drone({ controller: 'demon' }), alone);
+    expect(attackButton().disabled).toBe(false);
+    useCombatStore.setState({ statusFor: null, status: null });
   });
 
   it('a turret keeps the ordinary form', async () => {

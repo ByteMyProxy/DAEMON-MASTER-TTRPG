@@ -1,4 +1,4 @@
-import { isValidHumanity } from '../../shared/rules/humanity.js';
+import { clearHumanity, copyHumanity } from '../../shared/rules/cyberpsychosis.js';
 import { carriedDamage, HP_MAX_LIMIT, shiftHp } from '../../shared/rules/derived.js';
 import { copyLuck } from '../../shared/rules/luck.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
@@ -36,11 +36,9 @@ export function overlayAuthoritativeCharacterFields(
   return wsCharacter;
 }
 
-/** The stored Humanity onto the world-state character (mutated); without a valid one the key goes (absent = EMP x 10). */
+/** The stored Humanity, and who plays the character (#557), onto the world-state character (mutated); without a valid one both keys go (absent = EMP x 10). */
 export function mirrorHumanity(data: object | null, wsCharacter: CyberpunkCharacter): void {
-  const humanity = ownValue(data, 'humanity');
-  if (isValidHumanity(humanity)) wsCharacter.humanity = humanity;
-  else delete wsCharacter.humanity;
+  if (!copyHumanity(data, wsCharacter)) clearHumanity(wsCharacter);
 }
 
 const whole = (v: unknown, min: number, max: number): number | null =>

@@ -13,12 +13,16 @@ import { makeHumanityLossLookup, type CyberpsychosisTier } from '@shared/rules/h
 import type { HlRollResult } from '@shared/types/humanity';
 import type { TherapyOrder } from '@shared/rules/therapy';
 import { TherapyControls } from './TherapyControls';
+import { BodysculptControls } from './BodysculptControls';
+import { useGmControlledSheet } from '../GmControl';
+import type { SculptOrder } from '@shared/rules/bodysculpt';
 import {
   humanityPanelModel,
   pieceHlLabel,
   rowCatalogHl,
   hlRollView,
   installResultLine,
+  sculptResultLine,
   therapyResultLine,
   TIER_LABEL,
   type HumanityPanelModel,
@@ -465,7 +469,7 @@ function titleCase(type: string): string {
 
 export function CyberwareTab({ character, characterId, campaignId, onNavigate, onCharacterChanged, hlActionsEnabled = true }: CyberwareTabProps) {
   const {
-    items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, uninstallCyberware,
+    items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, bodysculpt, uninstallCyberware,
     destroyCyberware, setShorted, replaceWithMedicalGrade, nameSkillChip, changeHolder,
   } = useInventoryStore();
   const lookup = useCyberwareLookup();
@@ -606,7 +610,8 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   );
 
   const canAct = !!characterId && !busy;
-  const canInstall = canAct && hlActionsEnabled && choice === null;
+  const gmControlled = useGmControlledSheet(); // #557: the server refuses the player's own actions; therapy, sale and uninstall stay
+  const canInstall = canAct && hlActionsEnabled && choice === null && !gmControlled;
 
   async function run(action: () => Promise<void>) {
     if (!characterId) return;
@@ -653,6 +658,15 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     setNotice(therapyResultLine(result));
     onCharacterChanged?.();
   });
+  const runSculpt = async (order: SculptOrder) => {
+    let done = false;
+    await run(async () => {
+      setNotice(sculptResultLine(await bodysculpt(characterId!, order)));
+      done = true;
+      onCharacterChanged?.();
+    });
+    return done;
+  };
   // Uninstalling lifts the piece's maximum-Humanity reduction, so the character page needs a refresh too.
   const uninstall = (id: string) => run(async () => {
     await uninstallCyberware(characterId!, id);
@@ -763,7 +777,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     const working = readRepairJob(parseJsonObject(itemById.get(id)?.item_data)) !== null;
     return (
       <ActionButton
-        label={working ? 'Being repaired' : 'Repair'} disabled={!canAct || !campaignId || blocked || working}
+        label={working ? 'Being repaired' : 'Repair'} disabled={!canAct || !campaignId || gmControlled || blocked || working}
         title={repairText(id) ?? undefined} onClick={() => void repair(id)}
       />
     );
@@ -839,22 +853,50 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     };
   }
 
-  /* Empty state — no augmentations at all */
+  const therapyControls = characterId && hlActionsEnabled ? (
+    <>
+    <TherapyControls
+      key={characterId}
+      addictions={character.addictions ?? []} balance={balance} current={humanityModel.current} max={humanityModel.max}
+      inCampaign={campaignId !== undefined} disabled={!canAct} onTherapy={runTherapy}
+    />
+    <BodysculptControls
+      key={`sculpt-${characterId}`} balance={balance} inCampaign={campaignId !== undefined} disabled={!canAct || gmControlled} onSculpt={runSculpt}
+    />
+    </>
+  ) : undefined;
+
+  const messages = (
+    <>
+      {actionError && (
+        <p className="text-xs text-danger px-1" role="alert">{actionError}</p>
+      )}
+      {notice && (
+        <p className="text-xs text-[#8ab4c4] px-1" role="status" style={MONO}>{notice}</p>
+      )}
+    </>
+  );
+
+  /* Empty state: no augmentations at all. Humanity can be lost without cyberware, so its panel stays (#557). */
   if (rows.length === 0) {
     return (
-      <div className="pt-8 flex flex-col items-center gap-3">
-        <span className="text-[11px] tracking-[0.22em] uppercase text-[#1e3045]" style={RAJ}>
-          No augmentations on record
-        </span>
-        {onNavigate && (
-          <button
-            onClick={() => onNavigate('market', 'cyberware')}
-            className="text-[10px] tracking-[0.14em] uppercase border border-[#00f0ff]/25 text-[#00f0ff]/50 hover:text-[#00f0ff]/80 hover:border-[#00f0ff]/40 px-4 py-1.5 rounded-sm transition-all"
-            style={RAJ}
-          >
-            + Browse Augmentations
-          </button>
-        )}
+      <div className="space-y-2 pt-3">
+        {therapyControls && <HumanityPanel model={humanityModel} therapy={therapyControls} />}
+        {messages}
+        <div className="pt-5 flex flex-col items-center gap-3">
+          <span className="text-[11px] tracking-[0.22em] uppercase text-[#1e3045]" style={RAJ}>
+            No augmentations on record
+          </span>
+          {onNavigate && (
+            <button
+              onClick={() => onNavigate('market', 'cyberware')}
+              className="text-[10px] tracking-[0.14em] uppercase border border-[#00f0ff]/25 text-[#00f0ff]/50 hover:text-[#00f0ff]/80 hover:border-[#00f0ff]/40 px-4 py-1.5 rounded-sm transition-all"
+              style={RAJ}
+            >
+              + Browse Augmentations
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -1103,21 +1145,13 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
             Humanity {humanityModel.current} -&gt; {v.after}, EMP {v.empBefore} -&gt; {v.empAfter}
           </p>
           <div className="flex gap-1.5">
-            <ActionButton label={`Install (-${v.amount})`} disabled={busy} onClick={takeRoll} />
+            <ActionButton label={`Install (-${v.amount})`} disabled={busy || gmControlled} onClick={takeRoll} />
             <ActionButton label="Cancel" disabled={busy} onClick={() => setChoice(null)} />
           </div>
         </div>
       </ScanPanel>
     );
   }
-
-  const therapyControls = characterId && hlActionsEnabled ? (
-    <TherapyControls
-      key={characterId}
-      addictions={character.addictions ?? []} balance={balance} current={humanityModel.current} max={humanityModel.max}
-      inCampaign={campaignId !== undefined} disabled={!canAct} onTherapy={runTherapy}
-    />
-  ) : undefined;
 
   return (
     <div className="space-y-2 pt-3">
@@ -1160,12 +1194,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
         />
       </div>
 
-      {actionError && (
-        <p className="text-xs text-danger px-1" role="alert">{actionError}</p>
-      )}
-      {notice && (
-        <p className="text-xs text-[#8ab4c4] px-1" role="status" style={MONO}>{notice}</p>
-      )}
+      {messages}
 
       {/* Critical Injuries that keep cyberware out (#293, #315): never destroys anything by itself */}
       {injuryPanel.length > 0 && (
@@ -1237,7 +1266,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
           <div className="px-3 py-2 space-y-2 text-[10px] text-[#8ab4c4]" style={MONO}>
             {holders.map((s) => (
               <CyberweaponHolder
-                key={s.id} state={s} items={items} disabled={!canAct}
+                key={s.id} state={s} items={items} disabled={!canAct || gmControlled}
                 onChange={(change, done) => void run(async () => {
                   await changeHolder(characterId, s.id, change);
                   const dive = useNetrunningStore.getState();

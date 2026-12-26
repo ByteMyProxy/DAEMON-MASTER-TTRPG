@@ -25,6 +25,7 @@ import {
 import { getCriticalInjuries, getWeapons } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
+import { GmControlNotice, useGmControlled } from '@/components/character/GmControl';
 import { FireNotice } from '@/components/netrunning/FireNotice';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { DefenseAttack } from '@/components/combat/DefenseAttack';
@@ -192,6 +193,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const target = targets.find((c) => c.id === targetId)
     ?? (attacker ? defaultTarget(encounter, attacker.id) : null) ?? targets[0];
   const isPlayerAttacker = attacker?.kind === 'player';
+  const gmControlled = isPlayerAttacker && status?.gm_controlled === true; // #557
   const pair = `${attacker?.id ?? ''}/${target?.id ?? ''}`;
   const distanceText = range.pair === pair ? range.text : '';
   const attackerSkills = skillLookupFromMap(attacker?.skills ?? {});
@@ -542,18 +544,18 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
 
         {empty && invWeapon && status?.inventory_character_id && (
           <LoadGun
-            key={invWeapon.inventory_id} campaignId={campaignId} characterId={status.inventory_character_id} gun={invWeapon}
+            key={invWeapon.inventory_id} disabled={gmControlled} campaignId={campaignId} characterId={status.inventory_character_id} gun={invWeapon}
             onLoaded={async () => { await onAttacked(); await refreshInventoryOf(status.inventory_character_id); }}
           />
         )}
         {jammed && (
           <div className="flex items-center justify-between gap-2 text-sm">
             <span className="text-warning" role="status">Weapon jammed: clearing it takes an Action.</span>
-            <Button variant="outline" size="sm" onClick={handleClearJam} disabled={loading}>Clear Jam (Action)</Button>
+            <Button variant="outline" size="sm" onClick={handleClearJam} disabled={loading || gmControlled}>Clear Jam (Action)</Button>
           </div>
         )}
 
-        <Button onClick={handleAttack} disabled={loading || !attacker || !target || missingWeapon || jammed || empty || noDamage || (needsSkillChoice && chosenSkill === '')} className="w-full">
+        <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || !target || missingWeapon || jammed || empty || noDamage || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
         </Button>
 
@@ -856,7 +858,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={shieldBusy || (!s.equipped && s.usable === false)}
+                  disabled={shieldBusy || status?.gm_controlled === true || (!s.equipped && s.usable === false)}
                   onClick={() => void handleShieldEquip(s.inventory_id, !s.equipped)}
                 >
                   {s.equipped ? 'Drop' : 'Equip'}
@@ -1533,6 +1535,7 @@ export function CombatPage() {
   const endCombat = useCombatStore((s) => s.endCombat);
   const rollInitiative = useCombatStore((s) => s.rollInitiative);
   const { activeCampaign, fetchActiveCampaign } = useCampaignStore();
+  const gmPlays = useGmControlled(activeCampaign?.id);
   const activeCharacter = useCampaignCharacter(activeCampaign?.id)?.character ?? null;
   const { registerContext, unregisterContext } = useGMContextStore();
   const catalogStatus = useCatalogStore((s) => s.status);
@@ -1607,6 +1610,7 @@ export function CombatPage() {
         </div>
       )}
 
+      <GmControlNotice controlled={gmPlays} />
       {activeCampaign && <FireNotice campaignId={activeCampaign.id} />}
       {activeCampaign && <TimedPenaltyNotice campaignId={activeCampaign.id} />}
       {activeCampaign && <DefensePanel key={activeCampaign.id} campaignId={activeCampaign.id} />}
