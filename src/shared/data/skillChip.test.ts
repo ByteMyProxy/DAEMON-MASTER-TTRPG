@@ -60,6 +60,7 @@ describe('what it adds', () => {
     expect(attackChipTerm(chips, 'martial_arts', undefined, 1)).toEqual(term(2));
     expect(attackChipTerm(chips, 'brawling', undefined, 0)).toBeNull();
     expect(attackChipTerm([{ skill: 'Melee Weapon', level: 3 }], 'melee', 'Handgun', 0)).toEqual(term(3));
+    expect(attackChipTerm([{ skill: 'Athletics', level: 3 }], 'thrown', undefined, 1)).toEqual(term(2));
   });
   it('chip Skills missing on a sheet are added once', () => {
     const sheet = [{ name: 'humming', level: 2 }];

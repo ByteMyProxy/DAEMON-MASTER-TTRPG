@@ -8,7 +8,7 @@ import { validateRequestModifiers, resolveSituational, ModifierError, MODIFIER_E
 import type { RollModifier, ValidateRequestOptions } from '../../shared/dice/modifiers.js';
 import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
-import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
+import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS, usesRange } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
 import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { DISTANCE_ERROR, MAX_DISTANCE } from '../../shared/data/attackBonus.js';
@@ -299,9 +299,11 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     let weaponSkill: string | undefined;
     let weaponType: string | undefined;
     let validDistance: number | undefined;
-    if (validKind === 'ranged') {
+    if (usesRange(validKind)) {
       if (distance === undefined) throw new ValidationError(RANGE_ERRORS.DISTANCE_REQUIRED);
       validDistance = validateIntIn(distance, 0, MAX_DISTANCE, DISTANCE_ERROR); // #519, #551
+    }
+    if (validKind === 'ranged') {
       weaponType = optionalName(weapon_type, RANGE_ERRORS.TYPE_INVALID);
       if (weapon_skill !== undefined || (weaponInventoryId === undefined && weaponName === undefined)) {
         weaponSkill = validateOneOf(weapon_skill, RANGED_WEAPON_SKILLS, RANGED_SKILL_ERROR);

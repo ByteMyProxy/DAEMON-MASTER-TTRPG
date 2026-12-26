@@ -139,13 +139,14 @@ export interface WeaponRowFacts {
   /** #662: the catalog lists the weapon without damage dice, so it cannot attack. Never set without a catalog row. */
   damage_missing?: true;
   skill?: string;
-  kind?: Extract<AttackKind, 'ranged' | 'melee'>;
+  kind?: Extract<AttackKind, 'ranged' | 'thrown' | 'melee'>;
   /** #519: Rate of Fire, 2 at most; absent when nothing says it. */
   rof?: Rof;
 }
 
 const DAMAGE_RE = /^(\d{1,2})d(\d{1,2})$/;
 const MELEE_WEAPON_SKILL = 'melee weapon';
+const THROWN_SKILL = 'athletics';
 
 function readQuality(v: unknown): WeaponQuality | undefined {
   if (typeof v !== 'string') return undefined;
@@ -185,6 +186,7 @@ function kindFrom(skill: string | undefined, type: unknown, meleeClass: unknown)
     const ranged = RANGED_WEAPON_SKILLS.find(s => s.toLowerCase() === lower);
     if (ranged !== undefined) return 'ranged';
     if (lower === MELEE_WEAPON_SKILL) return 'melee';
+    if (lower === THROWN_SKILL) return 'thrown'; // #497
   }
   if ((type === 'exotic' || type === undefined) && (MELEE_CLASSES as readonly unknown[]).includes(meleeClass)) return 'melee';
   if (type === 'melee' || type === 'ranged') return type;
@@ -195,7 +197,7 @@ function kindFrom(skill: string | undefined, type: unknown, meleeClass: unknown)
  * Facts of a weapon inventory row. Quality: the live catalog row wins, then the row's own item_data key, else standard.
  * Damage (#662), skill, type and melee_class (#475): the catalog row alone when one exists, else item_data; a catalog
  * row without damage dice gives `damage_missing`. A ranged skill is returned in its canonical spelling. `kind` comes from the skill (a ranged
- * Weapon Skill -> ranged, Melee Weapon -> melee), else melee for an exotic or untyped row with a `melee_class` (#475;
+ * Weapon Skill -> ranged, Melee Weapon -> melee, Athletics -> thrown), else melee for an exotic or untyped row with a `melee_class` (#475;
  * read from the catalog row when one exists, so item_data cannot change a catalog row's kind), else from `type`
  * melee/ranged; an exotic row without a skill or class has none.
  */

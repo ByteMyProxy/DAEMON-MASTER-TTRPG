@@ -94,6 +94,8 @@ export interface CombatResult {
   resist?: ResistOutcome;
   /** #552: the hit carried this poison instead of the weapon's damage. Without `resist`: nothing alive was hit, or the GM settles it. */
   coated_with?: string;
+  /** #497: the weapon is out of the attacker's hands now, or the grenade in `ammo` is used up. */
+  thrown?: true;
   /** #553: the round a built-in gun fired, also on a miss. `gm`: it does more than the server works out. */
   ammo?: { name: string; gm?: true };
   /** #519: the entry of the range table a ranged attack was made on (`dv`: what a target that does not dodge defends with). */
@@ -239,7 +241,7 @@ export interface InventoryWeaponStatus {
   /** #662: the catalog lists it without damage dice, so an attack is refused. */
   damage_missing?: true;
   skill?: string;
-  kind?: 'ranged' | 'melee';
+  kind?: 'ranged' | 'thrown' | 'melee';
   /** #519: Rate of Fire, when the catalog (or the row) says it. */
   rof?: Rof;
   /** #519: the weapon types of the range table it is looked up under, the first that fits (`rangeRowFor`); ranged weapons only. */
@@ -248,6 +250,8 @@ export interface InventoryWeaponStatus {
   jammed: boolean;
   equipped: boolean;
   quantity: number;
+  /** #497: a grenade to throw; never aimed. */
+  grenade?: true;
   /** #552: an implant, or a weapon held by one. */
   cyberweapon?: true;
   /** #552: the vial that was applied to it. */

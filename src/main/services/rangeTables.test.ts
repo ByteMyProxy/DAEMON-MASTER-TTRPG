@@ -9,7 +9,7 @@ import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
-import { bandAt, rangeRowByLabel, rangeRowFor } from '../../shared/combat/rangeTable.js';
+import { bandAt, rangeRowByLabel, rangeRowFor, throwRow } from '../../shared/combat/rangeTable.js';
 import { precedenceKey, type RangeTableRow } from '../../shared/types/gamedata.js';
 import { SYN_RANGE_DVS, SYN_RANGE_TABLE, atDv } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
@@ -78,6 +78,13 @@ describe('the lookup', () => {
     expect(bandAt(row, 91)).toBeUndefined();
     for (const dv of SYN_RANGE_DVS) expect(bandAt(SYN_RANGE_TABLE[0], atDv(dv))?.dv).toBe(dv);
   });
+});
+
+it('a throw goes by the row of the Grenade Launcher, cut off at 25 m/yds; without that row there is none (#497)', () => {
+  const bands = [{ from: 0, to: 9, dv: 6 }, { from: 10, to: 40, dv: 9 }, { from: 41, to: 90, dv: 12 }];
+  const row = { name: '[EXAMPLE] x', mode: 'single' as const, weapon: 'Grenade Launcher', bands };
+  expect(throwRow([...SYN_RANGE_TABLE, row])?.bands).toEqual([bands[0], { from: 10, to: 25, dv: 9 }]);
+  expect(throwRow([...SYN_RANGE_TABLE, { ...row, mode: 'autofire' }])).toBeUndefined();
 });
 
 describe('range-table extraction', () => {

@@ -56,7 +56,8 @@ describe('attack kind helpers', () => {
   });
 
   it('martial arts is offered only with the skill', () => {
-    expect(attackKindOptions('Melee Weapon', true, 3)).toEqual(['melee', 'brawling', 'martial_arts']);
+    expect(attackKindOptions('Melee Weapon', true, 3)).toEqual(['melee', 'thrown', 'brawling', 'martial_arts']);
+    expect(attackKindOptions('Melee Weapon', true, 0, 'melee', true)).toEqual(['melee', 'brawling']); // built into an implant
     expect(attackKindOptions(undefined, false, 0)).toEqual(['brawling']);
   });
 
@@ -471,7 +472,7 @@ describe('Attack form with a resolved exotic (#475)', () => {
 
   it('a melee exotic (melee_class, no skill) offers melee with Melee Weapon', () => {
     const facts = weaponRowFacts(null, { name: '[EXAMPLE] Glow Knife', type: 'exotic', damage: '1d6', melee_class: 'light' });
-    expect(attackKindOptions(facts.skill, true, 0, facts.kind)).toEqual(['melee', 'brawling']);
+    expect(attackKindOptions(facts.skill, true, 0, facts.kind)).toEqual(['melee', 'thrown', 'brawling']);
     expect(weaponAttackSkill('melee', facts.skill)).toBe('Melee Weapon');
   });
 });
@@ -485,7 +486,7 @@ describe('legacyWeaponFacts (#663)', () => {
   it('an exotic with a melee class and no skill is a melee weapon', () => {
     const facts = legacyWeaponFacts(stored(), row({ damage: '1d6', melee_class: 'light' }));
     expect(facts).toEqual({ type: 'melee', damage: '1d6', rof: 2, range_names: ['[EXAMPLE] Glow Thing'] });
-    expect(attackKindOptions(facts.skill, true, 0, facts.type)).toEqual(['melee', 'brawling']);
+    expect(attackKindOptions(facts.skill, true, 0, facts.type)).toEqual(['melee', 'thrown', 'brawling']);
     expect(weaponAttackSkill('melee', facts.skill)).toBe('Melee Weapon');
   });
 

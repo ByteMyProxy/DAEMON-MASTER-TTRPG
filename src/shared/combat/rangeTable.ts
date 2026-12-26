@@ -41,6 +41,16 @@ export function rangeRowFor(rows: readonly RangeTableRow[], names: readonly (str
   return undefined;
 }
 
+/** Nothing is thrown farther (#497, Core PDF p.177), in m/yds. */
+export const THROW_MAX_RANGE = 25;
+const THROW_ROW = 'Grenade Launcher';
+
+/** The entry a throw is made on: that of the weapon the book names for it, as far as somebody can throw. */
+export function throwRow(rows: readonly RangeTableRow[]): RangeTableRow | undefined {
+  const row = rangeRowByLabel(rows, THROW_ROW);
+  return row && { ...row, bands: row.bands.filter((b) => b.from <= THROW_MAX_RANGE).map((b) => ({ ...b, to: Math.min(b.to, THROW_MAX_RANGE) })) };
+}
+
 /** Where to look a weapon up: an exotic goes by the weapon it is like. */
 export function rangeNamesOf(weapon: Pick<Weapon, 'name'> & { counterpart?: unknown }): string[] {
   return [...(typeof weapon.counterpart === 'string' ? [weapon.counterpart] : []), weapon.name];

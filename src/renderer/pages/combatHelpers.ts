@@ -5,6 +5,7 @@
 import {
   brawlingDamageDice, hasCyberarm, injuryEffectActive, martialArtsDamageDice, parseTreatmentOptions,
   stabilizationDv, woundState,
+  npcWeaponKind, usesRange,
 } from '@shared/combat/rules';
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
 import { lostPartFoundation, lostPartHasSide, type PartReplacement } from '@shared/data/cyberwareCondition';
@@ -29,6 +30,7 @@ export { attackStatName, RANGED_WEAPON_SKILLS } from '@shared/combat/combatants'
 
 export const ATTACK_KIND_LABELS: Readonly<Record<AttackKind, string>> = {
   ranged: 'Ranged',
+  thrown: 'Thrown (Athletics)',
   melee: 'Melee Weapon',
   martial_arts: 'Martial Arts',
   brawling: 'Brawling (unarmed)',
@@ -39,6 +41,7 @@ export function weaponAttackKind(skill: string | undefined): AttackKind | undefi
   const wanted = skill?.trim().toLowerCase();
   if (wanted === 'melee weapon') return 'melee';
   if (wanted === 'brawling') return 'brawling';
+  if (wanted === 'athletics') return 'thrown'; // #497
   return RANGED_WEAPON_SKILLS.some((s) => s.toLowerCase() === wanted) ? 'ranged' : undefined;
 }
 
@@ -47,10 +50,10 @@ export function weaponAttackKind(skill: string | undefined): AttackKind | undefi
  * derived kind does (RAW: "Melee weapons use the Melee Weapon Skill to attack"; "Exotic Weapons: Melee or Ranged"), and
  * exotic or unknown offers both.
  */
-export function weaponAttackKinds(skill: string | undefined, type: CharacterWeapon['type'] | undefined): AttackKind[] {
+export function weaponAttackKinds(skill: string | undefined, type: CharacterWeapon['type'] | 'thrown' | undefined): AttackKind[] {
   const bySkill = weaponAttackKind(skill);
   if (bySkill !== undefined) return [bySkill];
-  if (type === 'melee') return ['melee'];
+  if (type === 'melee' || type === 'thrown') return [type];
   if (type === 'ranged') return ['ranged'];
   return ['ranged', 'melee'];
 }
@@ -64,6 +67,7 @@ export function weaponAttackSkill(kind: AttackKind, catalogSkill: string | undef
     const wanted = catalogSkill?.trim().toLowerCase();
     return RANGED_WEAPON_SKILLS.find((s) => s.toLowerCase() === wanted) ?? null;
   }
+  if (kind === 'thrown') return 'Athletics'; // also what else is thrown (#497, Core PDF p.177)
   if (catalogSkill !== undefined) return catalogSkill;
   return kind === 'melee' ? 'Melee Weapon' : null;
 }
@@ -104,16 +108,18 @@ export function martialArtsLevel(character: CyberpunkCharacter): number {
 
 /**
  * Selectable attack kinds: the selected weapon's own kind (none without a weapon), unarmed Brawling,
- * and Martial Arts only when the character has the skill. A ranged weapon cannot be used in melee, so
- * only possible combinations are offered.
+ * and Martial Arts only when the character has the skill. A melee weapon can be thrown unless it is built in (#497). A
+ * ranged weapon cannot be used in melee, so only possible combinations are offered.
  */
 export function attackKindOptions(
   weaponSkill: string | undefined,
   hasWeapon: boolean,
   martialArts: number,
-  weaponType?: CharacterWeapon['type'],
+  weaponType?: CharacterWeapon['type'] | 'thrown',
+  builtIn = false,
 ): AttackKind[] {
   const kinds: AttackKind[] = hasWeapon ? weaponAttackKinds(weaponSkill, weaponType) : [];
+  if (kinds.includes('melee') && !builtIn) kinds.push('thrown');
   if (!kinds.includes('brawling')) kinds.push('brawling');
   if (martialArts >= 1) kinds.push('martial_arts');
   return kinds;
@@ -281,13 +287,13 @@ export interface AttackRequestInput {
   location: 'head' | 'body';
   /** Ranged only: one of RANGED_WEAPON_SKILLS. */
   weaponSkill?: string;
-  /** Ranged only (#519): m/yds to the target; the server reads the DV from the range table. */
+  /** Ranged and thrown (#519): m/yds to the target; the server reads the DV from the range table. */
   distance?: number;
   /** Ranged only (#519): the row of the range table, for a weapon that does not say it. */
   weaponType?: string;
   /** #519: the catalog weapon of an attacker without an inventory row; its facts are the server's to read. */
   weaponName?: string;
-  /** Ranged only: the target dodges instead of the DV. */
+  /** Ranged and thrown: the target dodges instead of the DV. */
   dodge?: boolean;
   /** #468: request terms (validated by buildRequestTerms); sent only when non-empty. */
   modifiers?: RequestTerm[];
@@ -313,11 +319,13 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   };
   if (i.kind === 'ranged') {
     body.weapon_skill = i.weaponSkill;
-    body.distance = i.distance;
     if (i.weaponType !== undefined) body.weapon_type = i.weaponType;
+  }
+  if (usesRange(i.kind)) {
+    body.distance = i.distance;
     body.dodge = i.dodge === true;
   }
-  if (i.kind === 'ranged' || i.kind === 'melee') {
+  if (npcWeaponKind(i.kind) !== null) {
     if (i.weaponInventoryId !== undefined) body.weapon_inventory_id = i.weaponInventoryId;
     if (i.weaponName !== undefined) body.weapon_name = i.weaponName;
   }
@@ -349,7 +357,7 @@ export interface LegacyWeaponFacts {
   damage?: string;
   damage_missing?: true;
   skill?: string;
-  type?: CharacterWeapon['type'];
+  type?: CharacterWeapon['type'] | 'thrown';
   rof?: Rof;
   range_names: string[];
 }
@@ -420,7 +428,8 @@ export function effectiveStatLine(
 
 /** #649: an NPC attacker's weapon for an attack kind; null for the player and for unarmed attacks. */
 export function npcWeaponFor(c: CombatantView | undefined, kind: AttackKind): NpcWeapons[NpcWeaponKind] | null {
-  return c?.weapons && (kind === 'ranged' || kind === 'melee') ? c.weapons[kind] : null;
+  const which = npcWeaponKind(kind);
+  return c?.weapons && which !== null ? c.weapons[which] : null;
 }
 
 /** #649: what the server will apply to an NPC's attack, e.g. `REF 4 (6, armor -2) · Poor weapon · Jammed`; '' for nothing. */
@@ -481,15 +490,16 @@ export function resistText({ resist, coated_with, attack }: Pick<CombatResult, '
   return `${skill}: ${total}${modifierNote(resist.applied_modifiers)} vs DV ${dv} — ${passed ? 'resisted' : `${damage} straight to HP`}`;
 }
 
-/** #553: the round a built-in gun fired, hit or miss, or null. What the server does not work out is the GM's, also on a miss (a second chance to hit). */
-export function ammoText({ ammo, resist, damage, attack }: Pick<CombatResult, 'ammo' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
-  if (!ammo) return null;
+/** #553: the round a built-in gun fired, hit or miss, or null; #497: what was thrown. What the server does not work out is the GM's, also on a miss (a second chance to hit). */
+export function ammoText({ ammo, thrown, resist, damage, attack }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
+  if (thrown && ammo) return `Thrown: ${ammo.name}, used up. ${attack?.hit ? '' : 'The GM says where it lands. '}Everybody else in the blast is the GM's to settle`;
+  if (!ammo) return thrown ? 'The weapon is no longer in hand until somebody picks it up' : null;
   const rest = ammo.gm || (attack?.hit && !resist && !damage);
   return `Fired: ${ammo.name}; the weapon is empty now${rest ? '. The GM settles what else this ammunition does' : ''}`;
 }
 
 /** Skills the Add NPC dialog offers (one weapon skill per NPC; Evasion has its own field). */
-export const NPC_DIALOG_SKILLS = [...RANGED_WEAPON_SKILLS, 'Melee Weapon', 'Brawling', 'Martial Arts'] as const;
+export const NPC_DIALOG_SKILLS = [...RANGED_WEAPON_SKILLS, 'Athletics', 'Melee Weapon', 'Brawling', 'Martial Arts'] as const;
 
 export interface NpcDialogFields {
   name: string;

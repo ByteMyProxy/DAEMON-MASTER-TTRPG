@@ -52,7 +52,7 @@ describe('readTurnAction', () => {
 });
 
 it('attackRof: unarmed attacks come twice, a weapon by its own ROF, an unknown one once', () => {
-  expect([attackRof('brawling', undefined), attackRof('martial_arts', 1), attackRof('melee', 2), attackRof('ranged', 1), attackRof('ranged', undefined)]).toEqual([2, 2, 2, 1, 1]);
+  expect([attackRof('brawling', undefined), attackRof('martial_arts', 1), attackRof('melee', 2), attackRof('ranged', 1), attackRof('ranged', undefined), attackRof('thrown', 2)]).toEqual([2, 2, 2, 1, 1, 1]);
 });
 
 it('readRof: the printed number, else the melee class, else nothing', () => {

@@ -2151,12 +2151,16 @@ export class InventoryService {
    * quantity >= 1, else 404 `Inventory item`; not equipped, or its implant is not working -> 409. Returns the row, its facts and whether it is jammed (the caller
    * refuses a jammed weapon). Synchronous: the attack unit re-reads through it.
    */
-  attackWeapon(characterId: string, inventoryId: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[] } {
+  attackWeapon(characterId: string, inventoryId: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[]; builtIn: boolean } {
     const row = this.db.getDatabase()
       .prepare(`SELECT * FROM character_inventory WHERE id = ? AND character_id = ?
-                AND item_category IN ('weapon', 'weapons', 'cyberware') AND quantity >= 1`)
+                AND item_category IN ('weapon', 'weapons', 'cyberware', 'ammunition') AND quantity >= 1`)
       .get(inventoryId, characterId) as InventoryItem | undefined;
     if (!row) throw new NotFoundError('Inventory item');
+    if (row.item_category === 'ammunition') {
+      if (!this.isGrenade(characterId, row)) throw new NotFoundError('Inventory item');
+      return { row, facts: this.grenadeFacts(), jammed: false, coat: null, round: row, rangeNames: [], builtIn: false };
+    }
     const implant = row.item_category === 'cyberware' ? row : this.holderOf(characterId, row);
     if (implant) {
       const state = this.cyberwareStates(characterId).find((s) => s.id === implant.id);
@@ -2165,15 +2169,42 @@ export class InventoryService {
       if (implant === row) {
         const round = this.isLoadable(characterId, row.id) ? this.roundIn(characterId, row.id) : null;
         if (round === undefined) throw new ConflictError(WEAPON_ERRORS.EMPTY);
-        return { row, facts: this.cyberweaponFacts(state.rules.cyberweapon!), jammed: false, coat: coatedWith(row.item_data), round, rangeNames: this.rangeNames(row, state.rules.cyberweapon) };
+        return { row, facts: this.cyberweaponFacts(state.rules.cyberweapon!), jammed: false, coat: coatedWith(row.item_data), round, rangeNames: this.rangeNames(row, state.rules.cyberweapon), builtIn: true };
       }
     } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
-    return { row, facts: this.weaponFacts(row), jammed: InventoryService.isJammed(row.item_data), coat: null, round: null, rangeNames: this.rangeNames(row) };
+    return { row, facts: this.weaponFacts(row), jammed: InventoryService.isJammed(row.item_data), coat: null, round: null, rangeNames: this.rangeNames(row), builtIn: implant !== undefined };
   }
 
-  /** The round of a built-in gun is fired (#553). Inside the attack unit. */
+  /** The round of a built-in gun is fired (#553), or one grenade of a stack thrown (#497). Inside the attack unit. */
   useRound(characterId: string, round: InventoryItem): void {
-    this.deleteRow(characterId, round.id);
+    const db = this.db.getDatabase();
+    const left = round.quantity > 1
+      ? db.prepare('UPDATE character_inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity > 1').run(round.id, characterId)
+      : db.prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(round.id, characterId);
+    if (left.changes !== 1) throw new ConflictError(WEAPON_ERRORS.CHANGED);
+  }
+
+  /** #497: a grenade that can be thrown: bought as one, a live catalog row says so, and not loaded into an implant. */
+  private isGrenade(characterId: string, row: InventoryItem): boolean {
+    const data = parseJsonObject(row.item_data);
+    if (ownValue(data, 'ammo_type') !== 'grenade' || ownValue(data, 'rounds_per_unit') !== 1 || this.holderOf(characterId, row)) return false;
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    const types = hit?.catalogCategory === 'ammunition' ? ownValue(hit.item, 'compatible_ammo_types') : undefined;
+    return Array.isArray(types) && types.includes('grenade');
+  }
+
+  /** A thrown grenade does what it does out of a launcher (Core PDF p.177), so its dice are those of the catalog's one (#252). */
+  private grenadeFacts(): WeaponRowFacts {
+    const launcher = namedWeapon(this.gameDataService.getAll().weapons as Weapon[], 'Grenade Launcher');
+    const damage = launcher && weaponRowFacts(null, { ...launcher }).damage;
+    return { quality: 'standard', kind: 'thrown', skill: 'Athletics', ...(damage === undefined ? { damage_missing: true as const } : { damage }) };
+  }
+
+  /** #497: one unit of the row leaves the hand; the rest of a stack stays equipped. Returns the thrown row as it is now. Inside the attack unit. */
+  throwWeapon(characterId: string, row: InventoryItem): InventoryItem {
+    this.splitStack(characterId, row, row.equipped);
+    this.fold(characterId, row.id);
+    return this.ownRow(characterId, row.id);
   }
 
   /** True when the row's item_data with `jammed: true` stays within the 4 KB cap. */
@@ -2239,35 +2270,39 @@ export class InventoryService {
   }
 
   /**
-   * The character's weapon rows (#470) and working cyberweapons (#552): at most 100, the usable ones first, then
+   * The character's weapon rows (#470) and working cyberweapons (#552): at most 100, the usable ones first (grenades after weapons in hand), then
    * acquired_at, id. Names cleaned and capped. A weapon in an implant is usable while the implant works.
    */
   getWeaponStatus(characterId: string): InventoryWeaponStatus[] {
     const rows = this.db.getDatabase()
-      .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category IN ('weapon', 'weapons', 'cyberware')
+      .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category IN ('weapon', 'weapons', 'cyberware', 'ammunition')
                 AND quantity >= 1 ORDER BY acquired_at, id`)
       .all(characterId) as InventoryItem[];
     const states = new Map(this.cyberwareStates(characterId).map((s) => [s.id, s]));
     const listed = rows.flatMap((row) => {
+      if (row.item_category === 'ammunition') return this.isGrenade(characterId, row) ? [{ row, implant: undefined, usable: true }] : [];
       const implant = states.get(row.item_category === 'cyberware' ? row.id : heldIn(row.item_data) ?? '');
       const works = implant?.working === true && !implant.medicalGrade;
       if (row.item_category === 'cyberware' && !(works && implant.rules.cyberweapon)) return [];
       return [{ row, implant, usable: implant ? works : row.equipped === 1 }];
     });
-    listed.sort((a, b) => Number(b.usable) - Number(a.usable));
+    const order = (l: { row: InventoryItem; usable: boolean }) => (l.row.item_category === 'ammunition' ? 1 : l.usable ? 0 : 2); // grenades never push a weapon in hand off the list
+    listed.sort((a, b) => order(a) - order(b));
     return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable }) => {
       const own = row.item_category === 'cyberware';
-      const facts = own ? this.cyberweaponFacts(implant!.rules.cyberweapon!) : this.weaponFacts(row);
+      const grenade = row.item_category === 'ammunition';
+      const facts = own ? this.cyberweaponFacts(implant!.rules.cyberweapon!) : grenade ? this.grenadeFacts() : this.weaponFacts(row);
       const where = [own ? null : implant?.name, implant?.side && sideText(implant.side)].filter(Boolean).join(', ');
       const coat = own ? coatedWith(row.item_data) : null;
       const round = own && implant!.rules.holds?.what === 'round' ? this.roundIn(characterId, row.id) ?? null : undefined;
       const out: InventoryWeaponStatus = {
         inventory_id: row.id,
-        name: InventoryService.weaponName(row.item_name) + (where ? ` (${InventoryService.weaponName(where)})` : ''),
+        name: InventoryService.weaponName(row.item_name) + (where ? ` (${InventoryService.weaponName(where)})` : grenade ? ' (grenade)' : ''),
         quality: facts.quality,
         jammed: !own && InventoryService.isJammed(row.item_data),
         equipped: usable,
         quantity: row.quantity,
+        ...(grenade ? { grenade: true as const } : {}),
         ...(implant ? { cyberweapon: true as const } : {}),
         ...(coat !== null ? { coated_with: coat } : {}),
         ...(round ? { loaded: InventoryService.weaponName(round.item_name) } : round === null ? { empty: true as const, loads: this.loadsFor(characterId, implant!.rules.holds!) } : {}),
@@ -2277,7 +2312,7 @@ export class InventoryService {
       if (facts.skill !== undefined) out.skill = facts.skill;
       if (facts.kind !== undefined) out.kind = facts.kind;
       if (facts.rof !== undefined) out.rof = facts.rof;
-      if (facts.kind !== 'melee') out.range_names = this.rangeNames(row, own ? implant!.rules.cyberweapon : undefined);
+      if (facts.kind !== 'melee' && facts.kind !== 'thrown') out.range_names = this.rangeNames(row, own ? implant!.rules.cyberweapon : undefined);
       return out;
     });
   }

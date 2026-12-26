@@ -2,7 +2,7 @@
 import { RANGE_ERRORS, bandAt, rangeNamesOf, rangeRowByLabel, rangeRowFor } from '@shared/combat/rangeTable';
 import { actionNow, attackRof, nextAttack, type Rof } from '@shared/combat/attackAction';
 import { weaponRowFacts, type WeaponRowFacts } from '@shared/combat/derivedStats';
-import type { AttackKind } from '@shared/combat/rules';
+import { npcWeaponKind, type AttackKind } from '@shared/combat/rules';
 import { MAX_DISTANCE, type AttackBonusView } from '@shared/data/attackBonus';
 import type { CombatResult, CombatantView } from '@shared/types/combat';
 import type { RangeBand, RangeTableRow, Weapon } from '@shared/types/gamedata';
@@ -57,9 +57,9 @@ export interface NamedWeapon { name: string; facts: WeaponRowFacts; rangeNames: 
 
 /** The catalog weapons of one kind with damage dice, for an attacker without an inventory. */
 export function namedWeapons(weapons: readonly Weapon[], kind: AttackKind): NamedWeapon[] {
-  if (kind !== 'ranged' && kind !== 'melee') return [];
+  const kinds: unknown[] = kind === 'thrown' ? ['thrown', 'melee'] : npcWeaponKind(kind) === null ? [] : [kind]; // #497: any melee weapon can be thrown
   return weapons.map((w) => ({ name: w.name, facts: weaponRowFacts(null, { ...w }), rangeNames: rangeNamesOf(w) }))
-    .filter((w) => w.facts.kind === kind && w.facts.damage !== undefined)
+    .filter((w) => kinds.includes(w.facts.kind) && w.facts.damage !== undefined)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

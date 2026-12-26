@@ -48,7 +48,8 @@ import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
 import { formatModifiers } from '@shared/dice/modifiers';
 import type { RequestTerm } from '@shared/dice/modifiers';
-import { ATTACK_KINDS, STABILIZE_SKILLS, brawlingDamageDice, martialArtsDamageDice } from '@shared/combat/rules';
+import { ATTACK_KINDS, STABILIZE_SKILLS, brawlingDamageDice, martialArtsDamageDice, npcWeaponKind, usesRange } from '@shared/combat/rules';
+import { throwRow } from '@shared/combat/rangeTable';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '@shared/combat/derivedStats';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
@@ -181,7 +182,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [range, setRange] = useState<{ of: string; choice: RangeChoice }>({ of: '', choice: NO_RANGE });
   // #519: the catalog weapon of each NPC, by row and kind; none = its dice and skill are typed in
   const [npcWeapons, setNpcWeapons] = useState<ReadonlyMap<string, string>>(new Map());
-  const [location, setLocation] = useState<'head' | 'body'>('body');
+  const [aimedAt, setLocation] = useState<'head' | 'body'>('body');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [luck, setLuck] = useLuckPoints(campaignId);
   const own = useCampaignCharacter(campaignId);
@@ -214,6 +215,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   // One shape for both: an inventory row carries the server's facts, a world-state weapon the ones read above
   const ownFacts = invWeapon ?? legacyWeapon?.facts;
   const hasWeapon = ownFacts !== undefined;
+  const grenade = invWeapon?.grenade === true;
   const weaponTypeFact = invWeapon ? invWeapon.kind : legacyWeapon?.facts.type;
   // #550: what a Skill Chip gives over the character's own level; the server adds it by itself
   const chipFor = (k: AttackKind, weapon: string | undefined, trained: number) =>
@@ -222,11 +224,12 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const maLevel = maTrained + (chipFor('martial_arts', undefined, maTrained)?.value ?? 0);
   // Player: the weapon decides (its skill, else its type). NPC: every kind, Martial Arts only with the skill.
   const kindOptions: AttackKind[] = isPlayerAttacker
-    ? attackKindOptions(ownFacts?.skill, hasWeapon, maLevel, weaponTypeFact)
-    : ['ranged', 'melee', 'brawling', ...(maLevel >= 1 ? ['martial_arts' as const] : [])];
+    ? attackKindOptions(ownFacts?.skill, hasWeapon, maLevel, weaponTypeFact, invWeapon?.cyberweapon === true)
+    : ['ranged', 'melee', 'thrown', 'brawling', ...(maLevel >= 1 ? ['martial_arts' as const] : [])];
   // Default (and fallback when the weapon changes): the selected weapon's own kind, else unarmed Brawling
   const defaultKind = isPlayerAttacker && !hasWeapon ? 'brawling' : kindOptions[0];
   const activeKind: AttackKind = kind !== '' && kindOptions.includes(kind) ? kind : defaultKind;
+  const location = grenade && activeKind === 'thrown' ? 'body' : aimedAt; // #497: a grenade is never aimed
   const usesBody = activeKind === 'brawling' || activeKind === 'martial_arts';
   const npcKey = `${attacker?.id ?? ''}/${activeKind}`;
   const npcChoices = isPlayerAttacker ? [] : namedWeapons(catalogWeapons, activeKind);
@@ -255,17 +258,20 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const skillName =
     activeKind === 'brawling' ? 'Brawling'
       : activeKind === 'martial_arts' ? 'Martial Arts'
-        : activeKind === 'melee' ? 'Melee Weapon' : weaponSkill;
+        : activeKind === 'thrown' ? 'Athletics' : activeKind === 'melee' ? 'Melee Weapon' : weaponSkill;
   // Shown only: the server reads the attacker's STAT and skill itself (a missing STAT is refused, never defaulted)
   const level = attackSkillLevel(activeKind, weaponSkill || undefined, attackerSkills);
   const chip = chipFor(activeKind, weaponSkill || undefined, level);
   const attackBonuses = isPlayerAttacker ? own?.attackBonuses ?? [] : [];
   // #519: the DV of a shot is an entry of the range table, by the weapon's own type and the range the player chooses
-  const ranged = activeKind === 'ranged' && !noDamage;
+  const ranged = usesRange(activeKind) && !noDamage;
+  // #497: a throw has its own entry of the table, as far as somebody can throw
+  const thrown = activeKind === 'thrown';
+  const rows = useMemo(() => (thrown ? [throwRow(rangeRows)].filter((r) => r !== undefined) : rangeRows), [thrown, rangeRows]);
   const weaponName = isPlayerAttacker ? legacyWeapon?.catalogName : npcWeapon?.name;
-  const rangeOf = `${pair}/${invWeapon?.inventory_id ?? legacyWeapon?.name ?? npcWeapon?.name ?? ''}`;
+  const rangeOf = `${pair}/${thrown}/${invWeapon?.inventory_id ?? legacyWeapon?.name ?? npcWeapon?.name ?? ''}`;
   const rangeChoice = range.of === rangeOf ? range.choice : NO_RANGE;
-  const shot = rangeView(rangeRows, isPlayerAttacker ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [], rangeChoice, attackBonuses);
+  const shot = rangeView(rows, thrown ? rows.map((r) => r.weapon) : isPlayerAttacker ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [], rangeChoice, attackBonuses);
   const distance = ranged && shot.band ? rangeDistance(shot, rangeChoice) : undefined;
   const bonusLine = attackBonusLine(attackBonuses, {
     kind: activeKind, aimed: location === 'head',
@@ -287,7 +293,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const crackedSkull = hasActiveCrackedSkull(target?.critical_injuries ?? []);
   // #582, #583: a drone or a fixed weapon attacks with its own weapons only
   const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.weapons !== undefined);
-  const canDodge = activeKind === 'ranged' && target !== undefined && targetDodges(target, live, defenses);
+  const canDodge = usesRange(activeKind) && target !== undefined && targetDodges(target, live, defenses);
   const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
   // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
   const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcWeaponFor(attacker, activeKind)?.jammed === true;
@@ -340,8 +346,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       if (invWeapon) {
         await apiClient.post<ClearJamResult>('/api/game/clear-jam', { campaign_id: campaignId, inventory_id: invWeapon.inventory_id });
         await onAttacked();
-      } else if (activeKind === 'ranged' || activeKind === 'melee') {
-        await clearNpcJam(campaignId, attacker.id, activeKind);
+      } else {
+        const which = npcWeaponKind(activeKind);
+        if (which !== null) await clearNpcJam(campaignId, attacker.id, which);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Clear jam failed');
@@ -381,6 +388,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       setLocalResult(result);
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
       setLocation('body');
+      if (result.thrown) setKind(''); // #497: the next weapon in the list is not thrown unless somebody says so
       const atk = result.attack;
       const defense = defenseLogText(result);
       const resisted = resistText(result);
@@ -391,7 +399,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await onAttacked();
-      if (result.ammo) await refreshInventoryOf(status?.inventory_character_id); // the round is gone
+      if (result.ammo || result.thrown) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, the weapon is not in hand
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Attack failed');
       // A refusal (e.g. a jam or an unequip elsewhere) may mean the weapon list changed
@@ -512,8 +520,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
               />
             </div>
           )}
-          {ranged && rangeRows.length > 0 && (
-            <RangePicker rows={rangeRows} view={shot} choice={rangeChoice} onChange={(choice) => setRange({ of: rangeOf, choice })} />
+          {ranged && rows.length > 0 && (
+            <RangePicker rows={rows} view={shot} choice={rangeChoice} onChange={(choice) => setRange({ of: rangeOf, choice })} />
           )}
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="attack-location-label">Location</label>
@@ -523,13 +531,13 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="body">Body</SelectItem>
-                <SelectItem value="head">Head (Aimed Shot, -8)</SelectItem>
+                {!(grenade && thrown) && <SelectItem value="head">Head (Aimed Shot, -8)</SelectItem>}
               </SelectContent>
             </Select>
           </div>
         </div>
-        {ranged && rangeRows.length === 0 && (
-          <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, rangeRows)} label="range table" />
+        {ranged && rows.length === 0 && (
+          <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, rows)} label="range table" />
         )}
         {action.text && <p className={`text-xs ${action.blocked ? 'text-warning' : 'text-muted-foreground'}`} role="status">{action.text}</p>}
         {bonusLine && <p className="text-xs text-muted-foreground" role="status">{bonusLine}</p>}
@@ -554,7 +562,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
             {crackedSkull ? ' (tripled: the target has an active Cracked Skull).' : '; an active Cracked Skull makes it x3.'}
           </p>
         )}
-        {activeKind !== 'ranged' && (
+        {!usesRange(activeKind) && (
           <p className="text-xs text-muted-foreground">The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>
         )}
         {(activeKind === 'melee' || activeKind === 'martial_arts') && (

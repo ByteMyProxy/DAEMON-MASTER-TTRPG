@@ -191,7 +191,11 @@ describe('a built-in gun with one round', () => {
       expect(await said(s.load(eye, wrong))).toEqual([400, CYBERWEAPON_ERRORS.WRONG_ITEM]);
     }
     expect(await said(s.load(thumper, s.lot('Biting')))).toEqual([400, CYBERWEAPON_ERRORS.WRONG_ITEM]);
-    ok(await s.load(thumper, s.lot('Biting', 'grenade')));
+    const grenade = s.lot('Biting', 'grenade');
+    expect((await s.status()).weapons?.some((w) => w.inventory_id === grenade)).toBe(true); // #497: a loose one can be thrown
+    ok(await s.load(thumper, grenade));
+    expect((await s.status()).weapons?.some((w) => w.inventory_id === grenade)).toBe(false);
+    expect((await (await fight(s)).http(grenade, { attack_kind: 'thrown', weapon_type: undefined })).status).toBe(404);
     expect((await s.status()).weapons?.find((w) => w.inventory_id === thumper)).toMatchObject({ name: 'Thumper Arm (left)', damage: '4d6', skill: 'Heavy Weapons', loaded: 'Biting Ammunition' });
   });
 
@@ -199,7 +203,7 @@ describe('a built-in gun with one round', () => {
     const s = await scene();
     const eye = await s.put('Winker');
     const [first] = [s.lot('Biting'), s.lot('Biting'), s.lot('Basic'), s.lot('Itch', 'grenade')];
-    expect((await s.status()).weapons).toMatchObject([{ empty: true, loads: [{ item_id: expect.any(String), name: 'Biting Ammunition' }] }]);
+    expect((await s.status()).weapons).toMatchObject([{ empty: true, loads: [{ item_id: expect.any(String), name: 'Biting Ammunition' }] }, { name: 'Itch Ammunition (grenade)', kind: 'thrown' }]);
     ok(await s.load(eye, first));
     expect((await s.status()).weapons![0]).not.toHaveProperty('loads');
     ok(await s.of(eye, 'uninstall'));

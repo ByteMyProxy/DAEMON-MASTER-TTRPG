@@ -1,5 +1,5 @@
 import { OTHER_ACTION, actionNow, attackRof, type Rof } from '../../../shared/combat/attackAction.js';
-import { RANGE_ERRORS, bandAt, rangeNamesOf, rangeRowByLabel, rangeRowFor } from '../../../shared/combat/rangeTable.js';
+import { RANGE_ERRORS, bandAt, rangeNamesOf, rangeRowByLabel, rangeRowFor, throwRow } from '../../../shared/combat/rangeTable.js';
 import { actionTaken } from '../../../shared/netrunning/rules.js';
 import { THERAPY_HOURS, therapyForGM, type TherapyOrder } from '../../../shared/rules/therapy.js';
 import { SCULPT_FAILED_HOURS, SCULPT_HOURS, sculptForGM, type SculptOrder } from '../../../shared/rules/bodysculpt.js';
@@ -92,6 +92,8 @@ import {
   ROUNDS_PER_MINUTE,
   STABILIZE_SKILLS,
   TREATMENT_KINDS,
+  npcWeaponKind,
+  usesRange,
 } from '../../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import type { GameDataService } from '../GameDataService.js';
@@ -133,7 +135,7 @@ export interface AttackRequest {
   weaponDamage?: string;
   /** Ranged only: one of RANGED_WEAPON_SKILLS; with `weaponInventoryId` the row's skill wins (a differing value -> 400). */
   weaponSkill?: string;
-  /** Ranged only: how far away the target is, in m/yds. The range table gives the DV (#519). */
+  /** Ranged and thrown: how far away the target is, in m/yds. The range table gives the DV (#519). */
   distance?: number;
   /** Ranged only: the weapon type in the range table, for a weapon the catalog cannot place. */
   weaponType?: string;
@@ -179,7 +181,8 @@ const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy
  */
 function mergeWeaponFacts(facts: WeaponRowFacts, req: AttackRequest): AttackWeapon {
   const mismatch = () => new ValidationError(WEAPON_ERRORS.MISMATCH);
-  if (facts.kind !== undefined && facts.kind !== req.attackKind) throw mismatch();
+  const thrown = req.attackKind === 'thrown' && facts.kind === 'melee'; // #497: any melee weapon can be thrown
+  if (facts.kind !== undefined && facts.kind !== req.attackKind && !thrown) throw mismatch();
   let damage = req.weaponDamage;
   if (facts.damage !== undefined) {
     if (damage !== undefined && damage.trim().toLowerCase() !== facts.damage) throw mismatch();
@@ -608,9 +611,10 @@ export class CombatService {
 
   /** #649: an NPC's weapon for an armed attack kind (null for the player or an unarmed attack); a jam -> 409. */
   private static npcWeapon(c: CombatantView, kind: AttackKind): NpcWeapons[NpcWeaponKind] | null {
-    if (c.weapons === null || (kind !== 'ranged' && kind !== 'melee')) return null;
-    if (c.weapons[kind].jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
-    return c.weapons[kind];
+    const which = npcWeaponKind(kind);
+    if (c.weapons === null || which === null) return null;
+    if (c.weapons[which].jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
+    return c.weapons[which];
   }
 
   private static liveOrThrow(c: CombatantView): void {
@@ -623,10 +627,12 @@ export class CombatService {
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
   private checkedWeaponRow(characterId: string, req: AttackRequest): CheckedWeapon {
-    const { row, facts, jammed, coat, round, rangeNames } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string);
+    const { row, facts, jammed, coat, round, rangeNames, builtIn } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string);
+    if (builtIn && req.attackKind === 'thrown') throw new ValidationError(WEAPON_ERRORS.NOT_THROWN);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
     const weapon = mergeWeaponFacts(facts, req);
+    if (round && req.attackKind === 'thrown' && req.location === 'head') throw new ValidationError(WEAPON_ERRORS.GRENADE_AIMED); // FAQ p.2
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
     return { row, weapon, coat, rangeNames, ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
   }
@@ -640,11 +646,13 @@ export class CombatService {
     return { weapon: mergeWeaponFacts(facts, req), rangeNames: rangeNamesOf(found) };
   }
 
-  /** #519: the entry of the range table for a ranged attack (Core PDF p.173-174). The weapon says its type, else the client does. */
+  /** #519: the entry of the range table for a ranged attack (Core PDF p.173-174). The weapon says its type, else the client does; a throw has its own (#497). */
   private rangeOf(req: AttackRequest, names: readonly string[]): NonNullable<CombatResult['range']> {
     const rows = this.gameDataService.getRangeTables();
     if (!rows.some((r) => r.mode === 'single')) throw new ConflictError(RANGE_ERRORS.NO_TABLE);
-    const own = rangeRowFor(rows, names);
+    const thrown = req.attackKind === 'thrown' ? throwRow(rows) : undefined;
+    if (req.attackKind === 'thrown' && !thrown) throw new ConflictError(RANGE_ERRORS.NO_TABLE);
+    const own = thrown ?? rangeRowFor(rows, names);
     const said = req.weaponType === undefined ? undefined : rangeRowByLabel(rows, req.weaponType);
     if (req.weaponType !== undefined && !said) throw new ValidationError(RANGE_ERRORS.TYPE_INVALID);
     if (own && said && own !== said) throw new ValidationError(WEAPON_ERRORS.MISMATCH);
@@ -873,9 +881,9 @@ export class CombatService {
   private rollAttack(attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'modifiers'> & { dv?: number }, rng?: RngFn): RolledAttack {
     const { attackKind } = req;
     // Nobody runs that drone, so it does nothing to avoid a hit: a Melee Attack lands, a shot only has its DV to beat (#582)
-    const mode: DefenseMode | 'cannot_dodge' | 'stat_missing' = defender.helpless && attackKind !== 'ranged' ? 'none'
+    const mode: DefenseMode | 'cannot_dodge' | 'stat_missing' = defender.helpless && !usesRange(attackKind) ? 'none'
       : defender.helpless ? (req.dodge ? 'cannot_dodge' : 'dv')
-        : defender.combatNumber !== undefined ? (attackKind !== 'ranged' ? 'opposed' : req.dodge ? 'dodge' : 'dv')
+        : defender.combatNumber !== undefined ? (!usesRange(attackKind) ? 'opposed' : req.dodge ? 'dodge' : 'dv')
           : defenseMode(attackKind, req.dodge, defender.ref);
     if (mode === 'cannot_dodge') throw new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
     if (mode === 'stat_missing') throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
@@ -1254,6 +1262,9 @@ export class CombatService {
    * #649: an NPC's STATs take its row's armor penalty; its ranged/melee attack takes the row's weapon quality of that
    * kind, a jam of that kind refuses it, and a Poor weapon's natural 1 stores the jam on the row (hit or miss).
    *
+   * #497 (Core PDF p.177): `thrown` is a Ranged Attack with DEX + Athletics on its own entry of the range table; the weapon
+   * leaves the hand, a grenade is used up, and only the named target is hit (everybody else in the blast is the GM's).
+   *
    * #519: one attack of the attacker's Attack Action, counted on its row in the same unit (`takeAttack`).
    *
    * Pre-checks run outside the atomic unit; inside it (player target: the `updateJson` updater; NPC target: the
@@ -1267,7 +1278,7 @@ export class CombatService {
     await this.validateCampaign(campaignId);
     if (req.weaponDamage !== undefined) parseWeaponDamage(req.weaponDamage);
     if (req.attackerId === req.targetId) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
-    const armed = req.attackKind === 'ranged' || req.attackKind === 'melee';
+    const armed = npcWeaponKind(req.attackKind) !== null;
     if ((req.weaponInventoryId !== undefined || req.weaponName !== undefined) && !armed) throw new ValidationError(WEAPON_ERRORS.UNARMED);
     if (req.weaponInventoryId !== undefined && req.weaponName !== undefined) throw new ValidationError(WEAPON_ERRORS.NAME_AND_ROW);
 
@@ -1326,7 +1337,7 @@ export class CombatService {
     if (attackKind === 'ranged' && !(RANGED_WEAPON_SKILLS as readonly string[]).includes(skill0 ?? '')) {
       throw new ValidationError(RANGED_SKILL_ERROR);
     }
-    const ranged = attackKind === 'ranged';
+    const ranged = usesRange(attackKind);
     let range = ranged ? this.rangeOf(req, rangeNames) : undefined;
     const takeAttack = (weapon: AttackWeapon | null) =>
       this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: attackRof(attackKind, weapon?.rof), aimed: location === 'head' });
@@ -1345,8 +1356,9 @@ export class CombatService {
     // #649: a Poor NPC weapon jams on a natural 1, hit or miss. True when stored on the attacker's row.
     const jamNpc = (attacker: AttackerSide, attack: AttackResolution): boolean => {
       if (attacker.view.kind !== 'npc' || attacker.quality !== 'poor' || attack.fumble !== true) return false;
-      if (attackKind !== 'ranged' && attackKind !== 'melee') return false;
-      this.encounters.markNpcJammed(campaignId, encounterId, attacker.view.id, attackKind);
+      const which = npcWeaponKind(attackKind);
+      if (which === null) return false;
+      this.encounters.markNpcJammed(campaignId, encounterId, attacker.view.id, which);
       attack.weapon_jammed = true;
       return true;
     };
@@ -1391,6 +1403,9 @@ export class CombatService {
         }
         takeAttack(weaponRow?.weapon ?? weapon0);
         const r = roll(side, npcDefender(target), spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack'));
+        const thrown = attackKind === 'thrown';
+        // #497: out of the hand, hit or miss, and before a jam, which is then on the thrown one
+        if (weaponRow !== null && thrown && !weaponRow.round) weaponRow.row = this.inventoryService.throwWeapon(weaponRow.characterId, weaponRow.row);
         // A Poor weapon jams on a natural 1, hit or miss (stored before the miss return)
         let jammedId: string | undefined;
         if (weaponRow !== null && weaponRow.weapon.quality === 'poor' && r.attack.fumble === true) {
@@ -1401,7 +1416,7 @@ export class CombatService {
         const hpBefore = target.hp.current;
         const common: Omit<CombatResult, 'hp_after' | 'death_save_required'> = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
-          target_kind: r.target_kind, hp_before: hpBefore, ...(range ? { range } : {}),
+          target_kind: r.target_kind, hp_before: hpBefore, ...(range ? { range } : {}), ...(thrown ? { thrown: true as const } : {}),
         };
         if (jammedId !== undefined) {
           common.weapon_jammed = true;
@@ -1456,7 +1471,7 @@ export class CombatService {
         const r = roll(side, this.characterSide(campaignId, state, target));
         const common = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
-          target_kind: r.target_kind, hp_before: hp.current, ...(range ? { range } : {}),
+          target_kind: r.target_kind, hp_before: hp.current, ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}),
         };
         if (!r.attack.hit) {
           // A miss changes nothing (updateJson rewrites the same content)

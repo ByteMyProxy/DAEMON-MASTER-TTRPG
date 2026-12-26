@@ -80,8 +80,8 @@ async function fight(s: Scene, stats: object = { REF: 6, DEX: 6, BODY: 6, WILL: 
   const view = async () => (await request(app).get(`/api/game/encounter/${s.id}`)).body.encounter as { id: string; combatants: { id: string; kind: string; hp: { current: number }; armor: { body: { current: number } } }[] };
   const e = await view();
   const npc = e.combatants.find((x) => x.kind === 'npc')!.id;
-  const strike = (item: string, rng?: (min: number, max: number) => number): Promise<CombatResult> => combatService.resolveAttack(s.id, {
-    encounterId: e.id, attackerId: e.combatants.find((x) => x.kind === 'player')!.id, targetId: npc, attackKind: 'melee', location: 'body', weaponInventoryId: item,
+  const strike = (item: string, rng?: (min: number, max: number) => number, more: object = {}): Promise<CombatResult> => combatService.resolveAttack(s.id, {
+    encounterId: e.id, attackerId: e.combatants.find((x) => x.kind === 'player')!.id, targetId: npc, attackKind: 'melee', location: 'body', weaponInventoryId: item, ...more,
   } as never, rng);
   return { npc, strike, target: async () => (await view()).combatants.find((x) => x.id === npc)! };
 }
@@ -142,12 +142,16 @@ describe('a weapon in a popup option', () => {
     const s = await armed('Poor Knife');
     ok(await s.of(s.popup, 'hold', { item_id: s.item }));
     expect(await s.weapons()).toMatchObject([{ inventory_id: s.item, name: 'Poor Knife (Popup, right)', damage: '1d4', quality: 'poor', equipped: true, cyberweapon: true }]);
+    const hook = await s.put('Hook');
     const f = await fight(s);
     const r = await f.strike(s.item, dice([5, 10], [1, 10], [9, 10]));
     expect([r.weapon_jammed, r.jammed_inventory_id]).toEqual([true, s.item]);
     await expect(f.strike(s.item, dice())).rejects.toThrow(WEAPON_ERRORS.JAMMED);
     ok(await post('/api/game/clear-jam', { campaign_id: s.id, inventory_id: s.item }));
     expect((await f.strike(s.item, dice(...HIT, [3, 4]))).damage).toMatchObject({ raw_damage: 3 });
+    const thrown = { attackKind: 'thrown', distance: 5 }; // #497: it is part of the arm
+    await expect(f.strike(s.item, dice(), thrown)).rejects.toThrow(WEAPON_ERRORS.NOT_THROWN);
+    await expect(f.strike(hook, dice(), thrown)).rejects.toThrow(WEAPON_ERRORS.NOT_THROWN);
   });
 
   it('takes one out of a stack, unequipped; is neither equipped nor sold in there, nor the popup with it', async () => {
