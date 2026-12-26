@@ -4,6 +4,9 @@ import { SPEEDWARE_LIMIT_TEXT, type Speedware } from '../../../shared/data/speed
 import { attackGear, type AttackGear } from '../../../shared/data/attackGear.js';
 import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
 import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
+import {
+  COATED_KEY, CYBERWEAPON_ERRORS, IN_CYBERWARE_KEY, classWeapon, coatedWith, fitsHolder, heldIn, type Cyberweapon,
+} from '../../../shared/data/cyberweapon.js';
 import { skillBonusViews, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
 import { DatabaseService } from '../database/sqlite.js';
@@ -62,7 +65,7 @@ import {
   type LooseArm,
 } from '../../../shared/data/quickChange.js';
 import { foreignLocks, readHardware } from '../../../shared/netrunning/hardware.js';
-import type { NetrunnerProgram, Skill } from '../../../shared/types/gamedata.js';
+import type { NetrunnerProgram, Skill, Weapon } from '../../../shared/types/gamedata.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
@@ -112,6 +115,13 @@ function assertItemDataCap(json: string): void {
   if (exceedsItemDataCap(json)) {
     throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
   }
+}
+
+/** item_data without one key; every other key is kept. */
+function withoutKey(itemData: string, key: string): string {
+  const data = { ...parseJsonObject(itemData) };
+  delete data[key];
+  return JSON.stringify(data);
 }
 
 /** An item on its way into the inventory. */
@@ -505,6 +515,8 @@ export class InventoryService {
       if (item.item_category === 'cyberware' && item.equipped === 1) {
         throw new ValidationError('Uninstall cyberware before selling');
       }
+      if (this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
+      if (this.heldBy(characterId, item.id)) throw new ValidationError(CYBERWEAPON_ERRORS.HOLDS);
       // #546: a Cyberarm that is off is sold with nothing in it; its pieces are not sold out of it
       const link = this.looseArmOf(characterId, item);
       if (link && link.arm !== item.id) throw new ValidationError(item.item_category === 'programs' ? DECK_ERRORS.ARM_SALE : LOOSE_ARM_ERRORS.PIECE);
@@ -572,6 +584,7 @@ export class InventoryService {
     if (item.item_category === 'weapon-attachments') {
       throw new ValidationError(ATTACHMENT_ERRORS.EQUIP);
     }
+    if (equipped && this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
     // #567: what is on a cyberdeck is written only by installProgram/uninstallProgram; a deck itself can be equipped
     if (item.item_category === 'programs' && (equipped || installOf(item)) && !this.isDeckRow(item)) {
       throw new ValidationError(DECK_ERRORS.USE_THE_TAB);
@@ -665,14 +678,14 @@ export class InventoryService {
       .run(equipped, itemData, id, characterId);
   }
 
-  /** Takes one copy out of a stack into its own row (the given row keeps one). Same price per purchase. */
-  private splitStack(characterId: string, row: InventoryItem): void {
+  /** Splits a stack: the given row keeps one, the rest goes into a new row, not equipped unless said. Same price per purchase. */
+  private splitStack(characterId: string, row: InventoryItem, rest: 0 | 1 = 0): void {
     if (row.quantity <= 1) return;
     this.db.getDatabase().prepare(`
       INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
-      SELECT ?, character_id, item_key, item_name, item_category, item_data, quantity - 1, purchase_price, acquired_at, 0, NULL
+      SELECT ?, character_id, item_key, item_name, item_category, item_data, quantity - 1, purchase_price, acquired_at, ?, NULL
       FROM character_inventory WHERE id = ? AND character_id = ?
-    `).run(uuidv4(), row.id, characterId);
+    `).run(uuidv4(), rest, row.id, characterId);
     this.db.getDatabase().prepare('UPDATE character_inventory SET quantity = 1 WHERE id = ? AND character_id = ?').run(row.id, characterId);
   }
 
@@ -917,6 +930,80 @@ export class InventoryService {
       this.setItemData(characterId, inventoryId, itemJson);
       return { ...item, item_data: itemJson };
     })();
+  }
+
+  // ── What an implant holds (#552) ───────────────────────────────────────────
+
+  /** The implant an item is in; a link to one that is not there counts as none. */
+  private holderOf(characterId: string, item: Pick<InventoryItem, 'item_data'>): InventoryItem | undefined {
+    const id = heldIn(item.item_data);
+    return id === null ? undefined : this.getInventory(characterId).find((r) => r.id === id && r.item_category === 'cyberware');
+  }
+
+  private heldBy(characterId: string, holderId: string): InventoryItem | undefined {
+    return this.getInventory(characterId).find((r) => heldIn(r.item_data) === holderId);
+  }
+
+  /**
+   * Puts an owned weapon into a popup option, or a vial into the fangs (Core PDF p.116, p.364, p.368). What the item is, its
+   * catalog row says. Synchronous, one transaction.
+   */
+  holdItem(characterId: string, holderId: string, itemId: string): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      this.ownedCyberwareRow(characterId, holderId);
+      const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
+      if (!state?.rules.holds) throw new ValidationError(CYBERWEAPON_ERRORS.NOT_A_HOLDER);
+      if (state.destroyed) throw new ValidationError(CYBERWEAPON_ERRORS.BROKEN);
+      if (this.heldBy(characterId, holderId)) throw new ConflictError(CYBERWEAPON_ERRORS.FULL);
+      const item = this.ownRow(characterId, itemId);
+      if (this.holderOf(characterId, item)) throw new ConflictError(CYBERWEAPON_ERRORS.HELD);
+      const hit = this.gameDataService.getItemByKey(item.item_key);
+      if (!hit || !fitsHolder(state.rules.holds, hit.catalogCategory, hit.item)) throw new ValidationError(CYBERWEAPON_ERRORS.WRONG_ITEM);
+      const itemJson = JSON.stringify({ ...parseJsonObject(item.item_data), [IN_CYBERWARE_KEY]: holderId });
+      assertItemDataCap(itemJson);
+      this.splitStack(characterId, item, item.equipped);
+      this.db.getDatabase().prepare('UPDATE character_inventory SET equipped = 0, slot = NULL, item_data = ? WHERE id = ? AND character_id = ?')
+        .run(itemJson, item.id, characterId);
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  releaseItem(characterId: string, holderId: string, itemId: string): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      this.ownedCyberwareRow(characterId, holderId);
+      const item = this.ownRow(characterId, itemId);
+      if (heldIn(item.item_data) !== holderId) throw new NotFoundError('Inventory item');
+      this.setItemData(characterId, itemId, withoutKey(item.item_data, IN_CYBERWARE_KEY));
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  /** The stored vial goes onto the fangs and is used up (Core PDF p.368), or its half hour is over. */
+  setCoat(characterId: string, holderId: string, on: boolean): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const holder = this.ownedCyberwareRow(characterId, holderId);
+      if (!on) {
+        this.setItemData(characterId, holderId, withoutKey(holder.item_data, COATED_KEY));
+        return { items: this.getInventory(characterId) };
+      }
+      const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
+      if (state?.rules.holds?.what !== 'vial') throw new ValidationError(CYBERWEAPON_ERRORS.NOT_A_HOLDER);
+      if (!state.working) throw new ConflictError(CYBERWEAPON_ERRORS.NOT_WORKING);
+      const vial = this.heldBy(characterId, holderId);
+      if (!vial) throw new ConflictError(CYBERWEAPON_ERRORS.NO_VIAL);
+      const itemJson = JSON.stringify({ ...parseJsonObject(holder.item_data), [COATED_KEY]: InventoryService.weaponName(vial.item_name) });
+      assertItemDataCap(itemJson);
+      this.setItemData(characterId, holderId, itemJson);
+      this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(vial.id, characterId);
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  /** Hours pass: whatever was on the fangs is gone. Runs inside the caller's transaction. */
+  endCoats(characterId: string): void {
+    for (const row of this.getInventory(characterId)) {
+      if (row.item_category === 'cyberware' && coatedWith(row.item_data) !== null) this.setItemData(characterId, row.id, withoutKey(row.item_data, COATED_KEY));
+    }
   }
 
   /** The STATs an install prerequisite is checked against: BODY as raised by the working implants. */
@@ -1252,6 +1339,7 @@ export class InventoryService {
       for (const id of ids) {
         const json = this.ownedCyberwareRow(characterId, id).item_data;
         const data = parseJsonObject(json);
+        if (data) delete data[COATED_KEY]; // #552: surgery takes longer than the poison lasts
         takeOut.run(data ? withLooseArm(JSON.stringify({ ...data, [HL_PAID_KEY]: true }), together.has(id) ? link : null) : json, characterId, id);
       }
       const select = this.db.getDatabase()
@@ -1320,6 +1408,11 @@ export class InventoryService {
         this.db.getDatabase()
           .prepare(`UPDATE character_inventory SET equipped = 0, slot = NULL WHERE character_id = ? AND id IN (${placeholders})`)
           .run(characterId, ...ids);
+        // #552: a coat ends with the surgery, as in uninstallCyberware
+        for (const id of ids) {
+          const json = this.ownedCyberwareRow(characterId, id).item_data;
+          if (coatedWith(json) !== null) this.setItemData(characterId, id, withoutKey(json, COATED_KEY));
+        }
       }
       const newBalance = balance - MEDICAL_GRADE_COST;
       this.db.getDatabase().prepare(
@@ -1630,19 +1723,31 @@ export class InventoryService {
     return JSON.stringify({ ...(parseJsonObject(row.item_data) ?? {}), jammed: true });
   }
 
+  /** A cyberweapon as its text prints it; its dice may be those of its class. Nothing of it is read from item_data. */
+  private cyberweaponFacts({ damage, melee_class, excellent }: Cyberweapon): WeaponRowFacts {
+    const dice = damage ?? classWeapon(this.gameDataService.getAll().weapons as Weapon[], melee_class)?.damage.trim().toLowerCase();
+    return { quality: excellent ? 'excellent' : 'standard', kind: 'melee', skill: 'Melee Weapon', ...(dice === undefined ? { damage_missing: true } : { damage: dice }) };
+  }
+
   /**
-   * The character's weapon row for an attack: owned (`id AND character_id`), category weapon/weapons, quantity >= 1,
-   * else 404 `Inventory item`; not equipped -> 409. Returns the row, its facts and whether it is jammed (the caller
+   * The character's weapon row for an attack: owned (`id AND character_id`), category weapon/weapons or a cyberweapon (#552),
+   * quantity >= 1, else 404 `Inventory item`; not equipped, or its implant is not working -> 409. Returns the row, its facts and whether it is jammed (the caller
    * refuses a jammed weapon). Synchronous: the attack unit re-reads through it.
    */
-  attackWeapon(characterId: string, inventoryId: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean } {
+  attackWeapon(characterId: string, inventoryId: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null } {
     const row = this.db.getDatabase()
       .prepare(`SELECT * FROM character_inventory WHERE id = ? AND character_id = ?
-                AND item_category IN ('weapon', 'weapons') AND quantity >= 1`)
+                AND item_category IN ('weapon', 'weapons', 'cyberware') AND quantity >= 1`)
       .get(inventoryId, characterId) as InventoryItem | undefined;
     if (!row) throw new NotFoundError('Inventory item');
-    if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
-    return { row, facts: this.weaponFacts(row), jammed: InventoryService.isJammed(row.item_data) };
+    const implant = row.item_category === 'cyberware' ? row : this.holderOf(characterId, row);
+    if (implant) {
+      const state = this.cyberwareStates(characterId).find((s) => s.id === implant.id);
+      if (implant === row && !state?.rules.cyberweapon) throw new NotFoundError('Inventory item');
+      if (!state?.working || state.medicalGrade) throw new ConflictError(WEAPON_ERRORS.NOT_WORKING);
+      if (implant === row) return { row, facts: this.cyberweaponFacts(state.rules.cyberweapon!), jammed: false, coat: coatedWith(row.item_data) };
+    } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
+    return { row, facts: this.weaponFacts(row), jammed: InventoryService.isJammed(row.item_data), coat: null };
   }
 
   /** True when the row's item_data with `jammed: true` stays within the 4 KB cap. */
@@ -1707,22 +1812,36 @@ export class InventoryService {
   }
 
   /**
-   * The character's weapon rows (#470): at most 100, equipped first, then acquired_at, id. Names cleaned and capped.
+   * The character's weapon rows (#470) and working cyberweapons (#552): at most 100, the usable ones first, then
+   * acquired_at, id. Names cleaned and capped. A weapon in an implant is usable while the implant works.
    */
   getWeaponStatus(characterId: string): InventoryWeaponStatus[] {
     const rows = this.db.getDatabase()
-      .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category IN ('weapon', 'weapons')
-                AND quantity >= 1 ORDER BY equipped DESC, acquired_at, id LIMIT ${MAX_WEAPON_STATUS_ROWS}`)
+      .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category IN ('weapon', 'weapons', 'cyberware')
+                AND quantity >= 1 ORDER BY acquired_at, id`)
       .all(characterId) as InventoryItem[];
-    return rows.map((row) => {
-      const facts = this.weaponFacts(row);
+    const states = new Map(this.cyberwareStates(characterId).map((s) => [s.id, s]));
+    const listed = rows.flatMap((row) => {
+      const implant = states.get(row.item_category === 'cyberware' ? row.id : heldIn(row.item_data) ?? '');
+      const works = implant?.working === true && !implant.medicalGrade;
+      if (row.item_category === 'cyberware' && !(works && implant.rules.cyberweapon)) return [];
+      return [{ row, implant, usable: implant ? works : row.equipped === 1 }];
+    });
+    listed.sort((a, b) => Number(b.usable) - Number(a.usable));
+    return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable }) => {
+      const own = row.item_category === 'cyberware';
+      const facts = own ? this.cyberweaponFacts(implant!.rules.cyberweapon!) : this.weaponFacts(row);
+      const where = [own ? null : implant?.name, implant?.side].filter(Boolean).join(', ');
+      const coat = own ? coatedWith(row.item_data) : null;
       const out: InventoryWeaponStatus = {
         inventory_id: row.id,
-        name: InventoryService.weaponName(row.item_name),
+        name: InventoryService.weaponName(row.item_name) + (where ? ` (${InventoryService.weaponName(where)})` : ''),
         quality: facts.quality,
-        jammed: InventoryService.isJammed(row.item_data),
-        equipped: row.equipped === 1,
+        jammed: !own && InventoryService.isJammed(row.item_data),
+        equipped: usable,
         quantity: row.quantity,
+        ...(implant ? { cyberweapon: true as const } : {}),
+        ...(coat !== null ? { coated_with: coat } : {}),
       };
       if (facts.damage !== undefined) out.damage = facts.damage;
       if (facts.damage_missing) out.damage_missing = true;
@@ -1955,6 +2074,12 @@ export class InventoryService {
         if (!place) return; // held by a Backup Drive that does not come along
         const link = place.item_data === null ? null : readLooseArm(place.item_data);
         if (link) place.item_data = withLooseArm(place.item_data!, idOf.has(link.arm) ? { ...link, arm: idOf.get(link.arm)! } : null);
+        const holder = heldIn(place.item_data);
+        if (holder !== null) {
+          const free = withoutKey(place.item_data!, IN_CYBERWARE_KEY);
+          place.item_data = idOf.has(holder) ? JSON.stringify({ ...parseJsonObject(free), [IN_CYBERWARE_KEY]: idOf.get(holder) }) : free;
+        }
+        if (coatedWith(place.item_data) !== null) place.item_data = withoutKey(place.item_data!, COATED_KEY);
         insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);
       });
 

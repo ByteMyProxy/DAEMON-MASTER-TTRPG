@@ -50,6 +50,7 @@ export const WEAPON_ERRORS = {
   UNARMED: 'Unarmed attacks take no weapon',
   NPC_ATTACKER: 'Only the player attacks with an inventory weapon',
   NOT_EQUIPPED: 'Weapon is not equipped',
+  NOT_WORKING: 'This cyberweapon is not working',
   JAMMED: 'Weapon is jammed',
   NO_DAMAGE: 'Weapon has no damage dice in the catalog',
   MISMATCH: 'Weapon does not match the attack',

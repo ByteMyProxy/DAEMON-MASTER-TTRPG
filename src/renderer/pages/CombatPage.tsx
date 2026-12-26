@@ -57,7 +57,7 @@ import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
   ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackBonusLine, attackKindOptions,
-  attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
+  attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
   npcAttackLine, npcWeaponFor, readDistance, replacedText, replacementBody, rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
@@ -362,9 +362,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       setLocation('body');
       const atk = result.attack;
       const defense = defenseLogText(result);
+      const resisted = resistText(result);
       setLastResult(
         result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${defense ? `; ${defense}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await onAttacked();
     } catch (err) {

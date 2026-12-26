@@ -81,6 +81,8 @@ interface InventoryState {
   installCyberware: (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => Promise<HlInstallSummary>;
   /** #550: the Skill a Skill Chip was made for, chosen once; refetches the inventory afterwards. */
   nameSkillChip: (characterId: string, inventoryId: string, skill: string) => Promise<void>;
+  /** #552: puts an owned item into an implant, takes it out, or applies the vial in it. */
+  changeHolder: (characterId: string, holderId: string, change: { hold: string } | { release: string } | { coat: boolean }) => Promise<void>;
   /** Humanity Loss therapy (#292); refetches the inventory and balance afterwards. */
   therapy: (characterId: string, kind: TherapyKind) => Promise<HumanityTherapyResult>;
   /** Uninstalls the item and its cascaded options (#288); refetches the inventory afterwards. */
@@ -289,6 +291,19 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
       );
     } catch (err) {
       console.error('[inventoryStore] nameSkillChip:', err);
+      throw err;
+    }
+    await reread(characterId);
+  },
+
+  changeHolder: async (characterId, holderId, change) => {
+    const path = `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(holderId)}`;
+    try {
+      if ('coat' in change) await apiClient.post(`${path}/coat`, { on: change.coat });
+      else if ('hold' in change) await apiClient.post(`${path}/hold`, { item_id: change.hold });
+      else await apiClient.post(`${path}/release`, { item_id: change.release });
+    } catch (err) {
+      console.error('[inventoryStore] changeHolder:', err);
       throw err;
     }
     await reread(characterId);

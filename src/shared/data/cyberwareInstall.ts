@@ -25,6 +25,7 @@ import { readBodyEffect, type BodyEffect } from '../rules/derived.js';
 import { readSkillBonuses, type SkillBonus } from './skillBonus.js';
 import { readChipLevel, readPainEditor } from './skillChip.js';
 import { readAttackBonus, readsSmartgun, type AttackBonus } from './attackBonus.js';
+import { readCyberweapon, readHolds, type Cyberweapon, type CyberwareHolds } from './cyberweapon.js';
 import { readSpeedware, type Speedware } from './speedware.js';
 
 export { limbKindOf, makeNameResolver, PREREQ_RESOLVER_BUDGET } from './cyberwarePrereqs.js';
@@ -98,6 +99,10 @@ interface CyberwareRules {
   attack_bonus?: AttackBonus;
   /** Derived (#551): the piece connects its user to a Smartgun. */
   smartgun?: true;
+  /** Derived (#552): the piece is a Melee Weapon itself. */
+  cyberweapon?: Cyberweapon;
+  /** Derived (#552): the piece holds one owned item (a popup weapon, the vial of the fangs). */
+  holds?: CyberwareHolds;
 }
 
 /** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
@@ -322,6 +327,10 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver, know
   const attackBonus = readAttackBonus(ownValue(src, 'description'));
   if (attackBonus) r.attack_bonus = attackBonus;
   if (readsSmartgun(ownValue(src, 'description'))) r.smartgun = true;
+  const cyberweapon = readCyberweapon(ownValue(src, 'description'));
+  if (cyberweapon) r.cyberweapon = cyberweapon;
+  const holds = readHolds(ownValue(src, 'description'));
+  if (holds) r.holds = holds;
   const type = ownValue(src, 'type');
   const location = isParent(r) || isOption(r) ? undefined : BODY_LOCATIONS.find((l) => l === type);
   if (location) r.location = location;

@@ -3,6 +3,7 @@ import { programOfRow, toDeckRows } from './deckView';
 import { useState, useEffect, useMemo } from 'react';
 import { chipSkillOf } from '@shared/data/skillChip';
 import { ChipSkillPicker } from '../ChipSkillPicker';
+import { CyberweaponHolder } from '../CyberweaponHolder';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -464,7 +465,7 @@ function titleCase(type: string): string {
 export function CyberwareTab({ character, characterId, campaignId, onNavigate, onCharacterChanged, hlActionsEnabled = true }: CyberwareTabProps) {
   const {
     items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, uninstallCyberware,
-    destroyCyberware, replaceWithMedicalGrade, nameSkillChip,
+    destroyCyberware, replaceWithMedicalGrade, nameSkillChip, changeHolder,
   } = useInventoryStore();
   const lookup = useCyberwareLookup();
   const snapshotVersion = useCatalogStore((st) => st.snapshotVersion);
@@ -523,6 +524,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     const data = new Map(rows.map((r) => [r.id, r.item_data]));
     return states.flatMap((s) => (s.rules.chip_level === undefined ? [] : [{ state: s, level: s.rules.chip_level, skill: chipSkillOf(data.get(s.id)) }]));
   }, [rows, states]);
+  const holders = characterId ? states.filter((s) => s.rules.holds !== undefined) : []; // #552
   const stateById = useMemo(() => new Map(states.map((s) => [s.id, s])), [states]);
   const instanceByKey = useMemo(() => new Map(instances.map((i) => [i.key, i])), [instances]);
   // Inventory rows by id (with purchase_price) for the repair hint; empty for fallback rows.
@@ -1226,6 +1228,24 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                     </div>
                   )}
               </div>
+            ))}
+          </div>
+        </ScanPanel>
+      )}
+
+      {characterId && holders.length > 0 && (
+        <ScanPanel>
+          <SectionLabel label="Cyberweapons" />
+          <div className="px-3 py-2 space-y-2 text-[10px] text-[#8ab4c4]" style={MONO}>
+            {holders.map((s) => (
+              <CyberweaponHolder
+                key={s.id} state={s} items={items} disabled={!canAct}
+                onChange={(change, done) => void run(async () => {
+                  await changeHolder(characterId, s.id, change);
+                  setNotice(done);
+                  onCharacterChanged?.();
+                })}
+              />
             ))}
           </div>
         </ScanPanel>

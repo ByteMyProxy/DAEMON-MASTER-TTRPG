@@ -41,7 +41,8 @@ import {
   cleanCombatantSkills, cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat } from '../../../shared/combat/derivedStats.js';
-import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
+import { readAmmoEffect, type ResistedDamage } from '../../../shared/combat/ammoEffects.js';
+import { CYBERWEAPON_ERRORS, classWeapon } from '../../../shared/data/cyberweapon.js';
 import type { DefenseArm, TrapEffect } from '../../../shared/netrunning/defenseStats.js';
 import { defensePool } from '../../../shared/netrunning/defenses.js';
 import { readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
@@ -602,13 +603,13 @@ export class CombatService {
    * (`attackWeapon`), not jammed (409), with damage dice when the catalog lists it (409, #662), its facts merged with the request (400 on a contradiction), and for a Poor
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
-  private checkedWeaponRow(characterId: string, req: AttackRequest): { row: InventoryItem; weapon: AttackWeapon } {
-    const { row, facts, jammed } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string);
+  private checkedWeaponRow(characterId: string, req: AttackRequest): { row: InventoryItem; weapon: AttackWeapon; coat: string | null } {
+    const { row, facts, jammed, coat } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
     const weapon = mergeWeaponFacts(facts, req);
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
-    return { row, weapon };
+    return { row, weapon, coat };
   }
 
   /**
@@ -942,15 +943,14 @@ export class CombatService {
     campaignId: string, state: WorldState, targets: readonly string[], trap: TrapEffect, { perceived, spikes, rng }: { perceived?: boolean; spikes?: boolean; rng?: RngFn },
   ): TrapOutcome[] {
     // Read before anybody rolls: what the rulebook data does not say refuses the whole trap (#252)
-    const weapon = trap.melee === undefined ? undefined : (this.gameDataService.getAll().weapons as Weapon[])
-      .find((w) => w.type === 'melee' && w.melee_class === trap.melee && w.source !== 'template' && typeof w.damage === 'string');
+    const weapon = trap.melee && classWeapon(this.gameDataService.getAll().weapons as Weapon[], trap.melee);
     if (trap.melee !== undefined && !weapon) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_WEAPON);
     const rows = (trap.injuries ?? []).map((name) => {
       const found = this.injuryRows().filter((r) => r.name.toLowerCase() === name.toLowerCase());
       if (found.length !== 1) throw new ConflictError(ENCOUNTER_ERRORS.TRAP_INJURY);
       return found[0];
     });
-    const dice = weapon ? parseWeaponDamage(weapon.damage!) : trap.maybe && !spikes ? undefined : trap.dice;
+    const dice = weapon ? parseWeaponDamage(weapon.damage) : trap.maybe && !spikes ? undefined : trap.dice;
     const check = trap.check && (!trap.check.ifPerceived || perceived) ? trap.check : undefined;
     return [...new Set(targets)].flatMap((id): TrapOutcome[] => {
       const target = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === id);
@@ -1078,6 +1078,13 @@ export class CombatService {
     return true;
   }
 
+  /** What a vial does to whoever it gets into (#552): the ammunition of the same poison prints the check and the dice (Core PDF p.345, p.355). */
+  private poisonOf(vial: string): ResistedDamage | undefined {
+    const poison = /^Vial of (\w+)$/i.exec(vial)?.[1];
+    const row = poison === undefined ? undefined : this.gameDataService.getItemByKey(`ammunition:${poison} Ammunition`);
+    return row?.catalogCategory === 'ammunition' && row.item.source !== 'template' ? readAmmoEffect(row.item.effect).resist : undefined;
+  }
+
   /** The target's own check against what a hit carries (a poison, Core PDF p.345): beaten, nothing happens; else the damage it deals. */
   private resistCheck(campaignId: string, state: WorldState, target: CombatantView, { dv, skill, dice }: ResistedDamage, rng?: RngFn): ResistOutcome {
     const roll = this.ownCheck(campaignId, state, target, { dv, skill }, rng);
@@ -1166,9 +1173,11 @@ export class CombatService {
     // transaction; the weapon row is checked here for fast refusals and, like the armor penalty, re-read inside it
     let playerAttack: { baseStat: number; skills: SkillLookup; wound: WoundState; timed: TimedPenalty[] } | null = null;
     let weapon0: AttackWeapon | null = null;
+    let state0: WorldState = DEFAULT_WORLD_STATE; // for the check of an NPC a coated weapon hits (#552)
     let npcDefender = npcSide;
     if (attacker0.kind === 'player' || target0.kind === 'player' || attacker0.defense_spot !== null || target0.defense_spot !== null) {
       const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
+      state0 = state;
       // #582: a drone attacks with its own weapons, through `defenseStrike` only
       if (state.defenses?.some((d) => d.combatant?.id === attackerId && d.weapons !== undefined)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
       npcDefender = (view) => this.npcDefender(campaignId, state, view);
@@ -1230,13 +1239,12 @@ export class CombatService {
 
         // #470 (A4): the weapon row and the worn-armor penalty re-read here are authoritative (character id, facts,
         // quality, jam, cap; armor equipped while the attack awaited)
-        let weaponRow: { characterId: string; row: InventoryItem; weapon: AttackWeapon } | null = null;
+        let weaponRow: { characterId: string; row: InventoryItem; weapon: AttackWeapon; coat: string | null } | null = null;
         const unitCharacterId = playerAttack !== null ? this.campaignManager.getCampaignCharacterId(campaignId) : null;
         if (playerAttack !== null && req.weaponInventoryId !== undefined) {
           const characterId = unitCharacterId;
           if (characterId === null) throw new NotFoundError('Inventory item');
-          const { row, weapon } = this.checkedWeaponRow(characterId, req);
-          weaponRow = { characterId, row, weapon };
+          weaponRow = { characterId, ...this.checkedWeaponRow(characterId, req) };
         }
         const dmg = weaponRow !== null ? parseWeaponDamage(weaponRow.weapon.damage) : damage0;
         let side: AttackerSide;
@@ -1279,8 +1287,16 @@ export class CombatService {
         if (npcJammed) common.weapon_jammed = true;
         if (!r.attack.hit) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
 
-        const { rolls } = rollDamage(dmg.count, dmg.sides, rng);
-        const applied = this.npcHit(target, { kind: 'attack', damage: { rolls, sides: dmg.sides }, location, attackKind }, rng);
+        let hit: HitInput | null;
+        if (weaponRow !== null && weaponRow.coat !== null) {
+          // #552 (Core PDF p.355, FAQ): the poison instead of the weapon's damage, and only for what is alive
+          common.coated_with = weaponRow.coat;
+          const poison = target.defense_spot === null ? this.poisonOf(weaponRow.coat) : undefined;
+          if (poison) common.resist = this.resistCheck(campaignId, state0, target, poison, rng);
+          hit = common.resist?.damage === undefined ? null : { kind: 'direct', damage: { amount: common.resist.damage } };
+        } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides }, location, attackKind };
+        if (hit === null) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
+        const applied = this.npcHit(target, hit, rng);
         const result: CombatResult = {
           ...common,
           damage: applied.damage,
@@ -1715,6 +1731,12 @@ export class CombatService {
     if (await this.runOf(characterId)) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);
   }
 
+  /** #552: a weapon or a vial goes into an implant, or comes out of it, in calm moments only. */
+  async assertNoFightOrRun(characterId: string): Promise<void> {
+    const campaignId = this.inventoryService.campaignOf(characterId);
+    if (await this.runOf(characterId) || (campaignId !== null && this.encounters.getActive(campaignId))) throw new ConflictError(CYBERWEAPON_ERRORS.IN_COMBAT);
+  }
+
   /** #567: the deck of a run and what is loaded on it cannot be sold before Jack Out. */
   async assertNotInRun(characterId: string, inventoryId: string): Promise<void> {
     const run = await this.runOf(characterId);
@@ -1751,6 +1773,7 @@ export class CombatService {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     if (!characterId) return { next, reverted, deck_jobs: [], repairs: [] };
     return this.db.getDatabase().transaction(() => {
+      this.inventoryService.endCoats(characterId);
       const deck_jobs = this.inventoryService.passDeckHours(characterId, hours);
       const repairs = this.inventoryService.passRepairHours(characterId, hours - deck_jobs.length, hours);
       // A repaired implant can move the maximum HP and the Death Save (#487)
