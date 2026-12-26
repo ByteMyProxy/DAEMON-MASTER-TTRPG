@@ -2,6 +2,7 @@
 import { hoursText } from '@shared/data/itemRepair';
 import type { RepairRule, RepairSkill } from '@shared/data/itemRepair';
 import type { RepairDone, RepairResult } from '@shared/types/combat';
+import { modifierNote } from '@shared/dice/modifiers';
 import { displayNameFor } from './sourcebookRegistry';
 
 /** `Basic Tech check, DV15, 1 day (Core Rulebook, Item Repair)`; '' without a rule. */
@@ -12,7 +13,7 @@ export function repairRuleText({ skill, rule }: { skill: RepairSkill; rule: Repa
 
 /** The check and what it started. */
 export function repairStartText({ name, skill, check, rule, success, job }: RepairResult): string {
-  return `${name}: ${skill} ${check.total} vs DV${rule.dv}. ${success
+  return `${name}: ${skill} ${check.total}${modifierNote(check.applied_modifiers)} vs DV${rule.dv}. ${success
     ? `Success: repaired after ${hoursText(job.hours)} of work.`
     : `Failure: noticed after ${hoursText(job.hours)}, then the work starts over.`}`;
 }

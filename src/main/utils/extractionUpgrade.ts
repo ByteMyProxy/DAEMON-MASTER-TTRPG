@@ -1,5 +1,6 @@
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { lacksChipTier } from '../../shared/data/chipRows.js';
+import { namesNoSkills } from '../../shared/data/skillBonus.js';
 import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
@@ -113,7 +114,7 @@ export function upgradeCategories(
   const complete = skills.filter(r => { const d = own(r, 'description'); return typeof d === 'string' && hasBaseGuidance(d); });
   if (sourceName === CORE_SLUG && skills.length > 0 && complete.length * 2 < skills.length) needs.add('skills');
   const cyberware = rows('cyberware');
-  if (sourceName === CORE_SLUG && lacksChipTier(cyberware)) needs.add('cyberware');
+  if (sourceName === CORE_SLUG && (lacksChipTier(cyberware) || cyberware.some(r => isRecord(r) && namesNoSkills(own(r, 'description'))))) needs.add('cyberware');
   const net = rows('net-architecture');
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'net-architecture')
     || (net.length > 0 && !['active', 'price-floors'].every(kind => net.some(r => isRecord(r) && own(r, 'kind') === kind))))) needs.add('net-architecture');

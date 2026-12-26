@@ -18,6 +18,8 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { linkedStat, statDisplay, statDisplayText } from '@/lib/statDisplay';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
+import { SkillBonusPicker } from '@/components/dice/SkillBonusPicker';
+import { bonusesFor, claimedNow } from '@shared/data/skillBonus';
 import { luckChanged, luckToSpend, useLuckPoints, useLuckPool, withLuck } from '@/lib/luckPool';
 import { roleLuckRoll } from '@shared/rules/luck';
 import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
@@ -105,6 +107,9 @@ function DiceTray() {
   // #652: a role ability is 1d10 + rank with no STAT; #494: only a check of the campaign's character takes Luck
   const isRole = statName === ROLE_STAT_SENTINEL;
   const serverStat = !!activeCampaign?.id && CPR_STATS.some((s) => s === statName);
+  // #549: what the character's cyberware adds to the picked Skill
+  const skillBonuses = serverStat ? bonusesFor(own?.skillBonuses ?? [], selectedSkillName) : [];
+  const [claimed, setClaimed] = useState<string[]>([]);
   const pool = useLuckPool(activeCampaign?.id);
   const luckPool = pool && (isRole ? roleLuckRoll(pool.role) !== null : serverStat) ? pool : null;
 
@@ -138,6 +143,7 @@ function DiceTray() {
           ? roleRollBody({ campaignId: activeCampaign?.id, rank: skillN, dv: dvN, terms: built.terms })
           : diceTrayRollBody({
             campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
+            skillName: selectedSkillName, cyberware: claimedNow(skillBonuses, claimed),
           }), spend));
         if (campaignId && isOtherCampaign(campaignId)) return;
         // #470: the chat block shows the STAT the server rolled (armor penalty / Humanity applied), never the typed one
@@ -149,6 +155,7 @@ function DiceTray() {
         setError(err instanceof ApiError ? err.message : 'Roll failed');
       } finally {
         setLoading(false);
+        setClaimed([]);
         if (campaignId && spend > 0) {
           setLuck(0);
           luckChanged(campaignId);
@@ -238,6 +245,7 @@ function DiceTray() {
                       onChange={(e) => {
                         const name = e.target.value;
                         setSelectedSkillName(name);
+                        setClaimed([]);
                         if (name) {
                           const entry = augmentedSkills.find((s) => s.name === name);
                           if (entry) {
@@ -322,6 +330,7 @@ function DiceTray() {
               )}
               {/* Modifiers (#468) + DV always shown */}
               <ModifierPicker state={picker} onChange={setPicker} />
+              <SkillBonusPicker bonuses={skillBonuses} claimed={claimed} onChange={setClaimed} disabled={loading} />
               <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={loading} />
               <div className="grid grid-cols-2 gap-2">
                 <div>

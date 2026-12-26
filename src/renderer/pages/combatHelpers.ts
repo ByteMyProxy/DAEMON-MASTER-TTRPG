@@ -8,6 +8,7 @@ import {
 } from '@shared/combat/rules';
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
 import { lostPartFoundation, lostPartHasSide, type PartReplacement } from '@shared/data/cyberwareCondition';
+import { modifierNote } from '@shared/dice/modifiers';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat, weaponRowFacts } from '@shared/combat/derivedStats';
@@ -452,7 +453,7 @@ export function resistText({ resist }: Pick<CombatResult, 'resist'>): string | n
   if (!resist) return null;
   const { dv, skill, dice, total, passed, damage } = resist;
   if (total === undefined) return `${skill} DV ${dv}, or ${dice.count}d${dice.sides} straight to HP: the GM settles it`;
-  return `${skill}: ${total} vs DV ${dv} — ${passed ? 'resisted' : `${damage} straight to HP`}`;
+  return `${skill}: ${total}${modifierNote(resist.applied_modifiers)} vs DV ${dv} — ${passed ? 'resisted' : `${damage} straight to HP`}`;
 }
 
 /** Skills the Add NPC dialog offers (one weapon skill per NPC; Evasion has its own field). */

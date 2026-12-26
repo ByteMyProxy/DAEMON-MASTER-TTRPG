@@ -218,6 +218,8 @@ Tiers, from most to least common: `cheap`, `everyday`, `costly`, `premium`, `exp
 
 See the TypeScript interface in `gamedata.ts`. Cyberware has a complex hierarchical structure (Neural Link → Chipware Socket → Skill Chips) and is documented there.
 
+`description` (string, <= 2000) is the longest text the book's own item tables print for the piece (`parseCyberwareTexts`, #549), else the extracted one. What the piece does is read from it at use time: BODY effects (#487), Speedware (#548), Skill bonuses (#549).
+
 `requires` (string, <= 200) holds the prerequisite as the book prints it and is never rewritten at extraction. It is parsed at read time (`parseRequires`, `src/shared/data/cyberwarePrereqs.ts`, #477) against the merged catalog into alternative hosts (`"[EXAMPLE] Hub A or [EXAMPLE] Hub B"`), STAT minimums and other required cyberware (`"BODY 8 and 2 [EXAMPLE] Muscle Graft Kits"`, plural drift matched by meaning key). Compound text with any piece that does not resolve never installs (fail closed). `limb_type` (`arm`, `leg`, `both`, `covering`) gives a cyberlimb option its default host, and `meat_limb` lets it be the one piece of a natural limb.
 
 ---

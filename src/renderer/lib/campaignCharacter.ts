@@ -4,6 +4,7 @@ import { signalCharacterChange, useCharacterChanges, useCharacterStore } from '@
 import { useCombatStore } from '@/state/combatStore';
 import { refreshInventoryOf } from '@/state/inventoryStore';
 import { useSessionStore } from '@/state/sessionStore';
+import type { SkillBonusView } from '@shared/data/skillBonus';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 /** One campaign's own character. `characterId` is the row its inventory hangs on; only `campaignCharacterId` can pay. */
@@ -11,6 +12,8 @@ export interface CampaignCharacter {
   character: CyberpunkCharacter | null;
   campaignCharacterId: string | null;
   characterId: string | null;
+  /** What the working cyberware adds to Skills (#549). */
+  skillBonuses: SkillBonusView[];
 }
 
 /** After a change of the campaign's character that did not go through its open sheet; an open sheet of it is read again too. */
@@ -27,11 +30,11 @@ export async function timePassed(campaignId: string): Promise<void> {
 
 /** Reads the character of one campaign; nothing on screen changes. */
 export async function readCampaignCharacter(campaignId: string): Promise<CampaignCharacter> {
-  const a = await apiClient.get<{ character?: CyberpunkCharacter | null; campaign_character_id?: string | null; source_character_id?: string | null } | undefined>(
+  const a = await apiClient.get<{ character?: CyberpunkCharacter | null; campaign_character_id?: string | null; source_character_id?: string | null; skill_bonuses?: SkillBonusView[] } | undefined>(
     `/api/game/character/${encodeURIComponent(campaignId)}`,
   );
   const campaignCharacterId = a?.campaign_character_id ?? null;
-  return { character: a?.character ?? null, campaignCharacterId, characterId: campaignCharacterId ?? a?.source_character_id ?? null };
+  return { character: a?.character ?? null, campaignCharacterId, characterId: campaignCharacterId ?? a?.source_character_id ?? null, skillBonuses: a?.skill_bonuses ?? [] };
 }
 
 /**

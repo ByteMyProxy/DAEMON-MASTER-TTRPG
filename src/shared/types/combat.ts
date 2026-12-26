@@ -98,6 +98,8 @@ export interface ResistOutcome {
   dice: { count: number; sides: number };
   total?: number;
   passed?: boolean;
+  /** Wounds and cyberware in that check, when there are any. */
+  applied_modifiers?: RollModifier[];
   /** Straight to HP. */
   damage?: number;
 }

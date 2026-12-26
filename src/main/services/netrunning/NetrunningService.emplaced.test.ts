@@ -270,7 +270,7 @@ describe('an attack on everybody in an area', () => {
     await service.withTurn(id, () => { encounters.patch(id, down, { hp_current: 0 }); return encounters.patch(id, out, { defeated: true }); });
     await refused(said(FOG.name, { targets: ['Nobody'] }), 'Combatant not found', 404);
     await said(FOG.name, { targets: ['Down', 'Out', TURRET] }, seq(2, 1, 1));
-    expect((await seen(FOG.name)).said).toMatch(/HP\. Down: -?\d+ — 2 to HP, at 0 HP$/);
+    expect((await seen(FOG.name)).said).toMatch(/HP\. Down: -?\d+ \(Mortally Wounded -4\) — 2 to HP, at 0 HP$/);
   });
 
   it('with nobody left in it says so; a target alone is a list of one', async () => {

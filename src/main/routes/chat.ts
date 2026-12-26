@@ -267,6 +267,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     ]);
     ragContext = beatRagContext ? `${playerRagContext}\n${beatRagContext}` : playerRagContext;
     const character = await svc.campaignManager.exportCharacter(campaignId);
+    const skillBonuses = svc.combatService.skillBonuses(campaignId);
     const speedware = await svc.combatService.getSpeedware(campaignId).catch(() => null);
     const inventoryCharId = svc.campaignManager.getCampaignCharacterId(campaignId);
     const inventory = inventoryCharId ? svc.inventoryService.getInventory(inventoryCharId) : [];
@@ -503,6 +504,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         timed_penalties: timedPenaltiesForGM(character.timed_penalties),
         // #548: what the character's Speedware does now (undefined: no key)
         speedware: speedware ?? undefined,
+        // #549: what the cyberware adds to Skills (undefined: no key)
+        skill_bonuses: skillBonuses.length > 0 ? skillBonuses : undefined,
         // #584: when a trap's ends, without the id of the fight
         ...(Array.isArray(character.critical_injuries) ? {
           critical_injuries: character.critical_injuries.map((i) => (i?.until ? { ...i, until: `until Round ${i.until.round}` } : i)),
