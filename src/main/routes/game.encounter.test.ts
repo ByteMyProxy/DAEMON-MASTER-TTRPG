@@ -184,7 +184,7 @@ describe('Game API encounter routes (#272)', () => {
     const same = await request(app).post('/api/game/attack').send({ ...base, target_id: playerId, distance: atDv(13), weapon_type: 'Pistol', weapon_skill: 'Handgun' });
     expect(same.status).toBe(400);
     expect(same.body).toEqual({ error: 'Attacker and target must differ' });
-    const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee' });
+    const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee', in_reach: true });
     expect(melee.status).toBe(200);
   });
 
@@ -194,7 +194,7 @@ describe('Game API encounter routes (#272)', () => {
     const npcId = await addNpc(cId, { skills: { 'Melee Weapon': 4 } });
     const res = await request(app).post('/api/game/attack').send({
       campaign_id: cId, encounter_id: encounterId, attacker_id: npcId, target_id: playerId,
-      weapon_damage: '2d6', attack_kind: 'melee', attacker_stat: 10,
+      weapon_damage: '2d6', attack_kind: 'melee', in_reach: true, attacker_stat: 10,
     });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ attacker_id: npcId, target_id: playerId, target_kind: 'player' });

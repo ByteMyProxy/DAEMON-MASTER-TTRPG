@@ -17,6 +17,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL, atDv } from '@shared/data/__fixtures__/syntheticCatalog';
 import { ATTACK_ERRORS } from '@shared/combat/attackAction';
+import { CLOSE_ERRORS } from '@shared/combat/closeCombat';
 import { RANGE_ERRORS } from '@shared/combat/rangeTable';
 import type { CombatantView, CombatResult, CombatStatus, EncounterView } from '@shared/types/combat';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -116,6 +117,38 @@ describe('AttackForm and the range table (#519)', () => {
     await pick('range', '0–');
     await click();
     expect(api.post.mock.calls.at(-1)![1]).toMatchObject({ weapon_name: 'Pistol®' });
+  });
+
+  it('close combat (#520): the player says whether the blow reaches, for each pair; the dice come from BODY', async () => {
+    const box = (text: string) => [...container.querySelectorAll('label')].find((l) => l.textContent?.includes(text))?.querySelector('button');
+    const thug = combatant('thug', { sort: 3, stats: { DEX: 6 } });
+    const strong = combatant('strong', { sort: 2, stats: { DEX: 6, BODY: 3 } });
+    await show(view([YOU, strong, thug]));
+    expect(box('within reach')).toBeUndefined(); // a shot asks for the range
+    await pick('kind', 'Brawling');
+    expect(attack().disabled).toBe(true); // no BODY known for V here: no dice
+    expect(container.textContent).toContain("needs the attacker's BODY");
+    await pick('attacker', '[EXAMPLE] strong');
+    await pick('kind', 'Brawling');
+    expect(container.querySelector('#attack-damage')).toBeNull();
+    expect(container.textContent).toContain('1d6');
+    await act(async () => { box('has a Cyberarm')!.click(); });
+    expect(container.textContent).toContain('2d6');
+    await act(async () => { box('within reach')!.click(); });
+    expect(attack().disabled).toBe(true);
+    expect(container.textContent).toContain(CLOSE_ERRORS.OUT_OF_REACH);
+    await pick('target', '[EXAMPLE] thug'); // another pair is asked again
+    expect(attack().disabled).toBe(false);
+    await click();
+    const body = api.post.mock.calls[0][1];
+    expect(body).toMatchObject({ attack_kind: 'brawling', in_reach: true, cyberarm: true });
+    expect(body).not.toHaveProperty('weapon_damage');
+  });
+
+  it('a weapon the hands cannot hold says why, and does not attack (#520)', async () => {
+    await show(view([YOU, GANGER]), status({ name: 'Pole', kind: 'melee', skill: 'Melee Weapon', range_names: undefined, hands_problem: CLOSE_ERRORS.HANDS }));
+    expect(container.textContent).toContain(CLOSE_ERRORS.HANDS);
+    expect(attack().disabled).toBe(true);
   });
 
   it('a melee weapon can be thrown: its own ranges up to 25 m, and the dodge of the target (#497)', async () => {

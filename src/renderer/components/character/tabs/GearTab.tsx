@@ -8,6 +8,7 @@ import type { CyberpunkCharacter, CharacterWeapon } from '@shared/types/characte
 import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { getWeaponByName, getCyberwareByName, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
 import type { Weapon, Armor, Cyberware, NetrunnerProgram } from '@shared/types/gamedata';
+import { useCombatStore } from '@/state/combatStore';
 import { useCatalogStore } from '@/state/catalogStore';
 import { safeParseItemData, detailStatRows, detailDescription, armorSlotChoice } from './gearDetail';
 import type { ValidTab } from '../CharacterSheet';
@@ -472,6 +473,9 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
     if (!characterId) return;
     const warnings = await setEquipped(characterId, inventoryId, equipped, slot);
     setEquipWarning(warnings.includes('two_handed_weapon') ? TWO_HANDED_WARNING : null);
+    // #520: an open Attack form reads weapons, armor and free hands from the combat status
+    const { status, statusFor, fetchStatus } = useCombatStore.getState();
+    if (statusFor && status?.inventory_character_id === characterId) void fetchStatus(statusFor);
   }
 
   async function handleSell(inventoryId: string) {

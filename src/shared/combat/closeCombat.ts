@@ -1,0 +1,63 @@
+/**
+ * Hands, reach and unarmed damage (#520, Core Rulebook PDF p.176-179, p.183, p.187). Pure, shared by server and renderer.
+ */
+import { injuryEffectActive, brawlingDamageDice, martialArtsDamageDice, type AttackKind, type BodyDamageDice } from './rules.js';
+import type { WeaponRowFacts } from './derivedStats.js';
+import type { CyberwareState } from '../data/cyberwareInstall.js';
+import { canonicalCyberwareName } from '../utils/cyberware.js';
+import { isNaturalSide, type Side } from '../data/cyberwareMounts.js';
+
+/** Fixed texts of `POST /api/game/attack` (#520). */
+export const CLOSE_ERRORS = {
+  REACH_REQUIRED: 'in_reach must say whether the target is within reach',
+  OUT_OF_REACH: 'The target is out of reach (2 m/yds)',
+  DICE: 'Brawling and Martial Arts take their damage from BODY, not from weapon_damage',
+  CYBERARM: "cyberarm belongs to an NPC's Brawling only",
+  NO_FORM: 'Martial Arts needs at least one point in a form',
+  HANDS: 'Not enough free hands for this weapon',
+  SHIELD_ARM: 'The popup shield keeps that Cyberarm from doing anything else',
+} as const;
+
+export const isUnarmed = (kind: AttackKind): kind is 'brawling' | 'martial_arts' => kind === 'brawling' || kind === 'martial_arts';
+
+/** The dice of an unarmed attack; null for a weapon or without a BODY (never a default, #252). */
+export function unarmedDice(kind: AttackKind, body: number | null | undefined, cyberarm: boolean): BodyDamageDice | null {
+  if (!isUnarmed(kind) || typeof body !== 'number' || !Number.isFinite(body)) return null;
+  return kind === 'brawling' ? brawlingDamageDice(body, cyberarm) : martialArtsDamageDice(body);
+}
+
+/** Injuries that leave an arm unable to hold anything (p.187). No side is stored (#533): each counts as an arm of its own. */
+const NO_HAND: ReadonlySet<string> = new Set(['Dismembered Arm', 'Dismembered Hand', 'Broken Arm'].map(canonicalCyberwareName));
+
+type Injury = { name?: unknown; treated?: unknown; quick_fixed?: unknown };
+
+/** What decides whether a weapon can be held, next to the inventory. */
+export interface WeaponHold { injuries: readonly Injury[]; body: number | null }
+
+type Arm = Pick<CyberwareState, 'name' | 'installed' | 'side' | 'working' | 'destroyed' | 'shorted' | 'inactiveReason'>;
+
+/**
+ * Hands that can hold a weapon: two, less one for a shield (p.183), an arm out of use, and a Cyberarm that is destroyed or shorted
+ * out (p.346: it hangs like a lost one); an arm on a mount adds one while it works. `off`: the sides whose Cyberarm was taken off.
+ */
+export function handsFree(states: readonly Arm[], shield: boolean, injuries: readonly Injury[], off: readonly Side[] = []): number {
+  let hands = shield ? 1 : 2;
+  const dead = new Set<Side>(off.filter(isNaturalSide)); // a side once, whatever rows it has
+  for (const s of states) {
+    if (!s.installed || s.side === null || canonicalCyberwareName(s.name) !== 'cyberarm' || s.inactiveReason === 'invalid_placement') continue;
+    if (!isNaturalSide(s.side)) hands += s.working ? 1 : 0;
+    else if (s.destroyed || s.shorted) dead.add(s.side);
+  }
+  hands -= dead.size;
+  for (const i of injuries) if (typeof i.name === 'string' && NO_HAND.has(canonicalCyberwareName(i.name)) && injuryEffectActive(i)) hands -= 1;
+  return Math.max(0, hands);
+}
+
+/** From this BODY on a two-handed Melee Weapon needs one hand only (p.177); there is no such rule for ranged ones. */
+export const ONE_HAND_BODY = 8;
+
+/** Whether the free hands are enough. `kind` is the weapon's own; a weapon that says no number of hands takes one. */
+export function canHold(weapon: Pick<WeaponRowFacts, 'hands' | 'kind'>, free: number, body: number | null): boolean {
+  const oneHanded = weapon.kind === 'melee' && body !== null && body >= ONE_HAND_BODY;
+  return free >= (oneHanded ? 1 : weapon.hands ?? 1);
+}

@@ -32,8 +32,8 @@ export function parseItemData(itemData: string | object | null): unknown {
 
 export type ShieldHp = { current: number; max: number; destroyed: boolean };
 
-/** Fixed text for the server's 'two_handed_weapon' equip warning (dormant until weapons carry `hands`). */
-export const TWO_HANDED_WARNING = 'Shield equipped while a two-handed weapon is equipped.';
+/** Fixed text for the server's 'two_handed_weapon' equip warning (#520). */
+export const TWO_HANDED_WARNING = 'Not enough free hands for a weapon you have ready: a shield or an arm out of use takes up one.';
 
 /**
  * Current/max HP of a shield's item data. A missing or invalid `current_hp` means full;
@@ -54,13 +54,4 @@ export function shieldHp(itemData: string | object): ShieldHp | null {
 /** Shield HP of an inventory row: only an `armor` row can be a shield row. Null otherwise. */
 export function shieldRowHp(row: { item_category: string; item_data: string | object }): ShieldHp | null {
   return row.item_category === 'armor' ? shieldHp(row.item_data) : null;
-}
-
-/** True when an equipped weapon row carries `hands: 2` (dormant until catalog data has `hands`). */
-export function equippedTwoHanded(items: ReadonlyArray<{ item_category: string; equipped: number; item_data: string }>): boolean {
-  return items.some(i => {
-    if ((i.item_category !== 'weapon' && i.item_category !== 'weapons') || i.equipped !== 1) return false;
-    const parsed = parseItemData(i.item_data);
-    return typeof parsed === 'object' && parsed !== null && (parsed as Record<string, unknown>).hands === 2;
-  });
 }

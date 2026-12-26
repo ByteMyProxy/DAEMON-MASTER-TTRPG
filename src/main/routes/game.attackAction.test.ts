@@ -54,7 +54,7 @@ async function scene(stats: object = {}, npcStats: object = { REF: 8, DEX: 6 }) 
   const [player, npc] = ['player', 'npc'].map((k) => e.combatants.find((x) => x.kind === k)!.id);
   const base = { campaign_id: id, encounter_id: e.id, attacker_id: player, target_id: npc };
   const shot = (row: string, more: object = {}) => post('/api/game/attack', { ...base, attack_kind: 'ranged', weapon_inventory_id: row, distance: atDv(13), ...more });
-  const hit = (row: string, more: object = {}) => post('/api/game/attack', { ...base, attack_kind: 'melee', weapon_inventory_id: row, ...more });
+  const hit = (row: string, more: object = {}) => post('/api/game/attack', { ...base, attack_kind: 'melee', in_reach: true, weapon_inventory_id: row, ...more });
   const theirs = (more: object = {}) => post('/api/game/attack', {
     ...base, attacker_id: npc, target_id: player, attack_kind: 'ranged', weapon_name: 'Quick Pistol', distance: atDv(13), ...more,
   });

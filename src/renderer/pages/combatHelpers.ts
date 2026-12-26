@@ -2,8 +2,9 @@
  * Pure CombatPage helpers (no React), so the page logic is testable without a component harness.
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
+import { isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import {
-  brawlingDamageDice, hasCyberarm, injuryEffectActive, martialArtsDamageDice, parseTreatmentOptions,
+  hasCyberarm, injuryEffectActive, parseTreatmentOptions,
   stabilizationDv, woundState,
   npcWeaponKind, usesRange,
 } from '@shared/combat/rules';
@@ -126,17 +127,13 @@ export function attackKindOptions(
 }
 
 /**
- * BODY-based damage for Brawling / Martial Arts (null for weapon attacks). BODY with its implants (#487) and the
+ * BODY-based damage for Brawling / Martial Arts, as the server rolls it (#520; null for weapon attacks and without a BODY). BODY with its implants (#487) and the
  * Cyberarm (#317) come from the combat status; the sheet's natural BODY and stored list until it is there.
  */
 export function bodyDamageDice(
   kind: AttackKind, character: CyberpunkCharacter, status?: Pick<CombatStatus, 'effective_stats' | 'cyberarm'> | null,
 ): string | null {
-  const own = status?.effective_stats?.BODY ?? character.stats?.BODY;
-  const body = typeof own === 'number' ? own : Number.NaN;
-  if (kind === 'brawling') return brawlingDamageDice(body, status?.cyberarm ?? hasCyberarm(character));
-  if (kind === 'martial_arts') return martialArtsDamageDice(body);
-  return null;
+  return unarmedDice(kind, status?.effective_stats?.BODY ?? character.stats?.BODY, status?.cyberarm ?? hasCyberarm(character));
 }
 
 export function hasActiveCrackedSkull(injuries: readonly ActiveCriticalInjury[]): boolean {
@@ -283,8 +280,11 @@ export interface AttackRequestInput {
   attackerId: string;
   targetId: string;
   kind: AttackKind;
+  /** Of a weapon; the server works out the dice of an unarmed attack itself (#520). */
   damage: string;
   location: 'head' | 'body';
+  /** #520: an NPC with a Cyberarm; sent for Brawling only. */
+  cyberarm?: boolean;
   /** Ranged only: one of RANGED_WEAPON_SKILLS. */
   weaponSkill?: string;
   /** Ranged and thrown (#519): m/yds to the target; the server reads the DV from the range table. */
@@ -313,7 +313,6 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
     encounter_id: i.encounterId,
     attacker_id: i.attackerId,
     target_id: i.targetId,
-    weapon_damage: i.damage,
     location: i.location,
     attack_kind: i.kind,
   };
@@ -325,7 +324,10 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
     body.distance = i.distance;
     body.dodge = i.dodge === true;
   }
-  if (npcWeaponKind(i.kind) !== null) {
+  if (!usesRange(i.kind)) body.in_reach = true; // the form attacks only a target within reach (#520)
+  if (i.kind === 'brawling' && i.cyberarm) body.cyberarm = true;
+  if (!isUnarmed(i.kind)) {
+    body.weapon_damage = i.damage;
     if (i.weaponInventoryId !== undefined) body.weapon_inventory_id = i.weaponInventoryId;
     if (i.weaponName !== undefined) body.weapon_name = i.weaponName;
   }

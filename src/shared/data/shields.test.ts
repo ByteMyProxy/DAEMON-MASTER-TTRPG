@@ -1,6 +1,6 @@
 // Issue #286 (plan: .omc/02_plans/resolved/issue-286.md, Phase 1). Rules: Core Rulebook p.723, p.725.
 import { describe, it, expect } from 'vitest';
-import { isShield, shieldHp, equippedTwoHanded } from './shields.js';
+import { isShield, shieldHp } from './shields.js';
 
 describe('isShield', () => {
   it('is true for an armor row with hp and no sp', () => {
@@ -46,14 +46,5 @@ describe('shieldHp', () => {
   it('returns null for a non-shield or malformed item_data', () => {
     expect(shieldHp('{"sp":11}')).toBeNull();
     expect(shieldHp('not json')).toBeNull();
-  });
-});
-
-describe('equippedTwoHanded', () => {
-  it('is true only for an equipped weapon row with hands === 2', () => {
-    expect(equippedTwoHanded([{ item_category: 'weapons', equipped: 1, item_data: '{"hands":2}' }])).toBe(true);
-    expect(equippedTwoHanded([{ item_category: 'weapons', equipped: 0, item_data: '{"hands":2}' }])).toBe(false);
-    expect(equippedTwoHanded([{ item_category: 'weapon', equipped: 1, item_data: '{"hands":2}' }])).toBe(true);
-    expect(equippedTwoHanded([{ item_category: 'weapons', equipped: 1, item_data: '{"name":"Knife"}' }])).toBe(false);
   });
 });

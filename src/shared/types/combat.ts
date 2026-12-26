@@ -96,6 +96,8 @@ export interface CombatResult {
   coated_with?: string;
   /** #497: the weapon is out of the attacker's hands now, or the grenade in `ammo` is used up. */
   thrown?: true;
+  /** #520: the dice of an unarmed attack, by the attacker's BODY. */
+  damage_dice?: string;
   /** #553: the round a built-in gun fired, also on a miss. `gm`: it does more than the server works out. */
   ammo?: { name: string; gm?: true };
   /** #519: the entry of the range table a ranged attack was made on (`dv`: what a target that does not dodge defends with). */
@@ -259,6 +261,8 @@ export interface InventoryWeaponStatus {
   /** #553: a gun with a single round: what is in it, or that nothing is. */
   loaded?: string;
   empty?: true;
+  /** #520: why it cannot be used now (`CLOSE_ERRORS`): not enough free hands, or its arm is busy. */
+  hands_problem?: string;
   /** Of an empty one: the owned rounds that fit, one row per ammunition. */
   loads?: { item_id: string; name: string }[];
 }

@@ -1,17 +1,19 @@
 // @vitest-environment jsdom
 // #481: fashion bought at creation shows on the Gear tab; the sell button shows what the whole row pays.
-import { it, expect, afterEach } from 'vitest';
+import { it, expect, afterEach, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GearTab } from './GearTab';
 import { useInventoryStore } from '@/state/inventoryStore';
+import { useCombatStore } from '@/state/combatStore';
+import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const container = document.createElement('div');
-const root = createRoot(container);
-afterEach(() => { act(() => { root.unmount(); }); });
+let root = createRoot(container);
+afterEach(() => { act(() => { root.unmount(); }); root = createRoot(container); });
 
 it('lists a fashion row and prices a stack as a whole', async () => {
   const row = { character_id: 'c', item_data: '{}', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null };
@@ -26,4 +28,22 @@ it('lists a fashion row and prices a stack as a whole', async () => {
   await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
   expect(container.textContent).toContain('[EXAMPLE] Coat');
   expect([...container.querySelectorAll('button')].map((b) => b.textContent)).toContain('60eb');
+});
+
+it('an equip warns about hands and reads the combat status of this character again (#520)', async () => {
+  const fetchStatus = vi.fn(async () => undefined);
+  const setEquipped = vi.fn(async () => ['two_handed_weapon']);
+  const row = { character_id: 'c', item_data: '{}', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, quantity: 1, purchase_price: null };
+  useInventoryStore.setState({ items: [{ ...row, id: '1', item_key: 'weapons:[EXAMPLE] pole', item_name: '[EXAMPLE] Pole', item_category: 'weapons' }], fetchInventory: async () => {}, setEquipped } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  const equip = () => act(async () => { [...container.querySelectorAll('button')].find((b) => /equip/i.test(b.textContent ?? '') || /equip/i.test(b.title))!.click(); });
+  useCombatStore.setState({ status: { inventory_character_id: 'someone else' }, statusFor: 'camp', fetchStatus } as never);
+  await equip();
+  expect(setEquipped).toHaveBeenCalledWith('c', '1', true, undefined);
+  expect(container.textContent).toContain(TWO_HANDED_WARNING);
+  expect(fetchStatus).not.toHaveBeenCalled();
+  useCombatStore.setState({ status: { inventory_character_id: 'c' } } as never);
+  await equip();
+  expect(fetchStatus).toHaveBeenCalledWith('camp');
 });

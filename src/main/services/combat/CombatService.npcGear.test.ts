@@ -114,7 +114,7 @@ async function rejection(p: Promise<unknown>): Promise<Error> {
 }
 
 const QUALITY_TERM = { source: 'quality', label: 'Excellent Quality', value: 1 };
-const HANDGUN = { stats: { REF: 6, DEX: 6 }, skills: { Handgun: 4, 'Melee Weapon': 4, Brawling: 4 } };
+const HANDGUN = { stats: { REF: 6, DEX: 6, BODY: 4 }, skills: { Handgun: 4, 'Melee Weapon': 4, Brawling: 4 } };
 const weaponsOf = (campaignId: string, encounterId: string, id: string) => encounters.getCombatant(campaignId, encounterId, id).weapons!;
 
 describe('STATs lowered for an hour (#580, Core PDF p.369)', () => {
@@ -146,7 +146,7 @@ describe('NPC weapon quality (#649)', () => {
     const target = ganger(id, { name: '[EXAMPLE] Target', stats: { REF: 5, DEX: 8 } });
     const shot = await service.resolveAttack(id, req(enc, npc.id, target.id, { ...atRange(20) }), seq([5]));
     expect(shot.attack).toMatchObject({ rollResult: 16, applied_modifiers: [QUALITY_TERM] });
-    const punch = await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'brawling' }), seq([9, 5]));
+    const punch = await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'brawling', weaponDamage: undefined }), seq([9, 5]));
     expect(punch.attack.applied_modifiers).toEqual([]);
     const blade = await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([9, 5]));
     expect(blade.attack.applied_modifiers).toEqual([]);
@@ -176,7 +176,7 @@ describe('NPC weapon quality (#649)', () => {
     expect(refused).toMatchObject({ statusCode: 409, message: WEAPON_ERRORS.JAMMED });
     // the other weapon and unarmed attacks still work (defender 9, attacker 5)
     await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([9, 5]));
-    await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'brawling' }), seq([9, 5]));
+    await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'brawling', weaponDamage: undefined }), seq([9, 5]));
 
     encounters.clearNpcJam(id, npc.id, 'ranged');
     // a natural 1 that still hits: 8 vs DV 5, damage 2 + 3
@@ -191,7 +191,7 @@ describe('NPC weapon quality (#649)', () => {
     const plain = ganger(id, HANDGUN);
     expect(await service.resolveAttack(id, req(enc, plain.id, player.id), seq([1, 3]))).not.toHaveProperty('weapon_jammed');
     const poor = ganger(id, { ...HANDGUN, weapon_quality: { ranged: 'poor', melee: 'poor' } });
-    await service.resolveAttack(id, req(enc, poor.id, player.id, { attackKind: 'brawling' }), seq([9, 1, 3]));
+    await service.resolveAttack(id, req(enc, poor.id, player.id, { attackKind: 'brawling', weaponDamage: undefined }), seq([9, 1, 3]));
     expect(weaponsOf(id, enc, poor.id)).toMatchObject({ ranged: { jammed: false }, melee: { jammed: false } });
   });
 

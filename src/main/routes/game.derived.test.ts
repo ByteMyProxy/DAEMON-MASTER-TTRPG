@@ -196,7 +196,7 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     expect(missing.body).toEqual({ error: WEAPON_ERRORS.REQUIRED });
 
     const brawl = await request(app).post('/api/game/attack')
-      .send({ ...base, attack_kind: 'brawling', weapon_damage: '1d6', weapon_inventory_id: pistol });
+      .send({ ...base, attack_kind: 'brawling', in_reach: true, weapon_inventory_id: pistol });
     expect(brawl.status).toBe(400);
     expect(brawl.body).toEqual({ error: WEAPON_ERRORS.UNARMED });
 
@@ -213,7 +213,7 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
       expect(refused.body).toEqual({ error: 'Invalid modifiers' });
     }
 
-    const melee = await request(app).post('/api/game/attack').send({ ...base, weapon_inventory_id: pistol, attack_kind: 'melee' });
+    const melee = await request(app).post('/api/game/attack').send({ ...base, weapon_inventory_id: pistol, attack_kind: 'melee', in_reach: true });
     expect(melee.status).toBe(400);
     expect(melee.body).toEqual({ error: WEAPON_ERRORS.MISMATCH });
   });
@@ -227,7 +227,7 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     const npcRow = () => db.getDatabase().prepare('SELECT * FROM encounter_combatants WHERE id = ?').get(npcId);
     const npcBefore = npcRow();
     for (const body of [
-      { attack_kind: 'melee' }, { attack_kind: 'melee', weapon_damage: '6d6' },
+      { attack_kind: 'melee', in_reach: true }, { attack_kind: 'melee', in_reach: true, weapon_damage: '6d6' },
       { attack_kind: 'ranged', weapon_skill: 'Handgun', distance: atDv(15), weapon_type: 'Pistol' },
       { attack_kind: 'ranged', weapon_skill: 'Handgun', distance: atDv(15), weapon_type: 'Pistol', weapon_damage: '6d6' },
     ]) {
@@ -243,7 +243,7 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     expect(row.damage_missing).toBe(true);
     expect(row).not.toHaveProperty('damage');
 
-    const brawl = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'brawling', weapon_damage: '2d6' });
+    const brawl = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'brawling', in_reach: true });
     expect(brawl.status).toBe(200);
   });
 
@@ -292,7 +292,7 @@ describe('POST /api/game/attack with a resolved exotic (#475)', () => {
     const otherSkill = await request(app).post('/api/game/attack').send({ ...base, weapon_skill: 'Archery' });
     expect(otherSkill.body).toEqual({ error: WEAPON_ERRORS.MISMATCH });
 
-    const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee' });
+    const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee', in_reach: true });
     expect(melee.status).toBe(400);
     expect(melee.body).toEqual({ error: 'Weapon does not match the attack' });
   });
@@ -303,7 +303,7 @@ describe('POST /api/game/attack with a resolved exotic (#475)', () => {
     const knife = insertRow(characterId!, 'weapons', { name: GLOW_KNIFE.name });
     const base = { campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, weapon_inventory_id: knife };
 
-    const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee' });
+    const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee', in_reach: true });
     expect(melee.status).toBe(200);
     expect(melee.body.attack).toMatchObject({ stat: 7 }); // DEX
     const ranged = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'ranged', distance: atDv(15), weapon_type: 'Pistol' });
