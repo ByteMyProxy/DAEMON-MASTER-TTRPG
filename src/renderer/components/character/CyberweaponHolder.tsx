@@ -1,3 +1,4 @@
+import { sideSuffix } from '@shared/data/cyberwareMounts';
 import { useMemo, useState } from 'react';
 import { coatedWith, fitsHolder, heldIn, holdsCategory, type CyberwareHolds } from '@shared/data/cyberweapon';
 import { getAmmunition, getArmor, getGear, getWeapons } from '@shared/data/GameDataLoader';
@@ -65,7 +66,7 @@ export function CyberweaponHolder({ state, items, disabled, onChange }: Cyberwea
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
         <span>
-          {state.name}{state.side ? ` (${state.side})` : ''}: {held ? held.item_name : text.empty}
+          {state.name}{sideSuffix(state.side)}: {held ? held.item_name : text.empty}
           {state.working ? '' : ' (not working)'}
         </span>
         {held && vial && (

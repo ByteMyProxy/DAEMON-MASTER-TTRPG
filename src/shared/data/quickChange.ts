@@ -8,6 +8,7 @@
  *   of the arm. A deck built into it carries the link in place of `in_cyberarm`.
  */
 import { uninstallCascade, type CyberwareInstallRules, type CyberwareLookup, type CyberwareState, type Side } from './cyberwareInstall.js';
+import { isSide } from './cyberwareMounts.js';
 import { limbKindOf } from './cyberwarePrereqs.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
@@ -35,7 +36,7 @@ export function readLooseArm(itemData: unknown): LooseArm | null {
   const link = asObject(ownValue(asObject(itemData), LOOSE_ARM_KEY));
   const arm = ownValue(link, 'arm');
   const side = ownValue(link, 'side');
-  return typeof arm === 'string' && arm !== '' && arm.length <= 100 && (side === 'left' || side === 'right') ? { arm, side } : null;
+  return typeof arm === 'string' && arm !== '' && arm.length <= 100 && isSide(side) ? { arm, side } : null;
 }
 
 /** Whether the Humanity Loss of this piece was taken before: marked, with an install record, or installed at creation (`active`). */

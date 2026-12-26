@@ -1,3 +1,4 @@
+import { MOUNT_ERRORS, sideText } from '../../../shared/data/cyberwareMounts.js';
 import { v4 as uuidv4 } from 'uuid';
 import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
 import { SPEEDWARE_LIMIT_TEXT, type Speedware } from '../../../shared/data/speedware.js';
@@ -34,7 +35,7 @@ import {
   REPLACEMENT_ERRORS, isMedicalGradeRow, lostPartHasSide, readCyberwareCondition,
 } from '../../../shared/data/cyberwareCondition.js';
 import {
-  cachedCyberwareLookup, readCyberware, uninstallCascade, validateInstall,
+  cachedCyberwareLookup, readCyberware, uninstallBlock, uninstallCascade, validateInstall,
   type CyberwareRowInput, type InstallError, type InstallOptions, type Side,
 } from '../../../shared/data/cyberwareInstall.js';
 import { safeNumber } from '../../../shared/utils/math.js';
@@ -103,6 +104,7 @@ const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
   injury_active: 'Treat the Critical Injury first',
   location_full: LOCATION_FULL_TEXT,
   speedware_limit: SPEEDWARE_LIMIT_TEXT,
+  mount_missing: MOUNT_ERRORS.MISSING,
 };
 
 /** The catalog program an inventory row resolves to, by its key only (S2: never by name; an `unpriced:` key never resolves). */
@@ -577,7 +579,7 @@ export class InventoryService {
    * When equipping armor, auto-unequips any existing armor that covers the same slot.
    * Shields (#286) go to slot 'shield' (at most one equipped) and never evict or get evicted by head/body armor.
    */
-  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'left' | 'right' | 'shield'): { equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] } {
+  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'shield' | Side): { equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] } {
     // SEC: ownership check — item must belong to this character
     const item = this.db.getDatabase()
       .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
@@ -1447,6 +1449,8 @@ export class InventoryService {
         return { uninstalled: [] };
       }
       const states = this.cyberwareStates(characterId);
+      const block = uninstallBlock(states, inventoryId); // #554
+      if (block) throw new ValidationError(block);
       const ids = uninstallCascade(states, inventoryId);
       const side = states.find((s) => s.id === inventoryId)?.side ?? null;
       const link: LooseArm | null = side !== null && comesOffWhole(states, inventoryId) ? { arm: inventoryId, side } : null;
@@ -1975,7 +1979,7 @@ export class InventoryService {
     return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable }) => {
       const own = row.item_category === 'cyberware';
       const facts = own ? this.cyberweaponFacts(implant!.rules.cyberweapon!) : this.weaponFacts(row);
-      const where = [own ? null : implant?.name, implant?.side].filter(Boolean).join(', ');
+      const where = [own ? null : implant?.name, implant?.side && sideText(implant.side)].filter(Boolean).join(', ');
       const coat = own ? coatedWith(row.item_data) : null;
       const round = own && implant!.rules.holds?.what === 'round' ? this.roundIn(characterId, row.id) ?? null : undefined;
       const out: InventoryWeaponStatus = {

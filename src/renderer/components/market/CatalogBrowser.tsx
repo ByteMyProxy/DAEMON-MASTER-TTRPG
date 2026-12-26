@@ -1,3 +1,4 @@
+import { sideShort, sideSuffix } from '@shared/data/cyberwareMounts';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Heart, ExternalLink, Search, ShoppingCart } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -13,7 +14,7 @@ import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { armorSections } from './armorSections';
 import { initialFoundationStep } from './initialFoundation';
 import { canAddPair } from './pairedAdd';
-import { PURCHASEABLE_CATEGORIES, buildCatalogEntries, ownedCopies, snapshotCategories, type CatalogEntry } from './marketCatalog';
+import { PURCHASEABLE_CATEGORIES, buildCatalogEntries, ownedCopies, ownedLimit, snapshotCategories, type CatalogEntry } from './marketCatalog';
 import { useCatalogStore } from '@/state/catalogStore';
 import { catalogAvailability } from '@/components/catalog/catalogAvailability';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
@@ -149,12 +150,13 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   // A4: respect max_per_character for paired items (e.g. Cybereye max=2).
   // Only items with an explicit limit become INSTALLED; others always allow CART.
   const ownedCount = ownedCopies(inventoryItems, entry.itemKey);
-  const isOwned = entry.max_per_character !== undefined && ownedCount >= entry.max_per_character;
+  const limit = ownedLimit(entry, inventoryItems, lookup);
+  const isOwned = limit !== undefined && ownedCount >= limit;
 
   // Paired cyberware (one per eye/leg) is sold as a two-copy pair at the per-copy price (#288).
   const isPaired = entry.category === 'cyberware' && entry.paired === true;
   // A pair is two copies: never offer it when only one more copy fits under the limit.
-  const pairBlocked = isPaired && !isOwned && !canAddPair(ownedCount, entry.max_per_character);
+  const pairBlocked = isPaired && !isOwned && !canAddPair(ownedCount, limit);
 
   const variant = isOwned ? 'default' : affordVariant(entry.cost, remaining);
 
@@ -234,7 +236,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
             </Button>
           ) : pairBlocked ? (
             // Disabled buttons ignore pointer events, so the tooltip sits on a wrapper.
-            <span title={`A pair would exceed the limit of ${entry.max_per_character} per character`} onClick={(e) => e.stopPropagation()}>
+            <span title={`A pair would exceed the limit of ${limit} per character`} onClick={(e) => e.stopPropagation()}>
               <Button
                 variant="outline"
                 size="sm"
@@ -465,10 +467,6 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
 
   // Foundation detail panel state: same counters as the sidebar and the Cyberware tab (#288)
   const foundationSlots = selectedFoundation ? foundationSlotSummary(cyberwareStates, selectedFoundation, lookup) : [];
-  const foundationSlotInfo = foundationSlots.length === 1 ? foundationSlots[0] : null;
-  const foundationSlotInfoLeft = foundationSlots.find((s) => s.side === 'left') ?? null;
-  const foundationSlotInfoRight = foundationSlots.find((s) => s.side === 'right') ?? null;
-  const foundationIsPaired = foundationSlotInfoLeft !== null && foundationSlotInfoRight !== null;
   const foundationOwnedCount = selectedFoundation
     ? inventoryItems.filter((i) => i.item_category === 'cyberware'
       && i.item_name.toLowerCase() === selectedFoundation.toLowerCase()).length
@@ -497,15 +495,15 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
               <>
                 {foundations.flatMap((foundationName) => {
                   const entries = foundationSlotSummary(cyberwareStates, foundationName, lookup);
-                  if (entries.length === 2) {
-                    // Sided foundation (Cybereye, Cyberarm, Cyberleg): one sub-item per side
+                  if (entries[0].side !== null) {
+                    // Sided foundation (Cybereye, Cyberarm, Cyberleg): one sub-item per place (more with a mount, #554)
                     return entries.map((entry) => {
                       // A valid installed instance on that side (not merely owned)
                       const isOwnedThisSide = entry.installed;
                       return (
                         <FoundationSubItem
                           key={entry.key}
-                          name={`${foundationName} (${entry.side})`}
+                          name={`${foundationName}${sideSuffix(entry.side)}`}
                           usedSlots={entry.used}
                           totalSlots={entry.capacity}
                           isOwned={isOwnedThisSide}
@@ -591,17 +589,9 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
             <div className="flex items-center justify-between mb-2 pb-2 border-b border-border">
               <h4 className="text-sm font-semibold text-text font-mono">
                 {selectedFoundation}
-                {foundationIsPaired && foundationSlotInfoLeft && foundationSlotInfoRight ? (
-                  <span className="ml-2 text-xs text-text-muted font-mono">
-                    L: {foundationSlotInfoLeft.used}/{foundationSlotInfoLeft.capacity}
-                    {' · '}
-                    R: {foundationSlotInfoRight.used}/{foundationSlotInfoRight.capacity}
-                  </span>
-                ) : foundationSlotInfo ? (
-                  <span className="ml-2 text-xs text-text-muted font-mono">
-                    {foundationSlotInfo.used} / {foundationSlotInfo.capacity} Slots
-                  </span>
-                ) : null}
+                <span className="ml-2 text-xs text-text-muted font-mono">
+                  {foundationSlots.map((s) => (s.side === null ? `${s.used} / ${s.capacity} Slots` : `${sideShort(s.side)}: ${s.used}/${s.capacity}`)).join(' · ')}
+                </span>
               </h4>
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-text-muted">Install:</span>

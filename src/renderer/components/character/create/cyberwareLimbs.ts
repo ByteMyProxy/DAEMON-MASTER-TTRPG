@@ -38,8 +38,9 @@ function isEntry(c: Entry): c is CharacterCyberware {
 }
 
 /** Option slots a foundation block shows: the catalog value, else the `FOUNDATION_SLOTS` fallback (clamped for display). */
-export function blockCapacity(lookup: CyberwareLookup, foundationName: string): number {
-  return clampSlotCount(foundationCapacity(lookup(foundationName) ?? { name: foundationName }));
+export function blockCapacity(lookup: CyberwareLookup, foundationName: string, children: readonly CharacterCyberware[] = []): number {
+  const extra = children.reduce((sum, c) => sum + (lookup(c.name)?.extra_slots ?? 0), 0); // #554: a Sensor Array in it
+  return clampSlotCount(foundationCapacity(lookup(foundationName) ?? { name: foundationName }) + extra);
 }
 
 /** Slots an option takes in its host (derived rules; a catalog miss costs 1). */

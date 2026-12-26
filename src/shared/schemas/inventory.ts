@@ -1,6 +1,7 @@
 import Ajv from 'ajv';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 import { AMMO_TYPES } from '../data/catalogGuards.js';
+import { SIDES } from '../data/cyberwareMounts.js';
 
 // SEC: UUID pattern for validating itemKey UUIDs in request bodies
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
@@ -79,10 +80,10 @@ export const EquipSchema = {
   required: ['equipped'] as const,
   properties: {
     equipped: { type: 'boolean' as const },
-    // Optional: caller-specified slot. Armor: 'head' | 'body' | 'set'. Shields: 'shield'. Cyberware: 'left' | 'right'.
+    // Optional: caller-specified slot. Armor: 'head' | 'body' | 'set'. Shields: 'shield'. Cyberware: a side.
     // Not used to place the item when equipped=false, but a bad value ('shield' on a non-shield,
-    // a non left/right value on cyberware) is rejected on unequip too.
-    slot: { type: 'string' as const, enum: ['head', 'body', 'set', 'left', 'right', 'shield'] as const },
+    // a non-side value on cyberware) is rejected on unequip too.
+    slot: { type: 'string' as const, enum: ['head', 'body', 'set', 'shield', ...SIDES] },
   },
   additionalProperties: false,
 };
@@ -92,7 +93,7 @@ export const EquipSchema = {
 export const CyberwareInstallSchema = {
   type: 'object' as const,
   properties: {
-    side: { type: 'string' as const, enum: ['left', 'right'] as const },
+    side: { type: 'string' as const, enum: SIDES },
     // #477: the chosen host foundation for an item with more than one possible host (canonical match server-side).
     host: { type: 'string' as const, minLength: 1, maxLength: 200 },
   },
@@ -103,7 +104,7 @@ export const CyberwareInstallSchema = {
 export const CyberwareHlRollSchema = {
   type: 'object' as const,
   properties: {
-    side: { type: 'string' as const, enum: ['left', 'right'] as const },
+    side: { type: 'string' as const, enum: SIDES },
     host: { type: 'string' as const, minLength: 1, maxLength: 200 },
   },
   additionalProperties: false,

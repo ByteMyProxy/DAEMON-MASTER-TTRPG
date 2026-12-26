@@ -234,3 +234,13 @@ describe('seed round trip', () => {
     expect(by('c').inactiveReason).toBeUndefined();
   });
 });
+
+it('an array adds its slots to the block it is in and takes none (#554)', () => {
+  const SUITE = row({ name: 'Cyberaudio Suite', type: 'cyberaudio', foundational: true, slots_provided: 3 });
+  const ARRAY = row({ name: '[EXAMPLE] Array', type: 'borgware', requires: 'Cyberaudio Suite',
+    description: '[EXAMPLE] Whoever wears it can install 5 additional Cyberaudio Options, and it does not take up a Cyberaudio Option Slot.' });
+  const look = makeCyberwareLookup([SUITE, ARRAY]);
+  const child = { name: ARRAY.name, installed_in: SUITE.name } as unknown as CharacterCyberware;
+  expect([blockCapacity(look, SUITE.name), blockCapacity(look, SUITE.name, [child]), optionCost(look, ARRAY.name)]).toEqual([3, 8, 0]);
+  expect(optionsFor(SUITE.name, [SUITE, ARRAY], look)).toEqual([ARRAY]);
+});
