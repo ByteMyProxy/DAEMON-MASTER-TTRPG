@@ -5,6 +5,7 @@
  */
 import { meaningNameKey, type MedicalServiceRow, type TraumaServiceRow } from '../types/gamedata.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { readFence, withoutFences } from '../utils/chatFence.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 
 export const TRAUMA_ERRORS = Object.freeze({
@@ -15,39 +16,17 @@ export const TRAUMA_ERRORS = Object.freeze({
   NO_CHARACTER: 'This campaign has no character with an inventory. Assign the character again.',
 });
 
-const OPEN = '<!--HUMANITY_LOSS';
-const CLOSE = 'HUMANITY_LOSS-->';
+const FENCE = 'HUMANITY_LOSS';
 const EVENT_MAX = 200;
 
-/** The event of the first valid `HUMANITY_LOSS` fence, null without one. Linear in the text. */
-export function readHumanityLossFence(text: string): string | null {
-  let pos = 0;
-  for (;;) {
-    const start = text.indexOf(OPEN, pos);
-    const end = start === -1 ? -1 : text.indexOf(CLOSE, start + OPEN.length);
-    if (end === -1) return null;
-    pos = end + CLOSE.length;
-    try {
-      const event = ownValue(asObject(JSON.parse(text.slice(start + OPEN.length, end))), 'event');
-      if (typeof event !== 'string' || event.length > EVENT_MAX) continue;
-      const shown = capCodePoints(stripInvisible(event.replace(/\s/g, ' ')).replace(/\s+/g, ' ').trim(), EVENT_MAX);
-      if (shown !== '') return shown;
-    } catch { /* the next fence */ }
-  }
-}
+/** The event of the first valid `HUMANITY_LOSS` fence, null without one. */
+export const readHumanityLossFence = (text: string): string | null => readFence(text, FENCE, (block) => {
+  const event = ownValue(block, 'event');
+  if (typeof event !== 'string' || event.length > EVENT_MAX) return null;
+  return capCodePoints(stripInvisible(event.replace(/\s/g, ' ')).replace(/\s+/g, ' ').trim(), EVENT_MAX) || null;
+});
 
-/** The text without its fences, an unreadable one too. Linear in the text. */
-export function withoutHumanityLossFences(text: string): string {
-  let out = '';
-  let pos = 0;
-  for (;;) {
-    const start = text.indexOf(OPEN, pos);
-    const end = start === -1 ? -1 : text.indexOf(CLOSE, start + OPEN.length);
-    if (end === -1) return (out + text.slice(pos)).trim();
-    out += text.slice(pos, start);
-    pos = end + CLOSE.length;
-  }
-}
+export const withoutHumanityLossFences = (text: string): string => withoutFences(text, FENCE);
 
 export function traumaRow(rows: readonly MedicalServiceRow[], event: string): TraumaServiceRow | undefined {
   const key = meaningNameKey(event);

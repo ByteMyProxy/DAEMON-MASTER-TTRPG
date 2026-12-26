@@ -3,7 +3,8 @@ import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import type { TherapyOrder } from '@shared/rules/therapy';
 import type { SculptOrder } from '@shared/rules/bodysculpt';
-import type { HlInstallSummary, HlRollResult, SculptResult, TherapyResult } from '@shared/types/humanity';
+import type { SurgeryOrder } from '@shared/rules/surgery';
+import type { HlRollResult, InstallResult, SculptResult, TherapyResult } from '@shared/types/humanity';
 
 export interface InventoryItem {
   id: string;
@@ -81,7 +82,7 @@ interface InventoryState {
   /** Server-held Humanity Loss roll before install (#292); the server keeps it until install or expiry. */
   hlRoll: (characterId: string, inventoryId: string, side?: Side, host?: string) => Promise<HlRollResult>;
   /** Server-validated cyberware install (#288) with the Humanity Loss the server rolled (#292, #546); refetches the inventory afterwards. */
-  installCyberware: (characterId: string, inventoryId: string, side?: Side, host?: string) => Promise<HlInstallSummary>;
+  installCyberware: (characterId: string, inventoryId: string, side?: Side, host?: string, order?: SurgeryOrder) => Promise<InstallResult>;
   /** #550: the Skill a Skill Chip was made for, chosen once; refetches the inventory afterwards. */
   nameSkillChip: (characterId: string, inventoryId: string, skill: string) => Promise<void>;
   /** #552: puts an owned item into an implant, takes it out, or applies the vial in it. */
@@ -272,13 +273,13 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     }
   },
 
-  installCyberware: async (characterId: string, inventoryId: string, side?: Side, host?: string) => {
-    let res: { installed: InventoryItem; humanity: HlInstallSummary };
+  installCyberware: async (characterId: string, inventoryId: string, side?: Side, host?: string, order?: SurgeryOrder) => {
+    let res: InstallResult;
     try {
-      const body: { side?: Side; host?: string } = {};
+      const body: { side?: Side; host?: string } & Partial<SurgeryOrder> = { ...order };
       if (side) body.side = side;
       if (host !== undefined) body.host = host;
-      res = await apiClient.post<{ installed: InventoryItem; humanity: HlInstallSummary }>(
+      res = await apiClient.post<InstallResult>(
         `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/install`,
         body
       );
@@ -287,7 +288,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
       throw err;
     }
     await reread(characterId);
-    return res.humanity;
+    return res;
   },
 
   nameSkillChip: async (characterId: string, inventoryId: string, skill: string) => {

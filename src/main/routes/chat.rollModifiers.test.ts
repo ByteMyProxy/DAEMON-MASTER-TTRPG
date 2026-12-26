@@ -227,6 +227,7 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
       ['When something happens to the character that matches an entry of [WORLD STATE].humanity_events', 'Show its weight once.'],
       ['[WORLD STATE].bodysculpting (when present)', 'its price and Humanity Loss are already applied.'],
       ['[WORLD STATE].character.cyberpsychosis (when present)', 'Humanity is never a state_mutations field.'],
+      ['When the player wants cyberware from a dead body in the scene', 'for the player to enter.'], // #558
     ]) {
       const text = prompt.slice(prompt.indexOf(from), prompt.indexOf(to) + to.length);
       expect(text.startsWith(from) && text.length > 200).toBe(true);

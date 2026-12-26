@@ -1,4 +1,6 @@
 import { sculptOrderProblem, type SculptOrder } from '../../shared/rules/bodysculpt.js';
+import { SURGERY_ERRORS, type SurgeryMethod, type SurgeryOrder } from '../../shared/rules/surgery.js';
+import type { InstallResult } from '../../shared/types/humanity.js';
 import { therapyOrderProblem, type TherapyOrder } from '../../shared/rules/therapy.js';
 import type { Side } from '../../shared/data/cyberwareMounts.js';
 import { Router, Request, Response, NextFunction } from 'express';
@@ -139,15 +141,24 @@ router.post('/:characterId/cyberware/:inventoryId/install', byPlayer, async (req
     if (!validateCyberwareInstall(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareInstall.errors));
     }
-    const { side, host } = req.body as { side?: Side; host?: string };
+    // #558: `method` with the surgeon's numbers, for cyberware whose installation was not in its price
+    const { side, host, method, tech, skill_level } = req.body as { side?: Side; host?: string; method?: SurgeryMethod; tech?: number; skill_level?: number };
+    const order: SurgeryOrder | undefined = method && { method, tech, skill_level };
     const svc = (req as ServiceRequest).services;
-    const injuries = await svc.combatService.injuriesOf(req.params.characterId);
-    // Last await before the install: a run that starts meanwhile is seen.
-    await svc.combatService.assertNoSurgeryInRun(req.params.characterId);
-    const { campaignId, ...result } = await withItsAction(svc, req.params.characterId, req.params.inventoryId, 'install', () =>
-      svc.inventoryService.installCyberware(req.params.characterId, req.params.inventoryId, side, host, injuries));
+    const { characterId, inventoryId } = req.params;
+    const injuries = await svc.combatService.injuriesOf(characterId);
+    await svc.combatService.assertNoSurgeryInRun(characterId);
+    const campaignId = svc.inventoryService.campaignOf(characterId);
+    if (campaignId !== null && !svc.inventoryService.takesAnAction(characterId, inventoryId, 'install')) {
+      res.json(await svc.combatService.installCyberware(campaignId, characterId, inventoryId, { side, host, order }));
+      return;
+    }
+    // In a campaign this way is for an Action only: a surgeon's order never goes along, so a piece that turned into surgery meanwhile is refused
+    if (campaignId !== null && order) throw new ValidationError(SURGERY_ERRORS.NOT_NEEDED);
+    const { campaignId: _campaign, ...result } = await withItsAction(svc, characterId, inventoryId, 'install', () =>
+      svc.inventoryService.installCyberware(characterId, inventoryId, side, host, injuries, order));
     await mirrorSheet(svc, campaignId);
-    res.json(result);
+    res.json({ ...result, hours: 0 } satisfies InstallResult); // an Action, or no campaign to keep time
   } catch (error) { next(error); }
 });
 

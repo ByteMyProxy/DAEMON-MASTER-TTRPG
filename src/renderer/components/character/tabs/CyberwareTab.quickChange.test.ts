@@ -69,14 +69,14 @@ describe('CyberwareTab: changed with an Action', () => {
   it('a loose arm: put on its side, or taken apart after a question; its pieces have no buttons', async () => {
     const loose_arm = { arm: 'a', side: 'left' };
     hlRoll.mockResolvedValue({ needs_choice: false, average: 0 });
-    install.mockResolvedValue({ choice: 'fixed', total: 0 });
+    install.mockResolvedValue({ installed: {}, humanity: { choice: 'fixed', total: 0 }, surgery: null, hours: 0 });
     await show(row('a', 'Cyberarm', 'off', { loose_arm }), row('mm', 'Quick Change Mount', 'off', { loose_arm }), row('ggg', '[EXAMPLE] Gadget', 'off', { loose_arm }),
       row('dddd', '[EXAMPLE] Deck', 'off', { loose_arm }, 'programs'));
     expect(button('Install')).toEqual([]);
     expect(container.textContent?.match(/In the Cyberarm that is off \(left\)/g)).toHaveLength(2);
     expect(button('Sell').map((b) => b.disabled)).toEqual([true]); // it holds a deck
     await click('Put on L (Action)');
-    expect(install).toHaveBeenCalledWith('c', 'a', 'left', undefined);
+    expect(install).toHaveBeenCalledWith('c', 'a', 'left', undefined, undefined);
     await click('Take apart');
     expect(container.textContent).toContain('The cyberdeck in the Cyberarm breaks for good');
     expect(uninstall).not.toHaveBeenCalled();
@@ -96,13 +96,13 @@ describe('CyberwareTab: changed with an Action', () => {
 
   it('a new piece shows the roll and offers nothing but to take it', async () => {
     hlRoll.mockResolvedValue({ needs_choice: true, expr: '7 (2d6)', average: 7, dice: [5, 6], total: 11, expires_at: 'x' });
-    install.mockResolvedValue({ choice: 'roll', total: 11 });
+    install.mockResolvedValue({ installed: {}, humanity: { choice: 'roll', total: 11 }, surgery: null, hours: 4 });
     await show(row('a', 'Neural Link', 'off'));
     await click('Install');
     expect(container.textContent).toContain('Humanity Loss 7 (2d6): 5 + 6 = 11');
     expect(container.textContent).not.toMatch(/average/i);
     expect(install).not.toHaveBeenCalled();
     await click('Install (-11)');
-    expect(install).toHaveBeenCalledWith('c', 'a', undefined, undefined);
+    expect(install).toHaveBeenCalledWith('c', 'a', undefined, undefined, undefined);
   });
 });

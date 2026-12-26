@@ -1,3 +1,4 @@
+import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
@@ -377,6 +378,8 @@ export interface CombatStatus {
   gm_controlled: boolean;
   /** #557: the message whose Humanity Loss was taken last; null without one. */
   trauma_message_id: string | null;
+  /** #558: the body the last cyberware was taken from, and which of its pieces are gone. */
+  harvest: Pick<HarvestRecord, 'message_id' | 'taken'> | null;
   /** #470: the character's weapon rows (at most 100, equipped first; empty without a character row). */
   weapons: InventoryWeaponStatus[];
 }

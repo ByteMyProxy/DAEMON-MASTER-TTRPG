@@ -36,7 +36,7 @@ import {
   stripSessionOutcomeFence,
   parseAllSessionBeatFences,
   stripSessionBeatFences,
-  stripHumanityLossFence,
+  stripOfferFences,
 } from '@/lib/mechanicsDispatcher';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
 import { dispatchCommittedMessage, dispatchedMessageIds, NETRUN_KEYWORDS } from '@/lib/chatDispatch';
@@ -68,8 +68,10 @@ import { useOnboardingStore } from '@/state/onboardingStore';
 import { CHAT_REMINDER, chatReminderVisible } from '@/components/onboarding/featureGate';
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
+import { HarvestPanel } from './HarvestPanel';
 import { HumanityLossButton } from './HumanityLossButton';
 import { GmControlNotice, useGmControlled } from '@/components/character/GmControl';
+import { readHarvestFence } from '@shared/rules/harvest';
 import { readHumanityLossFence } from '@shared/rules/trauma';
 import type { ChatMessage, MechanicsBlock, PlayerRollBlock, RollRequestBlock } from '@shared/types/chat';
 import { usePlayerIpStore } from '@/state/playerIpStore';
@@ -193,7 +195,8 @@ function MessageBubble({
   if (!isPlayer) displayText = stripSessionOutcomeFence(displayText);
   if (!isPlayer) displayText = stripSessionBeatFences(displayText);
   const humanityEvent = isPlayer ? null : readHumanityLossFence(fullContent);
-  if (!isPlayer) displayText = stripHumanityLossFence(displayText);
+  const harvest = isPlayer ? null : readHarvestFence(fullContent);
+  if (!isPlayer) displayText = stripOfferFences(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
   const npcCount = useNpcStore((s) => s.npcs.length);
@@ -240,7 +243,7 @@ function MessageBubble({
               </ReactMarkdown>
             )}
           </div>
-        ) : (!mechanics && !rollRequest && !humanityEvent) ? (
+        ) : (!mechanics && !rollRequest && !humanityEvent && !harvest) ? (
           /* Truly empty GM response — no narrative, no mechanics, no roll request.
              When the raw content was all-fence (NETRUN_ACTION only), the fence has
              already been dispatched; show a dim acknowledgement so the player knows
@@ -289,6 +292,8 @@ function MessageBubble({
         {humanityEvent && (
           <HumanityLossButton campaignId={campaignId} messageId={message.id} event={humanityEvent} newest={newest} />
         )}
+
+        {harvest && <HarvestPanel campaignId={campaignId} messageId={message.id} pieces={harvest} newest={newest} />}
 
         {genArchPayload && (
           <div className="mt-2 flex items-center gap-2 px-3 py-1.5 text-xs border border-neon-cyan/50 text-neon-cyan font-mono bg-void">
@@ -355,7 +360,7 @@ function StreamingBubble({ content }: { content: string }) {
     <div className="flex justify-start mb-3">
       <div className="w-full bg-void border border-border rounded px-3 py-2 text-sm text-text-primary break-words">
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={GM_MARKDOWN_COMPONENTS}>
-          {stripHumanityLossFence(stripGenerateArchitectureFence(content))}
+          {stripOfferFences(stripGenerateArchitectureFence(content))}
         </ReactMarkdown>
         <span className="inline-block w-1.5 h-3.5 bg-neon-cyan ml-0.5 animate-pulse align-middle" />
       </div>

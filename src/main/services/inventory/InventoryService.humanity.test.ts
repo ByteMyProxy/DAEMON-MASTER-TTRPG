@@ -537,10 +537,11 @@ describe('uninstall and Humanity (#292)', () => {
     expect(svc.installCyberware(c, nl).humanity).toMatchObject({ humanity_after: 33, max_after: 38 });
     svc.uninstallCyberware(c, nl);
     expect(humanityOf(c)).toBe(33);
-    expect(() => svc.installCyberware(c, nl)).toThrow('Roll Humanity Loss first');
+    const hospital = () => svc.installCyberware(c, nl, undefined, undefined, undefined, { method: 'hospital' });
+    expect(hospital).toThrow('Roll Humanity Loss first');
     queue = [1, 2];
     expect(svc.rollHumanityLossForInstall(c, nl)).toMatchObject({ dice: [1, 2], total: 3 });
-    expect(svc.installCyberware(c, nl).humanity).toMatchObject({ humanity_before: 33, humanity_after: 30, max_before: 40, max_after: 38 });
+    expect(hospital().humanity).toMatchObject({ humanity_before: 33, humanity_after: 30, max_before: 40, max_after: 38 });
   });
 });
 

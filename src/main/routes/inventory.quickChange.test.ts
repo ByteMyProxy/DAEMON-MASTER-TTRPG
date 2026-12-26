@@ -1,5 +1,7 @@
 // #546: chips and a Cyberarm on a Quick Change Mount go in and out with an Action and pay Humanity Loss once (Core PDF p.113,
 // p.116, p.360, p.366, FAQ p.6). Real app and SQLite; invented [EXAMPLE] rows under the structural names.
+import { SYN_MEDICAL } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { postInstall, SURGEON } from '../services/inventory/__fixtures__/installAverage.js';
 import { describe, it, expect, beforeAll, beforeEach, vi, afterAll } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
@@ -33,7 +35,7 @@ const PROGRAMS = [
 beforeAll(() => {
   const dir = path.join(getDataDir(), 'expansions');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'cyberpunk-red.json'), JSON.stringify({ cyberware: CYBERWARE, programs: PROGRAMS }));
+  fs.writeFileSync(path.join(dir, 'cyberpunk-red.json'), JSON.stringify({ cyberware: CYBERWARE, programs: PROGRAMS, 'medical-services': SYN_MEDICAL }));
   gameDataService.reloadGameData();
 });
 afterAll(() => { vi.restoreAllMocks(); });
@@ -64,7 +66,7 @@ const post = (id: string, what: string, body: object = {}) => request(app).post(
 async function put(id: string, body: object = {}): Promise<number> {
   const roll = await post(id, 'hl-roll', body);
   expect(roll.status, JSON.stringify(roll.body)).toBe(200);
-  const res = await post(id, 'install', body);
+  const res = await postInstall(app, url(id, 'install'), body);
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body.humanity.total as number;
 }
@@ -136,7 +138,7 @@ describe('Humanity Loss is taken once for a chip, every time for other cyberware
     const eye = buy('Cybereye');
     await put(eye, { side: 'left' });
     await out(eye);
-    await refused(eye, 'install', 'Roll Humanity Loss first', { side: 'left' });
+    await refused(eye, 'install', 'Roll Humanity Loss first', { side: 'left', ...SURGEON });
     expect(await put(eye, { side: 'right' })).toBeGreaterThan(0);
   });
 
@@ -232,7 +234,7 @@ describe('a Cyberarm on a Quick Change Mount', () => {
     }
     expect(row(a.deck)).toBeUndefined();
     expect(data(a.lamp)).not.toHaveProperty('installed_on');
-    await refused(a.arm, 'install', 'Roll Humanity Loss first', { side: 'left' }); // surgery again
+    await refused(a.arm, 'install', 'Roll Humanity Loss first', { side: 'left', ...SURGEON }); // surgery again
   });
 
   it('without a working Mount the arm is an ordinary uninstall', async () => {

@@ -44,6 +44,12 @@ import {
 } from '../../../shared/rules/therapy.js';
 import { cleanChange, SCULPT_ERRORS, SCULPT_LABELS, sculptOrderProblem, sculptPrice, sculptRow, type SculptOrder } from '../../../shared/rules/bodysculpt.js';
 import { isGmControlled, withHumanity } from '../../../shared/rules/cyberpsychosis.js';
+import { comesOffFree, HARVEST_ERRORS, isQuickArm, type HarvestPiece } from '../../../shared/rules/harvest.js';
+import {
+  installNeed, installOrderProblem, installRow, SURGERY_ERRORS, surgeonProblem, venueOf, type SurgeryOrder,
+} from '../../../shared/rules/surgery.js';
+import { ACTION_STAT_ERRORS } from '../../../shared/combat/rules.js';
+import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import type { HlDice } from '../../../shared/rules/humanity.js';
 import { readAddictions } from '../../../shared/data/sheetNotes.js';
 import { resolveSkillRoll } from '../rolls/modifierPipeline.js';
@@ -82,7 +88,7 @@ import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
   ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary, ShortedView,
 } from '../../../shared/types/combat.js';
-import type { HlInstallSummary, HlRollResult, HumanityLoss, SculptResult, TherapyResult } from '../../../shared/types/humanity.js';
+import type { HlInstallSummary, HlRollResult, HumanityLoss, SculptResult, SurgeryResult, TherapyResult } from '../../../shared/types/humanity.js';
 
 
 // #288: fixed text per install error code (no item names, forwarded by ValidationError class).
@@ -120,6 +126,9 @@ export const catalogProgramOf = (gameData: GameDataService): ProgramOf => (row) 
   const hit = gameData.getItemByKey(row.item_key);
   return hit?.catalogCategory === 'programs' ? hit.item as unknown as NetrunnerProgram : undefined;
 };
+
+/** The TECH and the terms of the character's own surgery, for the Surgery level they have (#558). */
+export type OwnSurgeon = (level: number) => { tech: number; terms: readonly RollModifier[] };
 
 function assertItemDataCap(json: string): void {
   if (exceedsItemDataCap(json)) {
@@ -482,15 +491,20 @@ export class InventoryService {
         }
       });
       if (lines.length > 0) {
-        const now = new Date().toISOString();
-        const rows = this.insertLines(characterId, lines, now);
-        this.db.getDatabase().prepare(`
-          INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
-          VALUES (?, ?, 'adjustment', 0, ?, 'Received from the GM', ?, ?)
-        `).run(uuidv4(), characterId, this.getBalanceForUpdate(characterId), JSON.stringify(rows.map((r) => r.id)), now);
+        this.receive(characterId, lines, 'Received from the GM');
       }
       return results;
     })();
+  }
+
+  /** Adds items that cost nothing, with their record. Inside the caller's transaction. */
+  private receive(characterId: string, lines: readonly ItemLine[], description: string): void {
+    const now = new Date().toISOString();
+    const rows = this.insertLines(characterId, lines, now);
+    this.db.getDatabase().prepare(`
+      INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
+      VALUES (?, ?, 'adjustment', 0, ?, ?, ?, ?)
+    `).run(uuidv4(), characterId, this.getBalanceForUpdate(characterId), description, JSON.stringify(rows.map((r) => r.id)), now);
   }
 
   private grantLine(req: GrantRequest): ItemLine {
@@ -1350,6 +1364,113 @@ export class InventoryService {
     return { expr: parsed.expr, choice: 'roll', dice: pendingDice(pending.dice), rolled: pending.total, total: pending.total };
   }
 
+  /** The character's own TECH from the sheet, without terms: what a library character operates with. */
+  private ownSurgeon(characterId: string): OwnSurgeon {
+    const tech = ownValue(asObject(this.readCharacterRecord(characterId).data.stats), 'TECH');
+    if (typeof tech !== 'number' || !Number.isInteger(tech) || tech < 1 || tech > 20) throw new ConflictError(ACTION_STAT_ERRORS.TECH_MISSING);
+    return () => ({ tech, terms: [] });
+  }
+
+  /** The Medtech's TECH + Surgery + 1d10 against `dv`, as a function: what can refuse it (no TECH on the sheet) is read now. */
+  private surgeryCheck(characterId: string, order: SurgeryOrder, dv: number, own?: OwnSurgeon): () => NonNullable<SurgeryResult['check']> {
+    const level = order.skill_level!;
+    const { tech, terms } = order.method === 'self' ? (own ?? this.ownSurgeon(characterId))(level) : { tech: order.tech!, terms: [] };
+    return () => ({ ...resolveSkillRoll(tech, level, [...terms], dv, this.rng), stat_name: 'TECH' as const, dv });
+  }
+
+  /** Runs `act` and undoes it, so that whatever it refuses is thrown before a die is rolled. */
+  private rehearse(act: () => void): void {
+    const undo = new Error('undo');
+    try {
+      this.db.getDatabase().transaction(() => { act(); throw undo; })();
+    } catch (err) {
+      if (err !== undo) throw err;
+    }
+  }
+
+  /**
+   * Installs one owned cyberware row. #558 (Core PDF p.111, p.227): what was bought and never installed is in its price; everything
+   * else needs `order`: a hospital takes the fee of the venue, a Medtech rolls TECH + Surgery against its DV, and a failure
+   * destroys the piece, which stays out of the body and costs no Humanity (`installed` null). `own`: the character's TECH and terms
+   * in a campaign. Every refusal is thrown before the money and the die. One synchronous transaction; no await may be added inside.
+   */
+  installCyberware(characterId: string, inventoryId: string, side?: Side, host?: string, injuries?: unknown, order?: SurgeryOrder, own?: OwnSurgeon): {
+    installed: InventoryItem | null; humanity: HlInstallSummary | null; surgery: SurgeryResult | null; campaignId: string | null;
+  } {
+    return this.db.getDatabase().transaction(() => {
+      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      const need = installNeed(this.cyberwareStates(characterId), inventoryId, item.item_data, cachedCyberwareLookup(this.gameDataService.getCyberware()));
+      const putIn = () => this.putIn(characterId, inventoryId, side, host, injuries);
+      if (need !== 'surgery') {
+        if (order) throw new ValidationError(SURGERY_ERRORS.NOT_NEEDED);
+        return { ...putIn(), surgery: null };
+      }
+      this.planInstall(characterId, item, side, host, injuries); // the placement is refused before anybody asks for a surgeon
+      if (!order) throw new ValidationError(SURGERY_ERRORS.CHOOSE);
+      const hit = this.gameDataService.getItemByKey(item.item_key);
+      const venue = venueOf(hit?.catalogCategory === 'cyberware' ? hit.item : null, item.item_data);
+      if (!venue) throw new ConflictError(SURGERY_ERRORS.NO_VENUE);
+      const row = installRow(this.gameDataService.getMedicalServices(), venue);
+      if (!row) throw new ConflictError(SURGERY_ERRORS.NO_TABLE);
+      const { data, campaignId } = this.readCharacterRecord(characterId);
+      const problem = installOrderProblem(order, venue, data);
+      if (problem) throw new ValidationError(problem);
+
+      if (order.method === 'hospital') {
+        if (this.getBalanceForUpdate(characterId) < row.cost) throw new ValidationError(SURGERY_ERRORS.FUNDS);
+        const done = putIn();
+        const balance = this.adjustBalance(characterId, -row.cost, `Installation (${InventoryService.weaponName(item.item_name)})`);
+        return { ...done, surgery: { method: order.method, price: row.cost, balance, check: null, success: true } };
+      }
+      const roll = this.surgeryCheck(characterId, order, row.dv, own);
+      this.rehearse(putIn);
+      this.rehearse(() => this.markCyberwareDestroyed(characterId, inventoryId));
+      const check = roll();
+      const surgery: SurgeryResult = { method: order.method, price: 0, balance: this.getBalanceForUpdate(characterId), check, success: check.success === true };
+      if (surgery.success) return { ...putIn(), surgery };
+      this.markCyberwareDestroyed(characterId, inventoryId);
+      return { installed: null, humanity: null, surgery, campaignId };
+    })();
+  }
+
+  /**
+   * #558: takes one piece of cyberware out of a corpse (Core PDF p.227). A chip and a Cyberarm on a Quick Change Mount come off with
+   * an Action (`order` absent) and whole, the arm with its mount; everything else takes a Medtech, whose failure destroys it. It is
+   * stored like any other item from the GM. Every refusal is thrown here; the returned function rolls and adds the rows.
+   */
+  prepareHarvest(characterId: string, piece: HarvestPiece, order: SurgeryOrder | undefined, own?: OwnSurgeon): () => { name: string; success: boolean; check: SurgeryResult['check'] } {
+    const lineOf = (name: string): { line: ItemLine; item: unknown } => {
+      const hit = this.gameDataService.getItemByKey(`cyberware:${name}`);
+      if (hit?.catalogCategory !== 'cyberware') throw new ConflictError(HARVEST_ERRORS.UNKNOWN);
+      // The key comes from the row found, never from the GM's spelling
+      return { line: catalogLine(`cyberware:${String(hit.item.name).toLowerCase()}`, hit, 1, undefined, true), item: hit.item };
+    };
+    const { line, item } = lineOf(piece.name);
+    const lookup = cachedCyberwareLookup(this.gameDataService.getCyberware());
+    const free = comesOffFree(piece, lookup);
+    if (free && order) throw new ValidationError(HARVEST_ERRORS.NOT_NEEDED);
+    if (!free && !order) throw new ValidationError(HARVEST_ERRORS.SURGEON);
+    const lines = isQuickArm(piece, lookup) ? [line, lineOf('Quick Change Mount').line] : [line];
+    const broken: ItemLine = { ...line, itemJson: JSON.stringify({ ...parseCyberwareData(line.itemJson), [CYBERWARE_DESTROYED_KEY]: true }) };
+    let roll: (() => NonNullable<SurgeryResult['check']>) | null = null;
+    if (order) {
+      const venue = venueOf(item, null);
+      if (!venue) throw new ConflictError(SURGERY_ERRORS.NO_VENUE);
+      const row = installRow(this.gameDataService.getMedicalServices(), venue);
+      if (!row) throw new ConflictError(SURGERY_ERRORS.NO_TABLE);
+      const problem = surgeonProblem(order, this.readCharacterRecord(characterId).data);
+      if (problem) throw new ValidationError(problem);
+      assertItemDataCap(broken.itemJson);
+      roll = this.surgeryCheck(characterId, order, row.dv, own);
+    }
+    return () => this.db.getDatabase().transaction(() => {
+      const check = roll?.() ?? null;
+      const success = check === null || check.success === true;
+      this.receive(characterId, success ? lines : [broken], 'Harvested cyberware');
+      return { name: line.name, success, check };
+    })();
+  }
+
   /**
    * Install one owned cyberware row (on `side` when it needs one) and apply its Humanity Loss: rolled after creation
    * (Core PDF p.112; the server holds the roll, #292), nothing for a piece paid before (#546). Validation, pending-roll
@@ -1360,7 +1481,7 @@ export class InventoryService {
    * error first; `host` picks the foundation for an item with more than one possible host.
    * #315: `injuries` are the character's Critical Injuries (`CombatService.injuriesOf`, read by the route).
    */
-  installCyberware(characterId: string, inventoryId: string, side?: Side, host?: string, injuries?: unknown): {
+  private putIn(characterId: string, inventoryId: string, side?: Side, host?: string, injuries?: unknown): {
     installed: InventoryItem; humanity: HlInstallSummary; campaignId: string | null;
   } {
     return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
@@ -1674,8 +1795,10 @@ export class InventoryService {
           .run(characterId, ...ids);
         // #552: a coat ends with the surgery, as in uninstallCyberware
         for (const id of ids) {
-          const json = this.ownedCyberwareRow(characterId, id).item_data;
-          if (coatedWith(json) !== null) this.setItemData(characterId, id, withoutKey(json, COATED_KEY));
+          const data = parseJsonObject(this.ownedCyberwareRow(characterId, id).item_data);
+          if (!data) continue;
+          const { [COATED_KEY]: _coat, ...rest } = data;
+          this.setItemData(characterId, id, { ...rest, [HL_PAID_KEY]: true }); // #558: it was in the body, so it needs a surgeon again
         }
       }
       const newBalance = balance - MEDICAL_GRADE_COST;

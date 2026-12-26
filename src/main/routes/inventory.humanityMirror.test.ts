@@ -86,16 +86,18 @@ describe('campaign character mirror (#292)', () => {
   it('a failed mirror does not fail the request and reads stay consistent', async () => {
     const { campaignId, rowId } = await campaignWithCharacter();
     const item = await buy(rowId);
+    // An install is one write with the hours it takes (#558); an uninstall is still mirrored after the change
+    expect((await postInstallAverage(app, db.getDatabase(), `/api/inventory/${rowId}/cyberware/${item}/install`)).status).toBe(200);
     vi.spyOn(campaignManager, 'mirrorCharacterSheet').mockRejectedValueOnce(new Error('disk'));
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const res = await postInstallAverage(app, db.getDatabase(), `/api/inventory/${rowId}/cyberware/${item}/install`);
+    const res = await request(app).post(`/api/inventory/${rowId}/cyberware/${item}/uninstall`).send({});
     expect(res.status).toBe(200);
     const lines = errors.mock.calls.map(c => c.map(String).join(' '));
     expect(lines).toContain('[inventory] world-state character mirror failed');
     for (const line of lines.filter(l => l.includes('mirror'))) {
       expect(line).not.toMatch(/Chrome|disk|33|humanity":/);
     }
-    expect(wsHumanity(campaignId)).toBe(40);
+    expect(wsHumanity(campaignId)).toBe(33);
     const get = await request(app).get(`/api/game/character/${campaignId}`);
     expect(get.body.character.humanity).toBe(33);
   });

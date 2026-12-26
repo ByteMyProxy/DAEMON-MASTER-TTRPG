@@ -491,7 +491,7 @@ describe('replaceWithMedicalGrade (#293, Core p.893/p.925)', () => {
     svc.replaceWithMedicalGrade(c, eyeL);
     svc.uninstallCyberware(c, eyeL);
     expect(svc.rollHumanityLossForInstall(c, eyeL, 'left')).toEqual({ needs_choice: false, average: 0 });
-    const res = svc.installCyberware(c, eyeL, 'left');
+    const res = svc.installCyberware(c, eyeL, 'left', undefined, undefined, { method: 'hospital' });
     expect(res.humanity.total).toBe(0);
     expect(res.humanity.choice).toBe('fixed');
     expect(humanityOf(c)).toBe(40);
