@@ -13,6 +13,9 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { AttackForm } from './CombatPage';
+import { pickOption } from './__fixtures__/pickOption';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
+import { SYN_RANGE_TABLE } from '@shared/data/__fixtures__/syntheticCatalog';
 import { useCombatStore } from '@/state/combatStore';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -59,14 +62,14 @@ describe('AttackForm with an NPC attacker (#649)', () => {
 
   /** An NPC's ranged attack needs a skill choice, which disables Attack by itself: choose one so only the jam can. */
   const chooseHandgun = async () => {
-    const key = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    await act(async () => { key(container.querySelector('[aria-labelledby="attack-skill-label"]')!); });
-    const option = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.startsWith('Handgun'))!;
-    await act(async () => { key(option); });
+    await pickOption(container, 'attack-skill-label', 'Handgun');
+    await pickOption(container, 'attack-type-label', 'Pistol'); // #519: a typed-in weapon says no type
+    await pickOption(container, 'attack-range-label', '0–9 m/yds');
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    setCatalogSnapshot({ 'range-table': SYN_RANGE_TABLE } as never);
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -78,6 +81,7 @@ describe('AttackForm with an NPC attacker (#649)', () => {
   afterEach(() => {
     act(() => { root.unmount(); });
     container.remove();
+    setCatalogSnapshot({});
   });
 
   it('shows the lowered STAT, the quality and the jam, and blocks the attack', async () => {

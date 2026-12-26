@@ -3,7 +3,7 @@ import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
-import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, MedicalServiceRow, NetArchitectureRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
+import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
 import { requireSockets, splitChipTiers } from '../../shared/data/chipRows.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
@@ -716,6 +716,11 @@ export class GameDataService {
   /** #556: therapy, install surgery, bodysculpting and mental trauma (Core PDF p.227-232). */
   getMedicalServices(): MedicalServiceRow[] {
     return (this.getAll()['medical-services'] as MedicalServiceRow[]).filter(r => r.source !== 'template');
+  }
+
+  /** #519: DV by weapon type and range (Core PDF p.173-174). */
+  getRangeTables(): RangeTableRow[] {
+    return (this.getAll()['range-table'] as RangeTableRow[]).filter(r => r.source !== 'template');
   }
 
   getProgramByName(name: string): NetrunnerProgram | undefined {

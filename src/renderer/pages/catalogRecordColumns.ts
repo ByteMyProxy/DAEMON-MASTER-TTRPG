@@ -2,10 +2,10 @@
  * Column definitions for SourcebookCatalogPage's generic record table (the #259 categories and lifepath).
  * Pure module (no React): cells are plain strings, rendered by the page as React text only.
  */
-import type { CatalogCategory } from '@shared/types/gamedata';
+import type { CatalogCategory, RangeBand } from '@shared/types/gamedata';
 import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table';
 
 export type RecordColumn = {
   header: string;
@@ -83,6 +83,11 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'DV', field: 'dv', tone: 'text' },
     { header: 'Materials', field: 'materials', tone: 'text' },
     { header: 'Humanity', field: 'dice', tone: 'text', text: rec => (typeof rec.dice === 'string' ? `+${rec.dice}` : typeof rec.humanity_loss === 'string' ? `-${rec.humanity_loss}` : '') },
+  ]],
+  ['range-table', [
+    { header: 'Weapon type', field: 'weapon', tone: 'name' },
+    { header: 'Attack', field: 'mode', tone: 'text' },
+    { header: 'DV by range (m/yds)', field: 'bands', tone: 'mono', text: rec => (Array.isArray(rec.bands) ? (rec.bands as RangeBand[]).map((b) => `${b.from}-${b.to}: ${b.dv ?? 'N/A'}`).join(', ') : '') },
   ]],
 ]);
 

@@ -1,5 +1,6 @@
 // #272 test helper: an [EXAMPLE] NPC of the campaign's active encounter attacks the player row. One NPC per encounter is
 // reused (its STAT/skill patched per call) so long attack loops stay under the 30-combatant cap. Invented data only.
+import { atDv } from '../../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CombatService } from '../CombatService.js';
 import type { AttackKind } from '../../../../shared/combat/rules.js';
 import type { RngFn } from '../../../../shared/dice/index.js';
@@ -10,6 +11,9 @@ export const EXAMPLE_NPC = '[EXAMPLE] Attacker';
 const SKILL_FOR: Record<AttackKind, string> = {
   ranged: 'Handgun', melee: 'Melee Weapon', brawling: 'Brawling', martial_arts: 'Martial Arts',
 };
+
+/** #519: an attack with a pistol from where the synthetic range table has this DV. */
+export const atRange = (dv: number) => ({ distance: atDv(dv), weaponType: 'Pistol' });
 
 export interface NpcAttack {
   weaponDamage: string;
@@ -54,7 +58,7 @@ export async function npcAttacksPlayer(
     targetId: playerRow(view).id,
     weaponDamage: attack.weaponDamage,
     weaponSkill: kind === 'ranged' ? SKILL_FOR.ranged : undefined,
-    dv: attack.dv,
+    ...(kind === 'ranged' ? atRange(attack.dv ?? 13) : {}),
     location: attack.location ?? 'body',
     attackKind: kind,
     dodge: false,

@@ -22,11 +22,13 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
   DialogTrigger, DialogFooter,
 } from '@/components/ui/dialog';
-import { getCriticalInjuries, getWeapons } from '@shared/data/GameDataLoader';
+import { getCriticalInjuries, getRangeTables, getWeapons } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { GmControlNotice, useGmControlled } from '@/components/character/GmControl';
 import { FireNotice } from '@/components/netrunning/FireNotice';
+import { RangePicker } from '@/components/combat/RangePicker';
+import { NO_RANGE, actionLine, namedWeapons, rangeDistance, rangeText, rangeView, type RangeChoice } from '@/lib/attackRange';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { DefenseAttack } from '@/components/combat/DefenseAttack';
 import { SpeedwareLine } from '@/components/combat/SpeedwareLine';
@@ -54,7 +56,6 @@ import type {
   CombatResult, CombatStatus, EncounterView, HealResult, DeathSaveResult, TreatInjuryResult, RestResult,
   StabilizeResult, ClearJamResult,
 } from '@shared/types/combat';
-import { MAX_DISTANCE } from '@shared/data/attackBonus';
 import type { PartReplacement } from '@shared/data/cyberwareCondition';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
@@ -62,7 +63,7 @@ import {
   ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackBonusLine, attackKindOptions,
   ammoText, attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
-  npcAttackLine, npcWeaponFor, readDistance, replacedText, replacementBody, rollInitiativeBlocker,
+  npcAttackLine, npcWeaponFor, replacedText, replacementBody, rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
@@ -142,6 +143,9 @@ interface AttackFormProps {
   status: CombatStatus | null;
 }
 
+/** Not a weapon name: the dice and the skill are typed in. */
+const OTHER_WEAPON = ' ';
+
 /** Exported for its component test. */
 export function AttackForm({ campaignId, character, encounter, setLastResult, onAttacked, status }: AttackFormProps) {
   // #470: with an inventory character the weapons are its equipped inventory rows (keyed by inventory id); null =
@@ -157,20 +161,26 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     const catalog = equipped.length > 0 ? getWeapons() : [];
     return equipped.map((weapon) => {
       const row = findCatalogByName(catalog, weapon.name);
-      return { name: weapon.name, listed: row !== undefined, facts: legacyWeaponFacts(weapon, row) };
+      return { name: weapon.name, listed: row !== undefined, catalogName: row?.name, facts: legacyWeaponFacts(weapon, row) };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
   }, [equipped, catalogVersion]);
+  const catalogStatus = useCatalogStore((s) => s.status);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  const rangeRows = useMemo(() => getRangeTables().filter((r) => r.mode === 'single'), [catalogVersion]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  const catalogWeapons = useMemo(() => withoutTemplates(getWeapons()), [catalogVersion]);
   const weaponOptions = invChoices === null
     ? legacyChoices.map((w) => ({ key: w.name, label: legacyWeaponLabel(w.name, w.facts) }))
     : invChoices.map((w) => ({ key: w.inventory_id, label: weaponChoiceLabel(w) }));
   const [selectedWeapon, setSelectedWeapon] = useState('');
   const [attackerId, setAttackerId] = useState('');
   const [targetId, setTargetId] = useState('');
-  const [dv, setDv] = useState('15');
   const [dodge, setDodge] = useState(false);
-  // #551: belongs to the pair it was typed for; the target also changes by itself (a defeated one)
-  const [range, setRange] = useState({ pair: '', text: '' });
+  // #519: belongs to the pair and the weapon it was chosen for; the target also changes by itself (a defeated one)
+  const [range, setRange] = useState<{ of: string; choice: RangeChoice }>({ of: '', choice: NO_RANGE });
+  // #519: the catalog weapon of each NPC, by row and kind; none = its dice and skill are typed in
+  const [npcWeapons, setNpcWeapons] = useState<ReadonlyMap<string, string>>(new Map());
   const [location, setLocation] = useState<'head' | 'body'>('body');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [luck, setLuck] = useLuckPoints(campaignId);
@@ -195,7 +205,6 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const isPlayerAttacker = attacker?.kind === 'player';
   const gmControlled = isPlayerAttacker && status?.gm_controlled === true; // #557
   const pair = `${attacker?.id ?? ''}/${target?.id ?? ''}`;
-  const distanceText = range.pair === pair ? range.text : '';
   const attackerSkills = skillLookupFromMap(attacker?.skills ?? {});
 
   // The selection follows the list (first option when the stored key is gone, e.g. a jam split or an unequip)
@@ -203,9 +212,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const invWeapon = isPlayerAttacker && invChoices !== null ? invChoices.find((w) => w.inventory_id === selectedKey) : undefined;
   const legacyWeapon = isPlayerAttacker && invChoices === null ? legacyChoices.find((w) => w.name === selectedKey) : undefined;
   // One shape for both: an inventory row carries the server's facts, a world-state weapon the ones read above
-  const weaponFacts = invWeapon ?? legacyWeapon?.facts;
-  const hasWeapon = weaponFacts !== undefined;
-  const weaponSkillFact = weaponFacts?.skill;
+  const ownFacts = invWeapon ?? legacyWeapon?.facts;
+  const hasWeapon = ownFacts !== undefined;
   const weaponTypeFact = invWeapon ? invWeapon.kind : legacyWeapon?.facts.type;
   // #550: what a Skill Chip gives over the character's own level; the server adds it by itself
   const chipFor = (k: AttackKind, weapon: string | undefined, trained: number) =>
@@ -214,12 +222,17 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const maLevel = maTrained + (chipFor('martial_arts', undefined, maTrained)?.value ?? 0);
   // Player: the weapon decides (its skill, else its type). NPC: every kind, Martial Arts only with the skill.
   const kindOptions: AttackKind[] = isPlayerAttacker
-    ? attackKindOptions(weaponSkillFact, hasWeapon, maLevel, weaponTypeFact)
+    ? attackKindOptions(ownFacts?.skill, hasWeapon, maLevel, weaponTypeFact)
     : ['ranged', 'melee', 'brawling', ...(maLevel >= 1 ? ['martial_arts' as const] : [])];
   // Default (and fallback when the weapon changes): the selected weapon's own kind, else unarmed Brawling
   const defaultKind = isPlayerAttacker && !hasWeapon ? 'brawling' : kindOptions[0];
   const activeKind: AttackKind = kind !== '' && kindOptions.includes(kind) ? kind : defaultKind;
   const usesBody = activeKind === 'brawling' || activeKind === 'martial_arts';
+  const npcKey = `${attacker?.id ?? ''}/${activeKind}`;
+  const npcChoices = isPlayerAttacker ? [] : namedWeapons(catalogWeapons, activeKind);
+  const npcWeapon = npcChoices.find((w) => w.name === npcWeapons.get(npcKey));
+  const weaponFacts = isPlayerAttacker ? ownFacts : npcWeapon?.facts;
+  const weaponSkillFact = weaponFacts?.skill;
   const npcBody = attacker?.stats.BODY;
   const bodyDice = isPlayerAttacker
     ? bodyDamageDice(activeKind, character, status)
@@ -233,11 +246,11 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   }, [attacker?.id, activeKind, bodyDice]);
 
   // Player weapon kinds: the catalog skill, else Melee Weapon for melee, else the player's choice (null = must choose)
-  const resolvedWeaponSkill = !isPlayerAttacker || usesBody ? null : weaponAttackSkill(activeKind, weaponSkillFact);
+  const resolvedWeaponSkill = usesBody || (!isPlayerAttacker && !npcWeapon) ? null : weaponAttackSkill(activeKind, weaponSkillFact);
   // #662: the catalog lists the weapon without damage dice, so it cannot attack and nothing is asked for it
   const noDamage = isPlayerAttacker && !usesBody && weaponFacts?.damage_missing === true;
   const needsSkillChoice = !noDamage && activeKind === 'ranged'
-    && (isPlayerAttacker ? hasWeapon && resolvedWeaponSkill === null : true);
+    && resolvedWeaponSkill === null && (hasWeapon || !isPlayerAttacker);
   const weaponSkill = resolvedWeaponSkill ?? chosenSkill;
   const skillName =
     activeKind === 'brawling' ? 'Brawling'
@@ -247,9 +260,18 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const level = attackSkillLevel(activeKind, weaponSkill || undefined, attackerSkills);
   const chip = chipFor(activeKind, weaponSkill || undefined, level);
   const attackBonuses = isPlayerAttacker ? own?.attackBonuses ?? [] : [];
-  const asksDistance = activeKind === 'ranged' && attackBonuses.some((b) => b.kind === 'range');
-  const distance = asksDistance ? readDistance(distanceText) : undefined;
-  const bonusLine = attackBonusLine(attackBonuses, { kind: activeKind, aimed: location === 'head', distance: distance ?? undefined });
+  // #519: the DV of a shot is an entry of the range table, by the weapon's own type and the range the player chooses
+  const ranged = activeKind === 'ranged' && !noDamage;
+  const weaponName = isPlayerAttacker ? legacyWeapon?.catalogName : npcWeapon?.name;
+  const rangeOf = `${pair}/${invWeapon?.inventory_id ?? legacyWeapon?.name ?? npcWeapon?.name ?? ''}`;
+  const rangeChoice = range.of === rangeOf ? range.choice : NO_RANGE;
+  const shot = rangeView(rangeRows, isPlayerAttacker ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [], rangeChoice, attackBonuses);
+  const distance = ranged && shot.band ? rangeDistance(shot, rangeChoice) : undefined;
+  const bonusLine = attackBonusLine(attackBonuses, {
+    kind: activeKind, aimed: location === 'head',
+    distance: shot.asksExact && rangeChoice.exact.trim() === '' ? undefined : distance?.ok ? distance.distance : 0,
+  });
+  const action = attacker ? actionLine(attacker, encounter?.round ?? null, { kind: activeKind, rof: weaponFacts?.rof, aimed: location === 'head' }) : { text: '', blocked: false };
   const statName = attackStatName(activeKind);
   // #470/#649: the STAT as the server will use it (worst armor penalty applied)
   const npcBaseStat = attacker?.stats[statName];
@@ -258,10 +280,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     : npcBaseStat !== undefined && attacker ? effectiveStat(statName, npcBaseStat, { armorPenalty: attacker.armor_penalty, timed: attacker.timed_penalties }) : undefined;
   // Not in the catalog and no stored damage: the player types it
   const rowDamageMissing = weaponFacts !== undefined && weaponFacts.damage === undefined && !noDamage;
-  const damage = isPlayerAttacker && !usesBody
+  const damage = (isPlayerAttacker || npcWeapon) && !usesBody
     ? weaponFacts?.damage ?? (rowDamageMissing ? damageText.trim() : '')
     : damageText.trim();
-  const attackLabel = isPlayerAttacker && !usesBody ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
+  const attackLabel = npcWeapon && !usesBody ? npcWeapon.name : isPlayerAttacker && !usesBody ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
   const crackedSkull = hasActiveCrackedSkull(target?.critical_injuries ?? []);
   // #582, #583: a drone or a fixed weapon attacks with its own weapons only
   const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.weapons !== undefined);
@@ -331,16 +353,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const handleAttack = async () => {
     if (!attacker || !target || missingWeapon || jammed || empty || noDamage) return;
     if (needsSkillChoice && chosenSkill === '') return;
-    let parsedDv: number | undefined;
-    if (activeKind === 'ranged') {
-      parsedDv = parseInt(dv, 10);
-      if (isNaN(parsedDv) || parsedDv < 1 || parsedDv > 30) {
-        setError('DV must be a number between 1 and 30');
-        return;
-      }
-    }
-    if (distance === null) {
-      setError(`Distance must be a whole number from 0 to ${MAX_DISTANCE}`);
+    const far = ranged ? rangeDistance(shot, rangeChoice) : undefined;
+    if (far && !far.ok) {
+      setError(far.error);
       return;
     }
     if (!/^\d{1,2}d\d{1,2}$/.test(damage)) {
@@ -359,7 +374,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     try {
       const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
-        location, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dv: parsedDv, distance, dodge: canDodge && dodge,
+        location, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge: canDodge && dodge,
+        distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
         modifiers: built.terms, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
       }));
       setLocalResult(result);
@@ -369,9 +385,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       const defense = defenseLogText(result);
       const resisted = resistText(result);
       const ammo = ammoText(result);
+      const table = rangeText(result);
       setLastResult(
         result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await onAttacked();
       if (result.ammo) await refreshInventoryOf(status?.inventory_character_id); // the round is gone
@@ -442,6 +459,22 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
               </SelectContent>
             </Select>
           </div>
+          {npcChoices.length > 0 && (
+            <div className="space-y-1">
+              <label className="text-xs text-muted-foreground" id="attack-npc-weapon-label">Weapon</label>
+              <Select value={npcWeapon?.name ?? OTHER_WEAPON} onValueChange={(v) => { setNpcWeapons(new Map(npcWeapons).set(npcKey, v)); setChosenSkill(''); }}>
+                <SelectTrigger aria-labelledby="attack-npc-weapon-label">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={OTHER_WEAPON}>Other (type it in)</SelectItem>
+                  {npcChoices.map((w) => (
+                    <SelectItem key={w.name} value={w.name}>{w.name} ({w.facts.damage})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground">Skill (auto)</label>
             <div className="h-9 flex items-center text-sm font-mono px-3 rounded border border-border bg-surface/50">
@@ -463,7 +496,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
               </Select>
             </div>
           )}
-          {(!isPlayerAttacker || usesBody || rowDamageMissing) && (
+          {((!isPlayerAttacker && !npcWeapon) || usesBody || rowDamageMissing) && (
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground" htmlFor="attack-damage">
                 {usesBody
@@ -479,20 +512,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
               />
             </div>
           )}
-          {activeKind === 'ranged' && (
-            <div className="space-y-1">
-              <label className="text-xs text-muted-foreground" htmlFor="attack-dv">Target DV</label>
-              <Input id="attack-dv" value={dv} onChange={(e) => setDv(e.target.value)} placeholder="15" />
-            </div>
-          )}
-          {asksDistance && (
-            <div className="space-y-1">
-              <label className="text-xs text-muted-foreground" htmlFor="attack-distance">Distance (m/yds)</label>
-              <Input
-                id="attack-distance" value={distanceText} inputMode="numeric" maxLength={5} placeholder="not said"
-                onChange={(e) => setRange({ pair, text: e.target.value })}
-              />
-            </div>
+          {ranged && rangeRows.length > 0 && (
+            <RangePicker rows={rangeRows} view={shot} choice={rangeChoice} onChange={(choice) => setRange({ of: rangeOf, choice })} />
           )}
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="attack-location-label">Location</label>
@@ -507,6 +528,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
             </Select>
           </div>
         </div>
+        {ranged && rangeRows.length === 0 && (
+          <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, rangeRows)} label="range table" />
+        )}
+        {action.text && <p className={`text-xs ${action.blocked ? 'text-warning' : 'text-muted-foreground'}`} role="status">{action.text}</p>}
         {bonusLine && <p className="text-xs text-muted-foreground" role="status">{bonusLine}</p>}
         {derivedLine && <p className="text-xs text-muted-foreground" role="status">{derivedLine}</p>}
         <div className="text-xs">
@@ -517,7 +542,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         {canDodge && (
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={dodge} onCheckedChange={(v) => setDodge(v === true)} />
-            The target dodges (DEX + Evasion + 1d10 replaces the DV)
+            The target dodges (DEX + Evasion + 1d10 replaces the DV of the range table)
           </label>
         )}
         {isPlayerAttacker && needsSkillChoice && (
@@ -555,7 +580,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           </div>
         )}
 
-        <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || !target || missingWeapon || jammed || empty || noDamage || (needsSkillChoice && chosenSkill === '')} className="w-full">
+        <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || !target || missingWeapon || jammed || empty || noDamage || action.blocked || (ranged && !shot.band) || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
         </Button>
 

@@ -5,7 +5,7 @@ import path from 'path';
 import { app, campaignManager, gameDataService, inventoryService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { DISTANCE_ERROR } from '../../shared/data/attackBonus.js';
-import { SYNTHETIC_CORE, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atDv, SYNTHETIC_CORE, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 const cw = (name: string, more: object = {}) => ({ name, type: 'cyberoptics', humanity_loss: '0', cost: 10, install: 'clinic', description: '[EXAMPLE] Invented.', ...more });
 beforeAll(() => {
@@ -51,7 +51,7 @@ async function scene() {
   const e = (await request(app).get(`/api/game/encounter/${id}`)).body.encounter as { id: string; combatants: { id: string; kind: string }[] };
   const [player, npc] = ['player', 'npc'].map((k) => e.combatants.find((c) => c.kind === k)!.id);
   const attack = (body: object) => post('/api/game/attack', {
-    campaign_id: id, encounter_id: e.id, attacker_id: player, target_id: npc, attack_kind: 'ranged', weapon_inventory_id: pistol, dv: 13, ...body,
+    campaign_id: id, encounter_id: e.id, attacker_id: player, target_id: npc, attack_kind: 'ranged', weapon_inventory_id: pistol, distance: atDv(5), ...body,
   });
   const terms = async (body: object) => ok(await attack(body)).body.attack.applied_modifiers;
   return { id, character, items, player, npc, attack, terms };
@@ -65,7 +65,7 @@ describe('POST /api/game/attack with cyberoptics', () => {
     expect(await s.terms({ distance: 29 })).toEqual([]);
     expect(await s.terms({ distance: 30 })).toEqual([TELE]);
     expect(await s.terms({ distance: 30, location: 'head' })).toEqual([AIMED, TELE, SCOPE]);
-    const brawl = { attack_kind: 'brawling', weapon_inventory_id: undefined, weapon_damage: '1d6', dv: undefined, distance: 100 };
+    const brawl = { attack_kind: 'brawling', weapon_inventory_id: undefined, weapon_damage: '1d6', distance: 100 };
     expect(await s.terms(brawl)).toEqual([]);
     expect(await s.terms({ ...brawl, location: 'head' })).toEqual([AIMED, SCOPE]);
   });
@@ -78,7 +78,7 @@ describe('POST /api/game/attack with cyberoptics', () => {
     ok(await post(`/api/inventory/${s.character}/cyberware/${s.items['targeting scope']}/destroy`, {}));
     expect(await s.terms(body)).toEqual([AIMED]);
     const other = await scene();
-    expect(await other.terms({ ...body, attacker_id: other.npc, target_id: other.player, weapon_inventory_id: undefined, weapon_skill: 'Handgun', weapon_damage: '1d6' })).toEqual([AIMED]);
+    expect(await other.terms({ ...body, attacker_id: other.npc, target_id: other.player, weapon_inventory_id: undefined, weapon_skill: 'Handgun', weapon_type: 'Pistol', weapon_damage: '1d6' })).toEqual([AIMED]);
   });
 
   it('refuses a bad distance before anything is rolled, and a client that sends the bonus itself', async () => {

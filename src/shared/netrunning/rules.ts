@@ -95,6 +95,16 @@ export function netActionsForRank(rank: number): number {
   return 5;
 }
 
+/**
+ * What this Turn went to, jacked in or not (Core PDF p.198). `key` is the combat Round (`<encounter>:<round>`), absent without
+ * Initiative: only an active run counts its own Turns then.
+ */
+export function actionTaken(state: { netrun_state?: NetrunState; meat_turn_key?: string }, key: string | undefined): 'net' | 'meat' | undefined {
+  const run = state.netrun_state;
+  if (run?.turn_action && (run.active || (key !== undefined && run.turn_key === key))) return run.turn_action;
+  return key !== undefined && state.meat_turn_key === key ? 'meat' : undefined;
+}
+
 /** The budget after `cost` NET Actions, or null when the Turn has not that many left. */
 export function spendNetActions(remaining: number, cost = 1): number | null {
   return remaining >= cost ? remaining - cost : null;

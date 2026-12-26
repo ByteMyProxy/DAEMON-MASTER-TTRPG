@@ -51,6 +51,11 @@ export class CampaignManager {
     this.inventoryService = inventoryService;
   }
 
+  /** #519: whoever plays now has not used their Action of this Round; that goes with `meat_turn_key`. */
+  private freeAction(campaignId: string): void {
+    this.db.getDatabase().prepare("UPDATE encounter_combatants SET turn_action = NULL WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
+  }
+
   private validateCampaignName(name: string): void {
     const trimmed = name?.trim();
     if (!trimmed || trimmed.length < 1 || trimmed.length > 100) {
@@ -261,6 +266,7 @@ export class CampaignManager {
         (state) => {
           state.character = character;
           dropCharacterState(state);
+          this.freeAction(campaignId);
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
@@ -346,6 +352,7 @@ export class CampaignManager {
         (state) => {
           state.character = null;
           dropCharacterState(state);
+          this.freeAction(campaignId);
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,

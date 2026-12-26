@@ -302,13 +302,13 @@ describe('role-templates extraction', () => {
   });
 
   it('UPGRADE_VERSION 9 to 11 re-extract only this category, for a Core file without its entry, its skill lists or its kits', () => {
-        const before = { [CAT]: [{ kind: 'stats' }], extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, [CAT]: {}, upgrade_version: 9 } };
+        const before = { [CAT]: [{ kind: 'stats' }], extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, [CAT]: {}, upgrade_version: 9 } };
     expect(upgradeCategories(before, 10, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories(before, 10, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }] }, 11, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }] }, 11, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }, { kind: 'kit-weapons' }] }, 11, 'cyberpunk-red')).toEqual([]);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, upgrade_version: 8 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, upgrade_version: 8 };
     expect(upgradeCategories({ extraction_metadata: meta }, 9, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 9, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 9, 'cyberpunk-red')).toEqual([]);

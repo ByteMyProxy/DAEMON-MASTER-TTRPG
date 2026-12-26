@@ -13,6 +13,7 @@ import { InventoryService } from '../inventory/InventoryService.js';
 import { writeJsonAtomic } from '../../utils/json.js';
 import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../../shared/combat/combatants.js';
 import { writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atRange } from './__fixtures__/encounter.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -103,7 +104,7 @@ function ganger(campaignId: string, input: Record<string, unknown> = {}): Combat
 
 function req(encounterId: string, attackerId: string, targetId: string, extra: Partial<AttackRequest> = {}): AttackRequest {
   return {
-    encounterId, attackerId, targetId, weaponDamage: '2d6', weaponSkill: 'Handgun', dv: 13,
+    encounterId, attackerId, targetId, weaponDamage: '2d6', weaponSkill: 'Handgun', ...atRange(13),
     location: 'body', attackKind: 'ranged', dodge: false, ...extra,
   };
 }
@@ -127,9 +128,9 @@ describe('STATs lowered for an hour (#580, Core PDF p.369)', () => {
     encounters.lowerNpc(id, enc, npc.id, [low('REF', 2)]);
     encounters.lowerNpc(id, enc, target.id, [low('REF', 2), low('DEX', 3)]);
     // REF 6 - 2 + Handgun 4 + 5
-    expect((await service.resolveAttack(id, req(enc, npc.id, target.id, { dv: 20 }), seq([5]))).attack.rollResult).toBe(13);
+    expect((await service.resolveAttack(id, req(enc, npc.id, target.id, { ...atRange(20) }), seq([5]))).attack.rollResult).toBe(13);
     // DEX 6 + 4 + 2 against DEX 8 - 3 + 9
-    expect((await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([2, 9]))).defense).toMatchObject({ total: 14 });
+    expect((await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([9, 2]))).defense).toMatchObject({ total: 14 });
     expect(encounters.getCombatant(id, enc, target.id)).toMatchObject({ can_dodge: false, stats: { REF: 9, DEX: 8 } });
     encounters.lowerNpc(id, enc, npc.id, [low('REF', 6)]); // the same source: the higher value, never below 1
     const rolled = encounters.rollInitiative(id, { playerRef: 5, playerTerms: [], playerArmorPenalty: 0 }, seq([5, 5, 5]));
@@ -143,11 +144,11 @@ describe('NPC weapon quality (#649)', () => {
     const { id: enc } = encounterOf(id);
     const npc = ganger(id, { ...HANDGUN, weapon_quality: { ranged: 'excellent' } });
     const target = ganger(id, { name: '[EXAMPLE] Target', stats: { REF: 5, DEX: 8 } });
-    const shot = await service.resolveAttack(id, req(enc, npc.id, target.id, { dv: 20 }), seq([5]));
+    const shot = await service.resolveAttack(id, req(enc, npc.id, target.id, { ...atRange(20) }), seq([5]));
     expect(shot.attack).toMatchObject({ rollResult: 16, applied_modifiers: [QUALITY_TERM] });
-    const punch = await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'brawling' }), seq([5, 9]));
+    const punch = await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'brawling' }), seq([9, 5]));
     expect(punch.attack.applied_modifiers).toEqual([]);
-    const blade = await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([5, 9]));
+    const blade = await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([9, 5]));
     expect(blade.attack.applied_modifiers).toEqual([]);
   });
 
@@ -155,7 +156,7 @@ describe('NPC weapon quality (#649)', () => {
     const id = await setup();
     const { id: enc, player } = encounterOf(id);
     const npc = ganger(id, { ...HANDGUN, weapon_quality: { ranged: 'excellent' } });
-    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { dv: 20 }), seq([5]));
+    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { ...atRange(20) }), seq([5]));
     expect(r.attack).toMatchObject({ rollResult: 16, applied_modifiers: [QUALITY_TERM] });
   });
 
@@ -173,13 +174,13 @@ describe('NPC weapon quality (#649)', () => {
 
     const refused = await rejection(service.resolveAttack(id, req(enc, npc.id, target.id), seq([])));
     expect(refused).toMatchObject({ statusCode: 409, message: WEAPON_ERRORS.JAMMED });
-    // the other weapon and unarmed attacks still work (attacker 5, defender 9)
-    await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([5, 9]));
-    await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'brawling' }), seq([5, 9]));
+    // the other weapon and unarmed attacks still work (defender 9, attacker 5)
+    await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([9, 5]));
+    await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'brawling' }), seq([9, 5]));
 
     encounters.clearNpcJam(id, npc.id, 'ranged');
     // a natural 1 that still hits: 8 vs DV 5, damage 2 + 3
-    const hit = await service.resolveAttack(id, req(enc, npc.id, target.id, { dv: 5 }), seq([1, 3, 2, 3]));
+    const hit = await service.resolveAttack(id, req(enc, npc.id, target.id, { ...atRange(5) }), seq([1, 3, 2, 3]));
     expect(hit).toMatchObject({ weapon_jammed: true, attack: { hit: true } });
     expect(weaponsOf(id, enc, npc.id).ranged.jammed).toBe(true);
   });
@@ -190,7 +191,7 @@ describe('NPC weapon quality (#649)', () => {
     const plain = ganger(id, HANDGUN);
     expect(await service.resolveAttack(id, req(enc, plain.id, player.id), seq([1, 3]))).not.toHaveProperty('weapon_jammed');
     const poor = ganger(id, { ...HANDGUN, weapon_quality: { ranged: 'poor', melee: 'poor' } });
-    await service.resolveAttack(id, req(enc, poor.id, player.id, { attackKind: 'brawling' }), seq([1, 3, 9]));
+    await service.resolveAttack(id, req(enc, poor.id, player.id, { attackKind: 'brawling' }), seq([9, 1, 3]));
     expect(weaponsOf(id, enc, poor.id)).toMatchObject({ ranged: { jammed: false }, melee: { jammed: false } });
   });
 
@@ -210,10 +211,10 @@ describe('NPC armor penalty (#649)', () => {
     const id = await setup();
     const { id: enc, player } = encounterOf(id);
     const npc = ganger(id, { ...HANDGUN, armor_penalty: -2 });
-    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { dv: 20 }), seq([5]));
+    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { ...atRange(20) }), seq([5]));
     expect(r.attack).toMatchObject({ rollResult: 13, stat: 4, armor_penalty: -2 });
     const plain = ganger(id, HANDGUN);
-    expect((await service.resolveAttack(id, req(enc, plain.id, player.id, { dv: 20 }), seq([5]))).attack).not.toHaveProperty('armor_penalty');
+    expect((await service.resolveAttack(id, req(enc, plain.id, player.id, { ...atRange(20) }), seq([5]))).attack).not.toHaveProperty('armor_penalty');
   });
 
   it('REF 9 - 2 cannot dodge; REF 10 - 2 dodges with DEX 7 - 2 + Evasion 3 + 5 = 13', async () => {
@@ -223,7 +224,7 @@ describe('NPC armor penalty (#649)', () => {
     expect(await rejection(service.resolveAttack(id, req(enc, player.id, slow.id, { dodge: true }), seq([]))))
       .toMatchObject({ statusCode: 409, message: ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE });
     const quick = ganger(id, { stats: { REF: 10, DEX: 7 }, skills: { Evasion: 3 }, armor_penalty: -2 });
-    const r = await service.resolveAttack(id, req(enc, player.id, quick.id, { dodge: true }), seq([2, 5])); // attacker 8 + 0 + 2 = 10, a miss
+    const r = await service.resolveAttack(id, req(enc, player.id, quick.id, { dodge: true }), seq([5, 2])); // attacker 8 + 0 + 2 = 10, a miss
     expect(r.defense).toMatchObject({ mode: 'dodge', total: 13, stat: 5, armor_penalty: -2 });
   });
 
@@ -232,7 +233,7 @@ describe('NPC armor penalty (#649)', () => {
     const { id: enc } = encounterOf(id);
     const npc = ganger(id, HANDGUN);
     const target = ganger(id, { name: '[EXAMPLE] Plated', stats: { DEX: 7 }, armor_penalty: -4 });
-    const r = await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([2, 9]));
+    const r = await service.resolveAttack(id, req(enc, npc.id, target.id, { attackKind: 'melee' }), seq([9, 2]));
     expect(r.defense).toMatchObject({ mode: 'opposed', total: 12, stat: 3 });
   });
 

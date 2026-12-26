@@ -12,11 +12,13 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { AttackForm } from './CombatPage';
+import { pickOption } from './__fixtures__/pickOption';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
+import { SYN_RANGE_TABLE } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { CombatantView, CombatStatus, EncounterView, InventoryWeaponStatus } from '@shared/types/combat';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-(window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
 
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
 
@@ -50,6 +52,7 @@ describe('AttackForm with a built-in gun (#553)', () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
+    setCatalogSnapshot({ 'range-table': SYN_RANGE_TABLE } as never);
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -57,6 +60,7 @@ describe('AttackForm with a built-in gun (#553)', () => {
   afterEach(() => {
     act(() => { root.unmount(); });
     container.remove();
+    setCatalogSnapshot({});
   });
 
   it('offers the rounds that fit, loads the chosen one and reads again', async () => {
@@ -73,11 +77,13 @@ describe('AttackForm with a built-in gun (#553)', () => {
     expect(container.textContent).toContain('No Action left');
   });
 
-  it('says so when nothing fits; a loaded one attacks', () => {
+  it('says so when nothing fits; a loaded one attacks', async () => {
     show(weapon({ damage: '2d6', empty: true, loads: [] }));
     expect(container.textContent).toContain('you own no loose ammunition for it');
     show(weapon({ damage: '2d6', loaded: 'Biting' }));
     expect(container.textContent).not.toContain('Empty');
+    await pickOption(container, 'attack-type-label', 'Pistol');
+    await pickOption(container, 'attack-range-label', '0–9 m/yds');
     expect(attack().disabled).toBe(false);
   });
 

@@ -10,6 +10,7 @@
  * - EMP is lowered by Humanity (`loweredEmp`, never above the base) when the character has a Humanity value.
  * - Weapon facts of an inventory row: the live catalog row first, then the row's own item_data keys.
  */
+import { readRof, type Rof } from './attackAction.js';
 import { isShield, shieldRowHp } from '../data/shields.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { loweredEmp } from '../rules/humanity.js';
@@ -139,6 +140,8 @@ export interface WeaponRowFacts {
   damage_missing?: true;
   skill?: string;
   kind?: Extract<AttackKind, 'ranged' | 'melee'>;
+  /** #519: Rate of Fire, 2 at most; absent when nothing says it. */
+  rof?: Rof;
 }
 
 const DAMAGE_RE = /^(\d{1,2})d(\d{1,2})$/;
@@ -223,5 +226,7 @@ export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, un
   else if (cat) out.damage_missing = true;
   if (skill !== undefined) out.skill = skill;
   if (kind !== undefined) out.kind = kind;
+  const rof = readRof(ownValue(src, 'rof'), kind === 'melee' ? MELEE_CLASSES.find((c) => c === meleeClass) : undefined);
+  if (rof !== undefined) out.rof = rof;
   return out;
 }

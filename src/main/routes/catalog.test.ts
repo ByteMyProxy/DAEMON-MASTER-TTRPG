@@ -22,12 +22,12 @@ import { writeJsonAtomic } from '../utils/json.js';
 import type { LLMClient } from '../services/llm/LLMClient.js';
 import type { WorldState } from '../../shared/types/session.js';
 import type { RngFn } from '../../shared/dice/index.js';
-import { SYN_SITUATIONAL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_RANGE_TABLE, SYN_SITUATIONAL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { CATEGORY_ERROR } from '../../shared/types/gamedata.js';
 
 const ALL_KEYS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table',
 ];
 const VALID_UUID = '00000000-0000-4000-8000-0000000000aa';
 
@@ -228,7 +228,7 @@ async function combatHarness(gds: GameDataService) {
 
 describe('backend services use GameDataService (#250 phase 2)', () => {
   it('CombatService does not throw and applies no critical injury when the injected catalog is empty', async () => {
-    const { svc } = makeService({ base: {} });
+    const { svc } = makeService({ base: { 'range-table': SYN_RANGE_TABLE } });
     const { service, campaignId } = await combatHarness(svc);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     // d10=8 (hit), damage 3d6=[6,6,6]=18 -> HP 0; two+ 6s => critical, but the empty catalog yields no record
@@ -239,7 +239,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
   });
 
   it('CombatService applies the critical injury record from the injected GameDataService', async () => {
-    const { svc } = makeService({ base: { 'critical-injuries': [INJURY_BODY, INJURY_HEAD] } });
+    const { svc } = makeService({ base: { 'critical-injuries': [INJURY_BODY, INJURY_HEAD], 'range-table': SYN_RANGE_TABLE } });
     const { service, campaignId } = await combatHarness(svc);
     // d10=8 (hit), damage 3d6=[6,6,6] => critical; injury 2d6=[1,2]=3 => body roll 3
     const result = await npcAttacksPlayer(service, campaignId, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seededRng([8, 6, 6, 6, 1, 2]));

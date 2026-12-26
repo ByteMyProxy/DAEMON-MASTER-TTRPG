@@ -7,7 +7,7 @@ import path from 'path';
 import { app, campaignManager, chatService, combatService, db, gameDataService, inventoryService, llmClient } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
-import { SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atDv, SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import type { WorldState } from '../../shared/types/session.js';
 
@@ -155,7 +155,7 @@ describe('in a fight', () => {
     const pistol = inventoryService.checkout(s.character, [{ itemKey: `weapons:${SYN_WEAPON_PISTOL.name.toLowerCase()}`, quantity: 1 }], 'street').items[0].id;
     inventoryService.setEquipped(s.character, pistol, true);
     const attack = async (body: object) => ok(await post('/api/game/attack', { campaign_id: s.id, encounter_id: f.encounter_id, attacker_id: f.player, target_id: f.npc, ...body })).body;
-    expect((await attack({ attack_kind: 'ranged', weapon_inventory_id: pistol, weapon_skill: 'Handgun', dv: 13 })).attack.applied_modifiers).toEqual([term(LEVEL)]);
+    expect((await attack({ attack_kind: 'ranged', weapon_inventory_id: pistol, weapon_skill: 'Handgun', distance: atDv(13) })).attack.applied_modifiers).toEqual([term(LEVEL)]);
     expect((await attack({ attack_kind: 'martial_arts', weapon_damage: '2d6' })).attack.applied_modifiers).toEqual([term(LEVEL)]);
     expect((await attack({ attack_kind: 'brawling', weapon_damage: '2d6' })).attack.applied_modifiers).toEqual([]);
     const theirs = await attack({ attacker_id: f.npc, target_id: f.player, attack_kind: 'melee', weapon_damage: '1d6' });

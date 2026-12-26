@@ -17,7 +17,7 @@ import { isValidUUID } from '../../../shared/utils/uuid.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter, ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type { RngFn } from '../../../shared/dice/index.js';
-import { SYN_INJURIES_BODY, synInjury, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_INJURIES_BODY, SYN_RANGE_TABLE, synInjury, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 
 let dir: string;
 let db: DatabaseService;
@@ -76,7 +76,7 @@ async function character(campaignId: string): Promise<CyberpunkCharacter> {
 }
 
 function stubCatalog(rows: unknown[]): GameDataService {
-  return { getAll: () => ({ 'critical-injuries': rows }) } as unknown as GameDataService;
+  return { getAll: () => ({ 'critical-injuries': rows }), getRangeTables: () => SYN_RANGE_TABLE } as unknown as GameDataService;
 }
 
 beforeEach(() => {

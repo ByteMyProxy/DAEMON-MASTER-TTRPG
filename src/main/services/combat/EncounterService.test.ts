@@ -287,7 +287,20 @@ describe('EncounterService (#272)', () => {
     db.close();
     db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
     svc = new EncounterService(db);
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(49);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(50);
     expect(svc.getActive(c)?.id).toBe(enc.id);
+  });
+
+  it('migration v50 adds turn_action to stored combatants, unused, and runs twice without harm (#519)', () => {
+    const c = addCampaign();
+    const enc = svc.start(c, 'P').encounter;
+    raw().exec('ALTER TABLE encounter_combatants DROP COLUMN turn_action');
+    for (let run = 0; run < 2; run++) {
+      raw().prepare('DELETE FROM schema_version WHERE version >= 50').run();
+      db.close();
+      db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
+      svc = new EncounterService(db);
+      expect(svc.getActive(c)).toMatchObject({ id: enc.id, combatants: [{ kind: 'player', turn_action: null }] });
+    }
   });
 });

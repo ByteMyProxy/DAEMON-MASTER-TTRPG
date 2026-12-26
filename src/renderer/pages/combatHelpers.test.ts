@@ -244,19 +244,20 @@ describe('attackBody', () => {
     campaignId: 'c', encounterId: 'e', attackerId: 'a', targetId: 't', damage: '3d6', location: 'body' as const,
   };
 
-  it('ranged sends the weapon skill, DV and dodge; never an attacker STAT or skill', () => {
-    const body = attackBody({ ...base, kind: 'ranged', weaponSkill: 'Handgun', dv: 13, dodge: true });
+  it('ranged sends the weapon skill, the distance and dodge; never an attacker STAT or skill, never a DV (#519)', () => {
+    const body = attackBody({ ...base, kind: 'ranged', weaponSkill: 'Handgun', distance: 13, dodge: true });
     expect(body).toEqual({
       campaign_id: 'c', encounter_id: 'e', attacker_id: 'a', target_id: 't', weapon_damage: '3d6',
-      location: 'body', attack_kind: 'ranged', weapon_skill: 'Handgun', dv: 13, dodge: true,
+      location: 'body', attack_kind: 'ranged', weapon_skill: 'Handgun', distance: 13, dodge: true,
     });
     expect(body).not.toHaveProperty('attacker_stat');
     expect(body).not.toHaveProperty('attacker_skill');
   });
 
-  it('melee kinds send no DV, weapon skill or dodge', () => {
-    const body = attackBody({ ...base, kind: 'melee', weaponSkill: 'Handgun', dv: 13, dodge: true });
-    expect(body).not.toHaveProperty('dv');
+  it('melee kinds send no distance, weapon type, weapon skill or dodge', () => {
+    const body = attackBody({ ...base, kind: 'melee', weaponSkill: 'Handgun', distance: 13, weaponType: 'Pistol', dodge: true });
+    expect(body).not.toHaveProperty('distance');
+    expect(body).not.toHaveProperty('weapon_type');
     expect(body).not.toHaveProperty('weapon_skill');
     expect(body).not.toHaveProperty('dodge');
   });
@@ -271,12 +272,20 @@ describe('attackBody', () => {
   });
 
   it('#470: weapon_inventory_id only for ranged/melee; the kind is always sent', () => {
-    expect(attackBody({ ...base, kind: 'ranged', weaponSkill: 'Handgun', dv: 13, weaponInventoryId: 'w' }))
+    expect(attackBody({ ...base, kind: 'ranged', weaponSkill: 'Handgun', distance: 13, weaponInventoryId: 'w' }))
       .toMatchObject({ weapon_inventory_id: 'w', attack_kind: 'ranged' });
     expect(attackBody({ ...base, kind: 'melee', weaponInventoryId: 'w' })).toMatchObject({ weapon_inventory_id: 'w', attack_kind: 'melee' });
     expect(attackBody({ ...base, kind: 'brawling', weaponInventoryId: 'w' })).not.toHaveProperty('weapon_inventory_id');
     expect(attackBody({ ...base, kind: 'martial_arts', weaponInventoryId: 'w' })).not.toHaveProperty('weapon_inventory_id');
     expect(attackBody({ ...base, kind: 'melee' })).not.toHaveProperty('weapon_inventory_id');
+  });
+
+  it('#519: the weapon type and the catalog name go only when they are said, the name never for an unarmed attack', () => {
+    const shot = attackBody({ ...base, kind: 'ranged', distance: 3, weaponType: 'Pistol', weaponName: '[EXAMPLE] Gun' });
+    expect(shot).toMatchObject({ weapon_type: 'Pistol', weapon_name: '[EXAMPLE] Gun' });
+    expect(attackBody({ ...base, kind: 'melee', weaponName: '[EXAMPLE] Knife' })).toMatchObject({ weapon_name: '[EXAMPLE] Knife' });
+    expect(attackBody({ ...base, kind: 'brawling', weaponName: '[EXAMPLE] Knife' })).not.toHaveProperty('weapon_name');
+    expect(attackBody({ ...base, kind: 'ranged', distance: 3 })).not.toHaveProperty('weapon_type');
   });
 });
 
@@ -453,7 +462,7 @@ describe('rollInitiativeBlocker (#469, A12)', () => {
 describe('Attack form with a resolved exotic (#475)', () => {
   it('a catalog exotic with counterpart damage/skill offers only its kind, its skill and no free damage', () => {
     const facts = weaponRowFacts({ name: SYN_WEAPON_EXOTIC.name }, SYN_WEAPON_EXOTIC);
-    expect(facts).toEqual({ quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged' });
+    expect(facts).toEqual({ quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged', rof: 2 });
     expect(attackKindOptions(facts.skill, true, 0, facts.kind)).toEqual(['ranged', 'brawling']);
     expect(weaponAttackSkill('ranged', facts.skill)).toBe('Handgun');
     // CombatPage.tsx: rowDamageMissing = invWeapon.damage === undefined (the free damage input)
@@ -475,24 +484,24 @@ describe('legacyWeaponFacts (#663)', () => {
 
   it('an exotic with a melee class and no skill is a melee weapon', () => {
     const facts = legacyWeaponFacts(stored(), row({ damage: '1d6', melee_class: 'light' }));
-    expect(facts).toEqual({ type: 'melee', damage: '1d6' });
+    expect(facts).toEqual({ type: 'melee', damage: '1d6', rof: 2, range_names: ['[EXAMPLE] Glow Thing'] });
     expect(attackKindOptions(facts.skill, true, 0, facts.type)).toEqual(['melee', 'brawling']);
     expect(weaponAttackSkill('melee', facts.skill)).toBe('Melee Weapon');
   });
 
   it('the damage and skill of the catalog row win over the stored weapon', () => {
     expect(legacyWeaponFacts(stored({ type: 'melee' }), row({ damage: '2d6', skill: 'Handgun' })))
-      .toEqual({ type: 'ranged', damage: '2d6', skill: 'Handgun' });
+      .toEqual({ type: 'ranged', damage: '2d6', skill: 'Handgun', range_names: ['[EXAMPLE] Glow Thing'] });
   });
 
   it('without a catalog row the stored damage and type count', () => {
-    expect(legacyWeaponFacts(stored({ type: 'ranged' }), undefined)).toEqual({ type: 'ranged', damage: '6d6' });
-    expect(legacyWeaponFacts(stored(), undefined)).toEqual({ type: 'exotic', damage: '6d6' });
-    expect(legacyWeaponFacts(stored({ damage: '' }), undefined)).toEqual({ type: 'exotic' });
+    expect(legacyWeaponFacts(stored({ type: 'ranged' }), undefined)).toEqual({ type: 'ranged', damage: '6d6', range_names: [] });
+    expect(legacyWeaponFacts(stored(), undefined)).toEqual({ type: 'exotic', damage: '6d6', range_names: [] });
+    expect(legacyWeaponFacts(stored({ damage: '' }), undefined)).toEqual({ type: 'exotic', range_names: [] });
   });
 
   it('a catalog row without damage is flagged; the stored dice never rescue it', () => {
-    expect(legacyWeaponFacts(stored(), row())).toEqual({ type: 'exotic', damage_missing: true });
+    expect(legacyWeaponFacts(stored(), row())).toEqual({ type: 'exotic', damage_missing: true, range_names: ['[EXAMPLE] Glow Thing'] });
   });
 
   it('the label shows the damage, that there is none, or only the name', () => {

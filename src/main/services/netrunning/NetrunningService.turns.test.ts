@@ -341,7 +341,7 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     await service.meatAction(id, () => 1);
     await refused(service.jackIn(id, 'net'), NETRUN_ERRORS.MEAT_TAKEN);
     nextTurn(id)();
-    await service.meatAction(id, () => 1); // somebody else's Turn, out of the NET: not counted
+    await refused(service.meatAction(id, () => 1), NETRUN_ERRORS.MEAT_USED); // #519: one Action a Round, also on somebody else's Turn
     nextTurn(id)();
     expect((await service.jackIn(id, 'net')).active).toBe(true);
   });
@@ -354,6 +354,35 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     nextTurn(id)();
     nextTurn(id)();
     expect(await service.meatAction(id, () => 1)).toBe(1);
+  });
+
+  it('#519: leaving the Net on somebody else\'s Turn does not give the Action of the Round back', async () => {
+    const id = await dive([]);
+    fight(id);
+    await service.takeMeatAction(id);
+    await service.endTurn(id);
+    expect((await service.jackOutUnsafe(id)).active).toBe(false);
+    await refused(service.meatAction(id, () => 1), NETRUN_ERRORS.MEAT_USED);
+    await service.withTurn(id, nextTurn(id));
+    expect(await service.meatAction(id, () => 1)).toBe(1); // a new Round
+  });
+
+  it('#519: an Action not used in the Net is still there after leaving it', async () => {
+    const id = await dive([]);
+    fight(id);
+    await service.endTurn(id);
+    await service.jackOutUnsafe(id);
+    expect(await service.meatAction(id, () => 1)).toBe(1);
+  });
+
+  it('#519: nor does the fire that closes the Turn after a Jack Out', async () => {
+    const id = await dive([]);
+    fight(id);
+    await setRun(id, { status_effects: [{ type: 'cyberdeck_fire', value: 1, source: 'x' }] as never });
+    await service.jackOutSafe(id);
+    await service.withTurn(id, nextTurn(id));
+    expect(await hp(id)).toBeLessThan(40);
+    await refused(service.meatAction(id, () => 1), NETRUN_ERRORS.MEAT_USED);
   });
 
   it('a fight that starts during a run starts Round 1 there: fresh budget, and pursuing ICE acts', async () => {

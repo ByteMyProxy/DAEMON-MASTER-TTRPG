@@ -144,7 +144,7 @@ describe('medical-services extraction', () => {
 
   it('UPGRADE_VERSION 19 re-extracts only this category, for a Core file without its entry', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(19);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, upgrade_version: 18 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, upgrade_version: 18 };
     expect(upgradeCategories({ extraction_metadata: meta }, 19, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 19, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 19, 'cyberpunk-red')).toEqual([]);

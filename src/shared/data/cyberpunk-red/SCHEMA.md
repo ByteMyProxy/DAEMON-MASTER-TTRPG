@@ -430,6 +430,25 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **Precedence**: the first source per `kind` and name wins (therapy: per `therapy`).
 - **Existing installs**: `UPGRADE_VERSION` 19 re-extracts this category for the Core Rulebook when its file has no `medical-services` metadata entry (no LLM call).
 
+## Range Table (`range-table`, extracted, #519)
+
+**No rows ship.** The two range tables of the Core Rulebook (PDF p.174: single shot and Autofire) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getRangeTables()` in `GameDataService` (server) and `GameDataLoader` (renderer); which row a weapon uses is `rangeRowFor` (`src/shared/combat/rangeTable.ts`).
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `name` | string | Label of the row for lists |
+| `mode` | `single` \| `autofire` | Which of the two tables |
+| `weapon` | string (1-60) | Weapon type as printed |
+| `bands` | `{ from, to, dv }[]` (1-24) | Distances in m/yds, 0-10000, in order and without a gap; `dv` 1-50, `null` = out of range |
+
+```json
+{ "name": "[EXAMPLE] Tube range", "mode": "single", "weapon": "Tube", "bands": [{ "from": 0, "to": 9, "dv": 7 }, { "from": 10, "to": 30, "dv": null }] }
+```
+
+- **No LLM**: `parseRangeTables` (`src/main/services/rangeTables.ts`) takes a table by its header; an unclear row or header leaves the table out.
+- **Precedence**: `mode|weapon`, first source wins.
+- **Existing installs**: `UPGRADE_VERSION` 20 re-extracts this category for the Core Rulebook when its file has no `range-table` metadata entry (no LLM call).
+
 ---
 
 ## Usage in Production
@@ -449,7 +468,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair` and `medical-services`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services` and `range-table`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

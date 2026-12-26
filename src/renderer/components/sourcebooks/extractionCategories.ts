@@ -8,12 +8,12 @@ import type { ExtractionCategoryMetadata, ExtractionMetadata } from '@shared/typ
 
 /**
  * Extractor order (GameDataExtractor VALID_CATEGORIES): the original 7, then the #259 categories, then lifepath, then
- * situational-modifiers (#468), then role-templates (#484), then net-architecture (#573), then item-repair (#495), then medical-services (#556).
+ * situational-modifiers (#468), then role-templates (#484), then net-architecture (#573), then item-repair (#495), then medical-services (#556), then range-table (#519).
  */
 export const EXTRACTION_ORDER: readonly CatalogCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
   'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates',
-  'net-architecture', 'item-repair', 'medical-services',
+  'net-architecture', 'item-repair', 'medical-services', 'range-table',
 ];
 
 const CATEGORY_LABELS: ReadonlyMap<CatalogCategory, string> = new Map<CatalogCategory, string>([
@@ -34,6 +34,7 @@ const CATEGORY_LABELS: ReadonlyMap<CatalogCategory, string> = new Map<CatalogCat
   ['net-architecture', 'NET Architecture'],
   ['item-repair', 'Item Repair'],
   ['medical-services', 'Medical Procedures'],
+  ['range-table', 'Range Tables'],
 ]);
 
 export function categoryLabel(category: CatalogCategory): string {

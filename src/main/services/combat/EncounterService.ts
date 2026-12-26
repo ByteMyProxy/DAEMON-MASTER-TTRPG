@@ -29,6 +29,7 @@ import {
 } from '../../../shared/combat/combatants.js';
 import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import type { QueueEntry } from '../../../shared/combat/rules.js';
+import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, type Rof, type TurnAction } from '../../../shared/combat/attackAction.js';
 import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
 import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
@@ -71,6 +72,7 @@ interface CombatantRow {
   armor_penalty: unknown;
   timed_penalties: unknown;
   defense_spot: unknown;
+  turn_action: unknown;
 }
 
 /** The active encounter's turn state as stored (`active` raw, possibly naming no row). */
@@ -264,6 +266,7 @@ function toView(row: CombatantRow): CombatantView {
     initiative: isInitiativeValue(row.initiative) ? row.initiative : null,
     defense_spot: row.kind === 'npc' && typeof row.defense_spot === 'string' ? row.defense_spot : null,
     initiative_roll: readInitiativeRoll(row.initiative_roll),
+    turn_action: readTurnAction(row.turn_action),
   };
 }
 
@@ -317,7 +320,7 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
   c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties,
-  c.defense_spot`;
+  c.defense_spot, c.turn_action`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -616,13 +619,42 @@ export class EncounterService {
     this.writeJam(row, kind, true);
   }
 
-  /** #649: clear the jam of an NPC's weapon (an Action, no check; the turn is not advanced). Player row -> 409. */
+  /**
+   * #519: one attack of a combatant's Attack Action, inside the caller's transaction: 409 when this Round has no room for it.
+   * Before Initiative nobody counts Rounds.
+   */
+  takeAttack(campaignId: string, encounterId: string, id: string, attack: { rof: Rof; aimed: boolean }): void {
+    const round = this.requireTurnState(campaignId).round;
+    if (round === null) return;
+    const row = this.combatantRow(campaignId, encounterId, id);
+    if (!row) throw new NotFoundError('Combatant');
+    const next = nextAttack(actionNow(readTurnAction(row.turn_action), round), round, attack);
+    if ('refused' in next) throw new ConflictError(next.refused);
+    this.writeAction(row, next);
+  }
+
+  /** Whether the player's row has a second attack of its Attack Action open. */
+  attackGoesOn(campaignId: string): boolean {
+    const view = this.getActive(campaignId);
+    return actionNow(view?.combatants.find((c) => c.kind === 'player')?.turn_action ?? null, view?.round ?? null)?.more === true;
+  }
+
+  private writeAction(row: CombatantRow, action: TurnAction): void {
+    this.db.prepare('UPDATE encounter_combatants SET turn_action = ? WHERE id = ? AND encounter_id = ?').run(JSON.stringify(action), row.id, row.encounter_id);
+  }
+
+  /** #649: clear the jam of an NPC's weapon (their Action, no check; the turn is not advanced). Player row -> 409. */
   clearNpcJam(campaignId: string, id: string, kind: NpcWeaponKind): { combatant: CombatantView; was_jammed: boolean } {
     return this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
       if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
       const wasJammed = readWeapons(row.weapons)[kind].jammed;
-      if (wasJammed) this.writeJam(row, kind, false);
+      if (wasJammed) {
+        const round = this.requireTurnState(campaignId).round;
+        if (actionNow(readTurnAction(row.turn_action), round) !== null) throw new ConflictError(ATTACK_ERRORS.USED);
+        this.writeJam(row, kind, false);
+        if (round !== null) this.writeAction(row, OTHER_ACTION(round));
+      }
       return { combatant: this.getCombatant(campaignId, row.encounter_id, row.id), was_jammed: wasJammed };
     })();
   }

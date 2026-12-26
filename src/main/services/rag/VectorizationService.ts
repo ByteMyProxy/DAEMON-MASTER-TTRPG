@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
-import { CATALOG_CATEGORIES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
 import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -1128,6 +1128,17 @@ export class VectorizationService {
         cats.push({ name: 'medical-services', items: MEDICAL_SERVICE_KINDS.flatMap((kind) => {
           const lines = rows.filter((r) => r.kind === kind).map(line);
           return lines.length === 0 ? [] : [{ id: `gamedata:medical-services:${kind}`, text: [titles[kind], ...lines].join('\n'), name: titles[kind] }];
+        }) });
+      }
+
+      // range-table (#519): one chunk per table, a line per weapon type
+      if (want('range-table')) {
+        const rows = real('range-table') as unknown as RangeTableRow[];
+        const line = (r: RangeTableRow): string => `${r.weapon}: ${r.bands.map((b) => `${b.from} to ${b.to} m/yds ${b.dv === null ? 'out of range' : `DV${b.dv}`}`).join(', ')}`;
+        const titles = { single: 'Range table: DV of a single shot by weapon type and range', autofire: 'Range table: DV of Autofire by weapon type and range' };
+        cats.push({ name: 'range-table', items: RANGE_MODES.flatMap((mode) => {
+          const lines = rows.filter((r) => r.mode === mode).map(line);
+          return lines.length === 0 ? [] : [{ id: `gamedata:range-table:${mode}`, text: [titles[mode], ...lines].join('\n'), name: titles[mode] }];
         }) });
       }
 

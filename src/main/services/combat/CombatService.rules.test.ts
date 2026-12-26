@@ -264,20 +264,20 @@ describe('resolveAttack armor and hit location', () => {
 
   it('melee 7 vs SP11 => effective SP 6, 1 through, armor ablates to 10 (Core Rulebook example)', async () => {
     const id = await setup(EVASION);
-    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'melee' }, { weaponDamage: '2d6', location: 'body' }, seq([8, 5, 3, 4]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'melee' }, { weaponDamage: '2d6', location: 'body' }, seq([5, 8, 3, 4]));
     expect(r.damage).toMatchObject({ armor_sp: 11, effective_sp: 6, penetrating_damage: 1, sp_after_ablation: 10, multiplier: 1, attack_kind: 'melee' });
     expect(r.hp_after).toBe(39);
   });
 
   it('martial_arts 7 vs SP11 => effective 6, 1 through, SP 10', async () => {
     const id = await setup(EVASION);
-    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'martial_arts' }, { weaponDamage: '2d6', location: 'body' }, seq([8, 5, 3, 4]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'martial_arts' }, { weaponDamage: '2d6', location: 'body' }, seq([5, 8, 3, 4]));
     expect(r.damage).toMatchObject({ effective_sp: 6, penetrating_damage: 1, sp_after_ablation: 10, attack_kind: 'martial_arts' });
   });
 
   it('brawling 7 vs SP11 => 0 through, SP 11 (Brawling does not halve armor)', async () => {
     const id = await setup(EVASION);
-    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'brawling' }, { weaponDamage: '2d6', location: 'body' }, seq([8, 5, 3, 4]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'brawling' }, { weaponDamage: '2d6', location: 'body' }, seq([5, 8, 3, 4]));
     expect(r.damage).toMatchObject({ effective_sp: 11, penetrating_damage: 0, sp_after_ablation: 11, attack_kind: 'brawling' });
     expect(r.hp_after).toBe(40);
   });
@@ -336,7 +336,7 @@ describe('resolveAttack armor and hit location', () => {
   it('aimed melee 13 vs head SP11 => effective 6, 7 through x2 = 14, SP 10', async () => {
     const id = await setup(EVASION);
     // Opposed: the player's DEX 7 + Evasion 1 + d10 2 = 10 < 11
-    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'melee' }, { weaponDamage: '3d6', location: 'head' }, seq([8, 2, 5, 4, 4]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'melee' }, { weaponDamage: '3d6', location: 'head' }, seq([2, 8, 5, 4, 4]));
     expect(r.damage).toMatchObject({ armor_sp: 11, effective_sp: 6, penetrating_damage: 14, sp_after_ablation: 10, multiplier: 2, attack_kind: 'melee' });
     expect((await character(id)).armor!.head_sp.current).toBe(10);
   });

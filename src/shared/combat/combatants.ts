@@ -58,6 +58,8 @@ export const WEAPON_ERRORS = {
   MISMATCH: 'Weapon does not match the attack',
   JAM_TOO_LARGE: 'Weapon data too large to record a jam',
   CHANGED: 'Weapon changed during the attack',
+  NAME: 'weapon_name must name a weapon of the catalog',
+  NAME_AND_ROW: 'An inventory weapon needs no weapon_name',
 } as const;
 
 /** #469 turn and Initiative refusals (fixed text). */

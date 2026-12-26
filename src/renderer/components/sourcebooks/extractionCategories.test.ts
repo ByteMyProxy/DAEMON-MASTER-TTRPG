@@ -6,7 +6,7 @@ describe('EXTRACTION_ORDER', () => {
   it('lists the original 7 in their previous order, then the 4 #259 categories, then lifepath, situational-modifiers, role-templates and net-architecture', () => {
     expect(EXTRACTION_ORDER).toEqual([
       'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
-      'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services',
+      'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table',
     ]);
   });
 

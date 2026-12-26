@@ -187,6 +187,9 @@ export class DatabaseService {
     if (currentVersion < 49) {
       this.migrateToV49();
     }
+    if (currentVersion < 50) {
+      this.migrateToV50();
+    }
   }
 
   private migrateToV14(): void {
@@ -1607,6 +1610,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'defense_spot')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN defense_spot TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(49);
+    })();
+  }
+
+  /** #519: the Attack Action of a combatant in a Round (`readTurnAction`); NULL = not used. */
+  private migrateToV50(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'turn_action')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN turn_action TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(50);
     })();
   }
 
