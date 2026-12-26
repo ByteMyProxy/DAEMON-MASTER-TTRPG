@@ -484,6 +484,19 @@ for (const change of ['clear-jam', 'pick-up'] as const) router.post(`/encounter/
   } catch (error) { next(error); }
 });
 
+// #523: this combatant has to get to cover, or is there. Bookkeeping of what the table says, for the player's row too: no Action, no Turn.
+router.post('/encounter/:campaignId/combatants/:combatantId/cover', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const must = ownValue(asObject(req.body), 'must');
+    if (typeof must !== 'boolean') throw new ValidationError('must must be true or false');
+    svc.encounterService.setCover(campaignId, combatantId, must);
+    res.json({ must_take_cover: must });
+  } catch (error) { next(error); }
+});
+
 const NPC_DAMAGE_KEYS: ReadonlySet<string> = new Set(['amount', 'location', 'attack_kind']);
 
 // #655: GM-entered damage on an NPC, with the `/damage` body rules and texts (a location = an attack hit, none =

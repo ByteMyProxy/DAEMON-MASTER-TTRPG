@@ -25,7 +25,7 @@ import type { WorldState } from '../../../shared/types/session.js';
 import type { NetrunState } from '../../../shared/types/netrun.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type {
-  AreaAttackResult, AreaTargetResult,
+  AreaAttackResult, AreaTargetResult, SuppressionResult, SuppressionRoll,
   CombatResult,
   DeathSaveResult,
   HealResult,
@@ -98,7 +98,7 @@ import {
 } from '../../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import { MAGAZINE_ERRORS, ammoName, isShell } from '../../../shared/data/magazine.js';
-import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, autofireProblem, autofireTimes, type AreaMode } from '../../../shared/combat/fireModes.js';
+import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, type AreaMode } from '../../../shared/combat/fireModes.js';
 import { AIM_ERRORS, BROKEN_LEG, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import type { GameDataService } from '../GameDataService.js';
@@ -178,6 +178,9 @@ export interface AreaAttackRequest extends Pick<AttackRequest, 'encounterId' | '
   targets: readonly { id: string; dodge: boolean }[];
 }
 
+/** STAT, Skill level and named terms of one roll, before the die. */
+interface OwnPool { stat: number; skill: number; terms: RollModifier[] }
+
 /** What the player rolls in `characterRoll`: a named STAT, or a Role Ability without one (#652). */
 type PlayerCheck = ({
   statName: CprStat; roleAbility?: undefined;
@@ -194,6 +197,7 @@ interface AttackWeapon {
   rof?: Rof;
   autofire?: number;
   shells?: true;
+  suppressive?: true;
 }
 
 const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms';
@@ -218,13 +222,13 @@ function mergeWeaponFacts(facts: WeaponRowFacts, req: WeaponRequest): AttackWeap
     if (skill !== undefined && skill.trim().toLowerCase() !== facts.skill.toLowerCase()) throw mismatch();
     skill = facts.skill;
   }
-  return { damage, skill, quality: facts.quality, rof: facts.rof, autofire: facts.autofire, shells: facts.shells };
+  return { damage, skill, quality: facts.quality, rof: facts.rof, autofire: facts.autofire, shells: facts.shells, suppressive: facts.suppressive };
 }
 
 /** #271: refuses a way of firing the weapon does not have, or what is loaded is not for. `left`: rounds in a magazine the app tracks. */
 function checkFire(mode: AttackRequest['fireMode'], weapon: AttackWeapon | null, round?: InventoryItem, left?: number): void {
-  if (mode === 'autofire') {
-    if (weapon?.autofire === undefined) throw new ConflictError(FIRE_ERRORS.NO_AUTOFIRE);
+  if (mode === 'autofire' || mode === 'suppressive') {
+    if (mode === 'autofire' ? weapon?.autofire === undefined : !weapon?.suppressive) throw new ConflictError(mode === 'autofire' ? FIRE_ERRORS.NO_AUTOFIRE : FIRE_ERRORS.NO_SUPPRESSIVE);
     if (left !== undefined && left < BURST_ROUNDS) throw new ConflictError(FIRE_ERRORS.TOO_FEW);
   }
   if (mode === 'shell') {
@@ -1319,7 +1323,17 @@ export class CombatService {
   /** A combatant's own STAT + Skill + 1d10 against a DV (a tie fails); null when their sheet does not say the STAT (#252). */
   private ownCheck(campaignId: string, state: WorldState, target: CombatantView, { dv, skill }: { dv: number; skill: string }, rng?: RngFn): { total: number; passed: boolean; applied_modifiers?: RollModifier[] } | null {
     const name = (this.gameDataService.getAll().skills as Skill[]).find((s) => s.name.toLowerCase() === skill.toLowerCase())?.stat;
-    const stat = CPR_STATS.find((s) => s === name);
+    const pool = this.ownPool(campaignId, state, target, { stat: CPR_STATS.find((s) => s === name), skill });
+    if (pool === null) return null;
+    const { total, applied_modifiers } = CombatService.rollOwn(pool, rng);
+    return { total, passed: checkAgainstDV(total, dv), ...(pool.terms.length > 0 ? { applied_modifiers } : {}) };
+  }
+
+  /**
+   * What a combatant rolls with a STAT and a Skill of their own: wounds, lowered STATs and cyberware included, `terms` on top. Null when
+   * their sheet does not say the STAT (#252). No dice.
+   */
+  private ownPool(campaignId: string, state: WorldState, target: CombatantView, { stat, skill }: { stat: CprStat | undefined; skill: string }, terms: readonly RollModifier[] = []): OwnPool | null {
     let own: { base: number | null | undefined; skills: SkillLookup; wound: WoundState | null; armorPenalty: number; timed: readonly TimedPenalty[] };
     if (target.kind === 'player') {
       const side = this.characterSide(campaignId, state, target);
@@ -1331,9 +1345,12 @@ export class CombatService {
     if (!stat || own.base === null || own.base === undefined) return null;
     const level = own.skills(skill) ?? 0;
     const gear = target.kind === 'player' ? this.ownGear(campaignId, skill, level) : {};
-    const terms = buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound, ...gear }, []);
-    const roll = rollPool(effectiveStat(stat, own.base, own), level, sumModifiers(terms), rng);
-    return { total: roll.total, passed: checkAgainstDV(roll.total, dv), ...(terms.length > 0 ? { applied_modifiers: terms } : {}) };
+    return { stat: effectiveStat(stat, own.base, own), skill: level, terms: buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound, ...gear }, terms) };
+  }
+
+  private static rollOwn({ stat, skill, terms }: OwnPool, rng?: RngFn): SuppressionRoll {
+    const { total, d10Roll, explodingD10, penaltyD10 } = rollPool(stat, skill, sumModifiers(terms), rng);
+    return { stat, skill, total, d10Roll, explodingD10, penaltyD10, applied_modifiers: terms };
   }
 
   /** One hit on any combatant, written at once: only inside a SQLite transaction that a later throw rolls back. */
@@ -1664,9 +1681,9 @@ export class CombatService {
    * All of it is one `updateJson` updater and one SQLite transaction, and every refusal comes before the Action, the Luck and the first die.
    * RNG order: attacker, each dodger as listed, damage, then per target what `applyHit` rolls.
    */
-  async areaAttack(campaignId: string, req: AreaAttackRequest, rng?: RngFn): Promise<AreaAttackResult> {
+  async areaAttack(campaignId: string, req: AreaAttackRequest, rng?: RngFn): Promise<AreaAttackResult | SuppressionResult> {
     await this.validateCampaign(campaignId);
-    let result: AreaAttackResult | undefined;
+    let result: AreaAttackResult | SuppressionResult | undefined;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
@@ -1679,13 +1696,14 @@ export class CombatService {
     return result!;
   }
 
-  private areaAttackUnit(campaignId: string, state: WorldState, req: AreaAttackRequest, rng?: RngFn): AreaAttackResult {
-    const { encounterId, attackerId, mode } = req;
+  private areaAttackUnit(campaignId: string, state: WorldState, req: AreaAttackRequest, rng?: RngFn): AreaAttackResult | SuppressionResult {
+    const { encounterId, attackerId } = req;
     this.encounters.requireActive(campaignId, encounterId);
     const attacker = this.encounters.getCombatant(campaignId, encounterId, attackerId);
     CombatService.liveOrThrow(attacker);
     if (state.defenses?.some((d) => d.combatant?.id === attackerId && d.weapons !== undefined)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
     const { side, weapon, own } = this.areaAttacker(campaignId, state, attacker, req);
+    if (req.mode === 'suppressive') return this.suppress(campaignId, state, attacker, own, req, rng);
     const targets = req.targets.map(({ id, dodge }) => {
       const view = this.encounters.getCombatant(campaignId, encounterId, id);
       CombatService.liveOrThrow(view);
@@ -1699,7 +1717,7 @@ export class CombatService {
     this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: attackRof('ranged', weapon.rof), aimed: false });
     const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack');
     const { attack } = this.rollAttack(side, targets[0].defender, { attackKind: 'ranged', location: 'body', dodge: false, dv: SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng);
-    const result: AreaAttackResult = { area: mode, attacker_id: attackerId, attack, targets: [] };
+    const result: AreaAttackResult = { area: req.mode, attacker_id: attackerId, attack, targets: [] };
     if (weapon.quality === 'poor' && attack.fumble === true && (own || attacker.kind === 'npc')) { // a weapon without a row has no jam to keep
       if (own) result.jammed_inventory_id = this.inventoryService.markJammed(own.characterId, own.row);
       else this.encounters.markNpcJammed(campaignId, encounterId, attackerId, 'ranged');
@@ -1722,6 +1740,41 @@ export class CombatService {
       const who: AreaTargetResult = { target_id: view.id, target_kind: view.kind, name: view.name, hp_before: hp, hp_after: hp, death_save_required: false, ...(defense ? { defense } : {}) };
       if (defense && !checkAgainstDV(attack.rollResult, defense.total!)) return { ...who, dodged: true };
       return { ...who, ...this.landRound(campaignId, state, view, { rolls, sides, location: 'body', attackKind: 'ranged' }, effect, rng) };
+    });
+    return result;
+  }
+
+  /**
+   * Suppressive Fire (#523, Core PDF p.175): an Action and ten rounds. One roll of REF + Autofire against WILL + Concentration of everybody
+   * who is on foot, near enough, in sight and out of cover, as the caller says; who loses has to get to cover (a tie is held out). It is
+   * no attack: no DV, no damage, nothing for an Excellent weapon and no jam. A target whose WILL nobody knows is the GM's to settle (#252).
+   * RNG order: shooter, then the targets as listed.
+   */
+  private suppress(campaignId: string, state: WorldState, attacker: CombatantView, own: (CheckedWeapon & { characterId: string }) | undefined, req: AreaAttackRequest, rng?: RngFn): SuppressionResult {
+    const shooter = this.ownPool(campaignId, state, attacker, { stat: 'REF', skill: AUTOFIRE_SKILL }, req.modifiers);
+    if (shooter === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+    const targets = req.targets.map(({ id, dodge }) => {
+      if (dodge) throw new ValidationError(FIRE_ERRORS.NO_DODGE);
+      const view = this.encounters.getCombatant(campaignId, req.encounterId, id);
+      CombatService.liveOrThrow(view);
+      if (view.defense_spot !== null) throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
+      if (view.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      return { view, pool: this.ownPool(campaignId, state, view, { stat: 'WILL', skill: SUPPRESSION.skill }) };
+    });
+
+    this.encounters.takeAttack(campaignId, req.encounterId, req.attackerId, { rof: 1, aimed: false });
+    const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'skill_check');
+    const suppression = CombatService.rollOwn({ ...shooter, terms: [...shooter.terms, ...luck] }, rng);
+    const result: SuppressionResult = { suppression, attacker_id: req.attackerId, targets: [] };
+    if (own?.round) {
+      this.inventoryService.useRounds(own.characterId, own.row, BURST_ROUNDS);
+      result.ammo = this.firedRound(own.characterId, { ...own, ammo: {} }); // nobody is hit, so what the round does is no matter
+    }
+    result.targets = targets.map(({ view, pool }) => {
+      const roll = pool === null ? undefined : CombatService.rollOwn(pool, rng);
+      const lost = roll !== undefined && playerWinsOpposed('attacker', suppression.total, roll.total);
+      if (lost) this.encounters.setCover(campaignId, view.id, true);
+      return { target_id: view.id, name: view.name, must_take_cover: lost, ...(roll ? { roll } : { open: true as const }) };
     });
     return result;
   }

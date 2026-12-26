@@ -17,7 +17,8 @@ import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
 import { FIRE_ERRORS } from '@shared/combat/fireModes';
 import { ATTACK_ERRORS } from '@shared/combat/attackAction';
-import type { AreaAttackResult, CombatantView, CombatStatus, EncounterView } from '@shared/types/combat';
+import { useCombatStore } from '@/state/combatStore';
+import type { AreaAttackResult, SuppressionResult, CombatantView, CombatStatus, EncounterView } from '@shared/types/combat';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -62,7 +63,7 @@ describe('AttackForm: ways to fire (#271)', () => {
     container = document.body.appendChild(document.createElement('div'));
     root = createRoot(container);
     act(() => {
-      setCatalogSnapshot({ weapons: [{ ...SYN_WEAPON_PISTOL }, { ...SYN_WEAPON_PISTOL, name: 'Burst Rifle', skill: 'Shoulder Arms', alt_fire: { autofire: 3 } }, { ...SYN_WEAPON_PISTOL, name: 'Boomstick', skill: 'Shoulder Arms', ammo_type: 'slug', alt_fire: { shotgun_shell: true } }], 'range-table': SYN_RANGE_TABLE } as never);
+      setCatalogSnapshot({ weapons: [{ ...SYN_WEAPON_PISTOL }, { ...SYN_WEAPON_PISTOL, name: 'Burst Rifle', skill: 'Shoulder Arms', alt_fire: { autofire: 3, suppressive_fire: true } }, { ...SYN_WEAPON_PISTOL, name: 'Boomstick', skill: 'Shoulder Arms', ammo_type: 'slug', alt_fire: { shotgun_shell: true } }], 'range-table': SYN_RANGE_TABLE } as never);
       useCatalogStore.setState({ snapshotVersion: `t-${Math.random()}`, status: 'ready' } as never);
     });
   });
@@ -71,6 +72,7 @@ describe('AttackForm: ways to fire (#271)', () => {
     container.remove();
     setCatalogSnapshot({});
     useCatalogStore.setState({ snapshotVersion: null });
+    useCombatStore.setState({ encounter: null });
   });
 
   it('a burst has its own skill, dice and ranges, and is never aimed', async () => {
@@ -162,5 +164,62 @@ describe('AttackForm: ways to fire (#271)', () => {
     await click(box('[EXAMPLE] you')!);
     await click(attack());
     expect(api.post.mock.calls[0]).toEqual(['/api/game/area-attack', expect.objectContaining({ attacker_id: 'ganger', weapon_name: 'Boomstick', targets: [{ id: 'you', dodge: false }] })]);
+  });
+
+  it('Suppressive Fire asks who is out of cover, and nobody dodges it (#523)', async () => {
+    const guard = combatant('guard', { sort: 4, stats: { REF: 6, WILL: 4 } });
+    const turret = combatant('turret', { sort: 5, defense_spot: '' });
+    const fight = view([YOU, GANGER, guard, turret]);
+    useCombatStore.setState({ encounter: fight });
+    api.get.mockResolvedValue({ character: { name: 'V' }, encounter: fight }); // nobody has the flag, whatever was said: a result asks once
+    await show(status({ ...RIFLE, suppressive: true }), fight);
+    await pick('fire', 'Suppressive Fire');
+    for (const label of ['target', 'range', 'location', 'type']) expect(field(label), label).toBeNull();
+    expect(container.textContent).toContain('+ Autofire lv 5');
+    const fire = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Suppressive Fire') as HTMLButtonElement;
+    expect(fire().disabled).toBe(true);
+    expect(box('[EXAMPLE] turret')).toBeUndefined();
+    expect(container.textContent!.match(/WILL unknown/g)).toHaveLength(1);
+    await click(box('[EXAMPLE] ganger')!);
+    await click(box('[EXAMPLE] guard')!);
+    expect(container.querySelector('[aria-label$=" dodges"]')).toBeNull();
+    const roll = { d10Roll: 5, stat: 6, skill: 5, total: 16 };
+    const result: SuppressionResult = {
+      suppression: roll, attacker_id: 'you', ammo: { name: 'Plain', left: 15 },
+      targets: [{ target_id: 'ganger', name: '[EXAMPLE] ganger', open: true, must_take_cover: false }, { target_id: 'guard', name: '[EXAMPLE] guard', must_take_cover: true, roll: { ...roll, stat: 4, skill: 0, total: 9 } }],
+    };
+    api.post.mockResolvedValueOnce(result);
+    await click(fire());
+    expect(api.post.mock.calls[0]).toEqual(['/api/game/area-attack', {
+      campaign_id: CAMPAIGN, encounter_id: 'e', attacker_id: 'you', mode: 'suppressive', weapon_inventory_id: 'w', targets: [{ id: 'ganger' }, { id: 'guard' }],
+    }]);
+    for (const text of ['= 16', '[EXAMPLE] ganger: WILL unknown', '[EXAMPLE] guard: has to get to cover', '15 left']) expect(container.textContent).toContain(text);
+    expect(logged.mock.calls[0][1]).toContain('has to get to cover');
+    await click(container.querySelector('[aria-label="[EXAMPLE] ganger has to take cover"]') as HTMLElement); // the GM's word; the stub refuses it
+    expect(api.post).toHaveBeenLastCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/ganger/cover`, { must: true });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Stub');
+    expect(container.querySelector('[aria-label="[EXAMPLE] guard has to take cover"]')).toBeNull();
+    api.post.mockResolvedValueOnce({ must_take_cover: true });
+    await click(container.querySelector('[aria-label="[EXAMPLE] ganger has to take cover"]') as HTMLElement);
+    expect(container.querySelector('[aria-label="[EXAMPLE] ganger has to take cover"]')).toBeNull();
+  });
+
+  it('an NPC lays it down with a weapon of the catalog', async () => {
+    await show(status(RIFLE));
+    await pick('attacker', '[EXAMPLE] ganger');
+    await pick('npc-weapon', 'Burst Rifle');
+    await pick('fire', 'Suppressive Fire');
+    await click(box('[EXAMPLE] you')!);
+    await click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Suppressive Fire')!);
+    expect(api.post.mock.calls[0]).toEqual(['/api/game/area-attack', expect.objectContaining({ attacker_id: 'ganger', mode: 'suppressive', weapon_name: 'Burst Rifle', targets: [{ id: 'you' }] })]);
+  });
+
+  it('Suppressive Fire takes ten rounds and the whole Action too', async () => {
+    const used = { ...YOU, turn_action: { round: 1, attacks: 1 as const, more: true } };
+    await show(status({ ...RIFLE, rof: 2, suppressive: true, rounds: { count: 9, size: 25 } }), view([used, GANGER], 1));
+    await pick('fire', 'Suppressive Fire');
+    await click(box('[EXAMPLE] ganger')!);
+    for (const text of [FIRE_ERRORS.TOO_FEW, ATTACK_ERRORS.ROF_ONE]) expect(container.textContent).toContain(text);
+    expect([...container.querySelectorAll('button')].find((b) => b.textContent === 'Suppressive Fire')!.disabled).toBe(true);
   });
 });

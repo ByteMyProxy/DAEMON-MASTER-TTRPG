@@ -29,6 +29,7 @@ import {
 } from '../../../shared/combat/combatants.js';
 import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import type { QueueEntry } from '../../../shared/combat/rules.js';
+import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, type Rof, type TurnAction } from '../../../shared/combat/attackAction.js';
 import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
@@ -73,6 +74,7 @@ interface CombatantRow {
   timed_penalties: unknown;
   defense_spot: unknown;
   turn_action: unknown;
+  take_cover: unknown;
 }
 
 /** The active encounter's turn state as stored (`active` raw, possibly naming no row). */
@@ -267,6 +269,7 @@ function toView(row: CombatantRow): CombatantView {
     defense_spot: row.kind === 'npc' && typeof row.defense_spot === 'string' ? row.defense_spot : null,
     initiative_roll: readInitiativeRoll(row.initiative_roll),
     turn_action: readTurnAction(row.turn_action),
+    must_take_cover: isIntIn(row.take_cover, 1, 2),
   };
 }
 
@@ -320,7 +323,7 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
   c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties,
-  c.defense_spot, c.turn_action`;
+  c.defense_spot, c.turn_action, c.take_cover`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -450,8 +453,8 @@ export class EncounterService {
       const state = this.requireTurnState(campaignId);
       if (!spot || row.defense_spot === null) this.moveActiveFrom(state, row.id);
       if (row.defense_spot === null) this.anchorBefore(state, row.id);
-      this.db.prepare(`UPDATE encounter_combatants SET defense_spot = ?, initiative = NULL, initiative_roll = NULL
-        WHERE id = ? AND encounter_id = ? AND kind = 'npc'`).run(spot, row.id, row.encounter_id);
+      this.db.prepare(`UPDATE encounter_combatants SET defense_spot = ?, initiative = NULL, initiative_roll = NULL, take_cover = CASE WHEN ? THEN take_cover ELSE 0 END
+        WHERE id = ? AND encounter_id = ? AND kind = 'npc'`).run(spot, spot === null ? 1 : 0, row.id, row.encounter_id); // #523: a Defense takes no cover
       this.ensureActive(state);
     })();
   }
@@ -640,6 +643,27 @@ export class EncounterService {
     this.writeAction(row, next);
   }
 
+  /**
+   * #523: this combatant has to get to cover with the next Move Action, or no longer has to. Nobody counts Move Actions, so it ends with
+   * the end of their next Turn; somebody shot at in their own Turn may have moved already and keeps it through the one after. The row of
+   * a Defense: 409. Costs no Action and never moves the Turn.
+   */
+  setCover(campaignId: string, id: string, must: boolean): CombatantView {
+    return this.db.transaction(() => {
+      const row = this.requireCombatantRow(campaignId, id);
+      if (must && typeof row.defense_spot === 'string') throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
+      const turns = must ? (this.requireTurnState(campaignId).active === row.id ? 2 : 1) : 0;
+      this.db.prepare('UPDATE encounter_combatants SET take_cover = CASE WHEN ? = 0 THEN 0 ELSE MAX(take_cover, ?) END WHERE id = ? AND encounter_id = ?')
+        .run(turns, turns, row.id, row.encounter_id);
+      return this.getCombatant(campaignId, row.encounter_id, row.id);
+    })();
+  }
+
+  /** The Turn of the active row is over: its Move Action too (#523). Before the write that moves the Turn on. */
+  private turnEnded(state: TurnState): void {
+    this.db.prepare('UPDATE encounter_combatants SET take_cover = take_cover - 1 WHERE id = ? AND encounter_id = ? AND take_cover > 0').run(state.active, state.id);
+  }
+
   /** Whether the player's row has a second attack of its Attack Action open. */
   attackGoesOn(campaignId: string): boolean {
     const view = this.getActive(campaignId);
@@ -807,6 +831,7 @@ export class EncounterService {
   private advance(state: TurnState, views: readonly CombatantView[]): boolean {
     const next = nextInQueue(orderOf(views), eligibleIds(views), liveActive(state, views));
     if (next.id === null) return false;
+    this.turnEnded(state);
     this.writeTurn(state, next.id, (state.round ?? 1) + (next.wrapped ? 1 : 0));
     return true;
   }
@@ -819,6 +844,7 @@ export class EncounterService {
     if (state.active !== leavingId) return;
     const views = this.views(state);
     const next = nextInQueue(orderOf(views), eligibleIds(views, leavingId), leavingId);
+    this.turnEnded(state);
     if (next.id === null) this.writeTurn(state, null, state.round);
     else this.writeTurn(state, next.id, (state.round ?? 1) + (next.wrapped ? 1 : 0));
   }

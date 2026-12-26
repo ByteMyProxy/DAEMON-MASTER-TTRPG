@@ -31,7 +31,8 @@ import { FireNotice } from '@/components/netrunning/FireNotice';
 import { RangePicker } from '@/components/combat/RangePicker';
 import { AreaTargets } from '@/components/combat/AreaTargets';
 import { AreaAttackOutcome } from '@/components/combat/AreaAttackOutcome';
-import { FIRE_LABELS, NOBODY, areaLogText, areaTargets, burstProblem, burstText, fireModes, type AreaPick, type FireMode } from '@/lib/fireModes';
+import { SuppressionOutcome } from '@/components/combat/SuppressionOutcome';
+import { COVER_TEXT, FIRE_LABELS, NOBODY, SUPPRESSION_LABEL, areaLogText, areaTargets, burstProblem, burstText, fireModes, suppressionLogText, willNote, type AreaPick, type FireMode } from '@/lib/fireModes';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
 import { NO_RANGE, actionLine, namedWeapons, rangeDistance, rangeText, rangeView, type RangeChoice } from '@/lib/attackRange';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
@@ -61,7 +62,7 @@ import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFr
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '@shared/combat/derivedStats';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
 import type {
-  AreaAttackResult, CombatResult, CombatStatus, CombatantView, EncounterView, HealResult, DeathSaveResult, TreatInjuryResult, RestResult,
+  AreaAttackResult, SuppressionResult, CombatResult, CombatStatus, CombatantView, EncounterView, HealResult, DeathSaveResult, TreatInjuryResult, RestResult,
   StabilizeResult, ClearJamResult,
 } from '@shared/types/combat';
 import type { PartReplacement } from '@shared/data/cyberwareCondition';
@@ -144,7 +145,7 @@ interface AttackFormProps {
   character: CyberpunkCharacter;
   /** The campaign's active encounter (#272); null shows the "start a combat" text. */
   encounter: EncounterView | null;
-  setLastResult: (result: CombatResult | AreaAttackResult, logEntry: string) => void;
+  setLastResult: (result: CombatResult | AreaAttackResult | SuppressionResult, logEntry: string) => void;
   /** Re-reads the encounter and the player status after an attack. */
   onAttacked: () => Promise<void>;
   /** #470: inventory weapons, jam state and the effective STATs come from the combat status. */
@@ -202,7 +203,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [damageText, setDamageText] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [lastResult, setLocalResult] = useState<CombatResult | AreaAttackResult | null>(null);
+  const [lastResult, setLocalResult] = useState<CombatResult | AreaAttackResult | SuppressionResult | null>(null);
   // #271: how the weapon fires, and who stands in front of a shotgun; both belong to the attacker and the weapon
   const [fire, setFire] = useState<{ of: string; mode: FireMode }>({ of: '', mode: 'single' });
   const [area, setArea] = useState<{ of: string; pick: AreaPick }>({ of: '', pick: NOBODY });
@@ -270,7 +271,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const mode = modes.find((m) => fire.of === weaponOf && m === fire.mode) ?? modes[0];
   const burst = mode === 'autofire';
   const shells = mode === 'shell';
-  const rolledSkill = burst ? AUTOFIRE_SKILL : weaponSkill;
+  const suppress = mode === 'suppressive'; // #523
+  const wide = shells || suppress; // names everybody in an area instead of one target
+  const rolledSkill = burst || suppress ? AUTOFIRE_SKILL : weaponSkill;
   const skillName =
     activeKind === 'brawling' ? 'Brawling'
       : activeKind === 'martial_arts' ? 'Martial Arts'
@@ -280,7 +283,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const chip = chipFor(activeKind, rolledSkill || undefined, level);
   const attackBonuses = isPlayerAttacker ? own?.attackBonuses ?? [] : [];
   // #519: the DV of a shot is an entry of the range table, by the weapon's own type and the range the player chooses
-  const ranged = usesRange(activeKind) && !noDamage && !shells;
+  const ranged = usesRange(activeKind) && !noDamage && !wide;
   // #497: a throw has its own entry of the table, as far as somebody can throw
   const thrown = activeKind === 'thrown';
   const rangeMode = burst ? 'autofire' : 'single';
@@ -293,16 +296,16 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const shot = rangeView(rows, thrown ? rows.map((r) => r.weapon) : isPlayerAttacker ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [], rangeChoice, burst ? [] : attackBonuses, rangeMode);
   // #521: an area attack is never aimed (FAQ), and a drone has no legs or hands
   const areaAttack = (grenade && thrown) || (shot.row !== undefined && isAreaWeapon(activeKind, shot.row.weapon));
-  const areas = areaAttack || burst || shells ? (['body'] as const) : target && target.defense_spot !== null ? (['body', 'head'] as const) : ATTACK_AREAS;
+  const areas = areaAttack || burst || wide ? (['body'] as const) : target && target.defense_spot !== null ? (['body', 'head'] as const) : ATTACK_AREAS;
   const location: AttackArea = areas.find((a) => a === aimedAt) ?? 'body';
   const held = heldItems(target, status);
   const heldItem = held.find((i) => i.value === heldChoice) ?? held[0];
   const distance = ranged && shot.band ? rangeDistance(shot, rangeChoice) : undefined;
-  const bonusLine = burst || shells ? '' : attackBonusLine(attackBonuses, {
+  const bonusLine = burst || wide ? '' : attackBonusLine(attackBonuses, {
     kind: activeKind, aimed: isAimed(location),
     distance: shot.asksExact && rangeChoice.exact.trim() === '' ? undefined : distance?.ok ? distance.distance : 0,
   });
-  const action = attacker ? actionLine(attacker, encounter?.round ?? null, { kind: activeKind, rof: burst ? 1 : weaponFacts?.rof, aimed: isAimed(location) }) : { text: '', blocked: false };
+  const action = attacker ? actionLine(attacker, encounter?.round ?? null, { kind: activeKind, rof: burst || suppress ? 1 : weaponFacts?.rof, aimed: isAimed(location) }) : { text: '', blocked: false };
   const statName = attackStatName(activeKind);
   // #470/#649: the STAT as the server will use it (worst armor penalty applied)
   const npcBaseStat = attacker?.stats[statName];
@@ -323,7 +326,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const canDodge = usesRange(activeKind) && target !== undefined && dodges(target);
   // Core PDF p.175: whoever has the REF can dodge a shell too, once it hits
   const areaPick = area.of === weaponOf ? area.pick : NOBODY;
-  const inFront = areaTargets(areaPick, targets, dodges);
+  const inArea = suppress ? targets.filter((c) => c.defense_spot === null) : targets;
+  const canLeave = suppress ? () => false : dodges; // nobody dodges Suppressive Fire
+  const inFront = areaTargets(areaPick, inArea, canLeave);
   const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
   // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
   const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcWeaponFor(attacker, activeKind)?.jammed === true;
@@ -335,7 +340,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const arrows = isPlayerAttacker && activeKind === 'ranged' ? invWeapon?.arrows : undefined;
   const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
   const handsProblem = isPlayerAttacker && !usesBody ? invWeapon?.hands_problem : undefined; // #520
-  const magazineProblem = burst ? burstProblem(invWeapon) : ''; // #271
+  const magazineProblem = burst || suppress ? burstProblem(invWeapon) : ''; // #271
   const stopped = magazineProblem !== '' || missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || arrows?.length === 0 || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
@@ -412,31 +417,31 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     }
   };
 
-  // #271: one attack at everybody in front of the shotgun
-  const fireShell = async (modifiers: RequestTerm[], spend: number): Promise<void> => {
+  // #271: one attack at everybody in front of the shotgun; #523: Suppressive Fire
+  const fireWide = async (modifiers: RequestTerm[], spend: number): Promise<void> => {
     if (!attacker) return;
-    const result = await apiClient.post<AreaAttackResult>('/api/game/area-attack', {
-      campaign_id: campaignId, encounter_id: encounter.id, attacker_id: attacker.id, mode: 'shell', targets: inFront,
+    const result = await apiClient.post<AreaAttackResult | SuppressionResult>('/api/game/area-attack', {
+      campaign_id: campaignId, encounter_id: encounter.id, attacker_id: attacker.id, mode, targets: suppress ? inFront.map(({ id }) => ({ id })) : inFront,
       ...(invWeapon ? { weapon_inventory_id: invWeapon.inventory_id } : { weapon_name: weaponName }),
       ...(modifiers.length > 0 ? { modifiers } : {}), ...(spend > 0 ? { luck_spent: spend } : {}),
     });
     setLocalResult(result);
     setPicker(EMPTY_PICKER);
     setArea({ of: '', pick: NOBODY });
-    setLastResult(result, areaLogText(attacker.name, attackLabel, result));
+    setLastResult(result, 'suppression' in result ? suppressionLogText(attacker.name, attackLabel, result) : areaLogText(attacker.name, attackLabel, result));
     await onAttacked();
     if (result.ammo) await refreshInventoryOf(status?.inventory_character_id);
   };
 
   const handleAttack = async () => {
-    if (!attacker || stopped || (shells ? inFront.length === 0 : !target)) return;
+    if (!attacker || stopped || (wide ? inFront.length === 0 : !target)) return;
     if (needsSkillChoice && chosenSkill === '') return;
     const far = ranged ? rangeDistance(shot, rangeChoice) : undefined;
     if (far && !far.ok) {
       setError(far.error);
       return;
     }
-    if (!shells && !/^\d{1,2}d\d{1,2}$/.test(damage)) {
+    if (!wide && !/^\d{1,2}d\d{1,2}$/.test(damage)) {
       setError('Damage must be dice such as 2d6');
       return;
     }
@@ -450,8 +455,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     setError(null);
     setLoading(true);
     try {
-      if (shells) {
-        await fireShell(built.terms, spend);
+      if (wide) {
+        await fireWide(built.terms, spend);
         return;
       }
       if (!target) return;
@@ -501,7 +506,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         )}
         <div className="grid grid-cols-2 gap-3">
           {attackerField}
-          {!shells && <div className="space-y-1">
+          {!wide && <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="attack-target-label">Target</label>
             <Select value={target?.id ?? ''} onValueChange={(v) => { setTargetId(v); setDodge(false); }}>
               <SelectTrigger aria-labelledby="attack-target-label">
@@ -613,7 +618,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           {ranged && rows.length > 0 && (
             <RangePicker rows={rows} view={shot} choice={rangeChoice} onChange={(choice) => setRange({ of: rangeOf, choice })} />
           )}
-          {!shells && <div className="space-y-1">
+          {!wide && <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="attack-location-label">Location</label>
             <Select value={location} onValueChange={(v) => setLocation(v as AttackArea)}>
               <SelectTrigger aria-labelledby="attack-location-label">
@@ -636,9 +641,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
             </div>
           )}
         </div>
-        {shells && (
+        {wide && (
           <AreaTargets
-            label={`In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`} targets={targets} canDodge={dodges} value={areaPick}
+            label={suppress ? SUPPRESSION_LABEL : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`} targets={inArea} canDodge={canLeave} value={areaPick}
+            note={suppress ? willNote : undefined}
             onChange={(pick) => setArea({ of: weaponOf, pick })}
           />
         )}
@@ -653,7 +659,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         </div>
         {isPlayerAttacker && <LuckSpinner pool={pool} points={luck} onChange={setLuck} disabled={loading} />}
 
-        {canDodge && !shells && (
+        {canDodge && !wide && (
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={dodge} onCheckedChange={(v) => setDodge(v === true)} />
             The target dodges (DEX + Evasion + 1d10 replaces the DV of the range table)
@@ -683,6 +689,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         {isAimed(location) && <p className="text-xs text-muted-foreground">Aimed Shot: -8 to hit, a whole Action. {aimEffect(location, target)}</p>}
         {burst && <p className="text-xs text-muted-foreground">{FIRE_ERRORS.AIMED}. A hit does 2d6, times how far it beats the DV (at most x{weaponFacts?.autofire}).</p>}
         {shells && <p className="text-xs text-muted-foreground">A shell cannot be aimed. One roll; everybody it hits takes the same damage on the body.</p>}
+        {suppress && <p className="text-xs text-muted-foreground">REF + Autofire against the WILL + Concentration of each of them. Nobody is hurt; whoever loses has to get to cover.</p>}
         {magazineProblem && <p className="text-xs text-warning" role="status">{magazineProblem}.</p>}
         {areaAttack && <p className="text-xs text-muted-foreground">{AIM_ERRORS.AREA_ATTACK}.</p>}
         {location === 'held_item' && !heldItem && <p className="text-xs text-warning" role="status">The target holds nothing to aim at.</p>}
@@ -743,11 +750,11 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           </div>
         ))}
 
-        <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || (shells ? inFront.length === 0 : !target) || stopped || action.blocked || (ranged && !shot.band) || (needsSkillChoice && chosenSkill === '')} className="w-full">
-          {loading ? 'Rolling…' : `Attack (${shownDamage || '—'})`}
+        <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || (wide ? inFront.length === 0 : !target) || stopped || action.blocked || (ranged && !shot.band) || (needsSkillChoice && chosenSkill === '')} className="w-full">
+          {loading ? 'Rolling…' : suppress ? 'Suppressive Fire' : `Attack (${shownDamage || '—'})`}
         </Button>
 
-        {lastResult && ('area' in lastResult ? <AreaAttackOutcome result={lastResult} /> : <AttackOutcome result={lastResult} />)}
+        {lastResult && ('suppression' in lastResult ? <SuppressionOutcome campaignId={campaignId} result={lastResult} /> : 'area' in lastResult ? <AreaAttackOutcome result={lastResult} /> : <AttackOutcome result={lastResult} />)}
       </CardContent>
     </Card>
   );
@@ -1325,7 +1332,7 @@ interface InitiativeTrackerProps {
 }
 
 const EMPTY_NPC_DIALOG: NpcDialogFields = {
-  name: '', hp: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '',
+  name: '', hp: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '', will: '', concentration: '', autofire: '',
   weaponSkill: '', weaponSkillLevel: '', armorPenalty: '', rangedQuality: '', meleeQuality: '',
 };
 
@@ -1337,6 +1344,9 @@ const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; labe
   { key: 'dex', label: 'DEX (1–20, blank = unknown)', placeholder: '6' },
   { key: 'body', label: 'BODY (1–20, blank = unknown)', placeholder: '6' },
   { key: 'evasion', label: 'Evasion (0–10, blank = none)', placeholder: '4' },
+  { key: 'will', label: 'WILL (1–20, blank = unknown)', placeholder: '4' },
+  { key: 'concentration', label: 'Concentration (0–10, blank = none)', placeholder: '2' },
+  { key: 'autofire', label: 'Autofire (0–10, blank = none)', placeholder: '4' },
   {
     key: 'armorPenalty',
     label: `Armor penalty (${ARMOR_PENALTY_RANGE[0]} to ${ARMOR_PENALTY_RANGE[1]}; only if REF/DEX above are not already lowered)`,
@@ -1365,6 +1375,7 @@ export function InitiativeTracker({
   patchCombatant, addLogEntry, nextTurn, startCombat, endCombat,
 }: InitiativeTrackerProps) {
   const openWindow = useWindowManagerStore((s) => s.openWindow)
+  const setCover = useCombatStore((s) => s.setCover);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [fields, setFields] = useState<NpcDialogFields>(EMPTY_NPC_DIALOG);
   const [dialogError, setDialogError] = useState<string | null>(null);
@@ -1643,6 +1654,12 @@ export function InitiativeTracker({
               </div>
               {c.applied_modifiers.length > 0 && <p className="text-xs text-muted-foreground">Initiative: {formatModifiers(c.applied_modifiers)}</p>}
               {c.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {c.lowered.join(', ')}</p>}
+              {c.mustTakeCover && campaignId && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-warning" role="status">{COVER_TEXT}.</span>
+                  <Button size="sm" variant="outline" onClick={() => { setCover(campaignId, c.id, false).catch(() => undefined); }} aria-label={`${c.name} is in cover`}>In cover</Button>
+                </div>
+              )}
               {!isPlayer && campaignId && damageForm?.id === c.id && (
                 <form
                   className="space-y-1"

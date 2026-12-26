@@ -148,6 +148,8 @@ export interface WeaponRowFacts {
   /** #271: its Autofire number, and whether it also fires shotgun shells; from the live catalog row only. */
   autofire?: number;
   shells?: true;
+  /** #523 */
+  suppressive?: true;
 }
 
 const DAMAGE_RE = /^(\d{1,2})d(\d{1,2})$/;

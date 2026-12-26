@@ -421,6 +421,7 @@ export interface LegacyWeaponFacts {
   rof?: Rof;
   autofire?: number;
   shells?: true;
+  suppressive?: true;
   range_names: string[];
 }
 
@@ -434,6 +435,7 @@ export function legacyWeaponFacts(weapon: CharacterWeapon, catalogRow: Weapon | 
   if (facts.rof !== undefined) out.rof = facts.rof;
   if (facts.autofire !== undefined) out.autofire = facts.autofire;
   if (facts.shells) out.shells = true;
+  if (facts.suppressive) out.suppressive = true;
   if (facts.damage !== undefined) out.damage = facts.damage;
   if (facts.damage_missing) out.damage_missing = true;
   if (facts.skill !== undefined) out.skill = facts.skill;
@@ -576,6 +578,10 @@ export interface NpcDialogFields {
   dex: string;
   body: string;
   evasion: string;
+  /** #523: against Suppressive Fire, and to lay it down. */
+  will: string;
+  concentration: string;
+  autofire: string;
   /** '' = no weapon skill. */
   weaponSkill: string;
   weaponSkillLevel: string;
@@ -628,17 +634,18 @@ export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
   if (bodySp === null) return { ok: false, error: rangeError('Body SP', COMBATANT_LIMITS.sp) };
 
   const stats: Record<string, number> = {};
-  for (const [stat, text] of [['REF', f.ref], ['DEX', f.dex], ['BODY', f.body]] as const) {
+  for (const [stat, text] of [['REF', f.ref], ['DEX', f.dex], ['BODY', f.body], ['WILL', f.will]] as const) {
     if (text.trim() === '') continue;
     const v = strictInt(text, ...COMBATANT_LIMITS.stat);
     if (v === null) return { ok: false, error: rangeError(stat, COMBATANT_LIMITS.stat) };
     stats[stat] = v;
   }
   const skills: Record<string, number> = {};
-  if (f.evasion.trim() !== '') {
-    const v = strictInt(f.evasion, ...COMBATANT_LIMITS.skill);
-    if (v === null) return { ok: false, error: rangeError('Evasion', COMBATANT_LIMITS.skill) };
-    skills.Evasion = v;
+  for (const [skill, text] of [['Evasion', f.evasion], ['Concentration', f.concentration], ['Autofire', f.autofire]] as const) {
+    if (text.trim() === '') continue;
+    const v = strictInt(text, ...COMBATANT_LIMITS.skill);
+    if (v === null) return { ok: false, error: rangeError(skill, COMBATANT_LIMITS.skill) };
+    skills[skill] = v;
   }
   if (f.weaponSkill !== '') {
     if (!(NPC_DIALOG_SKILLS as readonly string[]).includes(f.weaponSkill)) {
