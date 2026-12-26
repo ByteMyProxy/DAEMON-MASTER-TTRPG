@@ -130,6 +130,21 @@ export interface AreaAttackResult extends Pick<CombatResult, 'attack' | 'ammo' |
   targets: AreaTargetResult[];
 }
 
+/** #523: one roll of Suppressive Fire, as `poolBreakdown` prints it. */
+export interface SuppressionRoll extends Pick<AttackResolution, 'd10Roll' | 'explodingD10' | 'penaltyD10' | 'applied_modifiers'> {
+  stat: number;
+  skill: number;
+  total: number;
+}
+
+/** #523: `POST /api/game/area-attack` with `mode: 'suppressive'`: the shooter's one roll against everybody's own. Hurts nobody. */
+export interface SuppressionResult extends Pick<CombatResult, 'ammo'> {
+  suppression: SuppressionRoll;
+  attacker_id: string;
+  /** `open`: nobody knows their WILL, so the GM says what they do. `must_take_cover`: they lost. */
+  targets: { target_id: string; name: string; roll?: SuppressionRoll; open?: true; must_take_cover: boolean }[];
+}
+
 /** #582: a check against a poison and the like. Without `total` the target's STAT or the skill is unknown: the GM's to settle. */
 export interface ResistOutcome {
   dv: number;
@@ -187,6 +202,8 @@ export interface CombatantView {
   defense_spot: string | null;
   /** How the Initiative was rolled; null when unrolled or the stored record is invalid. */
   initiative_roll: InitiativeRoll | null;
+  /** #523: lost against Suppressive Fire: has to get to cover with the next Move Action. Ends with the end of their next Turn, or when somebody says so. */
+  must_take_cover: boolean;
   /** #519: what became of the Action in its Round (`actionNow`); null: never used. */
   turn_action: TurnAction | null;
 }
@@ -302,6 +319,8 @@ export interface InventoryWeaponStatus {
   shell?: true;
   /** #271: fires shells and slugs, and the app does not know what is loaded (`untracked`). */
   shells?: true;
+  /** #523: can lay down Suppressive Fire. */
+  suppressive?: true;
   /** #520: why it cannot be used now (`CLOSE_ERRORS`): not enough free hands, or its arm is busy. */
   hands_problem?: string;
   /** Of a gun with a magazine, or an empty built-in one: the owned loose rounds that fit, one entry per ammunition. */

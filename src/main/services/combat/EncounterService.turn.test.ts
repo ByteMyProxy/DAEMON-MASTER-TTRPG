@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../database/sqlite.js';
 import { EncounterService } from './EncounterService.js';
 import { TURN_ERRORS } from '../../../shared/combat/combatants.js';
+import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { MODIFIER_PROVIDERS } from '../rolls/modifierPipeline.js';
 import type { ModifierRegistry } from '../rolls/modifierPipeline.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -96,7 +97,7 @@ describe('migration v43 (#469)', () => {
     db.close();
     db = new DatabaseService(DB_FILE());
     svc = new EncounterService(db);
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(50);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(51);
     const cols = (raw().prepare('PRAGMA table_info(encounters)').all() as { name: string }[]).map((x) => x.name);
     expect(cols.filter((n) => n === 'turn_version')).toHaveLength(1);
 
@@ -448,4 +449,85 @@ describe('invalid records and the tie fail-safe (S1, S2)', () => {
     expect(error).toHaveBeenCalledWith('[encounter] initiative tie fail-safe');
     expect(tableSnapshot()).toEqual(before);
   }, 5000);
+});
+
+describe('who has to get to cover (#523)', () => {
+  const must = (c: string) => view(c).combatants.filter((x) => x.must_take_cover).map((x) => x.id);
+  const turns = (id: string) => (raw().prepare('SELECT take_cover AS n FROM encounter_combatants WHERE id = ?').get(id) as { n: number }).n;
+
+  it('until the end of their next Turn', () => {
+    const { c, a, b } = standard();
+    svc.setCover(c, a, true);
+    svc.setCover(c, b, true);
+    expect(must(c)).toEqual([a, b]);
+    next(c); // P is done, A's Turn
+    expect(must(c)).toEqual([a, b]);
+    next(c);
+    expect(must(c)).toEqual([b]);
+    svc.endTurnIfActive(c, b);
+    expect(must(c)).toEqual([]);
+    next(c);
+    expect([turns(a), turns(b)]).toEqual([0, 0]);
+  });
+
+  it('set in their own Turn it lasts through the next one; it never adds up and never gets shorter', () => {
+    const { c, p, a } = standard();
+    svc.setCover(c, p, true);
+    svc.setCover(c, p, true);
+    expect(turns(p)).toBe(2);
+    svc.setCover(c, a, true);
+    svc.setCover(c, a, true);
+    expect(turns(a)).toBe(1);
+    next(c); // P's own Turn ends
+    svc.setCover(c, p, true);
+    expect(turns(p)).toBe(1);
+    next(c); next(c); // Round 2, P again
+    expect(must(c)).toEqual([p]);
+    next(c);
+    expect(must(c)).toEqual([]);
+  });
+
+  it('the first Initiative leaves it alone, and alone in the fight the Turn still ends', () => {
+    const c = addCampaign();
+    const p = svc.start(c, 'P').encounter.combatants[0].id;
+    svc.setCover(c, p, true);
+    roll(c, 8, seq([5]).rng);
+    expect(must(c)).toEqual([p]);
+    next(c);
+    expect([view(c).round, must(c)]).toEqual([2, []]);
+  });
+
+  it('a Turn that ends because its combatant goes down counts too; a removed one harms nobody', () => {
+    const { c, p, a, b } = standard();
+    svc.setCover(c, p, true);
+    svc.setCover(c, a, true);
+    next(c);
+    svc.patch(c, a, { defeated: true });
+    expect(turns(a)).toBe(0);
+    svc.patch(c, a, { defeated: false });
+    expect(must(c)).toEqual([p]);
+    svc.setCover(c, b, true);
+    svc.remove(c, b);
+    expect(must(c)).toEqual([p]);
+  });
+
+  it('is taken off by hand at any time, moves no Turn, and is not for a Defense', () => {
+    const { c, a } = standard();
+    const before = view(c);
+    expect(svc.setCover(c, a, true).must_take_cover).toBe(true);
+    expect(svc.setCover(c, a, false).must_take_cover).toBe(false);
+    expect(svc.setCover(c, a, false).must_take_cover).toBe(false);
+    expect(view(c)).toEqual(before);
+    const turret = svc.addNpc(c, npc('[EXAMPLE] Turret')).id;
+    svc.setCover(c, turret, true);
+    svc.setDefenseSpot(c, turret, ''); // a Defense does not take cover
+    expect(must(c)).toEqual([]);
+    expectError(() => svc.setCover(c, turret, true), 409, FIRE_ERRORS.NOT_ON_FOOT);
+    expect(svc.setCover(c, turret, false).must_take_cover).toBe(false);
+    const other = addCampaign();
+    svc.start(other, 'P');
+    expect(() => svc.setCover(other, a, true)).toThrow();
+    svc.end(c);
+    expect(() => svc.setCover(c, a, true)).toThrow();
+  });
 });

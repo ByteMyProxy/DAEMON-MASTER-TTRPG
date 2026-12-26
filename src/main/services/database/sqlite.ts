@@ -190,6 +190,9 @@ export class DatabaseService {
     if (currentVersion < 50) {
       this.migrateToV50();
     }
+    if (currentVersion < 51) {
+      this.migrateToV51();
+    }
   }
 
   private migrateToV14(): void {
@@ -1619,6 +1622,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'turn_action')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN turn_action TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(50);
+    })();
+  }
+
+  /** #523: how many of their own Turns still have to end before a combatant no longer has to get to cover (`must_take_cover`); 0 = nothing. */
+  private migrateToV51(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'take_cover')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN take_cover INTEGER NOT NULL DEFAULT 0');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(51);
     })();
   }
 

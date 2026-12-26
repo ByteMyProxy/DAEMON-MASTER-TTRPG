@@ -376,8 +376,17 @@ describe('defenseLogText', () => {
 describe('parseNpcDialog', () => {
   const fields: NpcDialogFields = {
     name: ' [EXAMPLE] Goon ', hp: '30', headSp: '7', bodySp: '11', ref: '8', dex: '', body: '6',
-    evasion: '4', weaponSkill: 'Handgun', weaponSkillLevel: '5', armorPenalty: '', rangedQuality: '', meleeQuality: '',
+    evasion: '4', will: '', concentration: '', autofire: '', weaponSkill: 'Handgun', weaponSkillLevel: '5', armorPenalty: '', rangedQuality: '', meleeQuality: '',
   };
+
+  it('WILL, Concentration and Autofire for Suppressive Fire (#523); blank is absent, out of range is refused', () => {
+    const r = parseNpcDialog({ ...fields, will: '4', concentration: '0', autofire: '3' });
+    expect(r).toMatchObject({ ok: true, input: { stats: { WILL: 4 }, skills: { Concentration: 0, Autofire: 3 } } });
+    const plain = parseNpcDialog(fields) as { input: { stats: object; skills: object } };
+    expect(plain.input.stats).not.toHaveProperty('WILL');
+    expect(Object.keys(plain.input.skills)).toEqual(['Evasion', 'Handgun']);
+    for (const bad of [{ will: '0' }, { will: '21' }, { concentration: '11' }, { autofire: 'x' }]) expect(parseNpcDialog({ ...fields, ...bad }).ok).toBe(false);
+  });
 
   it('valid fields give the request body (no initiative: the server rolls it); a blank DEX is absent', () => {
     const r = parseNpcDialog(fields);

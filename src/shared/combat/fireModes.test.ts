@@ -5,7 +5,8 @@ import { FIRE_ERRORS, autofireProblem, autofireTimes, readAltFire } from './fire
 describe('readAltFire', () => {
   it('reads both, own keys only', () => {
     expect(readAltFire({ autofire: 4, shotgun_shell: true })).toEqual({ autofire: 4, shells: true });
-    for (const bad of [null, undefined, 'x', [], {}, { autofire: 1 }, { autofire: 11 }, { autofire: 2.5 }, { autofire: '3' }, { shotgun_shell: 1 }, Object.create({ autofire: 3 })]) expect(readAltFire(bad)).toEqual({});
+    expect(readAltFire({ autofire: 3, suppressive_fire: true })).toEqual({ autofire: 3, suppressive: true });
+    for (const bad of [null, undefined, 'x', [], {}, { autofire: 1 }, { autofire: 11 }, { autofire: 2.5 }, { autofire: '3' }, { shotgun_shell: 1 }, { suppressive_fire: 'yes' }, Object.create({ autofire: 3 })]) expect(readAltFire(bad)).toEqual({});
   });
 });
 

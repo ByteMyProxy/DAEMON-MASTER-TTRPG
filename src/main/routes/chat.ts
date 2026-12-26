@@ -77,11 +77,14 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string, run: P
       const c = byId.get(id);
       if (c) queue.push({ name: combatName(c.name), initiative: c.initiative, defeated: c.defeated, ...(c.defense_spot === null ? {} : { defense: true as const }) });
     }
+    // #523: also before Initiative, when there is no queue
+    const kept = view.combatants.filter((c) => c.must_take_cover && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     return {
       time: 'Combat Time',
       round: view.round,
       active_combatant: active ? combatName(active.name) : null,
       queue,
+      ...(kept.length > 0 ? { must_take_cover: kept } : {}),
     };
   } catch {
     return { time: 'Roleplaying Time' };

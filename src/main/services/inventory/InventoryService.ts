@@ -2568,6 +2568,7 @@ export class InventoryService {
       if (facts.kind !== undefined) out.kind = facts.kind;
       if (facts.rof !== undefined) out.rof = facts.rof;
       if (!own && facts.autofire !== undefined) out.autofire = facts.autofire;
+      if (!own && facts.suppressive) out.suppressive = true;
       if (!own && facts.shells && out.untracked) out.shells = true; // nothing says what is loaded, so the player does
       if (facts.kind !== 'melee' && facts.kind !== 'thrown') out.range_names = this.rangeNames(row, own ? implant!.rules.cyberweapon : undefined);
       return out;

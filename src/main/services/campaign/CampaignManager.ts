@@ -51,9 +51,9 @@ export class CampaignManager {
     this.inventoryService = inventoryService;
   }
 
-  /** #519: whoever plays now has not used their Action of this Round; that goes with `meat_turn_key`. */
+  /** #519: whoever plays now has not used their Action of this Round; that goes with `meat_turn_key`. Nor did anybody keep them down (#523). */
   private freeAction(campaignId: string): void {
-    this.db.getDatabase().prepare("UPDATE encounter_combatants SET turn_action = NULL WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
+    this.db.getDatabase().prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0 WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
   }
 
   private validateCampaignName(name: string): void {

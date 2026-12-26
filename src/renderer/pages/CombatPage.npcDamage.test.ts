@@ -199,4 +199,18 @@ describe('InitiativeTracker NPC damage form (#655)', () => {
     expect(log()).toEqual([]);
     expect(labelled('Damage to [EXAMPLE] B')).not.toBeNull();
   });
+
+  it('says who has to get to cover, the player too; "In cover" takes it off and reads the fight again (#523)', async () => {
+    const vee = npc(B, '[EXAMPLE] Vee', { kind: 'player', must_take_cover: true });
+    await act(async () => { useCombatStore.getState().applyEncounter(viewOf(npc(A, '[EXAMPLE] A', { must_take_cover: true }), vee)); });
+    expect(container.textContent!.match(/Has to get to cover/g)).toHaveLength(2);
+    api.post.mockResolvedValueOnce({ must_take_cover: false });
+    api.get.mockResolvedValue({ encounter: viewOf(npc(A, '[EXAMPLE] A'), vee) });
+    await act(async () => { labelled('[EXAMPLE] A is in cover')!.click(); });
+    expect(api.post.mock.calls).toEqual([[`/api/game/encounter/${CAMPAIGN}/combatants/${A}/cover`, { must: false }]]);
+    expect(labelled('[EXAMPLE] A is in cover')).toBeNull();
+    expect(labelled('[EXAMPLE] Vee is in cover')).not.toBeNull();
+    await act(async () => { useCombatStore.getState().applyEncounter(viewOf(npc(A, '[EXAMPLE] A', { must_take_cover: true, defeated: true }))); });
+    expect(container.textContent).not.toContain('Has to get to cover');
+  });
 });

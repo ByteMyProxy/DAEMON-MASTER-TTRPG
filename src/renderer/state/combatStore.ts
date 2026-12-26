@@ -2,7 +2,7 @@ import { luckChanged, withLuck } from '@/lib/luckPool';
 import { create } from 'zustand';
 import { ApiError, apiClient } from '@/lib/api';
 import type {
-  AreaAttackResult, CombatStatus, CombatResult, CombatantView, EncounterView, HealResult, RepairResult, DeathSaveResult,
+  AreaAttackResult, SuppressionResult, CombatStatus, CombatResult, CombatantView, EncounterView, HealResult, RepairResult, DeathSaveResult,
   TreatInjuryResult, RestResult, StabilizeResult, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
 import { initiativeRef } from '@shared/combat/rules';
@@ -16,7 +16,7 @@ import { isOtherCampaign, onCampaignChange } from './activeCampaign';
 import { refreshInventoryOf } from './inventoryStore';
 
 export type CombatActionResult =
-  | CombatResult | AreaAttackResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult;
+  | CombatResult | AreaAttackResult | SuppressionResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult;
 
 /** An NPC row of the server encounter (#272) in the shape CommandPalette/entityTokenizer read. */
 export interface NpcCombatant {
@@ -90,6 +90,8 @@ export interface QueueRow {
   applied_modifiers: readonly RollModifier[];
   /** #580: STATs of an NPC lowered for an hour. */
   lowered: string[];
+  /** #523: has to get to cover. */
+  mustTakeCover: boolean;
 }
 
 /**
@@ -112,6 +114,7 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     refMissing: c.defense_spot == null && c.initiative === null && initiativeRef(c.stats) === null,
     defense: c.defense_spot != null,
     lowered: timedPenaltyLines(c.timed_penalties ?? []),
+    mustTakeCover: c.must_take_cover === true && !c.defeated,
   });
   const out: QueueRow[] = [];
   const seen = new Set<string>();
@@ -159,6 +162,8 @@ interface CombatState {
   /** #649: clear the jam of an NPC's weapon, then re-read the encounter. Rejects on a refusal (the caller shows it). */
   clearNpcJam: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
   pickUpNpcWeapon: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
+  /** #523 */
+  setCover: (campaignId: string, id: string, must: boolean) => Promise<void>;
   /**
    * #655: a GM-entered hit on an NPC through the server's hit function (SP, ablation, injuries), then a re-read of the
    * encounter (skipped when another campaign became active meanwhile). Rejects on a refusal (the caller shows it).
@@ -316,6 +321,14 @@ export const useCombatStore = create<CombatState>((set, get) => {
   pickUpNpcWeapon: async (campaignId, id, kind) => {
     try {
       await apiClient.post(`${combatantPath(campaignId, id)}/pick-up`, { attack_kind: kind });
+    } finally {
+      await get().fetchEncounter(campaignId);
+    }
+  },
+
+  setCover: async (campaignId, id, must) => {
+    try {
+      await apiClient.post(`${combatantPath(campaignId, id)}/cover`, { must });
     } finally {
       await get().fetchEncounter(campaignId);
     }
