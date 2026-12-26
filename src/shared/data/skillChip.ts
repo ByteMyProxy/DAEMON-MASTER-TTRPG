@@ -71,6 +71,6 @@ export const chipTerm = (chips: readonly SkillChipView[], skill: string, own: nu
 /** The same for an attack, whose level is `attackSkillLevel`: Martial Arts counts the best form, trained or on a chip. */
 export function attackChipTerm(chips: readonly SkillChipView[], kind: AttackKind, weaponSkill: string | undefined, own: number): RollModifier | null {
   if (kind === 'martial_arts') return termOver(chips, (s) => s.startsWith('martial arts ('), own);
-  const skill = kind === 'ranged' ? weaponSkill : kind === 'melee' ? 'Melee Weapon' : 'Brawling';
+  const skill = kind === 'ranged' ? weaponSkill : kind === 'thrown' ? 'Athletics' : kind === 'melee' ? 'Melee Weapon' : 'Brawling';
   return skill === undefined ? null : chipTerm(chips, skill, own);
 }

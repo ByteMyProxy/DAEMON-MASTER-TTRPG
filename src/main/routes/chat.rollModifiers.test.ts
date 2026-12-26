@@ -223,7 +223,7 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(prompt).toContain('raw damage rolled, before armor');
     expect(prompt).toContain('only for a Melee or Ranged Attack');
     // epic #478 review: the attack kind travels with the hit (SP halving)
-    expect(prompt).toContain('"ranged", "melee" (a melee weapon), "brawling" or "martial_arts"');
+    expect(prompt).toContain('"ranged", "thrown" (anything thrown, with Athletics), "melee" (a melee weapon), "brawling" or "martial_arts"');
     expect(prompt).not.toContain('"delta":-6');
     // #498: items the GM hands over
     expect(prompt).toContain('{"field":"inventory.add","value":"Heavy Pistol","category":"weapons","delta":1}');
@@ -256,7 +256,7 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(persona).toContain('raw damage rolled, before armor');
     expect(persona).toContain('only for a Melee or Ranged Attack');
     expect(persona).toContain('A Pick Pocket attempt is a skill check the player rolls');
-    expect(persona).toContain('`ranged`, `melee` (a melee weapon), `brawling` or `martial_arts`');
+    expect(persona).toContain('`ranged`, `thrown` (anything thrown, with Athletics), `melee` (a melee weapon), `brawling` or `martial_arts`');
     expect(persona).not.toContain('"delta": -6');
     expect(persona).not.toContain('"delta":-6');
   });

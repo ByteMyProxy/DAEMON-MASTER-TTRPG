@@ -87,7 +87,7 @@ describe('POST /api/game/encounter/:campaignId/combatants/:combatantId/damage (#
       [{}, amountText], [[], amountText], [{ amount: 1.5 }, amountText], [{ amount: -1 }, amountText],
       [{ amount: 1001 }, amountText], [{ amount: '5' }, amountText],
       [{ amount: 5, location: 'leg' }, 'location must be "head" or "body"'],
-      [{ amount: 5, location: 'body', attack_kind: 'laser' }, 'attack_kind must be one of: ranged, melee, martial_arts, brawling'],
+      [{ amount: 5, location: 'body', attack_kind: 'laser' }, 'attack_kind must be one of: ranged, thrown, melee, martial_arts, brawling'],
       [{ amount: 5, interpose_shield: true }, 'Invalid damage request'],
       [[5], 'Invalid damage request'],
     ];

@@ -24,9 +24,16 @@ export const STABILIZE_SKILLS: readonly StabilizeSkill[] = ['First Aid', 'Parame
 export type TreatmentKind = 'quick_fix' | 'treatment';
 export const TREATMENT_KINDS: readonly TreatmentKind[] = ['quick_fix', 'treatment'];
 
-/** Melee weapons and Martial Arts ignore half the SP (rounded up); Brawling and ranged attacks do not. */
-export type AttackKind = 'ranged' | 'melee' | 'martial_arts' | 'brawling';
-export const ATTACK_KINDS: readonly AttackKind[] = ['ranged', 'melee', 'martial_arts', 'brawling'];
+/** Melee weapons and Martial Arts ignore half the SP (rounded up); Brawling, ranged attacks and anything thrown do not. */
+export type AttackKind = 'ranged' | 'thrown' | 'melee' | 'martial_arts' | 'brawling';
+export const ATTACK_KINDS: readonly AttackKind[] = ['ranged', 'thrown', 'melee', 'martial_arts', 'brawling'];
+
+/** A Ranged Attack: against the DV of the range table or a dodge. Throwing is one too (#497, Core PDF p.177). */
+export const usesRange = (kind: AttackKind): boolean => kind === 'ranged' || kind === 'thrown';
+
+/** #649: which weapon of an NPC's row an attack is made with, null when unarmed; what it throws (#497) is the melee one. */
+export const npcWeaponKind = (kind: AttackKind): 'ranged' | 'melee' | null =>
+  (kind === 'thrown' ? 'melee' : kind === 'ranged' || kind === 'melee' ? kind : null);
 
 /**
  * Aimed Shot pool modifier (Core Rulebook PDF p.728): an attack aimed at a specific location (e.g. the head) takes -8

@@ -60,7 +60,7 @@ function gmLocation(raw: string): 'head' | 'body' | null {
 
 /** Attack skill names (trimmed, any case) that are not ranged; `Martial Arts (<style>)` counts as Martial Arts. */
 const SKILL_ATTACK_KINDS: ReadonlyMap<string, AttackKind> = new Map([
-  ['melee weapon', 'melee'], ['brawling', 'brawling'], ['martial arts', 'martial_arts'],
+  ['melee weapon', 'melee'], ['athletics', 'thrown'], ['brawling', 'brawling'], ['martial arts', 'martial_arts'],
 ]);
 
 /**

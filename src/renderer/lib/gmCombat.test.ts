@@ -27,7 +27,7 @@ describe('planGmCombat (#472)', () => {
 
   // Epic #478 review: the attack kind decides SP halving on the server, so it is always sent with a GM hit.
   it('passes a valid attack_kind through', () => {
-    for (const kind of ['ranged', 'melee', 'martial_arts', 'brawling'] as const) {
+    for (const kind of ['ranged', 'thrown', 'melee', 'martial_arts', 'brawling'] as const) {
       const { calls } = planGmCombat({ damage: { amount: 6, location: 'body', attack_kind: kind } });
       expect(calls).toEqual([{ path: '/api/game/damage', body: { amount: 6, location: 'body', attack_kind: kind } }]);
     }
@@ -40,6 +40,7 @@ describe('planGmCombat (#472)', () => {
     expect(kindFor('Melee Weapon')).toBe('melee');
     expect(kindFor(' melee weapon ')).toBe('melee');
     expect(kindFor('Brawling')).toBe('brawling');
+    expect(kindFor('Athletics')).toBe('thrown'); // #497
     expect(kindFor('Martial Arts')).toBe('martial_arts');
     expect(kindFor('Martial Arts ([EXAMPLE] Style)')).toBe('martial_arts');
     expect(kindFor('Handgun')).toBe('ranged');

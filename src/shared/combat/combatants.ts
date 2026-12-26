@@ -7,7 +7,7 @@
  * caps (plan Assumption 7), not rules. Every stored or client value is untrusted: read through `ownValue` into
  * `Object.create(null)` maps.
  */
-import type { AttackKind } from './rules.js';
+import { usesRange, type AttackKind } from './rules.js';
 import type { ArmorLocation, ArmorSource } from './armorSources.js';
 import type { CombatantArmor } from '../types/combat.js';
 import { ownValue } from '../utils/rawObject.js';
@@ -58,6 +58,8 @@ export const WEAPON_ERRORS = {
   MISMATCH: 'Weapon does not match the attack',
   JAM_TOO_LARGE: 'Weapon data too large to record a jam',
   CHANGED: 'Weapon changed during the attack',
+  NOT_THROWN: 'A weapon in an implant cannot be thrown',
+  GRENADE_AIMED: 'A grenade cannot be aimed at a location',
   NAME: 'weapon_name must name a weapon of the catalog',
   NAME_AND_ROW: 'An inventory weapon needs no weapon_name',
 } as const;
@@ -79,7 +81,7 @@ export const INITIATIVE_LIMITS = {
   value: [-100, 100], tieBreaks: 256, terms: 24, recordBytes: 16384,
 } as const;
 
-/** Melee Weapon, Brawling and Martial Arts are DEX skills; ranged attacks use REF. */
+/** Athletics, Melee Weapon, Brawling and Martial Arts are DEX skills; ranged weapons use REF. */
 export function attackStatName(kind: AttackKind): 'DEX' | 'REF' {
   return kind === 'ranged' ? 'REF' : 'DEX';
 }
@@ -137,7 +139,7 @@ function martialArts(skills: SkillLookup): number {
 
 /**
  * Skill level for an attack: ranged = the weapon skill (one of RANGED_WEAPON_SKILLS, else 0), melee = Melee Weapon,
- * brawling = Brawling, martial_arts = the best Martial Arts form. A missing skill is level 0 (RAW: no skill).
+ * thrown = Athletics (#497, Core PDF p.132, p.177), brawling = Brawling, martial_arts = the best Martial Arts form. A missing skill is level 0 (RAW: no skill).
  */
 export function attackSkillLevel(kind: AttackKind, weaponSkill: string | undefined, skills: SkillLookup): number {
   switch (kind) {
@@ -145,6 +147,8 @@ export function attackSkillLevel(kind: AttackKind, weaponSkill: string | undefin
       return weaponSkill !== undefined && (RANGED_WEAPON_SKILLS as readonly string[]).includes(weaponSkill)
         ? skills(weaponSkill) ?? 0
         : 0;
+    case 'thrown':
+      return skills('Athletics') ?? 0;
     case 'melee':
       return skills('Melee Weapon') ?? 0;
     case 'brawling':
@@ -162,13 +166,13 @@ export function evasionLevel(skills: SkillLookup): number {
 export type DefenseMode = 'dv' | 'dodge' | 'opposed' | 'none';
 
 /**
- * How the defender resists: melee kinds are always opposed (`dodge` ignored); ranged beats the DV unless the
+ * How the defender resists: melee kinds are always opposed (`dodge` ignored); a shot or a throw beats the DV unless the
  * defender dodges, which needs REF >= DODGE_MIN_REF (`cannot_dodge`) and a known REF (`stat_missing`).
  */
 export function defenseMode(
   kind: AttackKind, dodge: boolean, defenderRef: number | null,
 ): DefenseMode | 'cannot_dodge' | 'stat_missing' {
-  if (kind !== 'ranged') return 'opposed';
+  if (!usesRange(kind)) return 'opposed';
   if (!dodge) return 'dv';
   if (defenderRef === null) return 'stat_missing';
   return defenderRef >= DODGE_MIN_REF ? 'dodge' : 'cannot_dodge';

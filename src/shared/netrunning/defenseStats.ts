@@ -140,9 +140,10 @@ export function readArm(option: string, lookup: ArmLookup): DefenseArm {
   const weapon = lookup.weapons.find((w) => w.source !== 'template' && words(w.name) === words(loaded ? loaded[1] : option));
   const facts = weapon ? weaponRowFacts(null, weapon as unknown as Record<string, unknown>) : null;
   const unreadable: DefenseArm = { name: option, effect: {}, problem: ARM_PROBLEMS.UNREADABLE };
-  if (!facts?.kind || facts.damage === undefined) return unreadable;
-  const base = { name: option, kind: facts.kind, damage: facts.damage };
-  if (facts.kind === 'melee') return loaded ? unreadable : { ...base, effect: {} };
+  const kind = facts?.kind;
+  if (!facts || kind === undefined || kind === 'thrown' || facts.damage === undefined) return unreadable;
+  const base = { name: option, kind, damage: facts.damage };
+  if (kind === 'melee') return loaded ? unreadable : { ...base, effect: {} };
   // A ranged weapon needs its rounds: nothing says how many it has otherwise
   if (!loaded || facts.skill === undefined) return unreadable;
   const text = `${words(loaded[3])} `;

@@ -118,6 +118,40 @@ describe('AttackForm and the range table (#519)', () => {
     expect(api.post.mock.calls.at(-1)![1]).toMatchObject({ weapon_name: 'Pistol®' });
   });
 
+  it('a melee weapon can be thrown: its own ranges up to 25 m, and the dodge of the target (#497)', async () => {
+    const launcher = { name: '[EXAMPLE] l', mode: 'single', weapon: 'Grenade Launcher', bands: [{ from: 0, to: 9, dv: 6 }, { from: 10, to: 60, dv: 9 }] };
+    const knife = { name: 'Knife', kind: 'melee', skill: 'Melee Weapon', range_names: undefined };
+    catalog({ weapons: [], 'range-table': [...SYN_RANGE_TABLE, launcher] });
+    await show(view([YOU, combatant('ganger', { sort: 2, can_dodge: true })]), status(knife));
+    expect(container.querySelector('[aria-labelledby="attack-range-label"]')).toBeNull();
+    await pick('kind', 'Thrown');
+    expect(container.textContent).toContain('DEX 6 + Athletics lv 0');
+    expect(container.textContent).toContain('The target dodges');
+    await pick('range', '10–25 m/yds (DV 9)');
+    await click();
+    expect(api.post.mock.calls[0][1]).toMatchObject({ attack_kind: 'thrown', distance: 10, weapon_inventory_id: 'w' });
+    api.post.mockResolvedValueOnce({ attack: { hit: false, rollResult: 9, dv: 13, applied_modifiers: [] }, thrown: true } as unknown as CombatResult);
+    await click();
+    expect(container.textContent).not.toContain('Athletics'); // back to the weapon's own kind: the next one is not thrown by itself
+    expect(logged.mock.calls[0][1]).toContain('no longer in hand');
+    await pick('kind', 'Thrown');
+    catalog({ weapons: [], 'range-table': SYN_RANGE_TABLE });
+    expect(container.textContent).toContain('No range table in the catalog yet');
+  });
+
+  it('a grenade is thrown and never aimed (#497)', async () => {
+    const boom = { name: '[EXAMPLE] Boom (grenade)', kind: 'thrown', skill: 'Athletics', grenade: true };
+    const locations = async () => {
+      await act(async () => { container.querySelector('[aria-labelledby="attack-location-label"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+      return [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent);
+    };
+    await show(view([YOU, GANGER]), status(boom));
+    expect(container.textContent).toContain('Athletics lv 0');
+    const offered = await locations();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toContain('Body');
+  });
+
   it('without the table it says what to import and no shot can be made', async () => {
     catalog({ weapons: [] });
     await show(view([YOU, GANGER]));

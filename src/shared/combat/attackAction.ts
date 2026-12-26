@@ -43,8 +43,9 @@ export function nextAttack(now: TurnAction | null, round: number, attack: { rof:
   return { round, attacks: 2, more: false };
 }
 
-/** How often this attack fits in one Action: the weapon's own ROF; every melee attack but one with a Very Heavy weapon twice (Core PDF p.175-177). */
+/** How often this attack fits in one Action: the weapon's own ROF; every melee attack but one with a Very Heavy weapon twice (Core PDF p.175-177); a throw is the whole Action (p.177). */
 export function attackRof(kind: AttackKind, weaponRof: Rof | undefined): Rof {
+  if (kind === 'thrown') return 1;
   return kind === 'brawling' || kind === 'martial_arts' ? 2 : weaponRof ?? 1;
 }
 

@@ -9,7 +9,7 @@ import type { CombatResult, CombatantView, EncounterView } from '../../../../sha
 export const EXAMPLE_NPC = '[EXAMPLE] Attacker';
 
 const SKILL_FOR: Record<AttackKind, string> = {
-  ranged: 'Handgun', melee: 'Melee Weapon', brawling: 'Brawling', martial_arts: 'Martial Arts',
+  ranged: 'Handgun', thrown: 'Athletics', melee: 'Melee Weapon', brawling: 'Brawling', martial_arts: 'Martial Arts',
 };
 
 /** #519: an attack with a pistol from where the synthetic range table has this DV. */

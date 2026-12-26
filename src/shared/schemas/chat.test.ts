@@ -21,7 +21,7 @@ describe('mechanicsBlockSchema damage (#472)', () => {
   });
 
   it('(epic #478) accepts an optional attack_kind from ATTACK_KINDS only (exact strings)', () => {
-    for (const k of ['ranged', 'melee', 'martial_arts', 'brawling']) {
+    for (const k of ['ranged', 'thrown', 'melee', 'martial_arts', 'brawling']) {
       expect(validateMechanicsBlock({ damage: { amount: 8, location: 'body', attack_kind: k } })).toBe(true);
     }
     expect(validateMechanicsBlock({ damage: { amount: 8, location: 'body', attack_kind: 'Melee' } })).toBe(false);

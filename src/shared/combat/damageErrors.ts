@@ -6,7 +6,7 @@ export const DAMAGE_ROUTE_ERRORS = {
   AMOUNT: 'amount must be an integer between 0 and 1000',
   HEAL_AMOUNT: 'amount must be an integer between 1 and 1000',
   LOCATION: 'location must be "head" or "body"',
-  ATTACK_KIND: 'attack_kind must be one of: ranged, melee, martial_arts, brawling',
+  ATTACK_KIND: 'attack_kind must be one of: ranged, thrown, melee, martial_arts, brawling',
   NO_CHARACTER: ENCOUNTER_ERRORS.NO_CHARACTER,
   NO_SHIELD: 'No shield equipped',
   /** A world-state write that fails the schema (the Ajv detail is logged server-side only). */
