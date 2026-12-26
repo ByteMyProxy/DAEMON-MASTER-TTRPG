@@ -24,6 +24,7 @@ import { isUnpricedKey } from './unpricedKey.js';
 import { readBodyEffect, type BodyEffect } from '../rules/derived.js';
 import { readSkillBonuses, type SkillBonus } from './skillBonus.js';
 import { readChipLevel, readPainEditor } from './skillChip.js';
+import { readAttackBonus, readsSmartgun, type AttackBonus } from './attackBonus.js';
 import { readSpeedware, type Speedware } from './speedware.js';
 
 export { limbKindOf, makeNameResolver, PREREQ_RESOLVER_BUDGET } from './cyberwarePrereqs.js';
@@ -93,6 +94,10 @@ interface CyberwareRules {
   chip_level?: number;
   /** Derived (#550): the Pain Editor. */
   ignores_serious?: true;
+  /** Derived (#551): what a cyberoptic adds to an attack, and when. */
+  attack_bonus?: AttackBonus;
+  /** Derived (#551): the piece connects its user to a Smartgun. */
+  smartgun?: true;
 }
 
 /** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
@@ -314,6 +319,9 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver, know
   const chipLevel = r.chipware === true ? readChipLevel(ownValue(src, 'description')) : undefined;
   if (chipLevel !== undefined) r.chip_level = chipLevel;
   if (readPainEditor(ownValue(src, 'description'))) r.ignores_serious = true;
+  const attackBonus = readAttackBonus(ownValue(src, 'description'));
+  if (attackBonus) r.attack_bonus = attackBonus;
+  if (readsSmartgun(ownValue(src, 'description'))) r.smartgun = true;
   const type = ownValue(src, 'type');
   const location = isParent(r) || isOption(r) ? undefined : BODY_LOCATIONS.find((l) => l === type);
   if (location) r.location = location;

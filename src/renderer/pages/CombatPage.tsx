@@ -51,14 +51,15 @@ import type {
   CombatResult, CombatStatus, EncounterView, HealResult, DeathSaveResult, TreatInjuryResult, RestResult,
   StabilizeResult, ClearJamResult,
 } from '@shared/types/combat';
+import { MAX_DISTANCE } from '@shared/data/attackBonus';
 import type { PartReplacement } from '@shared/data/cyberwareCondition';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
-  ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackKindOptions,
+  ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackBonusLine, attackKindOptions,
   attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
-  npcAttackLine, npcWeaponFor, replacedText, replacementBody, rollInitiativeBlocker,
+  npcAttackLine, npcWeaponFor, readDistance, replacedText, replacementBody, rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
@@ -165,6 +166,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [targetId, setTargetId] = useState('');
   const [dv, setDv] = useState('15');
   const [dodge, setDodge] = useState(false);
+  // #551: belongs to the pair it was typed for; the target also changes by itself (a defeated one)
+  const [range, setRange] = useState({ pair: '', text: '' });
   const [location, setLocation] = useState<'head' | 'body'>('body');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [luck, setLuck] = useLuckPoints(campaignId);
@@ -187,6 +190,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const target = targets.find((c) => c.id === targetId)
     ?? (attacker ? defaultTarget(encounter, attacker.id) : null) ?? targets[0];
   const isPlayerAttacker = attacker?.kind === 'player';
+  const pair = `${attacker?.id ?? ''}/${target?.id ?? ''}`;
+  const distanceText = range.pair === pair ? range.text : '';
   const attackerSkills = skillLookupFromMap(attacker?.skills ?? {});
 
   // The selection follows the list (first option when the stored key is gone, e.g. a jam split or an unequip)
@@ -237,6 +242,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   // Shown only: the server reads the attacker's STAT and skill itself (a missing STAT is refused, never defaulted)
   const level = attackSkillLevel(activeKind, weaponSkill || undefined, attackerSkills);
   const chip = chipFor(activeKind, weaponSkill || undefined, level);
+  const attackBonuses = isPlayerAttacker ? own?.attackBonuses ?? [] : [];
+  const asksDistance = activeKind === 'ranged' && attackBonuses.some((b) => b.kind === 'range');
+  const distance = asksDistance ? readDistance(distanceText) : undefined;
+  const bonusLine = attackBonusLine(attackBonuses, { kind: activeKind, aimed: location === 'head', distance: distance ?? undefined });
   const statName = attackStatName(activeKind);
   // #470/#649: the STAT as the server will use it (worst armor penalty applied)
   const npcBaseStat = attacker?.stats[statName];
@@ -325,6 +334,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         return;
       }
     }
+    if (distance === null) {
+      setError(`Distance must be a whole number from 0 to ${MAX_DISTANCE}`);
+      return;
+    }
     if (!/^\d{1,2}d\d{1,2}$/.test(damage)) {
       setError('Damage must be dice such as 2d6');
       return;
@@ -341,7 +354,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     try {
       const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
-        location, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dv: parsedDv, dodge: canDodge && dodge,
+        location, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dv: parsedDv, distance, dodge: canDodge && dodge,
         modifiers: built.terms, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
       }));
       setLocalResult(result);
@@ -464,6 +477,15 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
               <Input id="attack-dv" value={dv} onChange={(e) => setDv(e.target.value)} placeholder="15" />
             </div>
           )}
+          {asksDistance && (
+            <div className="space-y-1">
+              <label className="text-xs text-muted-foreground" htmlFor="attack-distance">Distance (m/yds)</label>
+              <Input
+                id="attack-distance" value={distanceText} inputMode="numeric" maxLength={5} placeholder="not said"
+                onChange={(e) => setRange({ pair, text: e.target.value })}
+              />
+            </div>
+          )}
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="attack-location-label">Location</label>
             <Select value={location} onValueChange={(v) => setLocation(v as 'head' | 'body')}>
@@ -477,6 +499,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
             </Select>
           </div>
         </div>
+        {bonusLine && <p className="text-xs text-muted-foreground" role="status">{bonusLine}</p>}
         {derivedLine && <p className="text-xs text-muted-foreground" role="status">{derivedLine}</p>}
         <div className="text-xs">
           <ModifierPicker state={picker} onChange={setPicker} />

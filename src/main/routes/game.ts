@@ -10,6 +10,7 @@ import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modif
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
 import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE } from '../../shared/combat/combatants.js';
+import { DISTANCE_ERROR, MAX_DISTANCE } from '../../shared/data/attackBonus.js';
 import { SKILL_BONUS_ERRORS, SKILL_BONUS_LIMITS } from '../../shared/data/skillBonus.js';
 import type { CprStat } from '../../shared/combat/combatants.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
@@ -260,7 +261,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const svc = (req as ServiceRequest).services;
     const {
       campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge,
-      weapon_inventory_id,
+      weapon_inventory_id, distance,
     } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
@@ -279,8 +280,10 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       : validateOneOf(attack_kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
     let validDv: number | undefined;
     let weaponSkill: string | undefined;
+    let validDistance: number | undefined;
     if (validKind === 'ranged') {
       validDv = validatePositiveNumber(dv, 'dv');
+      if (distance !== undefined) validDistance = validateIntIn(distance, 0, MAX_DISTANCE, DISTANCE_ERROR); // #551
       if (weapon_skill !== undefined || weaponInventoryId === undefined) {
         weaponSkill = validateOneOf(weapon_skill, RANGED_WEAPON_SKILLS, RANGED_SKILL_ERROR);
       }
@@ -302,7 +305,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     }
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
-      encounterId, attackerId, targetId, weaponDamage, weaponSkill, dv: validDv,
+      encounterId, attackerId, targetId, weaponDamage, weaponSkill, dv: validDv, distance: validDistance,
       location: validLocation, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId, luck,
     });
     // #562: for a jacked-in character an attack is the Meat Action of the Turn
@@ -768,6 +771,7 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
       source_character_id: data.source_character_id,
       campaign_character_id: data.campaign_character_id,
       skill_bonuses: svc.combatService.skillBonuses(campaignId), // #549: what the cyberware adds to Skills
+      attack_bonuses: svc.combatService.attackGear(campaignId).bonuses, // #551: what cyberoptics add to attacks
       skill_chips: svc.combatService.chipGear(campaignId).chips, // #550: the Skills on working Skill Chips
     });
   } catch (error) { next(error); }

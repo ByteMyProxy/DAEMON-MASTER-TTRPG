@@ -24,7 +24,7 @@ const CATALOG = [
   { name: 'Low Light', requires: 'Cybereye' },
   { name: 'Neural Link', foundational: true, slots_provided: 5 },
   { name: 'Cyberarm', foundational: true, slots_provided: 4, max_per_character: 2 },
-  { name: 'Subdermal Grip', requires: 'Cyberarm', meat_limb: true, cross_slots: ['Neural Link'] },
+  { name: 'Subdermal Grip', type: 'cyberlimbs', requires: 'Neural Link', meat_limb: true, limb_type: 'arm' },
   { name: 'Chipware Socket', chipware_socket: true, slot_cost: 0 },
   { name: 'Pain Editor', requires: 'Chipware Socket' },
 ];

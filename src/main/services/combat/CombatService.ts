@@ -92,6 +92,8 @@ import {
   SPEEDWARE_ERRORS, readSpeedwareState, settledSpeedware, speedwareAfterHours, speedwareTerm, speedwareView, switchedOn, type SpeedwareView,
 } from '../../../shared/data/speedware.js';
 import { NO_CHIP_GEAR, type ChipGear } from '../../../shared/data/chipGear.js';
+import { attackBonusTerms } from '../../../shared/data/attackBonus.js';
+import { NO_ATTACK_GEAR, type AttackGear } from '../../../shared/data/attackGear.js';
 import { attackChipTerm, chipTerm, type SkillChipView } from '../../../shared/data/skillChip.js';
 import { SKILL_BONUS_ERRORS, bonusesFor, skillBonusTerms, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { InventoryService } from '../inventory/InventoryService.js';
@@ -121,6 +123,9 @@ export interface AttackRequest {
   weaponSkill?: string;
   /** Ranged DV; unused when the defender dodges or the attack is a melee kind. */
   dv?: number;
+  /** Ranged only (#551): how far away the target is, in m/yds, when the player says so. */
+  distance?: number;
+  /** `head` is an Aimed Shot; everything else here is single shot fire. */
   location: 'head' | 'body';
   attackKind: AttackKind;
   dodge: boolean;
@@ -225,7 +230,7 @@ interface DefenderSide {
 }
 interface AttackerSide {
   view: CombatantView; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality;
-  chip?: RollModifier | null; painless?: boolean;
+  chip?: RollModifier | null; painless?: boolean; attackGear?: readonly RollModifier[];
 }
 type RolledAttack = Pick<CombatResult, 'attack' | 'defense' | 'attacker_id' | 'target_id' | 'target_kind'>;
 
@@ -827,6 +832,7 @@ export class CombatService {
     const aimed = req.location === 'head';
     const attackTerms = buildAppliedModifiers('attack', {
       combatant: attacker.view, aimed, attackKind, wound: attacker.wound, weaponQuality: attacker.quality, chip: attacker.chip, painless: attacker.painless,
+      attackGear: attacker.attackGear,
     }, req.modifiers ?? []);
     const modifier = sumModifiers(attackTerms);
     const pool = rollPool(attacker.stat, attacker.skill, modifier, rng);
@@ -1014,6 +1020,12 @@ export class CombatService {
   chipGear(campaignId: string): ChipGear {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     return characterId === null ? NO_CHIP_GEAR : this.inventoryService.chipGear(characterId);
+  }
+
+  /** What the character's cyberware does to their attacks now (#551); nothing without a character row. */
+  attackGear(campaignId: string): AttackGear {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    return characterId === null ? NO_ATTACK_GEAR : this.inventoryService.attackGear(characterId);
   }
 
   /** What the cyberware does to the character's own check with a Skill they have at `own` (#549, #550). */
@@ -1239,6 +1251,7 @@ export class CombatService {
             skill,
             chip: attackChipTerm(chips, attackKind, weaponSkill, skill),
             painless,
+            attackGear: attackBonusTerms(this.attackGear(campaignId).bonuses, { kind: attackKind, aimed: location === 'head', distance: req.distance }),
             wound: playerAttack.wound,
             armorPenalty,
             quality: weaponRow?.weapon.quality,
