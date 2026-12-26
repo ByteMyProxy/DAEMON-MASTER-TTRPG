@@ -2,6 +2,7 @@
  * Pure CombatPage helpers (no React), so the page logic is testable without a component harness.
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
+import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
 import { isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import {
   hasCyberarm, injuryEffectActive, parseTreatmentOptions,
@@ -183,6 +184,23 @@ export function injuryKey(injury: Pick<ActiveCriticalInjury, 'name' | 'body_part
   return `${injury.body_part}:${injury.name}${injury.until ? ':minute' : ''}`;
 }
 
+/** #521: the treatable injuries once per name; two Broken Legs are one entry with a count. */
+export function treatableChoices(injuries: readonly ActiveCriticalInjury[]): { key: string; label: string }[] {
+  const byKey = new Map<string, ActiveCriticalInjury[]>();
+  for (const i of injuries) if (!i.treated && !i.until) byKey.set(injuryKey(i), [...(byKey.get(injuryKey(i)) ?? []), i]);
+  return [...byKey].map(([key, list]) => {
+    const fixed = list.filter((i) => i.quick_fixed).length;
+    const note = fixed === 0 ? '' : fixed === list.length ? ', quick-fixed' : `, ${fixed} quick-fixed`;
+    return { key, label: `${list[0].name}${list.length > 1 ? ` x${list.length}` : ''} (${list[0].body_part}${note})` };
+  });
+}
+
+/** The record a treatment of this kind goes to, as the server picks it: a Quick Fix takes one that has none yet. */
+export function treatableInjury(injuries: readonly ActiveCriticalInjury[], key: string, kind: TreatmentKind): ActiveCriticalInjury | undefined {
+  const open = injuries.filter((i) => !i.treated && !i.until && injuryKey(i) === key);
+  return (kind === 'quick_fix' ? open.find((i) => !i.quick_fixed) : undefined) ?? open[0];
+}
+
 /** Stored table text for the kind; old saves without it fall back to the catalog row (same location + name). */
 export function treatmentText(
   injury: ActiveCriticalInjury,
@@ -282,7 +300,9 @@ export interface AttackRequestInput {
   kind: AttackKind;
   /** Of a weapon; the server works out the dice of an unarmed attack itself (#520). */
   damage: string;
-  location: 'head' | 'body';
+  location: AttackArea;
+  /** #521, with `held_item`: the player's inventory row, or `ranged`/`melee` of an NPC. */
+  heldItem?: string;
   /** #520: an NPC with a Cyberarm; sent for Brawling only. */
   cyberarm?: boolean;
   /** Ranged only: one of RANGED_WEAPON_SKILLS. */
@@ -316,6 +336,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
     location: i.location,
     attack_kind: i.kind,
   };
+  if (i.location === 'held_item') body.held_item = i.heldItem;
   if (i.kind === 'ranged') {
     body.weapon_skill = i.weaponSkill;
     if (i.weaponType !== undefined) body.weapon_type = i.weaponType;
@@ -334,6 +355,37 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   if (i.modifiers && i.modifiers.length > 0) body.modifiers = i.modifiers;
   if (i.luck) body.luck_spent = i.luck;
   return body;
+}
+
+export const AREA_LABELS: Readonly<Record<AttackArea, string>> = { body: 'Body', head: 'Head', leg: 'Leg', held_item: 'Held item' };
+
+/** " (Aimed Shot, leg)" for the log; '' for an attack that is not aimed. */
+export const aimText = (area: AttackArea): string => (isAimed(area) ? ` (Aimed Shot, ${AREA_LABELS[area].toLowerCase()})` : '');
+
+/** #521: what an Aimed Shot at the target's hands can go for; the server decides. Nothing that is part of an arm. */
+export function heldItems(target: CombatantView | undefined, status: Pick<CombatStatus, 'weapons' | 'shields'> | null): { value: string; name: string }[] {
+  if (!target || target.defense_spot !== null) return [];
+  if (target.kind === 'npc') {
+    return (['ranged', 'melee'] as const).filter((k) => target.weapons && !target.weapons[k].dropped).map((k) => ({ value: k, name: k === 'ranged' ? 'Ranged weapon' : 'Melee weapon' }));
+  }
+  return [
+    ...(status?.weapons ?? []).filter((w) => w.equipped && !w.cyberweapon && !w.grenade),
+    ...(status?.shields ?? []).filter((s) => s.equipped && !s.held_in),
+  ].map((i) => ({ value: i.inventory_id, name: i.name }));
+}
+
+/** What an Aimed Shot does when damage gets through the armor. */
+export function aimEffect(area: AttackArea, target: CombatantView | undefined): string {
+  const injuries = target?.critical_injuries ?? [];
+  if (area === 'head') return `Damage through head SP is doubled${hasActiveCrackedSkull(injuries) ? ' (tripled: the target has an active Cracked Skull).' : '; an active Cracked Skull makes it x3.'}`;
+  if (area === 'leg') return hasWholeLeg(injuries) ? 'Any damage through body SP breaks a leg: a Critical Injury with its 5 Bonus Damage.' : 'Both legs are broken or gone already: only the normal damage.';
+  if (area === 'held_item') return 'Any damage through body SP makes the target drop the item. Picking it up takes an Action.';
+  return '';
+}
+
+/** #521: what an Aimed Shot did besides its damage. */
+export function aimedText(r: Pick<CombatResult, 'aimed_injury' | 'dropped'>): string {
+  return [r.aimed_injury && `Critical Injury: ${r.aimed_injury.name} (Aimed Shot)`, r.dropped && `Dropped: ${r.dropped.name}. Picking it up takes an Action`].filter(Boolean).join('; ');
 }
 
 /** #551: what the cyberoptics do for the attack as it stands, or what is missing for the bonus at long range; '' = nothing. */
@@ -447,6 +499,7 @@ export function npcAttackLine(c: CombatantView, kind: AttackKind): string {
   const weapon = npcWeaponFor(c, kind);
   if (weapon && weapon.quality !== 'standard') parts.push(`${QUALITY_LABELS[weapon.quality]} weapon`);
   if (weapon?.jammed) parts.push('Jammed');
+  if (weapon?.dropped) parts.push('On the ground');
   return parts.join(' · ');
 }
 

@@ -15,6 +15,7 @@ import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { heldIn } from '@shared/data/cyberweapon';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
+import { isDropped } from '@shared/combat/aimedShot';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
@@ -311,6 +312,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   const isCyberware = item.item_category === 'cyberware';
   const holder = useHolderName(item);
   const gmControlled = useGmControlledSheet(); // #557
+  const onTheGround = !isEquipped && isDropped(parsed); // #521
   return (
     <div>
       <div
@@ -326,6 +328,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
           {item.item_name}
           {isUnpricedKey(item.item_key) && <span className="ml-1.5 text-[10px] text-warning font-mono">(not in catalog)</span>}
           {parsed[GM_GRANTED_KEY] === true && <span className="ml-1.5 text-[10px] text-text-muted font-mono">(from the GM)</span>}
+          {onTheGround && <span className="ml-1.5 text-[10px] text-warning font-mono">(on the ground)</span>}
         </span>
         <StatChips item={item} />
         <div className="flex items-center gap-1 shrink-0" onClick={e => e.stopPropagation()}>
@@ -348,7 +351,14 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
               Install from the Cyberware tab
             </Button>
           ) : canEquip && (
-            isShieldItem ? (
+            onTheGround ? (
+              <Button
+                variant="ghost" size="sm" className="h-7 px-2 text-[10px] font-semibold text-text-muted hover:text-neon-cyan"
+                title="An Action in combat" disabled={gmControlled} onClick={() => onEquip(item.id, true)}
+              >
+                Pick up
+              </Button>
+            ) : isShieldItem ? (
               // Shield: equipping or dropping it takes an Action (Core Rulebook p.723); Drop keeps the item
               <Button
                 variant="ghost"
@@ -471,11 +481,19 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
 
   async function handleEquip(inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set') {
     if (!characterId) return;
-    const warnings = await setEquipped(characterId, inventoryId, equipped, slot);
-    setEquipWarning(warnings.includes('two_handed_weapon') ? TWO_HANDED_WARNING : null);
-    // #520: an open Attack form reads weapons, armor and free hands from the combat status
-    const { status, statusFor, fetchStatus } = useCombatStore.getState();
-    if (statusFor && status?.inventory_character_id === characterId) void fetchStatus(statusFor);
+    setSellError(null);
+    try {
+      const warnings = await setEquipped(characterId, inventoryId, equipped, slot);
+      setEquipWarning(warnings.includes('two_handed_weapon') ? TWO_HANDED_WARNING : null);
+    } catch (err) {
+      setSellError(err instanceof Error ? err.message : 'Failed'); // e.g. no Action left to pick something up (#521)
+    }
+    // #520: an open Attack form reads weapons, armor and free hands from the combat status, and the Action from the encounter (#521)
+    const { status, statusFor, fetchStatus, fetchEncounter } = useCombatStore.getState();
+    if (statusFor && status?.inventory_character_id === characterId) {
+      void fetchStatus(statusFor);
+      void fetchEncounter(statusFor);
+    }
   }
 
   async function handleSell(inventoryId: string) {

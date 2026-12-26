@@ -96,6 +96,7 @@ import {
   usesRange,
 } from '../../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
+import { AIM_ERRORS, BROKEN_LEG, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
@@ -142,8 +143,10 @@ export interface AttackRequest {
   weaponType?: string;
   /** #519: a weapon of the catalog, for an attacker without an inventory row: its dice, Skill, Rate of Fire and range. */
   weaponName?: string;
-  /** `head` is an Aimed Shot; everything else here is single shot fire. */
-  location: 'head' | 'body';
+  /** Everything but `body` is an Aimed Shot (#521). */
+  location: AttackArea;
+  /** #521, with `held_item`: the player's inventory row, or which weapon of an NPC. */
+  heldItem?: string;
   attackKind: AttackKind;
   dodge: boolean;
   /**
@@ -306,6 +309,8 @@ export type HitInput =
     hazard?: true;
     /** #553: Rubber (Core PDF p.345): no Critical Injury, and a target above 1 HP is left at 1 instead of dropping below 0. */
     spares?: true;
+    /** #521: aimed at a leg, so damage through SP breaks it. */
+    aim?: 'leg';
   }
   | { kind: 'direct' | 'brain'; damage: { amount: number } };
 
@@ -314,6 +319,8 @@ export interface HitOutcome {
   damage: DamageBreakdown;
   hpAfter: number;
   injury?: ActiveCriticalInjury;
+  /** #521: the leg an Aimed Shot broke, next to `injury`. */
+  aimedInjury?: ActiveCriticalInjury;
   deathSavePenaltyAfter: number;
   /** The target was Mortally Wounded and damaged (the running penalty rose). */
   mortal: boolean;
@@ -549,6 +556,16 @@ export class CombatService {
     return CombatService.injuryRecord(row);
   }
 
+  private brokenLegRow(): InjuryRow | undefined {
+    return this.injuryRows().find((r) => r.location === 'body' && isBrokenLeg(r.name));
+  }
+
+  /** #521: a leg breaks while one is whole and the record fits; the Injury Table is not rolled on. */
+  private brokenLeg(injuries: ActiveCriticalInjury[]): ActiveCriticalInjury | undefined {
+    const row = this.brokenLegRow();
+    return row && injuries.length < MAX_STORED_INJURIES && hasWholeLeg(injuries) ? CombatService.injuryRecord(row) : undefined;
+  }
+
   private static injuryRecord(row: InjuryRow): ActiveCriticalInjury {
     const record: ActiveCriticalInjury = {
       name: row.name.slice(0, 200),
@@ -616,8 +633,35 @@ export class CombatService {
   private static npcWeapon(c: CombatantView, kind: AttackKind): NpcWeapons[NpcWeaponKind] | null {
     const which = npcWeaponKind(kind);
     if (c.weapons === null || which === null) return null;
+    if (c.weapons[which].dropped) throw new ConflictError(AIM_ERRORS.DROPPED); // #521
     if (c.weapons[which].jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     return c.weapons[which];
+  }
+
+  /**
+   * #521: refuses an Aimed Shot at a leg or a held item that is not there; for a held item, what makes the target drop it (a write,
+   * inside the attack unit). Read early and again in the unit.
+   */
+  private checkAim(campaignId: string, target: CombatantView, req: AttackRequest): (() => { name: string }) | null {
+    if (req.location !== 'leg' && req.location !== 'held_item') return null;
+    if (target.defense_spot !== null) throw new ConflictError(AIM_ERRORS.NO_LIMBS);
+    if (req.location === 'leg') {
+      if (!this.brokenLegRow()) throw new ConflictError(AIM_ERRORS.NO_INJURY);
+      return null;
+    }
+    if (target.kind === 'npc') {
+      const kind = req.heldItem;
+      if (kind !== 'ranged' && kind !== 'melee') throw new ValidationError(AIM_ERRORS.ITEM_REQUIRED);
+      if (!target.weapons || target.weapons[kind].dropped) throw new ConflictError(AIM_ERRORS.NOT_HELD);
+      return () => {
+        this.encounters.markNpcDropped(campaignId, req.encounterId, target.id, kind);
+        return { name: kind === 'ranged' ? 'Ranged weapon' : 'Melee weapon' };
+      };
+    }
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const id = req.heldItem as string;
+    if (characterId === null || !this.inventoryService.isHeld(characterId, id)) throw new ConflictError(AIM_ERRORS.NOT_HELD);
+    return () => ({ name: this.inventoryService.dropHeld(characterId, id) });
   }
 
   private static liveOrThrow(c: CombatantView): void {
@@ -635,7 +679,7 @@ export class CombatService {
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
     const weapon = mergeWeaponFacts(facts, req);
-    if (round && req.attackKind === 'thrown' && req.location === 'head') throw new ValidationError(WEAPON_ERRORS.GRENADE_AIMED); // FAQ p.2
+    if (round && req.attackKind === 'thrown' && isAimed(req.location)) throw new ValidationError(AIM_ERRORS.AREA_ATTACK); // FAQ p.2
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
     return { row, weapon, coat, rangeNames, ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
   }
@@ -661,6 +705,7 @@ export class CombatService {
     if (own && said && own !== said) throw new ValidationError(WEAPON_ERRORS.MISMATCH);
     const row = own ?? said;
     if (!row) throw new ConflictError(RANGE_ERRORS.TYPE_UNKNOWN);
+    if (isAimed(req.location) && isAreaWeapon(req.attackKind, row.weapon)) throw new ValidationError(AIM_ERRORS.AREA_ATTACK); // #521, FAQ
     if (req.distance === undefined) throw new ValidationError(RANGE_ERRORS.DISTANCE_REQUIRED);
     const band = bandAt(row, req.distance);
     if (!band || band.dv === null) throw new ConflictError(RANGE_ERRORS.OUT_OF_RANGE);
@@ -688,7 +733,8 @@ export class CombatService {
    * active Cracked Skull, evaluated before this hit's injury). Two or more 6s on d6 damage dice are a Critical Injury.
    * A Mortally Wounded target that is damaged (through SP or by a crit) suffers an injury and its running Death Save
    * Penalty rises by 1. A Critical Injury, rolled or Mortally Wounded, deals 5 Bonus Damage straight to HP (Core
-   * p.188, FAQ p.5); HP floors at 0. At most one injury per hit. `{ amount }` never crits.
+   * p.188, FAQ p.5); HP floors at 0. At most one injury per hit, and next to it the leg an Aimed Shot broke (#521, with its own Bonus
+   * Damage, FAQ). `{ amount }` never crits.
    */
   applyHit(target: HitTarget, hit: HitInput, rng?: RngFn): HitOutcome {
     let raw: number;
@@ -749,7 +795,9 @@ export class CombatService {
     const mortal = !hit.hazard && hpBefore <= 0 && (penetrating > 0 || critical);
     const injury = critical || (mortal && !hit.spares) ? this.rollUnheldInjury(location, target.injuries, rng) : undefined;
     // Every Critical Injury deals its Bonus Damage, also the one a Mortally Wounded target suffers (A8)
-    const bonus = critical || (mortal && injury !== undefined) ? CRITICAL_BONUS_DAMAGE : 0;
+    let bonus = critical || (mortal && injury !== undefined) ? CRITICAL_BONUS_DAMAGE : 0;
+    const aimedInjury = hit.aim === 'leg' && penetrating > 0 && !hit.spares ? this.brokenLeg(injury ? [...target.injuries, injury] : target.injuries) : undefined;
+    if (aimedInjury) bonus += CRITICAL_BONUS_DAMAGE;
     const left = hpBefore - penetrating - bonus;
     const hpAfter = safeNumber(hit.spares && hpBefore > 1 && left < 0 ? 1 : Math.max(0, left));
 
@@ -770,6 +818,7 @@ export class CombatService {
       },
       hpAfter,
       injury,
+      ...(aimedInjury ? { aimedInjury } : {}),
       deathSavePenaltyAfter: mortal ? nextPenalty(target.deathSavePenalty) : target.deathSavePenalty,
       mortal,
       ablate,
@@ -816,9 +865,10 @@ export class CombatService {
       else structured.body_sp.current = newSp;
     }
     if (out.mortal) character.death_save_penalty = out.deathSavePenaltyAfter;
-    if (out.injury) {
+    for (const injury of [out.injury, out.aimedInjury]) {
+      if (!injury) continue;
       if (!Array.isArray(character.critical_injuries)) character.critical_injuries = [];
-      character.critical_injuries.push(out.injury);
+      character.critical_injuries.push(injury);
     }
     if (!character.hp) character.hp = { current: 40, max: 40 };
     character.hp.current = out.hpAfter;
@@ -895,7 +945,7 @@ export class CombatService {
     if (mode === 'dv' && req.dv === undefined) throw new ValidationError('dv is required for ranged attacks');
 
     // #468/#470: provider terms (Aimed Shot, wound, quality) then the request terms; synchronous, inside the unit
-    const aimed = req.location === 'head';
+    const aimed = isAimed(req.location);
     const attackTerms = buildAppliedModifiers('attack', {
       combatant: attacker.view, aimed, attackKind, wound: attacker.wound, weaponQuality: attacker.quality, chip: attacker.chip, painless: attacker.painless,
       attackGear: attacker.attackGear,
@@ -945,6 +995,7 @@ export class CombatService {
   defenseStrike(campaignId: string, state: WorldState, strike: DefenseStrike, rng?: RngFn): CombatResult {
     const { arm, location } = strike;
     if (arm.kind === undefined || arm.damage === undefined || arm.problem !== undefined) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_WEAPON);
+    if (isAimed(location) && isAreaWeapon(arm.kind, arm.name)) throw new ValidationError(AIM_ERRORS.AREA_ATTACK); // #521, FAQ
     const { count, sides } = parseWeaponDamage(arm.damage);
     const encounter = this.encounters.getActive(campaignId);
     const view = encounter?.combatants.find((c) => c.id === strike.combatantId);
@@ -1290,6 +1341,7 @@ export class CombatService {
     if (req.weaponInventoryId !== undefined && req.weaponName !== undefined) throw new ValidationError(WEAPON_ERRORS.NAME_AND_ROW);
 
     const { encounterId, attackerId, targetId, attackKind, location } = req;
+    if ((location === 'held_item') !== (req.heldItem !== undefined)) throw new ValidationError(location === 'held_item' ? AIM_ERRORS.ITEM_REQUIRED : AIM_ERRORS.ITEM_ONLY);
     this.encounters.requireActive(campaignId, encounterId);
     const attacker0 = this.encounters.getCombatant(campaignId, encounterId, attackerId);
     const target0 = this.encounters.getCombatant(campaignId, encounterId, targetId);
@@ -1299,6 +1351,8 @@ export class CombatService {
     if (req.weaponInventoryId !== undefined && attacker0.kind !== 'player') throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
     if (req.cyberarm !== undefined && (attackKind !== 'brawling' || attacker0.kind === 'player')) throw new ValidationError(CLOSE_ERRORS.CYBERARM);
     CombatService.npcWeapon(attacker0, attackKind); // a jam refuses early; the re-read row decides in the unit
+
+    this.checkAim(campaignId, target0, req);
 
     const holdOf = (state: WorldState): WeaponHold => ({ injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) });
     const statName = attackStatName(attackKind);
@@ -1349,8 +1403,10 @@ export class CombatService {
     const ranged = usesRange(attackKind);
     let range = ranged ? this.rangeOf(req, rangeNames) : undefined;
     const takeAttack = (weapon: AttackWeapon | null) =>
-      this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: attackRof(attackKind, weapon?.rof), aimed: location === 'head' });
+      this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: attackRof(attackKind, weapon?.rof), aimed: isAimed(location) });
 
+    // #521: a leg and a held item are hit behind the body armor
+    const landing = { location: hitLocation(location), ...(location === 'leg' ? { aim: 'leg' as const } : {}) };
     const roll = (attacker: AttackerSide, defender: DefenderSide, luck: readonly RollModifier[] = []) => this.rollAttack(
       attacker, defender, { attackKind, location, dodge: req.dodge, dv: range?.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng,
     );
@@ -1387,6 +1443,7 @@ export class CombatService {
         const attacker = this.encounters.getCombatant(campaignId, encounterId, attackerId);
         CombatService.liveOrThrow(attacker);
         if (target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+        const drop = this.checkAim(campaignId, target, req);
 
         // #470 (A4): the weapon row and the worn-armor penalty re-read here are authoritative (character id, facts,
         // quality, jam, cap; armor equipped while the attack awaited)
@@ -1410,7 +1467,7 @@ export class CombatService {
             skill,
             chip: attackChipTerm(chips, attackKind, weaponSkill, skill),
             painless,
-            attackGear: attackBonusTerms(this.attackGear(campaignId).bonuses, { kind: attackKind, aimed: location === 'head', distance: req.distance }),
+            attackGear: attackBonusTerms(this.attackGear(campaignId).bonuses, { kind: attackKind, aimed: isAimed(location), distance: req.distance }),
             wound: playerAttack.wound,
             armorPenalty,
             quality: (weaponRow?.weapon ?? weapon0)?.quality,
@@ -1457,7 +1514,7 @@ export class CombatService {
           const poison = target.defense_spot !== null ? undefined : coat !== null ? this.poisonOf(coat) : ammo?.resist;
           if (poison) common.resist = this.resistCheck(campaignId, state0, target, poison, rng);
           hit = common.resist?.damage === undefined ? null : { kind: 'direct', damage: { amount: common.resist.damage } };
-        } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides }, location, attackKind, ablate: ammo?.ablate, spares: ammo?.spares };
+        } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides }, ...landing, attackKind, ablate: ammo?.ablate, spares: ammo?.spares };
         if (hit === null) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
         const applied = this.npcHit(target, hit, rng);
         const result: CombatResult = {
@@ -1465,8 +1522,10 @@ export class CombatService {
           damage: applied.damage,
           hp_after: applied.out.hpAfter,
           critical_injury: applied.out.injury ? { ...applied.out.injury } : undefined,
+          ...(applied.out.aimedInjury ? { aimed_injury: { ...applied.out.aimedInjury } } : {}),
           death_save_required: applied.out.hpAfter <= 0,
         };
+        if (drop && hit.kind === 'attack' && applied.damage.penetrating_damage > 0) result.dropped = drop();
         return { result, update: applied.update };
       }, this.beforeUnit ? () => this.beforeUnit?.('npc') : undefined);
     }
@@ -1483,6 +1542,7 @@ export class CombatService {
         CombatService.liveOrThrow(attacker);
         CombatService.liveOrThrow(target);
         if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+        const drop = this.checkAim(campaignId, target, req);
 
         const hp = this.getCharacterHp(state);
         const side = npcAttacker(attacker);
@@ -1503,18 +1563,20 @@ export class CombatService {
 
         const { rolls } = rollDamage(dmg.count, dmg.sides, rng);
         const applied = this.applyHitToPlayer(
-          campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides }, location, attackKind }, rng,
+          campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides }, ...landing, attackKind }, rng,
         );
         result = {
           ...common,
           damage: applied.damage,
           hp_after: applied.outcome.hpAfter,
           critical_injury: applied.outcome.injury ? { ...applied.outcome.injury } : undefined,
+          ...(applied.outcome.aimedInjury ? { aimed_injury: { ...applied.outcome.aimedInjury } } : {}),
           death_save_required: applied.outcome.hpAfter <= 0,
         };
         if (applied.stabilizationLost) result.stabilization_lost = true;
 
         const next = this.validateAndWrite(state);
+        if (drop && applied.damage.penetrating_damage > 0) result.dropped = drop();
         if (jamNpc(side, r.attack)) result.weapon_jammed = true;
         applied.finalize();
         return next;
@@ -1627,7 +1689,7 @@ export class CombatService {
       update: {
         hp_current: out.hpAfter,
         armor,
-        critical_injuries: out.injury ? [...target.critical_injuries, out.injury] : target.critical_injuries,
+        critical_injuries: [...target.critical_injuries, ...(out.injury ? [out.injury] : []), ...(out.aimedInjury ? [out.aimedInjury] : [])],
         death_save_penalty: out.deathSavePenaltyAfter,
       },
     };
@@ -1742,8 +1804,9 @@ export class CombatService {
       (state) => {
         if (!state.character) throw new ValidationError('No character in campaign');
 
-        const injury = this.getInjuries(state)
-          .find((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated && !i.until);
+        // #521: two Broken Legs are two records: a Quick Fix goes to the one that has none yet
+        const open = this.getInjuries(state).filter((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated && !i.until);
+        const injury = (kind === 'quick_fix' ? open.find((i) => !i.quick_fixed) : undefined) ?? open[0];
         if (!injury) throw new NotFoundError('Injury');
 
         const row = this.catalogInjury(bodyPart, injuryName);

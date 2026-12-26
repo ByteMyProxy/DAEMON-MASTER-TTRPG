@@ -4,7 +4,7 @@ import {
   injuryKey, injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
   armorSourceLabel, formatArmorRecovered, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
   weaponChoices, weaponChoiceLabel, effectiveStatLine, legacyWeaponFacts, legacyWeaponLabel,
-  rollInitiativeBlocker, npcAttackLine, replacedText, replacementBody,
+  rollInitiativeBlocker, npcAttackLine, replacedText, replacementBody, treatableChoices, treatableInjury, heldItems, aimedText, aimText,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
 import { weaponAttackSkill } from './combatHelpers';
@@ -526,5 +526,33 @@ describe('replacement part of a Treatment (#316)', () => {
     expect(replacedText(inj)).toBe('');
     expect(replacedText({ ...inj, replaced_by: 'cloned' })).toBe('; replaced by a cloned part');
     expect(replacedText({ ...inj, replaced_by: 'medical_grade', side: 'left' })).toBe('; replaced by medical-grade cyberware (left)');
+  });
+});
+
+describe('Aimed Shots (#521)', () => {
+  const leg = (more: Partial<ActiveCriticalInjury> = {}) => injury({ name: 'Broken Leg', ...more });
+
+  it('two broken legs are one choice with a count; each treatment finds its own record', () => {
+    const open = leg();
+    const fixed = leg({ quick_fixed: true });
+    const list = [fixed, open, injury({}), leg({ treated: true })];
+    expect(treatableChoices(list).map((c) => c.label)).toEqual(['Broken Leg x2 (body, 1 quick-fixed)', 'Broken Ribs (body)']);
+    expect(treatableInjury(list, injuryKey(open), 'quick_fix')).toBe(open);
+    expect(treatableInjury(list, injuryKey(open), 'treatment')).toBe(fixed);
+    expect(treatableChoices([fixed])[0].label).toBe('Broken Leg (body, quick-fixed)');
+  });
+
+  it('nothing that is part of an arm, and no grenade, is a held item', () => {
+    const you = { kind: 'player', defense_spot: null } as CombatantView;
+    const w = { equipped: true, inventory_id: 'a', name: 'Blade' };
+    const own = { weapons: [w, { ...w, name: 'Claw', cyberweapon: true }, { ...w, name: 'Bomb', grenade: true }, { ...w, name: 'Spare', equipped: false }], shields: [{ inventory_id: 's', name: 'Popup', equipped: true, held_in: 'Arm' }] };
+    expect(heldItems(you, own as unknown as CombatStatus)).toEqual([{ value: 'a', name: 'Blade' }]);
+    expect(heldItems({ ...you, defense_spot: 'top' }, own as unknown as CombatStatus)).toEqual([]);
+  });
+
+  it('the log says the area, the injury and what fell', () => {
+    expect([aimText('body'), aimText('held_item')]).toEqual(['', ' (Aimed Shot, held item)']);
+    expect(aimedText({})).toBe('');
+    expect(aimedText({ aimed_injury: leg(), dropped: { name: 'Blade' } })).toBe('Critical Injury: Broken Leg (Aimed Shot); Dropped: Blade. Picking it up takes an Action');
   });
 });

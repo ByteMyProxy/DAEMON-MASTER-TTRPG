@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib/modifierForm';
 import { defenseLogText, poolBreakdown, resistText, targetDodges } from '@/pages/combatHelpers';
+import { AIM_ERRORS, isAreaWeapon } from '@shared/combat/aimedShot';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
 import type { CombatResult, CombatantView } from '@shared/types/combat';
 import type { DefenseView, DefenseWeaponView } from '@shared/types/netrun';
@@ -28,7 +29,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   const [targetId, setTargetId] = useState('');
   const [dv, setDv] = useState('');
   const [dodge, setDodge] = useState(false);
-  const [location, setLocation] = useState<'head' | 'body'>('body');
+  const [aimedAt, setLocation] = useState<'head' | 'body'>('body');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +43,8 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   // The player's own goes for the others, any other for the player
   const target = targets.find((c) => c.id === targetId) ?? targets.find((c) => (c.kind === 'player') === byItself) ?? targets[0];
   const ranged = weapon?.kind === 'ranged';
+  const areaAttack = weapon?.kind !== undefined && isAreaWeapon(weapon.kind, weapon.name); // #521: never aimed (FAQ)
+  const location = areaAttack ? 'body' : aimedAt;
   const canDodge = ranged && target !== undefined && targetDodges(target, [attacker, ...targets], defenses);
   const why = gmControlled ? CONTROL_ERRORS.GM : drone.problem ?? (weapon ? (drone.ready ? null : DEFENSE_ERRORS.NOT_READY) : DEFENSE_ERRORS.NO_WEAPON);
 
@@ -102,7 +105,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
               <SelectTrigger aria-labelledby="drone-location-label"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="body">Body</SelectItem>
-                <SelectItem value="head">Head (Aimed Shot, -8)</SelectItem>
+                {!areaAttack && <SelectItem value="head">Head (Aimed Shot, -8)</SelectItem>}
               </SelectContent>
             </Select>
           </div>
@@ -116,6 +119,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
         <p className="text-xs text-muted-foreground">
           {drone.controller === 'demon' ? 'It attacks with the Combat Number of its Demon.' : byItself ? 'It attacks with its own Combat Number.' : 'It attacks with your own Skills.'} The server rolls.
         </p>
+        {areaAttack && <p className="text-xs text-muted-foreground">{AIM_ERRORS.AREA_ATTACK}.</p>}
         <div className="text-xs"><ModifierPicker state={picker} onChange={setPicker} /></div>
         {canDodge && (
           <label className="flex items-center gap-2 text-sm">

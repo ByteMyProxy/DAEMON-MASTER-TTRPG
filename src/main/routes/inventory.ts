@@ -119,7 +119,7 @@ router.post('/:characterId/sell', async (req: Request, res: Response, next: Next
 });
 
 // PATCH /api/inventory/:characterId/items/:inventoryId — equip/unequip
-router.patch('/:characterId/items/:inventoryId', byPlayer, (req: Request, res: Response, next: NextFunction) => {
+router.patch('/:characterId/items/:inventoryId', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -128,8 +128,13 @@ router.patch('/:characterId/items/:inventoryId', byPlayer, (req: Request, res: R
     }
     const { equipped, slot } = req.body as { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'shield' | Side };
     const svc = (req as ServiceRequest).services;
-    const result = svc.inventoryService.setEquipped(req.params.characterId, req.params.inventoryId, equipped, slot);
-    res.json(result);
+    const { characterId, inventoryId } = req.params;
+    const equip = () => svc.inventoryService.setEquipped(characterId, inventoryId, equipped, slot);
+    const onTheGround = () => svc.inventoryService.isOnTheGround(characterId, inventoryId);
+    const campaignId = svc.inventoryService.campaignOf(characterId);
+    // #521: picking something up is an Action (Core PDF p.127)
+    const pickUp = equipped && campaignId !== null && onTheGround();
+    res.json(pickUp ? await svc.netrunningService.ownAction(campaignId, equip, 'PICK UP: an item from the ground', onTheGround) : equip());
   } catch (error) { next(error); }
 });
 
@@ -201,7 +206,7 @@ for (const change of ['hold', 'release'] as const) {
       const act = () => inventoryService[change === 'hold' ? 'holdItem' : 'releaseItem'](characterId, inventoryId, item_id);
       const campaignId = inventoryService.campaignOf(characterId);
       if (inventoryService.isLoadable(characterId, inventoryId)) {
-        res.json(campaignId === null ? act() : await netrunningService.reload(campaignId, act));
+        res.json(campaignId === null ? act() : await netrunningService.ownAction(campaignId, act, 'RELOAD: a cyberweapon'));
         return;
       }
       // Last await before the write: a fight or run that starts meanwhile is seen.

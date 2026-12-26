@@ -5,6 +5,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { getDataDir } from '../utils/dataDir.js';
 import { atDv, synInjury, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { AIM_ERRORS } from '../../shared/combat/aimedShot.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 
 process.env.NODE_ENV = 'test';
@@ -902,7 +903,7 @@ describe('Game API - input validation', () => {
         location: 'arm'
       });
     expect(res.status).toBe(400);
-    expect(res.body.error).toBe('location must be "head" or "body"');
+    expect(res.body.error).toBe(AIM_ERRORS.AREA);
   });
 
   it('rejects non-finite amount for reputation', async () => {
