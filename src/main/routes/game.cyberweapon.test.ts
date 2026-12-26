@@ -86,7 +86,7 @@ async function fight(s: Scene, stats: object = { REF: 6, DEX: 6, BODY: 6, WILL: 
   return { npc, strike, target: async () => (await view()).combatants.find((x) => x.id === npc)! };
 }
 
-const HIT: [number, number][] = [[9, 10], [2, 10]];
+const HIT: [number, number][] = [[2, 10], [9, 10]]; // the defender rolls first (#519)
 
 describe('a cyberweapon of its own', () => {
   it('is listed and attacks with what its text prints', async () => {
@@ -143,7 +143,7 @@ describe('a weapon in a popup option', () => {
     ok(await s.of(s.popup, 'hold', { item_id: s.item }));
     expect(await s.weapons()).toMatchObject([{ inventory_id: s.item, name: 'Poor Knife (Popup, right)', damage: '1d4', quality: 'poor', equipped: true, cyberweapon: true }]);
     const f = await fight(s);
-    const r = await f.strike(s.item, dice([1, 10], [9, 10], [5, 10]));
+    const r = await f.strike(s.item, dice([5, 10], [1, 10], [9, 10]));
     expect([r.weapon_jammed, r.jammed_inventory_id]).toEqual([true, s.item]);
     await expect(f.strike(s.item, dice())).rejects.toThrow(WEAPON_ERRORS.JAMMED);
     ok(await post('/api/game/clear-jam', { campaign_id: s.id, inventory_id: s.item }));
@@ -256,7 +256,7 @@ describe('poison on the teeth', () => {
     const passed = await f.strike(s.teeth, dice(...HIT, [9, 10]));
     expect(passed).toMatchObject({ resist: { total: 13, passed: true }, hp_after: 18 });
     expect(passed.damage).toBeUndefined();
-    expect((await f.strike(s.teeth, dice([2, 10], [9, 10]))).coated_with).toBeUndefined();
+    expect((await f.strike(s.teeth, dice([9, 10], [2, 10]))).coated_with).toBeUndefined();
     expect(await f.target()).toMatchObject({ hp: { current: 18 }, armor: { body: { current: 11 } } });
     ok(await coat(s, false));
     expect((await f.strike(s.teeth, dice(...HIT, [2, 4], [2, 4]))).damage).toMatchObject({ kind: 'attack', raw_damage: 4 });

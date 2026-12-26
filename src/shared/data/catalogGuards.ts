@@ -6,7 +6,7 @@
 // VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
 // free-form values can never become prototype-named map keys (SEC-4, F1).
 import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
-import { INSTALL_VENUES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { INSTALL_VENUES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -555,6 +555,25 @@ function isMedicalServiceRow(i: unknown): i is CatalogItemMap['medical-services'
   return oneOf(SCULPT_TYPES, i.sculpt) && oneOf(INSTALL_VENUES, i.venue) && (i.humanity_loss === undefined || d6(i.humanity_loss));
 }
 
+/** #519: caps of a range table row (invented; the book's values stay well inside them). */
+export const RANGE_LIMITS = { weaponMax: 60, bandsMax: 24, distanceMax: 10_000, dvMax: 50 } as const;
+const RANGE_KEYS: ReadonlySet<string> = new Set(['name', 'mode', 'weapon', 'bands', 'source']);
+
+/** The bands start at 0 and join up; `dv: null` is a range the weapon cannot reach. */
+function isRangeTableRow(i: unknown): i is CatalogItemMap['range-table'] {
+  if (!isRec(i) || !Object.keys(i).every((k) => RANGE_KEYS.has(k))) return false;
+  const L = RANGE_LIMITS;
+  if (!keyStr(i.name, 200) || !keyStr(i.weapon, L.weaponMax) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  if (!(RANGE_MODES as readonly unknown[]).includes(i.mode) || !Array.isArray(i.bands) || i.bands.length < 1 || i.bands.length > L.bandsMax) return false;
+  let next = 0;
+  for (const band of i.bands as unknown[]) {
+    if (!isRec(band) || Object.keys(band).length !== 3 || band.from !== next || !intIn(band.to, next, L.distanceMax)) return false;
+    if (band.dv !== null && !intIn(band.dv, 1, L.dvMax)) return false;
+    next = (band.to as number) + 1;
+  }
+  return true;
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -573,4 +592,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   'net-architecture': isNetArchitectureRow,
   'item-repair': isItemRepairRow,
   'medical-services': isMedicalServiceRow,
+  'range-table': isRangeTableRow,
 };

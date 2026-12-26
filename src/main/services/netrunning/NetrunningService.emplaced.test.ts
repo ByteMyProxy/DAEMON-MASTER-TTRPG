@@ -16,6 +16,7 @@ import { ConflictError } from '../../../shared/errors.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { SYNTHETIC_CORE, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atRange } from '../combat/__fixtures__/encounter.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { NetrunState } from '../../../shared/types/netrun.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -178,7 +179,7 @@ describe('a fixed weapon nobody controls', () => {
     await lab(node([{ name: SAW.name }]));
     await fight();
     await said(SAW.name, { triggered: true, target: 'V' });
-    await lapTo(SAW.name, seq(9, 4, 3, 4)); // 9 + 9 against DEX 6 + 4
+    await lapTo(SAW.name, seq(4, 9, 3, 4)); // 9 + 9 against DEX 6 + 4
     expect((await seen(SAW.name)).said).toBe(`${BLADE} at V: 18 vs 10 — HIT: 7 damage, 7 to HP`);
   });
 
@@ -227,7 +228,7 @@ describe('a fixed weapon somebody controls', () => {
 describe('as a target', () => {
   const at = (kind: 'ranged' | 'melee', rng: RngFn, dodge = false) => combat.resolveAttack(id, {
     encounterId: encounters.getActive(id)!.id, attackerId: row('Guard')!.id, targetId: row(TURRET)!.id, attackKind: kind, location: 'body', weaponDamage: '2d6',
-    weaponSkill: kind === 'ranged' ? 'Handgun' : undefined, dv: kind === 'ranged' ? 13 : undefined, dodge, modifiers: [],
+    weaponSkill: kind === 'ranged' ? 'Handgun' : undefined, ...(kind === 'ranged' ? atRange(13) : {}), dodge, modifiers: [],
   }, rng);
 
   it('it stands still, whoever runs it and whatever DEX its row has', async () => {
@@ -238,7 +239,7 @@ describe('as a target', () => {
     expect(await at('melee', seq(2, 3, 4))).toMatchObject({ attack: { hit: true }, defense: { mode: 'none' }, hp_after: 14 });
     await refused(at('ranged', seq(), true), ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
     const view = encounters.getActive(id)!;
-    await refused(combat.resolveAttack(id, { encounterId: view.id, attackerId: row(TURRET)!.id, targetId: row('Guard')!.id, attackKind: 'ranged', location: 'body', weaponDamage: '2d6', weaponSkill: 'Handgun', dv: 13, dodge: false, modifiers: [] }), ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
+    await refused(combat.resolveAttack(id, { encounterId: view.id, attackerId: row(TURRET)!.id, targetId: row('Guard')!.id, attackKind: 'ranged', location: 'body', weaponDamage: '2d6', weaponSkill: 'Handgun', ...atRange(13), dodge: false, modifiers: [] }), ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
   });
 });
 

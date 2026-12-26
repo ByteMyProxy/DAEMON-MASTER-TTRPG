@@ -12,7 +12,7 @@ import { cachedCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { NETRUN_ERRORS } from '../../shared/netrunning/rules.js';
 import { WEAPON_ERRORS } from '../../shared/combat/combatants.js';
-import { SYNTHETIC_CORE, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atDv, SYNTHETIC_CORE, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CombatResult, CombatStatus, EncounterView } from '../../shared/types/combat.js';
 
 const cw = (name: string, more: object = {}) => ({ name, type: 'fashionware', humanity_loss: '0', cost: 10, install: 'clinic', description: '[EXAMPLE] Invented.', ...more });
@@ -92,10 +92,10 @@ async function fight(s: Scene, hp = 30) {
   const view = async () => (await request(app).get(`/api/game/encounter/${s.id}`)).body.encounter as EncounterView;
   const e = await view();
   const [player, npc] = ['player', 'npc'].map((kind) => e.combatants.find((x) => x.kind === kind)!.id);
-  const shot = { attackKind: 'ranged', location: 'body', dv: 10 };
+  const shot = { attackKind: 'ranged', location: 'body', distance: atDv(10), weaponType: 'Pistol' };
   const shoot = (item: string, rng?: (min: number, max: number) => number, more: object = {}): Promise<CombatResult> =>
     combatService.resolveAttack(s.id, { encounterId: e.id, attackerId: player, targetId: npc, weaponInventoryId: item, ...shot, ...more } as never, rng);
-  const http = (item: string, more: object = {}) => post('/api/game/attack', { campaign_id: s.id, encounter_id: e.id, attacker_id: player, target_id: npc, weapon_inventory_id: item, attack_kind: 'ranged', location: 'body', dv: 10, ...more });
+  const http = (item: string, more: object = {}) => post('/api/game/attack', { campaign_id: s.id, encounter_id: e.id, attacker_id: player, target_id: npc, weapon_inventory_id: item, attack_kind: 'ranged', location: 'body', distance: atDv(10), weapon_type: 'Pistol', ...more });
   const myTurn = async () => {
     let now = ok(await post(`/api/game/encounter/${s.id}/initiative`)).body.encounter as EncounterView;
     while (now.active_combatant_id !== player) {
@@ -142,7 +142,7 @@ describe('a built-in gun with one round', () => {
     const before = luck();
     expect(await said(f.http(eye, { weapon_damage: '9d6', luck_spent: 1 }))).toEqual([400, WEAPON_ERRORS.MISMATCH]);
     expect([luck(), s.data(round).in_cyberware]).toEqual([before, eye]);
-    const missed = await f.shoot(eye, dice(MISS), { dv: 29 });
+    const missed = await f.shoot(eye, dice(MISS), { distance: atDv(29) });
     expect(missed).toMatchObject({ attack: { hit: false }, ammo: { name: 'Biting Ammunition' }, hp_after: 30 });
     expect(s.row(round)).toBeUndefined();
   });

@@ -11,9 +11,11 @@ import { lostPartFoundation, lostPartHasSide, type PartReplacement } from '@shar
 import { modifierNote } from '@shared/dice/modifiers';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
-import { MAX_DISTANCE, attackBonusTerms, type AttackBonusView } from '@shared/data/attackBonus';
+import { attackBonusTerms, type AttackBonusView } from '@shared/data/attackBonus';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat, weaponRowFacts } from '@shared/combat/derivedStats';
 import type { WeaponQuality } from '@shared/combat/derivedStats';
+import { rangeNamesOf } from '@shared/combat/rangeTable';
+import type { Rof } from '@shared/combat/attackAction';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord, Weapon } from '@shared/types/gamedata';
 import type { DefenseView } from '@shared/types/netrun';
@@ -279,10 +281,12 @@ export interface AttackRequestInput {
   location: 'head' | 'body';
   /** Ranged only: one of RANGED_WEAPON_SKILLS. */
   weaponSkill?: string;
-  /** Ranged only. */
-  dv?: number;
-  /** Ranged only (#551): m/yds to the target, when the player said so. */
+  /** Ranged only (#519): m/yds to the target; the server reads the DV from the range table. */
   distance?: number;
+  /** Ranged only (#519): the row of the range table, for a weapon that does not say it. */
+  weaponType?: string;
+  /** #519: the catalog weapon of an attacker without an inventory row; its facts are the server's to read. */
+  weaponName?: string;
   /** Ranged only: the target dodges instead of the DV. */
   dodge?: boolean;
   /** #468: request terms (validated by buildRequestTerms); sent only when non-empty. */
@@ -295,7 +299,7 @@ export interface AttackRequestInput {
 
 /**
  * `POST /api/game/attack` body. The server reads the attacker's STAT/skill and the defender's values itself, so none
- * are sent; `weapon_skill`, `dv` and `dodge` are sent for ranged attacks only.
+ * are sent; `weapon_skill`, `distance`, `weapon_type` and `dodge` are sent for ranged attacks only.
  */
 export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   const body: Record<string, unknown> = {
@@ -309,24 +313,17 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   };
   if (i.kind === 'ranged') {
     body.weapon_skill = i.weaponSkill;
-    body.dv = i.dv;
+    body.distance = i.distance;
+    if (i.weaponType !== undefined) body.weapon_type = i.weaponType;
     body.dodge = i.dodge === true;
-    if (i.distance !== undefined) body.distance = i.distance;
   }
-  if (i.weaponInventoryId !== undefined && (i.kind === 'ranged' || i.kind === 'melee')) {
-    body.weapon_inventory_id = i.weaponInventoryId;
+  if (i.kind === 'ranged' || i.kind === 'melee') {
+    if (i.weaponInventoryId !== undefined) body.weapon_inventory_id = i.weaponInventoryId;
+    if (i.weaponName !== undefined) body.weapon_name = i.weaponName;
   }
   if (i.modifiers && i.modifiers.length > 0) body.modifiers = i.modifiers;
   if (i.luck) body.luck_spent = i.luck;
   return body;
-}
-
-/** #551: the distance field: empty = not said (undefined), null = not a whole number in range. */
-export function readDistance(text: string): number | undefined | null {
-  const t = text.trim();
-  if (t === '') return undefined;
-  const n = /^\d{1,5}$/.test(t) ? Number(t) : NaN;
-  return n <= MAX_DISTANCE ? n : null;
 }
 
 /** #551: what the cyberoptics do for the attack as it stands, or what is missing for the bonus at long range; '' = nothing. */
@@ -353,15 +350,18 @@ export interface LegacyWeaponFacts {
   damage_missing?: true;
   skill?: string;
   type?: CharacterWeapon['type'];
+  rof?: Rof;
+  range_names: string[];
 }
 
 /**
  * #663: a world-state weapon read by the rule of an inventory row (`weaponRowFacts`): its catalog row alone decides when
- * one exists, else the stored weapon. `type` is the derived kind when there is one (a melee-class exotic is melee).
+ * one exists, else the stored weapon (its range type is then asked: the server knows no name for it, #519). `type` is the derived kind when there is one (a melee-class exotic is melee).
  */
 export function legacyWeaponFacts(weapon: CharacterWeapon, catalogRow: Weapon | undefined): LegacyWeaponFacts {
   const facts = weaponRowFacts(weapon, catalogRow ? { ...catalogRow } : null);
-  const out: LegacyWeaponFacts = { type: facts.kind ?? catalogRow?.type ?? weapon.type };
+  const out: LegacyWeaponFacts = { type: facts.kind ?? catalogRow?.type ?? weapon.type, range_names: catalogRow ? rangeNamesOf(catalogRow) : [] };
+  if (facts.rof !== undefined) out.rof = facts.rof;
   if (facts.damage !== undefined) out.damage = facts.damage;
   if (facts.damage_missing) out.damage_missing = true;
   if (facts.skill !== undefined) out.skill = facts.skill;

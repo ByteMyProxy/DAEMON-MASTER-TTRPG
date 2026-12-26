@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #551: the Attack form asks for the distance only when a cyberoptic needs it, says what is added, and forgets the distance
+// #551, #519: the Attack form asks for the exact distance only when a cyberoptic needs it, says what is added, and forgets the range
 // when the target changes, also by itself. All data is invented; network calls are stubs.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
@@ -13,6 +13,8 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { AttackForm } from './CombatPage';
+import { pickOption } from './__fixtures__/pickOption';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { attackBonusLine } from './combatHelpers';
 import { useCombatStore } from '@/state/combatStore';
 import type { AttackBonusView } from '@shared/data/attackBonus';
@@ -25,6 +27,7 @@ const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
 const [PLAYER, FIRST, SECOND, PISTOL] = ['3', '4', '5', '6'].map((n) => `${n.repeat(8)}-${n.repeat(4)}-4${n.repeat(3)}-8${n.repeat(3)}-${n.repeat(12)}`);
 const api = apiClient as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> };
 const TELE: AttackBonusView = { name: 'TeleOptics', kind: 'range', min_range: 30, value: 3 };
+const PISTOL_RANGE = { name: '[EXAMPLE] range', mode: 'single', weapon: 'Pistol', bands: [{ from: 0, to: 20, dv: 11 }, { from: 21, to: 40, dv: 12 }, { from: 41, to: 80, dv: 14 }, { from: 81, to: 99, dv: null }] };
 const SCOPE: AttackBonusView = { name: 'Targeting Scope', kind: 'aimed', value: 2 };
 
 const combatant = (id: string, extra: Partial<CombatantView> = {}): CombatantView => ({
@@ -39,7 +42,7 @@ const view = (firstDown = false): EncounterView => ({
 });
 const STATUS = {
   inventory_character_id: 'c', effective_stats: { REF: 6, DEX: 6, MOVE: 5, EMP: 5 },
-  weapons: [{ inventory_id: PISTOL, name: '[EXAMPLE] Pistol', quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged', jammed: false, equipped: true }],
+  weapons: [{ inventory_id: PISTOL, name: '[EXAMPLE] Pistol', range_names: ['[EXAMPLE] Pistol'], quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged', jammed: false, equipped: true }],
 } as unknown as CombatStatus;
 
 function Harness() {
@@ -63,6 +66,7 @@ describe('AttackForm with cyberoptics (#551)', () => {
   let container: HTMLElement;
   let root: Root;
   const field = () => container.querySelector<HTMLInputElement>('#attack-distance');
+  const range = (option: string) => pickOption(container, 'attack-range-label', option);
   const type = (text: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text);
     field()!.dispatchEvent(new Event('input', { bubbles: true }));
@@ -78,6 +82,7 @@ describe('AttackForm with cyberoptics (#551)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    setCatalogSnapshot({ 'range-table': [PISTOL_RANGE] } as never);
     api.post.mockRejectedValue(new ApiError(409, 'Stub'));
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -86,10 +91,25 @@ describe('AttackForm with cyberoptics (#551)', () => {
   afterEach(() => {
     act(() => { root.unmount(); });
     container.remove();
+    setCatalogSnapshot({});
   });
 
-  it('asks for the distance, says what it does and sends it', async () => {
+  it('a range that starts far enough gives the bonus by itself', async () => {
+    await show([TELE]);
+    expect(field()).toBeNull();
+    expect(container.textContent).not.toContain('TeleOptics');
+    await range('41–80');
+    expect(field()).toBeNull();
+    expect(container.textContent).toContain('Added by cyberware: TeleOptics +3');
+    await attack();
+    expect(api.post).toHaveBeenCalledWith('/api/game/attack', expect.objectContaining({ target_id: FIRST, distance: 41 }));
+  });
+
+  it('asks for the exact distance only in the range where the bonus begins, says what it does and sends it', async () => {
     await show([TELE, SCOPE]);
+    await range('0–20');
+    expect(field()).toBeNull();
+    await range('21–40');
     expect(container.textContent).toContain('TeleOptics: +3 from 30 m/yds. Enter the distance to use it.');
     await type('29');
     expect(container.textContent).not.toContain('TeleOptics');
@@ -99,25 +119,32 @@ describe('AttackForm with cyberoptics (#551)', () => {
     expect(api.post).toHaveBeenCalledWith('/api/game/attack', expect.objectContaining({ target_id: FIRST, distance: 30 }));
   });
 
-  it('refuses a distance that is no number, and sends none when nothing is typed', async () => {
+  it.each(['far', '20', '41', '29.5'])('refuses %s: no whole number in the chosen range', async (text) => {
     await show([TELE]);
-    await type('far');
+    await range('21–40');
+    await type(text);
     await attack();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Distance must be a whole number');
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('The distance must be a whole number in this range (21–40 m/yds)');
     expect(api.post).not.toHaveBeenCalled();
-    await type('');
-    await attack();
-    expect(api.post.mock.calls[0][1]).not.toHaveProperty('distance');
   });
 
-  it('forgets the distance when the target goes down and the next one takes its place', async () => {
+  it('without the exact distance the start of the range is sent', async () => {
     await show([TELE]);
-    await type('60');
-    await act(async () => { useCombatStore.getState().applyEncounter(view(true)); });
-    expect(field()!.value).toBe('');
+    await range('21–40');
     await attack();
-    expect(api.post.mock.calls[0][1]).toMatchObject({ target_id: SECOND });
-    expect(api.post.mock.calls[0][1]).not.toHaveProperty('distance');
+    expect(api.post.mock.calls[0][1]).toMatchObject({ distance: 21 });
+  });
+
+  it('forgets the range when the target goes down and the next one takes its place', async () => {
+    await show([TELE]);
+    await range('41–80');
+    await act(async () => { useCombatStore.getState().applyEncounter(view(true)); });
+    expect(container.textContent).toContain('Choose the range');
+    await attack();
+    expect(api.post).not.toHaveBeenCalled();
+    await range('21–40');
+    await attack();
+    expect(api.post.mock.calls[0][1]).toMatchObject({ target_id: SECOND, distance: 21 });
   });
 
   it('no field without a piece that needs it', async () => {

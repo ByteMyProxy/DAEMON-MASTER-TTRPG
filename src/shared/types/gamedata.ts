@@ -469,6 +469,8 @@ export const CATALOG_CATEGORIES = [
   'item-repair',
   // #556: therapy, install surgery, bodysculpting and mental trauma (Core PDF p.227-232); not purchasable
   'medical-services',
+  // #519: DV of a ranged attack by weapon type and range (Core PDF p.173-174); not purchasable
+  'range-table',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -502,6 +504,13 @@ export interface TherapyServiceRow { name: string; kind: 'therapy'; therapy: The
 export interface InstallServiceRow { name: string; kind: 'install'; venue: InstallVenue; cost: number; dv: number; source?: string }
 export interface SculptServiceRow { name: string; kind: 'bodysculpt'; sculpt: SculptType; venue: InstallVenue; cost: number; dv: number; materials: number; humanity_loss?: string; source?: string }
 export interface TraumaServiceRow { name: string; kind: 'trauma'; description: string; humanity_loss: string; source?: string }
+/** #519: the two range tables (Core Rulebook PDF p.173-174). */
+export const RANGE_MODES = ['single', 'autofire'] as const;
+export type RangeMode = typeof RANGE_MODES[number];
+/** Both ends included, in m/yds; `dv: null`: the weapon does not reach that far. */
+export interface RangeBand { from: number; to: number; dv: number | null }
+export interface RangeTableRow { name: string; mode: RangeMode; weapon: string; bands: RangeBand[]; source?: string }
+
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow;
 
 export interface CatalogItemMap {
@@ -522,6 +531,7 @@ export interface CatalogItemMap {
   'net-architecture': NetArchitectureRow;
   'item-repair': ItemRepairRow;
   'medical-services': MedicalServiceRow;
+  'range-table': RangeTableRow;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -534,7 +544,7 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table'] as const satisfies readonly CatalogCategory[];
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -634,6 +644,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
   }
   if (category === 'item-repair') return typeof item.category === 'string' ? item.category : undefined;
+  if (category === 'range-table') return typeof item.mode === 'string' && typeof item.weapon === 'string' ? `${item.mode}|${meaningNameKey(item.weapon)}` : undefined;
   if (category === 'medical-services') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.therapy === 'string' ? item.therapy : meaningNameKey(item.name)}` : undefined;
   if (category === 'role-templates') {
     return typeof item.role === 'string' && typeof item.kind === 'string' ? `${item.role}|${item.kind}` : undefined;

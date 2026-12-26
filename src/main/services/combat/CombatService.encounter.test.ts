@@ -16,6 +16,7 @@ import { writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../../shared/errors.js';
 import { ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { synInjury, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atRange } from './__fixtures__/encounter.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -113,7 +114,7 @@ function npcRow(id: string) {
 
 function req(encounterId: string, attackerId: string, targetId: string, extra: Partial<AttackRequest> = {}): AttackRequest {
   return {
-    encounterId, attackerId, targetId, weaponDamage: '2d6', weaponSkill: 'Handgun', dv: 13,
+    encounterId, attackerId, targetId, weaponDamage: '2d6', weaponSkill: 'Handgun', ...atRange(13),
     location: 'body', attackKind: 'ranged', dodge: false, ...extra,
   };
 }
@@ -141,7 +142,7 @@ describe('CombatService attack modifiers (#468)', () => {
       const id = await setup({ skills: [skill('Evasion', 3)] });
       const { id: enc, player } = encounterOf(id);
       const npc = ganger(id, { stats: { DEX: 7 }, skills: { 'Melee Weapon': 4 } });
-      return service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee', modifiers }), seq([5, 2, 5, 3]));
+      return service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee', modifiers }), seq([2, 5, 5, 3]));
     };
     const plain = await run();
     const withTerm = await run([{ source: 'manual', label: '[EXAMPLE] Smoke', value: -2 }]);
@@ -179,14 +180,14 @@ describe('CombatService encounter attacks (#272)', () => {
     const before = npcRow(npc.id);
 
     // 7 + 5 + 4 = 16 vs 6 + 4 + 6 = 16: miss, no damage die drawn
-    const r = await service.resolveAttack(id, req(enc, player.id, npc.id, { dodge: true }), seq([4, 6]));
+    const r = await service.resolveAttack(id, req(enc, player.id, npc.id, { dodge: true }), seq([6, 4]));
     expect(r.attack).toMatchObject({ hit: false, rollResult: 16, dv: 16 });
     expect(r.defense).toMatchObject({ mode: 'dodge', total: 16, d10Roll: 6, stat: 6, skill: 4 });
     expect(r.damage).toBeUndefined();
     expect(npcRow(npc.id)).toEqual(before);
 
     encounters.patch(id, npc.id, { stats: { REF: 7, DEX: 6 } });
-    const err = await rejection(service.resolveAttack(id, req(enc, player.id, npc.id, { dodge: true }), seq([4, 6])));
+    const err = await rejection(service.resolveAttack(id, req(enc, player.id, npc.id, { dodge: true }), seq([6, 4])));
     expect(err).toBeInstanceOf(ConflictError);
     expect(err.message).toBe(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
   });
@@ -197,7 +198,7 @@ describe('CombatService encounter attacks (#272)', () => {
     const npc = ganger(id, { stats: { DEX: 7 }, skills: { 'Melee Weapon': 4 } });
 
     // 7 + 4 + 5 = 16 vs 6 + 3 + 2 = 11 hit; 2d6 = 5 + 3 = 8 - ceil(11/2) = 2
-    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee', dv: undefined, weaponSkill: undefined }), seq([5, 2, 5, 3]));
+    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee', distance: undefined, weaponType: undefined, weaponSkill: undefined }), seq([2, 5, 5, 3]));
     expect(r.attack).toMatchObject({ hit: true, rollResult: 16, dv: 11, stat: 7, skill: 4 });
     expect(r.defense).toMatchObject({ mode: 'opposed', total: 11, stat: 6, skill: 3 });
     expect(r).toMatchObject({ target_kind: 'player', hp_before: 40, hp_after: 38 });
@@ -213,7 +214,7 @@ describe('CombatService encounter attacks (#272)', () => {
     const npc = ganger(id, { stats: { DEX: 7 }, skills: { 'Melee Weapon': 4 } });
 
     // Same rolls as C: 2 through the halved SP
-    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee', dv: undefined, weaponSkill: undefined }), seq([5, 2, 5, 3]));
+    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee', distance: undefined, weaponType: undefined, weaponSkill: undefined }), seq([2, 5, 5, 3]));
     expect(r).toMatchObject({ hp_before: 10, hp_after: 8, stabilization_lost: true });
     const ws = JSON.parse(readWs(id)) as WorldState;
     expect(ws.character!.stabilized).toBeUndefined();
@@ -233,7 +234,7 @@ describe('CombatService encounter attacks (#272)', () => {
     const { id: enc, player } = encounterOf(id);
     const npc = ganger(id, { stats: { DEX: 7 }, skills: { 'Melee Weapon': 4 } });
 
-    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee' }), seq([5, 2, 5, 3]));
+    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee' }), seq([2, 5, 5, 3]));
     expect(r.defense).toMatchObject({ mode: 'opposed', total: 11, skill: 3 });
     expect(r).toMatchObject({ hp_after: 38 });
     expect(r.damage).toMatchObject({ armor_source: VEST.name, sp_after_ablation: 10 });

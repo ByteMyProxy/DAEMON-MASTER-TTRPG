@@ -144,7 +144,7 @@ describe('attackWeapon (#470)', () => {
     const id = weapon(c, FINE_RIFLE);
     const got = svc.attackWeapon(c, id);
     expect(got.row.id).toBe(id);
-    expect(got.facts).toEqual({ quality: 'excellent', damage: '5d6', skill: 'Shoulder Arms', kind: 'ranged' });
+    expect(got.facts).toEqual({ quality: 'excellent', damage: '5d6', rof: 1, skill: 'Shoulder Arms', kind: 'ranged' });
     expect(got.jammed).toBe(false);
   });
 
@@ -256,7 +256,7 @@ describe('getWeaponStatus (#470)', () => {
     const list = svc.getWeaponStatus(c);
     expect(list).toHaveLength(100);
     expect(list[0]).toEqual({
-      inventory_id: named, name: '[EXAMPLE] Fine Rifle', damage: '5d6', skill: 'Shoulder Arms', kind: 'ranged',
+      inventory_id: named, name: '[EXAMPLE] Fine Rifle', rof: 1, range_names: ['[EXAMPLE] Fine Rifle'], damage: '5d6', skill: 'Shoulder Arms', kind: 'ranged',
       quality: 'excellent', jammed: false, equipped: true, quantity: 1,
     });
     expect(list.slice(1).every(w => !w.equipped && w.quality === 'poor' && w.kind === 'melee')).toBe(true);
@@ -270,7 +270,7 @@ describe('getWeaponStatus (#470)', () => {
     });
     armor(c, STEEL_HELM, 'head');
     expect(svc.getWeaponStatus(c)).toEqual([{
-      inventory_id: id, name: '[EXAMPLE] Gone Gun', damage: '3d6', kind: 'ranged', quality: 'excellent', jammed: false,
+      inventory_id: id, name: '[EXAMPLE] Gone Gun', range_names: ['[EXAMPLE] Gone Gun'], damage: '3d6', kind: 'ranged', quality: 'excellent', jammed: false,
       equipped: true, quantity: 1,
     }]);
   });

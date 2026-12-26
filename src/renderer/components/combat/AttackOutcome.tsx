@@ -1,4 +1,5 @@
 import type { CombatResult } from '@shared/types/combat';
+import { rangeText } from '@/lib/attackRange';
 import { ammoText, defenseLogText, poolBreakdown, resistText } from '@/pages/combatHelpers';
 
 /** What the last attack did, die by die. */
@@ -6,6 +7,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
   const defense = defenseLogText(result);
   const resisted = resistText(result);
   const ammo = ammoText(result);
+  const table = rangeText(result);
   return (
     <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30" aria-live="polite">
       <div className={result.attack.hit ? 'text-neon-green font-semibold' : 'text-danger font-semibold'}>
@@ -18,6 +20,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
           <span className="ml-2 text-danger">[FUMBLE]</span>
         )}
       </div>
+      {table && <div>{table}</div>}
       {defense && <div>{defense}</div>}
       {result.attack.weapon_jammed && (
         <div className="text-warning font-semibold">[WEAPON JAMMED]</div>

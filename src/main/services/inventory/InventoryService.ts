@@ -1,3 +1,5 @@
+import { readRof } from '../../../shared/combat/attackAction.js';
+import { rangeNamesOf } from '../../../shared/combat/rangeTable.js';
 import { MOUNT_ERRORS, sideText } from '../../../shared/data/cyberwareMounts.js';
 import { v4 as uuidv4 } from 'uuid';
 import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
@@ -2126,6 +2128,13 @@ export class InventoryService {
     return JSON.stringify({ ...(parseJsonObject(row.item_data) ?? {}), jammed: true });
   }
 
+  /** #519: the names a weapon is looked up under in the range table: an exotic's counterpart, then its own. */
+  private rangeNames(row: Pick<InventoryItem, 'item_key' | 'item_name'>, piece?: Cyberweapon): string[] {
+    if (piece && 'weapon' in piece) return rangeNamesOf(namedWeapon(this.gameDataService.getAll().weapons as Weapon[], piece.weapon) ?? { name: piece.weapon });
+    const entry = this.gameDataService.getItemByKey(row.item_key);
+    return rangeNamesOf(entry?.catalogCategory === 'weapons' ? entry.item as unknown as Weapon : { name: row.item_name });
+  }
+
   /** A cyberweapon as its text prints it; its dice may be those of its class. Nothing of it is read from item_data. */
   private cyberweaponFacts(piece: Cyberweapon): WeaponRowFacts {
     if ('weapon' in piece) { // #553: the catalog's weapon of that name
@@ -2134,7 +2143,7 @@ export class InventoryService {
     }
     const { damage, melee_class, excellent } = piece;
     const dice = damage ?? classWeapon(this.gameDataService.getAll().weapons as Weapon[], melee_class)?.damage.trim().toLowerCase();
-    return { quality: excellent ? 'excellent' : 'standard', kind: 'melee', skill: 'Melee Weapon', ...(dice === undefined ? { damage_missing: true } : { damage: dice }) };
+    return { quality: excellent ? 'excellent' : 'standard', kind: 'melee', skill: 'Melee Weapon', rof: readRof(undefined, melee_class), ...(dice === undefined ? { damage_missing: true } : { damage: dice }) };
   }
 
   /**
@@ -2142,7 +2151,7 @@ export class InventoryService {
    * quantity >= 1, else 404 `Inventory item`; not equipped, or its implant is not working -> 409. Returns the row, its facts and whether it is jammed (the caller
    * refuses a jammed weapon). Synchronous: the attack unit re-reads through it.
    */
-  attackWeapon(characterId: string, inventoryId: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null } {
+  attackWeapon(characterId: string, inventoryId: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[] } {
     const row = this.db.getDatabase()
       .prepare(`SELECT * FROM character_inventory WHERE id = ? AND character_id = ?
                 AND item_category IN ('weapon', 'weapons', 'cyberware') AND quantity >= 1`)
@@ -2156,10 +2165,10 @@ export class InventoryService {
       if (implant === row) {
         const round = this.isLoadable(characterId, row.id) ? this.roundIn(characterId, row.id) : null;
         if (round === undefined) throw new ConflictError(WEAPON_ERRORS.EMPTY);
-        return { row, facts: this.cyberweaponFacts(state.rules.cyberweapon!), jammed: false, coat: coatedWith(row.item_data), round };
+        return { row, facts: this.cyberweaponFacts(state.rules.cyberweapon!), jammed: false, coat: coatedWith(row.item_data), round, rangeNames: this.rangeNames(row, state.rules.cyberweapon) };
       }
     } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
-    return { row, facts: this.weaponFacts(row), jammed: InventoryService.isJammed(row.item_data), coat: null, round: null };
+    return { row, facts: this.weaponFacts(row), jammed: InventoryService.isJammed(row.item_data), coat: null, round: null, rangeNames: this.rangeNames(row) };
   }
 
   /** The round of a built-in gun is fired (#553). Inside the attack unit. */
@@ -2267,6 +2276,8 @@ export class InventoryService {
       if (facts.damage_missing) out.damage_missing = true;
       if (facts.skill !== undefined) out.skill = facts.skill;
       if (facts.kind !== undefined) out.kind = facts.kind;
+      if (facts.rof !== undefined) out.rof = facts.rof;
+      if (facts.kind !== 'melee') out.range_names = this.rangeNames(row, own ? implant!.rules.cyberweapon : undefined);
       return out;
     });
   }

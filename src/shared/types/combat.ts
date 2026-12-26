@@ -1,3 +1,4 @@
+import type { Rof, TurnAction } from '../combat/attackAction.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
@@ -9,6 +10,7 @@ import type { OpposedSide } from '../dice/opposed.js';
 import type { SpeedwareView } from '../data/speedware.js';
 import type { RepairJob, RepairRule, RepairSkill, RepairView } from '../data/itemRepair.js';
 
+/** Encounter attacks: `rollResult` against `dv`. */
 export interface AttackResolution {
   hit: boolean;
   rollResult: number;   // final total (backwards-compat)
@@ -94,6 +96,8 @@ export interface CombatResult {
   coated_with?: string;
   /** #553: the round a built-in gun fired, also on a miss. `gm`: it does more than the server works out. */
   ammo?: { name: string; gm?: true };
+  /** #519: the entry of the range table a ranged attack was made on (`dv`: what a target that does not dodge defends with). */
+  range?: { weapon: string; from: number; to: number; dv: number };
 }
 
 /** #582: a check against a poison and the like. Without `total` the target's STAT or the skill is unknown: the GM's to settle. */
@@ -153,6 +157,8 @@ export interface CombatantView {
   defense_spot: string | null;
   /** How the Initiative was rolled; null when unrolled or the stored record is invalid. */
   initiative_roll: InitiativeRoll | null;
+  /** #519: what became of the Action in its Round (`actionNow`); null: never used. */
+  turn_action: TurnAction | null;
 }
 
 /** One stored Initiative roll (#469): REF + 1d10 + the applied terms (Core PDF p.127-128, FAQ p.2 criticals). */
@@ -234,6 +240,10 @@ export interface InventoryWeaponStatus {
   damage_missing?: true;
   skill?: string;
   kind?: 'ranged' | 'melee';
+  /** #519: Rate of Fire, when the catalog (or the row) says it. */
+  rof?: Rof;
+  /** #519: the weapon types of the range table it is looked up under, the first that fits (`rangeRowFor`); ranged weapons only. */
+  range_names?: string[];
   quality: 'poor' | 'standard' | 'excellent';
   jammed: boolean;
   equipped: boolean;

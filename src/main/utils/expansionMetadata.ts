@@ -20,6 +20,8 @@ export const SUSPICIOUS_REASON_NET_TABLES = 'Core Rulebook NET Architecture tabl
 export const SUSPICIOUS_REASON_ITEM_REPAIR = 'Core Rulebook Item Repair list missing or incomplete';
 /** #556: the Core Rulebook's four medical tables were not all read. */
 export const SUSPICIOUS_REASON_MEDICAL = 'Core Rulebook medical procedure tables missing or incomplete';
+/** #519: the Core Rulebook's two range tables were not both read. */
+export const SUSPICIOUS_REASON_RANGES = 'Core Rulebook range tables missing or incomplete';
 /** #415: every LLM chunk of the category failed, but table rows were found (suspicious, never success). */
 export const SUSPICIOUS_REASON_LLM_FAILED = 'LLM extraction failed for every chunk; only table rows were kept';
 export const INCOMPLETE_INJURY_ROWS = 'critical injury rows';
@@ -29,6 +31,7 @@ export const INCOMPLETE_ROLE_TEMPLATES = 'Core Rulebook role templates';
 export const INCOMPLETE_NET_TABLES = 'Core Rulebook NET Architecture rows';
 export const INCOMPLETE_ITEM_REPAIR = 'Core Rulebook Item Repair rows';
 export const INCOMPLETE_MEDICAL = 'Core Rulebook medical procedure rows';
+export const INCOMPLETE_RANGES = 'Core Rulebook range table rows';
 /** `<found> of <total> <what> extracted` (numbers and a fixed noun only). */
 export function incompleteReason(found: number, total: number, what: string): string {
   return `${found} of ${total} ${what} extracted`;
@@ -186,10 +189,10 @@ export function redactCategoryErrors<T>(metadata: T): T {
 
 const SUSPICIOUS_REASONS: ReadonlySet<string> = new Set([
   SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED, SUSPICIOUS_REASON_LIFEPATH, MISMATCH_REASON, SUSPICIOUS_REASON_LLM_FAILED,
-  SUSPICIOUS_REASON_SITUATIONAL, SUSPICIOUS_REASON_ROLE_TEMPLATES, SUSPICIOUS_REASON_NET_TABLES, SUSPICIOUS_REASON_ITEM_REPAIR, SUSPICIOUS_REASON_MEDICAL,
+  SUSPICIOUS_REASON_SITUATIONAL, SUSPICIOUS_REASON_ROLE_TEMPLATES, SUSPICIOUS_REASON_NET_TABLES, SUSPICIOUS_REASON_ITEM_REPAIR, SUSPICIOUS_REASON_MEDICAL, SUSPICIOUS_REASON_RANGES,
 ]);
 const INCOMPLETE_REASON_RE = new RegExp(
-  `^\\d+ of \\d+ (?:${[INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, INCOMPLETE_NET_TABLES, INCOMPLETE_ITEM_REPAIR, INCOMPLETE_MEDICAL].join('|')}) extracted$`,
+  `^\\d+ of \\d+ (?:${[INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, INCOMPLETE_NET_TABLES, INCOMPLETE_ITEM_REPAIR, INCOMPLETE_MEDICAL, INCOMPLETE_RANGES].join('|')}) extracted$`,
 );
 export const SUSPICIOUS_REASON_FALLBACK = 'Suspicious extraction result';
 export const INCOMPLETE_REASON_FALLBACK = 'Fewer rows than the source holds';

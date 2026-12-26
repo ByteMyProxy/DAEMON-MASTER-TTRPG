@@ -6,7 +6,7 @@ import path from 'path';
 import { app, gameDataService } from '../server.js';
 import { writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { SYN_SITUATIONAL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atDv, SYN_SITUATIONAL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import type { WorldState } from '../../shared/types/session.js';
 
@@ -80,7 +80,7 @@ describe('Game API roll modifiers (#468)', () => {
     const { cId, encounterId, playerId, npcId } = await attackSetup();
     const res = await request(app).post('/api/game/attack').send({
       campaign_id: cId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId,
-      weapon_damage: '2d6', weapon_skill: 'Handgun', dv: 13, location: 'head', modifiers: [MANUAL],
+      weapon_damage: '2d6', weapon_skill: 'Handgun', distance: atDv(13), weapon_type: 'Pistol', location: 'head', modifiers: [MANUAL],
     });
     expect(res.status).toBe(200);
     expect(res.body.attack.applied_modifiers).toEqual([{ source: 'aimed', label: 'Aimed Shot', value: -8 }, MANUAL]);
@@ -98,7 +98,7 @@ describe('Game API roll modifiers (#468)', () => {
     const { cId, encounterId, playerId, npcId } = await attackSetup();
     const attack = await request(app).post('/api/game/attack').send({
       campaign_id: cId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId,
-      weapon_damage: '2d6', weapon_skill: 'Handgun', dv: 13, modifiers: unknown,
+      weapon_damage: '2d6', weapon_skill: 'Handgun', distance: atDv(13), weapon_type: 'Pistol', modifiers: unknown,
     });
     expect(attack.status).toBe(400);
     expect(attack.body).toEqual({ error: 'Unknown situational modifier' });
@@ -149,7 +149,7 @@ describe('Game API roll modifiers (#468)', () => {
     const { cId, encounterId, playerId, npcId } = await attackSetup();
     const res = await request(app).post('/api/game/attack').send({
       campaign_id: cId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId,
-      weapon_damage: '2d6', weapon_skill: 'Handgun', dv: 13, modifiers: [{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }],
+      weapon_damage: '2d6', weapon_skill: 'Handgun', distance: atDv(13), weapon_type: 'Pistol', modifiers: [{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }],
     });
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: 'Invalid modifiers' });

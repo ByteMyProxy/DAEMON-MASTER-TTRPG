@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES } from '../../types/gamedata.js';
-import type { CatalogCategory, MedicalServiceRow } from '../../types/gamedata.js';
+import type { CatalogCategory, MedicalServiceRow, RangeTableRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { NET_RATINGS } from '../../types/netrun.js';
@@ -360,6 +360,20 @@ export const SYN_MEDICAL: readonly MedicalServiceRow[] = [
   ...[1, 2, 3, 4].map((n): MedicalServiceRow => ({ name: `[EXAMPLE] trauma ${n}`, kind: 'trauma', description: '[EXAMPLE] a bad day', humanity_loss: `${n}d6` })),
 ];
 
+/** #519: invented DVs, one band of 10 m/yds each, starting at 0; two bands out of reach at the end. */
+export const SYN_RANGE_DVS = [1, 2, 5, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 27, 29, 40] as const;
+const SYN_BANDS = [...SYN_RANGE_DVS, null, null].map((dv, i) => ({ from: 10 * i, to: 10 * i + 9, dv }));
+export const SYN_RANGE_TABLE: readonly RangeTableRow[] = [
+  ...['Sidearm', 'Pistol', 'Rifle', 'Launching Tube'].map((weapon): RangeTableRow => ({ name: `[EXAMPLE] ${weapon} range`, mode: 'single', weapon, bands: SYN_BANDS })),
+  { name: '[EXAMPLE] Rifle autofire range', mode: 'autofire', weapon: 'Rifle', bands: SYN_BANDS.slice(8, 12).map((b, i) => ({ ...b, from: 10 * i, to: 10 * i + 9 })) },
+];
+/** A distance at which every synthetic weapon type has this DV. */
+export function atDv(dv: number): number {
+  const i = (SYN_RANGE_DVS as readonly number[]).indexOf(dv);
+  if (i < 0) throw new Error(`no synthetic band has DV${dv}`);
+  return 10 * i + 3;
+}
+
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
   weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
@@ -383,6 +397,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   'net-architecture': SYN_NET_ARCHITECTURE,
   'item-repair': SYN_ITEM_REPAIR,
   'medical-services': SYN_MEDICAL,
+  'range-table': SYN_RANGE_TABLE,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

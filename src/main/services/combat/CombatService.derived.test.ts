@@ -17,6 +17,7 @@ import { writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../../shared/errors.js';
 import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../../shared/combat/combatants.js';
 import { SYNTHETIC_CORE, SYN_WEAPON_EXOTIC, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atRange } from './__fixtures__/encounter.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -158,7 +159,7 @@ const ganger = (campaignId: string, input: Record<string, unknown> = {}): Combat
 
 function req(encounterId: string, attackerId: string, targetId: string, extra: Partial<AttackRequest> = {}): AttackRequest {
   return {
-    encounterId, attackerId, targetId, weaponSkill: 'Handgun', dv: 15, location: 'body', attackKind: 'ranged', dodge: false, ...extra,
+    encounterId, attackerId, targetId, weaponSkill: 'Handgun', ...atRange(15), location: 'body', attackKind: 'ranged', dodge: false, ...extra,
   };
 }
 
@@ -205,7 +206,7 @@ describe('wound terms (#470)', () => {
     const npc = ganger(campaignId, { stats: { DEX: 6 }, skills: { Evasion: 4 }, hp_current: 5, hp_max: 30 });
     const r = await service.resolveAttack(campaignId, req(enc, player.id, npc.id, {
       attackKind: 'melee', weaponSkill: undefined, dv: undefined, weaponDamage: '1d6',
-    }), seq([5, 7, 3]));
+    }), seq([7, 5, 3]));
     expect(r.defense).toMatchObject({ mode: 'opposed', total: 15, stat: 6, skill: 4 });
     expect(r.defense!.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
     expect(r.defense!.armor_penalty).toBeUndefined();
@@ -285,7 +286,7 @@ describe('armor penalty (#470)', () => {
     view = await service.getEncounterView(campaignId);
     expect(view!.combatants.find(x => x.kind === 'player')!.can_dodge).toBe(true);
     // NPC 6 + 3 + 5 = 14; player DEX 6 + Evasion 3 + 9 = 18 (no penalty now)
-    const r = await service.resolveAttack(campaignId, req(enc, npc.id, player.id, { weaponDamage: '2d6', dodge: true }), seq([5, 9]));
+    const r = await service.resolveAttack(campaignId, req(enc, npc.id, player.id, { weaponDamage: '2d6', dodge: true }), seq([9, 5]));
     expect(r.defense).toMatchObject({ mode: 'dodge', total: 18, stat: 6, armor_penalty: 0 });
   });
 
@@ -294,7 +295,7 @@ describe('armor penalty (#470)', () => {
     armorRow(a.characterId, STEEL_HELM, 'head');
     const rifle = weaponRow(a.characterId, FINE_RIFLE);
     const r = await service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, {
-      weaponInventoryId: rifle, weaponSkill: undefined,
+      weaponInventoryId: rifle, weaponType: undefined, weaponSkill: undefined,
     }), seq([3]));
     expect(r.attack).toMatchObject({ stat: 4, skill: 5, armor_penalty: -4, rollResult: 13 });
     expect(r.attack.applied_modifiers).toEqual([{ source: 'quality', label: 'Excellent Quality', value: 1 }]);
@@ -306,14 +307,14 @@ describe('inventory weapons (#470)', () => {
     const a = await armed({ stats: { REF: 7 } });
     const rifle = weaponRow(a.characterId, FINE_RIFLE);
     const r = await service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, {
-      weaponInventoryId: rifle, weaponSkill: undefined,
+      weaponInventoryId: rifle, weaponType: undefined, weaponSkill: undefined,
     }), seq([4, 1, 1, 1, 1, 1]));
     expect(r.attack).toMatchObject({ hit: true, rollResult: 17, modifier: 1 });
 
     const b = await armed({ stats: { REF: 7 }, hp: { current: 10, max: 40 } });
     const rifleB = weaponRow(b.characterId, FINE_RIFLE);
     const rb = await service.resolveAttack(b.campaignId, req(b.enc, b.player.id, b.npc.id, {
-      weaponInventoryId: rifleB, weaponSkill: undefined, location: 'head',
+      weaponInventoryId: rifleB, weaponType: undefined, weaponSkill: undefined, location: 'head',
     }), seq([4]));
     expect(rb.attack.applied_modifiers!.map(t => t.source)).toEqual(['aimed', 'wound', 'quality']);
     expect(rb.attack).toMatchObject({ rollResult: 7, modifier: -9 });
@@ -345,14 +346,14 @@ describe('inventory weapons (#470)', () => {
     const a = await armed();
     const junk = weaponRow(a.characterId, JUNK_PISTOL);
     // 8 + 4 + 1 - 1 = 12 > DV 5: hit, 2d6 = 1 + 1
-    const hit = await service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, { weaponInventoryId: junk, dv: 5 }), seq([1, 1, 1, 1]));
+    const hit = await service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, { weaponInventoryId: junk, ...atRange(5) }), seq([1, 1, 1, 1]));
     expect(hit).toMatchObject({ weapon_jammed: true, hp_after: 28 });
     expect(itemData(junk).jammed).toBe(true);
 
     const knife = weaponRow(a.characterId, JUNK_KNIFE);
     const melee = await service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, {
       weaponInventoryId: knife, attackKind: 'melee', weaponSkill: undefined, dv: undefined,
-    }), seq([1, 2, 5]));
+    }), seq([5, 1, 2]));
     expect(melee).toMatchObject({ weapon_jammed: true, jammed_inventory_id: knife });
 
     const b = await armed();
@@ -465,7 +466,7 @@ describe('in-unit authority (#470 A4)', () => {
     const rifle = weaponRow(a.characterId, FINE_RIFLE);
     service = makeService({ beforeUnit: () => { armorRow(a.characterId, STEEL_HELM, 'head'); } });
     const r = await service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, {
-      weaponInventoryId: rifle, weaponSkill: undefined,
+      weaponInventoryId: rifle, weaponType: undefined, weaponSkill: undefined,
     }), seq([3]));
     // REF 8 - 4 (helm, the worst worn penalty) = 4, not 8 - 2 (vest, read before the unit)
     expect(r.attack).toMatchObject({ stat: 4, skill: 5, armor_penalty: -4, rollResult: 13 });
@@ -489,7 +490,7 @@ describe('in-unit authority (#470 A4)', () => {
     service = makeService({
       beforeUnit: () => { db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ?').run(big, junk); },
     });
-    const e = await rejection(service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, { weaponInventoryId: junk, dv: 5 }), seq([1, 1, 1, 1])));
+    const e = await rejection(service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, { weaponInventoryId: junk, ...atRange(5) }), seq([1, 1, 1, 1])));
     expect(e).toBeInstanceOf(ConflictError);
     expect(e.message).toBe(WEAPON_ERRORS.JAM_TOO_LARGE);
     expect(npcHp(a.npc.id)).toBe(30);
@@ -530,7 +531,7 @@ describe('combat-status (#470)', () => {
     });
     expect(status.weapons).toEqual([{
       inventory_id: rifle, name: FINE_RIFLE.name, damage: '5d6', skill: 'Shoulder Arms', kind: 'ranged',
-      quality: 'excellent', jammed: false, equipped: true, quantity: 1,
+      quality: 'excellent', jammed: false, equipped: true, quantity: 1, rof: 1, range_names: [FINE_RIFLE.name],
     }]);
     const legacy = await service.getStatus(await setup());
     expect(legacy).toMatchObject({ armor_penalty: 0, wound_state: 'full', wound_penalty: 0, weapons: [] });

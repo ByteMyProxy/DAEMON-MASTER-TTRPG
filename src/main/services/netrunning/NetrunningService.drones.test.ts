@@ -17,6 +17,7 @@ import { CONTROL_ERRORS } from '../../../shared/rules/cyberpsychosis.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { SYNTHETIC_CORE, SYN_AMMO, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atRange } from '../combat/__fixtures__/encounter.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { NetrunState } from '../../../shared/types/netrun.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -221,7 +222,7 @@ describe('an attack of a Demon\'s drone', () => {
     await said(WALKER, { dv: 13 });
     expect((await its(seq())).said).toBe('Its attack is due: say whether its target dodges');
     await said(WALKER, { dodge: true });
-    expect((await its(seq(4, 9))).said).toBe(`${GUN} at V: 15 vs 15 — MISS (2 left)`); // DEX 6 + 9
+    expect((await its(seq(9, 4))).said).toBe(`${GUN} at V: 15 vs 15 — MISS (2 left)`); // DEX 6 + 9
     expect((await service.getDefenses(id, true))[0].aim).toEqual({ target: 'V', weapon: GUN, dv: 13, dodge: true });
     expect((await seen(WALKER))).not.toHaveProperty('aim');
   });
@@ -240,7 +241,7 @@ describe('an attack of a Demon\'s drone', () => {
 
   it('a blade is opposed by the target and halves its armor; a target that is down is no target', async () => {
     const { guard } = await ready([BLADE], { target: 'V' });
-    expect((await its(seq(5, 4, 3, 4))).said).toBe(`${BLADE} at V: 16 vs 10 — HIT: 7 damage, 7 to HP`);
+    expect((await its(seq(4, 5, 3, 4))).said).toBe(`${BLADE} at V: 16 vs 10 — HIT: 7 damage, 7 to HP`);
     await said(WALKER, { target: guard });
     await service.withTurn(id, () => encounters.patch(id, guard, { hp_current: 0 }));
     expect((await its(seq())).said).toBe('Its attack is due: say whom it attacks');
@@ -420,7 +421,7 @@ describe('a countered drone', () => {
     expect((await service.defenseAction(id, 'lab', 'def-1-0', 'counter', seq(5))).countered).toBe(true);
     await service.defenseAction(id, 'lab', 'def-1-0', 'use');
     const guard = encounters.addNpc(id, { name: 'Guard', stats: { REF: 5, DEX: 4 }, hp_max: 20 }).id;
-    const { result } = await service.defenseAttack(id, { combatantId: row(WALKER)!.id, targetId: guard, weapon: BLADE, dodge: false, location: 'body' }, seq(9, 2, 3, 4));
+    const { result } = await service.defenseAttack(id, { combatantId: row(WALKER)!.id, targetId: guard, weapon: BLADE, dodge: false, location: 'body' }, seq(2, 9, 3, 4));
     expect(result).toMatchObject({ attack: { stat: 6, rollResult: 15 }, defense: { mode: 'opposed', total: 6 }, hp_after: 13 });
   });
 });
@@ -428,7 +429,7 @@ describe('a countered drone', () => {
 describe('as a target', () => {
   const at = async (kind: 'ranged' | 'melee', rng: RngFn, dodge = false) => {
     const view = encounters.getActive(id)!;
-    return combat.resolveAttack(id, { encounterId: view.id, attackerId: row('Guard')!.id, targetId: row(WALKER)!.id, attackKind: kind, location: 'body', weaponDamage: '2d6', weaponSkill: kind === 'ranged' ? 'Handgun' : undefined, dv: kind === 'ranged' ? 13 : undefined, dodge, modifiers: [] }, rng);
+    return combat.resolveAttack(id, { encounterId: view.id, attackerId: row('Guard')!.id, targetId: row(WALKER)!.id, attackKind: kind, location: 'body', weaponDamage: '2d6', weaponSkill: kind === 'ranged' ? 'Handgun' : undefined, ...(kind === 'ranged' ? atRange(13) : {}), dodge, modifiers: [] }, rng);
   };
   const facing = async (...floors: object[]) => {
     await lab(node([walker(GUN)]), ...floors);
@@ -438,8 +439,8 @@ describe('as a target', () => {
 
   it('a Demon\'s defends with its Combat Number', async () => {
     await facing(DEMON);
-    expect(await at('melee', seq(9, 4))).toMatchObject({ attack: { hit: false, rollResult: 14, dv: 15 }, defense: { mode: 'opposed', stat: 11, skill: 0, combat_number: true } });
-    expect(await at('ranged', seq(9, 2, 3, 4), true)).toMatchObject({ attack: { hit: true, dv: 13 }, defense: { mode: 'dodge' } });
+    expect(await at('melee', seq(4, 9))).toMatchObject({ attack: { hit: false, rollResult: 14, dv: 15 }, defense: { mode: 'opposed', stat: 11, skill: 0, combat_number: true } });
+    expect(await at('ranged', seq(2, 9, 3, 4), true)).toMatchObject({ attack: { hit: true, dv: 13 }, defense: { mode: 'dodge' } });
   });
 
   it('nobody\'s cannot dodge, and every Melee Attack hits it', async () => {
@@ -451,13 +452,13 @@ describe('as a target', () => {
   it('the character\'s defends with their Skills', async () => {
     await facing();
     await setDefense({ countered: true });
-    expect(await at('melee', seq(9, 4, 3, 4))).toMatchObject({ attack: { hit: true, dv: 10 }, defense: { mode: 'opposed', stat: 6 } });
+    expect(await at('melee', seq(4, 9, 3, 4))).toMatchObject({ attack: { hit: true, dv: 10 }, defense: { mode: 'opposed', stat: 6 } });
   });
 
   it('it never attacks through the Attack form\'s own route', async () => {
     await facing(DEMON);
     const view = encounters.getActive(id)!;
-    await refused(combat.resolveAttack(id, { encounterId: view.id, attackerId: row(WALKER)!.id, targetId: row('Guard')!.id, attackKind: 'ranged', location: 'body', weaponDamage: '2d6', weaponSkill: 'Handgun', dv: 13, dodge: false, modifiers: [] }), ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
+    await refused(combat.resolveAttack(id, { encounterId: view.id, attackerId: row(WALKER)!.id, targetId: row('Guard')!.id, attackKind: 'ranged', location: 'body', weaponDamage: '2d6', weaponSkill: 'Handgun', ...atRange(13), dodge: false, modifiers: [] }), ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
   });
 });
 

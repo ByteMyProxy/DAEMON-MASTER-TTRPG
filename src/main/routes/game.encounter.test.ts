@@ -6,7 +6,7 @@ import path from 'path';
 import { app, gameDataService, netrunningService } from '../server.js';
 import { writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atDv, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import type { WorldState } from '../../shared/types/session.js';
 
@@ -59,7 +59,7 @@ describe('Game API encounter routes (#272)', () => {
   it('POST /api/game/attack without encounter/attacker/target ids answers 400 with fixed text', async () => {
     const cId = await campaign();
     const res = await request(app).post('/api/game/attack')
-      .send({ campaign_id: cId, attacker_stat: 8, attacker_skill: 5, weapon_damage: '3d6', dv: 13 });
+      .send({ campaign_id: cId, attacker_stat: 8, attacker_skill: 5, weapon_damage: '3d6', distance: atDv(13), weapon_type: 'Pistol' });
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: 'encounter_id, attacker_id and target_id are required' });
   });
@@ -88,7 +88,7 @@ describe('Game API encounter routes (#272)', () => {
 
     const attack = await request(app).post('/api/game/attack').send({
       campaign_id: cId, encounter_id: first.body.encounter.id, attacker_id: player.id, target_id: npcId,
-      weapon_damage: '2d6', weapon_skill: 'Handgun', dv: 13,
+      weapon_damage: '2d6', weapon_skill: 'Handgun', distance: atDv(13), weapon_type: 'Pistol',
     });
     expect(attack.status).toBe(409);
     expect(attack.body).toEqual({ error: 'Combatant is defeated' });
@@ -150,7 +150,7 @@ describe('Game API encounter routes (#272)', () => {
     expect((await request(app).patch(`/api/game/encounter/${a}/combatants/not-a-uuid`).send({ defeated: true })).status).toBe(400);
     expect((await request(app).delete(`/api/game/encounter/not-a-uuid/combatants/${npcB}`)).status).toBe(400);
 
-    const base = { campaign_id: a, encounter_id: encA.encounterId, attacker_id: encA.playerId, weapon_damage: '2d6', weapon_skill: 'Handgun', dv: 13 };
+    const base = { campaign_id: a, encounter_id: encA.encounterId, attacker_id: encA.playerId, weapon_damage: '2d6', weapon_skill: 'Handgun', distance: atDv(13), weapon_type: 'Pistol' };
     const badTarget = await request(app).post('/api/game/attack').send({ ...base, target_id: 'nope' });
     expect(badTarget.status).toBe(400);
     expect(badTarget.body).toEqual({ error: 'Invalid target_id format' });
@@ -173,15 +173,15 @@ describe('Game API encounter routes (#272)', () => {
     const npcId = await addNpc(cId);
     const base = { campaign_id: cId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, weapon_damage: '2d6' };
 
-    const noSkill = await request(app).post('/api/game/attack').send({ ...base, dv: 13 });
+    const noSkill = await request(app).post('/api/game/attack').send({ ...base, distance: atDv(13), weapon_type: 'Pistol' });
     expect(noSkill.status).toBe(400);
     expect(noSkill.body).toEqual({ error: 'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms' });
-    const bow = await request(app).post('/api/game/attack').send({ ...base, dv: 13, weapon_skill: 'Bow' });
+    const bow = await request(app).post('/api/game/attack').send({ ...base, distance: atDv(13), weapon_type: 'Pistol', weapon_skill: 'Bow' });
     expect(bow.status).toBe(400);
-    const dodge = await request(app).post('/api/game/attack').send({ ...base, dv: 13, weapon_skill: 'Handgun', dodge: 'yes' });
+    const dodge = await request(app).post('/api/game/attack').send({ ...base, distance: atDv(13), weapon_type: 'Pistol', weapon_skill: 'Handgun', dodge: 'yes' });
     expect(dodge.status).toBe(400);
     expect(dodge.body).toEqual({ error: 'dodge must be a boolean' });
-    const same = await request(app).post('/api/game/attack').send({ ...base, target_id: playerId, dv: 13, weapon_skill: 'Handgun' });
+    const same = await request(app).post('/api/game/attack').send({ ...base, target_id: playerId, distance: atDv(13), weapon_type: 'Pistol', weapon_skill: 'Handgun' });
     expect(same.status).toBe(400);
     expect(same.body).toEqual({ error: 'Attacker and target must differ' });
     const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee' });

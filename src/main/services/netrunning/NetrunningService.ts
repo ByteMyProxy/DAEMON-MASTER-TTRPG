@@ -57,7 +57,7 @@ import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js'
 import {
   INTERFACE_RANK_MAX, NETRUN_ERRORS, activationProblem, atRest, deactivationProblem, depthDelta, encounteredIce, floorDv, floorLinks, foesInReach, freshForRound, interfaceRank, isBurning, isDemon, isLocked, moveProblem, netActionsForRank,
   passwordCloses, slideFloors, stepFloor,
-  MAX_PROGRAMS, MAX_RUNNERS, MAX_STORED_RUNNERS, activeRunners, attackerReady, isRunner, unrolledRunners, huntingIce, standingFoe, topMet, type RunCast, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type Foe, type ProgramTarget,
+  MAX_PROGRAMS, MAX_RUNNERS, MAX_STORED_RUNNERS, activeRunners, attackerReady, isRunner, unrolledRunners, huntingIce, standingFoe, topMet, type RunCast, netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, withRestored, type Foe, type ProgramTarget, actionTaken,
 } from '../../../shared/netrunning/rules.js';
 
 export const NET_RATING_ERROR = `difficulty must be one of: ${NET_RATINGS.join(', ')}`;
@@ -1236,6 +1236,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    * can force another exit.
    */
   private leaveUnsafely(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn, thrownOutBy?: string): NetrunState {
+    this.keepAction(campaignId, state, netrun);
     let next: NetrunState = { ...netrun, ...this.ended(campaignId), encounter_log: [...netrun.encounter_log, 'Jacked out (unsafe).', ...stillBurning(netrun)] };
     for (const ice of encounteredIce(netrun.floors)) {
       if (ice.id !== thrownOutBy) next = this.landHit(campaignId, state, next, ice, next.turn_number + 1, 'UNSAFE JACK OUT', rng);
@@ -1872,6 +1873,12 @@ Every File and Control Node needs a reason to exist in this place.`;
     const turn = this.turnPoint(campaignId);
     // Left on someone else's Turn: the runner's own one is over and paid for
     return { active: false, turn_key: turn?.key, ...(turn && !turn.mine ? { turn_action: undefined } : {}) };
+  }
+
+  /** #519: a run that forgets what its Turn went to leaves the Action of this Round used, so it cannot be had again off-Turn. */
+  private keepAction(campaignId: string, state: WorldState, run: NetrunState): void {
+    const turn = this.turnPoint(campaignId);
+    if (turn && !turn.mine && run.turn_action !== undefined && (run.active || run.turn_key === turn.key)) state.meat_turn_key = turn.key;
   }
 
   /** One change of the active run in one world-state write. A run it ends gets its dive log; only a safe Jack Out passes `safe`. */
@@ -3132,6 +3139,7 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /** The end of a Turn after the run: the fire burns and that Turn is no longer owed. */
   private closeTurn(campaignId: string, state: WorldState, ended: NetrunState): NetrunState {
+    this.keepAction(campaignId, state, ended);
     return { ...this.finishTurn(campaignId, state, ended), turn_action: undefined };
   }
 
@@ -3156,10 +3164,11 @@ Every File and Control Node needs a reason to exist in this place.`;
   /**
    * The runner's Meat Action (Core PDF p.198): refused once this Turn has gone to NET Actions, and it ends them for the
    * Turn. The Turn is taken before `act` runs, so no NET Action slips in between, and given back when `act` is refused
-   * or `spent` says it did nothing. Out of the NET it counts in combat only: jacking in later in that Turn is refused.
+   * or `spent` says it did nothing. Out of the NET it counts in combat only, once per Round (an Action can be held, #519):
+   * jacking in later in that Turn is refused. A second one is refused too, unless `goesOn` says it belongs to the first.
    */
-  async meatAction<T>(campaignId: string, act: () => T | Promise<T>, spent: (result: T) => boolean = () => true): Promise<T> {
-    return this.oneMeatAction(campaignId, () => this.runMeatAction(campaignId, act, spent));
+  async meatAction<T>(campaignId: string, act: () => T | Promise<T>, spent: (result: T) => boolean = () => true, goesOn: () => boolean = () => false): Promise<T> {
+    return this.oneMeatAction(campaignId, () => this.runMeatAction(campaignId, act, spent, goesOn));
   }
 
   /** Meat Actions of one campaign run one after another, so a refused one never gives back a Turn another one used. */
@@ -3174,7 +3183,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     }
   }
 
-  private async runMeatAction<T>(campaignId: string, act: () => T | Promise<T>, spent: (result: T) => boolean): Promise<T> {
+  private async runMeatAction<T>(campaignId: string, act: () => T | Promise<T>, spent: (result: T) => boolean, goesOn: () => boolean): Promise<T> {
     await this.validateCampaign(campaignId);
     let before: WorldState | undefined;
     let taken: string | undefined;
@@ -3186,12 +3195,18 @@ Every File and Control Node needs a reason to exist in this place.`;
         if (run?.active) {
           this.assertTurn(campaignId);
           this.assertMeatAction(run);
-          if (run.turn_action === 'meat') return state;
+        }
+        const used = actionTaken(state, turn?.key);
+        if (used === 'net') throw new ConflictError(NETRUN_ERRORS.NET_TAKEN);
+        if (used === 'meat') {
+          if (turn && !goesOn()) throw new ConflictError(NETRUN_ERRORS.MEAT_USED);
+          return state;
+        }
+        if (run?.active) {
           before = state;
           return this.validateAndWrite({ ...state, netrun_state: NetrunningService.meatTaken(this.getNetrun(state), MEAT_LOG) });
         }
-        if (!turn?.mine || state.meat_turn_key === turn.key) return state;
-        if (run?.turn_key === turn.key && run.turn_action === 'net') throw new ConflictError(NETRUN_ERRORS.NET_TAKEN);
+        if (!turn) return state;
         before = state;
         taken = turn.key;
         return this.validateAndWrite({ ...state, meat_turn_key: turn.key });
@@ -3407,9 +3422,9 @@ Every File and Control Node needs a reason to exist in this place.`;
     const run = state.netrun_state;
     const key = this.turnPoint(campaignId)?.key;
     if (run?.active) this.assertMeatAction(run);
-    const taken = run && (run.active || (key !== undefined && run.turn_key === key)) ? run.turn_action : undefined;
+    const taken = actionTaken(state, key);
     if (taken === 'net') throw new ConflictError(NETRUN_ERRORS.NET_TAKEN);
-    if (taken === 'meat' || (!run?.active && key !== undefined && state.meat_turn_key === key)) throw new ConflictError(NETRUN_ERRORS.MEAT_USED);
+    if (taken === 'meat') throw new ConflictError(NETRUN_ERRORS.MEAT_USED);
     return !run?.active && key !== undefined ? { meat_turn_key: key } : {};
   }
 

@@ -8,7 +8,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { app, db, gameDataService, combatService, campaignManager } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { SYNTHETIC_CORE, SYN_PROGRAM_BOOSTER, SYN_SHIELD, SYN_WEAPON_EXOTIC, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atDv, SYNTHETIC_CORE, SYN_PROGRAM_BOOSTER, SYN_SHIELD, SYN_WEAPON_EXOTIC, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 
 const JUNK_PISTOL = {
@@ -189,7 +189,7 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     const { campaignId, characterId } = await campaign();
     const { encounterId, playerId, npcId } = await fight(campaignId);
     const pistol = insertRow(characterId!, 'weapons', JUNK_PISTOL);
-    const base = { campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, dv: 15 };
+    const base = { campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, distance: atDv(15), weapon_type: 'Pistol' };
 
     const missing = await request(app).post('/api/game/attack').send({ ...base, weapon_damage: '2d6', weapon_skill: 'Handgun' });
     expect(missing.status).toBe(400);
@@ -228,8 +228,8 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     const npcBefore = npcRow();
     for (const body of [
       { attack_kind: 'melee' }, { attack_kind: 'melee', weapon_damage: '6d6' },
-      { attack_kind: 'ranged', weapon_skill: 'Handgun', dv: 15 },
-      { attack_kind: 'ranged', weapon_skill: 'Handgun', dv: 15, weapon_damage: '6d6' },
+      { attack_kind: 'ranged', weapon_skill: 'Handgun', distance: atDv(15), weapon_type: 'Pistol' },
+      { attack_kind: 'ranged', weapon_skill: 'Handgun', distance: atDv(15), weapon_type: 'Pistol', weapon_damage: '6d6' },
     ]) {
       const res = await request(app).post('/api/game/attack').send({ ...base, ...body, weapon_inventory_id: glove });
       expect(res.status).toBe(409);
@@ -253,7 +253,7 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     const heirloom = insertRow(characterId!, 'weapons', { name: '[EXAMPLE] Heirloom' });
     const res = await request(app).post('/api/game/attack').send({
       campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId,
-      attack_kind: 'ranged', weapon_skill: 'Handgun', dv: 15, weapon_damage: '3d6', weapon_inventory_id: heirloom,
+      attack_kind: 'ranged', weapon_skill: 'Handgun', distance: atDv(15), weapon_type: 'Pistol', weapon_damage: '3d6', weapon_inventory_id: heirloom,
     });
     expect(res.status).toBe(200);
     const status = await request(app).get(`/api/game/combat-status/${campaignId}`);
@@ -265,7 +265,7 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     const { encounterId, playerId, npcId } = await fight(campaignId);
     const pistol = insertRow(characterId!, 'weapons', JUNK_PISTOL);
     const res = await request(app).post('/api/game/attack').send({
-      campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, dv: 15,
+      campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, distance: atDv(15), weapon_type: 'Pistol',
       weapon_inventory_id: pistol, weapon_quality: 'excellent',
     });
     expect(res.status).toBe(200);
@@ -279,7 +279,7 @@ describe('POST /api/game/attack with a resolved exotic (#475)', () => {
     const { campaignId, characterId } = await campaign();
     const { encounterId, playerId, npcId } = await fight(campaignId);
     const glow = insertRow(characterId!, 'weapons', { name: SYN_WEAPON_EXOTIC.name });
-    const base = { campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, dv: 15, weapon_inventory_id: glow };
+    const base = { campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, distance: atDv(15), weapon_inventory_id: glow };
 
     const ok = await request(app).post('/api/game/attack').send(base);
     expect(ok.status).toBe(200);
@@ -306,7 +306,7 @@ describe('POST /api/game/attack with a resolved exotic (#475)', () => {
     const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee' });
     expect(melee.status).toBe(200);
     expect(melee.body.attack).toMatchObject({ stat: 7 }); // DEX
-    const ranged = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'ranged', dv: 15 });
+    const ranged = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'ranged', distance: atDv(15), weapon_type: 'Pistol' });
     expect(ranged.status).toBe(400);
     expect(ranged.body).toEqual({ error: WEAPON_ERRORS.MISMATCH });
   });
@@ -355,7 +355,7 @@ describe('GET /api/game/combat-status (#470)', () => {
     });
     expect(res.body.weapons).toEqual([{
       inventory_id: pistol, name: JUNK_PISTOL.name, damage: '2d6', skill: 'Handgun', kind: 'ranged',
-      quality: 'poor', jammed: true, equipped: true, quantity: 1,
+      quality: 'poor', jammed: true, equipped: true, quantity: 1, rof: 2, range_names: [JUNK_PISTOL.name],
     }]);
   });
 });

@@ -129,8 +129,8 @@ describe('weaponRowFacts melee_class kind rule (#475, A9/S5)', () => {
   const GLOW_KNIFE = { name: '[EXAMPLE] Glow Knife', type: 'exotic', damage: '1d6', melee_class: 'light' };
 
   it('a catalog exotic with a melee class and no skill is melee', () => {
-    expect(weaponRowFacts({ name: GLOW_KNIFE.name }, GLOW_KNIFE)).toEqual({ quality: 'standard', damage: '1d6', kind: 'melee' });
-    expect(weaponRowFacts({ melee_class: 'very_heavy', damage: '2d6' }, null)).toEqual({ quality: 'standard', damage: '2d6', kind: 'melee' });
+    expect(weaponRowFacts({ name: GLOW_KNIFE.name }, GLOW_KNIFE)).toEqual({ quality: 'standard', damage: '1d6', kind: 'melee', rof: 2 }); // #519: by its class
+    expect(weaponRowFacts({ melee_class: 'very_heavy', damage: '2d6' }, null)).toEqual({ quality: 'standard', damage: '2d6', kind: 'melee', rof: 1 });
   });
 
   it('item_data melee_class never gives a kind to a catalog exotic without a class', () => {
@@ -141,7 +141,7 @@ describe('weaponRowFacts melee_class kind rule (#475, A9/S5)', () => {
   it('a stale item_data skill or type never changes a catalog row\'s kind (security review)', () => {
     // a pre-#475 purchase copy carrying an LLM-guessed skill must not turn a melee-class exotic into a ranged weapon
     const stale = { skill: 'Handgun', damage: '9d9', quality: 'excellent', type: 'ranged' };
-    expect(weaponRowFacts(stale, GLOW_KNIFE)).toEqual({ quality: 'excellent', damage: '1d6', kind: 'melee' });
+    expect(weaponRowFacts(stale, GLOW_KNIFE)).toEqual({ quality: 'excellent', damage: '1d6', kind: 'melee', rof: 2 });
     const noDamage = { name: '[EXAMPLE] Glow Thing', type: 'exotic' };
     expect(weaponRowFacts(stale, noDamage)).toEqual({ quality: 'excellent', damage_missing: true });
     // without a catalog row, item_data still decides

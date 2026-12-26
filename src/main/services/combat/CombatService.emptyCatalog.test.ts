@@ -5,6 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { CombatService } from './CombatService.js';
+import { SYN_RANGE_TABLE } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { npcAttacksPlayer } from './__fixtures__/encounter.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
@@ -56,7 +57,7 @@ async function storedInjuries(id: string): Promise<ActiveCriticalInjury[]> {
 }
 
 function stubCatalog(rows: unknown[]): GameDataService {
-  return { getAll: () => ({ 'critical-injuries': rows }) } as unknown as GameDataService;
+  return { getAll: () => ({ 'critical-injuries': rows }), getRangeTables: () => SYN_RANGE_TABLE } as unknown as GameDataService;
 }
 
 function emptyDirCatalog(): GameDataService {
@@ -64,6 +65,7 @@ function emptyDirCatalog(): GameDataService {
   const expansions = path.join(dir, 'expansions');
   fs.mkdirSync(base);
   fs.mkdirSync(expansions);
+  fs.writeFileSync(path.join(base, 'range-table.json'), JSON.stringify(SYN_RANGE_TABLE)); // #519: a ranged attack needs its DV
   const gd = new GameDataService(undefined, { baseDataDir: base, expansionsDir: expansions });
   gd.init();
   return gd;

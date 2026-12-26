@@ -4,7 +4,7 @@ import { app, gameDataService } from '../server.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { getDataDir } from '../utils/dataDir.js';
-import { synInjury, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { atDv, synInjury, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 
 process.env.NODE_ENV = 'test';
@@ -173,7 +173,7 @@ describe('Game API - combat', () => {
   it('POST /api/game/attack - resolves attack', async () => {
     const res = await request(app)
       .post('/api/game/attack')
-      .send(await attackBody({ weapon_damage: '3d6', weapon_skill: 'Handgun', dv: 13, location: 'body' }));
+      .send(await attackBody({ weapon_damage: '3d6', weapon_skill: 'Handgun', distance: atDv(13), weapon_type: 'Pistol', location: 'body' }));
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('attack');
     expect(res.body).toHaveProperty('hp_before');
@@ -199,7 +199,7 @@ describe('Game API - combat', () => {
     await setupCharacter(campaignId);
     const res = await request(app)
       .post('/api/game/attack')
-      .send(await attackBody({ attacker_stat: 10, attacker_skill: 10, weapon_damage: '2d6', weapon_skill: 'Handgun', dv: 13, location: 'body' }));
+      .send(await attackBody({ attacker_stat: 10, attacker_skill: 10, weapon_damage: '2d6', weapon_skill: 'Handgun', distance: atDv(13), weapon_type: 'Pistol', location: 'body' }));
     expect(res.status).toBe(200);
     expect(res.body.attack.stat).toBe(8);
     expect(res.body.attack.skill).toBe(0);
@@ -208,7 +208,7 @@ describe('Game API - combat', () => {
   it('POST /api/game/attack - the legacy body without ids answers 400 IDS_REQUIRED', async () => {
     const res = await request(app)
       .post('/api/game/attack')
-      .send({ campaign_id: campaignId, attacker_stat: 8, attacker_skill: 5, weapon_damage: '2d6', dv: 13, location: 'body' });
+      .send({ campaign_id: campaignId, attacker_stat: 8, attacker_skill: 5, weapon_damage: '2d6', distance: atDv(13), weapon_type: 'Pistol', location: 'body' });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('encounter_id, attacker_id and target_id are required');
   });
@@ -216,14 +216,14 @@ describe('Game API - combat', () => {
   it('POST /api/game/attack - rejects attack_kind kick', async () => {
     const res = await request(app)
       .post('/api/game/attack')
-      .send(await attackBody({ weapon_damage: '2d6', dv: 13, attack_kind: 'kick' }));
+      .send(await attackBody({ weapon_damage: '2d6', distance: atDv(13), weapon_type: 'Pistol', attack_kind: 'kick' }));
     expect(res.status).toBe(400);
   });
 
   it('POST /api/game/attack - rejects invalid weapon_damage format', async () => {
     const res = await request(app)
       .post('/api/game/attack')
-      .send(await attackBody({ weapon_damage: 'bad', weapon_skill: 'Handgun', dv: 13 }));
+      .send(await attackBody({ weapon_damage: 'bad', weapon_skill: 'Handgun', distance: atDv(13), weapon_type: 'Pistol' }));
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('weapon_damage must be in format XdY (e.g., "3d6")');
   });
@@ -791,7 +791,7 @@ describe('Game API - input validation', () => {
         attacker_stat: 8,
         attacker_skill: 5,
         weapon_damage: '3d6',
-        dv: 13
+        distance: atDv(13), weapon_type: 'Pistol'
       });
     expect(res.status).toBe(400);
   });
@@ -882,7 +882,7 @@ describe('Game API - input validation', () => {
         target_id: '00000000-0000-4000-8000-000000000003',
         weapon_skill: 'Handgun',
         weapon_damage: 'fifteen',
-        dv: 10
+        distance: atDv(10), weapon_type: 'Pistol'
       });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('weapon_damage must be in format XdY (e.g., "3d6")');
@@ -898,7 +898,7 @@ describe('Game API - input validation', () => {
         target_id: '00000000-0000-4000-8000-000000000003',
         weapon_skill: 'Handgun',
         weapon_damage: '3d6',
-        dv: 10,
+        distance: atDv(10), weapon_type: 'Pistol',
         location: 'arm'
       });
     expect(res.status).toBe(400);

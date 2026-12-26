@@ -1,3 +1,4 @@
+import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
 import { INTERFACE_ABILITIES } from '../../shared/netrunning/programEffects.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ConflictError, ValidationError, NotFoundError } from '../../shared/errors.js';
@@ -9,7 +10,7 @@ import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
-import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE } from '../../shared/combat/combatants.js';
+import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { DISTANCE_ERROR, MAX_DISTANCE } from '../../shared/data/attackBonus.js';
 import { SKILL_BONUS_ERRORS, SKILL_BONUS_LIMITS } from '../../shared/data/skillBonus.js';
 import type { CprStat } from '../../shared/combat/combatants.js';
@@ -257,17 +258,26 @@ function assertByPlayer(svc: ServiceRequest['services'], campaignId: string): vo
   svc.combatService.assertPlayerControls(svc.campaignManager.getCampaignCharacterId(campaignId));
 }
 
+/** A short name that is only looked up, never shown back. */
+function optionalName(value: unknown, error: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value === '' || value.length > 200) throw new ValidationError(error);
+  return value;
+}
+
 // 2. POST /attack - Resolve an attack between two combatants of the campaign's active encounter (#272).
 // The attacker's STAT/skill and the defender's values are read on the server; attacker_stat/attacker_skill are ignored.
 // #470: a player's ranged/melee attack names its inventory weapon (`weapon_inventory_id`); the row's damage, skill and
-// kind win (a differing client value -> 400), so with an id `weapon_damage`/`weapon_skill` are checked only when sent
+// kind win (a differing client value -> 400), so with an id (or the `weapon_name` of a catalog weapon, #519) `weapon_damage`/`weapon_skill` are checked only when sent
 // and the service validates the final values. `weapon_quality` is never read.
+// #519: the DV of a ranged attack comes from the range table by `distance`; one request is one attack, and the attacker's Attack
+// Action takes a second one only from a weapon with ROF 2.
 router.post('/attack', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
     const {
       campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge,
-      weapon_inventory_id, distance,
+      weapon_inventory_id, distance, weapon_type, weapon_name,
     } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
@@ -280,17 +290,20 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const weaponInventoryId = weapon_inventory_id === undefined
       ? undefined
       : validateUuidField(weapon_inventory_id, 'weapon_inventory_id');
+    if (dv !== undefined) throw new ValidationError(RANGE_ERRORS.DV_FROM_TABLE); // #519
+    const weaponName = optionalName(weapon_name, WEAPON_ERRORS.NAME);
     const validLocation = validateLocation(location);
     const validKind: AttackKind = attack_kind === undefined
       ? 'ranged'
       : validateOneOf(attack_kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
-    let validDv: number | undefined;
     let weaponSkill: string | undefined;
+    let weaponType: string | undefined;
     let validDistance: number | undefined;
     if (validKind === 'ranged') {
-      validDv = validatePositiveNumber(dv, 'dv');
-      if (distance !== undefined) validDistance = validateIntIn(distance, 0, MAX_DISTANCE, DISTANCE_ERROR); // #551
-      if (weapon_skill !== undefined || weaponInventoryId === undefined) {
+      if (distance === undefined) throw new ValidationError(RANGE_ERRORS.DISTANCE_REQUIRED);
+      validDistance = validateIntIn(distance, 0, MAX_DISTANCE, DISTANCE_ERROR); // #519, #551
+      weaponType = optionalName(weapon_type, RANGE_ERRORS.TYPE_INVALID);
+      if (weapon_skill !== undefined || (weaponInventoryId === undefined && weaponName === undefined)) {
         weaponSkill = validateOneOf(weapon_skill, RANGED_WEAPON_SKILLS, RANGED_SKILL_ERROR);
       }
     }
@@ -299,7 +312,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const luck = parseLuck(req.body);
 
     let weaponDamage: string | undefined;
-    if (weapon_damage !== undefined || weaponInventoryId === undefined) {
+    if (weapon_damage !== undefined || (weaponInventoryId === undefined && weaponName === undefined)) {
       if (typeof weapon_damage !== 'string' || !/^\d+d\d+$/.test(weapon_damage)) {
         throw new ValidationError(WEAPON_DAMAGE_FORMAT_ERROR);
       }
@@ -311,13 +324,15 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     }
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
-      encounterId, attackerId, targetId, weaponDamage, weaponSkill, dv: validDv, distance: validDistance,
+      encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
       location: validLocation, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId, luck,
     });
     // #562: for a jacked-in character an attack is the Meat Action of the Turn
     const byPlayer = svc.encounterService.getActive(validCampaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
     if (byPlayer) assertByPlayer(svc, validCampaignId);
-    const result = byPlayer ? await svc.netrunningService.meatAction(validCampaignId, attack) : await attack();
+    const result = byPlayer
+      ? await svc.netrunningService.meatAction(validCampaignId, attack, undefined, () => svc.encounterService.attackGoesOn(validCampaignId))
+      : await attack();
     if (luck > 0) await mirrorSheet(svc, validCampaignId);
 
     res.json(result);
