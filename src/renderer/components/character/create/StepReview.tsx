@@ -246,7 +246,7 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
                 <span className="font-medium">{w.name}</span>
                 <span className="text-text-muted text-xs">
                   DMG {w.damage} &middot; {w.type}
-                  {w.ammo ? ` \u00b7 Ammo ${w.ammo}` : ''}
+                  {w.ammo ? ` \u00b7 Magazine ${w.ammo}` : ''}
                 </span>
               </div>
             ))}

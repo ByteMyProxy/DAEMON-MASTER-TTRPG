@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { GearTab } from './GearTab';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCombatStore } from '@/state/combatStore';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -61,4 +62,30 @@ it('what lies on the ground is picked up here; without an Action left the reason
   expect(setEquipped).toHaveBeenCalledWith('c', '1', true, undefined);
   expect(container.textContent).toContain('No Action left');
   expect(fetchEncounter).toHaveBeenCalledWith('camp');
+});
+
+it('a gun says what is loaded and offers to reload; loaded and shot ammunition is not sold (#522)', async () => {
+  setCatalogSnapshot({
+    weapons: [{ name: '[EXAMPLE] Popper', type: 'ranged', damage: '2d6', rof: 2, magazine: 6, cost: 10, skill: 'Handgun', concealable: true, availability: 'cheap', ammo_type: 'bullet', description: '[EXAMPLE]' }],
+    ammunition: [{ name: '[EXAMPLE] Pellets', cost: 10, cost_unit: 'per_10_units', availability: 'cheap', compatible_ammo_types: ['bullet'], effect: '[EXAMPLE]' }],
+  } as never);
+  const row = { character_id: 'c', item_data: '{}', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, purchase_price: 1, quantity: 1 };
+  const pellets = (id: string, data: object, quantity: number) =>
+    ({ ...row, id, quantity, item_key: 'ammunition:[example] pellets', item_name: '[EXAMPLE] Pellets', item_category: 'ammunition', item_data: JSON.stringify({ ammo_type: 'bullet', rounds_per_unit: 1, ...data }) });
+  useInventoryStore.setState({
+    items: [
+      { ...row, id: 'g', item_key: 'weapons:[example] popper', item_name: '[EXAMPLE] Popper', item_category: 'weapons', equipped: 1 },
+      pellets('in', { in_weapon: 'g' }, 2), pellets('shot', { fired: true }, 1), pellets('loose', {}, 7),
+    ],
+    fetchInventory: async () => {},
+  } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  expect(container.textContent).toContain('2/6 [EXAMPLE] Pellets');
+  expect(container.textContent).toContain('In [EXAMPLE] Popper');
+  expect(container.textContent).toContain('found again after the fight');
+  expect([...container.querySelectorAll('button')].map((b) => b.textContent).filter((t) => /^\d+eb$/.test(t ?? '')).sort()).toEqual(['1eb', '7eb']); // the gun and the loose ones
+  await act(async () => { [...container.querySelectorAll('span')].find((e) => e.textContent === '[EXAMPLE] Popper')!.click(); });
+  expect(container.textContent).toContain('Magazine: 2 of 6');
+  expect(container.querySelector('select[aria-label="Ammunition to reload with"]')!.textContent).toBe('[EXAMPLE] Pellets (7)');
 });

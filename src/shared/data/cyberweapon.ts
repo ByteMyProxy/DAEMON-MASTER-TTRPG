@@ -101,6 +101,15 @@ export function loadsOf(weapon: Pick<Weapon, 'description' | 'ammo_type'> | unde
   return weapon?.ammo_type ? { type: weapon.ammo_type, nonBasic: false } : null;
 }
 
+export const isBasicAmmo = (name: unknown): boolean => /^Basic\b/i.test(String(name));
+
+/** Whether an ammunition (its live catalog row and what it was bought as) goes into something that is fed so. */
+export function firesRound(loads: { type: AmmoType; nonBasic: boolean }, item: Record<string, unknown>, itemData: unknown): boolean {
+  const types = ownValue(item, 'compatible_ammo_types');
+  return ownValue(asObject(itemData), 'ammo_type') === loads.type && Array.isArray(types) && types.includes(loads.type)
+    && !(loads.nonBasic && isBasicAmmo(ownValue(item, 'name')));
+}
+
 /** The category of the owned items an implant takes. */
 export const holdsCategory = (holds: CyberwareHolds): string =>
   ({ melee: 'weapons', ranged: 'weapons', vial: 'gear', round: 'ammunition', shield: 'armor' })[holds.what];
@@ -112,9 +121,7 @@ export function fitsHolder(holds: CyberwareHolds, category: string, item: Record
   if (holds.what === 'shield') return sameName(ownValue(item, 'name'), holds.name) && isShield(item);
   if (holds.what === 'round') {
     const loads = loadsOf(namedWeapon(weapons, holds.weapon));
-    const types = ownValue(item, 'compatible_ammo_types');
-    return loads !== null && ownValue(asObject(itemData), 'ammo_type') === loads.type && Array.isArray(types) && types.includes(loads.type)
-      && !(loads.nonBasic && /^Basic\b/i.test(String(ownValue(item, 'name'))));
+    return loads !== null && firesRound(loads, item, itemData);
   }
   if (holds.what === 'melee') {
     return (holds.classes as unknown[]).includes(ownValue(item, 'melee_class')) && ownValue(item, 'hands') !== 2;

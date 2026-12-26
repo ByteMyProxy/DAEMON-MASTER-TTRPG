@@ -99,6 +99,7 @@ router.post('/snapshots/:campaignId/:id/restore', async (req: Request, res: Resp
     const characterId = svc.campaignManager.getCampaignCharacterId(req.params.campaignId);
     if (characterId !== null) {
       svc.inventoryService.supplyShields(characterId); // #553: one from before the shield came with its option
+      if (!svc.encounterService.getActive(req.params.campaignId)) svc.inventoryService.gatherArrows(characterId); // #522
       await svc.combatService.settleShortedNow(req.params.campaignId); // #555: an outage of a fight that is not on now is over
     }
 

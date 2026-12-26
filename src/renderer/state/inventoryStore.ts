@@ -85,6 +85,8 @@ interface InventoryState {
   installCyberware: (characterId: string, inventoryId: string, side?: Side, host?: string, order?: SurgeryOrder) => Promise<InstallResult>;
   /** #550: the Skill a Skill Chip was made for, chosen once; refetches the inventory afterwards. */
   nameSkillChip: (characterId: string, inventoryId: string, skill: string) => Promise<void>;
+  /** #522: the Reload Action; `itemId` null empties the magazine. */
+  reloadWeapon: (characterId: string, weaponId: string, itemId: string | null) => Promise<void>;
   /** #552: puts an owned item into an implant, takes it out, or applies the vial in it. */
   changeHolder: (characterId: string, holderId: string, change: { hold: string } | { release: string } | { coat: boolean }) => Promise<void>;
   /** Humanity Loss therapy (#292); refetches the inventory and balance afterwards. */
@@ -302,6 +304,17 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
       throw err;
     }
     await reread(characterId);
+  },
+
+  reloadWeapon: async (characterId, weaponId, itemId) => {
+    try {
+      await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/weapons/${encodeURIComponent(weaponId)}/reload`, { item_id: itemId });
+    } catch (err) {
+      console.error('[inventoryStore] reloadWeapon:', err);
+      throw err;
+    } finally {
+      await refreshInventoryOf(characterId);
+    }
   },
 
   changeHolder: async (characterId, holderId, change) => {

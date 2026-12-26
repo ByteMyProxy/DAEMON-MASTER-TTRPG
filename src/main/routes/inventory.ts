@@ -8,6 +8,7 @@ import { ValidationError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
+import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 import {
@@ -23,7 +24,7 @@ import {
   validateChipSkill,
   validateCoat,
   validateShorted,
-  validateHeldItem,
+  validateHeldItem, validateReload,
   validateBodysculpt,
   validateHumanityTherapy,
   validateCyberwareDestroy,
@@ -215,6 +216,21 @@ for (const change of ['hold', 'release'] as const) {
     } catch (error) { next(error); }
   });
 }
+
+// POST /api/inventory/:characterId/weapons/:inventoryId/reload — the Reload Action (#522, Core PDF p.170-171); `item_id` null empties the magazine
+router.post('/:characterId/weapons/:inventoryId/reload', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId, inventoryId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    const { item_id } = (req.body ?? {}) as { item_id: string | null };
+    if (!validateReload(req.body) || (item_id !== null && !isValidUUID(item_id))) throw new ValidationError(MAGAZINE_ERRORS.INVALID);
+    const { inventoryService, netrunningService } = (req as ServiceRequest).services;
+    const act = () => inventoryService.reloadWeapon(characterId, inventoryId, item_id);
+    const campaignId = inventoryService.campaignOf(characterId);
+    res.json(campaignId === null ? act() : await netrunningService.ownAction(campaignId, act, 'RELOAD: a weapon'));
+  } catch (error) { next(error); }
+});
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/coat — the vial goes onto the fangs, no Action (#552)
 router.post('/:characterId/cyberware/:inventoryId/coat', byPlayer, (req: Request, res: Response, next: NextFunction) => {

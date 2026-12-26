@@ -744,6 +744,7 @@ app.post('/api/inventory/:characterId/cyberware/:inventoryId/uninstall', writeRa
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/hl-roll', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/chip-skill', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/hold', writeRateLimit);
+app.post('/api/inventory/:characterId/weapons/:inventoryId/reload', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/release', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/coat', writeRateLimit);
 app.post('/api/inventory/:characterId/programs/:inventoryId/install', writeRateLimit);

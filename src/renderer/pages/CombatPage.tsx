@@ -9,6 +9,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { timePassed, useCampaignCharacter } from '@/lib/campaignCharacter';
 import { repairDoneText } from '@/lib/repairText';
 import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
+import { MagazineLine } from '@/components/combat/MagazineLine';
 import { LoadGun } from '@/components/combat/LoadGun';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { Card, CardContent } from '@/components/ui/card';
@@ -186,6 +187,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [npcWeapons, setNpcWeapons] = useState<ReadonlyMap<string, string>>(new Map());
   const [aimedAt, setLocation] = useState<AttackArea>('body');
   const [heldChoice, setHeldChoice] = useState('');
+  const [arrowChoice, setArrowChoice] = useState('');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [luck, setLuck] = useLuckPoints(campaignId);
   const own = useCampaignCharacter(campaignId);
@@ -307,8 +309,11 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const npcDropped = !isPlayerAttacker && npcWeaponFor(attacker, activeKind)?.dropped === true;
   const onTheGround = isPlayerAttacker && status?.inventory_character_id ? (status.weapons ?? []).filter((w) => w.dropped) : [];
   const empty = isPlayerAttacker && !usesBody && invWeapon?.empty === true; // #553
+  // #522: a bow draws an arrow for every shot
+  const arrows = isPlayerAttacker && activeKind === 'ranged' ? invWeapon?.arrows : undefined;
+  const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
   const handsProblem = isPlayerAttacker && !usesBody ? invWeapon?.hands_problem : undefined; // #520
-  const stopped = missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
+  const stopped = missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || arrows?.length === 0 || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
@@ -411,6 +416,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge: canDodge && dodge,
         cyberarm: npcArm, distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
         modifiers: built.terms, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
+        arrowId: arrow?.item_id,
       }));
       setLocalResult(result);
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
@@ -629,7 +635,25 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           <p className="text-warning text-sm" role="status">This weapon has no damage dice in the catalog, so it cannot attack.</p>
         )}
 
-        {empty && invWeapon && status?.inventory_character_id && (
+        {isPlayerAttacker && activeKind === 'ranged' && invWeapon?.rounds && status?.inventory_character_id && (
+          <MagazineLine
+            key={invWeapon.inventory_id} characterId={status.inventory_character_id} weaponId={invWeapon.inventory_id} disabled={gmControlled || loading}
+            rounds={invWeapon.rounds} loaded={invWeapon.loaded} loads={invWeapon.loads}
+          />
+        )}
+        {isPlayerAttacker && activeKind === 'ranged' && invWeapon?.untracked && (
+          <p className="text-xs text-muted-foreground" role="status">The app does not track the ammunition of this weapon: count its shots with the GM.</p>
+        )}
+        {arrows && (arrow ? (
+          <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            Arrow
+            <select className="bg-transparent border border-border py-1 pl-2 pr-8 text-xs" value={arrow.name} onChange={(e) => setArrowChoice(e.target.value)}>
+              {arrows.map((a) => <option key={a.name} value={a.name}>{a.name} ({a.rounds})</option>)}
+            </select>
+            No Reload needed.
+          </label>
+        ) : <p className="text-xs text-warning" role="status">You have no arrow to shoot.</p>)}
+        {empty && !invWeapon?.rounds && invWeapon && status?.inventory_character_id && (
           <LoadGun
             key={invWeapon.inventory_id} disabled={gmControlled} campaignId={campaignId} characterId={status.inventory_character_id} gun={invWeapon}
             onLoaded={async () => { await onAttacked(); await refreshInventoryOf(status.inventory_character_id); }}

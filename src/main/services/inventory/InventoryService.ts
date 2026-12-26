@@ -8,7 +8,7 @@ import { attackGear, type AttackGear } from '../../../shared/data/attackGear.js'
 import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
 import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
 import {
-  CAME_WITH_KEY, COATED_KEY, CYBERWEAPON_ERRORS, IN_CYBERWARE_KEY, classWeapon, coatedWith, fitsHolder, heldIn, namedWeapon, type Cyberweapon, type CyberwareHolds,
+  CAME_WITH_KEY, COATED_KEY, CYBERWEAPON_ERRORS, IN_CYBERWARE_KEY, classWeapon, coatedWith, firesRound, fitsHolder, heldIn, isBasicAmmo, namedWeapon, type Cyberweapon, type CyberwareHolds,
 } from '../../../shared/data/cyberweapon.js';
 import { skillBonusViews, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
@@ -62,6 +62,7 @@ import {
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { limbKindOf } from '../../../shared/data/cyberwarePrereqs.js';
+import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, ammoChoices, ammoKey, feedOf, inWeapon, isFired, isLoose, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
 import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, canHold, handsFree, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { inventoryArmorPenalty, weaponRowFacts, wornArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
@@ -552,6 +553,9 @@ export class InventoryService {
       }
       if (this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
       if (isDropped(parseJsonObject(item.item_data))) throw new ValidationError(AIM_ERRORS.SALE); // #521
+      if (isFired(item.item_data)) throw new ValidationError(MAGAZINE_ERRORS.FIRED);
+      if (!isLoose(item, this.getInventory(characterId))) throw new ValidationError(MAGAZINE_ERRORS.LOADED);
+      this.emptyMagazine(characterId, item.id); // #522: the rounds stay the seller's
       // #553: an option that brought its own shield goes with a shield in it, or a bought and sold one would leave a free shield
       const inside = this.heldBy(characterId, item.id);
       const withShield = item.item_category === 'cyberware' && cameWith(item.item_data);
@@ -1014,7 +1018,7 @@ export class InventoryService {
   private loadsFor(characterId: string, holds: CyberwareHolds): { item_id: string; name: string }[] {
     const byKey = new Map<string, InventoryItem>();
     for (const row of this.getInventory(characterId)) {
-      if (row.item_category === 'ammunition' && !byKey.has(row.item_key) && this.fits(holds, row) && !this.holderOf(characterId, row)) byKey.set(row.item_key, row);
+      if (row.item_category === 'ammunition' && !byKey.has(ammoKey(row)) && this.fits(holds, row) && this.isLooseRow(characterId, row)) byKey.set(ammoKey(row), row);
     }
     return [...byKey.values()].map((row) => ({ item_id: row.id, name: InventoryService.weaponName(row.item_name) }));
   }
@@ -1116,6 +1120,7 @@ export class InventoryService {
       if (inside && !round) throw new ConflictError(CYBERWEAPON_ERRORS.FULL);
       const item = this.ownRow(characterId, itemId);
       if (this.holderOf(characterId, item)) throw new ConflictError(CYBERWEAPON_ERRORS.HELD);
+      if (!this.isLooseRow(characterId, item)) throw new ConflictError(isFired(item.item_data) ? MAGAZINE_ERRORS.FIRED : MAGAZINE_ERRORS.LOADED);
       if (!this.fits(state.rules.holds, item)) {
         throw new ValidationError(CYBERWEAPON_ERRORS.WRONG_ITEM);
       }
@@ -2162,7 +2167,7 @@ export class InventoryService {
    * quantity >= 1, else 404 `Inventory item`; not equipped, or its implant is not working -> 409. Returns the row, its facts and whether it is jammed (the caller
    * refuses a jammed weapon). Synchronous: the attack unit re-reads through it.
    */
-  attackWeapon(characterId: string, inventoryId: string, hold: WeaponHold): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[]; builtIn: boolean } {
+  attackWeapon(characterId: string, inventoryId: string, hold: WeaponHold, arrowId?: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[]; builtIn: boolean } {
     const grip = this.grip(characterId, hold);
     const held = (facts: WeaponRowFacts, by?: CyberwareState) => {
       const problem = InventoryService.gripProblem(grip, facts, by);
@@ -2174,6 +2179,7 @@ export class InventoryService {
                 AND item_category IN ('weapon', 'weapons', 'cyberware', 'ammunition') AND quantity >= 1`)
       .get(inventoryId, characterId) as InventoryItem | undefined;
     if (!row) throw new NotFoundError('Inventory item');
+    if (arrowId !== undefined && !isWeapon(row)) throw new ValidationError(MAGAZINE_ERRORS.NO_CHOICE);
     if (row.item_category === 'ammunition') {
       if (!this.isGrenade(characterId, row)) throw new NotFoundError('Inventory item');
       return { row, facts: held(this.grenadeFacts()), jammed: false, coat: null, round: row, rangeNames: [], builtIn: false };
@@ -2190,7 +2196,8 @@ export class InventoryService {
         return { row, facts: held(this.cyberweaponFacts(state.rules.cyberweapon!), by), jammed: false, coat: coatedWith(row.item_data), round, rangeNames: this.rangeNames(row, state.rules.cyberweapon), builtIn: true };
       }
     } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
-    return { row, facts: held(this.weaponFacts(row), by), jammed: InventoryService.isJammed(row.item_data), coat: null, round: null, rangeNames: this.rangeNames(row), builtIn: implant !== undefined };
+    const facts = held(this.weaponFacts(row), by);
+    return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: null, round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined };
   }
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
@@ -2220,19 +2227,158 @@ export class InventoryService {
     return canHold(facts, grip.free, grip.body) ? null : CLOSE_ERRORS.HANDS;
   }
 
-  /** The round of a built-in gun is fired (#553), or one grenade of a stack thrown (#497). Inside the attack unit. */
+  /** One round is fired (#553, #522), or one grenade of a stack thrown (#497). A Basic Arrow is found again (p.175). Inside the attack unit. */
   useRound(characterId: string, round: InventoryItem): void {
+    const price = this.removeRounds(characterId, round, 1);
+    if (isBasicAmmo(round.item_name) && ownValue(parseJsonObject(round.item_data), 'ammo_type') === 'arrow') this.addRounds(characterId, round, 1, price, { [FIRED_KEY]: true });
+  }
+
+  // ── Magazines (#522, Core PDF p.170-171, p.175) ──
+
+  private isLooseRow(characterId: string, row: InventoryItem): boolean {
+    return isLoose(row, this.getInventory(characterId));
+  }
+
+  private feedOfRow(row: Pick<InventoryItem, 'item_key'>): Feed | null {
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    return hit?.catalogCategory === 'weapons' ? feedOf(hit.item as unknown as Weapon) : null;
+  }
+
+  private ammoItem = (row: Pick<InventoryItem, 'item_key'>): Record<string, unknown> | undefined => {
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    return hit?.catalogCategory === 'ammunition' ? hit.item : undefined;
+  };
+
+  private fitsFeed(feed: Feed, row: InventoryItem): boolean {
+    const item = this.ammoItem(row);
+    return row.item_category === 'ammunition' && item !== undefined && roundsOf(row) > 0 && firesRound(feed, item, row.item_data);
+  }
+
+  /** The size of the magazine of an owned weapon; null: it has none, or the catalog does not say. */
+  magazineSize(row: Pick<InventoryItem, 'item_key'>): number | null {
+    return this.feedOfRow(row)?.size ?? null;
+  }
+
+  /** Rounds left in the magazine; undefined for a weapon without one that is tracked. */
+  roundsLeft(characterId: string, row: InventoryItem): number | undefined {
+    if (row.item_category === 'cyberware') return this.roundIn(characterId, row.id) ? 1 : 0;
+    return this.magazineSize(row) === null ? undefined : loadedRows(this.getInventory(characterId), row.id).reduce((sum, r) => sum + roundsOf(r), 0);
+  }
+
+  /** What the next shot fires: the round in the magazine or an arrow; null when the weapon's ammunition is not tracked. */
+  private nextRound(characterId: string, row: InventoryItem, facts: WeaponRowFacts, arrowId: string | undefined): InventoryItem | null {
+    const feed = facts.kind === 'ranged' ? this.feedOfRow(row) : null;
+    if (arrowId !== undefined && feed?.size !== null) throw new ValidationError(MAGAZINE_ERRORS.NO_CHOICE);
+    if (!feed) return null;
+    const rows = this.getInventory(characterId);
+    if (feed.size !== null) {
+      const [round] = loadedRows(rows, row.id);
+      if (!round) throw new ConflictError(MAGAZINE_ERRORS.EMPTY);
+      return round;
+    }
+    const choices = arrowId === undefined ? ammoChoices(feed, rows, this.ammoItem) : [];
+    if (choices.length > 1) throw new ValidationError(MAGAZINE_ERRORS.CHOOSE_ARROW);
+    const arrow = rows.find((r) => r.id === (arrowId ?? choices[0]?.item_id));
+    if (!arrow || !this.fitsFeed(feed, arrow) || !isLoose(arrow, rows)) throw new ConflictError(MAGAZINE_ERRORS.NO_ARROW);
+    return arrow;
+  }
+
+  private copyRow(characterId: string, row: InventoryItem, itemJson: string, quantity: number, price: number | null): void {
+    this.db.getDatabase().prepare(`
+      INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
+    `).run(uuidv4(), characterId, row.item_key, row.item_name, row.item_category, itemJson, quantity, price, row.acquired_at);
+  }
+
+  /**
+   * Takes rounds out of an ammunition row and returns what one of them cost, rounded down; an opened lot keeps the rest of its
+   * price, so nothing ever sells for more than it cost.
+   */
+  private removeRounds(characterId: string, row: InventoryItem, rounds: number): number | null {
+    const data = parseJsonObject(row.item_data);
+    const per = ownValue(data, 'rounds_per_unit');
+    if (!isLotRounds(per) || rounds > roundsOf(row)) throw new ConflictError(WEAPON_ERRORS.CHANGED);
+    const price = row.purchase_price === null ? null : Math.floor(row.purchase_price / per);
+    const part = rounds % per;
+    const whole = row.quantity - Math.ceil(rounds / per); // lots nobody touched
     const db = this.db.getDatabase();
-    const left = round.quantity > 1
-      ? db.prepare('UPDATE character_inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity > 1').run(round.id, characterId)
-      : db.prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(round.id, characterId);
-    if (left.changes !== 1) throw new ConflictError(WEAPON_ERRORS.CHANGED);
+    const opened = part === 0 ? null : {
+      json: JSON.stringify({ ...data, rounds_per_unit: per - part }), price: price === null ? null : row.purchase_price! - price * part,
+    };
+    if (whole > 0) {
+      db.prepare('UPDATE character_inventory SET quantity = ? WHERE id = ? AND character_id = ?').run(whole, row.id, characterId);
+      if (opened) this.copyRow(characterId, row, opened.json, 1, opened.price);
+    } else if (opened) {
+      db.prepare('UPDATE character_inventory SET quantity = 1, item_data = ?, purchase_price = ? WHERE id = ? AND character_id = ?')
+        .run(opened.json, opened.price, row.id, characterId);
+    } else this.deleteRow(characterId, row.id);
+    return price;
+  }
+
+  /** Puts single rounds of the row's ammunition into the inventory, marked as `mark` says, onto a row that is the same in everything. */
+  private addRounds(characterId: string, row: InventoryItem, rounds: number, price: number | null, mark: Record<string, unknown>): void {
+    const { [IN_WEAPON_KEY]: _weapon, [FIRED_KEY]: _fired, [IN_CYBERWARE_KEY]: _implant, ...data } = parseJsonObject(row.item_data) ?? {};
+    const itemJson = JSON.stringify({ ...data, rounds_per_unit: 1, ...mark });
+    const same = this.getInventory(characterId).find((r) => r.item_key === row.item_key && r.purchase_price === price && r.item_data === itemJson);
+    if (same) this.db.getDatabase().prepare('UPDATE character_inventory SET quantity = quantity + ? WHERE id = ? AND character_id = ?').run(rounds, same.id, characterId);
+    else this.copyRow(characterId, row, itemJson, rounds, price);
+  }
+
+  /** Every round of the weapon lies loose in the inventory again; how many. Inside the caller's transaction. */
+  private emptyMagazine(characterId: string, weaponId: string, but?: InventoryItem): number {
+    const out = loadedRows(this.getInventory(characterId), weaponId).filter((r) => but === undefined || ammoKey(r) !== ammoKey(but));
+    for (const row of out) this.addRounds(characterId, row, roundsOf(row), this.removeRounds(characterId, row, roundsOf(row)), {});
+    return out.length;
+  }
+
+  /**
+   * The Reload Action (Core PDF p.170-171): the magazine is filled with one ammunition, the one `itemId` is a row of, from everything
+   * the character has of it. Other rounds in it go back to the inventory; without `itemId` it is only emptied. The Action is the caller's.
+   */
+  reloadWeapon(characterId: string, weaponId: string, itemId: string | null): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const weapon = this.ownRow(characterId, weaponId);
+      if (!isWeapon(weapon)) throw new NotFoundError('Inventory item');
+      if (isDropped(parseJsonObject(weapon.item_data))) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
+      if (itemId === null) { // never asks the catalog, which may have changed
+        if (this.emptyMagazine(characterId, weaponId) === 0) throw new ConflictError(MAGAZINE_ERRORS.NOTHING_IN);
+        return { items: this.getInventory(characterId) };
+      }
+      const feed = this.feedOfRow(weapon);
+      if (!feed) throw new ConflictError(MAGAZINE_ERRORS.UNTRACKED);
+      if (feed.size === null) throw new ValidationError(MAGAZINE_ERRORS.NO_MAGAZINE);
+      const chosen = this.ownRow(characterId, itemId);
+      if (!this.fitsFeed(feed, chosen)) throw new ValidationError(MAGAZINE_ERRORS.WRONG_ITEM);
+      if (!this.isLooseRow(characterId, chosen)) throw new ConflictError(isFired(chosen.item_data) ? MAGAZINE_ERRORS.FIRED : MAGAZINE_ERRORS.LOADED);
+      this.emptyMagazine(characterId, weaponId, chosen);
+      const rows = this.getInventory(characterId);
+      let room = feed.size - loadedRows(rows, weaponId).reduce((sum, r) => sum + roundsOf(r), 0);
+      if (room <= 0) throw new ConflictError(MAGAZINE_ERRORS.FULL);
+      assertItemDataCap(JSON.stringify({ ...parseJsonObject(chosen.item_data), [IN_WEAPON_KEY]: weaponId }));
+      this.splitStack(characterId, weapon, weapon.equipped); // each weapon has its own magazine
+      for (const row of rows.filter((r) => ammoKey(r) === ammoKey(chosen) && this.fitsFeed(feed, r) && isLoose(r, rows))) {
+        const rounds = Math.min(room, roundsOf(row));
+        if (rounds === 0) break;
+        this.addRounds(characterId, row, rounds, this.removeRounds(characterId, row, rounds), { [IN_WEAPON_KEY]: weaponId });
+        room -= rounds;
+      }
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  /** The Basic Arrows that were shot are found again: the fight is over (p.175). */
+  gatherArrows(characterId: string): void {
+    this.db.getDatabase().transaction(() => {
+      for (const row of this.getInventory(characterId)) {
+        if (isFired(row.item_data) && roundsOf(row) > 0) this.addRounds(characterId, row, roundsOf(row), this.removeRounds(characterId, row, roundsOf(row)), {});
+      }
+    })();
   }
 
   /** #497: a grenade that can be thrown: bought as one, a live catalog row says so, and not loaded into an implant. */
   private isGrenade(characterId: string, row: InventoryItem): boolean {
     const data = parseJsonObject(row.item_data);
-    if (ownValue(data, 'ammo_type') !== 'grenade' || ownValue(data, 'rounds_per_unit') !== 1 || this.holderOf(characterId, row)) return false;
+    if (ownValue(data, 'ammo_type') !== 'grenade' || ownValue(data, 'rounds_per_unit') !== 1 || !this.isLooseRow(characterId, row)) return false;
     const hit = this.gameDataService.getItemByKey(row.item_key);
     const types = hit?.catalogCategory === 'ammunition' ? ownValue(hit.item, 'compatible_ammo_types') : undefined;
     return Array.isArray(types) && types.includes('grenade');
@@ -2364,6 +2510,23 @@ export class InventoryService {
     });
     const order = (l: { row: InventoryItem; usable: boolean }) => (l.row.item_category === 'ammunition' ? 1 : l.usable ? 0 : 2); // grenades never push a weapon in hand off the list
     listed.sort((a, b) => order(a) - order(b));
+    const all = this.getInventory(characterId);
+    const choices = new Map<string, AmmoChoice[]>(); // the same for every weapon that is fed the same
+    const fitting = (feed: Feed): AmmoChoice[] => {
+      const key = `${feed.type} ${feed.nonBasic}`;
+      if (!choices.has(key)) choices.set(key, ammoChoices(feed, all, this.ammoItem).map((c) => ({ ...c, name: InventoryService.weaponName(c.name) })));
+      return choices.get(key)!;
+    };
+    /** #522: what is in the weapon, and what could be. */
+    const magazine = (row: InventoryItem): Partial<InventoryWeaponStatus> => {
+      const feed = this.feedOfRow(row);
+      const inside = loadedRows(all, row.id);
+      const loaded = inside.length > 0 ? { loaded: InventoryService.weaponName(inside[0].item_name) } : {};
+      const rounds = { count: inside.reduce((sum, r) => sum + roundsOf(r), 0), size: feed?.size ?? null };
+      // Rounds in a weapon the catalog no longer gives a magazine can still be taken out
+      if (!feed || feed.size === null) return { ...(feed ? { arrows: fitting(feed) } : { untracked: true as const }), ...(rounds.count > 0 ? { rounds, ...loaded } : {}) };
+      return { rounds, loads: fitting(feed), ...loaded, ...(rounds.count === 0 ? { empty: true as const } : {}) };
+    };
     return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable }) => {
       const own = row.item_category === 'cyberware';
       const grenade = row.item_category === 'ammunition';
@@ -2384,6 +2547,7 @@ export class InventoryService {
         ...(coat !== null ? { coated_with: coat } : {}),
         ...(round ? { loaded: InventoryService.weaponName(round.item_name) } : round === null ? { empty: true as const, loads: this.loadsFor(characterId, implant!.rules.holds!) } : {}),
       };
+      if (!own && !grenade && facts.kind === 'ranged') Object.assign(out, magazine(row));
       const problem = usable ? InventoryService.gripProblem(grip, facts, implant) : null;
       if (problem !== null) out.hands_problem = problem;
       if (facts.damage !== undefined) out.damage = facts.damage;
@@ -2625,6 +2789,12 @@ export class InventoryService {
           const free = withoutKey(place.item_data!, IN_CYBERWARE_KEY);
           place.item_data = idOf.has(holder) ? JSON.stringify({ ...parseJsonObject(free), [IN_CYBERWARE_KEY]: idOf.get(holder) }) : free;
         }
+        const weapon = inWeapon(place.item_data);
+        if (weapon !== null) {
+          const free = withoutKey(place.item_data!, IN_WEAPON_KEY);
+          place.item_data = idOf.has(weapon) ? JSON.stringify({ ...parseJsonObject(free), [IN_WEAPON_KEY]: idOf.get(weapon) }) : free;
+        }
+        if (isFired(place.item_data)) place.item_data = withoutKey(place.item_data!, FIRED_KEY); // #522: a copy is in no fight
         if (isDropped(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, DROPPED_KEY); // #521
         if (coatedWith(place.item_data) !== null) place.item_data = withoutKey(place.item_data!, COATED_KEY);
         if (item.item_category === 'cyberware' && readShorted(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, SHORTED_KEY); // #555

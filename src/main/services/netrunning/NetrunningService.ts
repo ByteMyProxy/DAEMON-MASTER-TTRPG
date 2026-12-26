@@ -2497,6 +2497,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     await this.changeWorld(campaignId, (state) => {
       const settled = this.combatService.settleShorted(campaignId, state); // #555: an outage from before the fight ends with it too
       this.encounters.end(campaignId);
+      this.combatService.gatherArrows(campaignId);
       return settled;
     });
   }

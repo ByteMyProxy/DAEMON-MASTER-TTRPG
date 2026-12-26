@@ -6,17 +6,20 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { CyberpunkCharacter, CharacterWeapon } from '@shared/types/character';
 import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
-import { getWeaponByName, getCyberwareByName, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
+import { getWeaponByName, getCyberwareByName, getAmmunition, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
 import type { Weapon, Armor, Cyberware, NetrunnerProgram } from '@shared/types/gamedata';
 import { useCombatStore } from '@/state/combatStore';
 import { useCatalogStore } from '@/state/catalogStore';
 import { safeParseItemData, detailStatRows, detailDescription, armorSlotChoice } from './gearDetail';
+import { findCatalogByName } from '../create/compliance';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { heldIn } from '@shared/data/cyberweapon';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 import { isDropped } from '@shared/combat/aimedShot';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
+import { ammoChoices, feedOf, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
+import { MagazineLine } from '@/components/combat/MagazineLine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
 import { classifyDeckRow } from './deckView';
@@ -288,9 +291,30 @@ interface InventoryRowProps {
   onNavigate?: GearTabProps['onNavigate'];
 }
 
-/** #552: the implant a row is in; its link counts only while that implant is owned. */
+/** #552: the implant a row is in, or the weapon a round is in (#522); its link counts only while that is owned. */
 function useHolderName(item: InventoryItem): string | null {
-  return useInventoryStore((s) => s.items.find((i) => i.item_category === 'cyberware' && i.id === heldIn(item.item_data))?.item_name ?? null);
+  return useInventoryStore((s) => s.items.find((i) => (i.item_category === 'cyberware' && i.id === heldIn(item.item_data))
+    || (item.item_category === 'ammunition' && i.id === inWeapon(item.item_data)))?.item_name ?? null);
+}
+
+/** #522: a weapon's magazine as the server reads it; null for a row without one. */
+function useMagazine(item: InventoryItem, entry: unknown) {
+  const rows = useInventoryStore((s) => s.items);
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  return useMemo(() => {
+    if (effectiveCategory(item) !== 'weapon') return null;
+    const feed = feedOf(entry as Weapon | undefined);
+    const inside = loadedRows(rows, item.id);
+    if (!feed?.size && inside.length === 0) return null;
+    const ammunition = getAmmunition();
+    return {
+      rounds: { count: inside.reduce((sum, r) => sum + roundsOf(r), 0), size: feed?.size ?? null },
+      loaded: inside[0]?.item_name,
+      loads: !feed?.size ? [] : ammoChoices(feed, rows, (row) => (isUnpricedKey(row.item_key) ? undefined
+        : findCatalogByName(ammunition, row.item_name) as unknown as Record<string, unknown> | undefined)),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  }, [item, entry, rows, catalogVersion]);
 }
 
 function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
@@ -313,6 +337,8 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   const holder = useHolderName(item);
   const gmControlled = useGmControlledSheet(); // #557
   const onTheGround = !isEquipped && isDropped(parsed); // #521
+  const fired = isFired(item.item_data); // #522
+  const magazine = useMagazine(item, useCatalogEntry(effectiveCategory(item), item));
   return (
     <div>
       <div
@@ -328,9 +354,15 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
           {item.item_name}
           {isUnpricedKey(item.item_key) && <span className="ml-1.5 text-[10px] text-warning font-mono">(not in catalog)</span>}
           {parsed[GM_GRANTED_KEY] === true && <span className="ml-1.5 text-[10px] text-text-muted font-mono">(from the GM)</span>}
+          {fired && <span className="ml-1.5 text-[10px] text-warning font-mono">(shot: found again after the fight)</span>}
           {onTheGround && <span className="ml-1.5 text-[10px] text-warning font-mono">(on the ground)</span>}
         </span>
         <StatChips item={item} />
+        {magazine && (
+          <span className={`text-[10px] shrink-0 font-mono ${magazine.rounds.count === 0 ? 'text-warning' : 'text-text-muted'}`}>
+            {magazine.rounds.count}{magazine.rounds.size === null ? '' : `/${magazine.rounds.size}`}{magazine.loaded ? ` ${magazine.loaded}` : ' empty'}
+          </span>
+        )}
         <div className="flex items-center gap-1 shrink-0" onClick={e => e.stopPropagation()}>
           {showQty && (
             <span
@@ -413,7 +445,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
               </Button>
             )
           )}
-          {!isCyberware && holder === null && (
+          {!isCyberware && holder === null && !fired && (
             <Button
               variant="ghost"
               size="sm"
@@ -429,6 +461,11 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
           : <ChevronRight className="w-3 h-3 text-[#3a5a6a] shrink-0" />
         }
       </div>
+      {expanded && magazine && !onTheGround && (
+        <div className="mt-0.5 mx-1 px-3 py-1.5">
+          <MagazineLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} {...magazine} />
+        </div>
+      )}
       {expanded && <DetailPanel item={item} onNavigate={onNavigate} />}
     </div>
   );

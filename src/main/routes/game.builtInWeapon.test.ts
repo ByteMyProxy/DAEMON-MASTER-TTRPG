@@ -1,5 +1,6 @@
 // #553: built-in guns with one round, popup ranged weapons and popup shields through the real app and SQLite
 // (Core PDF p.113, p.116, p.170, p.183, p.345-346, p.361-367). Invented [EXAMPLE] data.
+import { loadGun } from '../services/inventory/__fixtures__/loadGun.js';
 import { postInstall } from '../services/inventory/__fixtures__/installAverage.js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
@@ -307,6 +308,7 @@ describe('a ranged weapon in a popup option', () => {
     ok(await s.of(limb, 'uninstall'));
     expect(await out()).toEqual([409, CYBERWEAPON_ERRORS.FIXED]);
     ok(await s.of(limb, 'install', { side: 'left' }));
+    loadGun(inventoryService, s.c, item);
     const f = await fight(s);
     expect((await f.shoot(item, dice(HIT, [3, 6], [3, 6]))).damage).toMatchObject({ raw_damage: 6 });
     ok(await post(`/api/game/encounter/${s.id}/end`));

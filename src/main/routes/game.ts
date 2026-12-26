@@ -279,7 +279,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const svc = (req as ServiceRequest).services;
     const {
       campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge,
-      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item,
+      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item, ammo_inventory_id,
     } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
@@ -292,6 +292,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const weaponInventoryId = weapon_inventory_id === undefined
       ? undefined
       : validateUuidField(weapon_inventory_id, 'weapon_inventory_id');
+    const arrowId = ammo_inventory_id === undefined ? undefined : validateUuidField(ammo_inventory_id, 'ammo_inventory_id'); // #522
     if (dv !== undefined) throw new ValidationError(RANGE_ERRORS.DV_FROM_TABLE); // #519
     const weaponName = optionalName(weapon_name, WEAPON_ERRORS.NAME);
     const area = location === undefined ? 'body' : validateOneOf(location, ATTACK_AREAS, AIM_ERRORS.AREA);
@@ -338,7 +339,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
-      location: area, heldItem: held_item as string | undefined, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId, luck, cyberarm: npcCyberarm,
+      location: area, heldItem: held_item as string | undefined, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId, arrowId, luck, cyberarm: npcCyberarm,
     });
     // #562: for a jacked-in character an attack is the Meat Action of the Turn
     const byPlayer = svc.encounterService.getActive(validCampaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
