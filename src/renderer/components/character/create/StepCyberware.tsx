@@ -27,7 +27,7 @@ import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { fitsLocation, limbKindOf, locationSlotSummary, type CyberwareLookup, type LimbKind } from '@shared/data/cyberwareInstall';
 import {
-  additions, blockCapacity, blockReasonText, borgwareBlockReason, buildStates, crossSlotsIn, naturalLimbBlocked, naturalLimbKey, naturalLimbOptions,
+  additions, blockCapacity, blockReasonText, borgwareBlockReason, buildStates, crossSlotsIn, foundationMissing, naturalLimbBlocked, naturalLimbKey, naturalLimbOptions,
   NATURAL_LIMB_FULL_TEXT, optionCost, optionsFor, placeable, rekeyIntoLimbOnAdd, rekeyNaturalOnRemove, usedSlotsIn,
   withoutSecondSpeedware,
 } from './cyberwareLimbs';
@@ -1042,7 +1042,8 @@ function CategoryPanel({
           </div>
           {categoryCatalog.map((item) => {
             const alreadyInstalled = installed.some((c) => c.name === item.name);
-            const reason = borgwareBlockReason(item, wizardState, lookup);
+            const reason = borgwareBlockReason(item, wizardState, lookup)
+              ?? (foundationMissing(item, slotHost(item) ?? '', allCyberware, lookup) ? 'needs' as const : null);
             return (
               <OptionRow
                 lookup={lookup}

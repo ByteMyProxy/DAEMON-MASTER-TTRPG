@@ -10,6 +10,8 @@ const lookup = makeCyberwareLookup([
   { name: 'Cybereye', foundational: true, slots_provided: 3, max_per_character: 2 },
   { name: 'Virtuality', requires: 'Cybereye', paired: true },
   { name: 'MicroOptics', requires: 'Cybereye' },
+  { name: 'Cyberarm', foundational: true, slots_provided: 4, max_per_character: 2 },
+  { name: '[EXAMPLE] Weave', requires: 'Cyberarm', description: '[EXAMPLE] Cyberlimb and installed options cannot be made inoperable by EMP bursts.' },
 ]);
 
 const cw = (id: string, item_name: string, slot: string | null, item_data = '{}', equipped = 1) => ({
@@ -49,6 +51,11 @@ describe('projectInventoryForGM destroyed / medical-grade (#293)', () => {
     expect(microL.inactive_reason).toBe('parent_not_working');
     const [loose] = projectInventoryForGM([cw('eye-x', 'Cybereye', null, '{"shorted":{}}', 0)], lookup);
     expect(loose).toEqual({ ...BASE, item_name: 'Cybereye', equipped: false, condition: 'shorted out' });
+  });
+
+  it('a shielded limb and what is in it are marked (#559)', () => {
+    const rows = projectInventoryForGM([cw('a', 'Cyberarm', 'left'), cw('b', '[EXAMPLE] Weave', 'left'), cw('c', 'Cyberarm', 'right')], lookup);
+    expect(rows.map((r) => r.emp_shielded)).toEqual([true, true, undefined]);
   });
 
   it('a medical-grade installed eye is working and labelled', () => {

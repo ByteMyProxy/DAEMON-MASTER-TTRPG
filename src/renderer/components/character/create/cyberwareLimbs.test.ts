@@ -244,3 +244,14 @@ it('an array adds its slots to the block it is in and takes none (#554)', () => 
   expect([blockCapacity(look, SUITE.name), blockCapacity(look, SUITE.name, [child]), optionCost(look, ARRAY.name)]).toEqual([3, 8, 0]);
   expect(optionsFor(SUITE.name, [SUITE, ARRAY], look)).toEqual([ARRAY]);
 });
+
+it('a piece without its foundation or its partner is a problem, a natural-limb piece is not (#559)', () => {
+  const SOLE = row({ name: '[EXAMPLE] Sticky Sole', requires: 'two Cyberlegs', paired: true, limb_type: 'leg' });
+  const look = makeCyberwareLookup([...CATALOG, SOLE]);
+  const problems = (...build: CharacterCyberware[]) => cyberwarePrereqProblems(stateWith(build), look);
+  const leg = (side: 'left' | 'right') => [cw(LEG.name, { location: side }), cw(SOLE.name, { installed_in: `Cyberleg:${side}` })];
+  expect(problems(...leg('left'), ...leg('right'))).toBe(0);
+  expect(problems(...leg('right'))).toBe(1);
+  expect(problems(cw(OPT_A.name, { installed_in: 'Cyberarm:left' }))).toBe(1);
+  expect(problems(cw(SPURS.name, { installed_in: 'natural-arm:left' }))).toBe(0);
+});

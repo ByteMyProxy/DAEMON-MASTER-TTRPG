@@ -3,7 +3,7 @@
  * rules (`CyberwareLookup`), so the wizard counts slots and hosts the way the server's install engine does.
  */
 import {
-  countByMeaning, fitsFoundation, foundationCapacity, hasSpeedware, limbKindOf, needsMet, optionSlotCost, readChosenCyberware,
+  countByMeaning, fitsFoundation, foundationCapacity, hasNoPlace, hasSpeedware, limbKindOf, needsMet, optionSlotCost, readChosenCyberware,
   type CyberwareLookup, type CyberwareState, type LimbKind,
 } from '@shared/data/cyberwareInstall';
 import { statMinimumsMet } from '@shared/data/bodyEffects';
@@ -154,12 +154,19 @@ export function crossSlotsIn(key: string, cyberware: readonly Entry[], lookup: C
   return buildStates(cyberware, lookup).reduce((sum, s) => sum + s.crossKeys.filter((k) => k === key).length, 0);
 }
 
-const unplaced = (cyberware: readonly Entry[], lookup: CyberwareLookup): number =>
-  buildStates(cyberware, lookup).filter((s) => s.inactiveReason === 'invalid_placement' || s.inactiveReason === 'cross_slot_missing').length;
+const unplaced = (cyberware: readonly Entry[], lookup: CyberwareLookup): CyberwareState[] =>
+  buildStates(cyberware, lookup).filter((s) => hasNoPlace(s) || s.inactiveReason === 'cross_slot_missing');
+
+/** The piece goes into a foundation that is not in the build (a Sensor Array without its Suite, #559). */
+export function foundationMissing(item: Cyberware, installedIn: string, cyberware: readonly Entry[], lookup: CyberwareLookup): boolean {
+  return buildStates([...cyberware, ...additions(item, installedIn, cyberware)], lookup).at(-1)?.inactiveReason === 'parent_missing';
+}
 
 /** True when the server would find a place for the added pieces without pushing another one out (#545). */
 export function placeable(cyberware: readonly Entry[], added: readonly CharacterCyberware[], lookup: CyberwareLookup): boolean {
-  return unplaced([...cyberware, ...added], lookup) <= unplaced(cyberware, lookup);
+  // A paired option may go into one side first (#545)
+  const lost = (build: readonly Entry[]) => unplaced(build, lookup).filter((s) => s.inactiveReason !== 'needs_pair').length;
+  return lost([...cyberware, ...added]) <= lost(cyberware);
 }
 
 /**
@@ -187,12 +194,12 @@ export function additions(item: Cyberware, installedIn: string, cyberware: reado
 
 /**
  * Number of placement/prerequisite problems in a build: each entry with a block reason, and each piece the server
- * would find no place for (a full natural limb, foundation, chip socket or body location, or a missing cross slot;
+ * would find no place for (a full natural limb, foundation, chip socket or body location, a missing foundation, partner or cross slot;
  * #704: a starting kit puts its options into a foundation the player had filled).
  */
 export function cyberwarePrereqProblems(state: WizardState, lookup: CyberwareLookup): number {
   const entries = (state.character.cyberware ?? []).filter(isEntry);
   let n = 0;
   for (const c of entries) if (borgwareBlockReason(c, state, lookup) !== null) n += 1;
-  return n + unplaced(entries, lookup);
+  return n + unplaced(entries, lookup).length;
 }

@@ -203,13 +203,28 @@ describe('InventoryService cyberware install (#288)', () => {
       cyberware: [
         { name: 'Cybereye', type: 'cyberoptics', humanity_cost: 7, active: true, location: 'left' },
         { name: 'Virtuality', type: 'cyberoptics', humanity_cost: 3, active: true, installed_in: 'Cybereye:left' },
+        { name: 'Cybereye', type: 'cyberoptics', humanity_cost: 7, active: true, location: 'right' },
+        { name: 'Virtuality', type: 'cyberoptics', humanity_cost: 3, active: true, installed_in: 'Cybereye:right' },
         { name: 'TeleOptics', type: 'cyberoptics', humanity_cost: 3, active: false, installed_in: 'Cybereye:left' },
       ],
     }));
     const rows = svc.getInventory(c);
-    const byName = (n: string) => rows.find(r => r.item_name === n)!;
+    const byName = (n: string) => rows.find(r => r.item_name === n && r.slot !== 'right')!;
     expect(byName('Cybereye')).toMatchObject({ equipped: 1, slot: 'left' });
     expect(byName('Virtuality')).toMatchObject({ equipped: 1, slot: 'left' });
     expect(byName('TeleOptics')).toMatchObject({ equipped: 0, slot: null });
+  });
+
+  it('seedFromCreation does not install a piece without its foundation or its partner (#559)', () => {
+    const c = insertCharacter();
+    svc.seedFromCreation(c, makeChar({
+      cyberware: [
+        { name: 'Cybereye', type: 'cyberoptics', humanity_cost: 7, active: true, location: 'left' },
+        { name: 'Virtuality', type: 'cyberoptics', humanity_cost: 3, active: true, installed_in: 'Cybereye:left' },
+        { name: 'TeleOptics', type: 'cyberoptics', humanity_cost: 3, active: true, installed_in: 'Cybereye:right' },
+      ],
+    }));
+    expect(svc.getInventory(c).filter(r => r.item_category === 'cyberware').map(r => [r.item_name, r.equipped, r.slot]).sort())
+      .toEqual([['Cybereye', 1, 'left'], ['TeleOptics', 0, null], ['Virtuality', 0, null]]);
   });
 });

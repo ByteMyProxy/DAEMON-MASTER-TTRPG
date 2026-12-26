@@ -16,10 +16,14 @@ const PIECES = {
   SENSE: cw('Signal Skin', 'User adds +3 to Signal Reading & Crate Hauling Skill Checks.'),
   HAND: cw('Steady Hand', 'User adds +1 to First Aid, Basic Tech, Cybertech, and Electronics/Security Tech Skills.'),
 };
+const LIMBS = [
+  { ...cw('Plain Arm', 'An arm.'), name: 'Cyberarm', type: 'cyberlimbs', foundational: true, slots_provided: 4, limb_type: 'arm' },
+  { ...cw('Gloss Covering', 'Very shiny. +2 to Signal Reading. This bonus only applies once .'), type: 'cyberlimbs', requires: 'Cyberarm', slot_cost: 0, limb_type: 'covering' },
+];
 const skill = (name: string, stat: string) => ({ name, stat, category: 'technique', description: 'A synthetic skill.' });
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
-    cyberware: [...SYNTHETIC_CORE.cyberware, ...Object.values(PIECES)],
+    cyberware: [...SYNTHETIC_CORE.cyberware.filter((c) => c.name !== 'Cyberarm'), ...Object.values(PIECES), ...LIMBS],
     skills: [...SYNTHETIC_CORE.skills, ...['First Aid', 'Basic Tech', 'Cybertech', 'Electronics/Security Tech', 'Paramedic'].map((n) => skill(n, 'TECH'))],
   } as never);
   gameDataService.reloadGameData();
@@ -61,6 +65,16 @@ describe('POST /roll', () => {
     expect(terms(await s.roll({ skill_name: 'signal reading', cyberware: [PIECES.EYES.name] }))).toEqual([term('SENSE'), term('EYES')]);
     expect(terms(await s.roll({ skill_name: 'Tide Tables' }))).toEqual([]);
     expect(terms(await s.roll({}))).toEqual([]);
+  });
+
+  it('a covering on two limbs adds its bonus once (#559)', async () => {
+    const s = await scene([]);
+    for (const { name } of LIMBS) for (const side of ['left', 'right']) {
+      const item = inventoryService.checkout(s.character, [{ itemKey: `cyberware:${name.toLowerCase()}`, quantity: 1 }], 'street').items[0].id;
+      const res = await post(`/api/inventory/${s.character}/cyberware/${item}/install`, { side });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    }
+    expect(terms(await s.roll({ skill_name: 'Signal Reading' }))).toEqual([{ source: 'cyberware', label: LIMBS[1].name, value: 2 }]);
   });
 
   it('a destroyed piece gives nothing, and a claim for it is refused before any Luck is spent', async () => {
