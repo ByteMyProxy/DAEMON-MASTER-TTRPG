@@ -44,7 +44,7 @@ export interface DamageBreakdown {
   kind?: HitKind;
   effective_sp?: number;        // SP used for this hit (half, rounded up, for melee / Martial Arts)
   multiplier?: number;          // 1, or 2 / 3 for an Aimed Shot to the head
-  bonus_damage?: number;        // 0 or 5 (Critical Injury bonus, never multiplied, never ablates)
+  bonus_damage?: number;        // 5 per Critical Injury of the hit: 0, 5 or 10 (#521); never multiplied, never ablates
   attack_kind?: AttackKind;   // attacks only
   /** Name of the inventory source that set the SP (#270); null without one or in world-state (legacy) mode. */
   armor_source?: string | null;
@@ -77,6 +77,10 @@ export interface CombatResult {
   hp_before: number;
   hp_after: number;
   critical_injury?: ActiveCriticalInjury;
+  /** #521: the leg an Aimed Shot broke. */
+  aimed_injury?: ActiveCriticalInjury;
+  /** #521: what the target lost hold of. */
+  dropped?: { name: string };
   death_save_required: boolean;
   weapon_jammed?: boolean;
   /** #470: the inventory row that holds the jam (a stacked row splits one jammed unit off). */
@@ -129,7 +133,7 @@ export interface CombatantArmor {
 
 /** #649: an NPC's weapon per armed attack kind. Only a Poor weapon can be jammed (Core PDF p.343). */
 export type NpcWeaponKind = Extract<AttackKind, 'ranged' | 'melee'>;
-export type NpcWeapons = Record<NpcWeaponKind, { quality: WeaponQuality; jammed: boolean }>;
+export type NpcWeapons = Record<NpcWeaponKind, { quality: WeaponQuality; jammed: boolean; /** #521: on the ground */ dropped?: true }>;
 
 /** One encounter combatant as the client sees it. The player row resolves live from the world-state character. */
 export interface CombatantView {
@@ -233,6 +237,8 @@ export interface ShieldSummary {
   /** #553: the option it is folded into, and whether it can come out of it (that works, and there is HP left). */
   held_in?: string;
   usable?: boolean;
+  /** #521: on the ground; picking it up takes an Action. */
+  dropped?: true;
 }
 
 /** One owned weapon row of the campaign character (#470): facts from the live catalog row, else its item_data. */
@@ -251,6 +257,8 @@ export interface InventoryWeaponStatus {
   quality: 'poor' | 'standard' | 'excellent';
   jammed: boolean;
   equipped: boolean;
+  /** #521: on the ground; picking it up takes an Action. */
+  dropped?: true;
   quantity: number;
   /** #497: a grenade to throw; never aimed. */
   grenade?: true;

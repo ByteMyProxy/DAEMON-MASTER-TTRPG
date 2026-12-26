@@ -17,6 +17,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { useCombatStore } from '@/state/combatStore';
 import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
+import { AIM_ERRORS } from '@shared/combat/aimedShot';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
 import type { Campaign } from '@shared/types/campaign';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
@@ -84,6 +85,13 @@ describe('a drone as the attacker', () => {
     expect(logged.mock.calls[0][1]).toContain('[EXAMPLE] walker → [EXAMPLE] guard with [EXAMPLE] Gun: HIT');
     expect(attackButton().disabled).toBe(true); // no attack is due any more
     expect(host.textContent).toContain(DEFENSE_ERRORS.NOT_READY);
+  });
+
+  it('a weapon that hits an area is never aimed (#521, FAQ)', async () => {
+    await show(drone({ weapons: [{ name: '[EXAMPLE] Rocket Tube with 2 Rockets', kind: 'ranged', ammo: 2 }] }), alone);
+    expect(host.textContent).toContain(AIM_ERRORS.AREA_ATTACK);
+    await show(drone(), alone);
+    expect(host.textContent).not.toContain(AIM_ERRORS.AREA_ATTACK);
   });
 
   it('is blocked with the reason while nobody controls it or it has nothing left', async () => {

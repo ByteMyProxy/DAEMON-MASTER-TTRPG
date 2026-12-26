@@ -1,6 +1,6 @@
 // #255: the synthetic Core catalog that tests use instead of the deleted RTG baseline JSONs.
 // Every row is invented. The only real names are the 12 ICE_TYPES Black ICE names (the type enum needs them) and
-// 'Cracked Skull' (CombatService's aimed-shot x3 rule matches it by name). Every row passes CATALOG_VALIDATORS
+// 'Cracked Skull' and 'Broken Leg' (CombatService finds both by name for Aimed Shots). Every row passes CATALOG_VALIDATORS
 // (syntheticCatalog.test.ts). Test-only: excluded from both tsconfigs and the Docker build context.
 import fs from 'fs';
 import path from 'path';
@@ -75,7 +75,8 @@ export const SYN_INJURY_BODY_4 = inj('body', 4, 'Punctured Lung', 'Paramedic DV1
 export const SYN_INJURY_BODY_5 = inj('body', 5, 'Cracked Ribcage', 'Paramedic DV13', 'Paramedic DV15 or Surgery DV13', 0);
 export const SYN_INJURY_BODY_6 = inj('body', 6, 'Snapped Forearm', 'Paramedic DV13', 'Paramedic DV15 or Surgery DV13', 0);
 export const SYN_INJURY_BODY_7 = inj('body', 7, 'Lodged Shrapnel', 'First Aid or Paramedic DV13', 'Quick Fix removes Injury Effect permanently', 0);
-export const SYN_INJURY_BODY_8 = inj('body', 8, 'Snapped Shin', 'Paramedic DV13', 'Paramedic DV15 or Surgery DV13', 0);
+/** Real name on purpose: an Aimed Shot at a leg gives this injury by its name (#521). */
+export const SYN_INJURY_BODY_8 = inj('body', 8, 'Broken Leg', 'Paramedic DV13', 'Paramedic DV15 or Surgery DV13', 0);
 export const SYN_INJURY_BODY_9 = inj('body', 9, 'Ripped Tendon', 'First Aid DV10', 'Quick Fix removes Injury Effect permanently', 0);
 export const SYN_INJURY_BODY_10 = inj('body', 10, 'Spine Trauma', 'Paramedic DV15', 'Surgery DV15', 1);
 export const SYN_INJURY_BODY_11 = inj('body', 11, 'Mashed Knuckles', 'First Aid DV10', 'First Aid or Paramedic DV13', 0);

@@ -1,6 +1,6 @@
 import type { CombatResult } from '@shared/types/combat';
 import { rangeText } from '@/lib/attackRange';
-import { ammoText, defenseLogText, poolBreakdown, resistText } from '@/pages/combatHelpers';
+import { aimedText, ammoText, defenseLogText, poolBreakdown, resistText } from '@/pages/combatHelpers';
 
 /** What the last attack did, die by die. */
 export function AttackOutcome({ result }: { result: CombatResult }) {
@@ -8,6 +8,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
   const resisted = resistText(result);
   const ammo = ammoText(result);
   const table = rangeText(result);
+  const aimed = aimedText(result);
   return (
     <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30" aria-live="polite">
       <div className={result.attack.hit ? 'text-neon-green font-semibold' : 'text-danger font-semibold'}>
@@ -52,6 +53,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
       {result.critical_injury && (
         <div className="text-warning">Critical: {result.critical_injury.name}</div>
       )}
+      {aimed && <div className="text-warning">{aimed}</div>}
       {result.death_save_required && (
         <div className="text-danger font-semibold">⚠ Death save required!</div>
       )}

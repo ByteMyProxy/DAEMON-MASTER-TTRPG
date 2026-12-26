@@ -10,6 +10,7 @@ import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS, usesRange } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
+import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, isUnarmed } from '../../shared/combat/closeCombat.js';
 import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { DISTANCE_ERROR, MAX_DISTANCE } from '../../shared/data/attackBonus.js';
@@ -278,7 +279,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const svc = (req as ServiceRequest).services;
     const {
       campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge,
-      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm,
+      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item,
     } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
@@ -293,7 +294,10 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       : validateUuidField(weapon_inventory_id, 'weapon_inventory_id');
     if (dv !== undefined) throw new ValidationError(RANGE_ERRORS.DV_FROM_TABLE); // #519
     const weaponName = optionalName(weapon_name, WEAPON_ERRORS.NAME);
-    const validLocation = validateLocation(location);
+    const area = location === undefined ? 'body' : validateOneOf(location, ATTACK_AREAS, AIM_ERRORS.AREA);
+    // #521: an NPC's weapon by its kind, or the player's inventory row; whose it is, the service checks
+    if (area !== 'held_item' && held_item !== undefined) throw new ValidationError(AIM_ERRORS.ITEM_ONLY);
+    if (area === 'held_item' && held_item !== 'ranged' && held_item !== 'melee' && !isValidUUID(held_item as string)) throw new ValidationError(AIM_ERRORS.ITEM_REQUIRED);
     const validKind: AttackKind = attack_kind === undefined
       ? 'ranged'
       : validateOneOf(attack_kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
@@ -334,7 +338,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
-      location: validLocation, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId, luck, cyberarm: npcCyberarm,
+      location: area, heldItem: held_item as string | undefined, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId, luck, cyberarm: npcCyberarm,
     });
     // #562: for a jacked-in character an attack is the Meat Action of the Turn
     const byPlayer = svc.encounterService.getActive(validCampaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
@@ -417,7 +421,7 @@ router.delete('/encounter/:campaignId/combatants/:combatantId', async (req: Requ
 });
 
 // #649: clear the jam of an NPC's ranged or melee weapon (an Action, no check). Body: exactly `attack_kind`.
-router.post('/encounter/:campaignId/combatants/:combatantId/clear-jam', async (req: Request, res: Response, next: NextFunction) => {
+for (const change of ['clear-jam', 'pick-up'] as const) router.post(`/encounter/:campaignId/combatants/:combatantId/${change}`, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
@@ -428,7 +432,7 @@ router.post('/encounter/:campaignId/combatants/:combatantId/clear-jam', async (r
     if ((kind !== 'ranged' && kind !== 'melee') || Object.keys(body).length !== 1) {
       throw new ValidationError('attack_kind must be ranged or melee');
     }
-    res.json(svc.encounterService.clearNpcJam(campaignId, combatantId, kind));
+    res.json(svc.encounterService[change === 'clear-jam' ? 'clearNpcJam' : 'pickUpNpcWeapon'](campaignId, combatantId, kind));
   } catch (error) { next(error); }
 });
 

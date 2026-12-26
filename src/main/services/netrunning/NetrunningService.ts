@@ -3474,22 +3474,26 @@ Every File and Control Node needs a reason to exist in this place.`;
     return answer;
   }
 
-  /** #553: loading or unloading a built-in gun is the Turn's Action (Core PDF p.170), in or out of a run; none when `act` is refused. */
-  async reload<T>(campaignId: string, act: () => T): Promise<T> {
+  /**
+   * An Action of the character that only changes the inventory, in or out of a run: loading or unloading a built-in gun (#553, Core PDF
+   * p.170), picking something up (#521, p.127). None when `act` is refused, or when `needed` says it is none after all.
+   */
+  async ownAction<T>(campaignId: string, act: () => T, log: string, needed: () => boolean = () => true): Promise<T> {
     await this.validateCampaign(campaignId);
     let answer: { result: T } | undefined;
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (stored) => this.db.getDatabase().transaction(() => {
-        const state = { ...stored, ...this.takeOwnMeatAction(campaignId, stored) };
+        const counts = needed();
+        const state = { ...stored, ...(counts ? this.takeOwnMeatAction(campaignId, stored) : {}) };
         answer = { result: act() };
-        if (state.netrun_state?.active) state.netrun_state = NetrunningService.meatTaken(this.getNetrun(state), 'RELOAD: a cyberweapon (Meat Action)');
+        if (counts && state.netrun_state?.active) state.netrun_state = NetrunningService.meatTaken(this.getNetrun(state), `${log} (Meat Action)`);
         return this.validateAndWrite(state);
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
     ));
-    if (!answer) throw new Error('Failed to reload');
+    if (!answer) throw new Error('Failed to take the Action');
     return answer.result;
   }
 

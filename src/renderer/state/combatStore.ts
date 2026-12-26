@@ -158,6 +158,7 @@ interface CombatState {
   removeNpc: (campaignId: string, id: string) => Promise<void>;
   /** #649: clear the jam of an NPC's weapon, then re-read the encounter. Rejects on a refusal (the caller shows it). */
   clearNpcJam: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
+  pickUpNpcWeapon: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
   /**
    * #655: a GM-entered hit on an NPC through the server's hit function (SP, ablation, injuries), then a re-read of the
    * encounter (skipped when another campaign became active meanwhile). Rejects on a refusal (the caller shows it).
@@ -307,6 +308,14 @@ export const useCombatStore = create<CombatState>((set, get) => {
   clearNpcJam: async (campaignId, id, kind) => {
     try {
       await apiClient.post(`${combatantPath(campaignId, id)}/clear-jam`, { attack_kind: kind });
+    } finally {
+      await get().fetchEncounter(campaignId);
+    }
+  },
+
+  pickUpNpcWeapon: async (campaignId, id, kind) => {
+    try {
+      await apiClient.post(`${combatantPath(campaignId, id)}/pick-up`, { attack_kind: kind });
     } finally {
       await get().fetchEncounter(campaignId);
     }

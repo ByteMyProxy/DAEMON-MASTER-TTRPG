@@ -62,6 +62,7 @@ import {
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { limbKindOf } from '../../../shared/data/cyberwarePrereqs.js';
+import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, canHold, handsFree, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { inventoryArmorPenalty, weaponRowFacts, wornArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import { CPR_STATS, WEAPON_ERRORS, type CprStat } from '../../../shared/combat/combatants.js';
@@ -550,6 +551,7 @@ export class InventoryService {
         throw new ValidationError('Uninstall cyberware before selling');
       }
       if (this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
+      if (isDropped(parseJsonObject(item.item_data))) throw new ValidationError(AIM_ERRORS.SALE); // #521
       // #553: an option that brought its own shield goes with a shield in it, or a bought and sold one would leave a free shield
       const inside = this.heldBy(characterId, item.id);
       const withShield = item.item_category === 'cyberware' && cameWith(item.item_data);
@@ -639,6 +641,8 @@ export class InventoryService {
       throw new ValidationError(DECK_ERRORS.USE_THE_TAB);
     }
 
+    if (equipped && isDropped(parseJsonObject(item.item_data))) item.item_data = withoutKey(item.item_data, DROPPED_KEY); // #521: picked up
+
     const unequipped: InventoryItem[] = [];
 
     if (equipped && shieldRow) {
@@ -655,8 +659,8 @@ export class InventoryService {
           unequipped.push({ ...existing, equipped: 0, slot: null });
         }
         this.db.getDatabase()
-          .prepare(`UPDATE character_inventory SET equipped = 1, slot = 'shield' WHERE id = ? AND character_id = ?`)
-          .run(inventoryId, characterId);
+          .prepare(`UPDATE character_inventory SET equipped = 1, slot = 'shield', item_data = ? WHERE id = ? AND character_id = ?`)
+          .run(item.item_data, inventoryId, characterId);
         return { equipped: { ...item, equipped: 1 as const, slot: 'shield' }, unequipped, ...this.handsWarning(characterId) };
       })();
     }
@@ -696,8 +700,8 @@ export class InventoryService {
         }
       }
       this.db.getDatabase()
-        .prepare('UPDATE character_inventory SET equipped = ?, slot = ? WHERE id = ? AND character_id = ?')
-        .run(equipped ? 1 : 0, equipped ? newSlot : null, inventoryId, characterId);
+        .prepare('UPDATE character_inventory SET equipped = ?, slot = ?, item_data = ? WHERE id = ? AND character_id = ?')
+        .run(equipped ? 1 : 0, equipped ? newSlot : null, item.item_data, inventoryId, characterId);
       return {
         equipped: { ...item, equipped: (equipped ? 1 : 0) as 0 | 1, slot: equipped ? newSlot : null },
         unequipped,
@@ -1115,7 +1119,7 @@ export class InventoryService {
       if (!this.fits(state.rules.holds, item)) {
         throw new ValidationError(CYBERWEAPON_ERRORS.WRONG_ITEM);
       }
-      const itemJson = JSON.stringify({ ...parseJsonObject(item.item_data), ...(round ? { rounds_per_unit: 1 } : {}), [IN_CYBERWARE_KEY]: holderId });
+      const itemJson = JSON.stringify({ ...parseJsonObject(withoutKey(item.item_data, DROPPED_KEY)), ...(round ? { rounds_per_unit: 1 } : {}), [IN_CYBERWARE_KEY]: holderId });
       assertItemDataCap(itemJson);
       if (inside) this.setItemData(characterId, inside.id, withoutKey(inside.item_data, IN_CYBERWARE_KEY));
       if (round) this.takeRound(characterId, item);
@@ -1889,6 +1893,7 @@ export class InventoryService {
       return {
         inventory_id: row.id, name: row.item_name, current: hp.current, max: hp.max, equipped: row.equipped === 1,
         ...(holder ? { held_in: InventoryService.weaponName(holder.name), usable: holder.working && !hp.destroyed } : {}),
+        ...(row.equipped !== 1 && isDropped(parseJsonObject(row.item_data)) ? { dropped: true as const } : {}),
       };
     });
   }
@@ -2240,11 +2245,41 @@ export class InventoryService {
     return { quality: 'standard', kind: 'thrown', skill: 'Athletics', ...(damage === undefined ? { damage_missing: true as const } : { damage }) };
   }
 
-  /** #497: one unit of the row leaves the hand; the rest of a stack stays equipped. Returns the thrown row as it is now. Inside the attack unit. */
+  /**
+   * #497: one unit of the row leaves the hand; the rest of a stack stays equipped. It lies somewhere until it is picked up (#521).
+   * Returns the row as it is now. Inside the attack unit.
+   */
   throwWeapon(characterId: string, row: InventoryItem): InventoryItem {
     this.splitStack(characterId, row, row.equipped);
     this.fold(characterId, row.id);
+    const itemJson = JSON.stringify({ ...parseJsonObject(row.item_data), [DROPPED_KEY]: true });
+    // Left out when it would not leave room for the jam of a Poor weapon
+    if (!exceedsItemDataCap(InventoryService.jammedItemJson({ item_data: itemJson }))) this.setItemData(characterId, row.id, itemJson);
     return this.ownRow(characterId, row.id);
+  }
+
+  /** #521: an equipped weapon or shield in a hand: nothing that is part of an arm, and no other row. */
+  private heldRow(characterId: string, id: string): InventoryItem | undefined {
+    const row = this.getInventory(characterId).find((r) => r.id === id);
+    return row && row.equipped === 1 && (isWeapon(row) || shieldRowHp(row) !== null) && !this.holderOf(characterId, row) ? row : undefined;
+  }
+
+  isHeld(characterId: string, id: string): boolean {
+    return this.heldRow(characterId, id) !== undefined;
+  }
+
+  /** #521: the item is shot out of the hand; its name. Inside the attack unit, which has just checked `isHeld`. */
+  dropHeld(characterId: string, id: string): string {
+    const row = this.heldRow(characterId, id);
+    if (!row) throw new ConflictError(AIM_ERRORS.NOT_HELD);
+    this.throwWeapon(characterId, row);
+    return InventoryService.weaponName(row.item_name);
+  }
+
+  /** #521: on the ground, so that taking it is an Action. */
+  isOnTheGround(characterId: string, id: string): boolean {
+    const row = this.getInventory(characterId).find((r) => r.id === id);
+    return row !== undefined && isDropped(parseJsonObject(row.item_data));
   }
 
   /** True when the row's item_data with `jammed: true` stays within the 4 KB cap. */
@@ -2343,6 +2378,7 @@ export class InventoryService {
         jammed: !own && InventoryService.isJammed(row.item_data),
         equipped: usable,
         quantity: row.quantity,
+        ...(!usable && isDropped(parseJsonObject(row.item_data)) ? { dropped: true as const } : {}),
         ...(grenade ? { grenade: true as const } : {}),
         ...(implant ? { cyberweapon: true as const } : {}),
         ...(coat !== null ? { coated_with: coat } : {}),
@@ -2589,6 +2625,7 @@ export class InventoryService {
           const free = withoutKey(place.item_data!, IN_CYBERWARE_KEY);
           place.item_data = idOf.has(holder) ? JSON.stringify({ ...parseJsonObject(free), [IN_CYBERWARE_KEY]: idOf.get(holder) }) : free;
         }
+        if (isDropped(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, DROPPED_KEY); // #521
         if (coatedWith(place.item_data) !== null) place.item_data = withoutKey(place.item_data!, COATED_KEY);
         if (item.item_category === 'cyberware' && readShorted(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, SHORTED_KEY); // #555
         insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);

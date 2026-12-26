@@ -1,5 +1,7 @@
 import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
+import { isDropped } from '../../../shared/combat/aimedShot.js';
+import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import {
   readCyberware, type CyberwareLookup, type CyberwareState, type InactiveReason,
@@ -26,6 +28,8 @@ interface GMInventoryItem {
   held_in?: string;
   /** The vial applied to a cyberweapon (#552). */
   coated_with?: string;
+  /** Shot out of the hand or thrown, and not picked up yet (#521). */
+  on_the_ground?: true;
 }
 
 type ProjectionRow = {
@@ -81,6 +85,7 @@ export function projectInventoryForGM(
     }
     const holder = states.get(heldIn(item_data) ?? '');
     if (holder) projected.held_in = holder.name;
+    if (equipped !== 1 && isDropped(parseJsonObject(item_data))) projected.on_the_ground = true;
     const hp = shieldRowHp({ item_category, item_data });
     if (hp) projected.shield_hp = { current: hp.current, max: hp.max };
     return projected;

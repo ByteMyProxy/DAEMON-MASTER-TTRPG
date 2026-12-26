@@ -141,17 +141,17 @@ function readWeapons(json: unknown): NpcWeapons {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { quality: 'standard', jammed: false };
     const stored = ownValue(raw, 'quality');
     const quality = WEAPON_QUALITIES.find((q) => q === stored) ?? 'standard';
-    return { quality, jammed: quality === 'poor' && ownValue(raw, 'jammed') === true };
+    return { quality, jammed: quality === 'poor' && ownValue(raw, 'jammed') === true, ...(ownValue(raw, 'dropped') === true ? { dropped: true as const } : {}) };
   };
   return { ranged: read('ranged'), melee: read('melee') };
 }
 
-/** Weapons after an input: a given kind takes its quality, and a changed quality (another weapon) clears that jam. */
+/** Weapons after an input: a given kind takes its quality, and a changed quality (another weapon) clears that jam. Named for one on the ground (#521), it is another weapon too. */
 function mergeWeapons(stored: NpcWeapons, input: Partial<Record<NpcWeaponKind, WeaponQuality>> | undefined): NpcWeapons {
   const out: NpcWeapons = { ranged: { ...stored.ranged }, melee: { ...stored.melee } };
   for (const kind of WEAPON_KINDS) {
     const quality = input?.[kind];
-    if (quality !== undefined && quality !== out[kind].quality) out[kind] = { quality, jammed: false };
+    if (quality !== undefined && (quality !== out[kind].quality || out[kind].dropped)) out[kind] = { quality, jammed: false };
   }
   return out;
 }
@@ -616,7 +616,14 @@ export class EncounterService {
   markNpcJammed(campaignId: string, encounterId: string, id: string, kind: NpcWeaponKind): void {
     const row = this.combatantRow(campaignId, encounterId, id);
     if (!row) throw new NotFoundError('Combatant');
-    this.writeJam(row, kind, true);
+    this.writeWeapon(row, kind, { jammed: true });
+  }
+
+  /** #521: the weapon of this kind is shot out of the NPC's hand. Synchronous, inside the attack's atomic unit. */
+  markNpcDropped(campaignId: string, encounterId: string, id: string, kind: NpcWeaponKind): void {
+    const row = this.combatantRow(campaignId, encounterId, id);
+    if (!row) throw new NotFoundError('Combatant');
+    this.writeWeapon(row, kind, { dropped: true });
   }
 
   /**
@@ -645,24 +652,37 @@ export class EncounterService {
 
   /** #649: clear the jam of an NPC's weapon (their Action, no check; the turn is not advanced). Player row -> 409. */
   clearNpcJam(campaignId: string, id: string, kind: NpcWeaponKind): { combatant: CombatantView; was_jammed: boolean } {
+    const { combatant, was } = this.restoreNpcWeapon(campaignId, id, kind, 'jammed');
+    return { combatant, was_jammed: was };
+  }
+
+  /** #521: the NPC picks its weapon up, their Action (Core PDF p.127). Player row -> 409. */
+  pickUpNpcWeapon(campaignId: string, id: string, kind: NpcWeaponKind): { combatant: CombatantView; was_dropped: boolean } {
+    const { combatant, was } = this.restoreNpcWeapon(campaignId, id, kind, 'dropped');
+    return { combatant, was_dropped: was };
+  }
+
+  private restoreNpcWeapon(campaignId: string, id: string, kind: NpcWeaponKind, what: 'jammed' | 'dropped'): { combatant: CombatantView; was: boolean } {
     return this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
       if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
-      const wasJammed = readWeapons(row.weapons)[kind].jammed;
-      if (wasJammed) {
+      const was = readWeapons(row.weapons)[kind][what] === true;
+      if (was) {
         const round = this.requireTurnState(campaignId).round;
         if (actionNow(readTurnAction(row.turn_action), round) !== null) throw new ConflictError(ATTACK_ERRORS.USED);
-        this.writeJam(row, kind, false);
+        this.writeWeapon(row, kind, { [what]: false });
         if (round !== null) this.writeAction(row, OTHER_ACTION(round));
       }
-      return { combatant: this.getCombatant(campaignId, row.encounter_id, row.id), was_jammed: wasJammed };
+      return { combatant: this.getCombatant(campaignId, row.encounter_id, row.id), was };
     })();
   }
 
   /** `row` must come from a campaign-scoped read in the caller's transaction (`combatantRow`, `requireCombatantRow`). */
-  private writeJam(row: CombatantRow, kind: NpcWeaponKind, jammed: boolean): void {
+  private writeWeapon(row: CombatantRow, kind: NpcWeaponKind, change: { jammed?: boolean; dropped?: boolean }): void {
     const weapons = readWeapons(row.weapons);
-    weapons[kind].jammed = jammed;
+    if (change.jammed !== undefined) weapons[kind].jammed = change.jammed;
+    if (change.dropped) weapons[kind].dropped = true;
+    else if (change.dropped === false) delete weapons[kind].dropped;
     this.db.prepare("UPDATE encounter_combatants SET weapons = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'")
       .run(JSON.stringify(weapons), row.id, row.encounter_id);
   }

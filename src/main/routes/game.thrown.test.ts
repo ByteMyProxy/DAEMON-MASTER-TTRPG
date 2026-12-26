@@ -6,6 +6,7 @@ import { app, campaignManager, combatService, db, gameDataService, inventoryServ
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_RANGE_TABLE, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { NETRUN_ERRORS } from '../../shared/netrunning/rules.js';
+import { AIM_ERRORS } from '../../shared/combat/aimedShot.js';
 import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
 import type { CombatResult, CombatStatus, EncounterView } from '../../shared/types/combat.js';
@@ -133,7 +134,7 @@ describe('a thrown grenade', () => {
     const s = await scene();
     const g = s.grenade('Plain', 2);
     expect((await s.status()).weapons).toMatchObject([{ inventory_id: g, name: 'Plain Ammunition (grenade)', kind: 'thrown', damage: '3d6', grenade: true, equipped: true, quantity: 2 }]);
-    await expect(s.toss(g, [], { location: 'head' })).rejects.toThrow(WEAPON_ERRORS.GRENADE_AIMED);
+    await expect(s.toss(g, [], { location: 'head' })).rejects.toThrow(AIM_ERRORS.AREA_ATTACK);
     expect(await s.toss(g, [5, 4, 4, 4])).toMatchObject({ attack: { stat: 7, skill: 4 }, ammo: { name: 'Plain Ammunition' }, thrown: true, damage: { raw_damage: 12 } });
     expect(s.rows()).toMatchObject([{ id: g, quantity: 1 }]);
     expect(await s.toss(g, [2], { distance: 25 })).toMatchObject({ attack: { hit: false }, ammo: { name: 'Plain Ammunition' } });

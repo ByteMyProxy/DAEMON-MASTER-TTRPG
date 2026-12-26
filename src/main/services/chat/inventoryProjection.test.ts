@@ -86,3 +86,8 @@ describe('projectInventoryForGM cyberware (#288)', () => {
     expect(unpriced).toEqual([{ item_name: 'Virtuality', item_category: 'cyberware', quantity: 1, equipped: true }]);
   });
 });
+
+it('the GM reads what lies on the ground, and only while it does (#521)', () => {
+  const blade = { item_name: '[EXAMPLE] Blade', item_category: 'weapons', item_data: '{"dropped":true}' };
+  expect(projectInventoryForGM([row(blade), row({ ...blade, equipped: 1 })], noCyberware).map((p) => p.on_the_ground)).toEqual([true, undefined]);
+});

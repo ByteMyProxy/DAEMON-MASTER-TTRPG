@@ -48,6 +48,7 @@ import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
 import { formatModifiers } from '@shared/dice/modifiers';
 import type { RequestTerm } from '@shared/dice/modifiers';
+import { AIM_ERRORS, ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { CLOSE_ERRORS, isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import { ATTACK_KINDS, STABILIZE_SKILLS, npcWeaponKind, usesRange } from '@shared/combat/rules';
 import { throwRow } from '@shared/combat/rangeTable';
@@ -64,9 +65,9 @@ import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/characte
 import {
   ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackBonusLine, attackKindOptions,
   ammoText, attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
-  getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
+  AREA_LABELS, aimEffect, aimText, aimedText, getWoundBadge, heldItems, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
   npcAttackLine, npcWeaponFor, replacedText, replacementBody, rollInitiativeBlocker,
-  stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
+  stabilizeDvFor, treatableChoices, treatableInjury, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
 import { DAMAGE_AMOUNT_ERROR, damageRequestBody, damageResultText, parseDamageAmount } from '@/lib/damageText';
@@ -183,7 +184,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [range, setRange] = useState<{ of: string; choice: RangeChoice }>({ of: '', choice: NO_RANGE });
   // #519: the catalog weapon of each NPC, by row and kind; none = its dice and skill are typed in
   const [npcWeapons, setNpcWeapons] = useState<ReadonlyMap<string, string>>(new Map());
-  const [aimedAt, setLocation] = useState<'head' | 'body'>('body');
+  const [aimedAt, setLocation] = useState<AttackArea>('body');
+  const [heldChoice, setHeldChoice] = useState('');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [luck, setLuck] = useLuckPoints(campaignId);
   const own = useCampaignCharacter(campaignId);
@@ -198,6 +200,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [reach, setReach] = useState({ of: '', ok: true });
   const [npcArms, setNpcArms] = useState<ReadonlySet<string>>(new Set());
   const clearNpcJam = useCombatStore((s) => s.clearNpcJam);
+  const pickUpNpcWeapon = useCombatStore((s) => s.pickUpNpcWeapon);
+  const setEquipped = useInventoryStore((s) => s.setEquipped);
   const defenses = useNetrunningStore((s) => s.defenses);
 
   // Attacker and target: non-defeated encounter rows; the attacker defaults to the player, the target per defaultTarget
@@ -232,7 +236,6 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   // Default (and fallback when the weapon changes): the selected weapon's own kind, else unarmed Brawling
   const defaultKind = isPlayerAttacker && !hasWeapon ? 'brawling' : kindOptions[0];
   const activeKind: AttackKind = kind !== '' && kindOptions.includes(kind) ? kind : defaultKind;
-  const location = grenade && activeKind === 'thrown' ? 'body' : aimedAt; // #497: a grenade is never aimed
   const usesBody = isUnarmed(activeKind);
   const npcKey = `${attacker?.id ?? ''}/${activeKind}`;
   const npcChoices = isPlayerAttacker ? [] : namedWeapons(catalogWeapons, activeKind);
@@ -270,12 +273,18 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const rangeOf = `${pair}/${thrown}/${invWeapon?.inventory_id ?? legacyWeapon?.name ?? npcWeapon?.name ?? ''}`;
   const rangeChoice = range.of === rangeOf ? range.choice : NO_RANGE;
   const shot = rangeView(rows, thrown ? rows.map((r) => r.weapon) : isPlayerAttacker ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [], rangeChoice, attackBonuses);
+  // #521: an area attack is never aimed (FAQ), and a drone has no legs or hands
+  const areaAttack = (grenade && thrown) || (shot.row !== undefined && isAreaWeapon(activeKind, shot.row.weapon));
+  const areas = areaAttack ? (['body'] as const) : target && target.defense_spot !== null ? (['body', 'head'] as const) : ATTACK_AREAS;
+  const location: AttackArea = areas.find((a) => a === aimedAt) ?? 'body';
+  const held = heldItems(target, status);
+  const heldItem = held.find((i) => i.value === heldChoice) ?? held[0];
   const distance = ranged && shot.band ? rangeDistance(shot, rangeChoice) : undefined;
   const bonusLine = attackBonusLine(attackBonuses, {
-    kind: activeKind, aimed: location === 'head',
+    kind: activeKind, aimed: isAimed(location),
     distance: shot.asksExact && rangeChoice.exact.trim() === '' ? undefined : distance?.ok ? distance.distance : 0,
   });
-  const action = attacker ? actionLine(attacker, encounter?.round ?? null, { kind: activeKind, rof: weaponFacts?.rof, aimed: location === 'head' }) : { text: '', blocked: false };
+  const action = attacker ? actionLine(attacker, encounter?.round ?? null, { kind: activeKind, rof: weaponFacts?.rof, aimed: isAimed(location) }) : { text: '', blocked: false };
   const statName = attackStatName(activeKind);
   // #470/#649: the STAT as the server will use it (worst armor penalty applied)
   const npcBaseStat = attacker?.stats[statName];
@@ -288,16 +297,18 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     ? weaponFacts?.damage ?? (rowDamageMissing ? damageText.trim() : '')
     : damageText.trim();
   const attackLabel = npcWeapon && !usesBody ? npcWeapon.name : isPlayerAttacker && !usesBody ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
-  const crackedSkull = hasActiveCrackedSkull(target?.critical_injuries ?? []);
   // #582, #583: a drone or a fixed weapon attacks with its own weapons only
   const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.weapons !== undefined);
   const canDodge = usesRange(activeKind) && target !== undefined && targetDodges(target, live, defenses);
   const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
   // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
   const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcWeaponFor(attacker, activeKind)?.jammed === true;
+  // #521: on the ground: the NPC's weapon of this kind, or what the player lost hold of or threw
+  const npcDropped = !isPlayerAttacker && npcWeaponFor(attacker, activeKind)?.dropped === true;
+  const onTheGround = isPlayerAttacker && status?.inventory_character_id ? (status.weapons ?? []).filter((w) => w.dropped) : [];
   const empty = isPlayerAttacker && !usesBody && invWeapon?.empty === true; // #553
   const handsProblem = isPlayerAttacker && !usesBody ? invWeapon?.hands_problem : undefined; // #520
-  const stopped = missingWeapon || jammed || empty || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
+  const stopped = missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
@@ -357,6 +368,22 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     }
   };
 
+  const pickUp = async (inventoryId?: string) => {
+    const characterId = status?.inventory_character_id;
+    const which = npcWeaponKind(activeKind);
+    setError(null);
+    setLoading(true);
+    try {
+      if (inventoryId !== undefined && characterId) await setEquipped(characterId, inventoryId, true);
+      else if (attacker && which !== null) await pickUpNpcWeapon(campaignId, attacker.id, which);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Picking it up failed');
+    } finally {
+      await onAttacked().catch(() => undefined);
+      setLoading(false);
+    }
+  };
+
   const handleAttack = async () => {
     if (!attacker || !target || stopped) return;
     if (needsSkillChoice && chosenSkill === '') return;
@@ -381,7 +408,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     try {
       const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
-        location, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge: canDodge && dodge,
+        location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge: canDodge && dodge,
         cyberarm: npcArm, distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
         modifiers: built.terms, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
       }));
@@ -396,10 +423,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       const table = rangeText(result);
       setLastResult(
         result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await onAttacked();
-      if (result.ammo || result.thrown) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, the weapon is not in hand
+      if (result.ammo || result.thrown || result.dropped) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Attack failed');
       // A refusal (e.g. a jam or an unequip elsewhere) may mean the weapon list changed
@@ -527,16 +554,26 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           )}
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="attack-location-label">Location</label>
-            <Select value={location} onValueChange={(v) => setLocation(v as 'head' | 'body')}>
+            <Select value={location} onValueChange={(v) => setLocation(v as AttackArea)}>
               <SelectTrigger aria-labelledby="attack-location-label">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="body">Body</SelectItem>
-                {!(grenade && thrown) && <SelectItem value="head">Head (Aimed Shot, -8)</SelectItem>}
+                {areas.map((a) => <SelectItem key={a} value={a}>{AREA_LABELS[a]}{isAimed(a) ? ' (Aimed Shot, -8)' : ''}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
+          {location === 'held_item' && heldItem && (
+            <div className="space-y-1">
+              <label className="text-xs text-muted-foreground" id="attack-held-label">Item</label>
+              <Select value={heldItem.value} onValueChange={setHeldChoice}>
+                <SelectTrigger aria-labelledby="attack-held-label"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {held.map((i) => <SelectItem key={i.value} value={i.value}>{i.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         {ranged && rows.length === 0 && (
           <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, rows)} label="range table" />
@@ -576,12 +613,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         {isPlayerAttacker && needsSkillChoice && (
           <p className="text-xs text-warning" role="status">{weaponSkillNotice(legacyWeapon?.listed === true)}</p>
         )}
-        {location === 'head' && (
-          <p className="text-xs text-muted-foreground">
-            Aimed Shot: -8 to hit, single shot only. Damage through head SP is doubled
-            {crackedSkull ? ' (tripled: the target has an active Cracked Skull).' : '; an active Cracked Skull makes it x3.'}
-          </p>
-        )}
+        {isAimed(location) && <p className="text-xs text-muted-foreground">Aimed Shot: -8 to hit, a whole Action. {aimEffect(location, target)}</p>}
+        {areaAttack && <p className="text-xs text-muted-foreground">{AIM_ERRORS.AREA_ATTACK}.</p>}
+        {location === 'held_item' && !heldItem && <p className="text-xs text-warning" role="status">The target holds nothing to aim at.</p>}
         {!usesRange(activeKind) && (
           <p className="text-xs text-muted-foreground">The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>
         )}
@@ -607,6 +641,19 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
             <Button variant="outline" size="sm" onClick={handleClearJam} disabled={loading || gmControlled}>Clear Jam (Action)</Button>
           </div>
         )}
+
+        {npcDropped && (
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-warning" role="status">The weapon is on the ground.</span>
+            <Button variant="outline" size="sm" onClick={() => void pickUp()} disabled={loading}>Pick it up (Action)</Button>
+          </div>
+        )}
+        {onTheGround.map((w) => (
+          <div key={w.inventory_id} className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-warning" role="status">{w.name} is on the ground.</span>
+            <Button variant="outline" size="sm" onClick={() => void pickUp(w.inventory_id)} disabled={loading || gmControlled}>Pick it up (Action)</Button>
+          </div>
+        ))}
 
         <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || !target || stopped || action.blocked || (ranged && !shot.band) || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
@@ -664,6 +711,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       setShieldError(err instanceof Error ? err.message : 'Failed');
     } finally {
       await fetchStatus(campaignId);
+      await useCombatStore.getState().fetchEncounter(campaignId); // picking one up takes the Action (#521)
       setShieldBusy(false);
     }
   };
@@ -756,8 +804,8 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
   };
 
   // Treatable = not permanently treated (active or quick-fixed)
-  const treatableInjuries = status?.critical_injuries.filter((i) => !i.treated && !i.until) ?? [];
-  const injury = treatableInjuries.find((i) => injuryKey(i) === selectedInjury);
+  const treatable = treatableChoices(status?.critical_injuries ?? []);
+  const injury = treatableInjury(status?.critical_injuries ?? [], selectedInjury, treatKind);
   const choice = injury ? treatmentChoice(injury, treatKind, injuryCatalog) : null;
   const treatOptions = choice?.ok ? choice.options : [];
   const activeTreatSkill = treatOptions.some((o) => o.skill === treatSkill) ? treatSkill : treatOptions[0]?.skill ?? '';
@@ -904,7 +952,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
           <CardContent className="p-4 space-y-2">
             {shields.map((s) => (
               <div key={s.inventory_id} className="flex items-center gap-2 text-sm">
-                <span className="flex-1 truncate">{s.name}{s.held_in && !s.equipped ? ` (folded into the ${s.held_in})` : ''}</span>
+                <span className="flex-1 truncate">{s.name}{s.held_in && !s.equipped ? ` (folded into the ${s.held_in})` : ''}{s.dropped ? ' (on the ground)' : ''}</span>
                 <span className={`font-mono text-xs ${s.current === 0 ? 'text-danger' : 'text-muted-foreground'}`}>
                   HP {s.current}/{s.max}{s.current === 0 ? ' destroyed' : ''}
                 </span>
@@ -914,7 +962,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                   disabled={shieldBusy || status?.gm_controlled === true || (!s.equipped && s.usable === false)}
                   onClick={() => void handleShieldEquip(s.inventory_id, !s.equipped)}
                 >
-                  {s.equipped ? 'Drop' : 'Equip'}
+                  {s.equipped ? 'Drop' : s.dropped ? 'Pick up (Action)' : 'Equip'}
                 </Button>
               </div>
             ))}
@@ -994,7 +1042,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
             </TabsContent>
 
             <TabsContent value="treat" className="space-y-2">
-              {treatableInjuries.length === 0 ? (
+              {treatable.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No untreated injuries.</p>
               ) : (
                 <>
@@ -1004,11 +1052,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                         <SelectValue placeholder="Select injury" />
                       </SelectTrigger>
                       <SelectContent>
-                        {treatableInjuries.map((i) => (
-                          <SelectItem key={injuryKey(i)} value={injuryKey(i)}>
-                            {i.name} ({i.body_part}{i.quick_fixed ? ', quick-fixed' : ''})
-                          </SelectItem>
-                        ))}
+                        {treatable.map((i) => <SelectItem key={i.key} value={i.key}>{i.label}</SelectItem>)}
                       </SelectContent>
                     </Select>
                     <Select value={treatKind} onValueChange={(v) => { setTreatKind(v as TreatmentKind); setTreatSkill(''); }}>
@@ -1731,10 +1775,10 @@ export function CombatPage() {
               <p className="text-xs text-muted-foreground uppercase tracking-wider">
                 Critical Injuries
               </p>
-              {status.critical_injuries.map((inj) => {
+              {status.critical_injuries.map((inj, index) => {
                 const injStatus = injuryStatus(inj);
                 return (
-                  <div key={injuryKey(inj)} className="text-sm space-y-0.5">
+                  <div key={`${injuryKey(inj)}:${index}`} className="text-sm space-y-0.5">
                     <div className="flex items-center gap-2">
                       <span className={injStatus === 'active' ? 'text-danger' : 'text-muted-foreground line-through'}>
                         {inj.name}

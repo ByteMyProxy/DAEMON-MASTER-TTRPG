@@ -59,7 +59,6 @@ export const WEAPON_ERRORS = {
   JAM_TOO_LARGE: 'Weapon data too large to record a jam',
   CHANGED: 'Weapon changed during the attack',
   NOT_THROWN: 'A weapon in an implant cannot be thrown',
-  GRENADE_AIMED: 'A grenade cannot be aimed at a location',
   NAME: 'weapon_name must name a weapon of the catalog',
   NAME_AND_ROW: 'An inventory weapon needs no weapon_name',
 } as const;

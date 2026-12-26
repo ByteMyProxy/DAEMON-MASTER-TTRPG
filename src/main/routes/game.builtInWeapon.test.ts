@@ -332,6 +332,7 @@ describe('a shield in a popup option', () => {
     ok(await s.equip(s.shield));
     ok(await post('/api/game/damage', { campaign_id: s.id, amount: 4, location: 'body', interpose_shield: true }));
     expect((await s.status()).shields).toMatchObject([{ current: 2, equipped: true }]);
+    expect(inventoryService.isHeld(s.c, s.shield)).toBe(false); // part of the arm: never shot out of a hand (#521)
     ok(await s.of(s.limb, 'destroy'));
     expect((await s.status()).shields).toMatchObject([{ equipped: false, usable: false }]);
     expect(await said(s.equip(s.shield))).toEqual([409, CYBERWEAPON_ERRORS.NOT_WORKING]);

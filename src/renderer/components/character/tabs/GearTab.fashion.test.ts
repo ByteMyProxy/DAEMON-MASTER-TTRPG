@@ -38,7 +38,7 @@ it('an equip warns about hands and reads the combat status of this character aga
   const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
   await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
   const equip = () => act(async () => { [...container.querySelectorAll('button')].find((b) => /equip/i.test(b.textContent ?? '') || /equip/i.test(b.title))!.click(); });
-  useCombatStore.setState({ status: { inventory_character_id: 'someone else' }, statusFor: 'camp', fetchStatus } as never);
+  useCombatStore.setState({ status: { inventory_character_id: 'someone else' }, statusFor: 'camp', fetchStatus, fetchEncounter: async () => undefined } as never);
   await equip();
   expect(setEquipped).toHaveBeenCalledWith('c', '1', true, undefined);
   expect(container.textContent).toContain(TWO_HANDED_WARNING);
@@ -46,4 +46,19 @@ it('an equip warns about hands and reads the combat status of this character aga
   useCombatStore.setState({ status: { inventory_character_id: 'c' } } as never);
   await equip();
   expect(fetchStatus).toHaveBeenCalledWith('camp');
+});
+
+it('what lies on the ground is picked up here; without an Action left the reason is shown (#521)', async () => {
+  const setEquipped = vi.fn(async () => { throw new Error('No Action left'); });
+  const [fetchStatus, fetchEncounter] = [vi.fn(async () => undefined), vi.fn(async () => undefined)];
+  const row = { character_id: 'c', item_data: '{"dropped":true}', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, quantity: 1, purchase_price: null };
+  useInventoryStore.setState({ items: [{ ...row, id: '1', item_key: 'weapons:[EXAMPLE] pole', item_name: '[EXAMPLE] Pole', item_category: 'weapons' }], fetchInventory: async () => {}, setEquipped } as never);
+  useCombatStore.setState({ status: { inventory_character_id: 'c' }, statusFor: 'camp', fetchStatus, fetchEncounter } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  expect(container.textContent).toContain('(on the ground)');
+  await act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent === 'Pick up')!.click(); });
+  expect(setEquipped).toHaveBeenCalledWith('c', '1', true, undefined);
+  expect(container.textContent).toContain('No Action left');
+  expect(fetchEncounter).toHaveBeenCalledWith('camp');
 });
