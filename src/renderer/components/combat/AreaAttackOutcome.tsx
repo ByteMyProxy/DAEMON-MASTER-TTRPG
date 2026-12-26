@@ -4,7 +4,7 @@ import { areaRollText, areaTargetText } from '@/lib/fireModes';
 
 /** #271: what an area attack did: one roll, one damage, a line for everybody in it. */
 export function AreaAttackOutcome({ result }: { result: AreaAttackResult }) {
-  const ammo = ammoText({ ammo: result.ammo });
+  const ammo = ammoText({ ammo: result.ammo, thrown: result.ammo && result.thrown });
   return (
     <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30" aria-live="polite">
       <div className={result.attack.hit ? 'text-neon-green font-semibold' : 'text-danger font-semibold'}>{areaRollText(result)}</div>

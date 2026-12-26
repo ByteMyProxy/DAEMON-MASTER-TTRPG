@@ -193,6 +193,9 @@ export class DatabaseService {
     if (currentVersion < 51) {
       this.migrateToV51();
     }
+    if (currentVersion < 52) {
+      this.migrateToV52();
+    }
   }
 
   private migrateToV14(): void {
@@ -1631,6 +1634,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'take_cover')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN take_cover INTEGER NOT NULL DEFAULT 0');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(51);
+    })();
+  }
+
+  /** #524: a blast that missed and has not landed yet (`readBlast`); NULL = none. */
+  private migrateToV52(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'blast')) this.db.exec('ALTER TABLE encounters ADD COLUMN blast TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(52);
     })();
   }
 

@@ -8,6 +8,7 @@ import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_INJURIES_BODY, SYN_INJURIES_HEAD, SYN_RANGE_TABLE, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { NETRUN_ERRORS } from '../../shared/netrunning/rules.js';
 import { AIM_ERRORS } from '../../shared/combat/aimedShot.js';
+import { FIRE_ERRORS } from '../../shared/combat/fireModes.js';
 import { ATTACK_ERRORS } from '../../shared/combat/attackAction.js';
 import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import type { ActiveCriticalInjury } from '../../shared/types/character.js';
@@ -270,12 +271,11 @@ describe('what is refused', () => {
     await expect(s.mine(knife, [], { location: 'held_item', heldItem: knife })).rejects.toThrow(AIM_ERRORS.ITEM_REQUIRED); // an NPC's go by kind
   });
 
-  it('a rocket and the like cannot be aimed at anything (FAQ)', async () => {
+  it('a rocket and the like is no attack on one person, aimed or not (FAQ, #524)', async () => {
     const s = await scene();
-    for (const area of [{ location: 'head' }, { location: 'leg' }]) {
-      expect(await said(s.http({ attack_kind: 'ranged', in_reach: undefined, weapon_skill: 'Heavy Weapons', distance: 5, weapon_type: 'Rocket Launcher', ...area }))).toEqual([400, AIM_ERRORS.AREA_ATTACK]);
+    for (const area of [{ location: 'head' }, { location: 'leg' }, {}]) {
+      expect(await said(s.http({ attack_kind: 'ranged', in_reach: undefined, weapon_skill: 'Heavy Weapons', distance: 5, weapon_type: 'Rocket Launcher', ...area }))).toEqual([400, FIRE_ERRORS.BLAST_ONLY]);
     }
-    ok(await s.http({ attack_kind: 'ranged', in_reach: undefined, weapon_skill: 'Heavy Weapons', distance: 5, weapon_type: 'Rocket Launcher' }));
   });
 
   it('nor can a turret that carries one', () => {

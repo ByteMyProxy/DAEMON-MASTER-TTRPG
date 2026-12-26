@@ -85,6 +85,7 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string, run: P
       active_combatant: active ? combatName(active.name) : null,
       queue,
       ...(kept.length > 0 ? { must_take_cover: kept } : {}),
+      ...(view.blast ? { blast_to_place: { by: combatName(view.blast.attacker), weapon: combatName(view.blast.weapon) } } : {}), // #524
     };
   } catch {
     return { time: 'Roleplaying Time' };

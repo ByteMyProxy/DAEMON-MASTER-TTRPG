@@ -14,6 +14,7 @@ import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
 import { isBurning } from '../../../shared/netrunning/rules.js';
 import type { InterfaceAbility } from '../../../shared/netrunning/programEffects.js';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import Ajv from 'ajv';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
@@ -99,6 +100,7 @@ import {
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import { MAGAZINE_ERRORS, ammoName, isShell } from '../../../shared/data/magazine.js';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, type AreaMode } from '../../../shared/combat/fireModes.js';
+import { blastView, coverLeft, type Blast } from '../../../shared/combat/blast.js';
 import { AIM_ERRORS, BROKEN_LEG, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import type { GameDataService } from '../GameDataService.js';
@@ -173,10 +175,18 @@ export interface AttackRequest {
 type WeaponRequest = Pick<AttackRequest, 'weaponInventoryId' | 'weaponDamage' | 'weaponSkill' | 'arrowId' | 'attackKind' | 'location' | 'fireMode'>;
 
 /** #271: one attack at everybody in an area. The caller says who that is, since the app has no map. */
-export interface AreaAttackRequest extends Pick<AttackRequest, 'encounterId' | 'attackerId' | 'weaponInventoryId' | 'weaponName' | 'modifiers' | 'luck'> {
+export interface AreaAttackRequest extends Pick<AttackRequest, 'encounterId' | 'attackerId' | 'weaponInventoryId' | 'weaponName' | 'modifiers' | 'luck'
+  | 'distance' | 'weaponType' | 'weaponSkill' | 'weaponDamage'> {
   mode: AreaMode;
-  targets: readonly { id: string; dodge: boolean }[];
+  /** #524: a blast is shot (the default) or a grenade thrown. Its distance is that of the aimed-at square. */
+  attackKind?: 'ranged' | 'thrown';
+  targets: readonly AreaTarget[];
 }
+/** `cover_hp` (#524): the HP of what they are behind, as the GM says; only a blast reads it. */
+export interface AreaTarget { id: string; dodge: boolean; cover_hp?: number }
+
+/** Somebody in an area, read before anything is spent. */
+interface InArea { view: CombatantView; defender: DefenderSide; evades: number | null; cover?: number }
 
 /** STAT, Skill level and named terms of one roll, before the die. */
 interface OwnPool { stat: number; skill: number; terms: RollModifier[] }
@@ -714,7 +724,7 @@ export class CombatService {
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
     const weapon = mergeWeaponFacts(facts, req);
     checkFire(req.fireMode, weapon, round ?? undefined, round ? this.inventoryService.roundsLeft(characterId, row) : undefined);
-    if (round && req.attackKind === 'thrown' && isAimed(req.location)) throw new ValidationError(AIM_ERRORS.AREA_ATTACK); // FAQ p.2
+    if (req.attackKind === 'thrown' && (round !== null) !== (req.fireMode === 'blast')) throw new ValidationError(round ? FIRE_ERRORS.BLAST_ONLY : FIRE_ERRORS.NO_BLAST); // #524
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
     return { row, weapon, coat, rangeNames, ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
   }
@@ -731,7 +741,7 @@ export class CombatService {
   }
 
   /** #519: the entry of the range table for a ranged attack (Core PDF p.173-174). The weapon says its type, else the client does; a throw has its own (#497). */
-  private rangeOf(req: AttackRequest, names: readonly string[]): NonNullable<CombatResult['range']> {
+  private rangeOf(req: Pick<AttackRequest, 'attackKind' | 'fireMode' | 'weaponType' | 'distance'>, names: readonly string[]): NonNullable<CombatResult['range']> {
     const rows = this.gameDataService.getRangeTables();
     const mode = req.fireMode === 'autofire' ? 'autofire' : 'single'; // #271: its own entries (p.174)
     if (!rows.some((r) => r.mode === mode)) throw new ConflictError(RANGE_ERRORS.NO_TABLE);
@@ -743,7 +753,8 @@ export class CombatService {
     if (own && said && own !== said) throw new ValidationError(WEAPON_ERRORS.MISMATCH);
     const row = own ?? said;
     if (!row) throw new ConflictError(RANGE_ERRORS.TYPE_UNKNOWN);
-    if (isAimed(req.location) && isAreaWeapon(req.attackKind, row.weapon)) throw new ValidationError(AIM_ERRORS.AREA_ATTACK); // #521, FAQ
+    // #524: what explodes hurts everybody around its target, and nothing else does; a thrown grenade is known by its row
+    if (req.attackKind === 'ranged' && isAreaWeapon(req.attackKind, row.weapon) !== (req.fireMode === 'blast')) throw new ValidationError(req.fireMode === 'blast' ? FIRE_ERRORS.NO_BLAST : FIRE_ERRORS.BLAST_ONLY);
     if (req.distance === undefined) throw new ValidationError(RANGE_ERRORS.DISTANCE_REQUIRED);
     const band = bandAt(row, req.distance);
     if (!band || band.dv === null) throw new ConflictError(RANGE_ERRORS.OUT_OF_RANGE);
@@ -1385,7 +1396,7 @@ export class CombatService {
    * kind, a jam of that kind refuses it, and a Poor weapon's natural 1 stores the jam on the row (hit or miss).
    *
    * #497 (Core PDF p.177): `thrown` is a Ranged Attack with DEX + Athletics on its own entry of the range table; the weapon
-   * leaves the hand, a grenade is used up, and only the named target is hit (everybody else in the blast is the GM's).
+   * leaves the hand. A grenade is a blast (`areaAttack`, #524).
    *
    * #520: Brawling and Martial Arts dice come from the attacker's BODY, never from the client; a weapon needs its free hands.
    *
@@ -1558,7 +1569,7 @@ export class CombatService {
         const r = roll(side, npcDefender(target), spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack'));
         const thrown = attackKind === 'thrown';
         // #497: out of the hand, hit or miss, and before a jam, which is then on the thrown one
-        if (weaponRow !== null && thrown && !weaponRow.round) weaponRow.row = this.inventoryService.throwWeapon(weaponRow.characterId, weaponRow.row);
+        if (weaponRow !== null && thrown) weaponRow.row = this.inventoryService.throwWeapon(weaponRow.characterId, weaponRow.row);
         // A Poor weapon jams on a natural 1, hit or miss (stored before the miss return)
         let jammedId: string | undefined;
         if (weaponRow !== null && weaponRow.weapon.quality === 'poor' && r.attack.fumble === true) {
@@ -1581,7 +1592,7 @@ export class CombatService {
         if (weaponRow?.round && ammo) { // #553, #522: fired, hit or miss
           if (burst) this.inventoryService.useRounds(weaponRow.characterId, weaponRow.row, BURST_ROUNDS);
           else this.inventoryService.useRound(weaponRow.characterId, weaponRow.round);
-          common.ammo = this.firedRound(weaponRow.characterId, weaponRow, thrown);
+          common.ammo = this.firedRound(weaponRow.characterId, weaponRow);
         }
         if (!r.attack.hit) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
 
@@ -1674,9 +1685,11 @@ export class CombatService {
   }
 
   /**
-   * One attack at everybody in an area (#271, Core PDF p.175, FAQ p.2, p.5): a shotgun shell. One attack roll against a fixed DV; when it
+   * One attack at everybody in an area (#271, #524, Core PDF p.175, FAQ p.2, p.5): a shotgun shell against its fixed DV, or a grenade or rocket
+   * against the DV of the range table for the aimed-at square. One attack roll; when it
    * hits, whoever can dodge a shot rolls against that same roll (a tie is dodged), and one roll of the damage lands on the body of everybody else,
-   * each with a Critical Injury of their own on two 6s. One Attack Action and one round, hit or miss. Never aimed.
+   * each with a Critical Injury of their own on two 6s. One Attack Action and one round, hit or miss. Never aimed. A blast that misses
+   * goes off all the same, where the GM says: it waits for `placeBlast`.
    *
    * All of it is one `updateJson` updater and one SQLite transaction, and every refusal comes before the Action, the Luck and the first die.
    * RNG order: attacker, each dodger as listed, damage, then per target what `applyHit` rolls.
@@ -1702,22 +1715,20 @@ export class CombatService {
     const attacker = this.encounters.getCombatant(campaignId, encounterId, attackerId);
     CombatService.liveOrThrow(attacker);
     if (state.defenses?.some((d) => d.combatant?.id === attackerId && d.weapons !== undefined)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
-    const { side, weapon, own } = this.areaAttacker(campaignId, state, attacker, req);
+    const { side, weapon, own, range } = this.areaAttacker(campaignId, state, attacker, req);
     if (req.mode === 'suppressive') return this.suppress(campaignId, state, attacker, own, req, rng);
-    const targets = req.targets.map(({ id, dodge }) => {
-      const view = this.encounters.getCombatant(campaignId, encounterId, id);
-      CombatService.liveOrThrow(view);
-      if (view.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
-      if (view.kind === 'npc' && view.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
-      const defender = view.kind === 'player' ? this.characterSide(campaignId, state, view) : this.npcDefender(campaignId, state, view);
-      if (dodge && !this.canDodge(campaignId, state, view)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
-      return { view, defender, evades: dodge ? CombatService.statOrThrow(defender.combatNumber ?? defender.dex) : null };
-    });
+    const blast = req.mode === 'blast';
+    if (blast && this.encounters.waitingBlast(campaignId)) throw new ConflictError(FIRE_ERRORS.BLAST_WAITS);
+    const attackKind = req.attackKind ?? 'ranged';
+    const dice = blast ? parseWeaponDamage(weapon.damage) : SHELL.dice;
+    const targets = this.inArea(campaignId, state, encounterId, req.targets);
 
-    this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: attackRof('ranged', weapon.rof), aimed: false });
+    this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: attackRof(attackKind, weapon.rof), aimed: false });
     const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack');
-    const { attack } = this.rollAttack(side, targets[0].defender, { attackKind: 'ranged', location: 'body', dodge: false, dv: SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng);
-    const result: AreaAttackResult = { area: req.mode, attacker_id: attackerId, attack, targets: [] };
+    // Aimed at a place, so nobody defends before the DV is beaten
+    const place: DefenderSide = { view: attacker, ref: null, dex: null, skills: skillLookupFromMap({}), wound: null };
+    const { attack } = this.rollAttack(side, place, { attackKind, location: 'body', dodge: false, dv: range?.dv ?? SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng);
+    const result: AreaAttackResult = { area: req.mode, attacker_id: attackerId, attack, targets: [], ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}) };
     if (weapon.quality === 'poor' && attack.fumble === true && (own || attacker.kind === 'npc')) { // a weapon without a row has no jam to keep
       if (own) result.jammed_inventory_id = this.inventoryService.markJammed(own.characterId, own.row);
       else this.encounters.markNpcJammed(campaignId, encounterId, attackerId, 'ranged');
@@ -1725,23 +1736,72 @@ export class CombatService {
     }
     if (own?.round) {
       this.inventoryService.useRound(own.characterId, own.round);
-      result.ammo = this.firedRound(own.characterId, own);
+      result.ammo = this.firedRound(own.characterId, own, attackKind === 'thrown');
     }
-    if (!attack.hit) return result;
+    const lands: Blast = { total: attack.rollResult, dv: attack.dv, attackKind, dice, effect: own?.ammo ?? {} };
+    if (attack.hit) return { ...result, ...this.landArea(campaignId, state, req.mode, targets, lands, rng) };
+    if (!blast) return result;
+    const generic = attackKind === 'thrown' ? 'Grenade' : range!.weapon;
+    const name = own ? own.row.item_name : req.weaponName ?? generic;
+    const waiting = { ...lands, id: randomUUID(), attacker_id: attackerId, attacker: attacker.name, weapon: InventoryService.weaponName(name) || generic, ...(result.ammo ? { ammo: result.ammo.name } : {}) };
+    this.encounters.setWaitingBlast(campaignId, waiting);
+    return { ...result, waiting: blastView(waiting) };
+  }
 
-    const dodges = targets.map(({ defender, evades }) => (evades === null ? undefined : CombatService.rollDefense(defender, 'dodge', evades, { aimed: false, attackKind: 'ranged' }, rng)));
-    const effect = own?.ammo ?? {};
-    const { count, sides } = SHELL.dice;
-    const rolls = effect.noDamage ? [] : rollDamage(count, sides, rng).rolls;
-    if (rolls.length > 0) result.damage_rolls = rolls;
-    result.targets = targets.map(({ view }, i): AreaTargetResult => {
+  /** Who is in the area: there, standing, with HP to lose, and quick enough when they mean to dodge; else the whole attack is refused. */
+  private inArea(campaignId: string, state: WorldState, encounterId: string, targets: readonly AreaTarget[]): InArea[] {
+    return targets.map(({ id, dodge, cover_hp }) => {
+      const view = this.encounters.getCombatant(campaignId, encounterId, id);
+      CombatService.liveOrThrow(view);
+      if (view.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      if (view.kind === 'npc' && view.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+      const defender = view.kind === 'player' ? this.characterSide(campaignId, state, view) : this.npcDefender(campaignId, state, view);
+      if (dodge && !this.canDodge(campaignId, state, view)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
+      return { view, defender, evades: dodge ? CombatService.statOrThrow(defender.combatNumber ?? defender.dex) : null, cover: cover_hp };
+    });
+  }
+
+  /**
+   * What an area attack does to everybody in it (Core PDF p.175): each dodge against the one attack roll (a tie dodges a
+   * shell; a blast has to be beaten, p.175), one roll of the damage, then each on
+   * their own. Cover holds unless the damage would destroy it. Synchronous, inside the attack unit.
+   */
+  private landArea(campaignId: string, state: WorldState, mode: AreaMode, targets: readonly InArea[], { total, attackKind, dice, effect }: Blast, rng?: RngFn): Pick<AreaAttackResult, 'damage_rolls' | 'targets'> {
+    const dodges = targets.map(({ defender, evades }) => (evades === null ? undefined : CombatService.rollDefense(defender, 'dodge', evades, { aimed: false, attackKind }, rng)));
+    const { sides } = dice;
+    const rolls = effect.noDamage || targets.length === 0 ? [] : rollDamage(dice.count, sides, rng).rolls;
+    const damage = rolls.reduce((sum, r) => sum + r, 0);
+    return { ...(rolls.length > 0 ? { damage_rolls: rolls } : {}), targets: targets.map(({ view, cover: coverHp }, i): AreaTargetResult => {
       const defense = dodges[i];
       const hp = view.kind === 'player' ? this.getCharacterHp(state).current : view.hp!.current;
       const who: AreaTargetResult = { target_id: view.id, target_kind: view.kind, name: view.name, hp_before: hp, hp_after: hp, death_save_required: false, ...(defense ? { defense } : {}) };
-      if (defense && !checkAgainstDV(attack.rollResult, defense.total!)) return { ...who, dodged: true };
-      return { ...who, ...this.landRound(campaignId, state, view, { rolls, sides, location: 'body', attackKind: 'ranged' }, effect, rng) };
-    });
-    return result;
+      if (defense && (mode === 'blast' ? defense.total! > total : defense.total! >= total)) return { ...who, dodged: true };
+      if (coverHp !== undefined && effect.noDamage) return { ...who, open: true };
+      const cover = coverHp === undefined ? {} : { cover: { hp: coverHp, left: coverLeft(coverHp, damage) } };
+      if (cover.cover && cover.cover.left > 0) return { ...who, ...cover };
+      return { ...who, ...cover, ...this.landRound(campaignId, state, view, { rolls, sides, location: 'body', attackKind }, effect, rng) };
+    }) };
+  }
+
+  /** #524: the blast that missed goes off where the GM says, at whoever is there. It was rolled and paid for with the attack, so whoever made it is not looked at again. */
+  async placeBlast(campaignId: string, blastId: string, targets: readonly AreaTarget[], rng?: RngFn): Promise<AreaAttackResult> {
+    await this.validateCampaign(campaignId);
+    let result: AreaAttackResult | undefined;
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        const encounter = this.encounters.getActive(campaignId);
+        const blast = this.encounters.waitingBlast(campaignId);
+        if (!encounter || blast?.id !== blastId) throw new ConflictError(FIRE_ERRORS.BLAST_GONE);
+        const there = this.inArea(campaignId, state, encounter.id, targets);
+        this.encounters.setWaitingBlast(campaignId, null);
+        result = { area: 'blast', placed: true, attacker_id: blast.attacker_id, attack: { hit: false, rollResult: blast.total, dv: blast.dv, critical: false }, ...this.landArea(campaignId, state, 'blast', there, blast, rng) };
+        return this.validateAndWrite(state);
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+    return result!;
   }
 
   /**
@@ -1779,31 +1839,54 @@ export class CombatService {
     return result;
   }
 
-  /** Who makes an area attack, and with what: the player's own weapon row, or a weapon of the catalog by its name. */
-  private areaAttacker(campaignId: string, state: WorldState, view: CombatantView, req: AreaAttackRequest): { side: AttackerSide; weapon: AttackWeapon; own?: CheckedWeapon & { characterId: string } } {
+  /**
+   * Who makes an area attack, and with what: the player's own weapon row, a weapon of the catalog by its name, or for a blast typed dice of a
+   * type in the range table. A grenade nobody owns a row of has the dice of the catalog's launcher (#497).
+   */
+  private areaAttacker(campaignId: string, state: WorldState, view: CombatantView, req: AreaAttackRequest): { side: AttackerSide; weapon: AttackWeapon; own?: CheckedWeapon & { characterId: string }; range?: NonNullable<CombatResult['range']> } {
     const player = view.kind === 'player';
+    const blast = req.mode === 'blast';
+    const attackKind = req.attackKind ?? 'ranged';
     if (req.luck && !player) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
     if (req.weaponInventoryId !== undefined && !player) throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
     if (player && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
-    const npcWeapon = CombatService.npcWeapon(view, 'ranged'); // refuses one that is jammed or on the ground
-    const asked: WeaponRequest = { weaponInventoryId: req.weaponInventoryId, attackKind: 'ranged', location: 'body', fireMode: req.mode };
+    const npcWeapon = attackKind === 'thrown' ? null : CombatService.npcWeapon(view, attackKind); // refuses one that is jammed or on the ground; a grenade is neither of its weapons
+    const { weaponInventoryId, weaponDamage, weaponSkill } = req;
+    const asked: WeaponRequest = { weaponInventoryId, attackKind, location: 'body', fireMode: req.mode, ...(blast ? { weaponDamage, weaponSkill } : {}) };
     const characterId = player ? this.campaignManager.getCampaignCharacterId(campaignId) : null;
-    if (characterId !== null && req.weaponInventoryId === undefined) throw new ValidationError(WEAPON_ERRORS.REQUIRED);
-    if (characterId === null && req.weaponInventoryId !== undefined) throw new NotFoundError('Inventory item');
-    if (characterId === null && req.weaponName === undefined) throw new ValidationError(FIRE_ERRORS.WEAPON);
+    if (characterId !== null && weaponInventoryId === undefined) throw new ValidationError(WEAPON_ERRORS.REQUIRED);
+    if (characterId === null && weaponInventoryId !== undefined) throw new NotFoundError('Inventory item');
     const own = characterId === null ? undefined
       : { characterId, ...this.checkedWeaponRow(characterId, { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) }, asked) };
-    const weapon = own?.weapon ?? this.namedCatalogWeapon(req.weaponName as string, asked).weapon;
-    if (!(RANGED_WEAPON_SKILLS as readonly string[]).includes(weapon.skill ?? '')) throw new ValidationError(RANGED_SKILL_ERROR);
+    const { weapon, rangeNames } = own ?? this.areaWeapon(req, asked);
+    if (attackKind === 'ranged' && !(RANGED_WEAPON_SKILLS as readonly string[]).includes(weapon.skill ?? '')) throw new ValidationError(RANGED_SKILL_ERROR);
+    const range = blast ? this.rangeOf({ attackKind, fireMode: req.mode, weaponType: req.weaponType, distance: req.distance }, rangeNames) : undefined;
+    const statName = attackStatName(attackKind);
     if (!player) {
-      return { weapon: { ...weapon, quality: npcWeapon?.quality ?? 'standard' }, side: {
-        view, quality: npcWeapon?.quality, stat: CombatService.statOrThrow(npcStat(view, 'REF')), skill: attackSkillLevel('ranged', weapon.skill, skillLookupFromMap(view.skills)),
+      return { weapon: { ...weapon, quality: npcWeapon?.quality ?? 'standard' }, range, side: {
+        view, quality: npcWeapon?.quality, stat: CombatService.statOrThrow(npcStat(view, statName)), skill: attackSkillLevel(attackKind, weapon.skill, skillLookupFromMap(view.skills)),
         wound: viewWound(view), armorPenalty: npcPenalty(view),
       } };
     }
-    const { ref, skills, wound, armorPenalty, chips, painless } = this.characterSide(campaignId, state, view);
-    const skill = attackSkillLevel('ranged', weapon.skill, skills);
-    return { weapon, own, side: { view, quality: weapon.quality, stat: CombatService.statOrThrow(ref), skill, wound, armorPenalty, chip: attackChipTerm(chips ?? [], 'ranged', weapon.skill, skill), painless } };
+    const { ref, dex, skills, wound, armorPenalty, chips, painless } = this.characterSide(campaignId, state, view);
+    const skill = attackSkillLevel(attackKind, weapon.skill, skills);
+    return { weapon, own, range, side: {
+      view, quality: weapon.quality, stat: CombatService.statOrThrow(statName === 'REF' ? ref : dex), skill, wound, armorPenalty, chip: attackChipTerm(chips ?? [], attackKind, weapon.skill, skill), painless,
+      // A launcher fires single shots (p.362); a shell is no such thing
+      attackGear: blast ? attackBonusTerms(this.attackGear(campaignId).bonuses, { kind: attackKind, aimed: false, distance: req.distance }) : [],
+    } };
+  }
+
+  private areaWeapon(req: AreaAttackRequest, asked: WeaponRequest): { weapon: AttackWeapon; rangeNames: string[] } {
+    if (req.attackKind === 'thrown') {
+      if (req.weaponName !== undefined) throw new ValidationError(FIRE_ERRORS.NO_BLAST);
+      const facts = this.inventoryService.grenadeFacts();
+      if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
+      return { weapon: mergeWeaponFacts(facts, asked), rangeNames: [] };
+    }
+    if (req.weaponName !== undefined) return this.namedCatalogWeapon(req.weaponName, asked);
+    if (req.mode !== 'blast' || req.weaponDamage === undefined) throw new ValidationError(FIRE_ERRORS.WEAPON);
+    return { weapon: mergeWeaponFacts({ quality: 'standard' }, asked), rangeNames: [] };
   }
 
   /**

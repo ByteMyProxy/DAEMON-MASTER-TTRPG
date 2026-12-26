@@ -31,8 +31,9 @@ import { FireNotice } from '@/components/netrunning/FireNotice';
 import { RangePicker } from '@/components/combat/RangePicker';
 import { AreaTargets } from '@/components/combat/AreaTargets';
 import { AreaAttackOutcome } from '@/components/combat/AreaAttackOutcome';
+import { PlaceBlast } from '@/components/combat/PlaceBlast';
 import { SuppressionOutcome } from '@/components/combat/SuppressionOutcome';
-import { COVER_TEXT, FIRE_LABELS, NOBODY, SUPPRESSION_LABEL, areaLogText, areaTargets, burstProblem, burstText, fireModes, suppressionLogText, willNote, type AreaPick, type FireMode } from '@/lib/fireModes';
+import { COVER_TEXT, FIRE_LABELS, NOBODY, SUPPRESSION_LABEL, areaLogText, areaTargets, burstProblem, burstText, coverProblem, fireModes, suppressionLogText, willNote, type AreaPick, type FireMode } from '@/lib/fireModes';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
 import { NO_RANGE, actionLine, namedWeapons, rangeDistance, rangeText, rangeView, type RangeChoice } from '@/lib/attackRange';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
@@ -54,7 +55,8 @@ import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
 import { formatModifiers } from '@shared/dice/modifiers';
 import type { RequestTerm } from '@shared/dice/modifiers';
-import { AIM_ERRORS, ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
+import { BLAST_AREA } from '@shared/combat/blast';
+import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { CLOSE_ERRORS, isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import { ATTACK_KINDS, STABILIZE_SKILLS, npcWeaponKind, usesRange } from '@shared/combat/rules';
 import { throwRow } from '@shared/combat/rangeTable';
@@ -70,7 +72,7 @@ import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
   ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackBonusLine, attackKindOptions,
-  ammoText, attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
+  ammoText, attackStatName, blastBody, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   AREA_LABELS, aimEffect, aimText, aimedText, getWoundBadge, heldItems, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
   npcAttackLine, npcWeaponFor, replacedText, replacementBody, rollInitiativeBlocker,
   stabilizeDvFor, treatableChoices, treatableInjury, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
@@ -272,7 +274,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const burst = mode === 'autofire';
   const shells = mode === 'shell';
   const suppress = mode === 'suppressive'; // #523
-  const wide = shells || suppress; // names everybody in an area instead of one target
+  const fixedRange = shells || suppress; // everybody in front, whatever the range table says
   const rolledSkill = burst || suppress ? AUTOFIRE_SKILL : weaponSkill;
   const skillName =
     activeKind === 'brawling' ? 'Brawling'
@@ -283,7 +285,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const chip = chipFor(activeKind, rolledSkill || undefined, level);
   const attackBonuses = isPlayerAttacker ? own?.attackBonuses ?? [] : [];
   // #519: the DV of a shot is an entry of the range table, by the weapon's own type and the range the player chooses
-  const ranged = usesRange(activeKind) && !noDamage && !wide;
+  const ranged = usesRange(activeKind) && !noDamage && !fixedRange;
   // #497: a throw has its own entry of the table, as far as somebody can throw
   const thrown = activeKind === 'thrown';
   const rangeMode = burst ? 'autofire' : 'single';
@@ -294,14 +296,16 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const rangeOf = `${pair}/${thrown}/${mode}/${invWeapon?.inventory_id ?? legacyWeapon?.name ?? npcWeapon?.name ?? ''}`;
   const rangeChoice = range.of === rangeOf ? range.choice : NO_RANGE;
   const shot = rangeView(rows, thrown ? rows.map((r) => r.weapon) : isPlayerAttacker ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [], rangeChoice, burst ? [] : attackBonuses, rangeMode);
+  // #524: a grenade or rocket is aimed at a place and hurts everybody around it
+  const blast = (thrown && (grenade || npcWeapon?.grenade === true)) || (shot.row !== undefined && isAreaWeapon(activeKind, shot.row.weapon));
+  const wide = fixedRange || blast; // names everybody in an area instead of one target
   // #521: an area attack is never aimed (FAQ), and a drone has no legs or hands
-  const areaAttack = (grenade && thrown) || (shot.row !== undefined && isAreaWeapon(activeKind, shot.row.weapon));
-  const areas = areaAttack || burst || wide ? (['body'] as const) : target && target.defense_spot !== null ? (['body', 'head'] as const) : ATTACK_AREAS;
+  const areas = burst || wide ? (['body'] as const) : target && target.defense_spot !== null ? (['body', 'head'] as const) : ATTACK_AREAS;
   const location: AttackArea = areas.find((a) => a === aimedAt) ?? 'body';
   const held = heldItems(target, status);
   const heldItem = held.find((i) => i.value === heldChoice) ?? held[0];
   const distance = ranged && shot.band ? rangeDistance(shot, rangeChoice) : undefined;
-  const bonusLine = burst || wide ? '' : attackBonusLine(attackBonuses, {
+  const bonusLine = burst || fixedRange ? '' : attackBonusLine(attackBonuses, {
     kind: activeKind, aimed: isAimed(location),
     distance: shot.asksExact && rangeChoice.exact.trim() === '' ? undefined : distance?.ok ? distance.distance : 0,
   });
@@ -326,14 +330,18 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const canDodge = usesRange(activeKind) && target !== undefined && dodges(target);
   // Core PDF p.175: whoever has the REF can dodge a shell too, once it hits
   const areaPick = area.of === weaponOf ? area.pick : NOBODY;
-  const inArea = suppress ? targets.filter((c) => c.defense_spot === null) : targets;
+  const inArea = blast ? live : suppress ? targets.filter((c) => c.defense_spot === null) : targets; // a blast can catch whoever threw it
   const canLeave = suppress ? () => false : dodges; // nobody dodges Suppressive Fire
   const inFront = areaTargets(areaPick, inArea, canLeave);
+  const nobody = wide ? !blast && inFront.length === 0 : !target; // a blast can go off where nobody stands
+  const blastProblem = blast ? (encounter?.blast ? FIRE_ERRORS.BLAST_WAITS : coverProblem(areaPick, inArea)) : '';
   const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
+  // An NPC's own weapon of this kind; a grenade is none of them (#524)
+  const npcOwn = isPlayerAttacker || npcWeapon?.grenade ? null : npcWeaponFor(attacker, activeKind);
   // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
-  const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcWeaponFor(attacker, activeKind)?.jammed === true;
+  const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcOwn?.jammed === true;
   // #521: on the ground: the NPC's weapon of this kind, or what the player lost hold of or threw
-  const npcDropped = !isPlayerAttacker && npcWeaponFor(attacker, activeKind)?.dropped === true;
+  const npcDropped = npcOwn?.dropped === true;
   const onTheGround = isPlayerAttacker && status?.inventory_character_id ? (status.weapons ?? []).filter((w) => w.dropped) : [];
   const empty = isPlayerAttacker && !usesBody && invWeapon?.empty === true; // #553
   // #522: a bow draws an arrow for every shot
@@ -341,7 +349,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
   const handsProblem = isPlayerAttacker && !usesBody ? invWeapon?.hands_problem : undefined; // #520
   const magazineProblem = burst || suppress ? burstProblem(invWeapon) : ''; // #271
-  const stopped = magazineProblem !== '' || missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || arrows?.length === 0 || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
+  const stopped = magazineProblem !== '' || blastProblem !== '' || missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || arrows?.length === 0 || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
@@ -417,10 +425,14 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     }
   };
 
-  // #271: one attack at everybody in front of the shotgun; #523: Suppressive Fire
-  const fireWide = async (modifiers: RequestTerm[], spend: number): Promise<void> => {
+  // #271: one attack at everybody in front of the shotgun; #523: Suppressive Fire; #524: a blast
+  const fireWide = async (modifiers: RequestTerm[], spend: number, distance: number | undefined): Promise<void> => {
     if (!attacker) return;
-    const result = await apiClient.post<AreaAttackResult | SuppressionResult>('/api/game/area-attack', {
+    const result = await apiClient.post<AreaAttackResult | SuppressionResult>('/api/game/area-attack', blast ? blastBody({
+      campaignId, encounterId: encounter.id, attackerId: attacker.id, kind: activeKind, damage, distance, modifiers, luck: spend,
+      weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, weaponType: ranged && !shot.known ? rangeChoice.type : undefined,
+      weaponName: npcWeapon?.grenade ? undefined : weaponName, weaponInventoryId: invWeapon?.inventory_id,
+    }, inFront) : {
       campaign_id: campaignId, encounter_id: encounter.id, attacker_id: attacker.id, mode, targets: suppress ? inFront.map(({ id }) => ({ id })) : inFront,
       ...(invWeapon ? { weapon_inventory_id: invWeapon.inventory_id } : { weapon_name: weaponName }),
       ...(modifiers.length > 0 ? { modifiers } : {}), ...(spend > 0 ? { luck_spent: spend } : {}),
@@ -430,18 +442,19 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     setArea({ of: '', pick: NOBODY });
     setLastResult(result, 'suppression' in result ? suppressionLogText(attacker.name, attackLabel, result) : areaLogText(attacker.name, attackLabel, result));
     await onAttacked();
+    if ('thrown' in result) setKind(''); // the next weapon in the list is not thrown unless somebody says so
     if (result.ammo) await refreshInventoryOf(status?.inventory_character_id);
   };
 
   const handleAttack = async () => {
-    if (!attacker || stopped || (wide ? inFront.length === 0 : !target)) return;
+    if (!attacker || stopped || nobody) return;
     if (needsSkillChoice && chosenSkill === '') return;
     const far = ranged ? rangeDistance(shot, rangeChoice) : undefined;
     if (far && !far.ok) {
       setError(far.error);
       return;
     }
-    if (!wide && !/^\d{1,2}d\d{1,2}$/.test(damage)) {
+    if (!fixedRange && !/^\d{1,2}d\d{1,2}$/.test(damage)) {
       setError('Damage must be dice such as 2d6');
       return;
     }
@@ -456,7 +469,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     setLoading(true);
     try {
       if (wide) {
-        await fireWide(built.terms, spend);
+        await fireWide(built.terms, spend, far?.distance);
         return;
       }
       if (!target) return;
@@ -643,7 +656,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         </div>
         {wide && (
           <AreaTargets
-            label={suppress ? SUPPRESSION_LABEL : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`} targets={inArea} canDodge={canLeave} value={areaPick}
+            cover={blast}
+            label={blast ? `In the blast: within the ${BLAST_AREA} by ${BLAST_AREA} m/yds around the aimed-at square` : suppress ? SUPPRESSION_LABEL : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`} targets={inArea} canDodge={canLeave} value={areaPick}
             note={suppress ? willNote : undefined}
             onChange={(pick) => setArea({ of: weaponOf, pick })}
           />
@@ -691,7 +705,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         {shells && <p className="text-xs text-muted-foreground">A shell cannot be aimed. One roll; everybody it hits takes the same damage on the body.</p>}
         {suppress && <p className="text-xs text-muted-foreground">REF + Autofire against the WILL + Concentration of each of them. Nobody is hurt; whoever loses has to get to cover.</p>}
         {magazineProblem && <p className="text-xs text-warning" role="status">{magazineProblem}.</p>}
-        {areaAttack && <p className="text-xs text-muted-foreground">{AIM_ERRORS.AREA_ATTACK}.</p>}
+        {blast && <p className="text-xs text-muted-foreground">Aimed at a place, never at a person. One roll of the damage for everybody in it, on the body; cover holds unless the damage destroys it. A miss still goes off, where the GM says.</p>}
+        {blastProblem && <p className="text-xs text-warning" role="status">{blastProblem}.</p>}
         {location === 'held_item' && !heldItem && <p className="text-xs text-warning" role="status">The target holds nothing to aim at.</p>}
         {!usesRange(activeKind) && (
           <p className="text-xs text-muted-foreground">The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>
@@ -750,7 +765,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           </div>
         ))}
 
-        <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || (wide ? inFront.length === 0 : !target) || stopped || action.blocked || (ranged && !shot.band) || (needsSkillChoice && chosenSkill === '')} className="w-full">
+        <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || nobody || stopped || action.blocked || (ranged && !shot.band) || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : suppress ? 'Suppressive Fire' : `Attack (${shownDamage || '—'})`}
         </Button>
 
@@ -1702,11 +1717,12 @@ export function InitiativeTracker({
 
         <Button
           onClick={() => { if (campaignId) void nextTurn(campaignId); }}
-          disabled={!campaignId || round === null}
+          disabled={!campaignId || round === null || !!encounter?.blast}
           className="w-full" variant="outline"
         >
           Next Turn →
         </Button>
+        {encounter?.blast && <p className="text-xs text-warning" role="status">{FIRE_ERRORS.BLAST_WAITS}.</p>}
       </CardContent>
     </Card>
   );
@@ -1916,6 +1932,16 @@ export function CombatPage() {
           )}
         </CardContent>
       </Card>
+
+      {activeCampaign && (
+        <PlaceBlast
+          key={activeCampaign.id} campaignId={activeCampaign.id} encounter={encounter}
+          onPlaced={async () => {
+            await fetchEncounter(activeCampaign.id);
+            await fetchStatus(activeCampaign.id);
+          }}
+        />
+      )}
 
       {/* Phase 3: Attack Form — guard on character + campaign (advisory 3.4) */}
       {activeCharacter && activeCampaign && (

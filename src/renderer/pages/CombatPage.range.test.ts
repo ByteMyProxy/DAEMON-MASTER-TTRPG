@@ -172,19 +172,6 @@ describe('AttackForm and the range table (#519)', () => {
     expect(container.textContent).toContain('No range table in the catalog yet');
   });
 
-  it('a grenade is thrown and never aimed (#497)', async () => {
-    const boom = { name: '[EXAMPLE] Boom (grenade)', kind: 'thrown', skill: 'Athletics', grenade: true };
-    const locations = async () => {
-      await act(async () => { container.querySelector('[aria-labelledby="attack-location-label"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
-      return [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent);
-    };
-    await show(view([YOU, GANGER]), status(boom));
-    expect(container.textContent).toContain('Athletics lv 0');
-    const offered = await locations();
-    expect(offered).toHaveLength(1);
-    expect(offered[0]).toContain('Body');
-  });
-
   it('without the table it says what to import and no shot can be made', async () => {
     catalog({ weapons: [] });
     await show(view([YOU, GANGER]));

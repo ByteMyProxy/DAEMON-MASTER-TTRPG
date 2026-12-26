@@ -363,6 +363,12 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   return body;
 }
 
+/** #524: `POST /api/game/area-attack` for a grenade or rocket: aimed at a place, with everybody in the blast. */
+export function blastBody(i: Omit<AttackRequestInput, 'targetId' | 'location'>, targets: readonly { id: string; dodge: boolean; cover_hp?: number }[]): Record<string, unknown> {
+  const { target_id: _target, location: _location, dodge: _dodge, ...body } = attackBody({ ...i, targetId: '', location: 'body' });
+  return { ...body, mode: 'blast', targets };
+}
+
 export const AREA_LABELS: Readonly<Record<AttackArea, string>> = { body: 'Body', head: 'Head', leg: 'Leg', held_item: 'Held item' };
 
 /** " (Aimed Shot, leg)" for the log; '' for an attack that is not aimed. */
@@ -559,11 +565,10 @@ export function resistText({ resist, coated_with, attack }: Pick<CombatResult, '
 
 /** #553: the round a built-in gun fired, hit or miss, or null; #497: what was thrown. What the server does not work out is the GM's, also on a miss (a second chance to hit). */
 export function ammoText({ ammo, thrown, resist, damage, attack }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
-  if (thrown && ammo) return `Thrown: ${ammo.name}, used up. ${attack?.hit ? '' : 'The GM says where it lands. '}Everybody else in the blast is the GM's to settle`;
   if (!ammo) return thrown ? 'The weapon is no longer in hand until somebody picks it up' : null;
   const rest = ammo.gm || (attack?.hit && !resist && !damage);
   const left = ammo.left === undefined ? '' : ammo.left > 0 ? `; ${ammo.left} left` : '; the weapon is empty now';
-  return `Fired: ${ammo.name}${left}${rest ? '. The GM settles what else this ammunition does' : ''}`;
+  return `${thrown ? 'Thrown' : 'Fired'}: ${ammo.name}${left}${rest ? '. The GM settles what else this ammunition does' : ''}`;
 }
 
 /** Skills the Add NPC dialog offers (one weapon skill per NPC; Evasion has its own field). */

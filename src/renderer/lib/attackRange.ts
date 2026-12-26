@@ -2,6 +2,7 @@
 import { RANGE_ERRORS, bandAt, rangeNamesOf, rangeRowByLabel, rangeRowFor } from '@shared/combat/rangeTable';
 import { actionNow, attackRof, nextAttack, type Rof } from '@shared/combat/attackAction';
 import { weaponRowFacts, type WeaponRowFacts } from '@shared/combat/derivedStats';
+import { namedWeapon } from '@shared/data/cyberweapon';
 import { npcWeaponKind, type AttackKind } from '@shared/combat/rules';
 import { MAX_DISTANCE, type AttackBonusView } from '@shared/data/attackBonus';
 import type { CombatResult, CombatantView } from '@shared/types/combat';
@@ -53,14 +54,18 @@ export function rangeText(r: Pick<CombatResult, 'range'>): string {
   return r.range ? `Range table: ${r.range.weapon}, ${span(r.range)}, DV ${r.range.dv}` : '';
 }
 
-export interface NamedWeapon { name: string; facts: WeaponRowFacts; rangeNames: string[] }
+/** #524: `grenade` = thrown, not a weapon of the catalog: the dice are the launcher's. */
+export interface NamedWeapon { name: string; facts: WeaponRowFacts; rangeNames: string[]; grenade?: true }
 
 /** The catalog weapons of one kind with damage dice, for an attacker without an inventory. */
 export function namedWeapons(weapons: readonly Weapon[], kind: AttackKind): NamedWeapon[] {
   const kinds: unknown[] = kind === 'thrown' ? ['thrown', 'melee'] : npcWeaponKind(kind) === null ? [] : [kind]; // #497: any melee weapon can be thrown
-  return weapons.map((w) => ({ name: w.name, facts: weaponRowFacts(null, { ...w }), rangeNames: rangeNamesOf(w) }))
+  const launcher = kind === 'thrown' ? namedWeapon(weapons, 'Grenade Launcher') : undefined;
+  const damage = launcher && weaponRowFacts(null, { ...launcher }).damage;
+  const grenade: NamedWeapon[] = damage === undefined ? [] : [{ name: 'Grenade', grenade: true, rangeNames: [], facts: { quality: 'standard', kind: 'thrown', skill: 'Athletics', damage } }];
+  return [...grenade, ...weapons.map((w) => ({ name: w.name, facts: weaponRowFacts(null, { ...w }), rangeNames: rangeNamesOf(w) }))
     .filter((w) => kinds.includes(w.facts.kind) && w.facts.damage !== undefined)
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.localeCompare(b.name))];
 }
 
 /** What is left of the attacker's Action this Round, for the attack as it stands; '' while Rounds are not counted or nothing is used. */

@@ -1,5 +1,5 @@
 /**
- * Autofire and shotgun shells (#271), Suppressive Fire (#523; Core Rulebook PDF p.174-175). Pure, server and UI. What a weapon can do is read from its live
+ * Autofire and shotgun shells (#271), Suppressive Fire (#523), explosives (#524; Core Rulebook PDF p.174-175). Pure, server and UI. What a weapon can do is read from its live
  * catalog row (`alt_fire`); its Autofire DVs from the range table.
  */
 import type { AttackArea } from './aimedShot.js';
@@ -18,7 +18,7 @@ export const SHELL = Object.freeze({ dv: 13, dice: Object.freeze({ count: 3, sid
 export const SUPPRESSION = Object.freeze({ range: 25, skill: 'Concentration' } as const);
 
 /** Attacks at everybody in an area: `POST /api/game/area-attack`. */
-export const AREA_MODES = ['shell', 'suppressive'] as const;
+export const AREA_MODES = ['shell', 'suppressive', 'blast'] as const;
 export type AreaMode = (typeof AREA_MODES)[number];
 
 export const FIRE_ERRORS = {
@@ -26,9 +26,13 @@ export const FIRE_ERRORS = {
   MODE: 'fire_mode must be autofire',
   RANGED: 'Only a ranged attack can use Autofire',
   AIMED: 'Autofire cannot be aimed',
-  AREA_MODE: 'mode must be shell or suppressive',
+  AREA_MODE: 'mode must be shell, suppressive or blast',
   TARGETS: 'targets must list 1 to 30 different combatants',
+  BLAST_TARGETS: 'targets must list up to 30 different combatants, each with a cover_hp from 1 to 1000 when in cover',
   WEAPON: 'Say which weapon is fired',
+  BLAST_KIND: 'attack_kind of a blast must be ranged or thrown',
+  BLAST_ONLY: 'Grenades and rockets hit everybody in an area: attack with a blast',
+  NO_BLAST: 'Only grenades and rockets explode',
   NO_DODGE: 'Nobody dodges Suppressive Fire',
   /** 409s */
   NO_AUTOFIRE: 'This weapon has no Autofire',
@@ -37,6 +41,8 @@ export const FIRE_ERRORS = {
   NOT_ON_FOOT: 'A Defense does not take cover from Suppressive Fire',
   NO_SHELLS: 'This weapon does not fire shotgun shells',
   SHELL_LOADED: 'A shotgun shell is loaded: it hits everybody in front, not one target',
+  BLAST_WAITS: 'A blast that missed is waiting: say who it hits first',
+  BLAST_GONE: 'That blast has already gone off',
   SLUG_LOADED: 'No shotgun shell is loaded: reload first',
 } as const;
 

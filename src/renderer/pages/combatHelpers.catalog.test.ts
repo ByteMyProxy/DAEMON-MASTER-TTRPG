@@ -26,7 +26,6 @@ describe('thrown weapons (#497)', () => {
     const weapons = { ranged: { quality: 'poor', jammed: false }, melee: { quality: 'excellent', jammed: false } };
     expect(npcWeaponFor({ weapons } as never, 'thrown')).toBe(weapons.melee);
     expect(ammoText({ thrown: true })).toContain('no longer in hand');
-    expect(ammoText({ thrown: true, ammo: { name: '[EXAMPLE] Boom' }, attack: { hit: false } as never })).toMatch(/^Thrown: \[EXAMPLE\] Boom, used up\. The GM says where it lands\./);
   });
 });
 
