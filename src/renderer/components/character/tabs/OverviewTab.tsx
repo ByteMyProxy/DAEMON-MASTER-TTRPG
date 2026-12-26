@@ -12,7 +12,7 @@ import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { statDisplay } from '@/lib/statDisplay';
-import { useInventoryRows } from '@/lib/useInventoryRows';
+import { useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows';
 import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
 import { trackerText } from '@/lib/trackers';
 import { inventoryArmorPenalty } from '@shared/combat/derivedStats';
@@ -67,7 +67,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // #653: this character's own rows; switching characters shows the base values until the new rows arrive.
-  const inventory = useInventoryRows(characterId);
+  const inventory = useInventoryRows(characterId, useInventoryVersion());
   const { rows } = inventory;
   const trackers = useCharacterTrackers(character, inventory);
   const armorPenalty = useMemo(

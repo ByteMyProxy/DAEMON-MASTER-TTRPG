@@ -18,6 +18,7 @@ import {
   validateDeckInstall,
   validateChipSkill,
   validateCoat,
+  validateShorted,
   validateHeldItem,
   validateHumanityTherapy,
   validateCyberwareDestroy,
@@ -264,6 +265,17 @@ router.post('/:characterId/cyberware/:inventoryId/destroy', async (req: Request,
     const result = svc.inventoryService.markCyberwareDestroyed(req.params.characterId, req.params.inventoryId);
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
     res.json(result);
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/cyberware/:inventoryId/shorted — out of order for a minute after an EMP, or working again (#555)
+router.post('/:characterId/cyberware/:inventoryId/shorted', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateShorted(req.body)) throw new ValidationError(formatInventoryValidationErrors(validateShorted.errors));
+    const { on } = req.body as { on: boolean };
+    res.json(await (req as ServiceRequest).services.combatService.setShorted(req.params.characterId, req.params.inventoryId, on));
   } catch (error) { next(error); }
 });
 

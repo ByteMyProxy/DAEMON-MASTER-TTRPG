@@ -4,27 +4,31 @@
  */
 import { effectiveBody, NO_BODY_EFFECTS, type BodyEffect, type BodyEffects } from '../rules/derived.js';
 import { ownValue, parseJsonObject } from '../utils/rawObject.js';
-import { CYBERWARE_DESTROYED_KEY } from './cyberwareCondition.js';
+import { CYBERWARE_DESTROYED_KEY, SHORTED_KEY } from './cyberwareCondition.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from './cyberwareInstall.js';
 
 const workingEffects = (rows: readonly CyberwareRowInput[], lookup: CyberwareLookup): BodyEffect[] =>
   readCyberware(rows, lookup).flatMap((s) => (s.working && s.rules.body_effect ? [s.rules.body_effect] : []));
 
-/** The row as if it had never been destroyed. */
-function restored(row: CyberwareRowInput): CyberwareRowInput {
+type Row = CyberwareRowInput & { item_category?: string };
+
+/** The row without these condition flags. */
+function without(row: Row, keys: readonly string[]): Row {
   const data = parseJsonObject(row.item_data);
-  if (!data || !Object.hasOwn(data, CYBERWARE_DESTROYED_KEY)) return row;
-  const { [CYBERWARE_DESTROYED_KEY]: _destroyed, ...rest } = data;
-  return { ...row, item_data: JSON.stringify(rest) };
+  if (!data || !keys.some((k) => Object.hasOwn(data, k))) return row;
+  return { ...row, item_data: JSON.stringify(Object.fromEntries(Object.entries(data).filter(([k]) => !keys.includes(k)))) };
 }
+
+/** The rows as they are once every outage is over (#555). */
+export const unshorted = (rows: readonly Row[]): Row[] => rows.map((r) => without(r, [SHORTED_KEY]));
 
 /** The BODY effects of a character's installed cyberware rows (rows of other categories are ignored). */
 export function inventoryBodyEffects(
-  rows: readonly (CyberwareRowInput & { item_category?: string })[], lookup: CyberwareLookup,
+  rows: readonly Row[], lookup: CyberwareLookup,
 ): BodyEffects {
   const cyberware = rows.filter((r) => r.item_category === undefined || r.item_category === 'cyberware');
   if (cyberware.length === 0) return NO_BODY_EFFECTS;
-  return { working: workingEffects(cyberware, lookup), hp: workingEffects(cyberware.map(restored), lookup) };
+  return { working: workingEffects(cyberware, lookup), hp: workingEffects(cyberware.map((r) => without(r, [CYBERWARE_DESTROYED_KEY, SHORTED_KEY])), lookup) };
 }
 
 /** The STATs an install check reads: BODY raised by the working implants, the rest as stored. */

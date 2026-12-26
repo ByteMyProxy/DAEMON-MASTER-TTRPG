@@ -122,6 +122,19 @@ describe('a fixed weapon nobody controls', () => {
     expect((await seen(TURRET)).weapons).toEqual([{ name: GUN, kind: 'ranged', ammo: 3 }]);
   });
 
+  it.each([false, true])('cyberware whose outage ends with the Round works again before the weapon attacks (#555; in a run: %s)', async (inRun) => {
+    await armed();
+    if (inRun) await freshDive(service, dir, id, 'lab');
+    while (active() !== 'V') await next(seq());
+    const moved = vi.spyOn(EncounterService.prototype, 'nextTurn');
+    const settled = vi.spyOn(CombatService.prototype, 'settleShorted');
+    const strike = vi.spyOn(CombatService.prototype, 'defenseStrike');
+    expect(await next(seq(2))).toBe(TURRET);
+    expect(strike).toHaveBeenCalledTimes(1);
+    const at = (spy: { mock: { invocationCallOrder: number[] } }) => spy.mock.invocationCallOrder[0];
+    expect([at(moved) < at(settled), at(settled) < at(strike)]).toEqual([true, true]); // of the new Round, and before the attack
+  });
+
   it('goes on at a character who is down, until they are out of it', async () => {
     const { guard } = await armed();
     await setCharacter({ hp: { current: 0, max: 40 } });

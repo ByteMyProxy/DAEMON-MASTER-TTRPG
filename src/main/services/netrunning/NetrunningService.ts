@@ -2418,6 +2418,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     let next = this.withRows(campaignId, netrun); // after `act`: it may have taken out an enemy Netrunner
     if (turnEnded) next = this.finishTurn(campaignId, state, next);
     next = this.shock(campaignId, state, next, { ended, first }, rng) ?? next;
+    this.combatService.settleShorted(campaignId, state); // #555: over before anybody acts in the new Round
     if (newRound) next = this.startRound(campaignId, state, next, rng);
     const enemy = reached === null ? undefined : next.netrunners?.find((r) => r.combatant?.id === reached);
     if (enemy && next.active) next = this.runnerTurn(campaignId, state, next, enemy.id, rng);
@@ -2458,9 +2459,10 @@ Every File and Control Node needs a reason to exist in this place.`;
     const were = state.defenses;
     this.shock(campaignId, state, null, { ended, first }, rng);
     const shocked = state.defenses !== were;
+    const settled = this.combatService.settleShorted(campaignId, state); // #555: over before anybody acts in the new Round
     const defense = NetrunningService.actingDefense(state, reached);
     if (defense) this.fire(campaignId, state, null, defense, rng);
-    return { result, changed: burning !== null || shocked || defense !== undefined };
+    return { result, changed: burning !== null || shocked || settled || defense !== undefined };
   }
 
   /** The Defense whose Turn it is now. A trap never has one (`spotFor`). */
@@ -2485,7 +2487,11 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /** The GM ends the fight. What it left on the Defenses and the Critical Injuries of a minute (#584) are settled in the same write. */
   async endFight(campaignId: string): Promise<void> {
-    await this.changeWorld(campaignId, () => { this.encounters.end(campaignId); return false; });
+    await this.changeWorld(campaignId, (state) => {
+      const settled = this.combatService.settleShorted(campaignId, state); // #555: an outage from before the fight ends with it too
+      this.encounters.end(campaignId);
+      return settled;
+    });
   }
 
   /** One write of the world state, with or without a run. `step` changes `state` and says whether it did; nothing changed is not checked. */
@@ -2593,6 +2599,7 @@ Every File and Control Node needs a reason to exist in this place.`;
   private settleDefenses(campaignId: string, state: WorldState, rng?: RngFn): boolean {
     let changed = this.combatService.expireInjuries(campaignId, state);
     if (this.combatService.settleSpeedware(campaignId, state)) changed = true;
+    if (this.combatService.settleShorted(campaignId, state)) changed = true;
     for (let round = 0; round < 10; round++) {
       if (this.keepDefenses(campaignId, state)) changed = true;
       // An attack is due only as long as whoever gave the order can still give it (#582)

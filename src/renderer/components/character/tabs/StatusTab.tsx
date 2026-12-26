@@ -4,7 +4,7 @@ import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useReputationStore } from '@/state/reputationStore';
-import { useBalance, useInventoryRows } from '@/lib/useInventoryRows';
+import { useBalance, useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ReputationEvent } from '@shared/types/reputation';
 import { deathSavePenalty } from '@shared/combat/rules';
@@ -35,7 +35,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
   const conditions = character.conditions;
 
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
-  const { rows, status: rowsStatus } = useInventoryRows(characterId);
+  const { rows, status: rowsStatus } = useInventoryRows(characterId, useInventoryVersion());
   const bodyEffects = useMemo(
     () => inventoryBodyEffects(rows, complianceCyberwareLookup()),
     [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps

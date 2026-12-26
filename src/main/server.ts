@@ -751,6 +751,7 @@ app.post('/api/inventory/:characterId/programs/:inventoryId/uninstall', writeRat
 app.post('/api/inventory/:characterId/humanity/therapy', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/destroy', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/medical-grade', writeRateLimit);
+app.post('/api/inventory/:characterId/cyberware/:inventoryId/shorted', writeRateLimit);
 app.post('/api/chat/*/message', llmRateLimit);
 app.get('/api/chat/:campaignId/messages', readRateLimit);
 app.get('/api/chat/:campaignId/export-training-data', trainingExportRateLimit);

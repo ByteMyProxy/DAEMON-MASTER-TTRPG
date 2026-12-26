@@ -24,6 +24,9 @@ import {
 } from './humanityView';
 import {
   DESTROYED_BADGE,
+  SHORTED_BADGE,
+  SHORT_OUT_TITLE,
+  WORKS_AGAIN_TITLE,
   DESTROYED_INSTALL_TITLE,
   MEDICAL_GRADE_BADGE,
   MEDICAL_GRADE_BUTTON,
@@ -382,6 +385,7 @@ function ItemRow({
             </span>
           )}
           {destroyed && <ConditionBadge label={DESTROYED_BADGE} danger />}
+          {state.shorted && !state.installed && <ConditionBadge label={SHORTED_BADGE} danger />}
           {destroyedNote && <ConditionBadge label={destroyedNote} danger />}
           {state.medicalGrade && <ConditionBadge label={MEDICAL_GRADE_BADGE} />}
           {display.install && <VenueBadge venue={display.install} />}
@@ -466,7 +470,7 @@ function titleCase(type: string): string {
 export function CyberwareTab({ character, characterId, campaignId, onNavigate, onCharacterChanged, hlActionsEnabled = true }: CyberwareTabProps) {
   const {
     items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, uninstallCyberware,
-    destroyCyberware, replaceWithMedicalGrade, nameSkillChip, changeHolder,
+    destroyCyberware, setShorted, replaceWithMedicalGrade, nameSkillChip, changeHolder,
   } = useInventoryStore();
   const lookup = useCyberwareLookup();
   const snapshotVersion = useCatalogStore((st) => st.snapshotVersion);
@@ -726,6 +730,18 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     if (res.changed) setNotice(`${nameOf(id)} marked destroyed.`);
     onCharacterChanged?.();
   });
+  // #555: the GM says which piece an EMP put out of order; it ends by itself or with "Works again"
+  const shortOut = (id: string, on: boolean) => run(async () => {
+    await setShorted(characterId!, id, on);
+    setNotice(`${nameOf(id)} ${on ? 'is shorted out' : 'works again'}.`);
+    await useCombatStore.getState().fetchStatus(campaignId!);
+    onCharacterChanged?.();
+  });
+  function worksAgainButton(s: CyberwareState): React.ReactNode {
+    return s.shorted && campaignId ? (
+      <ActionButton label="Works again" disabled={!canAct} title={WORKS_AGAIN_TITLE} onClick={() => void shortOut(s.id, false)} />
+    ) : null;
+  }
   const repair = (id: string) => run(async () => {
     // #495: the character's own check; modifiers, Luck, a helper and the hours are in the Combat window's Repair tab.
     const res = await apiClient.post<RepairResult>('/api/game/repair', { campaign_id: campaignId!, inventory_id: id, skill: 'Cybertech' });
@@ -796,6 +812,10 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
               onClick={() => setConditionConfirm({ id: s.id, kind: 'destroy', origin: 'row' })}
             />
           )}
+          {s.installed && !s.destroyed && !s.shorted && !s.medicalGrade && s.inactiveReason !== 'invalid_placement' && campaignId && (
+            <ActionButton label="Short out (EMP)" danger disabled={!canAct || asking} title={SHORT_OUT_TITLE} onClick={() => void shortOut(s.id, true)} />
+          )}
+          {worksAgainButton(s)}
           {s.destroyed && repairButton(s.id, asking)}
           {canReplaceWithMedicalGrade(s) && (
             <ActionButton
@@ -886,6 +906,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                   {inst.pooled ? 'Socket' : inst.name} {oi + 1}
                 </span>
                 {o.destroyed && <ConditionBadge label={DESTROYED_BADGE} danger />}
+                {o.shorted && <ConditionBadge label={SHORTED_BADGE} danger />}
                 {cond.actions}
               </div>
               {cond.confirm}
@@ -981,6 +1002,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                 onClick={() => void install(s.id, side)}
               />
             )}
+            {worksAgainButton(s)}
             {s.destroyed && repairButton(s.id, false)}
             <ActionButton label="Take apart" danger disabled={!canAct} onClick={() => setConfirmId(s.id)} />
             <ActionButton
@@ -1007,7 +1029,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     if (loose?.arm === s.id) return renderLooseArm(s, loose.side);
     if (loose) {
       const where = <span className="text-[9px] text-[#3a6a80]" style={RAJ}>In the Cyberarm that is off{sideSuffix(loose.side)}</span>;
-      return <ItemRow key={s.id} state={s} display={display(s.id)} isFoundation actions={<>{where}{s.destroyed && repairButton(s.id, false)}</>} />;
+      return <ItemRow key={s.id} state={s} display={display(s.id)} isFoundation actions={<>{where}{worksAgainButton(s)}{s.destroyed && repairButton(s.id, false)}</>} />;
     }
     let actions: React.ReactNode = null;
     if (characterId) {
@@ -1057,6 +1079,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
       actions = (
         <>
           {installButtons}
+          {worksAgainButton(s)}
           {s.destroyed && repairButton(s.id, false)}
           <ActionButton label={sellLabel(s.destroyed)} disabled={!canAct} onClick={() => void sell(s.id)} />
         </>

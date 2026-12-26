@@ -85,7 +85,7 @@ import {
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
-import { REPLACEMENT_ERRORS, lostPartFoundation, readReplacement } from '../../../shared/data/cyberwareCondition.js';
+import { REPLACEMENT_ERRORS, SHORTED_ERRORS, lostPartFoundation, readReplacement, settledShorted } from '../../../shared/data/cyberwareCondition.js';
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
 import { mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
@@ -1065,6 +1065,47 @@ export class CombatService {
     return piece && speedwareView(piece, state.speedware, this.encounters.getActive(campaignId));
   }
 
+  // ── Cyberware shorted out by an EMP (#555, Core PDF p.345, p.348, FAQ p.6) ──
+
+  /** The GM says a piece is out of order for a minute, or that it works again. The rows and `state` change together. */
+  async setShorted(characterId: string, inventoryId: string, on: boolean): Promise<{ item: InventoryItem }> {
+    const campaignId = this.inventoryService.campaignOf(characterId);
+    if (campaignId === null) throw new ValidationError(SHORTED_ERRORS.NEEDS_CAMPAIGN);
+    let result: { item: InventoryItem } | undefined;
+    await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => this.db.getDatabase().transaction(() => {
+      result = this.inventoryService.setShorted(characterId, inventoryId, on ? settledShorted({}, this.encounters.getActive(campaignId)) : null);
+      this.mirrorCharacterVitals(characterId, state);
+      return this.validateAndWrite(state);
+    })(), DEFAULT_WORLD_STATE, this.dataDir);
+    return result!;
+  }
+
+  /** After a change of the fight, or with `over` when hours pass: outages get their Rounds or end. True when it changed `state`. */
+  settleShorted(campaignId: string, state: WorldState, over = false): boolean {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (characterId === null || !this.inventoryService.settleShorted(characterId, this.encounters.getActive(campaignId), over)) return false;
+    this.mirrorCharacterVitals(characterId, state);
+    return true;
+  }
+
+  /** The same by itself, for a caller that writes no world-state (a snapshot restore). */
+  async settleShortedNow(campaignId: string): Promise<void> {
+    await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => this.db.getDatabase().transaction(() => {
+      this.settleShorted(campaignId, state);
+      return this.validateAndWrite(state);
+    })(), DEFAULT_WORLD_STATE, this.dataDir);
+  }
+
+  /** The stored maximum HP and Death Save onto the world-state character (a copy: what the caller read stays as it was). */
+  private mirrorCharacterVitals(characterId: string, state: WorldState): void {
+    if (!state.character) return;
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+    const data = parseJsonObject(row?.data);
+    if (!data) return;
+    state.character = { ...state.character };
+    mirrorVitals(data, state.character);
+  }
+
   async getSpeedware(campaignId: string): Promise<SpeedwareView | null> {
     return this.speedwareNow(campaignId, await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir));
   }
@@ -1688,9 +1729,10 @@ export class CombatService {
 
     await updateJson<WorldState>(
       wsPath,
-      (state) => {
+      (state) => this.db.getDatabase().transaction(() => {
         if (!state.character) throw new ValidationError('No character in campaign');
         this.assertTimeCanPass(campaignId, state);
+        this.settleShorted(campaignId, state, true); // #555: before the rest heals; it replaces `state.character`
         const character = state.character;
 
         const hp = this.getCharacterHp(state);
@@ -1724,7 +1766,7 @@ export class CombatService {
           if (characterId) result.armor_recovered = this.inventoryService.recoverCyberwareArmor(characterId);
         }
         return next;
-      },
+      })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
@@ -1811,12 +1853,13 @@ export class CombatService {
     let result: PassTimeResult = { hours, deck_jobs: [], repairs: [], reverted: [] };
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
-      (state) => {
+      (state) => this.db.getDatabase().transaction(() => {
         this.assertTimeCanPass(campaignId, state);
+        this.settleShorted(campaignId, state, true); // #555
         const { next, ...passed } = this.hoursPass(campaignId, state, hours);
         result = { hours, ...passed };
         return next;
-      },
+      })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
@@ -2160,6 +2203,7 @@ export class CombatService {
       speedware: this.speedwareNow(campaignId, state),
       effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
       cyberarm: this.hasCyberware(campaignId, state, 'Cyberarm'),
+      shorted: inventoryCharacterId ? this.inventoryService.getShorted(inventoryCharacterId) : [],
       weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId) : [],
     };
   }

@@ -16,7 +16,7 @@ import type { SkillRow } from './skillRows';
 import { useSkillText } from '../skillText';
 import { useCatalogStore } from '@/state/catalogStore';
 import { complianceCyberwareLookup } from '../create/compliance';
-import { useInventoryRows } from '@/lib/useInventoryRows';
+import { useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows';
 import { chipGear } from '@shared/data/chipGear';
 import { chipTerm } from '@shared/data/skillChip';
 import { apiClient } from '@/lib/api';
@@ -38,7 +38,7 @@ export function SkillsTab({ character, characterId, campaignId }: SkillsTabProps
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const catalogSkills = useMemo(() => getSkills(), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const about = useSkillText(catalogSkills);
-  const { rows } = useInventoryRows(characterId);
+  const { rows } = useInventoryRows(characterId, useInventoryVersion());
   const { chips } = useMemo(() => chipGear(rows, complianceCyberwareLookup()), [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const skills = useMemo(() => buildSkillRows(getSkills(), character.skills), [character.skills, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const specialisationBases = SPECIALISATION_BASES.filter((b) => catalogMap.has(normSkillName(b)));

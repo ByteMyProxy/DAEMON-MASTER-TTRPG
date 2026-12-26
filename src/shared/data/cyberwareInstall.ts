@@ -15,7 +15,7 @@ import {
 import type { CprStat } from '../combat/combatants.js';
 import { meaningNameKey } from '../types/gamedata.js';
 import { ownValue } from '../utils/rawObject.js';
-import { activeInjuryFoundations, isMedicalGradeRow, readCyberwareCondition } from './cyberwareCondition.js';
+import { activeInjuryFoundations, isMedicalGradeRow, readCyberwareCondition, readShorted } from './cyberwareCondition.js';
 import {
   limbKindOf, makeNameResolver, parseRequires, RESOLVER_BUDGET_SPENT, REQUIRES_MAX_RESOLVER_CALLS,
   type CatalogNameResolver, type LimbKind, type NameResolver, type NeedEntry, type ResolvedName, type StatMin,
@@ -48,7 +48,7 @@ export interface CyberwareRowInput {
 export type { Side } from './cyberwareMounts.js';
 
 export type InactiveReason =
-  | 'needs_pair' | 'parent_missing' | 'parent_not_working' | 'cross_slot_missing' | 'destroyed' | 'invalid_placement'
+  | 'needs_pair' | 'parent_missing' | 'parent_not_working' | 'cross_slot_missing' | 'destroyed' | 'shorted' | 'invalid_placement'
   | 'requirement_missing';
 
 export type InstallError =
@@ -139,6 +139,8 @@ export interface CyberwareState {
   acquired_at: string;
   /** `item_data.destroyed === true` (own key), or the `isDestroyed` option (#293). */
   destroyed: boolean;
+  /** #555: out of order for a minute after an EMP. It keeps its place and slots, and counts for `needs`. */
+  shorted: boolean;
   /** `isMedicalGradeRow`: 0 option slots, hosts no option (#293, Core p.893). */
   medicalGrade: boolean;
 }
@@ -644,6 +646,7 @@ export function readCyberware(
         working: false,
         acquired_at: row.acquired_at ?? '',
         destroyed: readCyberwareCondition(parsed).destroyed || isDestroyed(row.id),
+        shorted: readShorted(parsed) !== null,
         medicalGrade,
       },
       invalid: false,
@@ -838,14 +841,15 @@ export function readCyberware(
     }
   }
 
+  const isOut = (w: Work): boolean => w.state.destroyed || w.state.shorted;
   // Working state: parents before their children (same order as placement).
   const partnerOk = (w: Work): boolean => {
     const s = w.state;
     if (s.side === null) return false;
     const name = canon(s.name);
     return works.some(p => p !== w && p.state.installed && !p.invalid && !p.unreadable && !p.parentMissing
-      && p.state.side !== null && p.state.side !== s.side && canon(p.state.name) === name && !p.state.destroyed
-      && (p.parent === null || p.parent.owners.some(o => !o.state.destroyed && !o.carrier?.state.destroyed)));
+      && p.state.side !== null && p.state.side !== s.side && canon(p.state.name) === name && !isOut(p)
+      && (p.parent === null || p.parent.owners.some(o => !isOut(o) && !(o.carrier && isOut(o.carrier)))));
   };
   const setWorking = (w: Work) => {
     const s = w.state;
@@ -854,6 +858,7 @@ export function readCyberware(
     if (w.unreadable) reason = 'requirement_missing'; // C4: wins over every other reason
     else if (w.invalid) reason = 'invalid_placement';
     else if (s.destroyed) reason = 'destroyed';
+    else if (s.shorted) reason = 'shorted';
     else if (w.parentMissing) reason = 'parent_missing';
     else if ((w.parent && !w.parent.working) || (w.carrier && !w.carrier.state.working)) reason = 'parent_not_working';
     else if (w.crossMissing) reason = 'cross_slot_missing';

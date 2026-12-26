@@ -17,7 +17,7 @@ interface GMInventoryItem {
   /** Why it is not working; enum value only, set with `inactive` (issue #293). */
   inactive_reason?: InactiveReason;
   /** Destroyed or medical-grade cyberware (issue #293); medical-grade only via `isMedicalGradeRow`. */
-  condition?: 'destroyed' | 'medical_grade';
+  condition?: 'destroyed' | 'shorted out' | 'medical_grade';
   /** A Cyberarm taken off with its Quick Change Mount, and what is in it (#546). */
   in_loose_arm?: true;
   /** The implant a weapon or a vial is in (#552). */
@@ -44,7 +44,7 @@ type ProjectionRow = {
  * tokens per turn. Shield rows add their own current/max HP; item_data is never projected.
  * Cyberware (#288) is projected as equipped only when its install state is working; an installed
  * row that is not working is projected `equipped: false, inactive: true` plus its enum `inactive_reason` (#293); a
- * destroyed or medical-grade row carries `condition` (#293).
+ * destroyed, shorted out (#555) or medical-grade row carries `condition` (#293).
  */
 export function projectInventoryForGM(
   items: ReadonlyArray<ProjectionRow>,
@@ -70,6 +70,7 @@ export function projectInventoryForGM(
         if (state?.inactiveReason !== undefined) projected.inactive_reason = state.inactiveReason;
       }
       if (state?.destroyed) projected.condition = 'destroyed';
+      else if (state?.shorted) projected.condition = 'shorted out';
       else if (state?.medicalGrade) projected.condition = 'medical_grade';
       const coat = coatedWith(item_data);
       if (coat !== null) projected.coated_with = coat;

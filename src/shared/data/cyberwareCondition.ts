@@ -6,14 +6,20 @@
  * Medical-grade counts only on a Cybereye, Cyberaudio Suite (an ear), Cyberarm or Cyberleg (`isMedicalGradeRow`); every reader uses that
  * predicate, so a forged flag on any other row is ignored.
  *
+ * A third one, `shorted` (#555), is a piece an EMP put out of order for a minute (Core PDF p.345, p.348): it works again by
+ * itself and needs no repair.
+ *
  * Rules: Core p.893 (medical-grade: no option slots, no Humanity Loss), p.925 (50eb), p.895 (destroyed cyberware
  * must be repaired), ~p.885 (a Critical Injury to a cyber body section applies its Effect; it never destroys it).
  */
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { ROUNDS_PER_MINUTE } from '../combat/rules.js';
+import type { Fight } from './speedware.js';
 
 export const CYBERWARE_DESTROYED_KEY = 'destroyed';
 export const MEDICAL_GRADE_KEY = 'medical_grade';
+export const SHORTED_KEY = 'shorted';
 /** Core p.925: "only 50eb to purchase separately". */
 export const MEDICAL_GRADE_COST = 50;
 
@@ -24,6 +30,40 @@ export function readCyberwareCondition(itemData: unknown): { destroyed: boolean;
     destroyed: ownValue(o, CYBERWARE_DESTROYED_KEY) === true,
     medicalGrade: ownValue(o, MEDICAL_GRADE_KEY) === true,
   };
+}
+
+/** An outage: `until` once it belongs to a fight, with `round` once that has Rounds: over when that Round begins. */
+export interface Shorted { until?: { encounter: string; round?: number } }
+
+export const SHORTED_ERRORS = {
+  NEEDS_CAMPAIGN: 'Only for a character in a campaign',
+  NOT_INSTALLED: 'Only installed cyberware can be shorted out',
+  DESTROYED: 'This cyberware is destroyed already',
+  MEDICAL_GRADE: 'A medical-grade part has no electronics to short out',
+} as const;
+
+/** The stored outage, cleaned (item_data is untrusted); null when the piece is not shorted out. */
+export function readShorted(itemData: unknown): Shorted | null {
+  const o = asObject(ownValue(asObject(itemData), SHORTED_KEY));
+  if (!o) return null;
+  const until = asObject(ownValue(o, 'until'));
+  const [encounter, round] = [ownValue(until, 'encounter'), ownValue(until, 'round')];
+  if (typeof encounter !== 'string') return {};
+  if (round === undefined) return { until: { encounter } };
+  return Number.isSafeInteger(round) ? { until: { encounter, round: round as number } } : {};
+}
+
+/**
+ * The outage as it is in this fight: its minute counts from the first Round there is, and it is over (null) after that
+ * minute or with the fight. Outside a fight it stays until time passes or the GM says so. The same object when nothing changed.
+ */
+export function settledShorted(shorted: Shorted, fight: Fight): Shorted | null {
+  const { until } = shorted;
+  if (fight === null) return until ? null : shorted;
+  if (until && until.encounter !== fight.id) return null;
+  if (until?.round !== undefined) return (fight.round ?? 0) < until.round ? shorted : null;
+  if (fight.round === null) return until ? shorted : { until: { encounter: fight.id } };
+  return { until: { encounter: fight.id, round: fight.round + ROUNDS_PER_MINUTE } };
 }
 
 /** Core p.893 examples: the foundations a medical-grade replacement exists for. */

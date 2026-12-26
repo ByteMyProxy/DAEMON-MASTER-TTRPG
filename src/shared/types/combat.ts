@@ -371,9 +371,14 @@ export interface CombatStatus {
   effective_stats: Record<'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY', number | null>;
   /** #317: a working Cyberarm (Brawling then does at least 2d6). */
   cyberarm: boolean;
+  /** #555: cyberware that is out of order after an EMP (at most 100). */
+  shorted: ShortedView[];
   /** #470: the character's weapon rows (at most 100, equipped first; empty without a character row). */
   weapons: InventoryWeaponStatus[];
 }
+
+/** Cyberware an EMP shorted out (#555). `last_round`: the last Round of this fight it is out; absent while no Rounds count. */
+export interface ShortedView { id: string; name: string; last_round?: number }
 
 /** The other side of an opposed check (#493): their own STAT + Skill + 1d10 with criticals. */
 export interface OpponentRoll {
