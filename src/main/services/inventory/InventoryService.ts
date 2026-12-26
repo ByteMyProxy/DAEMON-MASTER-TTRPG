@@ -62,9 +62,10 @@ import {
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { limbKindOf } from '../../../shared/data/cyberwarePrereqs.js';
-import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, ammoChoices, ammoKey, feedOf, inWeapon, isFired, isLoose, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
+import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, ammoChoices, ammoKey, ammoName, feedOf, inWeapon, isFired, isLoose, isShell, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
 import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, canHold, handsFree, type WeaponHold } from '../../../shared/combat/closeCombat.js';
+import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { inventoryArmorPenalty, weaponRowFacts, wornArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import { CPR_STATS, WEAPON_ERRORS, type CprStat } from '../../../shared/combat/combatants.js';
 import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
@@ -2227,6 +2228,17 @@ export class InventoryService {
     return canHold(facts, grip.free, grip.body) ? null : CLOSE_ERRORS.HANDS;
   }
 
+  /** #271: a burst: that many rounds out of the magazine, which may be several rows. Inside the attack unit. */
+  useRounds(characterId: string, weapon: InventoryItem, count: number): void {
+    let left = count;
+    for (const row of loadedRows(this.getInventory(characterId), weapon.id)) {
+      const rounds = Math.min(left, roundsOf(row));
+      if (rounds > 0) this.removeRounds(characterId, row, rounds);
+      left -= rounds;
+    }
+    if (left > 0) throw new ConflictError(FIRE_ERRORS.TOO_FEW);
+  }
+
   /** One round is fired (#553, #522), or one grenade of a stack thrown (#497). A Basic Arrow is found again (p.175). Inside the attack unit. */
   useRound(characterId: string, round: InventoryItem): void {
     const price = this.removeRounds(characterId, round, 1);
@@ -2513,7 +2525,7 @@ export class InventoryService {
     const all = this.getInventory(characterId);
     const choices = new Map<string, AmmoChoice[]>(); // the same for every weapon that is fed the same
     const fitting = (feed: Feed): AmmoChoice[] => {
-      const key = `${feed.type} ${feed.nonBasic}`;
+      const key = `${feed.type} ${feed.also ?? ''} ${feed.nonBasic}`;
       if (!choices.has(key)) choices.set(key, ammoChoices(feed, all, this.ammoItem).map((c) => ({ ...c, name: InventoryService.weaponName(c.name) })));
       return choices.get(key)!;
     };
@@ -2521,7 +2533,7 @@ export class InventoryService {
     const magazine = (row: InventoryItem): Partial<InventoryWeaponStatus> => {
       const feed = this.feedOfRow(row);
       const inside = loadedRows(all, row.id);
-      const loaded = inside.length > 0 ? { loaded: InventoryService.weaponName(inside[0].item_name) } : {};
+      const loaded = inside.length > 0 ? { loaded: InventoryService.weaponName(ammoName(inside[0])), ...(isShell(inside[0]) ? { shell: true as const } : {}) } : {};
       const rounds = { count: inside.reduce((sum, r) => sum + roundsOf(r), 0), size: feed?.size ?? null };
       // Rounds in a weapon the catalog no longer gives a magazine can still be taken out
       if (!feed || feed.size === null) return { ...(feed ? { arrows: fitting(feed) } : { untracked: true as const }), ...(rounds.count > 0 ? { rounds, ...loaded } : {}) };
@@ -2555,6 +2567,8 @@ export class InventoryService {
       if (facts.skill !== undefined) out.skill = facts.skill;
       if (facts.kind !== undefined) out.kind = facts.kind;
       if (facts.rof !== undefined) out.rof = facts.rof;
+      if (!own && facts.autofire !== undefined) out.autofire = facts.autofire;
+      if (!own && facts.shells && out.untracked) out.shells = true; // nothing says what is loaded, so the player does
       if (facts.kind !== 'melee' && facts.kind !== 'thrown') out.range_names = this.rangeNames(row, own ? implant!.rules.cyberweapon : undefined);
       return out;
     });

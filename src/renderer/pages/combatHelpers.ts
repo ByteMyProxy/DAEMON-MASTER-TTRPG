@@ -323,6 +323,8 @@ export interface AttackRequestInput {
   weaponInventoryId?: string;
   /** #522: which arrow a bow shoots. */
   arrowId?: string;
+  /** #271: a burst instead of one shot. */
+  autofire?: boolean;
 }
 
 /**
@@ -342,6 +344,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   if (i.kind === 'ranged') {
     body.weapon_skill = i.weaponSkill;
     if (i.weaponType !== undefined) body.weapon_type = i.weaponType;
+    if (i.autofire) body.fire_mode = 'autofire';
   }
   if (usesRange(i.kind)) {
     body.distance = i.distance;
@@ -416,6 +419,8 @@ export interface LegacyWeaponFacts {
   skill?: string;
   type?: CharacterWeapon['type'] | 'thrown';
   rof?: Rof;
+  autofire?: number;
+  shells?: true;
   range_names: string[];
 }
 
@@ -427,6 +432,8 @@ export function legacyWeaponFacts(weapon: CharacterWeapon, catalogRow: Weapon | 
   const facts = weaponRowFacts(weapon, catalogRow ? { ...catalogRow } : null);
   const out: LegacyWeaponFacts = { type: facts.kind ?? catalogRow?.type ?? weapon.type, range_names: catalogRow ? rangeNamesOf(catalogRow) : [] };
   if (facts.rof !== undefined) out.rof = facts.rof;
+  if (facts.autofire !== undefined) out.autofire = facts.autofire;
+  if (facts.shells) out.shells = true;
   if (facts.damage !== undefined) out.damage = facts.damage;
   if (facts.damage_missing) out.damage_missing = true;
   if (facts.skill !== undefined) out.skill = facts.skill;

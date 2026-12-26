@@ -10,6 +10,7 @@
  * - EMP is lowered by Humanity (`loweredEmp`, never above the base) when the character has a Humanity value.
  * - Weapon facts of an inventory row: the live catalog row first, then the row's own item_data keys.
  */
+import { readAltFire } from './fireModes.js';
 import { readRof, type Rof } from './attackAction.js';
 import { isShield, shieldRowHp } from '../data/shields.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
@@ -144,6 +145,9 @@ export interface WeaponRowFacts {
   rof?: Rof;
   /** #520: hands it takes; absent when nothing says it. */
   hands?: 1 | 2;
+  /** #271: its Autofire number, and whether it also fires shotgun shells; from the live catalog row only. */
+  autofire?: number;
+  shells?: true;
 }
 
 const DAMAGE_RE = /^(\d{1,2})d(\d{1,2})$/;
@@ -234,5 +238,5 @@ export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, un
   if (rof !== undefined) out.rof = rof;
   const hands = ownValue(src, 'hands');
   if (hands === 1 || hands === 2) out.hands = hands;
-  return out;
+  return kind === 'ranged' && cat ? { ...out, ...readAltFire(ownValue(cat, 'alt_fire')) } : out;
 }

@@ -7,6 +7,7 @@
  */
 import { isLotRounds, type AmmoType } from './ammoUnit.js';
 import { firesRound, heldIn, isBasicAmmo, loadsOf } from './cyberweapon.js';
+import { readAltFire } from '../combat/fireModes.js';
 import type { Weapon } from '../types/gamedata.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 
@@ -32,8 +33,8 @@ export const MAGAZINE_ERRORS = {
 
 const MAX_MAGAZINE = 200;
 
-/** `size` null: no magazine, an arrow is drawn for every shot. */
-export interface Feed { type: AmmoType; nonBasic: boolean; size: number | null }
+/** `size` null: no magazine, an arrow is drawn for every shot. `also`: a shotgun takes shells next to slugs (#271, Core PDF p.175). */
+export interface Feed { type: AmmoType; also?: AmmoType; nonBasic: boolean; size: number | null }
 
 /** The columns this reads of an inventory row. */
 export interface AmmoRow { id: string; item_key: string; item_name: string; item_category: string; item_data: string; quantity: number }
@@ -45,10 +46,11 @@ export interface AmmoChoice { item_id: string; name: string; rounds: number }
  * How a weapon of the catalog is fed. Null: not tracked, since the catalog does not say it (#252). An exotic's magazine there is
  * that of the weapon it is like, not its own, so it is not tracked either (#598).
  */
-export function feedOf(weapon: Pick<Weapon, 'type' | 'description' | 'ammo_type' | 'magazine'> | null | undefined): Feed | null {
+export function feedOf(weapon: Pick<Weapon, 'type' | 'description' | 'ammo_type' | 'magazine' | 'alt_fire'> | null | undefined): Feed | null {
   if (weapon?.type !== 'ranged') return null;
-  const loads = loadsOf(weapon);
-  if (!loads) return null;
+  const fed = loadsOf(weapon);
+  if (!fed) return null;
+  const loads = fed.type === 'slug' && readAltFire(weapon.alt_fire).shells ? { ...fed, also: 'shell' as const } : fed;
   const { magazine } = weapon;
   if (typeof magazine === 'number' && Number.isInteger(magazine) && magazine >= 1 && magazine <= MAX_MAGAZINE) return { ...loads, size: magazine };
   return loads.type === 'arrow' && magazine === undefined ? { ...loads, size: null } : null;
@@ -80,8 +82,23 @@ export function isLoose(row: AmmoRow, rows: readonly AmmoRow[]): boolean {
   return holder === null || !rows.some((r) => r.id === holder);
 }
 
-/** What makes two rows the same ammunition: a key from character creation keeps the capitals of the catalog, one from the Market does not. */
-export const ammoKey = (row: Pick<AmmoRow, 'item_key'>): string => row.item_key.toLowerCase();
+const typeOf = (row: Pick<AmmoRow, 'item_data'>): string => {
+  const type = ownValue(asObject(row.item_data), 'ammo_type');
+  return typeof type === 'string' ? type : '';
+};
+
+/**
+ * What makes two rows the same ammunition: a key from character creation keeps the capitals of the catalog, one from the Market does not;
+ * and one entry of the catalog is bought as slugs or as shells (#271).
+ */
+export const ammoKey = (row: Pick<AmmoRow, 'item_key' | 'item_data'>): string => `${typeOf(row)} ${row.item_key.toLowerCase()}`;
+
+/** #271: a shotgun shell, which hits everybody in front. */
+export const isShell = (row: Pick<AmmoRow, 'item_data'>): boolean => typeOf(row) === 'shell';
+
+/** The name of an ammunition row; what goes into a shotgun also says which of the two it is. */
+export const ammoName = (row: Pick<AmmoRow, 'item_name' | 'item_data'>): string =>
+  (isShell(row) || typeOf(row) === 'slug' ? `${row.item_name} (${typeOf(row)})` : row.item_name);
 
 /** The owned ammunition that fits, loose rows only. `itemOf` is the live catalog row of an ammunition row. */
 export function ammoChoices(feed: Feed, rows: readonly AmmoRow[], itemOf: (row: AmmoRow) => Record<string, unknown> | undefined): AmmoChoice[] {
@@ -92,7 +109,7 @@ export function ammoChoices(feed: Feed, rows: readonly AmmoRow[], itemOf: (row: 
     if (!item || rounds === 0 || !firesRound(feed, item, row.item_data) || !isLoose(row, rows)) continue;
     const known = byKey.get(ammoKey(row));
     if (known) known.rounds += rounds;
-    else byKey.set(ammoKey(row), { item_id: row.id, name: row.item_name, rounds });
+    else byKey.set(ammoKey(row), { item_id: row.id, name: ammoName(row), rounds });
   }
   return [...byKey.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }

@@ -2,7 +2,7 @@ import { luckChanged, withLuck } from '@/lib/luckPool';
 import { create } from 'zustand';
 import { ApiError, apiClient } from '@/lib/api';
 import type {
-  CombatStatus, CombatResult, CombatantView, EncounterView, HealResult, RepairResult, DeathSaveResult,
+  AreaAttackResult, CombatStatus, CombatResult, CombatantView, EncounterView, HealResult, RepairResult, DeathSaveResult,
   TreatInjuryResult, RestResult, StabilizeResult, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
 import { initiativeRef } from '@shared/combat/rules';
@@ -16,7 +16,7 @@ import { isOtherCampaign, onCampaignChange } from './activeCampaign';
 import { refreshInventoryOf } from './inventoryStore';
 
 export type CombatActionResult =
-  | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult;
+  | CombatResult | AreaAttackResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult;
 
 /** An NPC row of the server encounter (#272) in the shape CommandPalette/entityTokenizer read. */
 export interface NpcCombatant {

@@ -11,6 +11,7 @@ import { atDv, SYNTHETIC_CORE, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../
 const cw = (name: string, more: object = {}) => ({ name, type: 'cyberoptics', humanity_loss: '0', cost: 10, install: 'clinic', description: '[EXAMPLE] Invented.', ...more });
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
+    weapons: [...SYNTHETIC_CORE.weapons, { ...SYN_WEAPON_PISTOL, name: 'Burst Rifle', magazine: undefined, alt_fire: { autofire: 3 } }],
     cyberware: [
       ...SYNTHETIC_CORE.cyberware.filter((c: { name: string }) => !['Cybereye', 'Targeting Scope', 'TeleOptics', 'Neural Link', 'Interface Plugs'].includes(c.name)),
       cw('Cybereye', { foundational: true, slots_provided: 3 }),
@@ -70,6 +71,14 @@ describe('POST /api/game/attack with cyberoptics', () => {
     const brawl = { attack_kind: 'brawling', weapon_inventory_id: undefined, in_reach: true, distance: 100 };
     expect(await s.terms(brawl)).toEqual([]);
     expect(await s.terms({ ...brawl, location: 'head' })).toEqual([AIMED, SCOPE]);
+  });
+
+  it('nothing on a burst (#271): it is neither a single shot nor aimed', async () => {
+    const s = await scene();
+    const rifle = buy(s.character, 'weapons:burst rifle');
+    inventoryService.setEquipped(s.character, rifle, true);
+    expect(await s.terms({ weapon_inventory_id: rifle, distance: 35 })).toEqual([TELE]);
+    expect(await s.terms({ weapon_inventory_id: rifle, distance: 35, fire_mode: 'autofire' })).toEqual([]);
   });
 
   it('nothing from a piece that is out or destroyed, and nothing for an NPC', async () => {

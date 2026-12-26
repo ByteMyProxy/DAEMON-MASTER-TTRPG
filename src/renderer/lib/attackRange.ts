@@ -5,14 +5,14 @@ import { weaponRowFacts, type WeaponRowFacts } from '@shared/combat/derivedStats
 import { npcWeaponKind, type AttackKind } from '@shared/combat/rules';
 import { MAX_DISTANCE, type AttackBonusView } from '@shared/data/attackBonus';
 import type { CombatResult, CombatantView } from '@shared/types/combat';
-import type { RangeBand, RangeTableRow, Weapon } from '@shared/types/gamedata';
+import type { RangeBand, RangeMode, RangeTableRow, Weapon } from '@shared/types/gamedata';
 
 const span = (b: { from: number; to: number }): string => `${b.from}–${b.to} m/yds`;
 
 export const bandLabel = (b: RangeBand): string => `${span(b)} (${b.dv === null ? 'out of range' : `DV ${b.dv}`})`;
 
-/** The single-shot weapon types of the table. */
-export const rangeTypes = (rows: readonly RangeTableRow[]): string[] => rows.filter((r) => r.mode === 'single').map((r) => r.weapon);
+/** The weapon types of these entries. The caller passes those of one way to fire (#271). */
+export const rangeTypes = (rows: readonly RangeTableRow[]): string[] => rows.map((r) => r.weapon);
 
 /** What the player said about the shot: the start of a band, the exact distance when it matters, a weapon type when the weapon has none. */
 export interface RangeChoice { type: string; band: string; exact: string }
@@ -27,9 +27,9 @@ export interface RangeView {
   asksExact: boolean;
 }
 
-export function rangeView(rows: readonly RangeTableRow[], names: readonly string[], choice: RangeChoice, bonuses: readonly AttackBonusView[]): RangeView {
-  const own = rangeRowFor(rows, names);
-  const row = own ?? (choice.type === '' ? undefined : rangeRowByLabel(rows, choice.type));
+export function rangeView(rows: readonly RangeTableRow[], names: readonly string[], choice: RangeChoice, bonuses: readonly AttackBonusView[], mode: RangeMode = 'single'): RangeView {
+  const own = rangeRowFor(rows, names, mode);
+  const row = own ?? (choice.type === '' ? undefined : rangeRowByLabel(rows, choice.type, mode));
   const band = choice.band === '' ? undefined : row?.bands.find((b) => b.dv !== null && String(b.from) === choice.band);
   const asksExact = band !== undefined && bonuses.some((b) => b.kind === 'range' && b.min_range > band.from && b.min_range <= band.to);
   return { known: own !== undefined, asksExact, ...(row && { row }), ...(band && { band }) };

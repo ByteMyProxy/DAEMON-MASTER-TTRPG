@@ -7,6 +7,7 @@
  * caps (plan Assumption 7), not rules. Every stored or client value is untrusted: read through `ownValue` into
  * `Object.create(null)` maps.
  */
+import { AUTOFIRE_SKILL } from './fireModes.js';
 import { usesRange, type AttackKind } from './rules.js';
 import type { ArmorLocation, ArmorSource } from './armorSources.js';
 import type { CombatantArmor } from '../types/combat.js';
@@ -137,13 +138,13 @@ function martialArts(skills: SkillLookup): number {
 }
 
 /**
- * Skill level for an attack: ranged = the weapon skill (one of RANGED_WEAPON_SKILLS, else 0), melee = Melee Weapon,
+ * Skill level for an attack: ranged = the weapon skill (one of RANGED_WEAPON_SKILLS, or Autofire for a burst, #271; else 0), melee = Melee Weapon,
  * thrown = Athletics (#497, Core PDF p.132, p.177), brawling = Brawling, martial_arts = the best Martial Arts form. A missing skill is level 0 (RAW: no skill).
  */
 export function attackSkillLevel(kind: AttackKind, weaponSkill: string | undefined, skills: SkillLookup): number {
   switch (kind) {
     case 'ranged':
-      return weaponSkill !== undefined && (RANGED_WEAPON_SKILLS as readonly string[]).includes(weaponSkill)
+      return weaponSkill !== undefined && [...RANGED_WEAPON_SKILLS, AUTOFIRE_SKILL].includes(weaponSkill)
         ? skills(weaponSkill) ?? 0
         : 0;
     case 'thrown':

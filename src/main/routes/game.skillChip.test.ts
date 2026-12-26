@@ -18,6 +18,7 @@ const LEVEL = 4;
 beforeAll(() => {
   const skill = (name: string, stat: string, more: object = {}) => ({ name, stat, category: 'technique', description: 'A synthetic skill.', ...more });
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
+    weapons: [...SYNTHETIC_CORE.weapons, { ...SYN_WEAPON_PISTOL, name: 'Burst Rifle', magazine: undefined, alt_fire: { autofire: 3 } }],
     cyberware: [
       ...SYNTHETIC_CORE.cyberware, cw('Neural Link', { foundational: true, slots_provided: 5 }),
       cw('Chipware Socket', { requires: 'Neural Link', slot_cost: 1, chipware_socket: true }),
@@ -25,9 +26,9 @@ beforeAll(() => {
       cw('Skill Chip (x2)', { ...chip, description: `Chipware. User has one Skill at Level ${LEVEL}.` }),
       cw('Pain Editor', { ...chip, description: 'Chipware. User ignores the Seriously Wounded state.' }),
     ],
-    skills: [...SYNTHETIC_CORE.skills.filter((s: { name: string }) => !/^(Handgun|Evasion|First Aid|Basic Tech|Science|Brawling)$/.test(s.name)),
+    skills: [...SYNTHETIC_CORE.skills.filter((s: { name: string }) => !/^(Handgun|Autofire|Evasion|First Aid|Basic Tech|Science|Brawling)$/.test(s.name)),
       skill('First Aid', 'TECH'), skill('Paramedic', 'TECH', { cost_multiplier: 2 }), skill('Basic Tech', 'TECH'), skill('Martial Arts', 'DEX', { cost_multiplier: 2 }), skill('Science', 'INT'),
-      skill('Evasion', 'DEX'), skill('Handgun', 'REF'), skill('Brawling', 'DEX')],
+      skill('Evasion', 'DEX'), skill('Handgun', 'REF'), skill('Autofire', 'REF', { cost_multiplier: 2 }), skill('Brawling', 'DEX')],
   } as never);
   gameDataService.reloadGameData();
 });
@@ -56,7 +57,7 @@ async function scene(chips: string[], more: object = {}) {
   const items: string[] = [];
   for (const c of chips) {
     ok(await install(character, buy(character, 'chipware socket')));
-    const item = buy(character, c === 'Pain Editor' ? 'pain editor' : /^(Martial|Paramedic)/.test(c) ? 'skill chip (x2)' : 'skill chip');
+    const item = buy(character, c === 'Pain Editor' ? 'pain editor' : /^(Martial|Paramedic|Autofire)/.test(c) ? 'skill chip (x2)' : 'skill chip');
     if (c !== 'Pain Editor') ok(await name(character, item, c));
     ok(await install(character, item));
     items.push(item);
@@ -150,6 +151,15 @@ describe('Skill Checks', () => {
 });
 
 describe('in a fight', () => {
+  it('a burst takes the chip for Autofire, not the one for the weapon (#271)', async () => {
+    const s = await scene(['Handgun', 'Autofire'], { skills: [{ name: 'Autofire', level: 1 }] });
+    const f = await fight(s.id);
+    const rifle = inventoryService.checkout(s.character, [{ itemKey: 'weapons:burst rifle', quantity: 1 }], 'street').items[0].id;
+    inventoryService.setEquipped(s.character, rifle, true);
+    const res = ok(await post('/api/game/attack', { campaign_id: s.id, encounter_id: f.encounter_id, attacker_id: f.player, target_id: f.npc, attack_kind: 'ranged', weapon_inventory_id: rifle, fire_mode: 'autofire', distance: 5 }));
+    expect(res.body.attack).toMatchObject({ skill: 1, applied_modifiers: [term(LEVEL - 1)] });
+  });
+
   it('attacks, also with a form known only from the chip, and Evasion', async () => {
     const s = await scene(['Handgun', 'Martial Arts (Drift)', 'Evasion']);
     const f = await fight(s.id);

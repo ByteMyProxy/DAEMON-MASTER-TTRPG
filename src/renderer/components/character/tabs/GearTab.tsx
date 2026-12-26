@@ -18,7 +18,7 @@ import { heldIn } from '@shared/data/cyberweapon';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 import { isDropped } from '@shared/combat/aimedShot';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
-import { ammoChoices, feedOf, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
+import { ammoChoices, ammoName, feedOf, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
 import { MagazineLine } from '@/components/combat/MagazineLine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
@@ -309,7 +309,7 @@ function useMagazine(item: InventoryItem, entry: unknown) {
     const ammunition = getAmmunition();
     return {
       rounds: { count: inside.reduce((sum, r) => sum + roundsOf(r), 0), size: feed?.size ?? null },
-      loaded: inside[0]?.item_name,
+      loaded: inside[0] && ammoName(inside[0]),
       loads: !feed?.size ? [] : ammoChoices(feed, rows, (row) => (isUnpricedKey(row.item_key) ? undefined
         : findCatalogByName(ammunition, row.item_name) as unknown as Record<string, unknown> | undefined)),
     };

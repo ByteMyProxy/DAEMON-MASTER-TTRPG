@@ -104,9 +104,10 @@ export function loadsOf(weapon: Pick<Weapon, 'description' | 'ammo_type'> | unde
 export const isBasicAmmo = (name: unknown): boolean => /^Basic\b/i.test(String(name));
 
 /** Whether an ammunition (its live catalog row and what it was bought as) goes into something that is fed so. */
-export function firesRound(loads: { type: AmmoType; nonBasic: boolean }, item: Record<string, unknown>, itemData: unknown): boolean {
+export function firesRound(loads: { type: AmmoType; also?: AmmoType; nonBasic: boolean }, item: Record<string, unknown>, itemData: unknown): boolean {
   const types = ownValue(item, 'compatible_ammo_types');
-  return ownValue(asObject(itemData), 'ammo_type') === loads.type && Array.isArray(types) && types.includes(loads.type)
+  const type = ownValue(asObject(itemData), 'ammo_type');
+  return type !== undefined && (type === loads.type || type === loads.also) && Array.isArray(types) && types.includes(type)
     && !(loads.nonBasic && isBasicAmmo(ownValue(item, 'name')));
 }
 
