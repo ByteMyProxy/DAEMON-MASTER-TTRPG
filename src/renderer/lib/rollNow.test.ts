@@ -69,6 +69,17 @@ describe('planRollNow (#471)', () => {
     expect(planFor([])).toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 0 });
   });
 
+  it('#550: a specialty known only from a Skill Chip is rolled at level 0, and counts beside one on the sheet', () => {
+    const planFor = (skills: object[], skill: string) => planRollNow(
+      req(`{"label":"[EXAMPLE] Read","skill":"${skill}","dv":13}`), { ...CHAR, skills } as unknown as RollNowCharacter, MAP, [{ skill: 'Language (LangB)', level: 3 }],
+    );
+    const a = { name: 'Language (LangA)', level: 4, stat: 'INT' };
+    expect(planFor([], 'Language')).toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 0, skillName: 'Language (LangB)' });
+    expect(planFor([], 'Language (LangB)')).toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 0, skillName: 'Language (LangB)' });
+    expect(planFor([a], 'Language')).toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.WHICH_SPECIALTY });
+    expect(planFor([{ ...a, name: 'Language (LangB)', level: 0 }], 'Language')).toMatchObject({ skillName: 'Language (LangB)' });
+  });
+
   it('skill only: the linked STAT (not 0)', () => {
     const plan = planRollNow(req('{"label":"[EXAMPLE] Spot","skill":"Perception"}'), CHAR, MAP);
     expect(plan).toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 5 });

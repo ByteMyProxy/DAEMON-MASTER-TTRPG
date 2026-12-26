@@ -98,10 +98,10 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(slice.roll.modifiers).toEqual(terms);
   });
 
-  it('terms beyond the applied count (22) are cut', async () => {
-    const terms = Array.from({ length: 23 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: 0 }));
+  it('terms beyond the applied count (23) are cut', async () => {
+    const terms = Array.from({ length: 24 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: 0 }));
     const { slice } = await send(roll(terms));
-    expect(slice.roll.modifiers).toHaveLength(22);
+    expect(slice.roll.modifiers).toHaveLength(23);
   });
 
   it('an unknown source, an out-of-bounds or non-integer value, or extra keys are dropped term by term', async () => {

@@ -13,6 +13,7 @@ import { apiClient } from '@/lib/api';
 import { DiceTrayPanel } from './DiceTrayPanel';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useDiceStore } from '@/state/diceStore';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const api = apiClient as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> };
@@ -46,5 +47,26 @@ describe('Dice Tray role ability (#652)', () => {
     expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, skill: 4, campaign_id: CAMPAIGN });
     expect(useDiceStore.getState().sessionHistory.at(-1)).toMatchObject({ total: 5, stat: 0, skill: 4, modifier: -4 });
     act(() => { root.unmount(); });
+  });
+
+  it('#550: a Skill known only from a chip is offered, rolled at level 0, and the chip is named before the roll', async () => {
+    useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as never });
+    setCatalogSnapshot({ skills: [{ name: 'Science', stat: 'INT', category: 'education', description: '[EXAMPLE]' }] } as never);
+    api.get.mockImplementation(async (url: string) => (url === `/api/game/character/${CAMPAIGN}`
+      ? { character: { role: 'Solo', role_ability_rank: 4, stats: { INT: 6 }, skills: [] }, campaign_character_id: 'c-1', skill_chips: [{ skill: 'Science (Tides)', level: 4 }] }
+      : { items: [] }));
+    api.post.mockReset().mockResolvedValue({ d10Roll: 5, total: 15, critical: false, fumble: false, stat: 6, skill: 0, modifier: 4, applied_modifiers: [] });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(createElement(DiceTrayPanel)); });
+    act(() => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    const select = [...container.querySelectorAll('select')].find((s) => s.textContent!.includes('Science (Tides)'))!;
+    act(() => { select.value = 'Science (Tides)'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(container.textContent).toContain('Skill Chip');
+    await act(async () => { [...container.querySelectorAll('button')].filter((b) => /roll/i.test(b.textContent!)).at(-1)!.click(); });
+    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { stat_name: 'INT', skill: 0, campaign_id: CAMPAIGN, skill_name: 'Science (Tides)' });
+    act(() => { root.unmount(); });
+    setCatalogSnapshot({});
   });
 });

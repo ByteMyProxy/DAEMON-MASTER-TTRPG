@@ -37,7 +37,8 @@ import { findCatalogByName } from '@/components/character/create/compliance';
 import { apiClient } from '@/lib/api';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
-import { luckChanged, luckToSpend, useLuckPoints, useLuckPool } from '@/lib/luckPool';
+import { luckChanged, luckToSpend, useLuckPoints, useLuckPool, useLuckPoolOf } from '@/lib/luckPool';
+import { attackChipTerm } from '@shared/data/skillChip';
 import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
 import { formatModifiers } from '@shared/dice/modifiers';
@@ -167,7 +168,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [location, setLocation] = useState<'head' | 'body'>('body');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [luck, setLuck] = useLuckPoints(campaignId);
-  const pool = useLuckPool(campaignId);
+  const own = useCampaignCharacter(campaignId);
+  const pool = useLuckPoolOf(own);
   const [kind, setKind] = useState<AttackKind | ''>('');
   // Chosen ranged weapon skill: the player's when the weapon's skill is unknown (never guessed), an NPC's always
   const [chosenSkill, setChosenSkill] = useState('');
@@ -196,7 +198,11 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const hasWeapon = weaponFacts !== undefined;
   const weaponSkillFact = weaponFacts?.skill;
   const weaponTypeFact = invWeapon ? invWeapon.kind : legacyWeapon?.facts.type;
-  const maLevel = attackSkillLevel('martial_arts', undefined, attackerSkills);
+  // #550: what a Skill Chip gives over the character's own level; the server adds it by itself
+  const chipFor = (k: AttackKind, weapon: string | undefined, trained: number) =>
+    (isPlayerAttacker ? attackChipTerm(own?.skillChips ?? [], k, weapon, trained) : null);
+  const maTrained = attackSkillLevel('martial_arts', undefined, attackerSkills);
+  const maLevel = maTrained + (chipFor('martial_arts', undefined, maTrained)?.value ?? 0);
   // Player: the weapon decides (its skill, else its type). NPC: every kind, Martial Arts only with the skill.
   const kindOptions: AttackKind[] = isPlayerAttacker
     ? attackKindOptions(weaponSkillFact, hasWeapon, maLevel, weaponTypeFact)
@@ -230,6 +236,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         : activeKind === 'melee' ? 'Melee Weapon' : weaponSkill;
   // Shown only: the server reads the attacker's STAT and skill itself (a missing STAT is refused, never defaulted)
   const level = attackSkillLevel(activeKind, weaponSkill || undefined, attackerSkills);
+  const chip = chipFor(activeKind, weaponSkill || undefined, level);
   const statName = attackStatName(activeKind);
   // #470/#649: the STAT as the server will use it (worst armor penalty applied)
   const npcBaseStat = attacker?.stats[statName];
@@ -417,7 +424,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground">Skill (auto)</label>
             <div className="h-9 flex items-center text-sm font-mono px-3 rounded border border-border bg-surface/50">
-              {statName} {statValue ?? '—'} + {skillName || '—'} lv {level}
+              {statName} {statValue ?? '—'} + {skillName || '—'} lv {level}{chip ? ` + ${chip.value} (Skill Chip)` : ''}
             </div>
           </div>
           {needsSkillChoice && (

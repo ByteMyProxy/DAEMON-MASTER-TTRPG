@@ -9,6 +9,8 @@
  */
 import { ValidationError } from '../errors.js';
 import { validCost } from './catalogGuards.js';
+import { CHIP_SKILL_KEY, readChipSkill } from './skillChip.js';
+import type { SkillCatalogMap } from '../rules/improvement.js';
 import { catalogItemJson, exceedsItemDataCap } from './catalogItemJson.js';
 import { isShield } from './shields.js';
 import { readChosenCyberware, seededInstallColumns, type CyberwareLookup } from './cyberwareInstall.js';
@@ -219,8 +221,15 @@ function resolveArmor(data: CyberpunkCharacter, lookup: CreationLookup, out: Res
   }
 }
 
+/** #550: `{chip_skill}` of a Skill Chip whose chosen Skill it can be made for, else nothing. The payload is untrusted. */
+function chosenChipSkill(cw: object, name: string, rules?: CyberwareLookup, skills?: SkillCatalogMap): Record<string, string> {
+  if (!skills || rules?.(name)?.chip_level === undefined) return {};
+  const chosen = readChipSkill(ownField(cw, CHIP_SKILL_KEY), name, skills);
+  return 'skill' in chosen ? { [CHIP_SKILL_KEY]: chosen.skill } : {};
+}
+
 function resolveCyberware(
-  data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[], installRules?: CyberwareLookup, checkPlacement = false,
+  data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[], installRules?: CyberwareLookup, checkPlacement = false, skills?: SkillCatalogMap,
 ): void {
   const chosen = (data.cyberware ?? []).flatMap((cw) => {
     if (typeof cw === 'string') return [];
@@ -244,7 +253,7 @@ function resolveCyberware(
     const uninstalled = unplaced.has(cw) || (match !== null && met !== null && !met[i]);
     const install = uninstalled ? {} : cyberwareInstallFields(cw);
     const itemJson = match
-      ? JSON.stringify({ ...parsed(catalogItemJson(match)), ...install })
+      ? JSON.stringify({ ...parsed(catalogItemJson(match)), ...install, ...chosenChipSkill(cw, catalogName(match, cw.name), installRules, skills) })
       : JSON.stringify({ name: cw.name, ...install });
     if (exceedsItemDataCap(itemJson)) continue;
     // #288: install state lives in the columns.
@@ -310,10 +319,11 @@ function resolveAmmo(entry: GearItem, lookup: CreationLookup): ResolvedPurchase 
  * uninstalled (`equipped 0`, `slot` null, no install fields) and still bought.
  * `kit` (#486): the role's starting kit; the rows it covers cost nothing.
  * `checkPlacement` (#544): cyberware that finds no free Option Slots is seeded uninstalled too.
+ * `skills` (#550, server seed only): a Skill Chip keeps the Skill chosen for it when it can be made for it, else it has none yet.
  */
 export function resolveCreationPurchases(
   data: CyberpunkCharacter, catalogLookup: CreationLookup, installRules?: CyberwareLookup, kit: readonly KitItem[] = [],
-  opts: { checkPlacement?: boolean } = {},
+  opts: { checkPlacement?: boolean; skills?: SkillCatalogMap } = {},
 ): ResolvedPurchase[] {
   // #476 R-S2 (C4): wrapped once, so every bucket and order list refuses a per-room vehicle the same way.
   const lookup: CreationLookup = key => {
@@ -324,7 +334,7 @@ export function resolveCreationPurchases(
   const out: ResolvedPurchase[] = [];
   resolveWeapons(data, lookup, out);
   resolveArmor(data, lookup, out);
-  resolveCyberware(data, lookup, out, installRules, opts.checkPlacement);
+  resolveCyberware(data, lookup, out, installRules, opts.checkPlacement, opts.skills);
   for (const entry of data.gear ?? []) {
     // String gear has no structured data (like string weapons/cyberware): skipped.
     if (typeof entry === 'string') continue;

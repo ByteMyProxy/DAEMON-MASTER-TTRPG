@@ -13,6 +13,7 @@ import { derivedVitals } from '@shared/rules/derived';
 import { complianceCyberwareLookup } from '../create/compliance';
 import { LifepathPanel } from './LifepathPanel';
 import { SheetNotes } from './SheetNotes';
+import { chipGear } from '@shared/data/chipGear';
 import { WoundTracker } from './WoundTracker';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 
@@ -39,6 +40,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
     () => inventoryBodyEffects(rows, complianceCyberwareLookup()),
     [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const painless = useMemo(() => chipGear(rows, complianceCyberwareLookup()).painless, [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   // The Death Save as Combat rolls it: BODY with its working implants. Until the inventory is read: the stored one.
   const rowsKnown = rowsStatus === 'ready' || rowsStatus === 'idle';
   const deathSave = (rowsKnown ? derivedVitals(character, bodyEffects).deathSave : null) ?? character.death_save ?? null;
@@ -55,7 +57,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
       <ScanPanel>
         <SectionLabel label="Wound State" />
         <div className="px-3 py-2">
-          {character.hp ? <WoundTracker hp={character.hp} showHp /> : <p className={ID_TEXT}>No HP data</p>}
+          {character.hp ? <WoundTracker hp={character.hp} showHp painless={painless} /> : <p className={ID_TEXT}>No HP data</p>}
         </div>
       </ScanPanel>
 

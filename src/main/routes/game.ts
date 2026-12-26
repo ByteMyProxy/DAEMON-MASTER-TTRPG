@@ -768,6 +768,7 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
       source_character_id: data.source_character_id,
       campaign_character_id: data.campaign_character_id,
       skill_bonuses: svc.combatService.skillBonuses(campaignId), // #549: what the cyberware adds to Skills
+      skill_chips: svc.combatService.chipGear(campaignId).chips, // #550: the Skills on working Skill Chips
     });
   } catch (error) { next(error); }
 });

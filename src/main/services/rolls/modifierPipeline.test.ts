@@ -4,6 +4,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   MODIFIER_PROVIDERS,
   aimedShotProvider,
+  chipProvider,
   woundProvider,
   cyberwareSkillProvider,
   speedwareProvider,
@@ -71,6 +72,18 @@ describe('modifier pipeline (#468)', () => {
     expect(buildAppliedModifiers('initiative', { wound: 'mortal' }, [])).toEqual([]);
   });
 
+  it('#550: a chip on attacks, defenses and Skill Checks; a Pain Editor takes away the Seriously Wounded penalty only', () => {
+    const chip = { source: 'cyberware' as const, label: 'Skill Chip', value: 3 };
+    for (const kind of ['attack', 'defense', 'skill_check'] as const) {
+      expect(buildAppliedModifiers(kind, { wound: 'serious', painless: true, chip }, [])).toEqual([
+        { source: 'wound', label: 'Seriously Wounded (Pain Editor)', value: 0 }, chip,
+      ]);
+      expect(buildAppliedModifiers(kind, { wound: 'mortal', painless: true }, [])).toEqual([{ source: 'wound', label: 'Mortally Wounded', value: -4 }]);
+      expect(buildAppliedModifiers(kind, { wound: 'light', painless: true, chip: null }, [])).toEqual([]);
+    }
+    expect(buildAppliedModifiers('initiative', { chip }, [])).toEqual([]);
+  });
+
   it('request terms are appended after provider terms', () => {
     expect(buildAppliedModifiers('attack', { aimed: true }, [FOOTING])).toEqual([
       { source: 'aimed', label: 'Aimed Shot', value: -8 }, FOOTING,
@@ -80,9 +93,9 @@ describe('modifier pipeline (#468)', () => {
 
   it('providers are keyed by roll kind (attack, defense, skill_check, initiative) and the registry is frozen', () => {
     expect(Object.keys(MODIFIER_PROVIDERS).sort()).toEqual(['attack', 'defense', 'initiative', 'skill_check']);
-    expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider, woundProvider, qualityProvider]);
-    expect(MODIFIER_PROVIDERS.defense).toEqual([woundProvider]);
-    expect(MODIFIER_PROVIDERS.skill_check).toEqual([woundProvider, cyberwareSkillProvider]);
+    expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider, woundProvider, qualityProvider, chipProvider]);
+    expect(MODIFIER_PROVIDERS.defense).toEqual([woundProvider, chipProvider]);
+    expect(MODIFIER_PROVIDERS.skill_check).toEqual([woundProvider, cyberwareSkillProvider, chipProvider]);
     expect(MODIFIER_PROVIDERS.initiative).toEqual([speedwareProvider]);
     expect(Object.isFrozen(MODIFIER_PROVIDERS)).toBe(true);
     expect(Object.isFrozen(MODIFIER_PROVIDERS.attack)).toBe(true);

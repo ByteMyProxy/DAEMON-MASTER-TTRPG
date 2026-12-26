@@ -303,6 +303,11 @@ describe('inventory weapons and derived STATs (#470)', () => {
       .toBe('[EXAMPLE] Pistol · Poor · No damage · Jammed');
   });
 
+  it('effectiveStatLine says when a Pain Editor ignores the wound (#550)', () => {
+    expect(effectiveStatLine({ effective_stats: { INT: 5, REF: 8, DEX: 6, MOVE: 4, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'serious', wound_penalty: 0, wound_ignored: true },
+      { REF: 8, DEX: 6, MOVE: 4 } as never)).toContain('Seriously Wounded, no penalty (Pain Editor)');
+  });
+
   it('effectiveStatLine names the base, the armor penalty and the wound', () => {
     const status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> = {
       effective_stats: { INT: 5, REF: 4, DEX: 2, MOVE: 3, EMP: 5, BODY: 6 }, armor_penalty: -4, wound_state: 'serious', wound_penalty: -2,

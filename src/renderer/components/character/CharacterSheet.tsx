@@ -109,7 +109,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
           <OverviewTab character={character} characterId={characterId} campaignId={campaignId} />
         </TabsContent>
         <TabsContent value="skills">
-          <SkillsTab character={character} campaignId={campaignId} />
+          <SkillsTab character={character} characterId={characterId} campaignId={campaignId} />
         </TabsContent>
         <TabsContent value="gear">
           <GearTab character={character} characterId={characterId} onNavigate={handleNavigate} />

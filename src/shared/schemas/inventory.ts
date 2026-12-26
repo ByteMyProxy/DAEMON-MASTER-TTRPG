@@ -141,6 +141,13 @@ export const validateEquip = ajv.compile(EquipSchema);
 export const validateCyberwareInstall = ajv.compile(CyberwareInstallSchema);
 export const validateCyberwareUninstall = ajv.compile(CyberwareUninstallSchema);
 export const validateCyberwareHlRoll = ajv.compile(CyberwareHlRollSchema);
+/** #550: the Skill a chip was made for; `readChipSkill` checks the name. */
+export const validateChipSkill = ajv.compile({
+  type: 'object',
+  required: ['skill'],
+  additionalProperties: false,
+  properties: { skill: { type: 'string', maxLength: 60 } },
+});
 /** #567: install on this deck (its inventory row id). */
 export const validateDeckInstall = ajv.compile({
   type: 'object',

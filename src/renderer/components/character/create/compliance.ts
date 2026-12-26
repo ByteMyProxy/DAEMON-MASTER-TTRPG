@@ -369,6 +369,17 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
     warnings.push({ field: 'cyberware', message: CYBERWARE_PREREQ_ERROR, severity: 'error' });
   }
 
+  // #550: a chip whose Skill is still open does nothing; it can also be chosen on the sheet later.
+  const chipRules = complianceCyberwareLookup();
+  const openChips = (character.cyberware ?? []).filter((c) =>
+    typeof c !== 'string' && c.chip_skill === undefined && chipRules(c.name)?.chip_level !== undefined).length;
+  if (openChips > 0) {
+    warnings.push({
+      field: 'cyberware', severity: 'info',
+      message: `${openChips} Skill Chip${openChips === 1 ? ' has' : 's have'} no Skill yet and ${openChips === 1 ? 'does' : 'do'} nothing until you choose it here or on the sheet`,
+    });
+  }
+
   // h4) #567: a cyberdeck in a Cyberarm needs the deck itself (Core PDF p.365).
   if (budget.armDeckMissing) warnings.push({ field: 'cyberware', message: ARM_DECK_TEXT, severity: 'error' });
 

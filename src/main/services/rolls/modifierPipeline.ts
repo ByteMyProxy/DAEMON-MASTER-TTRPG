@@ -6,8 +6,9 @@
  * Registration rule: a new modifier source appends a provider to MODIFIER_PROVIDERS for its roll kind and touches no
  * route. Providers are synchronous and pure over already-read state (they run inside the atomic attack unit, where no
  * `await` is allowed); they may read through synchronous readers on the context, never a Promise. The registry covers
- * additive pool terms only: rules that change an input (the worn-armor penalty on REF/DEX/MOVE, Humanity on EMP, Skill
- * Chip) stay outside it and go through `effectiveStat` (`src/shared/combat/derivedStats.ts`, #470).
+ * additive pool terms only: rules that change an input (the worn-armor penalty on REF/DEX/MOVE, Humanity on EMP) stay
+ * outside it and go through `effectiveStat` (`src/shared/combat/derivedStats.ts`, #470). A Skill Chip (#550) is a term: what it
+ * gives over the character's own level, so a roll shows both.
  */
 import { rollPool, checkAgainstDV } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
@@ -39,6 +40,10 @@ export interface ModifierContext {
   speedware?: RollModifier;
   /** The Skill bonuses of the character's cyberware on this check (#549), read by the caller. */
   cyberware?: readonly RollModifier[];
+  /** What a Skill Chip adds to the character's own level in this Skill (#550), read by the caller. */
+  chip?: RollModifier | null;
+  /** A working Pain Editor (#550): Seriously Wounded costs nothing. */
+  painless?: boolean;
 }
 
 export type ModifierProvider = (ctx: ModifierContext) => RollModifier[];
@@ -49,11 +54,15 @@ export type ModifierRegistry = Readonly<Record<RollKind, readonly ModifierProvid
 export const aimedShotProvider: ModifierProvider = (ctx) =>
   ctx.aimed ? [{ source: 'aimed', label: 'Aimed Shot', value: AIMED_SHOT_MODIFIER }] : [];
 
+export const PAIN_EDITOR_LABEL = 'Seriously Wounded (Pain Editor)';
+
 /**
  * Wound state (#470, Core Rulebook PDF p.187, p.221): Seriously Wounded -2, Mortally Wounded -4 to every Action. Per the
- * FAQ (p.2) never on Initiative or Death Saves, so it is not registered for `initiative`.
+ * FAQ (p.2) never on Initiative or Death Saves, so it is not registered for `initiative`. A Pain Editor (#550, p.361) takes
+ * the first away; the term stays with value 0, so the roll says why nothing was lost.
  */
 export const woundProvider: ModifierProvider = (ctx) => {
+  if (ctx.wound === 'serious' && ctx.painless) return [{ source: 'wound', label: PAIN_EDITOR_LABEL, value: 0 }];
   if (ctx.wound === 'serious') return [{ source: 'wound', label: 'Seriously Wounded', value: WOUND_ACTION_PENALTY.serious }];
   if (ctx.wound === 'mortal') return [{ source: 'wound', label: 'Mortally Wounded', value: WOUND_ACTION_PENALTY.mortal }];
   return [];
@@ -69,10 +78,13 @@ export const speedwareProvider: ModifierProvider = (ctx) => (ctx.speedware ? [ct
 /** Skill bonuses of cyberware (#549, Core Rulebook PDF p.359-368): the player's own Skill Checks only. */
 export const cyberwareSkillProvider: ModifierProvider = (ctx) => [...(ctx.cyberware ?? [])];
 
+/** Skill Chip (#550, Core Rulebook PDF p.361): the character's own checks with that Skill, attacks and Evasion included. */
+export const chipProvider: ModifierProvider = (ctx) => (ctx.chip ? [ctx.chip] : []);
+
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
-  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider]),
-  defense: Object.freeze([woundProvider]),
-  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider]),
+  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider]),
+  defense: Object.freeze([woundProvider, chipProvider]),
+  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, chipProvider]),
   initiative: Object.freeze([speedwareProvider]),
 });
 

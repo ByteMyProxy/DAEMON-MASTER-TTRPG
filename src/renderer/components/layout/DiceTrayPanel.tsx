@@ -10,9 +10,11 @@ import { extractRollHistory } from '@/lib/rollHistorySelectors';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import type { CharacterSkill, CyberpunkRole } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
-import { formatModifiers } from '@shared/dice/modifiers';
+import { withChipSkills } from '@shared/data/chipGear';
+import { chipTerm } from '@shared/data/skillChip';
+import { formatModifiers, modifierNote } from '@shared/dice/modifiers';
 import { getSkills } from '@shared/data/GameDataLoader';
-import { buildSkillCatalogMap } from '@shared/rules/improvement';
+import { buildSkillCatalogMap, resolveCatalogSkill } from '@shared/rules/improvement';
 import { CPR_STATS } from '@shared/combat/combatants';
 import { useCatalogStore } from '@/state/catalogStore';
 import { linkedStat, statDisplay, statDisplayText } from '@/lib/statDisplay';
@@ -90,7 +92,10 @@ function DiceTray() {
   );
 
   const augmentedSkills = useMemo<CharacterSkill[]>(() => {
-    const base = [...(activeChar?.skills ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+    // #550: a Skill only on a chip is on no sheet
+    const base = withChipSkills(activeChar?.skills ?? [], own?.skillChips ?? [], (name) => ({
+      name, level: 0, stat: resolveCatalogSkill(skillCatalogMap, name)?.stat ?? '',
+    })).sort((a, b) => a.name.localeCompare(b.name));
     const role = activeChar?.role as CyberpunkRole | undefined;
     const roleAbility = role ? ROLE_ABILITIES[role] : undefined;
     if (!roleAbility || activeChar?.role_ability_rank === undefined) return base;
@@ -102,13 +107,14 @@ function DiceTray() {
       level: activeChar.role_ability_rank,
     };
     return [roleEntry, ...base];
-  }, [activeChar]);
+  }, [activeChar, own?.skillChips, skillCatalogMap]);
 
   // #652: a role ability is 1d10 + rank with no STAT; #494: only a check of the campaign's character takes Luck
   const isRole = statName === ROLE_STAT_SENTINEL;
   const serverStat = !!activeCampaign?.id && CPR_STATS.some((s) => s === statName);
   // #549: what the character's cyberware adds to the picked Skill
   const skillBonuses = serverStat ? bonusesFor(own?.skillBonuses ?? [], selectedSkillName) : [];
+  const chip = serverStat ? chipTerm(own?.skillChips ?? [], selectedSkillName, Number(skill) || 0) : null;
   const [claimed, setClaimed] = useState<string[]>([]);
   const pool = useLuckPool(activeCampaign?.id);
   const luckPool = pool && (isRole ? roleLuckRoll(pool.role) !== null : serverStat) ? pool : null;
@@ -330,6 +336,7 @@ function DiceTray() {
               )}
               {/* Modifiers (#468) + DV always shown */}
               <ModifierPicker state={picker} onChange={setPicker} />
+              {chip && <div className="text-xs text-text-muted">{modifierNote([chip]).trim()}</div>}
               <SkillBonusPicker bonuses={skillBonuses} claimed={claimed} onChange={setClaimed} disabled={loading} />
               <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={loading} />
               <div className="grid grid-cols-2 gap-2">

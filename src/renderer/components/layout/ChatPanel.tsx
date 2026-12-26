@@ -849,9 +849,9 @@ export function ChatPanel() {
     rollNowBusyRef.current = true;
     setRollNowBusy(true);
     try {
-      const { character } = await readCampaignCharacter(campaignId);
+      const { character, skillChips } = await readCampaignCharacter(campaignId);
       if (!stillCurrent()) return;
-      plan = planRollNow(request, character, skillCatalogMap);
+      plan = planRollNow(request, character, skillCatalogMap, skillChips);
       if (plan.kind === 'refused') {
         setRollNowNote(plan.error);
         return;

@@ -21,6 +21,7 @@ import { parseDiceExpression } from './diceUtils';
 import { clampSlotCount } from './slotCount';
 import { CyberwareTooltip } from './ItemTooltip';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
+import { ChipSkillPicker } from '../ChipSkillPicker';
 import { useWizardCatalog } from './useWizardCatalog';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
@@ -586,6 +587,7 @@ function CategoryPanel({
   onAdd,
   onRemove,
   onRemoveFoundation,
+  onChipSkill,
   lookup,
   wizardState,
 }: {
@@ -601,6 +603,7 @@ function CategoryPanel({
   onAdd: (item: Cyberware, installedIn: string) => void;
   onRemove: (item: CharacterCyberware) => void;
   onRemoveFoundation: (foundationName: string, location?: 'left' | 'right') => void;
+  onChipSkill: (item: CharacterCyberware, skill?: string) => void;
 }) {
   // Shared expansion state for body-slot and borgware sections
   const [expandedItemName, setExpandedItemName] = useState<string | null>(null);
@@ -694,6 +697,18 @@ function CategoryPanel({
                             >
                               <X className="w-3 h-3" />
                             </Button>
+                          )}
+                          {lookup(child.name)?.chip_level !== undefined && (
+                            <div className="col-span-4">
+                              {child.chip_skill === undefined ? (
+                                <ChipSkillPicker chipName={child.name} action="Set" onChoose={(skill) => onChipSkill(child, skill)} />
+                              ) : (
+                                <span className="text-text-muted">
+                                  {child.chip_skill}{' '}
+                                  <button type="button" className="underline" onClick={() => onChipSkill(child)}>Change</button>
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
                       );
@@ -1143,6 +1158,11 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
     }
   };
 
+  const handleChipSkill = (item: CharacterCyberware, skill?: string) => {
+    const index = allCyberware.indexOf(item);
+    if (index !== -1) dispatch({ type: 'SET_CHIP_SKILL', index, skill });
+  };
+
   const handleRemoveFoundation = (foundationName: string, location?: 'left' | 'right') => {
     // #477 R-A9: a removed cyberlimb's natural-limb pieces go back to the natural limb (at most one non-standard).
     dispatch({
@@ -1264,6 +1284,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
                 onAdd={handleAdd}
                 onRemove={handleRemove}
                 onRemoveFoundation={handleRemoveFoundation}
+                onChipSkill={handleChipSkill}
                 lookup={lookup}
                 wizardState={state}
               />
