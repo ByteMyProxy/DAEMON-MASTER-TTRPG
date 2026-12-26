@@ -3482,7 +3482,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    * #546: cyberware that goes in or out with an Action (Core PDF p.360, p.366: a chip, a Cyberarm on a Quick Change Mount).
    * In combat it takes the Turn's Action, unless `act` is refused or `takesAnAction` says it is none after all; never in a run.
    */
-  async changeCyberware<T>(campaignId: string, characterId: string, takesAnAction: () => boolean, act: () => T): Promise<T> {
+  async changeCyberware<T>(campaignId: string, characterId: string, takesAnAction: () => boolean, act: (state: WorldState) => T): Promise<T> {
     await this.validateCampaign(campaignId);
     let answer: { result: T } | undefined;
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
@@ -3490,8 +3490,8 @@ Every File and Control Node needs a reason to exist in this place.`;
       (state) => this.db.getDatabase().transaction(() => {
         if (state.netrun_state?.active && state.netrun_state.runner_id === characterId) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);
         const mark = takesAnAction() ? this.takeOwnMeatAction(campaignId, state) : {};
-        answer = { result: act() };
-        return Object.keys(mark).length > 0 ? this.validateAndWrite({ ...state, ...mark }) : state;
+        answer = { result: act(state) }; // may change `state` (#558)
+        return this.validateAndWrite({ ...state, ...mark });
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir

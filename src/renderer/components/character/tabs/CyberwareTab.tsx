@@ -15,13 +15,15 @@ import type { TherapyOrder } from '@shared/rules/therapy';
 import { TherapyControls } from './TherapyControls';
 import { BodysculptControls } from './BodysculptControls';
 import { useGmControlledSheet } from '../GmControl';
+import { SurgeonPicker } from '../SurgeonPicker';
+import { installNeed, SURGERY_HOURS, venueOf, type SurgeryOrder } from '@shared/rules/surgery';
 import type { SculptOrder } from '@shared/rules/bodysculpt';
 import {
   humanityPanelModel,
   pieceHlLabel,
   rowCatalogHl,
   hlRollView,
-  installResultLine,
+  installAnswerLine,
   sculptResultLine,
   therapyResultLine,
   TIER_LABEL,
@@ -455,6 +457,8 @@ interface PendingChoice {
   /** #477: the chosen host foundation (picker installs). */
   host?: string;
   name: string;
+  /** Who operates, when its price does not cover the installation (#558). */
+  order?: SurgeryOrder;
   roll: Extract<HlRollResult, { needs_choice: true }>;
 }
 
@@ -462,6 +466,9 @@ interface PendingChoice {
 type Node =
   | { kind: 'instance'; key: string; type: string; inst: FoundationInstance; owner: CyberwareState; children: CyberwareState[] }
   | { kind: 'single'; key: string; type: string; state: CyberwareState };
+
+/** Brings a panel into view when it opens. */
+const showPanel = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: 'nearest' });
 
 function titleCase(type: string): string {
   return type.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
@@ -478,6 +485,8 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const hlLookup = useMemo(() => makeHumanityLossLookup(getCyberware()), [snapshotVersion]);
   const [choice, setChoice] = useState<PendingChoice | null>(null);
+  /** An install that still needs its surgeon (#558). */
+  const [surgery, setSurgery] = useState<Omit<PendingChoice, 'roll' | 'order'> | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -494,6 +503,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     if (characterId) void fetchInventory(characterId);
     // A choice, confirm or result line belongs to the character it was opened for.
     setChoice(null);
+    setSurgery(null);
     setConditionConfirm(null);
     setNotice(null);
   }, [characterId, fetchInventory]);
@@ -611,7 +621,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
 
   const canAct = !!characterId && !busy;
   const gmControlled = useGmControlledSheet(); // #557: the server refuses the player's own actions; therapy, sale and uninstall stay
-  const canInstall = canAct && hlActionsEnabled && choice === null && !gmControlled;
+  const canInstall = canAct && hlActionsEnabled && choice === null && surgery === null && !gmControlled;
 
   async function run(action: () => Promise<void>) {
     if (!characterId) return;
@@ -631,27 +641,40 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   }
 
   /** Install at the Humanity Loss the server holds (rolled, fixed or none), then show the result and refresh the character. */
-  async function applyInstall(id: string, side: Side | undefined, host?: string) {
-    const result = await installCyberware(characterId!, id, side, host);
+  async function applyInstall({ id, side, host, name, order }: Omit<PendingChoice, 'roll'>) {
+    const result = await installCyberware(characterId!, id, side, host, order);
     setChoice(null);
-    setNotice(installResultLine(result));
+    setSurgery(null);
+    setNotice(installAnswerLine(name, result));
     onCharacterChanged?.();
   }
 
   /** Install step 1 (#292): the server rolls Humanity Loss first; a fixed one, or one paid before (#546), installs directly. */
-  const install = (id: string, side?: Side, host?: string) => run(async () => {
-    const roll = await hlRoll(characterId!, id, side, host);
+  const rollFor = (piece: Omit<PendingChoice, 'roll'>) => run(async () => {
+    const roll = await hlRoll(characterId!, piece.id, piece.side, piece.host);
     if (!roll.needs_choice) {
-      await applyInstall(id, side, host);
+      await applyInstall(piece);
       return;
     }
-    const name = states.find((s) => s.id === id)?.name ?? 'Cyberware';
-    setChoice({ id, side, host, name, roll });
+    setSurgery(null);
+    setChoice({ ...piece, roll });
   });
+  /** #558: used or found cyberware asks for a surgeon before anything else. */
+  const install = (id: string, side?: Side, host?: string) => {
+    const piece = { id, side, host, name: stateById.get(id)?.name ?? 'Cyberware' };
+    if (installNeed(states, id, itemById.get(id)?.item_data, lookup) !== 'surgery') {
+      void rollFor(piece);
+      return;
+    }
+    setActionError(null);
+    setNotice(null);
+    setPickerKey(null);
+    setSurgery(piece);
+  };
   const takeRoll = () => {
     if (!choice) return;
-    const { id, side, host } = choice;
-    void run(() => applyInstall(id, side, host));
+    const { roll: _roll, ...piece } = choice;
+    void run(() => applyInstall(piece));
   };
   const runTherapy = (order: TherapyOrder) => run(async () => {
     const result = await therapy(characterId!, order);
@@ -1004,7 +1027,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                       label={isAction(c.id) ? 'Put in (Action)' : 'Install'}
                       disabled={!canInstall || reqTitle !== null || armDeckText(c.name, 'error') !== ''}
                       title={reqTitle ?? undefined}
-                      onClick={() => void install(c.id, side, inst.name)}
+                      onClick={() => install(c.id, side, inst.name)}
                     />
                   </div>
                   );
@@ -1034,7 +1057,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
               <ActionButton
                 label={`Put on ${sideShort(side)} (Action)`} disabled={!canInstall || taken || reqTitle !== null || s.destroyed}
                 title={s.destroyed ? DESTROYED_INSTALL_TITLE : taken ? 'That side is already taken' : reqTitle ?? undefined}
-                onClick={() => void install(s.id, side)}
+                onClick={() => install(s.id, side)}
               />
             )}
             {worksAgainButton(s)}
@@ -1094,7 +1117,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
               label={`Install ${sideShort(side)}`}
               disabled={!canInstall || taken || reqTitle !== null || s.destroyed}
               title={s.destroyed ? DESTROYED_INSTALL_TITLE : taken ? 'That side is already taken' : reqTitle ?? undefined}
-              onClick={() => void install(s.id, side)}
+              onClick={() => install(s.id, side)}
             />,
           );
         }
@@ -1107,7 +1130,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
             label="Install"
             disabled={!canInstall || reqTitle !== null || s.destroyed}
             title={s.destroyed ? DESTROYED_INSTALL_TITLE : reqTitle ?? undefined}
-            onClick={() => void install(s.id)}
+            onClick={() => install(s.id)}
           />,
         );
       }
@@ -1153,6 +1176,27 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     );
   }
 
+  /** The live catalog row is where the server looks first, by the row's own key. */
+  function surgeryVenue(id: string) {
+    const item = itemById.get(id);
+    return item ? venueOf(isUnpricedKey(item.item_key) ? null : findCatalogByName(getCyberware(), item.item_name), item.item_data) : null;
+  }
+
+  function renderSurgery(s: NonNullable<typeof surgery>) {
+    return (
+      <ScanPanel>
+        <SectionLabel label={`Surgeon: ${s.name}${sideSuffix(s.side ?? null)}`} />
+        <div className="px-3 py-2">
+          <SurgeonPicker
+            key={s.id} what="install" venue={surgeryVenue(s.id)} character={character} balance={balance}
+            inCampaign={campaignId !== undefined} disabled={busy || gmControlled} go="Continue"
+            onGo={(order) => void rollFor({ ...s, order })} onCancel={() => setSurgery(null)}
+          />
+        </div>
+      </ScanPanel>
+    );
+  }
+
   return (
     <div className="space-y-2 pt-3">
       {/* Humanity */}
@@ -1164,7 +1208,12 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
         </p>
       )}
 
-      {choice && renderChoice(choice)}
+      {(surgery || choice) && (
+        // The row that was clicked can be far down the tab
+        <div key={surgery ? `surgery-${surgery.id}` : 'choice'} ref={showPanel} className="scroll-mt-3">
+          {surgery ? renderSurgery(surgery) : choice && renderChoice(choice)}
+        </div>
+      )}
 
       {/* Filter chips + search */}
       <div className="space-y-1.5">
@@ -1322,6 +1371,11 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
         <ScanPanel>
           <SectionLabel label="Not installed" sub={`${visibleNotInstalled.length} items`} />
           <div className="px-3 py-2 space-y-1">
+            {campaignId !== undefined && (
+              <p className="text-[10px] text-[#8ab4c4]" style={RAJ}>
+                Installing takes {SURGERY_HOURS} hours of surgery; a chip, or a Cyberarm on a Quick Change Mount, takes an Action.
+              </p>
+            )}
             {visibleNotInstalled.map(renderNotInstalled)}
           </div>
         </ScanPanel>

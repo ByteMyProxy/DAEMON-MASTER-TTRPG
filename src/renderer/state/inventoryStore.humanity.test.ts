@@ -33,14 +33,24 @@ describe('inventoryStore Humanity Loss actions (#292)', () => {
     expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/hl-roll`, { side: 'left' });
   });
 
-  it('installCyberware sends the side only, refetches the inventory and returns the humanity summary', async () => {
+  it('installCyberware sends the side only, refetches the inventory and returns the answer, a failed surgery included (#558)', async () => {
     const humanity = { choice: 'roll', total: 7, humanity_before: 40, humanity_after: 33 };
-    post.mockResolvedValueOnce({ installed: { id: INV }, humanity });
+    const answer = { installed: { id: INV }, humanity, surgery: null, hours: 4 };
+    post.mockResolvedValueOnce(answer);
     stubFetchInventory(1234);
-    await expect(useInventoryStore.getState().installCyberware(CHAR, INV)).resolves.toEqual(humanity);
+    await expect(useInventoryStore.getState().installCyberware(CHAR, INV)).resolves.toEqual(answer);
     expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/install`, {});
     expect(get).toHaveBeenCalledWith(`/api/inventory/${CHAR}/items`);
     expect(useInventoryStore.getState().balance).toBe(1234);
+  });
+
+  it('#558: the surgeon goes along', async () => {
+    const answer = { installed: null, humanity: null, surgery: { method: 'medtech', success: false }, hours: 2 };
+    post.mockResolvedValueOnce(answer);
+    stubFetchInventory(0);
+    await expect(useInventoryStore.getState().installCyberware(CHAR, INV, 'left', undefined, { method: 'medtech', tech: 5, skill_level: 4 })).resolves.toEqual(answer);
+    expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/install`, { side: 'left', method: 'medtech', tech: 5, skill_level: 4 });
+    expect(get).toHaveBeenCalledWith(`/api/inventory/${CHAR}/items`);
   });
 
   it('installCyberware rethrows the server error and does not refetch', async () => {

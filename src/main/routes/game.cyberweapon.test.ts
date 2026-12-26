@@ -1,5 +1,6 @@
 // #552: cyberweapons, popup weapons and poisoned fangs through the real app and SQLite (Core PDF p.116, p.355, p.364-368, FAQ).
 // Invented [EXAMPLE] data; real names only where a rule keys on them (the vial and the ammunition of the same poison).
+import { SURGEON } from '../services/inventory/__fixtures__/installAverage.js';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
@@ -284,7 +285,7 @@ describe('poison on the teeth', () => {
     ok(await s.of(s.teeth, 'uninstall'));
     expect(await said(coat(s))).toEqual([409, CYBERWEAPON_ERRORS.NOT_WORKING]);
     expect(s.data(s.item).in_cyberware).toBe(s.teeth);
-    ok(await s.of(s.teeth, 'install', {}));
+    ok(await s.of(s.teeth, 'install', SURGEON));
     expect(await said(s.of(await s.put('Hook'), 'coat', { on: true }))).toEqual([400, CYBERWEAPON_ERRORS.NOT_A_HOLDER]);
     for (const body of [{}, { on: 1 }, { on: true, name: 'x' }]) expect((await s.of(s.teeth, 'coat', body)).status).toBe(400);
     ok(await coat(s));

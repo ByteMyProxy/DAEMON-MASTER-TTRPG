@@ -1,3 +1,5 @@
+import { HARVEST_LIMITS } from '../rules/harvest.js';
+import { SURGERY_METHODS } from '../rules/surgery.js';
 import { SCULPT_TYPES } from '../types/gamedata.js';
 import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
 import { RECOVERY_LIMITS, THERAPY_BY } from '../rules/therapy.js';
@@ -100,7 +102,12 @@ export const CyberwareInstallSchema = {
     side: { type: 'string' as const, enum: SIDES },
     // #477: the chosen host foundation for an item with more than one possible host (canonical match server-side).
     host: { type: 'string' as const, minLength: 1, maxLength: 200 },
+    // #558: who installs cyberware that was not bought for it; `installOrderProblem` checks what belongs together.
+    method: { type: 'string' as const, enum: SURGERY_METHODS },
+    tech: { type: 'integer' as const, minimum: 1, maximum: 20 },
+    skill_level: { type: 'integer' as const, minimum: 1, maximum: 10 },
   },
+  dependencies: { tech: ['method'], skill_level: ['method'] },
   additionalProperties: false,
 };
 
@@ -194,6 +201,21 @@ export const validateDeckInstall = ajv.compile({
   required: ['deckId'],
   additionalProperties: false,
   properties: { deckId: { type: 'string', maxLength: 60 } },
+});
+/** #558: `POST /api/game/harvest`; without `by` the piece comes off with an Action. */
+export const validateHarvest = ajv.compile({
+  type: 'object',
+  required: ['campaign_id', 'message_id', 'index'],
+  dependencies: { tech: ['by'], skill_level: ['by'] },
+  additionalProperties: false,
+  properties: {
+    campaign_id: { type: 'string', maxLength: 60 },
+    message_id: { type: 'string', maxLength: 60 },
+    index: { type: 'integer', minimum: 0, maximum: HARVEST_LIMITS.pieces - 1 },
+    by: { type: 'string', enum: ['medtech', 'self'] },
+    tech: { type: 'integer', minimum: 1, maximum: 20 },
+    skill_level: { type: 'integer', minimum: 1, maximum: 10 },
+  },
 });
 export const validateBodysculpt = ajv.compile(BodysculptSchema);
 export const validateHumanityTherapy = ajv.compile(HumanityTherapySchema);

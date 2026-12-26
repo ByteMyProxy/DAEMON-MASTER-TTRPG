@@ -1,5 +1,6 @@
 // #553: built-in guns with one round, popup ranged weapons and popup shields through the real app and SQLite
 // (Core PDF p.113, p.116, p.170, p.183, p.345-346, p.361-367). Invented [EXAMPLE] data.
+import { postInstall } from '../services/inventory/__fixtures__/installAverage.js';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import path from 'path';
@@ -73,7 +74,7 @@ async function scene() {
   const lot = (name: string, ammoType = 'arrow', quantity = 1) => buy(`${name} Ammunition`, 'ammunition', quantity, ammoType);
   const of = (item: string, action: string, body: object = {}) => post(`/api/inventory/${c}/cyberware/${item}/${action}`, body);
   const load = (item: string, round: string) => of(item, 'hold', { item_id: round });
-  const install = async (item: string, side?: string) => ok(await of(item, 'install', side ? { side } : {}));
+  const install = async (item: string, side?: string) => ok(await postInstall(app, `/api/inventory/${c}/cyberware/${item}/install`, side ? { side } : {}));
   const put = async (name: string, side?: string) => { const item = buy(name); await install(item, side); return item; };
   const rows = (category?: string) => inventoryService.getInventory(c).filter((r) => !category || r.item_category === category);
   const row = (item: string) => rows().find((r) => r.id === item);

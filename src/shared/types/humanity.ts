@@ -1,4 +1,5 @@
 import type { SculptBy } from '../rules/bodysculpt.js';
+import type { SurgeryMethod } from '../rules/surgery.js';
 import type { TherapyBy } from '../rules/therapy.js';
 import type { SkillRollResponse } from './combat.js';
 import type { SculptType, TherapyKind } from './gamedata.js';
@@ -23,6 +24,37 @@ export interface HlInstallSummary {
   max_before: number;
   max_after: number;
   tier_after: CyberpsychosisTier;
+}
+
+/** The surgery of an install (#558). */
+export interface SurgeryResult {
+  method: SurgeryMethod;
+  /** The hospital's fee, 0 for a Medtech. */
+  price: number;
+  balance: number;
+  /** The Medtech's roll; null at a hospital, whose surgery works. */
+  check: (SkillRollResponse & { dv: number }) | null;
+  success: boolean;
+}
+
+/** `POST .../cyberware/:inventoryId/install` answer. `installed` and `humanity` null: the surgery failed and destroyed the piece (#558). */
+export interface InstallResult {
+  installed: object | null;
+  humanity: HlInstallSummary | null;
+  /** Null when no surgeon was needed: bought and never installed, or changed with an Action. */
+  surgery: SurgeryResult | null;
+  /** Hours that passed in the campaign; 0 without one, or for an Action. */
+  hours: number;
+}
+
+/** `POST /api/game/harvest` answer (#558). */
+export interface HarvestResult {
+  character_id: string;
+  cyberware: string;
+  check: (SkillRollResponse & { dv: number }) | null;
+  /** False: it was destroyed on the way out. */
+  success: boolean;
+  hours: number;
 }
 
 /** What an event (#557) or a surgery took: `dice` as rolled, `after` never below the minimum. */

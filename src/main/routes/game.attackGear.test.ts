@@ -96,6 +96,7 @@ describe('POST /api/game/attack with cyberoptics', () => {
       { name: 'Targeting Scope', kind: 'aimed', value: 2 }, { name: 'TeleOptics', kind: 'range', min_range: 30, value: 3 },
     ]));
     expect(inventoryService.hasSmartgunConnection(s.character)).toBe(false);
+    ok(await post(`/api/game/encounter/${s.id}/end`, {})); // surgery takes hours (#558)
     for (const name of ['neural link', 'interface plugs']) ok(await post(`/api/inventory/${s.character}/cyberware/${buy(s.character, `cyberware:${name}`)}/install`, {}));
     expect(inventoryService.hasSmartgunConnection(s.character)).toBe(true);
   });

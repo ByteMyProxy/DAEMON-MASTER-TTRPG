@@ -2,7 +2,10 @@ import { THERAPY_HOURS, therapyForGM, type TherapyOrder } from '../../../shared/
 import { SCULPT_FAILED_HOURS, SCULPT_HOURS, sculptForGM, type SculptOrder } from '../../../shared/rules/bodysculpt.js';
 import { CONTROL_ERRORS } from '../../../shared/rules/cyberpsychosis.js';
 import { readHumanityLossFence, TRAUMA_ERRORS, traumaForGM, traumaRow, traumaTaken } from '../../../shared/rules/trauma.js';
-import type { SculptResult, TherapyResult, TraumaResult } from '../../../shared/types/humanity.js';
+import type { Side } from '../../../shared/data/cyberwareInstall.js';
+import { HARVEST_ERRORS, harvestForGM, harvestPast, readHarvestFence, type HarvestPiece, type HarvestRecord } from '../../../shared/rules/harvest.js';
+import { SURGERY_FAILED_HOURS, SURGERY_HOURS, type SurgeryOrder } from '../../../shared/rules/surgery.js';
+import type { HarvestResult, InstallResult, SculptResult, TherapyResult, TraumaResult } from '../../../shared/types/humanity.js';
 import { boosterTerms } from '../../../shared/netrunning/programEffects.js';
 import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
 import { isBurning } from '../../../shared/netrunning/rules.js';
@@ -103,7 +106,7 @@ import { NO_ATTACK_GEAR, type AttackGear } from '../../../shared/data/attackGear
 import { attackChipTerm, chipTerm, type SkillChipView } from '../../../shared/data/skillChip.js';
 import { SKILL_BONUS_ERRORS, bonusesFor, skillBonusTerms, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { InventoryService } from '../inventory/InventoryService.js';
-import type { InventoryItem } from '../inventory/InventoryService.js';
+import type { InventoryItem, OwnSurgeon } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
 
@@ -1122,6 +1125,7 @@ export class CombatService {
       therapy: therapyForGM(state.therapy_done, since),
       trauma: traumaForGM(state.trauma_done, since),
       bodysculpting: sculptForGM(state.bodysculpt_done, since),
+      harvest: harvestForGM(state.harvest), // #558: as long as that body is the last one
     };
   }
 
@@ -1922,10 +1926,15 @@ export class CombatService {
     mirrorVitals(data, state.character);
   }
 
-  /** #557: Bodysculpting in a campaign (Core PDF p.227-228): the hours of surgery pass, fewer when the Medtech's check fails. One write. */
-  async bodysculpt(campaignId: string, characterId: string, order: SculptOrder): Promise<SculptResult> {
+  /**
+   * An operation in a campaign (Core PDF p.227-228): `act` pays, rolls and changes the rows, then the hours it says pass, in which the
+   * character does nothing else, and `record` notes it. One write; a refusal leaves everything as it was.
+   */
+  private async operate<T>(
+    campaignId: string, characterId: string, act: (state: WorldState) => { result: T; hours: number }, record?: (next: WorldState, result: T) => void,
+  ): Promise<T> {
     await this.validateCampaign(campaignId);
-    let result: SculptResult | undefined;
+    let done: { result: T } | undefined;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
@@ -1933,17 +1942,96 @@ export class CombatService {
         this.assertPlayerControls(characterId);
         this.assertTimeCanPass(campaignId, state);
         this.settleShorted(campaignId, state, true);
-        const done = this.inventoryService.prepareBodysculpt(characterId, order)();
-        result = { ...done, hours: done.success ? SCULPT_HOURS : SCULPT_FAILED_HOURS };
-        const { next } = this.hoursPass(campaignId, state, result.hours, { busy: true });
-        next.bodysculpt_done = { type: done.type, by: done.by, success: done.success, change: done.change, lost: done.humanity?.rolled ?? 0, at: new Date().toISOString() };
+        const { result, hours } = act(state);
+        done = { result };
+        const { next } = this.hoursPass(campaignId, state, hours, { busy: true });
+        record?.(next, result);
         this.mirrorRow(characterId, next);
-        return next;
+        return record ? this.validateAndWrite(next) : next;
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
-    return result!;
+    return done!.result;
+  }
+
+  /** #557: Bodysculpting in a campaign; fewer hours when the Medtech's check fails. */
+  async bodysculpt(campaignId: string, characterId: string, order: SculptOrder): Promise<SculptResult> {
+    return this.operate(campaignId, characterId, () => {
+      const done = this.inventoryService.prepareBodysculpt(characterId, order)();
+      const hours = done.success ? SCULPT_HOURS : SCULPT_FAILED_HOURS;
+      return { result: { ...done, hours }, hours };
+    }, (next, done) => {
+      next.bodysculpt_done = { type: done.type, by: done.by, success: done.success, change: done.change, lost: done.humanity?.rolled ?? 0, at: new Date().toISOString() };
+    });
+  }
+
+  /** The character's own Surgery (#558): lowered TECH, the wound term, chips and cyberware, as on every check of their own; no Luck. */
+  private ownSurgeon(campaignId: string, state: WorldState): OwnSurgeon {
+    return (level) => {
+      const hp = this.getCharacterHp(state);
+      const terms = buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max), ...this.ownGear(campaignId, 'Surgery', level) }, []);
+      return { tech: this.actionTech(state, undefined), terms };
+    };
+  }
+
+  /** #558: an install that is surgery, in a campaign (Core PDF p.111, p.227): 4 hours, 2 when it fails. */
+  async installCyberware(campaignId: string, characterId: string, inventoryId: string, opts: { side?: Side; host?: string; order?: SurgeryOrder }): Promise<InstallResult> {
+    return this.operate(campaignId, characterId, (state) => {
+      const { campaignId: _campaign, ...done } = this.inventoryService.installCyberware(
+        characterId, inventoryId, opts.side, opts.host, this.getInjuries(state), opts.order, this.ownSurgeon(campaignId, state),
+      );
+      const hours = done.installed ? SURGERY_HOURS : SURGERY_FAILED_HOURS;
+      return { result: { ...done, hours }, hours };
+    });
+  }
+
+  /** The body in the GM's newest message (#558), read here so that a client can invent nothing. Refuses a piece that is gone. */
+  private offeredPiece(campaignId: string, state: WorldState, messageId: string, index: number): { characterId: string; pieces: HarvestPiece[]; piece: HarvestPiece } {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (characterId === null) throw new ConflictError(HARVEST_ERRORS.NO_CHARACTER);
+    const message = this.newestGmMessage(campaignId);
+    if (message?.id !== messageId || harvestPast(state.harvest, message)) throw new ConflictError(HARVEST_ERRORS.NOT_NEWEST);
+    const pieces = readHarvestFence(message.content);
+    const piece = pieces?.[index];
+    if (!pieces || !piece) throw new ConflictError(HARVEST_ERRORS.NOTHING);
+    if (state.harvest?.message_id === messageId && state.harvest.taken.some((t) => t.index === index)) throw new ConflictError(HARVEST_ERRORS.TAKEN);
+    return { characterId, pieces, piece };
+  }
+
+  /** `state` remembers that the piece is gone. */
+  private noteHarvest(state: WorldState, messageId: string, pieces: readonly HarvestPiece[], taken: HarvestRecord['taken'][number]): void {
+    const before = state.harvest?.message_id === messageId ? state.harvest.taken : [];
+    state.harvest = { message_id: messageId, at: new Date().toISOString(), offered: pieces.map((p) => p.name), taken: [...before, taken] };
+  }
+
+  /** A Medtech takes a piece of cyberware out of the body the GM offers (#558, Core PDF p.227): as long as an installation. */
+  async harvest(campaignId: string, messageId: string, index: number, order: SurgeryOrder): Promise<HarvestResult> {
+    await this.validateCampaign(campaignId);
+    const owner = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (owner === null) throw new ConflictError(HARVEST_ERRORS.NO_CHARACTER);
+    let pieces: HarvestPiece[] = [];
+    return this.operate(campaignId, owner, (state) => {
+      const offer = this.offeredPiece(campaignId, state, messageId, index);
+      pieces = offer.pieces;
+      const { name, check, success } = this.inventoryService.prepareHarvest(offer.characterId, offer.piece, order, this.ownSurgeon(campaignId, state))();
+      const hours = success ? SURGERY_HOURS : SURGERY_FAILED_HOURS;
+      return { result: { character_id: offer.characterId, cyberware: name, check, success, hours }, hours };
+    }, (next, { success }) => this.noteHarvest(next, messageId, pieces, { index, success }));
+  }
+
+  /** The same with an Action (a chip, a Cyberarm on a Quick Change Mount), inside the caller's write of `state`. No hour passes. */
+  harvestWithAnAction(campaignId: string, state: WorldState, messageId: string, index: number): HarvestResult {
+    const { characterId, pieces, piece } = this.offeredPiece(campaignId, state, messageId, index);
+    this.assertPlayerControls(characterId);
+    const { name, check, success } = this.inventoryService.prepareHarvest(characterId, piece, undefined)();
+    this.noteHarvest(state, messageId, pieces, { index, success });
+    return { character_id: characterId, cyberware: name, check, success, hours: 0 };
+  }
+
+  private newestGmMessage(campaignId: string): { id: string; content: string; created_at: string } | undefined {
+    return this.db.getDatabase().prepare(`SELECT id, content, created_at FROM messages WHERE campaign_id = ? AND role = 'assistant'
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(campaignId) as { id: string; content: string; created_at: string } | undefined;
   }
 
   /**
@@ -1958,8 +2046,7 @@ export class CombatService {
       (state) => this.db.getDatabase().transaction(() => {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         if (characterId === null) throw new ConflictError(TRAUMA_ERRORS.NO_CHARACTER);
-        const message = this.db.getDatabase().prepare(`SELECT id, content, created_at FROM messages WHERE campaign_id = ? AND role = 'assistant'
-          ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(campaignId) as { id: string; content: string; created_at: string } | undefined;
+        const message = this.newestGmMessage(campaignId);
         if (message?.id !== messageId) throw new ConflictError(TRAUMA_ERRORS.NOT_NEWEST);
         const event = readHumanityLossFence(message.content);
         if (event === null) throw new ConflictError(TRAUMA_ERRORS.NO_EVENT);
@@ -2318,6 +2405,7 @@ export class CombatService {
       shorted: inventoryCharacterId ? this.inventoryService.getShorted(inventoryCharacterId) : [],
       gm_controlled: this.inventoryService.isGmControlled(inventoryCharacterId),
       trauma_message_id: state.trauma_done?.message_id ?? null,
+      harvest: state.harvest ? { message_id: state.harvest.message_id, taken: state.harvest.taken } : null,
       weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId) : [],
     };
   }

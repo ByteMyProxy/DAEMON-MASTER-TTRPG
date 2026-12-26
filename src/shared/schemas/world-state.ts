@@ -1,5 +1,6 @@
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
 import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
+import { HARVEST_LIMITS } from '../rules/harvest.js';
 import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
 import { THERAPY_BY } from '../rules/therapy.js';
 import { SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
@@ -208,6 +209,26 @@ export const WorldStateSchema = {
         lost: { type: 'integer' as const, minimum: 0, maximum: 2 * HUMANITY_MAX },
         humanity: { type: 'number' as const, minimum: HUMANITY_MIN, maximum: HUMANITY_MAX },
         at: { type: 'string' as const, maxLength: 40 }
+      },
+      additionalProperties: false
+    },
+    harvest: { // #558
+      type: 'object' as const,
+      required: ['message_id', 'at', 'taken'] as const,
+      properties: {
+        message_id: { type: 'string' as const, maxLength: 60 },
+        at: { type: 'string' as const, maxLength: 40 },
+        offered: { type: 'array' as const, maxItems: HARVEST_LIMITS.pieces, items: { type: 'string' as const, maxLength: HARVEST_LIMITS.name } },
+        taken: {
+          type: 'array' as const,
+          maxItems: HARVEST_LIMITS.pieces,
+          items: {
+            type: 'object' as const,
+            required: ['index', 'success'] as const,
+            properties: { index: { type: 'integer' as const, minimum: 0, maximum: HARVEST_LIMITS.pieces - 1 }, success: { type: 'boolean' as const } },
+            additionalProperties: false
+          }
+        }
       },
       additionalProperties: false
     },

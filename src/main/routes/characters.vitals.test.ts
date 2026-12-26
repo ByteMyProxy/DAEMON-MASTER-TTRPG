@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { app, db, gameDataService, campaignManager, combatService, inventoryService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { SYN_ITEM_REPAIR } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_ITEM_REPAIR, SYN_MEDICAL } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import { SHEET_ERRORS } from '../../shared/data/sheetNotes.js';
 import { postInstallAverage } from '../services/inventory/__fixtures__/installAverage.js';
@@ -23,7 +23,7 @@ const base = { name: '[EXAMPLE] Vex', role: 'Solo', ...legalBuild({ BODY: 6, WIL
 
 beforeAll(() => {
   fs.mkdirSync(path.dirname(coreFile), { recursive: true });
-  fs.writeFileSync(coreFile, JSON.stringify({ cyberware: CYBERWARE, 'item-repair': SYN_ITEM_REPAIR }));
+  fs.writeFileSync(coreFile, JSON.stringify({ cyberware: CYBERWARE, 'item-repair': SYN_ITEM_REPAIR, 'medical-services': SYN_MEDICAL }));
   gameDataService.reloadGameData();
 });
 afterAll(() => {

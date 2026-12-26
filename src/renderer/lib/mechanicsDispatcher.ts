@@ -1,3 +1,4 @@
+import { withoutHarvestFences } from '@shared/rules/harvest';
 import { withoutHumanityLossFences } from '@shared/rules/trauma';
 import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock, IpMomentFencePayload } from '@shared/types/chat';
 import { NET_RATINGS, type NetRating } from '@shared/types/netrun';
@@ -602,8 +603,9 @@ export function stripGenerateArchitectureFence(text: string): string {
     .trim();
 }
 
-export function stripHumanityLossFence(text: string): string {
-  return withoutHumanityLossFences(text);
+/** The fences a button of the player answers: what the GM's text offers is shown there, never as text. */
+export function stripOfferFences(text: string): string {
+  return withoutHarvestFences(withoutHumanityLossFences(text));
 }
 
 // -- IP_MOMENT fence -------------------------------------------------------

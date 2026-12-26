@@ -393,8 +393,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ? await svc.netrunningService.endedSince(campaignId, netrunState, lastSpoke).catch(() => null)
       : null;
     const repairs = svc.combatService.repairsForGM(campaignId); // #495
-    const { therapy, trauma, bodysculpting } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
-      .catch(() => ({ therapy: undefined, trauma: undefined, bodysculpting: undefined }));
+    const { therapy, trauma, bodysculpting, harvest } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
+      .catch(() => ({ therapy: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined }));
     const humanityEvents = inventoryCharId ? humanityEventsForGM(svc.gameDataService.getMedicalServices()) : undefined;
     // NPC context injection — inject compact summaries for AI GM awareness
     let npcContext: NpcGMSummary[] = [];
@@ -542,6 +542,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(therapy                       ? { therapy }                        : {}),
       ...(trauma                        ? { trauma }                         : {}),
       ...(bodysculpting                 ? { bodysculpting }                  : {}),
+      ...(harvest                       ? { harvest }                        : {}),
       ...(humanityEvents                ? { humanity_events: humanityEvents } : {}),
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),

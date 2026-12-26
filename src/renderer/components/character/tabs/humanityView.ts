@@ -17,8 +17,9 @@ import {
 } from '@shared/rules/humanity';
 import { THERAPY_ERRORS, THERAPY_LABELS, therapyPrice, type TherapyBy } from '@shared/rules/therapy';
 import { SCULPT_LABELS, sculptPrice, type SculptBy } from '@shared/rules/bodysculpt';
-import type { SculptServiceRow, TherapyServiceRow } from '@shared/types/gamedata';
-import type { HlInstallSummary, HlRollResult, SculptResult, TherapyResult } from '@shared/types/humanity';
+import { SURGERY_HOURS, type SurgeryMethod } from '@shared/rules/surgery';
+import type { InstallServiceRow, SculptServiceRow, TherapyServiceRow } from '@shared/types/gamedata';
+import type { HarvestResult, HlInstallSummary, HlRollResult, InstallResult, SculptResult, TherapyResult } from '@shared/types/humanity';
 import { ownValue, parseJsonObject } from '@shared/utils/rawObject';
 
 export const TIER_LABEL: Readonly<Record<CyberpsychosisTier, string>> = {
@@ -148,6 +149,31 @@ export function therapyOfferLine(row: TherapyServiceRow, by: TherapyBy): string 
 export function sculptOfferLine(row: SculptServiceRow, by: SculptBy, therapeutic: boolean): string {
   const how = by === 'bought' ? `${eb(row.cost)} at a ${row.venue}` : `materials ${eb(sculptPrice(row, by))}, TECH + Surgery over DV${row.dv}`;
   return `${how}, ${row.sculpt === 'exotic' && !therapeutic ? `Humanity Loss ${row.humanity_loss}` : 'no Humanity Loss'}`;
+}
+
+/** What a surgeon costs or has to beat (#558); a harvest has no hospital. */
+export function surgeryOfferLine(row: InstallServiceRow, method: SurgeryMethod, inCampaign: boolean): string {
+  const how = method === 'hospital' ? `${eb(row.cost)}, it always works` : `TECH + Surgery over DV${row.dv}, a failure destroys the cyberware`;
+  return `${how}${inCampaign ? `. ${SURGERY_HOURS} hours pass` : ''}.`;
+}
+
+const hoursText = (hours: number): string[] => (hours > 0 ? [`${hours} hours passed.`] : []);
+
+/** An install with its surgery, if it took one (#558). */
+export function installAnswerLine(name: string, r: InstallResult): string {
+  const parts: string[] = [];
+  if (r.surgery?.check) parts.push(`The surgeon rolled ${r.surgery.check.total} against DV${r.surgery.check.dv}.`);
+  if (r.surgery && r.surgery.price > 0) parts.push(`Paid ${eb(r.surgery.price)}.`);
+  parts.push(r.humanity ? installResultLine(r.humanity) : `The surgery failed: ${name} is destroyed and not installed. No Humanity Loss.`);
+  return [...parts, ...hoursText(r.hours)].join(' ');
+}
+
+export function harvestResultLine(r: HarvestResult): string {
+  return [
+    ...(r.check ? [`The surgeon rolled ${r.check.total} against DV${r.check.dv}.`] : []),
+    r.success ? `${r.cyberware} is yours.` : `${r.cyberware} was destroyed on the way out.`,
+    ...hoursText(r.hours),
+  ].join(' ');
 }
 
 export function sculptResultLine(s: SculptResult): string {

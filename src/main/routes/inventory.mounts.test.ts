@@ -1,5 +1,7 @@
 // #554: a third arm and eye on a mount, and an array's extra slots, through the routes (Core PDF p.117, p.368). Real app and
 // SQLite; invented [EXAMPLE] rows under the structural names.
+import { SYN_MEDICAL } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { postInstall } from '../services/inventory/__fixtures__/installAverage.js';
 import { describe, it, expect, beforeAll, beforeEach, vi, afterAll } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
@@ -30,7 +32,7 @@ const PROGRAMS = [
 beforeAll(() => {
   const dir = path.join(getDataDir(), 'expansions');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'cyberpunk-red.json'), JSON.stringify({ cyberware: CYBERWARE, programs: PROGRAMS }));
+  fs.writeFileSync(path.join(dir, 'cyberpunk-red.json'), JSON.stringify({ cyberware: CYBERWARE, programs: PROGRAMS, 'medical-services': SYN_MEDICAL }));
   gameDataService.reloadGameData();
 });
 afterAll(() => { vi.restoreAllMocks(); });
@@ -61,7 +63,7 @@ const post = (id: string, what: string, body: object = {}) => request(app).post(
 async function put(id: string, body: object = {}): Promise<number> {
   const roll = await post(id, 'hl-roll', body);
   expect(roll.status, JSON.stringify(roll.body)).toBe(200);
-  const res = await post(id, 'install', body);
+  const res = await postInstall(app, url(id, 'install'), body);
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body.humanity.total as number;
 }

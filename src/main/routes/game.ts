@@ -17,6 +17,7 @@ import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
 import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
+import { formatInventoryValidationErrors, validateHarvest } from '../../shared/schemas/inventory.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 
 const router = Router();
@@ -611,6 +612,26 @@ router.post('/humanity-loss', async (req: Request, res: Response, next: NextFunc
     const { campaign_id, message_id } = (req.body ?? {}) as Record<string, unknown>;
     const campaignId = validateCampaignId(campaign_id);
     res.json(await (req as ServiceRequest).services.combatService.takeHumanityLoss(campaignId, validateUuidField(message_id, 'message_id')));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /harvest - one piece of cyberware out of the body in the GM's newest message (#558, Core Rulebook PDF p.227). With a surgeon (`by`)
+// hours pass; a chip or a Cyberarm on a Quick Change Mount takes an Action. The offer is read from the stored message.
+router.post('/harvest', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!validateHarvest(req.body)) throw new ValidationError(formatInventoryValidationErrors(validateHarvest.errors));
+    const { campaign_id, message_id, index, by, tech, skill_level } = req.body as { campaign_id: string; message_id: string; index: number; by?: 'medtech' | 'self'; tech?: number; skill_level?: number };
+    const campaignId = validateCampaignId(campaign_id);
+    const messageId = validateUuidField(message_id, 'message_id');
+    const { combatService, netrunningService, campaignManager } = (req as ServiceRequest).services;
+    if (by) {
+      res.json(await combatService.harvest(campaignId, messageId, index, { method: by, tech, skill_level }));
+      return;
+    }
+    const owner = campaignManager.getCampaignCharacterId(campaignId) ?? '';
+    res.json(await netrunningService.changeCyberware(campaignId, owner, () => true, (state) => combatService.harvestWithAnAction(campaignId, state, messageId, index)));
   } catch (error) {
     next(error);
   }
