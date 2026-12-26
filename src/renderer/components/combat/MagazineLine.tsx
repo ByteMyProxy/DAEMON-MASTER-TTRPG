@@ -1,0 +1,60 @@
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { useCombatStore } from '@/state/combatStore';
+import { useInventoryStore } from '@/state/inventoryStore';
+import { useNetrunningStore } from '@/state/netrunningStore';
+import type { InventoryWeaponStatus } from '@shared/types/combat';
+
+type MagazineLineProps = {
+  characterId: string;
+  weaponId: string;
+  /** #557: the GM plays the character. */
+  disabled?: boolean;
+} & Required<Pick<InventoryWeaponStatus, 'rounds'>> & Pick<InventoryWeaponStatus, 'loaded' | 'loads'>;
+
+/** #522: the magazine of an owned weapon and its Reload Action (Core PDF p.170-171), in the Attack form and on the Gear tab. The server decides. */
+export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = [], disabled = false }: MagazineLineProps) {
+  const reloadWeapon = useInventoryStore((s) => s.reloadWeapon);
+  const [picked, setPicked] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // What is in it already is topped up unless the player picks something else
+  const choice = loads.find((l) => l.name === picked) ?? loads.find((l) => l.name === loaded) ?? loads[0];
+  const nothingToDo = !choice || (rounds.count >= (rounds.size ?? 0) && choice.name === loaded);
+
+  const change = async (itemId: string | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await reloadWeapon(characterId, weaponId, itemId);
+      setPicked('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Reload failed');
+    }
+    // Also after a refusal: the ammunition may have been sold or shot elsewhere
+    const { status, statusFor, fetchStatus, fetchEncounter } = useCombatStore.getState();
+    const dive = useNetrunningStore.getState();
+    if (statusFor && status?.inventory_character_id === characterId) {
+      await Promise.all([fetchStatus(statusFor), fetchEncounter(statusFor), dive.state?.active ? dive.fetchState(statusFor) : undefined]).catch(() => undefined);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <span className={rounds.count === 0 ? 'text-warning' : 'text-muted-foreground'} role="status">
+        Magazine: {rounds.count}{rounds.size === null ? '' : ` of ${rounds.size}`}{loaded ? `, ${loaded}` : ''}
+      </span>
+      {loads.length > 0 ? (
+        <>
+          <select aria-label="Ammunition to reload with" className="bg-transparent border border-border py-1 pl-2 pr-8 text-xs" value={choice?.name ?? ''} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
+            {loads.map((l) => <option key={l.name} value={l.name}>{l.name} ({l.rounds})</option>)}
+          </select>
+          <Button variant="outline" size="sm" title="An Action in combat" disabled={busy || disabled || nothingToDo} onClick={() => { void change(choice!.item_id); }}>Reload</Button>
+        </>
+      ) : rounds.size !== null && <span className="text-muted-foreground">You own no {rounds.count > 0 ? 'more ' : ''}ammunition for it.</span>}
+      {rounds.count > 0 && <Button variant="ghost" size="sm" title="An Action in combat" disabled={busy || disabled} onClick={() => { void change(null); }}>Unload</Button>}
+      {error && <span role="alert" className="text-danger">{error}</span>}
+    </div>
+  );
+}

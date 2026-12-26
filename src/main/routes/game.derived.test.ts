@@ -355,7 +355,7 @@ describe('GET /api/game/combat-status (#470)', () => {
     });
     expect(res.body.weapons).toEqual([{
       inventory_id: pistol, name: JUNK_PISTOL.name, damage: '2d6', skill: 'Handgun', kind: 'ranged',
-      quality: 'poor', jammed: true, equipped: true, quantity: 1, rof: 2, range_names: [JUNK_PISTOL.name],
+      quality: 'poor', jammed: true, equipped: true, quantity: 1, rof: 2, range_names: [JUNK_PISTOL.name], untracked: true, // no ammo_type in the row
     }]);
   });
 });

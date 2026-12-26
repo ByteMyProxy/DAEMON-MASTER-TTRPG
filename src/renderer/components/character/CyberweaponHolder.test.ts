@@ -118,7 +118,9 @@ it('says what a built-in gun has in it and what it fired (#553)', () => {
   expect(weaponChoiceLabel({ ...w, loaded: 'Biting' })).toBe('Winker (3d6) · Biting');
   const text = (r: object) => ammoText(r as never);
   expect(text({ attack: { hit: true }, damage: {} })).toBeNull();
-  expect(text({ ammo: { name: 'Biting' }, attack: { hit: false } })).toBe('Fired: Biting; the weapon is empty now');
+  expect(text({ ammo: { name: 'Biting', left: 0 }, attack: { hit: false } })).toBe('Fired: Biting; the weapon is empty now');
+  expect(text({ ammo: { name: 'Biting', left: 3 }, attack: { hit: false } })).not.toContain('empty');
+  expect(text({ ammo: { name: 'Biting' }, attack: { hit: false } })).toBe('Fired: Biting');
   expect(text({ ammo: { name: 'Biting' }, attack: { hit: true }, damage: {} })).not.toContain('GM');
   expect(text({ ammo: { name: 'Odd', gm: true }, attack: { hit: false } })).toContain('GM settles');
   expect(text({ ammo: { name: 'Odd' }, attack: { hit: true } })).toContain('GM settles');

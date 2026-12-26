@@ -259,7 +259,7 @@ describe('getWeaponStatus (#470)', () => {
     expect(list).toHaveLength(100);
     expect(list[0]).toEqual({
       inventory_id: named, name: '[EXAMPLE] Fine Rifle', rof: 1, range_names: ['[EXAMPLE] Fine Rifle'], damage: '5d6', skill: 'Shoulder Arms', kind: 'ranged',
-      quality: 'excellent', jammed: false, equipped: true, quantity: 1,
+      quality: 'excellent', jammed: false, equipped: true, quantity: 1, untracked: true,
     });
     expect(list.slice(1).every(w => !w.equipped && w.quality === 'poor' && w.kind === 'melee')).toBe(true);
   });
@@ -273,7 +273,7 @@ describe('getWeaponStatus (#470)', () => {
     armor(c, STEEL_HELM, 'head');
     expect(svc.getWeaponStatus(c, HOLD)).toEqual([{
       inventory_id: id, name: '[EXAMPLE] Gone Gun', range_names: ['[EXAMPLE] Gone Gun'], damage: '3d6', kind: 'ranged', quality: 'excellent', jammed: false,
-      equipped: true, quantity: 1,
+      equipped: true, quantity: 1, untracked: true,
     }]);
   });
 });

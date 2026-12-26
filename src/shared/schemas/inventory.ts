@@ -186,6 +186,13 @@ export const validateHeldItem = ajv.compile({
   additionalProperties: false,
   properties: { item_id: { type: 'string', maxLength: 60 } },
 });
+/** #522: the ammunition to reload with, null to empty the magazine. */
+export const validateReload = ajv.compile({
+  type: 'object',
+  required: ['item_id'],
+  additionalProperties: false,
+  properties: { item_id: { type: ['string', 'null'], maxLength: 60 } },
+});
 /** #552: apply the stored vial, or its half hour is over. */
 export const validateCoat = ajv.compile({
   type: 'object',

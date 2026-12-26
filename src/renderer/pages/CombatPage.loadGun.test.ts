@@ -87,6 +87,59 @@ describe('AttackForm with a built-in gun (#553)', () => {
     expect(attack().disabled).toBe(false);
   });
 
+  const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === text)!;
+  const reads = () => vi.mocked(apiClient.post).mock.calls;
+
+  it('#522: a magazine is shown and reloaded with the chosen ammunition, or emptied', async () => {
+    const loads = [{ item_id: 'a', name: 'Plain', rounds: 9 }, { item_id: 'b', name: 'Biting', rounds: 3 }];
+    show(weapon({ damage: '2d6', rounds: { count: 5, size: 12 }, loaded: 'Biting', loads }));
+    expect(container.textContent).toContain('Magazine: 5 of 12, Biting');
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Ammunition to reload with"]')!;
+    expect(select.value).toBe('Biting'); // topped up unless something else is chosen
+    act(() => { select.value = 'Plain'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    vi.mocked(apiClient.post).mockResolvedValueOnce({ items: [] } as never).mockRejectedValueOnce(new Error('No Action left'));
+    await act(async () => { button('Reload').click(); });
+    await act(async () => { button('Unload').click(); });
+    expect(reads()).toEqual([['/api/inventory/c/weapons/w/reload', { item_id: 'a' }], ['/api/inventory/c/weapons/w/reload', { item_id: null }]]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('No Action left');
+  });
+
+  it('#522: an empty magazine cannot shoot, a full one is not reloaded', () => {
+    show(weapon({ damage: '2d6', empty: true, rounds: { count: 0, size: 12 }, loads: [] }));
+    expect(container.textContent).toContain('You own no ammunition for it');
+    expect(attack().disabled).toBe(true);
+    expect(button('Unload')).toBeUndefined();
+    show(weapon({ inventory_id: 'x', damage: '2d6', rounds: { count: 12, size: 12 }, loaded: 'Plain', loads: [{ item_id: 'a', name: 'Plain', rounds: 9 }] }));
+    expect(button('Reload').disabled).toBe(true);
+    expect(button('Unload').disabled).toBe(false);
+  });
+
+  it('#522: a bow says which arrow it draws; without one it cannot shoot', async () => {
+    show(weapon({ damage: '2d6', arrows: [{ item_id: 'a', name: 'Plain', rounds: 9 }, { item_id: 'b', name: 'Biting', rounds: 3 }] }));
+    const select = [...container.querySelectorAll('select')].find((s) => s.textContent?.includes('Biting'))!;
+    act(() => { select.value = 'Biting'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await pickOption(container, 'attack-type-label', 'Pistol');
+    await pickOption(container, 'attack-range-label', '0–9 m/yds');
+    vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('Stub'));
+    await act(async () => { attack().click(); });
+    expect(reads()[0]).toEqual(['/api/game/attack', expect.objectContaining({ weapon_inventory_id: 'w', ammo_inventory_id: 'b' })]);
+    // the row that was picked is used up: the choice stays the same ammunition
+    show(weapon({ damage: '2d6', arrows: [{ item_id: 'a', name: 'Plain', rounds: 9 }, { item_id: 'c', name: 'Biting', rounds: 2 }] }));
+    expect(select.value).toBe('Biting');
+    show(weapon({ damage: '2d6', arrows: [] }));
+    expect(attack().disabled).toBe(true);
+  });
+
+  it('#522: says when the app does not track the ammunition', () => {
+    show(weapon({ damage: '2d6', untracked: true }));
+    expect(container.textContent).toContain('does not track the ammunition');
+    expect(button('Unload')).toBeUndefined();
+    show(weapon({ damage: '2d6', untracked: true, rounds: { count: 3, size: null }, loaded: 'Plain' })); // the catalog changed
+    expect(container.textContent).toContain('Magazine: 3, Plain');
+    expect(button('Reload')).toBeUndefined();
+    expect(button('Unload').disabled).toBe(false);
+  });
+
   it('#557: while the GM plays the character, neither the attack nor loading is the player\'s', () => {
     show(weapon({ damage: '2d6', loaded: 'Biting' }), { gm_controlled: true });
     expect(attack().disabled).toBe(true);

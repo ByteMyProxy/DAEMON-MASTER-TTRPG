@@ -1,6 +1,7 @@
 // #551: cyberoptics on the player's attack through the real app and SQLite (Core PDF p.362). Invented [EXAMPLE] data.
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
+import { loadGun } from '../services/inventory/__fixtures__/loadGun.js';
 import path from 'path';
 import { app, campaignManager, gameDataService, inventoryService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
@@ -46,6 +47,7 @@ async function scene() {
   }
   const pistol = buy(character, `weapons:${SYN_WEAPON_PISTOL.name.toLowerCase()}`);
   inventoryService.setEquipped(character, pistol, true);
+  loadGun(inventoryService, character, pistol);
   await post('/api/game/encounter', { campaign_id: id });
   ok(await post(`/api/game/encounter/${id}/combatants`, { name: '[EXAMPLE] Ganger', stats: { REF: 6, DEX: 6, BODY: 6 }, hp_max: 200 }), 201);
   const e = (await request(app).get(`/api/game/encounter/${id}`)).body.encounter as { id: string; combatants: { id: string; kind: string }[] };

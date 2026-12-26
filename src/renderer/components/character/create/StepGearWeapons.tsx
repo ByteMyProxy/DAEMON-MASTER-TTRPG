@@ -392,7 +392,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                         <span>{w.name}</span>
                       )}
                       <span className="text-xs text-text-muted">
-                        DMG {w.damage || '—'}{w.ammo ? ` · Ammo ${w.ammo}` : ''}
+                        DMG {w.damage || '—'}{w.ammo ? ` · Magazine ${w.ammo}` : ''}
                       </span>
                       {cat && (
                         <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">

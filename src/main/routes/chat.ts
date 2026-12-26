@@ -467,7 +467,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     }
 
     // O2: GM-relevant inventory fields only (see projectInventoryForGM).
-    const inventoryCompact = projectInventoryForGM(inventory, cachedCyberwareLookup(svc.gameDataService.getCyberware()));
+    const inventoryCompact = projectInventoryForGM(inventory, cachedCyberwareLookup(svc.gameDataService.getCyberware()), (row) => svc.inventoryService.magazineSize(row));
 
     // Inject session IP moments so the GM has a full-session arc for SESSION_OUTCOME assessment,
     // regardless of the 20-message context window.
@@ -506,7 +506,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ...(liveBalance !== null ? { money: liveBalance } : {}),
         role_ability_name: roleAbilityName(character.role),
         // #317: the list as bought at creation; with a character row [WORLD STATE].inventory says what is in the body and works
-        ...(inventoryCharId ? { cyberware: undefined } : {}),
+        // #522: likewise a weapon's rounds, which are in its `magazine` there
+        ...(inventoryCharId ? {
+          cyberware: undefined, weapons: !Array.isArray(character.weapons) ? undefined : character.weapons.map((w) => (typeof w === 'string' ? w : { ...w, ammo: undefined })),
+        } : {}),
         // #487: bookkeeping for a changed maximum, not HP the GM can use
         hp: character.hp && { ...character.hp, carried_damage: undefined },
         // #488: what is left of the Luck Pool, always computed (undefined: no key)

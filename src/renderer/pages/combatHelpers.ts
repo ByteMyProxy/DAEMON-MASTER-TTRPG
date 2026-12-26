@@ -321,6 +321,8 @@ export interface AttackRequestInput {
   luck?: number;
   /** #470: the player's inventory weapon row; sent for ranged/melee only (the server refuses it for unarmed kinds). */
   weaponInventoryId?: string;
+  /** #522: which arrow a bow shoots. */
+  arrowId?: string;
 }
 
 /**
@@ -350,6 +352,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   if (!isUnarmed(i.kind)) {
     body.weapon_damage = i.damage;
     if (i.weaponInventoryId !== undefined) body.weapon_inventory_id = i.weaponInventoryId;
+    if (i.arrowId !== undefined) body.ammo_inventory_id = i.arrowId;
     if (i.weaponName !== undefined) body.weapon_name = i.weaponName;
   }
   if (i.modifiers && i.modifiers.length > 0) body.modifiers = i.modifiers;
@@ -451,7 +454,7 @@ export function weaponChoiceLabel(w: InventoryWeaponStatus): string {
   if (w.jammed) parts.push('Jammed');
   if (w.coated_with) parts.push(w.coated_with);
   if (w.empty) parts.push('Empty');
-  if (w.loaded) parts.push(w.loaded);
+  if (w.loaded) parts.push(w.rounds?.size ? `${w.loaded} ${w.rounds.count}/${w.rounds.size}` : w.loaded);
   return parts.join(' · ');
 }
 
@@ -550,7 +553,8 @@ export function ammoText({ ammo, thrown, resist, damage, attack }: Pick<CombatRe
   if (thrown && ammo) return `Thrown: ${ammo.name}, used up. ${attack?.hit ? '' : 'The GM says where it lands. '}Everybody else in the blast is the GM's to settle`;
   if (!ammo) return thrown ? 'The weapon is no longer in hand until somebody picks it up' : null;
   const rest = ammo.gm || (attack?.hit && !resist && !damage);
-  return `Fired: ${ammo.name}; the weapon is empty now${rest ? '. The GM settles what else this ammunition does' : ''}`;
+  const left = ammo.left === undefined ? '' : ammo.left > 0 ? `; ${ammo.left} left` : '; the weapon is empty now';
+  return `Fired: ${ammo.name}${left}${rest ? '. The GM settles what else this ammunition does' : ''}`;
 }
 
 /** Skills the Add NPC dialog offers (one weapon skill per NPC; Evasion has its own field). */

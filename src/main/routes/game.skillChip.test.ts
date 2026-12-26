@@ -2,6 +2,7 @@
 // real names only where a rule keys on them.
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import request from 'supertest';
+import { loadGun } from '../services/inventory/__fixtures__/loadGun.js';
 import fs from 'fs';
 import path from 'path';
 import { app, campaignManager, chatService, combatService, db, gameDataService, inventoryService, llmClient } from '../server.js';
@@ -154,6 +155,7 @@ describe('in a fight', () => {
     const f = await fight(s.id);
     const pistol = inventoryService.checkout(s.character, [{ itemKey: `weapons:${SYN_WEAPON_PISTOL.name.toLowerCase()}`, quantity: 1 }], 'street').items[0].id;
     inventoryService.setEquipped(s.character, pistol, true);
+    loadGun(inventoryService, s.character, pistol);
     const attack = async (body: object) => ok(await post('/api/game/attack', { campaign_id: s.id, encounter_id: f.encounter_id, attacker_id: f.player, target_id: f.npc, ...body })).body;
     expect((await attack({ attack_kind: 'ranged', weapon_inventory_id: pistol, weapon_skill: 'Handgun', distance: atDv(13) })).attack.applied_modifiers).toEqual([term(LEVEL)]);
     expect((await attack({ attack_kind: 'martial_arts', in_reach: true })).attack.applied_modifiers).toEqual([term(LEVEL)]);

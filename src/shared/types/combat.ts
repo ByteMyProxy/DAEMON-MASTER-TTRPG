@@ -102,8 +102,8 @@ export interface CombatResult {
   thrown?: true;
   /** #520: the dice of an unarmed attack, by the attacker's BODY. */
   damage_dice?: string;
-  /** #553: the round a built-in gun fired, also on a miss. `gm`: it does more than the server works out. */
-  ammo?: { name: string; gm?: true };
+  /** #553, #522: the round that was fired, also on a miss. `gm`: it does more than the server works out; `left`: in the magazine. */
+  ammo?: { name: string; gm?: true; left?: number };
   /** #519: the entry of the range table a ranged attack was made on (`dv`: what a target that does not dodge defends with). */
   range?: { weapon: string; from: number; to: number; dv: number };
 }
@@ -266,13 +266,19 @@ export interface InventoryWeaponStatus {
   cyberweapon?: true;
   /** #552: the vial that was applied to it. */
   coated_with?: string;
-  /** #553: a gun with a single round: what is in it, or that nothing is. */
+  /** #553, #522: what is in the gun, or that nothing is. */
   loaded?: string;
   empty?: true;
+  /** #522: the magazine; absent for a built-in gun with its one round. `size` null: rounds left in a weapon that has none in the catalog any more. */
+  rounds?: { count: number; size: number | null };
+  /** #522: a bow: the owned arrows, one entry per kind. */
+  arrows?: { item_id: string; name: string; rounds: number }[];
+  /** #522: a ranged weapon whose ammunition the app does not track, since the catalog does not say it (exotics, #598). */
+  untracked?: true;
   /** #520: why it cannot be used now (`CLOSE_ERRORS`): not enough free hands, or its arm is busy. */
   hands_problem?: string;
-  /** Of an empty one: the owned rounds that fit, one row per ammunition. */
-  loads?: { item_id: string; name: string }[];
+  /** Of a gun with a magazine, or an empty built-in one: the owned loose rounds that fit, one entry per ammunition. */
+  loads?: { item_id: string; name: string; rounds?: number }[];
 }
 
 /** POST /api/game/clear-jam (#470). */

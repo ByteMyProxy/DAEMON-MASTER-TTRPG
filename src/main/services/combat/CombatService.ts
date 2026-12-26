@@ -96,6 +96,7 @@ import {
   usesRange,
 } from '../../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
+import { MAGAZINE_ERRORS } from '../../../shared/data/magazine.js';
 import { AIM_ERRORS, BROKEN_LEG, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
 import { CLOSE_ERRORS, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import type { GameDataService } from '../GameDataService.js';
@@ -154,6 +155,8 @@ export interface AttackRequest {
    * character). Quality, damage, skill and kind come from the row (catalog first), re-read inside the atomic unit.
    */
   weaponInventoryId?: string;
+  /** #522: which owned arrow a bow shoots; needed when the character has several kinds. */
+  arrowId?: string;
   /** Request terms already validated and resolved by the route (#468); attacker pool only. */
   modifiers?: RollModifier[];
   /** #494: points of Luck the player spends on this attack. */
@@ -674,7 +677,7 @@ export class CombatService {
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
   private checkedWeaponRow(characterId: string, hold: WeaponHold, req: AttackRequest): CheckedWeapon {
-    const { row, facts, jammed, coat, round, rangeNames, builtIn } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold);
+    const { row, facts, jammed, coat, round, rangeNames, builtIn } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold, req.arrowId);
     if (builtIn && req.attackKind === 'thrown') throw new ValidationError(WEAPON_ERRORS.NOT_THROWN);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
@@ -712,7 +715,7 @@ export class CombatService {
     return { weapon: row.weapon, from: band.from, to: band.to, dv: band.dv };
   }
 
-  /** What the round in a built-in gun does (#553), by its catalog row; one that does not fire for this character is refused. */
+  /** What a round does (#553, #522), by its catalog row; one that does not fire for this character is refused. */
   private roundEffect(characterId: string, round: InventoryItem): AmmoEffect {
     const hit = this.gameDataService.getItemByKey(round.item_key);
     if (hit?.catalogCategory !== 'ammunition') return { other: true };
@@ -1207,6 +1210,12 @@ export class CombatService {
     mirrorVitals(data, state.character);
   }
 
+  /** #522: the fight is over, so the Basic Arrows that were shot are found again. */
+  gatherArrows(campaignId: string): void {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (characterId !== null) this.inventoryService.gatherArrows(characterId);
+  }
+
   async getSpeedware(campaignId: string): Promise<SpeedwareView | null> {
     return this.speedwareNow(campaignId, await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir));
   }
@@ -1348,6 +1357,7 @@ export class CombatService {
     CombatService.liveOrThrow(attacker0);
     CombatService.liveOrThrow(target0);
     if (req.luck && attacker0.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
+    if (req.arrowId !== undefined && req.weaponInventoryId === undefined) throw new ValidationError(MAGAZINE_ERRORS.NO_CHOICE);
     if (req.weaponInventoryId !== undefined && attacker0.kind !== 'player') throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
     if (req.cyberarm !== undefined && (attackKind !== 'brawling' || attacker0.kind === 'player')) throw new ValidationError(CLOSE_ERRORS.CYBERARM);
     CombatService.npcWeapon(attacker0, attackKind); // a jam refuses early; the re-read row decides in the unit
@@ -1500,9 +1510,10 @@ export class CombatService {
         }
         if (npcJammed) common.weapon_jammed = true;
         const ammo = weaponRow?.ammo;
-        if (weaponRow?.round && ammo) { // #553: fired, hit or miss
+        if (weaponRow?.round && ammo) { // #553, #522: fired, hit or miss
           this.inventoryService.useRound(weaponRow.characterId, weaponRow.round);
-          common.ammo = { name: InventoryService.weaponName(weaponRow.round.item_name), ...(ammo.other ? { gm: true as const } : {}) };
+          const left = thrown ? undefined : this.inventoryService.roundsLeft(weaponRow.characterId, weaponRow.row);
+          common.ammo = { name: InventoryService.weaponName(weaponRow.round.item_name), ...(ammo.other ? { gm: true as const } : {}), ...(left === undefined ? {} : { left }) };
         }
         if (!r.attack.hit) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
 
@@ -2005,6 +2016,7 @@ export class CombatService {
     if (!characterId) return { next, reverted, deck_jobs: [], repairs: [] };
     return this.db.getDatabase().transaction(() => {
       this.inventoryService.endCoats(characterId);
+      this.inventoryService.gatherArrows(characterId);
       const deck_jobs = busy ? [] : this.inventoryService.passDeckHours(characterId, hours);
       const repairs = this.inventoryService.passRepairHours(characterId, busy ? 0 : hours - deck_jobs.length, hours);
       const recovering = this.inventoryService.passRecovery(characterId, hours); // #556

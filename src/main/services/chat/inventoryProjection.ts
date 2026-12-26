@@ -1,4 +1,5 @@
 import { readLooseArm } from '../../../shared/data/quickChange.js';
+import { inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import { isDropped } from '../../../shared/combat/aimedShot.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
@@ -26,6 +27,10 @@ interface GMInventoryItem {
   in_loose_arm?: true;
   /** The implant a weapon or a vial is in (#552). */
   held_in?: string;
+  /** What is in the magazine of a weapon (#522), e.g. "5 of 12, Basic Ammunition". */
+  magazine?: string;
+  /** Arrows that were shot and are found again after the fight (#522). */
+  fired?: true;
   /** The vial applied to a cyberweapon (#552). */
   coated_with?: string;
   /** Shot out of the hand or thrown, and not picked up yet (#521). */
@@ -55,7 +60,10 @@ type ProjectionRow = {
 export function projectInventoryForGM(
   items: ReadonlyArray<ProjectionRow>,
   cyberwareLookup: CyberwareLookup,
+  /** #522: the size of a weapon's magazine; null when it has none or nobody knows. */
+  magazineSize: (row: { item_key: string }) => number | null = () => null,
 ): GMInventoryItem[] {
+  const ammunition = items.map((i) => ({ ...i, item_key: i.item_key ?? '' }));
   const cyberwareRows = items.filter(i => i.item_category === 'cyberware');
   const states = new Map<string, CyberwareState>(
     readCyberware(
@@ -65,7 +73,7 @@ export function projectInventoryForGM(
       cyberwareLookup,
     ).map(s => [s.id, s]),
   );
-  return items.map(({ id, item_name, item_category, quantity, equipped, item_data }) => {
+  return items.map(({ id, item_name, item_category, quantity, equipped, item_data, item_key }) => {
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
     if ((item_category === 'cyberware' ? equipped !== 1 : item_category === 'programs') && readLooseArm(item_data)) projected.in_loose_arm = true;
     if (item_category === 'cyberware') {
@@ -85,6 +93,16 @@ export function projectInventoryForGM(
     }
     const holder = states.get(heldIn(item_data) ?? '');
     if (holder) projected.held_in = holder.name;
+    if (item_category === 'ammunition') {
+      const weapon = items.find((i) => i.id === inWeapon(item_data));
+      if (weapon) projected.held_in = weapon.item_name;
+      if (isFired(item_data)) projected.fired = true;
+    }
+    const size = (item_category === 'weapons' || item_category === 'weapon') && item_key ? magazineSize({ item_key }) : null;
+    if (size !== null) {
+      const inside = loadedRows(ammunition, id);
+      projected.magazine = inside.length === 0 ? `empty, holds ${size}` : `${inside.reduce((sum, r) => sum + roundsOf(r), 0)} of ${size}, ${inside[0].item_name}`;
+    }
     if (equipped !== 1 && isDropped(parseJsonObject(item_data))) projected.on_the_ground = true;
     const hp = shieldRowHp({ item_category, item_data });
     if (hp) projected.shield_hp = { current: hp.current, max: hp.max };

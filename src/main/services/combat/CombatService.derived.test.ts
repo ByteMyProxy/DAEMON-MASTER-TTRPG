@@ -531,7 +531,7 @@ describe('combat-status (#470)', () => {
     });
     expect(status.weapons).toEqual([{
       inventory_id: rifle, name: FINE_RIFLE.name, damage: '5d6', skill: 'Shoulder Arms', kind: 'ranged',
-      quality: 'excellent', jammed: false, equipped: true, quantity: 1, rof: 1, range_names: [FINE_RIFLE.name],
+      quality: 'excellent', jammed: false, equipped: true, quantity: 1, rof: 1, range_names: [FINE_RIFLE.name], untracked: true,
     }]);
     const legacy = await service.getStatus(await setup());
     expect(legacy).toMatchObject({ armor_penalty: 0, wound_state: 'full', wound_penalty: 0, weapons: [] });
