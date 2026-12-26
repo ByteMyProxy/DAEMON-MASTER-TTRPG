@@ -90,9 +90,9 @@ describe('attack kind helpers', () => {
     expect(bodyDamageDice('ranged', c)).toBeNull();
   });
 
-  it('BODY damage: BODY 7 => 3d6, missing BODY => 1d6', () => {
+  it('BODY damage: BODY 7 => 3d6, missing BODY => none (#520)', () => {
     expect(bodyDamageDice('brawling', char({ stats: { BODY: 7 } as CyberpunkCharacter['stats'] }))).toBe('3d6');
-    expect(bodyDamageDice('martial_arts', char({}))).toBe('1d6');
+    expect(bodyDamageDice('martial_arts', char({}))).toBeNull();
     // #487: BODY raised by an implant comes from the combat status
     expect(bodyDamageDice('brawling', char({ stats: { BODY: 6 } as CyberpunkCharacter['stats'] }), body(12))).toBe('4d6');
   });

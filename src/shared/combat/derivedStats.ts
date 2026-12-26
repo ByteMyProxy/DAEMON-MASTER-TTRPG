@@ -142,6 +142,8 @@ export interface WeaponRowFacts {
   kind?: Extract<AttackKind, 'ranged' | 'thrown' | 'melee'>;
   /** #519: Rate of Fire, 2 at most; absent when nothing says it. */
   rof?: Rof;
+  /** #520: hands it takes; absent when nothing says it. */
+  hands?: 1 | 2;
 }
 
 const DAMAGE_RE = /^(\d{1,2})d(\d{1,2})$/;
@@ -230,5 +232,7 @@ export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, un
   if (kind !== undefined) out.kind = kind;
   const rof = readRof(ownValue(src, 'rof'), kind === 'melee' ? MELEE_CLASSES.find((c) => c === meleeClass) : undefined);
   if (rof !== undefined) out.rof = rof;
+  const hands = ownValue(src, 'hands');
+  if (hands === 1 || hands === 2) out.hands = hands;
   return out;
 }

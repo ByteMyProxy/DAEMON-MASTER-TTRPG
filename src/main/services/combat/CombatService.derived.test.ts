@@ -391,7 +391,7 @@ describe('inventory weapons (#470)', () => {
     const need = await rejection(service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, { weaponDamage: '2d6' }), seq([])));
     expect(need.message).toBe(WEAPON_ERRORS.REQUIRED);
     const unarmed = await rejection(service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, {
-      weaponInventoryId: junk, attackKind: 'brawling', weaponSkill: undefined, dv: undefined, weaponDamage: '1d6',
+      weaponInventoryId: junk, attackKind: 'brawling', weaponSkill: undefined, dv: undefined, weaponDamage: undefined,
     }), seq([])));
     expect(unarmed.message).toBe(WEAPON_ERRORS.UNARMED);
     const npcWeapon = await rejection(service.resolveAttack(a.campaignId, req(a.enc, a.npc.id, a.player.id, {

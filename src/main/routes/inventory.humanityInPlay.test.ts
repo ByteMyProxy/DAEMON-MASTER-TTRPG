@@ -246,7 +246,7 @@ describe('the GM plays the character (Core PDF p.233)', () => {
     const enc = (await request(app).get(`/api/game/encounter/${s.id}`)).body.encounter as { id: string; combatants: { id: string; kind: string }[] };
     const [me, npcId] = ['player', 'npc'].map((kind) => enc.combatants.find((k) => k.kind === kind)!.id);
     const attack = (attacker_id: string, target_id: string) => post('/api/game/attack', {
-      campaign_id: s.id, encounter_id: enc.id, attacker_id, target_id, attack_kind: 'brawling', weapon_damage: '1d6',
+      campaign_id: s.id, encounter_id: enc.id, attacker_id, target_id, attack_kind: 'brawling', in_reach: true,
     });
     const inv = `/api/inventory/${s.c}`;
     const net = '/api/netrunning';

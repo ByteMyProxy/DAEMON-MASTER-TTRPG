@@ -119,12 +119,12 @@ it('every roll with that STAT uses it: a check, Initiative, an attack and the de
   expect(await combat.characterRoll(id, { roleAbility: true, skill: 4, terms: [] }, five)).toMatchObject({ total: 9 });
   await service.jackOutSafe(id);
   const { encounter } = await combat.startEncounter(id);
-  encounters.addNpc(id, { name: '[EXAMPLE] Ganger', stats: { REF: 6, DEX: 5 }, hp_max: 20 });
+  encounters.addNpc(id, { name: '[EXAMPLE] Ganger', stats: { REF: 6, DEX: 5, BODY: 4 }, hp_max: 20 });
   const view = (await combat.rollInitiative(id, []))!;
   const [player, npc] = [view.combatants.find((c) => c.kind === 'player')!, view.combatants.find((c) => c.kind === 'npc')!];
   expect(player.initiative_roll!.ref).toBe(4);
   expect(player.can_dodge).toBe(false);
-  const base = { encounterId: encounter!.id, attackKind: 'brawling' as const, location: 'body' as const, weaponDamage: '1d6' };
+  const base = { encounterId: encounter!.id, attackKind: 'brawling' as const, location: 'body' as const };
   const own = await combat.resolveAttack(id, { ...base, attackerId: player.id, targetId: npc.id }, five);
   expect(own.attack.rollResult).toBe(5 + 3); // DEX 6 - 3, no Brawling
   const theirs = await combat.resolveAttack(id, { ...base, attackerId: npc.id, targetId: player.id }, five);

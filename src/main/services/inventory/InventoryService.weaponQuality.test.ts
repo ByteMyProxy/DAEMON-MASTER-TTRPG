@@ -106,6 +106,8 @@ const getRow = (id: string): InventoryItem =>
 const rowsOf = (c: string): InventoryItem[] =>
   db.getDatabase().prepare('SELECT * FROM character_inventory WHERE character_id = ? ORDER BY acquired_at, id').all(c) as InventoryItem[];
 
+const HOLD = { injuries: [], body: null };
+
 describe('getArmorPenalty (#470)', () => {
   it('only the worst equipped worn penalty applies, once', () => {
     const c = insertCharacter();
@@ -142,7 +144,7 @@ describe('attackWeapon (#470)', () => {
   it('returns the row, its catalog facts and jam state', () => {
     const c = insertCharacter();
     const id = weapon(c, FINE_RIFLE);
-    const got = svc.attackWeapon(c, id);
+    const got = svc.attackWeapon(c, id, HOLD);
     expect(got.row.id).toBe(id);
     expect(got.facts).toEqual({ quality: 'excellent', damage: '5d6', rof: 1, skill: 'Shoulder Arms', kind: 'ranged' });
     expect(got.jammed).toBe(false);
@@ -152,14 +154,14 @@ describe('attackWeapon (#470)', () => {
     const owner = insertCharacter();
     const other = insertCharacter();
     const id = weapon(owner, JUNK_PISTOL);
-    expect(() => svc.attackWeapon(other, id)).toThrow(NotFoundError);
-    expect(() => svc.attackWeapon(other, id)).toThrow('Inventory item');
+    expect(() => svc.attackWeapon(other, id, HOLD)).toThrow(NotFoundError);
+    expect(() => svc.attackWeapon(other, id, HOLD)).toThrow('Inventory item');
     const helm = armor(owner, STEEL_HELM, 'head');
-    expect(() => svc.attackWeapon(owner, helm)).toThrow(NotFoundError);
-    expect(() => svc.attackWeapon(owner, uuidv4())).toThrow(NotFoundError);
+    expect(() => svc.attackWeapon(owner, helm, HOLD)).toThrow(NotFoundError);
+    expect(() => svc.attackWeapon(owner, uuidv4(), HOLD)).toThrow(NotFoundError);
     const loose = weapon(owner, JUNK_KNIFE, { equipped: 0 });
-    expect(() => svc.attackWeapon(owner, loose)).toThrow(ConflictError);
-    expect(() => svc.attackWeapon(owner, loose)).toThrow('Weapon is not equipped');
+    expect(() => svc.attackWeapon(owner, loose, HOLD)).toThrow(ConflictError);
+    expect(() => svc.attackWeapon(owner, loose, HOLD)).toThrow('Weapon is not equipped');
   });
 });
 
@@ -181,7 +183,7 @@ describe('markJammed (#470)', () => {
       item_category: before.item_category, purchase_price: before.purchase_price, acquired_at: before.acquired_at,
     });
     expect(JSON.parse(copy.item_data)).toEqual({ ...JUNK_PISTOL, jammed: true });
-    const status = svc.getWeaponStatus(c);
+    const status = svc.getWeaponStatus(c, HOLD);
     expect(status.map(w => [w.inventory_id, w.jammed, w.quantity])).toEqual(expect.arrayContaining([
       [id, false, 2], [jammedId, true, 1],
     ]));
@@ -193,7 +195,7 @@ describe('markJammed (#470)', () => {
     const id = weapon(c, JUNK_KNIFE);
     expect(svc.markJammed(c, getRow(id))).toBe(id);
     expect(JSON.parse(getRow(id).item_data)).toEqual({ ...JUNK_KNIFE, jammed: true });
-    expect(svc.attackWeapon(c, id).jammed).toBe(true);
+    expect(svc.attackWeapon(c, id, HOLD).jammed).toBe(true);
   });
 
   it('a stale stack (quantity already 1 in the DB) throws and inserts nothing', () => {
@@ -253,7 +255,7 @@ describe('getWeaponStatus (#470)', () => {
     const named = insertRow(c, {
       category: 'weapons', key: `weapons:${FINE_RIFLE.name}`, name: '[EXAMPLE] Fine\u200B Rifle\u200D', data: { ...FINE_RIFLE }, equipped: 1,
     });
-    const list = svc.getWeaponStatus(c);
+    const list = svc.getWeaponStatus(c, HOLD);
     expect(list).toHaveLength(100);
     expect(list[0]).toEqual({
       inventory_id: named, name: '[EXAMPLE] Fine Rifle', rof: 1, range_names: ['[EXAMPLE] Fine Rifle'], damage: '5d6', skill: 'Shoulder Arms', kind: 'ranged',
@@ -269,7 +271,7 @@ describe('getWeaponStatus (#470)', () => {
       data: { name: '[EXAMPLE] Gone Gun', type: 'ranged', damage: '3d6', quality: 'excellent' }, equipped: 1,
     });
     armor(c, STEEL_HELM, 'head');
-    expect(svc.getWeaponStatus(c)).toEqual([{
+    expect(svc.getWeaponStatus(c, HOLD)).toEqual([{
       inventory_id: id, name: '[EXAMPLE] Gone Gun', range_names: ['[EXAMPLE] Gone Gun'], damage: '3d6', kind: 'ranged', quality: 'excellent', jammed: false,
       equipped: true, quantity: 1,
     }]);
@@ -298,7 +300,7 @@ describe('seedFromCreation weapon equip flag (#470)', () => {
     const row = rowsOf(c).find(r => r.item_category === 'weapon')!;
     expect(JSON.parse(row.item_data)).toEqual({ name: '[EXAMPLE] Homemade', equipped: true });
     expect(row.equipped).toBe(1);
-    expect(svc.attackWeapon(c, row.id).facts).toEqual({ quality: 'standard' });
+    expect(svc.attackWeapon(c, row.id, HOLD).facts).toEqual({ quality: 'standard' });
   });
 
   it('a catalog-matched wizard weapon stores the catalog facts, not the client ones', () => {

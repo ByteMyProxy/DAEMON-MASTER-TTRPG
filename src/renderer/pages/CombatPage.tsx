@@ -48,7 +48,8 @@ import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
 import { formatModifiers } from '@shared/dice/modifiers';
 import type { RequestTerm } from '@shared/dice/modifiers';
-import { ATTACK_KINDS, STABILIZE_SKILLS, brawlingDamageDice, martialArtsDamageDice, npcWeaponKind, usesRange } from '@shared/combat/rules';
+import { CLOSE_ERRORS, isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
+import { ATTACK_KINDS, STABILIZE_SKILLS, npcWeaponKind, usesRange } from '@shared/combat/rules';
 import { throwRow } from '@shared/combat/rangeTable';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '@shared/combat/derivedStats';
@@ -194,6 +195,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLocalResult] = useState<CombatResult | null>(null);
+  const [reach, setReach] = useState({ of: '', ok: true });
+  const [npcArms, setNpcArms] = useState<ReadonlySet<string>>(new Set());
   const clearNpcJam = useCombatStore((s) => s.clearNpcJam);
   const defenses = useNetrunningStore((s) => s.defenses);
 
@@ -230,23 +233,18 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const defaultKind = isPlayerAttacker && !hasWeapon ? 'brawling' : kindOptions[0];
   const activeKind: AttackKind = kind !== '' && kindOptions.includes(kind) ? kind : defaultKind;
   const location = grenade && activeKind === 'thrown' ? 'body' : aimedAt; // #497: a grenade is never aimed
-  const usesBody = activeKind === 'brawling' || activeKind === 'martial_arts';
+  const usesBody = isUnarmed(activeKind);
   const npcKey = `${attacker?.id ?? ''}/${activeKind}`;
   const npcChoices = isPlayerAttacker ? [] : namedWeapons(catalogWeapons, activeKind);
   const npcWeapon = npcChoices.find((w) => w.name === npcWeapons.get(npcKey));
   const weaponFacts = isPlayerAttacker ? ownFacts : npcWeapon?.facts;
   const weaponSkillFact = weaponFacts?.skill;
-  const npcBody = attacker?.stats.BODY;
-  const bodyDice = isPlayerAttacker
-    ? bodyDamageDice(activeKind, character, status)
-    : npcBody === undefined ? null
-      : activeKind === 'brawling' ? brawlingDamageDice(npcBody, false)
-        : activeKind === 'martial_arts' ? martialArtsDamageDice(npcBody) : null;
-
-  // Prefill the BODY damage whenever the attacker or kind (or BODY / Cyberarm) changes; the field stays editable
-  useEffect(() => {
-    if (bodyDice) setDamageText(bodyDice);
-  }, [attacker?.id, activeKind, bodyDice]);
+  // #520: shown only; the server works out the dice from BODY itself. An NPC's Cyberarm is the GM's word.
+  const npcArm = attacker !== undefined && npcArms.has(attacker.id);
+  const bodyDice = isPlayerAttacker ? bodyDamageDice(activeKind, character, status) : unarmedDice(activeKind, attacker?.stats.BODY, npcArm);
+  // #520: no map in the app, so the player says whether a Melee Attack reaches; asked again for every pair
+  const closeUp = !usesRange(activeKind);
+  const inReach = reach.of === pair ? reach.ok : true;
 
   // Player weapon kinds: the catalog skill, else Melee Weapon for melee, else the player's choice (null = must choose)
   const resolvedWeaponSkill = usesBody || (!isPlayerAttacker && !npcWeapon) ? null : weaponAttackSkill(activeKind, weaponSkillFact);
@@ -286,7 +284,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     : npcBaseStat !== undefined && attacker ? effectiveStat(statName, npcBaseStat, { armorPenalty: attacker.armor_penalty, timed: attacker.timed_penalties }) : undefined;
   // Not in the catalog and no stored damage: the player types it
   const rowDamageMissing = weaponFacts !== undefined && weaponFacts.damage === undefined && !noDamage;
-  const damage = (isPlayerAttacker || npcWeapon) && !usesBody
+  const damage = usesBody ? bodyDice ?? '' : isPlayerAttacker || npcWeapon
     ? weaponFacts?.damage ?? (rowDamageMissing ? damageText.trim() : '')
     : damageText.trim();
   const attackLabel = npcWeapon && !usesBody ? npcWeapon.name : isPlayerAttacker && !usesBody ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
@@ -298,6 +296,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
   const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcWeaponFor(attacker, activeKind)?.jammed === true;
   const empty = isPlayerAttacker && !usesBody && invWeapon?.empty === true; // #553
+  const handsProblem = isPlayerAttacker && !usesBody ? invWeapon?.hands_problem : undefined; // #520
+  const stopped = missingWeapon || jammed || empty || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
@@ -358,7 +358,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   };
 
   const handleAttack = async () => {
-    if (!attacker || !target || missingWeapon || jammed || empty || noDamage) return;
+    if (!attacker || !target || stopped) return;
     if (needsSkillChoice && chosenSkill === '') return;
     const far = ranged ? rangeDistance(shot, rangeChoice) : undefined;
     if (far && !far.ok) {
@@ -382,7 +382,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
         location, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge: canDodge && dodge,
-        distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
+        cyberarm: npcArm, distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
         modifiers: built.terms, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
       }));
       setLocalResult(result);
@@ -396,7 +396,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       const table = rangeText(result);
       setLastResult(
         result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await onAttacked();
       if (result.ammo || result.thrown) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, the weapon is not in hand
@@ -504,13 +504,15 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
               </Select>
             </div>
           )}
-          {((!isPlayerAttacker && !npcWeapon) || usesBody || rowDamageMissing) && (
+          {usesBody && (
             <div className="space-y-1">
-              <label className="text-xs text-muted-foreground" htmlFor="attack-damage">
-                {usesBody
-                  ? `Damage (from BODY${activeKind === 'brawling' && isPlayerAttacker ? ', Cyberarm min 2d6' : ''})`
-                  : 'Weapon damage'}
-              </label>
+              <span className="text-xs text-muted-foreground">Damage (from BODY{activeKind === 'brawling' ? ', at least 2d6 with a Cyberarm' : ''})</span>
+              <div className="h-9 flex items-center text-sm font-mono px-3 rounded border border-border bg-surface/50">{bodyDice ?? '—'}</div>
+            </div>
+          )}
+          {!usesBody && ((!isPlayerAttacker && !npcWeapon) || rowDamageMissing) && (
+            <div className="space-y-1">
+              <label className="text-xs text-muted-foreground" htmlFor="attack-damage">Weapon damage</label>
               <Input
                 id="attack-damage"
                 value={damageText}
@@ -553,6 +555,24 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
             The target dodges (DEX + Evasion + 1d10 replaces the DV of the range table)
           </label>
         )}
+        {closeUp && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={inReach} onCheckedChange={(v) => setReach({ of: pair, ok: v === true })} />
+            The target is within reach (2 m/yds)
+          </label>
+        )}
+        {closeUp && !inReach && <p className="text-xs text-warning" role="status">{CLOSE_ERRORS.OUT_OF_REACH}.</p>}
+        {activeKind === 'brawling' && !isPlayerAttacker && attacker && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={npcArm}
+              onCheckedChange={(v) => setNpcArms((arms) => new Set(v === true ? [...arms, attacker.id] : [...arms].filter((id) => id !== attacker.id)))}
+            />
+            {attacker.name} has a Cyberarm
+          </label>
+        )}
+        {usesBody && bodyDice === null && attacker && <p className="text-xs text-warning" role="status">The damage of this attack needs the attacker&apos;s BODY.</p>}
+        {handsProblem && <p className="text-xs text-warning" role="status">{handsProblem}.</p>}
         {isPlayerAttacker && needsSkillChoice && (
           <p className="text-xs text-warning" role="status">{weaponSkillNotice(legacyWeapon?.listed === true)}</p>
         )}
@@ -588,7 +608,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           </div>
         )}
 
-        <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || !target || missingWeapon || jammed || empty || noDamage || action.blocked || (ranged && !shot.band) || (needsSkillChoice && chosenSkill === '')} className="w-full">
+        <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || !target || stopped || action.blocked || (ranged && !shot.band) || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
         </Button>
 

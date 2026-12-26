@@ -156,9 +156,9 @@ describe('in a fight', () => {
     inventoryService.setEquipped(s.character, pistol, true);
     const attack = async (body: object) => ok(await post('/api/game/attack', { campaign_id: s.id, encounter_id: f.encounter_id, attacker_id: f.player, target_id: f.npc, ...body })).body;
     expect((await attack({ attack_kind: 'ranged', weapon_inventory_id: pistol, weapon_skill: 'Handgun', distance: atDv(13) })).attack.applied_modifiers).toEqual([term(LEVEL)]);
-    expect((await attack({ attack_kind: 'martial_arts', weapon_damage: '2d6' })).attack.applied_modifiers).toEqual([term(LEVEL)]);
-    expect((await attack({ attack_kind: 'brawling', weapon_damage: '2d6' })).attack.applied_modifiers).toEqual([]);
-    const theirs = await attack({ attacker_id: f.npc, target_id: f.player, attack_kind: 'melee', weapon_damage: '1d6' });
+    expect((await attack({ attack_kind: 'martial_arts', in_reach: true })).attack.applied_modifiers).toEqual([term(LEVEL)]);
+    expect((await attack({ attack_kind: 'brawling', in_reach: true })).attack.applied_modifiers).toEqual([]);
+    const theirs = await attack({ attacker_id: f.npc, target_id: f.player, attack_kind: 'melee', in_reach: true, weapon_damage: '1d6' });
     expect(theirs.attack.applied_modifiers).not.toContainEqual(expect.objectContaining({ source: 'cyberware' })); // never the NPC's
     expect(theirs.defense.applied_modifiers).toEqual([term(LEVEL)]);
   });
@@ -173,7 +173,7 @@ describe('in a fight', () => {
     expect(ok(await post(`/api/netrunning/abilities/scanner/${s.id}`, {})).body.roll).toMatchObject({ modifier: 0, applied_modifiers: [IGNORED] });
     const f = await fight(s.id);
     ok(await request(app).patch(`/api/game/encounter/${s.id}/combatants/${f.npc}`).send({ hp_current: 3 }));
-    const brawl = (a: string, t: string) => post('/api/game/attack', { campaign_id: s.id, encounter_id: f.encounter_id, attacker_id: a, target_id: t, attack_kind: 'brawling', weapon_damage: '1d6' });
+    const brawl = (a: string, t: string) => post('/api/game/attack', { campaign_id: s.id, encounter_id: f.encounter_id, attacker_id: a, target_id: t, attack_kind: 'brawling', in_reach: true });
     const hit = ok(await brawl(f.player, f.npc)).body;
     expect([hit.attack.applied_modifiers, hit.defense.applied_modifiers]).toEqual([[IGNORED], [SERIOUS]]);
     ok(await post('/api/game/damage', { campaign_id: s.id, amount: 50 }));

@@ -149,7 +149,7 @@ describe('in a fight', () => {
     const you = encounter.combatants[0].id;
     const foe = npc.body.combatant.id as string;
     const attack = (body: object = {}, attacker_id = you, target_id = foe) => post('/api/game/attack', {
-      campaign_id: c.id, encounter_id: encounter.id, attacker_id, target_id, weapon_damage: '1d6', attack_kind: 'brawling', location: 'body', ...body,
+      campaign_id: c.id, encounter_id: encounter.id, attacker_id, target_id, in_reach: true, attack_kind: 'brawling', location: 'body', ...body,
     });
     const initiative = (body: object = {}) => post(`/api/game/encounter/${c.id}/initiative`, body);
     return { ...c, you, foe, attack, initiative };

@@ -65,7 +65,7 @@ describe('POST /api/game/attack with cyberoptics', () => {
     expect(await s.terms({ distance: 29 })).toEqual([]);
     expect(await s.terms({ distance: 30 })).toEqual([TELE]);
     expect(await s.terms({ distance: 30, location: 'head' })).toEqual([AIMED, TELE, SCOPE]);
-    const brawl = { attack_kind: 'brawling', weapon_inventory_id: undefined, weapon_damage: '1d6', distance: 100 };
+    const brawl = { attack_kind: 'brawling', weapon_inventory_id: undefined, in_reach: true, distance: 100 };
     expect(await s.terms(brawl)).toEqual([]);
     expect(await s.terms({ ...brawl, location: 'head' })).toEqual([AIMED, SCOPE]);
   });

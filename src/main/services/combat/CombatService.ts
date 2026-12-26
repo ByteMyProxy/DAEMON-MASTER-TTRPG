@@ -96,6 +96,7 @@ import {
   usesRange,
 } from '../../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
+import { CLOSE_ERRORS, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
 import { REPLACEMENT_ERRORS, SHORTED_ERRORS, lostPartFoundation, readReplacement, settledShorted } from '../../../shared/data/cyberwareCondition.js';
@@ -154,6 +155,8 @@ export interface AttackRequest {
   modifiers?: RollModifier[];
   /** #494: points of Luck the player spends on this attack. */
   luck?: number;
+  /** #520: an NPC with a Cyberarm (Brawling only); the server knows the player's. */
+  cyberarm?: boolean;
 }
 
 /** What the player rolls in `characterRoll`: a named STAT, or a Role Ability without one (#652). */
@@ -626,8 +629,8 @@ export class CombatService {
    * (`attackWeapon`), not jammed (409), with damage dice when the catalog lists it (409, #662), its facts merged with the request (400 on a contradiction), and for a Poor
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
-  private checkedWeaponRow(characterId: string, req: AttackRequest): CheckedWeapon {
-    const { row, facts, jammed, coat, round, rangeNames, builtIn } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string);
+  private checkedWeaponRow(characterId: string, hold: WeaponHold, req: AttackRequest): CheckedWeapon {
+    const { row, facts, jammed, coat, round, rangeNames, builtIn } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold);
     if (builtIn && req.attackKind === 'thrown') throw new ValidationError(WEAPON_ERRORS.NOT_THROWN);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
@@ -1265,6 +1268,8 @@ export class CombatService {
    * #497 (Core PDF p.177): `thrown` is a Ranged Attack with DEX + Athletics on its own entry of the range table; the weapon
    * leaves the hand, a grenade is used up, and only the named target is hit (everybody else in the blast is the GM's).
    *
+   * #520: Brawling and Martial Arts dice come from the attacker's BODY, never from the client; a weapon needs its free hands.
+   *
    * #519: one attack of the attacker's Attack Action, counted on its row in the same unit (`takeAttack`).
    *
    * Pre-checks run outside the atomic unit; inside it (player target: the `updateJson` updater; NPC target: the
@@ -1278,7 +1283,9 @@ export class CombatService {
     await this.validateCampaign(campaignId);
     if (req.weaponDamage !== undefined) parseWeaponDamage(req.weaponDamage);
     if (req.attackerId === req.targetId) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
-    const armed = npcWeaponKind(req.attackKind) !== null;
+    const unarmed = isUnarmed(req.attackKind);
+    const armed = !unarmed;
+    if (unarmed && req.weaponDamage !== undefined) throw new ValidationError(CLOSE_ERRORS.DICE);
     if ((req.weaponInventoryId !== undefined || req.weaponName !== undefined) && !armed) throw new ValidationError(WEAPON_ERRORS.UNARMED);
     if (req.weaponInventoryId !== undefined && req.weaponName !== undefined) throw new ValidationError(WEAPON_ERRORS.NAME_AND_ROW);
 
@@ -1290,8 +1297,10 @@ export class CombatService {
     CombatService.liveOrThrow(target0);
     if (req.luck && attacker0.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
     if (req.weaponInventoryId !== undefined && attacker0.kind !== 'player') throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
+    if (req.cyberarm !== undefined && (attackKind !== 'brawling' || attacker0.kind === 'player')) throw new ValidationError(CLOSE_ERRORS.CYBERARM);
     CombatService.npcWeapon(attacker0, attackKind); // a jam refuses early; the re-read row decides in the unit
 
+    const holdOf = (state: WorldState): WeaponHold => ({ injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) });
     const statName = attackStatName(attackKind);
     const wsPath = this.getWorldStatePath(campaignId);
     // Player attacker (target is then an NPC): base STAT, skill list and wound read here, outside the SQLite
@@ -1315,7 +1324,7 @@ export class CombatService {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         if (req.weaponInventoryId !== undefined) {
           if (characterId === null) throw new NotFoundError('Inventory item');
-          ({ weapon: weapon0, rangeNames } = this.checkedWeaponRow(characterId, req));
+          ({ weapon: weapon0, rangeNames } = this.checkedWeaponRow(characterId, holdOf(state), req));
         } else if (armed && characterId !== null) {
           throw new ValidationError(WEAPON_ERRORS.REQUIRED);
         }
@@ -1332,7 +1341,7 @@ export class CombatService {
       CombatService.statOrThrow(attacker0.stats[statName]);
     }
     if (req.weaponName !== undefined) ({ weapon: weapon0, rangeNames } = this.namedCatalogWeapon(req.weaponName, req));
-    const damage0 = parseWeaponDamage(weapon0 !== null ? weapon0.damage : req.weaponDamage);
+    const damage0 = unarmed ? null : parseWeaponDamage(weapon0 !== null ? weapon0.damage : req.weaponDamage);
     const skill0 = weapon0?.skill ?? req.weaponSkill;
     if (attackKind === 'ranged' && !(RANGED_WEAPON_SKILLS as readonly string[]).includes(skill0 ?? '')) {
       throw new ValidationError(RANGED_SKILL_ERROR);
@@ -1353,6 +1362,15 @@ export class CombatService {
       wound: viewWound(view),
       armorPenalty: npcPenalty(view),
     });
+    // #520: the dice of an unarmed attack come from the attacker's BODY as it is in the unit; refused before the attack counts
+    const damageOf = (side: AttackerSide, state: WorldState): { count: number; sides: number } => {
+      if (damage0 !== null) return damage0;
+      if (attackKind === 'martial_arts' && side.skill + (side.chip?.value ?? 0) < 1) throw new ConflictError(CLOSE_ERRORS.NO_FORM);
+      const player = side.view.kind === 'player';
+      const dice = unarmedDice(attackKind, player ? this.playerBody(campaignId, state) : side.view.stats.BODY, player ? this.hasCyberware(campaignId, state, 'Cyberarm') : req.cyberarm === true);
+      if (dice === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+      return parseWeaponDamage(dice);
+    };
     // #649: a Poor NPC weapon jams on a natural 1, hit or miss. True when stored on the attacker's row.
     const jamNpc = (attacker: AttackerSide, attack: AttackResolution): boolean => {
       if (attacker.view.kind !== 'npc' || attacker.quality !== 'poor' || attack.fumble !== true) return false;
@@ -1377,10 +1395,9 @@ export class CombatService {
         if (playerAttack !== null && req.weaponInventoryId !== undefined) {
           const characterId = unitCharacterId;
           if (characterId === null) throw new NotFoundError('Inventory item');
-          weaponRow = { characterId, ...this.checkedWeaponRow(characterId, req) };
+          weaponRow = { characterId, ...this.checkedWeaponRow(characterId, holdOf(state0), req) };
           if (ranged) range = this.rangeOf(req, weaponRow.rangeNames);
         }
-        const dmg = weaponRow !== null ? parseWeaponDamage(weaponRow.weapon.damage) : damage0;
         let side: AttackerSide;
         if (playerAttack !== null) {
           const armorPenalty = unitCharacterId !== null ? this.inventoryService.getArmorPenalty(unitCharacterId) : 0;
@@ -1401,6 +1418,7 @@ export class CombatService {
         } else {
           side = npcAttacker(attacker);
         }
+        const dmg = weaponRow !== null ? parseWeaponDamage(weaponRow.weapon.damage) : damageOf(side, state0);
         takeAttack(weaponRow?.weapon ?? weapon0);
         const r = roll(side, npcDefender(target), spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack'));
         const thrown = attackKind === 'thrown';
@@ -1417,6 +1435,7 @@ export class CombatService {
         const common: Omit<CombatResult, 'hp_after' | 'death_save_required'> = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
           target_kind: r.target_kind, hp_before: hpBefore, ...(range ? { range } : {}), ...(thrown ? { thrown: true as const } : {}),
+          ...(unarmed ? { damage_dice: `${dmg.count}d${dmg.sides}` } : {}),
         };
         if (jammedId !== undefined) {
           common.weapon_jammed = true;
@@ -1467,11 +1486,13 @@ export class CombatService {
 
         const hp = this.getCharacterHp(state);
         const side = npcAttacker(attacker);
+        const dmg = damageOf(side, state);
         takeAttack(weapon0);
         const r = roll(side, this.characterSide(campaignId, state, target));
         const common = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
           target_kind: r.target_kind, hp_before: hp.current, ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}),
+          ...(unarmed ? { damage_dice: `${dmg.count}d${dmg.sides}` } : {}),
         };
         if (!r.attack.hit) {
           // A miss changes nothing (updateJson rewrites the same content)
@@ -1480,9 +1501,9 @@ export class CombatService {
           return state;
         }
 
-        const { rolls } = rollDamage(damage0.count, damage0.sides, rng);
+        const { rolls } = rollDamage(dmg.count, dmg.sides, rng);
         const applied = this.applyHitToPlayer(
-          campaignId, state, { kind: 'attack', damage: { rolls, sides: damage0.sides }, location, attackKind }, rng,
+          campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides }, location, attackKind }, rng,
         );
         result = {
           ...common,
@@ -2468,7 +2489,7 @@ export class CombatService {
       gm_controlled: this.inventoryService.isGmControlled(inventoryCharacterId),
       trauma_message_id: state.trauma_done?.message_id ?? null,
       harvest: state.harvest ? { message_id: state.harvest.message_id, taken: state.harvest.taken } : null,
-      weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId) : [],
+      weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId, { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) }) : [],
     };
   }
 

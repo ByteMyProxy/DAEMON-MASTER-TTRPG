@@ -188,7 +188,7 @@ describe('Game API - combat', () => {
     await setupCharacter(campaignId);
     const res = await request(app)
       .post('/api/game/attack')
-      .send(await attackBody({ weapon_damage: '2d6', attack_kind: 'melee' }));
+      .send(await attackBody({ weapon_damage: '2d6', attack_kind: 'melee', in_reach: true }));
     expect(res.status).toBe(200);
     expect(res.body.defense.mode).toBe('opposed');
     if (res.body.attack.hit) expect(res.body.damage.attack_kind).toBe('melee');

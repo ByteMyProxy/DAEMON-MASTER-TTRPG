@@ -230,7 +230,7 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
     gds.reloadGameData();
     expect(gds.getItemByKey('weapons:[EXAMPLE] Late Blade')).toBeDefined();
 
-    expect(inv.attackWeapon(c.id, blade.id).facts.damage).toBeUndefined();
+    expect(inv.attackWeapon(c.id, blade.id, { injuries: [], body: null }).facts.damage).toBeUndefined();
     expect(inv.getArmorSources(c.id)).toEqual([]);
   });
 

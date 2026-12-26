@@ -43,14 +43,14 @@ async function scene() {
   ]);
   await freshDive(netrunningService, getDataDir(), id, 'net');
   await request(app).post('/api/game/encounter').send({ campaign_id: id });
-  const npc = (await request(app).post(`/api/game/encounter/${id}/combatants`).send({ name: '[EXAMPLE] Ganger', stats: { REF: 6, DEX: 6 }, hp_max: 30 })).body.combatant.id as string;
+  const npc = (await request(app).post(`/api/game/encounter/${id}/combatants`).send({ name: '[EXAMPLE] Ganger', stats: { REF: 6, DEX: 6, BODY: 4 }, hp_max: 30 })).body.combatant.id as string;
   let d = 0;
   const view = encounterService.rollInitiative(id, { playerRef: 6, playerTerms: [], playerArmorPenalty: 0 }, () => (d++ === 0 ? 9 : 2));
   return { id, npc, player: view.active_combatant_id!, encounter: view.id };
 }
 type Scene = Awaited<ReturnType<typeof scene>>;
 const attack = (s: Scene, attacker: string, target: string) => request(app).post('/api/game/attack').send({
-  campaign_id: s.id, encounter_id: s.encounter, attacker_id: attacker, target_id: target, attack_kind: 'brawling', weapon_damage: '1d6',
+  campaign_id: s.id, encounter_id: s.encounter, attacker_id: attacker, target_id: target, attack_kind: 'brawling', in_reach: true,
 });
 const next = async (id: string) => {
   const e = (await request(app).get(`/api/game/encounter/${id}`)).body.encounter as EncounterView;
