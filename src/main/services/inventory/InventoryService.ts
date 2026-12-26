@@ -35,7 +35,7 @@ import {
   REPLACEMENT_ERRORS, SHORTED_ERRORS, SHORTED_KEY, isMedicalGradeRow, lostPartHasSide, readCyberwareCondition, readShorted, settledShorted, type Shorted,
 } from '../../../shared/data/cyberwareCondition.js';
 import {
-  cachedCyberwareLookup, readCyberware, uninstallBlock, uninstallCascade, validateInstall,
+  cachedCyberwareLookup, hasNoPlace, readCyberware, uninstallBlock, uninstallCascade, validateInstall,
   type CyberwareRowInput, type InstallError, type InstallOptions, type Side,
 } from '../../../shared/data/cyberwareInstall.js';
 import { safeNumber } from '../../../shared/utils/math.js';
@@ -1059,6 +1059,7 @@ export class InventoryService {
       const key = `armor:${holds.name.toLowerCase()}`;
       const hit = this.gameDataService.getItemByKey(key);
       if (cameWith(option.item_data) || !hit || !isShield(hit.item)) continue;
+      if (exceedsItemDataCap(catalogItemJson(hit.item))) continue; // #764: a row too large to store never refuses the change around it
       const [shield] = this.insertLines(characterId, [{ ...catalogLine(key, hit, 1), price: null }], new Date(this.now()).toISOString());
       if (!this.heldBy(characterId, id)) this.setItemData(characterId, shield.id, { ...parseJsonObject(shield.item_data), [IN_CYBERWARE_KEY]: id });
       this.setItemData(characterId, id, { ...parseJsonObject(option.item_data), [CAME_WITH_KEY]: true });
@@ -1641,7 +1642,7 @@ export class InventoryService {
 
   /**
    * Uninstall one cyberware row and every option that depends on it, in one synchronous transaction
-   * (no await inside). Every row keeps that its Humanity Loss was paid. #546: a Cyberarm with a working Quick Change
+   * (no await inside). Every row keeps that its Humanity Loss was paid. #546: a Cyberarm with an intact Quick Change
    * Mount comes off whole, and uninstalling one that is off takes it apart.
    */
   uninstallCyberware(characterId: string, inventoryId: string): { uninstalled: InventoryItem[] } {
@@ -2056,6 +2057,8 @@ export class InventoryService {
                 AND item_category IN ('armor', 'cyberware') ORDER BY acquired_at, id`)
       .all(characterId) as InventoryItem[];
     const out: Array<{ source: ArmorSource; row: InventoryItem }> = [];
+    const misplaced = new Set(rows.some((r) => r.item_category === 'cyberware')
+      ? this.cyberwareStates(characterId).filter(hasNoPlace).map((s) => s.id) : []);
     for (const row of rows) {
       if (row.item_category === 'armor') {
         if (shieldRowHp(row)) continue;
@@ -2069,6 +2072,7 @@ export class InventoryService {
         if (penalty !== 0) source.penalty = penalty;
         out.push({ source, row });
       } else {
+        if (misplaced.has(row.id)) continue; // #764: no room, no foundation or no partner: it does nothing
         if (readShorted(parseJsonObject(row.item_data))) continue; // #555: it stops nothing until it works again (no limb option gives SP: a shielding, #559, plays no part)
         // SEC (#474 S4): the SP read takes the catalog row only when the key names a cyberware row.
         const hit = this.gameDataService.getItemByKey(row.item_key);
@@ -2085,7 +2089,7 @@ export class InventoryService {
 
   /**
    * The character's armor SP sources: equipped worn armor (not shields) with SP, and installed cyberware armor
-   * that is neither destroyed nor shorted out (covers head and body, Core p.409). Order acquired_at, id.
+   * that is neither destroyed, shorted out nor without a valid place (covers head and body, Core p.409). Order acquired_at, id.
    */
   getArmorSources(characterId: string): ArmorSource[] {
     return this.armorSourceRows(characterId).map(r => r.source);

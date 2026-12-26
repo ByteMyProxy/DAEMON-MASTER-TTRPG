@@ -423,7 +423,10 @@ describe('what is on the deck at creation (#567)', () => {
 
   it('without a deck the option is bought but not installed', async () => {
     const { of } = await create({ cyberware: armed });
-    expect(of('Cyberdeck', 'cyberware')[0]).toMatchObject({ equipped: 0, slot: null });
+    const [option] = of('Cyberdeck', 'cyberware');
+    expect(option).toMatchObject({ equipped: 0, slot: null });
+    // #764: it was never installed, so its price still covers that
+    for (const key of ['active', 'location', 'installed_in']) expect(JSON.parse(option.item_data)).not.toHaveProperty(key);
     expect(of('Cyberarm', 'cyberware')[0]).toMatchObject({ equipped: 1, slot: 'left' });
   });
 });

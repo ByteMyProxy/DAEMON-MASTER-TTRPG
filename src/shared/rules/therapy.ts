@@ -5,6 +5,7 @@
 import { dedupNameKey, THERAPY_KINDS, type MedicalServiceRow, type TherapyKind, type TherapyServiceRow } from '../types/gamedata.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { medtechFits } from './medtech.js';
 
 /** Who does it: the bought service of a clinic, or another Medtech of the group, who rolls. */
 export const THERAPY_BY = ['clinic', 'medtech'] as const;
@@ -39,8 +40,7 @@ export interface TherapyOrder {
 /** What is wrong with an order whose shape is right; null when nothing is. */
 export function therapyOrderProblem(order: { kind: TherapyKind; by: string; tech?: number; skill_level?: number; addiction?: string }): string | null {
   if (order.by === 'self') return THERAPY_ERRORS.SELF;
-  const inRange = (v: number | undefined, max: number): boolean => v !== undefined && Number.isInteger(v) && v >= 1 && v <= max;
-  if (order.by === 'medtech' && !(inRange(order.tech, 20) && inRange(order.skill_level, 10))) return THERAPY_ERRORS.MEDTECH;
+  if (order.by === 'medtech' && !medtechFits(order)) return THERAPY_ERRORS.MEDTECH;
   return order.kind === 'addiction' && !order.addiction ? THERAPY_ERRORS.ADDICTION : null;
 }
 
@@ -86,12 +86,6 @@ export function addRecovery(raw: unknown, name: string): AddictionRecovery[] {
 
 export function recoveryAfterHours(raw: unknown, hours: number): AddictionRecovery[] {
   return readRecovery(raw).map((r) => ({ ...r, hours_left: r.hours_left - hours })).filter((r) => r.hours_left > 0);
-}
-
-/** Whether a roll against this drug's Secondary Effect fails by itself. */
-export function recoveringFrom(raw: unknown, name: string): boolean {
-  const key = dedupNameKey(name);
-  return readRecovery(raw).some((r) => dedupNameKey(r.name) === key);
 }
 
 /** For the GM and the sheet: whole days, rounded up; undefined when there is nothing. */

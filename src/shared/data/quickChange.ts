@@ -3,7 +3,7 @@
  * FAQ p.6). Pure, server and renderer.
  *
  * - A chip goes in and out of its socket with an Action; its Humanity Loss is taken only the first time.
- * - A Cyberarm with a working Quick Change Mount comes off whole and goes back whole with an Action, at no Humanity Loss.
+ * - A Cyberarm with an intact Quick Change Mount (also one an EMP shorted out: its latch is mechanical) comes off whole and goes back whole with an Action, at no Humanity Loss.
  *   While it is off, the arm and everything in it carry `item_data.loose_arm {arm, side}` (server-only): `arm` is the row id
  *   of the arm. A deck built into it carries the link in place of `in_cyberarm`.
  */
@@ -52,7 +52,7 @@ export function isChip(rules: CyberwareInstallRules, lookup: CyberwareLookup): b
 
 const inPlace = (s: CyberwareState): boolean => s.inactiveReason !== 'invalid_placement';
 
-/** An installed, intact Cyberarm that a working Quick Change Mount lets come off whole. */
+/** An installed, intact Cyberarm that an intact Quick Change Mount lets come off whole. */
 export function comesOffWhole(states: readonly CyberwareState[], id: string): boolean {
   const arm = states.find((s) => s.id === id);
   return arm !== undefined && arm.installed && !arm.destroyed && !arm.medicalGrade && arm.side !== null && arm.instanceKey !== null

@@ -1818,7 +1818,7 @@ export class CombatService {
     if (await this.runOf(characterId)) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);
   }
 
-  /** #552: a weapon or a vial goes into an implant, or comes out of it, in calm moments only. */
+  /** #552, #553: a weapon, a shield or a vial goes into an implant, or comes out of it, in calm moments only. */
   async assertNoFightOrRun(characterId: string): Promise<void> {
     const campaignId = this.inventoryService.campaignOf(characterId);
     if (await this.runOf(characterId) || (campaignId !== null && this.encounters.getActive(campaignId))) throw new ConflictError(CYBERWEAPON_ERRORS.IN_COMBAT);

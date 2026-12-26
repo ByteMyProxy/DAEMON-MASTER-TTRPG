@@ -56,7 +56,7 @@ export type ModifierRegistry = Readonly<Record<RollKind, readonly ModifierProvid
 export const aimedShotProvider: ModifierProvider = (ctx) =>
   ctx.aimed ? [{ source: 'aimed', label: 'Aimed Shot', value: AIMED_SHOT_MODIFIER }] : [];
 
-export const PAIN_EDITOR_LABEL = 'Seriously Wounded (Pain Editor)';
+const PAIN_EDITOR_LABEL = 'Seriously Wounded (Pain Editor)';
 
 /**
  * Wound state (#470, Core Rulebook PDF p.187, p.221): Seriously Wounded -2, Mortally Wounded -4 to every Action. Per the

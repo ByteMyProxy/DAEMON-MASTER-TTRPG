@@ -5,7 +5,7 @@ import { useCombatStore } from '@/state/combatStore';
 import type { TraumaResult } from '@shared/types/humanity';
 
 /** What the dice took, in one line. */
-export const traumaLine = (r: TraumaResult): string =>
+const traumaLine = (r: TraumaResult): string =>
   `${r.event}: rolled ${r.dice.join(' + ')} = ${r.rolled}. Humanity ${r.before} -> ${r.after}.`;
 
 /** #557: the Humanity Loss of an event in the GM's newest message. The player takes it, the server rolls. */

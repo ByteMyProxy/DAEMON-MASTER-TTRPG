@@ -10,7 +10,7 @@ import type { InventoryItem } from '@/state/inventoryStore';
 import { useCatalogStore } from '@/state/catalogStore';
 import { findCatalogByName } from './create/compliance';
 
-export type HolderChange = { hold: string } | { release: string } | { coat: boolean };
+type HolderChange = { hold: string } | { release: string } | { coat: boolean };
 
 interface CyberweaponHolderProps {
   state: CyberwareState;

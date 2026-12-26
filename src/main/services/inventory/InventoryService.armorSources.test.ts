@@ -38,7 +38,9 @@ const SKIN = {
 };
 
 const ARMOR = [HEAD7, BODY4, BODY11, EITHER, SET, CARRY, BIG, SYN_SHIELD];
-const CYBERWARE = [...SYNTHETIC_CORE.cyberware, SKIN];
+/** Armor that needs a foundation. */
+const PLATED = { ...SKIN, name: 'Example Plated Lens', type: 'cyberoptics', requires: 'Cybereye' };
+const CYBERWARE = [...SYNTHETIC_CORE.cyberware, SKIN, PLATED];
 
 let TEST_DIR: string;
 let expansionsDir: string;
@@ -128,6 +130,15 @@ describe('InventoryService armor sources (#270)', () => {
       { name: SKIN.name, kind: 'cyberware', covers: ['head', 'body'], current: 7, max: 7 },
     ]);
     expect(svc.getArmorSources(c).every(s => typeof s.inventoryId === 'string')).toBe(true);
+  });
+
+  it('#764: cyberware armor without a valid place gives no SP', () => {
+    const id = insertCharacter();
+    // Two of a kind, as before #545: the earlier one is destroyed, the later one has no place
+    for (const more of [{ destroyed: true }, {}]) insertRow(id, { category: 'cyberware', row: SKIN, data: { ...SKIN, ...more }, equipped: 1 });
+    // An option whose foundation is gone
+    insertRow(id, { category: 'cyberware', row: PLATED, data: { ...PLATED }, equipped: 1 });
+    expect(svc.getArmorSources(id)).toEqual([]);
   });
 
   it('ablateArmor lowers every body source by 1 and persists current_sp', () => {

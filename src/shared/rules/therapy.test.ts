@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  addRecovery, CLEAN_HOURS, copyRecovery, readRecovery, recoveringFrom, recoveryAfterHours, recoveryView, RECOVERY_LIMITS, THERAPY_ERRORS, therapyForGM, therapyOrderProblem, therapyRow,
+  addRecovery, CLEAN_HOURS, copyRecovery, readRecovery, recoveryAfterHours, recoveryView, RECOVERY_LIMITS, THERAPY_ERRORS, therapyForGM, therapyOrderProblem, therapyRow,
 } from './therapy.js';
 import { SYN_MEDICAL } from '../data/__fixtures__/syntheticCatalog.js';
 
@@ -35,7 +35,6 @@ describe('a year clean (#556)', () => {
     const next = addRecovery(full, 'Glitter');
     expect(next).toHaveLength(RECOVERY_LIMITS.entries);
     expect(next.some((r) => r.name === 'drug 0')).toBe(false);
-    expect([recoveringFrom(next, 'GLITTER'), recoveringFrom(next, 'drug 0')]).toEqual([true, false]);
   });
   it('a malformed list is read as what is usable', () => {
     expect(readRecovery('x')).toEqual([]);

@@ -7,7 +7,7 @@ import { isChip } from '../data/quickChange.js';
 import { limbKindOf } from '../data/cyberwarePrereqs.js';
 import { KEY_DENY } from '../data/catalogGuards.js';
 import { readFence, withoutFences } from '../utils/chatFence.js';
-import { stripInvisible } from '../utils/displayText.js';
+import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 
 const FENCE = 'HARVEST';
@@ -33,7 +33,7 @@ export const readHarvestFence = (text: string): HarvestPiece[] | null => readFen
   const pieces = list.slice(0, HARVEST_LIMITS.pieces).flatMap((entry): HarvestPiece[] => {
     const raw = ownValue(asObject(entry), 'name');
     if (typeof raw !== 'string' || raw.length > HARVEST_LIMITS.name) return [];
-    const name = stripInvisible(raw.replace(/\s/g, ' ')).replace(/\s+/g, ' ').trim();
+    const name = capCodePoints(stripInvisible(raw.replace(/\s/g, ' ')).replace(/\s+/g, ' ').trim(), HARVEST_LIMITS.name).trim();
     if (name === '' || /[<>]/.test(name) || KEY_DENY.has(name.toLowerCase()) || KEY_DENY.has(name)) return [];
     return [{ name, ...(ownValue(asObject(entry), 'quick_change') === true ? { quick_change: true as const } : {}) }];
   });

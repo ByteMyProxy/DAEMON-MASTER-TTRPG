@@ -252,12 +252,12 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
 const WEAPON_DAMAGE_FORMAT_ERROR = 'weapon_damage must be in format XdY (e.g., "3d6")';
 const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms';
 
-// 2. POST /attack - Resolve an attack between two combatants of the campaign's active encounter (#272).
 /** #557: while the GM plays the campaign's character (extreme cyberpsychosis), the player does not act as them. */
 function assertByPlayer(svc: ServiceRequest['services'], campaignId: string): void {
   svc.combatService.assertPlayerControls(svc.campaignManager.getCampaignCharacterId(campaignId));
 }
 
+// 2. POST /attack - Resolve an attack between two combatants of the campaign's active encounter (#272).
 // The attacker's STAT/skill and the defender's values are read on the server; attacker_stat/attacker_skill are ignored.
 // #470: a player's ranged/melee attack names its inventory weapon (`weapon_inventory_id`); the row's damage, skill and
 // kind win (a differing client value -> 400), so with an id `weapon_damage`/`weapon_skill` are checked only when sent
