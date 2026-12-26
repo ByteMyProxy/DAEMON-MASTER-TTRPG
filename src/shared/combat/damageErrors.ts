@@ -9,6 +9,8 @@ export const DAMAGE_ROUTE_ERRORS = {
   ATTACK_KIND: 'attack_kind must be one of: ranged, thrown, melee, martial_arts, brawling',
   NO_CHARACTER: ENCOUNTER_ERRORS.NO_CHARACTER,
   NO_SHIELD: 'No shield equipped',
+  /** #526 */
+  HUMAN_SHIELD: 'The hit is for the person held as a Human Shield: enter it on their row',
   /** A world-state write that fails the schema (the Ajv detail is logged server-side only). */
   WORLD_STATE: 'Invalid world state',
 } as const;

@@ -33,10 +33,10 @@ export function AreaTargets({ label, targets, canDodge, value, onChange, note, c
             {c.name}{c.kind === 'player' ? ' (you)' : ''}
           </label>
           {note?.(c) && <span className="text-xs text-muted-foreground">{note(c)}</span>}
-          {shield && value.hit.has(c.id) && shieldUp(c.shield) && (
+          {shield && value.hit.has(c.id) && !c.unconscious && shieldUp(c.shield) && (
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Checkbox checked={value.shield.has(c.id)} onCheckedChange={(v) => onChange({ ...value, shield: toggle(value.shield, c.id, v === true) })} aria-label={`${c.name} puts the shield in the way`} />
-              behind the shield ({c.shield.current} HP)
+              <Checkbox checked={value.shield.has(c.id)} onCheckedChange={(v) => onChange({ ...value, shield: toggle(value.shield, c.id, v === true) })} aria-label={`${c.name} puts ${c.shield.kind === 'human' ? 'the person they hold' : 'the shield'} in the way`} />
+              {c.shield.kind === 'human' ? 'behind the person they hold' : `behind the ${c.shield.kind === 'corpse' ? 'body' : 'shield'} (${c.shield.current} HP)`}
             </label>
           )}
           {value.hit.has(c.id) && canDodge(c) && !behindShield(value, c) && (

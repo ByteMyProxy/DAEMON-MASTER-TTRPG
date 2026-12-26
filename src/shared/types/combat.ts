@@ -88,6 +88,8 @@ export interface CombatResult {
   jammed_inventory_id?: string;
   /** Present only when the hit was interposed with a shield (issue #286). */
   shield?: ShieldInterposeResult;
+  /** #526: the person the target held in the way took the hit instead. */
+  human_shield?: HumanShieldHit;
   /** #472: true when this hit damaged a stabilized player, which cleared `stabilized`; absent otherwise. */
   stabilization_lost?: boolean;
   /** Encounter attacks (#272): how the defender resisted; `attack.dv` is the threshold beaten (DV or defense total). */
@@ -122,7 +124,9 @@ export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist'
   cover?: { hp: number; left: number };
   /** #525: they put their shield in the way. A blast that destroys it hurts them as well. */
   shield?: ShieldInterposeResult;
-  /** #524: a blast without damage against somebody in cover: whether it reaches them is the GM's to say. */
+  /** #526 */
+  human_shield?: HumanShieldHit;
+  /** #524: a blast without damage against somebody in cover, or any against somebody behind a Human Shield (#526): whether it reaches them is the GM's to say. */
   open?: true;
 }
 
@@ -180,7 +184,7 @@ export interface CombatantArmor {
 
 /** #649: an NPC's weapon per armed attack kind. Only a Poor weapon can be jammed (Core PDF p.343). */
 export type NpcWeaponKind = Extract<AttackKind, 'ranged' | 'melee'>;
-export type NpcWeapons = Record<NpcWeaponKind, { quality: WeaponQuality; jammed: boolean; /** #521: on the ground */ dropped?: true }>;
+export type NpcWeapons = Record<NpcWeaponKind, { quality: WeaponQuality; jammed: boolean; /** #521: on the ground */ dropped?: true; /** #526: who took it out of their hand (the row's id) */ taken_by?: string }>;
 
 /** One encounter combatant as the client sees it. The player row resolves live from the world-state character. */
 export interface CombatantView {
@@ -218,7 +222,17 @@ export interface CombatantView {
   must_take_cover: boolean;
   /** #519: what became of the Action in its Round (`actionNow`); null: never used. */
   turn_action: TurnAction | null;
+  /** #526: the Grapple they are in, or null. */
+  grapple: GrappleView | null;
+  prone: boolean;
+  /** #526: out for a minute: no Action, no defense of their own. */
+  unconscious: boolean;
+  /** #526: false while held, Prone or Unconscious. The app counts no Move Actions: shown, and told to the GM. */
+  can_move: boolean;
 }
+
+/** #526: one side of a Grapple. `chokes`: successive Rounds the attacker has Choked. */
+export interface GrappleView { role: 'attacker' | 'defender'; other: string; chokes: number; human_shield: boolean }
 
 /** One stored Initiative roll (#469): REF + 1d10 + the applied terms (Core PDF p.127-128, FAQ p.2 criticals). */
 export interface InitiativeRoll {
@@ -286,6 +300,41 @@ export interface ShieldView {
   current: number;
   max: number;
   in_hand: boolean;
+  /** #526: a person held in the way (no HP of its own here: the hit is theirs), or the body one left; absent: an ordinary shield. */
+  kind?: 'human' | 'corpse';
+  /** #526: whose body it is. */
+  of?: string;
+  /** #526: an NPC's shield, out of their hand: who took it. */
+  taken_by?: string;
+}
+
+/** #526: what the person held as a Human Shield took (Core PDF p.185). */
+export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injury' | 'resist' | 'stabilization_lost'> {
+  id: string;
+  name: string;
+}
+
+/** #526: `POST /api/game/grab`. `opponent` is absent when the target is Unconscious and cannot resist. */
+export interface GrabResult {
+  attacker_id: string;
+  target_id: string;
+  goal: 'hold' | 'take' | 'break';
+  won: boolean;
+  roll: SuppressionRoll;
+  opponent?: SuppressionRoll;
+  /** What changed hands. */
+  item?: string;
+}
+
+/** #526: `POST /api/game/grapple`. */
+export interface GrappleResult {
+  combatant_id: string;
+  act: 'choke' | 'throw' | 'human_shield' | 'release' | 'drop_body';
+  /** Choke and Throw: what the target took, straight off HP. */
+  target?: { id: string; name: string; damage: number; hp_before: number; hp_after: number; death_save_required: boolean; stabilization_lost?: true };
+  /** Successive Rounds of Choking; 0 before Initiative. */
+  chokes?: number;
+  unconscious?: true;
 }
 
 /** Outcome of interposing the equipped shield (Core Rulebook p.723: the shield takes the entire attack). */
@@ -313,6 +362,8 @@ export interface ShieldSummary {
   usable?: boolean;
   /** #521: on the ground; picking it up takes an Action. */
   dropped?: true;
+  /** #526: the combatant who took it out of the hand. */
+  taken_by?: string;
 }
 
 /** One owned weapon row of the campaign character (#470): facts from the live catalog row, else its item_data. */
@@ -333,6 +384,8 @@ export interface InventoryWeaponStatus {
   equipped: boolean;
   /** #521: on the ground; picking it up takes an Action. */
   dropped?: true;
+  /** #526: the combatant who took it out of the hand. */
+  taken_by?: string;
   quantity: number;
   /** #497: a grenade to throw; never aimed. */
   grenade?: true;

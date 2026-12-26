@@ -69,6 +69,11 @@ import type {
 } from '@shared/types/combat';
 import type { PartReplacement } from '@shared/data/cyberwareCondition';
 import { NPC_SHIELD_HP, SHIELD_ERRORS, shieldUp } from '@shared/combat/shield';
+import { GRAPPLE_ERRORS, GRAPPLE_PENALTY, shieldProblem } from '@shared/combat/grapple';
+import { humanShieldText } from '@/lib/grapple';
+import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
+import { GrapplePanel } from '@/components/combat/GrapplePanel';
+import { InTheWay } from '@/components/combat/InTheWay';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
@@ -331,8 +336,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const canDodge = usesRange(activeKind) && target !== undefined && dodges(target);
   const avoids = avoid?.of === target?.id ? avoid?.how : undefined; // the target also changes by itself
   const dodge = canDodge && avoids === 'dodge';
-  const shield = !wide && shieldUp(target?.shield) ? target.shield : null;
-  const interpose = shield !== null && avoids === 'shield';
+  const shield = !wide && !target?.unconscious && shieldUp(target?.shield) ? target.shield : null;
+  const cannotShield = shield && attacker ? shieldProblem(shield, { kind: activeKind, head: location === 'head', attackerId: attacker.id }) : null; // #526
+  const interpose = shield !== null && cannotShield === null && avoids === 'shield';
   // Core PDF p.175: whoever has the REF can dodge a shell too, once it hits
   const areaPick = area.of === weaponOf ? area.pick : NOBODY;
   const inArea = blast ? live : suppress ? targets.filter((c) => c.defense_spot === null && !shieldUp(c.shield)) : targets; // a blast can catch whoever threw it
@@ -347,6 +353,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcOwn?.jammed === true;
   // #521: on the ground: the NPC's weapon of this kind, or what the player lost hold of or threw
   const npcDropped = npcOwn?.dropped === true;
+  // #526: what somebody took out of the hand comes back with a Grab, or like anything on the ground once they no longer hold it
+  const takenBy = (id: string | undefined) => live.find((c) => c.id === id && !c.unconscious);
   const onTheGround = isPlayerAttacker && status?.inventory_character_id ? (status.weapons ?? []).filter((w) => w.dropped) : [];
   const empty = isPlayerAttacker && !usesBody && invWeapon?.empty === true; // #553
   // #522: a bow draws an arrow for every shot
@@ -354,7 +362,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
   const handsProblem = isPlayerAttacker && !usesBody ? invWeapon?.hands_problem : undefined; // #520
   const magazineProblem = burst || suppress ? burstProblem(invWeapon) : ''; // #271
-  const stopped = magazineProblem !== '' || blastProblem !== '' || missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || arrows?.length === 0 || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
+  const stopped = attacker?.unconscious === true || magazineProblem !== '' || blastProblem !== '' || missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || arrows?.length === 0 || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
@@ -496,7 +504,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       const table = rangeText(result);
       setLastResult(
         result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${result.shield ? `; ${shieldText(result.shield)}` : ''}${result.autofire ? `; ${burstText(result)}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${result.shield ? `; ${shieldText(result.shield)}` : ''}${result.human_shield ? `; ${humanShieldText(result.human_shield)}` : ''}${result.autofire ? `; ${burstText(result)}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await onAttacked();
       if (result.ammo || result.thrown || result.dropped) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
@@ -673,6 +681,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         )}
         {action.text && <p className={`text-xs ${action.blocked ? 'text-warning' : 'text-muted-foreground'}`} role="status">{action.text}</p>}
         {bonusLine && <p className="text-xs text-muted-foreground" role="status">{bonusLine}</p>}
+        {isPlayerAttacker && attacker?.grapple && <p className="text-xs text-muted-foreground" role="status">In a Grapple: {GRAPPLE_PENALTY} to the attack.</p>}
+        {attacker?.unconscious && <p className="text-xs text-warning" role="status">{GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.</p>}
+        {!isPlayerAttacker && attacker?.grapple && !usesBody && !npcWeapon && <p className="text-xs text-muted-foreground" role="status">The app does not know whether this weapon needs two hands. Nobody in a Grapple can use one that does.</p>}
         {derivedLine && <p className="text-xs text-muted-foreground" role="status">{derivedLine}</p>}
         <div className="text-xs">
           <ModifierPicker state={picker} onChange={setPicker} />
@@ -686,10 +697,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           </label>
         )}
         {shield && (
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={interpose} onCheckedChange={(v) => setAvoid(v === true ? { of: target?.id, how: 'shield' } : null)} />
-            The target puts the shield in the way ({shield.name}, HP {shield.current}/{shield.max}): it takes all of a hit
-          </label>
+          <InTheWay
+            shield={shield} problem={cannotShield} checked={interpose} onChange={(on) => setAvoid(on ? { of: target?.id, how: 'shield' } : null)}
+            nameOf={(id) => encounter.combatants.find((c) => c.id === id)?.name}
+          />
         )}
         {closeUp && (
           <label className="flex items-center gap-2 text-sm">
@@ -766,14 +777,14 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
 
         {npcDropped && (
           <div className="flex items-center justify-between gap-2 text-sm">
-            <span className="text-warning" role="status">The weapon is on the ground.</span>
-            <Button variant="outline" size="sm" onClick={() => void pickUp()} disabled={loading}>Pick it up (Action)</Button>
+            <span className="text-warning" role="status">{takenBy(npcOwn?.taken_by) ? `${takenBy(npcOwn?.taken_by)!.name} took the weapon: it takes a Grab to get it back.` : 'The weapon is on the ground.'}</span>
+            {!takenBy(npcOwn?.taken_by) && <Button variant="outline" size="sm" onClick={() => void pickUp()} disabled={loading}>Pick it up (Action)</Button>}
           </div>
         )}
         {onTheGround.map((w) => (
           <div key={w.inventory_id} className="flex items-center justify-between gap-2 text-sm">
-            <span className="text-warning" role="status">{w.name} is on the ground.</span>
-            <Button variant="outline" size="sm" onClick={() => void pickUp(w.inventory_id)} disabled={loading || gmControlled}>Pick it up (Action)</Button>
+            <span className="text-warning" role="status">{takenBy(w.taken_by) ? `${takenBy(w.taken_by)!.name} took ${w.name}: it takes a Grab to get it back.` : `${w.name} is on the ground.`}</span>
+            {!takenBy(w.taken_by) && <Button variant="outline" size="sm" onClick={() => void pickUp(w.inventory_id)} disabled={loading || gmControlled}>Pick it up (Action)</Button>}
           </div>
         ))}
 
@@ -820,7 +831,11 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
   const shields = status?.shields ?? [];
   const inventoryCharacterId = status?.inventory_character_id ?? null;
   const equippedShield = shields.find((s) => s.equipped);
-  const canInterpose = equippedShield !== undefined && equippedShield.current > 0;
+  // #526: a person or a body held in front counts too; what the encounter says wins over the shields owned
+  const heldInFront = useCombatStore((s) => s.encounter?.combatants.find((c) => c.kind === 'player')?.shield);
+  const front = heldInFront?.kind ? heldInFront : null;
+  const inHand = front ?? equippedShield;
+  const canInterpose = inHand !== undefined && front?.kind !== 'human' && inHand.current > 0;
 
   const handleShieldEquip = async (inventoryId: string, equip: boolean) => {
     if (!inventoryCharacterId) return;
@@ -892,6 +907,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
         setLastResult(result, damageResultText(result, characterName));
       }
       await fetchStatus(campaignId);
+      if (front && interpose) await useCombatStore.getState().fetchEncounter(campaignId); // what it did to them
       setDamageAmt('');
       setDamageLocation('body');
       setInterposeShield(false);
@@ -1074,7 +1090,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
           <CardContent className="p-4 space-y-2">
             {shields.map((s) => (
               <div key={s.inventory_id} className="flex items-center gap-2 text-sm">
-                <span className="flex-1 truncate">{s.name}{s.held_in && !s.equipped ? ` (folded into the ${s.held_in})` : ''}{s.dropped ? ' (on the ground)' : ''}</span>
+                <span className="flex-1 truncate">{s.name}{s.held_in && !s.equipped ? ` (folded into the ${s.held_in})` : ''}{s.taken_by ? ' (taken)' : s.dropped ? ' (on the ground)' : ''}</span>
                 <span className={`font-mono text-xs ${s.current === 0 ? 'text-danger' : 'text-muted-foreground'}`}>
                   HP {s.current}/{s.max}{s.current === 0 ? ' destroyed' : ''}
                 </span>
@@ -1126,7 +1142,8 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                 </Button>
               </div>
               {/* Interpose (Core Rulebook p.723): the shield takes the entire attack to its HP; no dodge */}
-              {equippedShield && (
+              {front?.kind === 'human' && <p className="text-xs text-muted-foreground" role="status">{DAMAGE_ROUTE_ERRORS.HUMAN_SHIELD}.</p>}
+              {inHand && front?.kind !== 'human' && (
                 <div className="flex items-center gap-2">
                   <Checkbox
                     id="interpose-shield"
@@ -1135,7 +1152,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                     onCheckedChange={(v) => setInterposeShield(v === true)}
                   />
                   <label htmlFor="interpose-shield" className={`text-sm ${canInterpose ? '' : 'text-muted-foreground'}`}>
-                    Interpose shield ({equippedShield.name}, HP {equippedShield.current}/{equippedShield.max})
+                    Interpose {front ? 'body' : 'shield'} ({inHand.name}, HP {inHand.current}/{inHand.max})
                     {!canInterpose && <span className="text-danger"> - destroyed</span>}
                   </label>
                 </div>
@@ -1405,6 +1422,7 @@ export function InitiativeTracker({
   const openWindow = useWindowManagerStore((s) => s.openWindow)
   const setCover = useCombatStore((s) => s.setCover);
   const setNpcShield = useCombatStore((s) => s.setNpcShield);
+  const setCondition = useCombatStore((s) => s.setCondition);
   const [shieldProblem, setShieldProblem] = useState<{ id: string; text: string } | null>(null);
   const holdShield = async (id: string, inHand: boolean) => {
     if (!campaignId) return;
@@ -1693,7 +1711,21 @@ export function InitiativeTracker({
               </div>
               {c.applied_modifiers.length > 0 && <p className="text-xs text-muted-foreground">Initiative: {formatModifiers(c.applied_modifiers)}</p>}
               {c.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {c.lowered.join(', ')}</p>}
-              {c.shield && campaignId && (
+              {!c.defeated && !c.defense && campaignId && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-warning" role="status">{c.condition}</span>
+                  <span className="flex gap-1">
+                    {(['prone', 'unconscious'] as const).map((k) => (
+                      <Button
+                        key={k} size="sm" variant="ghost" className={`h-6 px-1 text-xs ${c[k] ? 'text-warning' : 'text-muted-foreground'}`} aria-pressed={c[k]}
+                        onClick={() => { setCondition(campaignId, c.id, { [k]: !c[k] }).catch(() => undefined); }}
+                        aria-label={`${c.name}: ${c[k] ? `no longer ${k}` : k}`}
+                      >{k === 'prone' ? 'Prone' : 'Unconscious'}</Button>
+                    ))}
+                  </span>
+                </div>
+              )}
+              {c.shield && !c.shield.kind && campaignId && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-muted-foreground">
                     {c.shield.name} <span className="font-mono">HP {c.shield.current}/{c.shield.max}</span>
@@ -1990,6 +2022,16 @@ export function CombatPage() {
           setLastResult={setLastResult}
           status={status}
           onAttacked={async () => {
+            await fetchEncounter(activeCampaign.id);
+            await fetchStatus(activeCampaign.id);
+          }}
+        />
+      )}
+
+      {activeCampaign && (
+        <GrapplePanel
+          key={`grapple/${activeCampaign.id}`} campaignId={activeCampaign.id} encounter={encounter} status={status}
+          onDone={async () => {
             await fetchEncounter(activeCampaign.id);
             await fetchStatus(activeCampaign.id);
           }}

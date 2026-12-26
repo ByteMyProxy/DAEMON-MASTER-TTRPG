@@ -84,6 +84,12 @@ function turnSummary(
     const kept = view.combatants.filter((c) => c.must_take_cover && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     // #525: the player's shield comes from the inventory, an NPC's from its row
     const shielded = view.combatants.filter((c) => !c.defeated && svc.combatService.canInterpose(campaignId, { character } as WorldState, c)).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
+    // #526
+    const named = (list: typeof view.combatants) => list.filter((c) => !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
+    const [prone, out, stuck] = [named(view.combatants.filter((c) => c.prone)), named(view.combatants.filter((c) => c.unconscious)), named(view.combatants.filter((c) => !c.can_move))];
+    const grapples = view.combatants.flatMap((c) => (c.grapple?.role === 'attacker' ? [{
+      attacker: combatName(c.name), defender: combatName(byId.get(c.grapple.other)?.name ?? ''), ...(c.grapple.human_shield ? { human_shield: true as const } : {}),
+    }] : []));
     return {
       time: 'Combat Time',
       round: view.round,
@@ -91,6 +97,10 @@ function turnSummary(
       queue,
       ...(kept.length > 0 ? { must_take_cover: kept } : {}),
       ...(shielded.length > 0 ? { behind_shield: shielded } : {}),
+      ...(grapples.length > 0 ? { grapples } : {}),
+      ...(prone.length > 0 ? { prone } : {}),
+      ...(out.length > 0 ? { unconscious: out } : {}),
+      ...(stuck.length > 0 ? { cannot_move: stuck } : {}),
       ...(view.blast ? { blast_to_place: { by: combatName(view.blast.attacker), weapon: combatName(view.blast.weapon) } } : {}), // #524
     };
   } catch {
@@ -120,7 +130,7 @@ async function validateSession(
 // ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
 
 /** Roll-term sources only the server derives; a client-sent term with one is relabelled `gm`. */
-const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware']);
+const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware', 'grapple']);
 
 router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
   // #332: the background region-assist queue yields to GM chat while this request runs and for a quiet period after.

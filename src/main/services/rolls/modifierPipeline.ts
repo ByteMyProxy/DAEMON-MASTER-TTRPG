@@ -22,8 +22,9 @@ import {
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, WOUND_ACTION_PENALTY } from '../../../shared/combat/rules.js';
 import type { AttackKind, WoundState } from '../../../shared/combat/rules.js';
+import { GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
-import type { CombatantView } from '../../../shared/types/combat.js';
+import type { CombatantView, GrappleView } from '../../../shared/types/combat.js';
 
 export type RollKind = 'attack' | 'defense' | 'skill_check' | 'initiative';
 
@@ -46,6 +47,8 @@ export interface ModifierContext {
   attackGear?: readonly RollModifier[];
   /** A working Pain Editor (#550): Seriously Wounded costs nothing. */
   painless?: boolean;
+  /** #526: the roller's side of a Grapple, where `combatant` is not their own row. */
+  grappled?: GrappleView['role'];
 }
 
 export type ModifierProvider = (ctx: ModifierContext) => RollModifier[];
@@ -86,10 +89,16 @@ export const chipProvider: ModifierProvider = (ctx) => (ctx.chip ? [ctx.chip] : 
 /** Targeting Scope, TeleOptics (#551, Core Rulebook PDF p.362): the player's own attacks only. */
 export const attackGearProvider: ModifierProvider = (ctx) => [...(ctx.attackGear ?? [])];
 
+/** Grapple (#526, Core Rulebook PDF p.178): both sides, on every Action; like the wound penalty never on Initiative or Death Saves. */
+export const grappleProvider: ModifierProvider = (ctx) => {
+  const role = ctx.combatant?.grapple?.role ?? ctx.grappled;
+  return role === undefined ? [] : [{ source: 'grapple', label: role === 'attacker' ? 'Grappling' : 'Grappled', value: GRAPPLE_PENALTY }];
+};
+
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
-  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider]),
-  defense: Object.freeze([woundProvider, chipProvider]),
-  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, chipProvider]),
+  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider]),
+  defense: Object.freeze([woundProvider, chipProvider, grappleProvider]),
+  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, chipProvider, grappleProvider]),
   initiative: Object.freeze([speedwareProvider]),
 });
 

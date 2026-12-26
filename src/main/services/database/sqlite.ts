@@ -199,6 +199,9 @@ export class DatabaseService {
     if (currentVersion < 53) {
       this.migrateToV53();
     }
+    if (currentVersion < 54) {
+      this.migrateToV54();
+    }
   }
 
   private migrateToV14(): void {
@@ -1655,6 +1658,17 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'shield')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN shield TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(53);
+    })();
+  }
+
+  /** #526: who holds whom (`readGrapples`), and what else is the matter with a combatant (`readConditions`); NULL = nothing. */
+  private migrateToV54(): void {
+    this.db.transaction(() => {
+      for (const [table, column] of [['encounters', 'grapples'], ['encounter_combatants', 'conditions']] as const) {
+        const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+        if (!columns.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(54);
     })();
   }
 

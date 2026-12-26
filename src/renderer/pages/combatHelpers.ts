@@ -4,6 +4,7 @@
  */
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
 import { NPC_SHIELD_HP } from '@shared/combat/shield';
+import { GRAPPLE_PENALTY } from '@shared/combat/grapple';
 import { isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import {
   hasCyberarm, injuryEffectActive, parseTreatmentOptions,
@@ -384,7 +385,7 @@ export function heldItems(target: CombatantView | undefined, status: Pick<Combat
   if (target.kind === 'npc') {
     return [
       ...(['ranged', 'melee'] as const).filter((k) => target.weapons && !target.weapons[k].dropped).map((k) => ({ value: k as string, name: k === 'ranged' ? 'Ranged weapon' : 'Melee weapon' })),
-      ...(target.shield?.in_hand ? [{ value: 'shield', name: target.shield.name }] : []),
+      ...(target.shield?.in_hand && !target.shield.kind ? [{ value: 'shield', name: target.shield.name }] : []),
     ];
   }
   return [
@@ -524,7 +525,8 @@ export function npcAttackLine(c: CombatantView, kind: AttackKind): string {
   const weapon = npcWeaponFor(c, kind);
   if (weapon && weapon.quality !== 'standard') parts.push(`${QUALITY_LABELS[weapon.quality]} weapon`);
   if (weapon?.jammed) parts.push('Jammed');
-  if (weapon?.dropped) parts.push('On the ground');
+  if (weapon?.dropped) parts.push(weapon.taken_by ? 'Out of their hands' : 'On the ground');
+  if (c.grapple) parts.push(`In a Grapple: ${GRAPPLE_PENALTY}`);
   return parts.join(' · ');
 }
 
@@ -545,10 +547,11 @@ export function poolBreakdown(p: {
 }
 
 /** The defender's side of an attack result as one line; null for a result without a defense (pre-#272 shape). */
-export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'> & Partial<Pick<CombatResult, 'shield'>>, interposed = result.shield !== undefined): string | null {
+export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'> & Partial<Pick<CombatResult, 'shield' | 'human_shield'>>, interposed = result.shield !== undefined): string | null {
   const d = result.defense;
   if (!d) return null;
   if (d.mode === 'dv') return `Defense: DV ${d.dv ?? result.attack.dv}`;
+  if (d.mode === 'none' && result.human_shield) return 'Defense: none, somebody is held in the way';
   if (d.mode === 'none') return interposed ? 'Defense: none, a shield is in the way' : 'Defense: none, it cannot defend itself';
   const label = d.mode === 'dodge' ? 'Dodge' : 'Defense';
   return `${label}: ${poolBreakdown(d, d.total)} (${d.combat_number ? 'Combat Number' : 'DEX + Evasion'})`;
@@ -578,7 +581,8 @@ export function resistText({ resist, coated_with, attack }: Pick<CombatResult, '
 }
 
 /** #553: the round a built-in gun fired, hit or miss, or null; #497: what was thrown. What the server does not work out is the GM's, also on a miss (a second chance to hit). */
-export function ammoText({ ammo, thrown, resist, damage, attack, shield }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack' | 'shield'>>): string | null {
+export function ammoText({ ammo, thrown, attack, shield, human_shield, ...own }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack' | 'shield' | 'human_shield'>>): string | null {
+  const { resist, damage } = human_shield ?? own; // #526: the person in the way took it
   if (!ammo) return thrown ? 'The weapon is no longer in hand until somebody picks it up' : null;
   const rest = (ammo.gm && !shield) || (attack?.hit && !resist && !damage && !shield); // #525: a shield stops all of it
   const left = ammo.left === undefined ? '' : ammo.left > 0 ? `; ${ammo.left} left` : '; the weapon is empty now';

@@ -28,7 +28,7 @@ import {
   COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, INITIATIVE_LIMITS, TURN_ERRORS, cleanCombatantSkills, cleanCombatantStats,
 } from '../../../shared/combat/combatants.js';
 import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
-import type { QueueEntry } from '../../../shared/combat/rules.js';
+import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { blastView, readBlast, type WaitingBlast } from '../../../shared/combat/blast.js';
 import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, type Rof, type TurnAction } from '../../../shared/combat/attackAction.js';
@@ -47,6 +47,9 @@ import type { CombatantInput } from '../../../shared/schemas/encounter.js';
 import type { CombatantArmor, CombatantView, EncounterView, InitiativeRoll, NpcWeaponKind, NpcWeapons, ShieldInterposeResult, ShieldView } from '../../../shared/types/combat.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 import { NPC_SHIELD_HP, SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
+import {
+  GRAPPLE_ERRORS, grappleOf, heldBody, isOut, nextChoke, readConditions, readGrapples, type StoredConditions, type StoredGrapple,
+} from '../../../shared/combat/grapple.js';
 
 /** Ended encounters kept per campaign; older ones are deleted (cascade) when a new encounter starts. */
 const ENDED_KEEP = 20;
@@ -78,6 +81,10 @@ interface CombatantRow {
   turn_action: unknown;
   take_cover: unknown;
   shield: unknown;
+  conditions: unknown;
+  /** Of the encounter. */
+  grapples: unknown;
+  round: unknown;
 }
 
 /** The active encounter's turn state as stored (`active` raw, possibly naming no row). */
@@ -136,6 +143,12 @@ function readArmor(json: unknown): CombatantArmor {
   return { head: readSp(ownValue(o, 'head')), body: readSp(ownValue(o, 'body')) };
 }
 
+/** #526: who took an item out of a hand; only one that is out of it can be taken. */
+const takenBy = (o: object | null): { taken_by?: string } => {
+  const id = ownValue(o, 'taken_by');
+  return typeof id === 'string' && id !== '' && id.length <= 100 ? { taken_by: id } : {};
+};
+
 const WEAPON_KINDS: readonly NpcWeaponKind[] = ['ranged', 'melee'];
 
 /** #649: stored weapons re-checked per kind: an unknown quality reads as standard; only a Poor weapon can be jammed. */
@@ -146,7 +159,7 @@ function readWeapons(json: unknown): NpcWeapons {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { quality: 'standard', jammed: false };
     const stored = ownValue(raw, 'quality');
     const quality = WEAPON_QUALITIES.find((q) => q === stored) ?? 'standard';
-    return { quality, jammed: quality === 'poor' && ownValue(raw, 'jammed') === true, ...(ownValue(raw, 'dropped') === true ? { dropped: true as const } : {}) };
+    return { quality, jammed: quality === 'poor' && ownValue(raw, 'jammed') === true, ...(ownValue(raw, 'dropped') === true ? { dropped: true as const, ...takenBy(raw) } : {}) };
   };
   return { ranged: read('ranged'), melee: read('melee') };
 }
@@ -168,14 +181,15 @@ const readArmorPenalty = (v: unknown): number => isIntIn(v, ARMOR_PENALTY_RANGE[
 function readShield(json: unknown): ShieldView | null {
   const o = parseJsonObject(json);
   const [current, max] = [ownValue(o, 'current'), ownValue(o, 'max')];
-  return isIntIn(max, ...NPC_SHIELD_HP) && isIntIn(current, 0, max) ? { name: 'Shield', current, max, in_hand: ownValue(o, 'in_hand') === true } : null;
+  const in_hand = ownValue(o, 'in_hand') === true;
+  return isIntIn(max, ...NPC_SHIELD_HP) && isIntIn(current, 0, max) ? { name: 'Shield', current, max, in_hand, ...(in_hand ? {} : takenBy(o)) } : null;
 }
 
-/** A shield as the GM enters it, for the column; one that was there stays where it was, a new one is in hand. */
-function shieldJson(stored: ShieldView | null, input: { current: number; max: number } | null): string | null {
+/** A shield as the GM enters it, for the column; one that was there stays where it was, a new one is in hand unless a body takes it (#526). */
+function shieldJson(stored: ShieldView | null, input: { current: number; max: number } | null, free = true): string | null {
   if (input === null) return null;
   if (input.current > input.max) throw new ValidationError(INVALID);
-  return JSON.stringify({ current: input.current, max: input.max, in_hand: stored?.in_hand ?? true });
+  return JSON.stringify({ current: input.current, max: input.max, in_hand: stored?.in_hand ?? free, ...takenBy(stored) });
 }
 
 /** #580: STATs lowered for an hour, NULL for none. */
@@ -265,6 +279,10 @@ function toView(row: CombatantRow): CombatantView {
   const ref = stats.REF;
   const armorPenalty = readArmorPenalty(row.armor_penalty);
   const timed = row.kind === 'player' ? [] : readTimed(row.timed_penalties);
+  const [grapples, conditions] = [readGrapples(row.grapples), readConditions(row.conditions)];
+  const grapple = grappleOf(grapples, row.id);
+  const unconscious = isOut(conditions, isIntIn(row.round, 1, Number.MAX_SAFE_INTEGER) ? row.round : null);
+  const [prone, held] = [conditions.prone === true, grapple?.role === 'defender'];
   return {
     id: row.id,
     kind: row.kind === 'player' ? 'player' : 'npc',
@@ -281,13 +299,17 @@ function toView(row: CombatantRow): CombatantView {
     armor_penalty: armorPenalty,
     timed_penalties: timed,
     weapons: row.kind === 'player' ? null : readWeapons(row.weapons),
-    shield: typeof row.defense_spot === 'string' ? null : readShield(row.shield),
-    can_dodge: ref !== undefined && effectiveStat('REF', ref, { armorPenalty, timed }) >= DODGE_MIN_REF,
+    shield: typeof row.defense_spot === 'string' ? null : heldBody(grapples, conditions, row.id) ?? readShield(row.shield),
+    can_dodge: !unconscious && !(held && grapple?.human_shield) && ref !== undefined && effectiveStat('REF', ref, { armorPenalty, timed }) >= DODGE_MIN_REF,
     initiative: isInitiativeValue(row.initiative) ? row.initiative : null,
     defense_spot: row.kind === 'npc' && typeof row.defense_spot === 'string' ? row.defense_spot : null,
     initiative_roll: readInitiativeRoll(row.initiative_roll),
     turn_action: readTurnAction(row.turn_action),
     must_take_cover: isIntIn(row.take_cover, 1, 2),
+    grapple,
+    prone,
+    unconscious,
+    can_move: !held && !prone && !unconscious,
   };
 }
 
@@ -341,7 +363,7 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
   c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties,
-  c.defense_spot, c.turn_action, c.take_cover, c.shield`;
+  c.defense_spot, c.turn_action, c.take_cover, c.shield, c.conditions, e.grapples, e.round`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -451,7 +473,8 @@ export class EncounterService {
   npcOf(campaignId: string, encounterId: string, id: string): { active: boolean; npc: CombatantView | null } | null {
     const encounter = this.db.prepare('SELECT status FROM encounters WHERE id = ? AND campaign_id = ?').get(encounterId, campaignId) as { status: string } | undefined;
     if (!encounter) return null;
-    const row = this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c WHERE c.id = ? AND c.encounter_id = ? AND c.kind = 'npc'`)
+    const row = this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c
+      JOIN encounters e ON e.id = c.encounter_id WHERE c.id = ? AND c.encounter_id = ? AND c.kind = 'npc'`)
       .get(id, encounterId) as CombatantRow | undefined;
     return { active: encounter.status === 'active', npc: row ? toView(row) : null };
   }
@@ -483,7 +506,10 @@ export class EncounterService {
       if (row.kind !== 'npc') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
       const state = this.requireTurnState(campaignId);
       if (!spot || row.defense_spot === null) this.moveActiveFrom(state, row.id);
-      if (row.defense_spot === null) this.anchorBefore(state, row.id);
+      if (row.defense_spot === null) {
+        this.anchorBefore(state, row.id);
+        this.endGrapplesOf(state, row.id); // #526: a Defense holds nobody
+      }
       this.db.prepare(`UPDATE encounter_combatants SET defense_spot = ?, initiative = NULL, initiative_roll = NULL, take_cover = CASE WHEN ? THEN take_cover ELSE 0 END
         WHERE id = ? AND encounter_id = ? AND kind = 'npc'`).run(spot, spot === null ? 1 : 0, row.id, row.encounter_id); // #523: a Defense takes no cover
       this.ensureActive(state);
@@ -636,7 +662,7 @@ export class EncounterService {
       if (input.armor_penalty !== undefined) { set.push('armor_penalty = ?'); values.push(input.armor_penalty); }
       if (input.shield !== undefined) {
         if (typeof row.defense_spot === 'string') throw new ConflictError(SHIELD_ERRORS.DEFENSE);
-        set.push('shield = ?'); values.push(shieldJson(readShield(row.shield), input.shield));
+        set.push('shield = ?'); values.push(shieldJson(readShield(row.shield), input.shield, heldBody(readGrapples(row.grapples), readConditions(row.conditions), row.id) === null));
       }
       if (input.defeated !== undefined) { set.push('defeated = ?'); values.push(input.defeated ? 1 : 0); }
       this.db.prepare(`UPDATE encounter_combatants SET ${set.join(', ')} WHERE id = ? AND encounter_id = ? AND kind = 'npc'`)
@@ -670,9 +696,10 @@ export class EncounterService {
    */
   takeAttack(campaignId: string, encounterId: string, id: string, attack: { rof: Rof; aimed: boolean }): void {
     const round = this.requireTurnState(campaignId).round;
-    if (round === null) return;
     const row = this.combatantRow(campaignId, encounterId, id);
     if (!row) throw new NotFoundError('Combatant');
+    this.assertAwake(row);
+    if (round === null) return;
     const next = nextAttack(actionNow(readTurnAction(row.turn_action), round), round, attack);
     if ('refused' in next) throw new ConflictError(next.refused);
     this.writeAction(row, next);
@@ -727,10 +754,9 @@ export class EncounterService {
       if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
       const was = readWeapons(row.weapons)[kind][what] === true;
       if (was) {
-        const round = this.requireTurnState(campaignId).round;
-        if (actionNow(readTurnAction(row.turn_action), round) !== null) throw new ConflictError(ATTACK_ERRORS.USED);
+        if (what === 'dropped' && this.holds(campaignId, readWeapons(row.weapons)[kind].taken_by)) throw new ConflictError(GRAPPLE_ERRORS.HELD);
+        this.useAction(campaignId, row);
         this.writeWeapon(row, kind, { [what]: false });
-        if (round !== null) this.writeAction(row, OTHER_ACTION(round));
       }
       return { combatant: this.getCombatant(campaignId, row.encounter_id, row.id), was };
     })();
@@ -741,48 +767,194 @@ export class EncounterService {
     return this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
       if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
-      const shield = toView(row).shield;
+      const shield = readShield(row.shield);
       if (!shield) throw new ConflictError(SHIELD_ERRORS.NOT_CARRIED);
       if (shield.in_hand !== inHand) {
-        const round = this.requireTurnState(campaignId).round;
-        if (actionNow(readTurnAction(row.turn_action), round) !== null) throw new ConflictError(ATTACK_ERRORS.USED);
+        if (inHand && heldBody(readGrapples(row.grapples), readConditions(row.conditions), row.id)) throw new ConflictError(GRAPPLE_ERRORS.SHIELD);
+        if (inHand && this.holds(campaignId, shield.taken_by)) throw new ConflictError(GRAPPLE_ERRORS.HELD);
+        this.useAction(campaignId, row);
         this.writeShield(row, { ...shield, in_hand: inHand });
-        if (round !== null) this.writeAction(row, OTHER_ACTION(round));
       }
       return this.getCombatant(campaignId, row.encounter_id, row.id);
     })();
   }
 
   /** #521: the shield is shot out of the NPC's hand. Synchronous, inside the attack's atomic unit. */
-  dropShield(campaignId: string, id: string): void {
+  dropShield(campaignId: string, id: string, takenBy?: string): void {
     const row = this.requireCombatantRow(campaignId, id);
-    const shield = toView(row).shield;
-    if (shield) this.writeShield(row, { ...shield, in_hand: false });
+    const shield = readShield(row.shield);
+    if (shield) this.writeShield(row, { ...shield, in_hand: false, ...(takenBy ? { taken_by: takenBy } : {}) });
   }
 
-  /** #525: the NPC's shield takes this damage; what it cannot take is lost. Synchronous, inside the attack's atomic unit. */
+  /** #525: the NPC's shield, or the body somebody holds (#526, the player too), takes this damage; what it cannot take is lost. Synchronous, inside the attack's atomic unit. */
   damageShield(campaignId: string, id: string, amount: number): ShieldInterposeResult {
     const row = this.requireCombatantRow(campaignId, id);
     const shield = toView(row).shield;
-    if (!shieldUp(shield)) throw new ConflictError(SHIELD_ERRORS.NONE);
+    if (!shieldUp(shield) || shield.kind === 'human') throw new ConflictError(SHIELD_ERRORS.NONE);
     const after = Math.max(0, shield.current - amount);
-    this.writeShield(row, { ...shield, current: after });
+    if (shield.kind === 'corpse') this.writeConditions(row, after === 0 ? { corpse: undefined } : { corpse: { of: shield.of!, current: after, max: shield.max } });
+    else this.writeShield(row, { ...shield, current: after });
     return {
       name: shield.name, hp_before: shield.current, hp_after: after, hp_max: shield.max,
       absorbed: shield.current - after, excess_lost: Math.max(0, amount - shield.current), destroyed: after === 0,
     };
   }
 
-  private writeShield(row: CombatantRow, { current, max, in_hand }: ShieldView): void {
-    this.db.prepare('UPDATE encounter_combatants SET shield = ? WHERE id = ? AND encounter_id = ?').run(JSON.stringify({ current, max, in_hand }), row.id, row.encounter_id);
+  private writeShield(row: CombatantRow, { current, max, in_hand, taken_by }: ShieldView): void {
+    this.db.prepare('UPDATE encounter_combatants SET shield = ? WHERE id = ? AND encounter_id = ?')
+      .run(JSON.stringify({ current, max, in_hand, ...(in_hand || !taken_by ? {} : { taken_by }) }), row.id, row.encounter_id);
+  }
+
+  // ── #526 Grapples, Prone, Unconscious ────────────────────────────────────
+
+  private assertAwake(row: CombatantRow): void {
+    if (toView(row).unconscious) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
+  }
+
+  /** Uses the whole Action of the row in this Round; before Initiative nobody counts. Inside the caller's transaction, before what it is used for. */
+  private useAction(campaignId: string, row: CombatantRow): void {
+    this.assertAwake(row);
+    const round = this.requireTurnState(campaignId).round;
+    if (actionNow(readTurnAction(row.turn_action), round) !== null) throw new ConflictError(ATTACK_ERRORS.USED);
+    if (round !== null) this.writeAction(row, OTHER_ACTION(round));
+  }
+
+  /** `useAction` by id, for an Action that is no attack. Synchronous, inside the caller's transaction. */
+  takeAction(campaignId: string, id: string): void {
+    this.useAction(campaignId, this.requireCombatantRow(campaignId, id));
+  }
+
+  /** Whether whoever took something still has it: standing, awake and in this fight. */
+  holds(campaignId: string, takerId: string | undefined): boolean {
+    const encounterId = takerId === undefined ? null : this.activeEncounterId(campaignId);
+    const row = encounterId === null ? undefined : this.combatantRow(campaignId, encounterId, takerId!);
+    return row !== undefined && row.defeated !== 1 && !toView(row).unconscious;
+  }
+
+  private grapples(encounterId: string): StoredGrapple[] {
+    return readGrapples((this.db.prepare('SELECT grapples FROM encounters WHERE id = ?').get(encounterId) as { grapples: unknown } | undefined)?.grapples);
+  }
+
+  private writeGrapples(encounterId: string, grapples: readonly StoredGrapple[]): void {
+    this.db.prepare('UPDATE encounters SET grapples = ? WHERE id = ?').run(grapples.length ? JSON.stringify(grapples) : null, encounterId);
+  }
+
+  /** `undefined` takes a condition away. */
+  private writeConditions(row: Pick<CombatantRow, 'id' | 'encounter_id'>, change: { [K in keyof StoredConditions]: StoredConditions[K] | undefined }): void {
+    const stored = this.db.prepare('SELECT conditions FROM encounter_combatants WHERE id = ? AND encounter_id = ?').get(row.id, row.encounter_id) as { conditions: unknown } | undefined;
+    const next = JSON.stringify({ ...readConditions(stored?.conditions), ...change });
+    this.db.prepare('UPDATE encounter_combatants SET conditions = ? WHERE id = ? AND encounter_id = ?').run(next === '{}' ? null : next, row.id, row.encounter_id);
+  }
+
+  /** Takes somebody out of every Grapple. `dead`: a Human Shield stays in the hands of whoever holds it, as a body (p.185). */
+  private endGrapplesOf(state: Pick<TurnState, 'id'>, id: string, dead = false): void {
+    const grapples = this.grapples(state.id);
+    const left = grapples.filter((g) => g.attacker !== id && g.defender !== id);
+    if (left.length === grapples.length) return;
+    const shield = dead ? grapples.find((g) => g.defender === id && g.human_shield !== undefined) : undefined;
+    if (shield) this.writeConditions({ id: shield.attacker, encounter_id: state.id }, { corpse: { of: id, current: shield.human_shield!, max: shield.human_shield! } });
+    this.writeGrapples(state.id, left);
+  }
+
+  private dropCorpseOf(state: Pick<TurnState, 'id'>, id: string): void {
+    const rows = this.db.prepare('SELECT id, encounter_id, conditions FROM encounter_combatants WHERE encounter_id = ? AND conditions IS NOT NULL').all(state.id) as CombatantRow[];
+    for (const row of rows) if (readConditions(row.conditions).corpse?.of === id) this.writeConditions(row, { corpse: undefined });
+  }
+
+  /** A won Grab holds. Synchronous like all of these, inside the caller's transaction, which has checked both. */
+  startGrapple(campaignId: string, attacker: string, defender: string): void {
+    const encounterId = this.requireCombatantRow(campaignId, attacker).encounter_id;
+    this.requireCombatantRow(campaignId, defender);
+    const grapples = this.grapples(encounterId);
+    if ([attacker, defender].some((id) => grappleOf(grapples, id))) throw new ConflictError(GRAPPLE_ERRORS.BUSY);
+    this.writeGrapples(encounterId, [...grapples, { attacker, defender }]);
+  }
+
+  /** Let go, thrown or broken. */
+  endGrapple(campaignId: string, id: string): void {
+    this.endGrapplesOf({ id: this.requireActiveEncounterId(campaignId) }, id);
+  }
+
+  /** The attacker takes the defender in front of them; `body` is the HP of the corpse they would leave. */
+  equipHumanShield(campaignId: string, attacker: string, body: number): void {
+    const encounterId = this.requireActiveEncounterId(campaignId);
+    this.writeGrapples(encounterId, this.grapples(encounterId).map((g) => (g.attacker === attacker ? { ...g, human_shield: body } : g)));
+  }
+
+  dropCorpse(campaignId: string, id: string): void {
+    this.writeConditions(this.requireCombatantRow(campaignId, id), { corpse: undefined });
+  }
+
+  /** One more Choke: the successive Rounds it makes. Before Initiative nobody counts Rounds: 0. */
+  countChoke(campaignId: string, attacker: string): number {
+    const state = this.requireTurnState(campaignId);
+    if (state.round === null) return 0;
+    let count = 0;
+    this.writeGrapples(state.id, this.grapples(state.id).map((g) => {
+      if (g.attacker !== attacker) return g;
+      const chokes = nextChoke(g.chokes, state.round!);
+      count = chokes.count;
+      return { ...g, chokes };
+    }));
+    return count;
+  }
+
+  /** Out for a minute, or awake again. Whoever goes out lets go of what they hold, and of a body. */
+  setUnconscious(campaignId: string, id: string, out: boolean): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    if (out && typeof row.defense_spot === 'string') throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
+    const { id: encounterId, round } = this.requireTurnState(campaignId);
+    this.writeConditions(row, out ? { unconscious: round === null ? 0 : round + ROUNDS_PER_MINUTE, corpse: undefined } : { unconscious: undefined });
+    if (out && grappleOf(this.grapples(encounterId), id)?.role === 'attacker') this.endGrapplesOf({ id: encounterId }, id);
+  }
+
+  setProne(campaignId: string, id: string, prone: boolean): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    if (prone && typeof row.defense_spot === 'string') throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
+    this.writeConditions(row, { prone: prone || undefined });
+  }
+
+  /** What the table says about somebody (sleeping gas, a kick, a slap in the face): no Action, never the Turn. */
+  setCondition(campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean }): CombatantView {
+    return this.db.transaction(() => {
+      const row = this.requireCombatantRow(campaignId, id);
+      if (change.prone !== undefined) this.setProne(campaignId, id, change.prone);
+      if (change.unconscious !== undefined) this.setUnconscious(campaignId, id, change.unconscious);
+      return this.getCombatant(campaignId, row.encounter_id, id);
+    })();
+  }
+
+  /** Get Up (p.128): the Action of an NPC here; the player's is taken by the caller too. */
+  getUp(campaignId: string, id: string): CombatantView {
+    return this.db.transaction(() => {
+      const row = this.requireCombatantRow(campaignId, id);
+      if (!readConditions(row.conditions).prone) throw new ConflictError(GRAPPLE_ERRORS.NOT_PRONE);
+      this.useAction(campaignId, row);
+      this.writeConditions(row, { prone: undefined });
+      return this.getCombatant(campaignId, row.encounter_id, id);
+    })();
+  }
+
+  /** An NPC's weapon or shield goes into somebody else's hands, or back into their own. */
+  moveNpcItem(campaignId: string, id: string, item: NpcWeaponKind | 'shield', takenBy: string | null): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    if (item !== 'shield') this.writeWeapon(row, item, takenBy === null ? { dropped: false } : { dropped: true, taken_by: takenBy });
+    else if (takenBy !== null) this.dropShield(campaignId, id, takenBy);
+    else {
+      const shield = readShield(row.shield);
+      if (shield) this.writeShield(row, { ...shield, in_hand: true });
+    }
   }
 
   /** `row` must come from a campaign-scoped read in the caller's transaction (`combatantRow`, `requireCombatantRow`). */
-  private writeWeapon(row: CombatantRow, kind: NpcWeaponKind, change: { jammed?: boolean; dropped?: boolean }): void {
+  private writeWeapon(row: CombatantRow, kind: NpcWeaponKind, change: { jammed?: boolean; dropped?: boolean; taken_by?: string }): void {
     const weapons = readWeapons(row.weapons);
     if (change.jammed !== undefined) weapons[kind].jammed = change.jammed;
-    if (change.dropped) weapons[kind].dropped = true;
-    else if (change.dropped === false) delete weapons[kind].dropped;
+    if (change.dropped !== undefined) {
+      delete weapons[kind].dropped;
+      delete weapons[kind].taken_by;
+      if (change.dropped) Object.assign(weapons[kind], { dropped: true, ...takenBy(change) });
+    }
     this.db.prepare("UPDATE encounter_combatants SET weapons = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'")
       .run(JSON.stringify(weapons), row.id, row.encounter_id);
   }
@@ -793,6 +965,7 @@ export class EncounterService {
       const row = this.requireCombatantRow(campaignId, id);
       if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
       const state = this.requireTurnState(campaignId);
+      this.endGrapplesOf(state, row.id);
       this.moveActiveFrom(state, row.id);
       this.anchorBefore(state, row.id);
       this.db.prepare("DELETE FROM encounter_combatants WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(row.id, row.encounter_id);
@@ -830,7 +1003,11 @@ export class EncounterService {
         if (v === undefined) return null;
         return v.kind === 'player' ? input.playerRef : npcRef(v);
       }, rng);
-      if (state.round === null) this.writeTurn(state, state.active, 1);
+      if (state.round === null) {
+        this.writeTurn(state, state.active, 1);
+        // #526: whoever is out already is out for a minute from now
+        for (const v of this.views(state)) if (v.unconscious) this.writeConditions({ id: v.id, encounter_id: state.id }, { unconscious: 1 + ROUNDS_PER_MINUTE });
+      }
       this.ensureActive(state);
     })();
     return this.getActive(campaignId) as EncounterView;
@@ -938,8 +1115,13 @@ export class EncounterService {
   private afterDefeatChange(campaignId: string, row: CombatantRow, defeated: boolean | undefined): void {
     if (defeated === undefined || defeated === (row.defeated === 1)) return;
     const state = this.requireTurnState(campaignId);
-    if (defeated) this.moveActiveFrom(state, row.id);
-    else this.ensureActive(state);
+    if (defeated) {
+      this.endGrapplesOf(state, row.id, true);
+      this.moveActiveFrom(state, row.id);
+    } else {
+      this.dropCorpseOf(state, row.id); // #526: whoever is back is nobody's corpse
+      this.ensureActive(state);
+    }
   }
 
   /** Roll one row's Initiative and write it (scoped by encounter id). Bounds are checked before the UPDATE. */

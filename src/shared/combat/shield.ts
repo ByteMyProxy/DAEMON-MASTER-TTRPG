@@ -20,4 +20,4 @@ export const SHIELD_ERRORS = {
 export const NPC_SHIELD_HP = [1, 100] as const;
 
 /** In hand and not broken: whoever holds it is in cover, and it can take a hit. */
-export const shieldUp = (shield: ShieldView | null | undefined): shield is ShieldView => shield != null && shield.in_hand && shield.current > 0;
+export const shieldUp = (shield: ShieldView | null | undefined): shield is ShieldView => shield != null && shield.in_hand && (shield.kind === 'human' || shield.current > 0);
