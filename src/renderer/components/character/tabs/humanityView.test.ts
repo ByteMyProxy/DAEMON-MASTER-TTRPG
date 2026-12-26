@@ -1,6 +1,8 @@
 // Issue #292 Phase 4: Cyberware tab Humanity panel, roll-then-choose lines and therapy availability.
 // Expected values are hand-computed from the rules (Core p.212 EMP = tens digit, p.920 max -2/-4 per piece,
 // p.937 EMP tiers), not from the implementation.
+import { SYN_MEDICAL } from '@shared/data/__fixtures__/syntheticCatalog';
+import { therapyRow } from '@shared/rules/therapy';
 import { describe, it, expect } from 'vitest';
 import { makeHumanityLossLookup } from '@shared/rules/humanity';
 import { characterTrackers } from '@/lib/trackers';
@@ -9,6 +11,7 @@ import {
   pieceHlLabel,
   hlRollView,
   therapyAvailability,
+  therapyOfferLine,
   installResultLine,
   therapyResultLine,
 } from './humanityView';
@@ -132,20 +135,23 @@ describe('hlRollView', () => {
   });
 });
 
-describe('therapyAvailability', () => {
-  it('standard 500eb available with 500eb and room to restore', () => {
-    expect(therapyAvailability('standard', 500, 25, 32)).toEqual({ cost: 500, disabledReason: null });
+describe('therapy offers (#556)', () => {
+  const [ADDICTION, STANDARD] = (['addiction', 'standard'] as const).map((k) => therapyRow(SYN_MEDICAL, k)!);
+  const at = (balance: number | null, current = 25, max = 32) => ({ balance, current, max });
+
+  it('the price of the clinic, or the materials of a Medtech, from the catalog row', () => {
+    expect(therapyAvailability(STANDARD, 'clinic', at(420))).toBeNull();
+    expect(therapyAvailability(STANDARD, 'clinic', at(419))).toBe('Insufficient funds');
+    expect(therapyAvailability(STANDARD, 'medtech', at(90))).toBeNull();
+    expect(therapyOfferLine(STANDARD, 'clinic')).toBe('Standard Humanity Loss: 420eb, gives back 3d6 Humanity');
+    expect(therapyOfferLine(ADDICTION, 'medtech')).toBe('Addiction: materials 410eb, TECH + Medical Tech over DV11, ends one addiction');
   });
-  it('extreme costs 1000eb; 999eb is not enough', () => {
-    expect(therapyAvailability('extreme', 999, 25, 32)).toEqual({ cost: 1000, disabledReason: 'Insufficient funds' });
+  it('at the maximum only an addiction can be treated, and only one that is noted', () => {
+    expect(therapyAvailability(STANDARD, 'clinic', at(5000, 32))).toBe('Humanity is already at its maximum');
+    expect(therapyAvailability(ADDICTION, 'clinic', { ...at(5000, 32), addiction: 'Glitter' })).toBeNull();
+    expect(therapyAvailability(ADDICTION, 'clinic', at(5000))).toBe('No addiction noted on the Status tab');
   });
-  it('at or above the maximum: nothing to restore', () => {
-    expect(therapyAvailability('standard', 5000, 32, 32).disabledReason).toBe('Humanity is already at its maximum');
-    expect(therapyAvailability('standard', 5000, 40, 38).disabledReason).toBe('Humanity is already at its maximum');
-  });
-  it('balance not loaded', () => {
-    expect(therapyAvailability('standard', null, 25, 32).disabledReason).toBe('Balance not loaded');
-  });
+  it('balance not loaded', () => { expect(therapyAvailability(STANDARD, 'clinic', at(null))).toBe('Balance not loaded'); });
 });
 
 describe('result lines', () => {
@@ -163,11 +169,14 @@ describe('result lines', () => {
       max_before: 40, max_after: 40, tier_after: 'none',
     })).toBe('Humanity Loss 0. Humanity 40 -> 40, EMP 4 -> 4, maximum 40. Stable.');
   });
-  it('therapy result: dice, restored, new Humanity and balance', () => {
-    expect(therapyResultLine({
-      kind: 'standard', cost: 500, dice: [6, 6], rolled: 12, restored: 7,
-      humanity_before: 25, humanity_after: 32, max: 32, balance: 0,
-    })).toBe('Standard therapy (500eb): rolled 6 + 6 = 12, restored 7. Humanity 25 -> 32 (maximum 32). Balance 0eb.');
+  it('therapy results: the Medtech\'s roll, what came back, a failure and an addiction', () => {
+    const base = { kind: 'standard', by: 'medtech', price: 90, balance: 1910, hours: 168 } as const;
+    const check = { total: 17, dv: 12 } as never;
+    expect(therapyResultLine({ ...base, check, success: true, humanity: { dice: [6, 6, 1], rolled: 13, restored: 7, before: 25, after: 32, max: 32 } }))
+      .toBe('Standard Humanity Loss (90eb): the Medtech rolled 17 against DV12. rolled 6 + 6 + 1 = 13, restored 7. Humanity 25 -> 32 (maximum 32). A week passed. Balance 1,910eb.');
+    expect(therapyResultLine({ ...base, check, success: false })).toContain('It failed: the materials and the week are lost.');
+    expect(therapyResultLine({ kind: 'addiction', by: 'clinic', price: 910, balance: 0, hours: 0, check: null, success: true, addiction: 'Glitter' }))
+      .toBe('Addiction (910eb): free of Glitter. For a year every roll against its Secondary Effect fails. Balance 0eb.');
   });
 });
 

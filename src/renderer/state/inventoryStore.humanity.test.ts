@@ -70,19 +70,19 @@ describe('inventoryStore Humanity Loss actions (#292)', () => {
     expect(post).toHaveBeenLastCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/hl-roll`, {});
   });
 
-  it('therapy posts the kind, refetches and returns the result', async () => {
-    const result = { kind: 'extreme', cost: 1000, dice: [1, 2, 3, 4], rolled: 10, restored: 10, humanity_before: 20, humanity_after: 30, max: 36, balance: 500 };
+  it('therapy posts the order, refetches and returns the result', async () => {
+    const result = { kind: 'extreme', by: 'clinic', price: 930, balance: 500, check: null, success: true, hours: 168 };
     post.mockResolvedValueOnce(result);
     stubFetchInventory(500);
-    await expect(useInventoryStore.getState().therapy(CHAR, 'extreme')).resolves.toEqual(result);
-    expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/humanity/therapy`, { kind: 'extreme' });
+    await expect(useInventoryStore.getState().therapy(CHAR, { kind: 'extreme', by: 'clinic' })).resolves.toEqual(result);
+    expect(post).toHaveBeenCalledWith(`/api/inventory/${CHAR}/humanity/therapy`, { kind: 'extreme', by: 'clinic' });
     expect(useInventoryStore.getState().balance).toBe(500);
   });
 
   it('therapy rethrows the server error', async () => {
     const err = new Error('Insufficient funds');
     post.mockRejectedValueOnce(err);
-    await expect(useInventoryStore.getState().therapy(CHAR, 'standard')).rejects.toBe(err);
+    await expect(useInventoryStore.getState().therapy(CHAR, { kind: 'standard', by: 'clinic' })).rejects.toBe(err);
     expect(get).not.toHaveBeenCalled();
   });
 });

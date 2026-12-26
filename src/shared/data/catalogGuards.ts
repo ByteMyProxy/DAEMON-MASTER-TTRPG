@@ -6,7 +6,7 @@
 // VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
 // free-form values can never become prototype-named map keys (SEC-4, F1).
 import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
-import { LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { INSTALL_VENUES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -529,6 +529,32 @@ function isItemRepairRow(i: unknown): i is CatalogItemMap['item-repair'] {
     (i.per_eb === undefined || intIn(i.per_eb, 1, L.perEbMax));
 }
 
+/** #556: caps of a medical procedure row (invented; the book's values stay well inside them). */
+export const MEDICAL_LIMITS = { dvMax: 40, costMax: 1_000_000, textMax: 2000 } as const;
+const D6_RE = /^(?:[1-9]|1\d|20)d6$/;
+const MEDICAL_KEYS: ReadonlyMap<unknown, ReadonlySet<string>> = new Map([
+  ['therapy', new Set(['therapy', 'cost', 'dv', 'materials', 'dice'])],
+  ['install', new Set(['venue', 'cost', 'dv'])],
+  ['bodysculpt', new Set(['sculpt', 'venue', 'cost', 'dv', 'materials', 'humanity_loss'])],
+  ['trauma', new Set(['description', 'humanity_loss'])],
+]);
+
+function isMedicalServiceRow(i: unknown): i is CatalogItemMap['medical-services'] {
+  if (!isRec(i)) return false;
+  const own = MEDICAL_KEYS.get(i.kind);
+  if (!own || !Object.keys(i).every((k) => own.has(k) || k === 'name' || k === 'kind' || k === 'source')) return false;
+  if (!keyStr(i.name, 200) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  const L = MEDICAL_LIMITS;
+  const d6 = (v: unknown): boolean => typeof v === 'string' && D6_RE.test(v);
+  const oneOf = (list: readonly string[], v: unknown): boolean => (list as readonly unknown[]).includes(v);
+  if (i.kind === 'trauma') return keyStr(i.description, L.textMax) && d6(i.humanity_loss);
+  if (!intIn(i.cost, 1, L.costMax) || !intIn(i.dv, 1, L.dvMax)) return false;
+  if (i.kind === 'install') return oneOf(INSTALL_VENUES, i.venue);
+  if (!intIn(i.materials, 1, L.costMax)) return false;
+  if (i.kind === 'therapy') return oneOf(THERAPY_KINDS, i.therapy) && (i.therapy === 'addiction' ? i.dice === undefined : d6(i.dice));
+  return oneOf(SCULPT_TYPES, i.sculpt) && oneOf(INSTALL_VENUES, i.venue) && (i.humanity_loss === undefined || d6(i.humanity_loss));
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -546,4 +572,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   'role-templates': isRoleTemplate,
   'net-architecture': isNetArchitectureRow,
   'item-repair': isItemRepairRow,
+  'medical-services': isMedicalServiceRow,
 };

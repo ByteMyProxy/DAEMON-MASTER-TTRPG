@@ -40,6 +40,11 @@ import {
 } from '../../../shared/data/cyberwareInstall.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import {
+  addRecovery, recoveryAfterHours, THERAPY_ERRORS, THERAPY_LABELS, therapyDice, therapyOrderProblem, therapyPrice, therapyRow, type TherapyOrder,
+} from '../../../shared/rules/therapy.js';
+import { readAddictions } from '../../../shared/data/sheetNotes.js';
+import { resolveSkillRoll } from '../rolls/modifierPipeline.js';
+import {
   ablationTargets, allowedArmorSlots, clampCurrentSp, cyberwareArmorSp, resolveArmorSlot, wornArmorCovers, wornArmorSp,
   type ArmorLocation, type ArmorSlot, type ArmorSource, type WornRowInput,
 } from '../../../shared/combat/armorSources.js';
@@ -51,7 +56,7 @@ import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
 import {
   canonicalCyberwareName, cyberpsychosisTier, loweredEmp, HL_PENDING_TTL_MS, HUMANITY_MIN, installedHlPieces,
   isValidHumanity, makeHumanityLossLookup, maxHumanity, parseHumanityLoss, rollHumanityLoss, rowHumanityCost, sameHlDice,
-  THERAPY, therapyResult, type HlInstallRecord, type ParsedHl,
+  therapyResult, type HlInstallRecord, type ParsedHl,
 } from '../../../shared/rules/humanity.js';
 import { derivedVitals, shiftHp, type BodyEffects, type Vitals } from '../../../shared/rules/derived.js';
 import { inventoryBodyEffects, raisedStats, unshorted } from '../../../shared/data/bodyEffects.js';
@@ -66,7 +71,7 @@ import {
   type LooseArm,
 } from '../../../shared/data/quickChange.js';
 import { foreignLocks, readHardware } from '../../../shared/netrunning/hardware.js';
-import type { NetrunnerProgram, Skill, Weapon } from '../../../shared/types/gamedata.js';
+import { dedupNameKey, type NetrunnerProgram, type Skill, type Weapon } from '../../../shared/types/gamedata.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
@@ -74,7 +79,7 @@ import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
   ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary, ShortedView,
 } from '../../../shared/types/combat.js';
-import type { HlInstallSummary, HlRollResult, HumanityTherapyResult } from '../../../shared/types/humanity.js';
+import type { HlInstallSummary, HlRollResult, TherapyResult } from '../../../shared/types/humanity.js';
 
 
 // #288: fixed text per install error code (no item names, forwarded by ValidationError class).
@@ -1197,16 +1202,7 @@ export class InventoryService {
 
   /** Character row for an HL action (inside the caller's transaction). Fixed-text errors only. */
   private readCharacterHumanity(characterId: string): CharacterHumanity {
-    const row = this.db.getDatabase()
-      .prepare('SELECT data, campaign_id FROM characters WHERE id = ?')
-      .get(characterId) as { data: string; campaign_id: string | null } | undefined;
-    if (!row) throw new NotFoundError('Character');
-    let data: unknown;
-    try { data = JSON.parse(row.data); } catch { data = null; }
-    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
-      throw new ValidationError('Character data is unreadable');
-    }
-    const record = data as Record<string, unknown>;
+    const { data: record, campaignId } = this.readCharacterRecord(characterId);
     const stats = Object.prototype.hasOwnProperty.call(record, 'stats') ? record.stats : undefined;
     const emp = stats !== null && typeof stats === 'object' && !Array.isArray(stats)
       && Object.prototype.hasOwnProperty.call(stats, 'EMP') ? (stats as Record<string, unknown>).EMP : undefined;
@@ -1215,14 +1211,26 @@ export class InventoryService {
     }
     const stored = Object.prototype.hasOwnProperty.call(record, 'humanity') ? record.humanity : undefined;
     return {
-      data: record, campaignId: row.campaign_id, baseEmp: emp, humanity: isValidHumanity(stored) ? stored : emp * 10,
+      data: record, campaignId, baseEmp: emp, humanity: isValidHumanity(stored) ? stored : emp * 10,
       stats: readCharacterStats(record),
     };
   }
 
-  /** Write `characters.data` with a new Humanity (inside the caller's transaction). */
-  private writeCharacterHumanity(characterId: string, data: Record<string, unknown>, humanity: number): void {
-    const json = JSON.stringify({ ...data, humanity });
+  /** The stored `characters.data` record. */
+  private readCharacterRecord(characterId: string): { data: Record<string, unknown>; campaignId: string | null } {
+    const row = this.db.getDatabase()
+      .prepare('SELECT data, campaign_id FROM characters WHERE id = ?')
+      .get(characterId) as { data: string; campaign_id: string | null } | undefined;
+    if (!row) throw new NotFoundError('Character');
+    let data: unknown;
+    try { data = JSON.parse(row.data); } catch { data = null; }
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new ValidationError('Character data is unreadable');
+    return { data: data as Record<string, unknown>, campaignId: row.campaign_id };
+  }
+
+  /** Writes `characters.data` (inside the caller's transaction). */
+  private writeCharacterRecord(characterId: string, data: Record<string, unknown>): void {
+    const json = JSON.stringify(data);
     if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
     this.db.getDatabase()
       .prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?')
@@ -1393,7 +1401,7 @@ export class InventoryService {
       // putting back a piece paid before (#546); a 0-HL install (medical-grade, fashionware) leaves Humanity alone.
       const lowered = before - record.total;
       const after = Math.max(HUMANITY_MIN, record.total > 0 || paid ? Math.min(lowered, maxAfter) : lowered);
-      this.writeCharacterHumanity(characterId, character.data, after);
+      this.writeCharacterRecord(characterId, { ...character.data, humanity: after });
 
       return {
         installed: { ...item, item_data: itemJson, equipped: 1 as const, slot: check.side },
@@ -1409,38 +1417,60 @@ export class InventoryService {
   }
 
   /**
-   * Humanity Loss therapy (Core p.920): charges 500/1000eb and restores 2d6/4d6, capped at the derived maximum.
-   * One synchronous transaction (no await inside); funds and the maximum are checked before any roll or charge.
-   * The Medtech check, DV and week are not enforced; materials are not charged.
+   * Therapy (#556, Core PDF p.230-231). Every refusal is thrown here; the returned function pays, lets a Medtech roll, and gives
+   * back Humanity or ends the addiction. A failed check keeps the money: the materials are gone. Synchronous: call it in the
+   * same tick; what happens in the week between goes there (`CombatService.therapy`).
    */
-  humanityTherapy(characterId: string, kind: 'standard' | 'extreme'): HumanityTherapyResult & { campaignId: string | null } {
-    return this.db.getDatabase().transaction(() => {
+  prepareTherapy(characterId: string, order: TherapyOrder): () => TherapyResult {
+    const row = therapyRow(this.gameDataService.getMedicalServices(), order.kind);
+    if (!row) throw new ConflictError(THERAPY_ERRORS.NO_TABLE);
+    const problem = therapyOrderProblem(order);
+    if (problem) throw new ValidationError(problem);
+    const { data } = this.readCharacterRecord(characterId);
+    const key = dedupNameKey(order.addiction ?? '');
+    const addiction = order.kind === 'addiction' ? readAddictions(data).find((a) => dedupNameKey(a) === key) : undefined;
+    if (order.kind === 'addiction' && addiction === undefined) throw new ValidationError(THERAPY_ERRORS.ADDICTION);
+    const humanityNow = () => {
       const character = this.readCharacterHumanity(characterId);
-      const max = this.characterMaxHumanity(characterId, character.baseEmp, makeHumanityLossLookup(this.gameDataService.getCyberware()));
-      const { cost, dice } = THERAPY[kind];
-      const before = character.humanity;
-      if (before >= max) throw new ValidationError('Humanity is already at its maximum');
-      const balance = this.getBalanceForUpdate(characterId);
-      if (balance < cost) throw new ValidationError('Insufficient funds');
+      return { character, max: this.characterMaxHumanity(characterId, character.baseEmp, makeHumanityLossLookup(this.gameDataService.getCyberware())) };
+    };
+    if (addiction === undefined) {
+      const { character, max } = humanityNow();
+      if (character.humanity >= max) throw new ValidationError(THERAPY_ERRORS.MAXIMUM);
+    }
+    const price = therapyPrice(row, order.by);
+    if (this.getBalanceForUpdate(characterId) < price) throw new ValidationError(THERAPY_ERRORS.FUNDS);
 
-      const roll = rollHumanityLoss(dice, this.rng);
-      const { after, restored } = therapyResult(before, max, roll.total);
-      const newBalance = balance - cost;
-      const nowIso = new Date(this.now()).toISOString();
-      this.db.getDatabase().prepare(
-        'INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)'
-      ).run(characterId, newBalance, nowIso);
-      this.db.getDatabase().prepare(`
-        INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
-        VALUES (?, ?, 'adjustment', ?, ?, ?, NULL, ?)
-      `).run(uuidv4(), characterId, -cost, newBalance, `Humanity therapy (${kind})`, nowIso);
-      this.writeCharacterHumanity(characterId, character.data, after);
-      return {
-        kind, cost, dice: roll.dice, rolled: roll.total, restored,
-        humanity_before: before, humanity_after: after, max, balance: newBalance,
-        campaignId: character.campaignId,
-      };
+    return () => this.db.getDatabase().transaction((): TherapyResult => {
+      const balance = this.adjustBalance(characterId, -price, `Therapy (${THERAPY_LABELS[order.kind]})`);
+      const check = order.by === 'clinic' ? null : { ...resolveSkillRoll(order.tech!, order.skill_level!, [], row.dv, this.rng), stat_name: 'TECH' as const, dv: row.dv };
+      const success = check === null || check.success === true;
+      const result: TherapyResult = { kind: order.kind, by: order.by, price, balance, check, success, hours: 0 };
+      if (!success) return result;
+      if (addiction !== undefined) {
+        const { data: now } = this.readCharacterRecord(characterId);
+        const left = readAddictions(now).filter((a) => dedupNameKey(a) !== key);
+        const { addictions: _old, ...rest } = now;
+        this.writeCharacterRecord(characterId, { ...rest, ...(left.length > 0 ? { addictions: left } : {}), addiction_recovery: addRecovery(now.addiction_recovery, addiction) });
+        return { ...result, addiction };
+      }
+      const { character, max } = humanityNow();
+      const roll = rollHumanityLoss({ count: therapyDice(row), sides: 6, divisor: 1 }, this.rng);
+      const { after, restored } = therapyResult(character.humanity, max, roll.total);
+      this.writeCharacterRecord(characterId, { ...character.data, humanity: after });
+      return { ...result, humanity: { dice: roll.dice, rolled: roll.total, restored, before: character.humanity, after, max } };
     })();
+  }
+
+  /** Hours pass on the year after an addiction therapy (#556); true when the list changed. */
+  passRecovery(characterId: string, hours: number): boolean {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+    const data = parseJsonObject(row?.data);
+    if (data?.addiction_recovery === undefined) return false; // nothing to count, also in an unreadable record
+    const left = recoveryAfterHours(data.addiction_recovery, hours);
+    const { addiction_recovery: _old, ...rest } = data;
+    this.writeCharacterRecord(characterId, { ...rest, ...(left.length > 0 ? { addiction_recovery: left } : {}) });
+    return true;
   }
 
   /**

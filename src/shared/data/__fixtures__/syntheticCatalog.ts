@@ -4,8 +4,8 @@
 // (syntheticCatalog.test.ts). Test-only: excluded from both tsconfigs and the Docker build context.
 import fs from 'fs';
 import path from 'path';
-import { CATALOG_CATEGORIES, PRICE_CATEGORIES } from '../../types/gamedata.js';
-import type { CatalogCategory } from '../../types/gamedata.js';
+import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES } from '../../types/gamedata.js';
+import type { CatalogCategory, MedicalServiceRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { NET_RATINGS } from '../../types/netrun.js';
@@ -349,6 +349,17 @@ export const SYN_ITEM_REPAIR = PRICE_CATEGORIES.map((category, i) => ({
   name: `[EXAMPLE] ${category} repair`, category, dv: 8 + i, hours: 2 + 2 * i, ...(category === 'super_luxury' ? { per_eb: 5000 } : {}),
 }));
 
+/** #556: invented prices, DVs and dice. */
+export const SYN_MEDICAL: readonly MedicalServiceRow[] = [
+  ...([['addiction', 910, 11, 410], ['standard', 420, 12, 90, '3d6'], ['extreme', 930, 14, 430, '5d6']] as const).map(([therapy, cost, dv, materials, dice]): MedicalServiceRow => ({
+    name: `[EXAMPLE] ${therapy} therapy`, kind: 'therapy', therapy, cost, dv, materials, ...(dice ? { dice } : {}),
+  })),
+  ...INSTALL_VENUES.map((venue, i): MedicalServiceRow => ({ name: `[EXAMPLE] ${venue} installation`, kind: 'install', venue, cost: 70 + 300 * i, dv: 9 + 3 * i })),
+  { name: '[EXAMPLE] standard bodysculpting', kind: 'bodysculpt', sculpt: 'standard', venue: 'clinic', cost: 440, dv: 12, materials: 80 },
+  { name: '[EXAMPLE] exotic bodysculpting', kind: 'bodysculpt', sculpt: 'exotic', venue: 'hospital', cost: 940, dv: 14, materials: 440, humanity_loss: '3d6' },
+  ...[1, 2, 3, 4].map((n): MedicalServiceRow => ({ name: `[EXAMPLE] trauma ${n}`, kind: 'trauma', description: '[EXAMPLE] a bad day', humanity_loss: `${n}d6` })),
+];
+
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
   weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
@@ -371,6 +382,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   'role-templates': SYN_ROLE_TEMPLATES,
   'net-architecture': SYN_NET_ARCHITECTURE,
   'item-repair': SYN_ITEM_REPAIR,
+  'medical-services': SYN_MEDICAL,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

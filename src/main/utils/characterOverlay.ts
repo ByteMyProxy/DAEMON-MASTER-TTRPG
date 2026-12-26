@@ -2,6 +2,7 @@ import { isValidHumanity } from '../../shared/rules/humanity.js';
 import { carriedDamage, HP_MAX_LIMIT, shiftHp } from '../../shared/rules/derived.js';
 import { copyLuck } from '../../shared/rules/luck.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
+import { copyRecovery } from '../../shared/rules/therapy.js';
 import { copySheetFields } from '../../shared/data/sheetNotes.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
 
@@ -28,12 +29,18 @@ export function overlayAuthoritativeCharacterFields(
     if (data.role_ability_rank !== undefined) wsCharacter.role_ability_rank = data.role_ability_rank;
     if (data.cultural_origin !== undefined) wsCharacter.cultural_origin = data.cultural_origin; // #489: goes with the skill's name
     copySheetFields(data, wsCharacter, true);
+    copyRecovery(data, wsCharacter, true); // #556
   }
   if (!data || !copyLuck(data, wsCharacter)) delete wsCharacter.current_luck;
-  const humanity = data && Object.prototype.hasOwnProperty.call(data, 'humanity') ? data.humanity : undefined;
+  mirrorHumanity(data, wsCharacter);
+  return wsCharacter;
+}
+
+/** The stored Humanity onto the world-state character (mutated); without a valid one the key goes (absent = EMP x 10). */
+export function mirrorHumanity(data: object | null, wsCharacter: CyberpunkCharacter): void {
+  const humanity = ownValue(data, 'humanity');
   if (isValidHumanity(humanity)) wsCharacter.humanity = humanity;
   else delete wsCharacter.humanity;
-  return wsCharacter;
 }
 
 const whole = (v: unknown, min: number, max: number): number | null =>
@@ -47,6 +54,7 @@ export function mirrorVitals(data: object, wsCharacter: CyberpunkCharacter): voi
   if (save !== null) wsCharacter.death_save = save;
   if (!copyLuck(data, wsCharacter)) delete wsCharacter.current_luck;
   copySheetFields(data, wsCharacter, true);
+  copyRecovery(data, wsCharacter, true);
 }
 
 /**
@@ -69,5 +77,6 @@ export function restoreVitals(wsCharacter: object, record: Record<string, unknow
   // Snapshots from before #490 have no structured lifepath; it is history, so a restore never clears it.
   const lifepath = record.lifepath_record;
   copySheetFields(wsCharacter, record, exact);
+  copyRecovery(wsCharacter, record, exact);
   if (lifepath !== undefined && record.lifepath_record === undefined) record.lifepath_record = lifepath;
 }

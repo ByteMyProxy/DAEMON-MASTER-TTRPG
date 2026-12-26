@@ -1,5 +1,5 @@
 import { CATALOG_CATEGORIES } from '../types/gamedata.js';
-import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, SituationalModifier, NetArchitectureRow, ItemRepairRow, RoleTemplate, Vehicle, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, SituationalModifier, NetArchitectureRow, ItemRepairRow, MedicalServiceRow, RoleTemplate, Vehicle, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 
 import { CATALOG_VALIDATORS } from './catalogGuards.js';
 import { normalizeCriticalInjuries } from './criticalInjuries.js';
@@ -31,7 +31,7 @@ function emptySnapshot(): Snapshot {
     weapons: [], armor: [], cyberware: [], gear: [], fashion: [], programs: [], vehicles: [],
     skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [], lifepath: [],
     'situational-modifiers': [], 'role-templates': [],
-    'net-architecture': [], 'item-repair': [],
+    'net-architecture': [], 'item-repair': [], 'medical-services': [],
   };
 }
 
@@ -175,6 +175,11 @@ export function getRoleTemplates(): RoleTemplate[] {
 /** #573: difficulty, Lobby and Body rows of NET Architectures, from the player's Core Rulebook; [] until it is imported. */
 export function getNetArchitecture(): NetArchitectureRow[] {
   return read('net-architecture').filter(r => r.source !== 'template');
+}
+
+/** #556: therapy, install surgery, bodysculpting and mental trauma, from the player's Core Rulebook; [] until it is imported. */
+export function getMedicalServices(): MedicalServiceRow[] {
+  return read('medical-services').filter(r => r.source !== 'template');
 }
 
 /** #495: DV and time of an Item Repair per Price Category, from the player's Core Rulebook; [] until it is imported. */

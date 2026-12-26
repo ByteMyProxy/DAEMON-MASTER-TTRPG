@@ -249,7 +249,7 @@ describe('net-architecture extraction', () => {
 
   it('UPGRADE_VERSION 12 to 14 re-extract only this category, for a Core file without its entry, without Defenses or without prices', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(14);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'item-repair': {}, upgrade_version: 11 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'item-repair': {}, 'medical-services': {}, upgrade_version: 11 };
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 12, 'example-supplement')).toEqual([]);
     const having = (rows: unknown[], slug = 'cyberpunk-red') => upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} }, [CAT]: rows }, 14, slug);

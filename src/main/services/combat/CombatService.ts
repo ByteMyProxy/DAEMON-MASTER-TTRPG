@@ -1,3 +1,5 @@
+import { THERAPY_HOURS, therapyForGM, type TherapyOrder } from '../../../shared/rules/therapy.js';
+import type { TherapyResult } from '../../../shared/types/humanity.js';
 import { boosterTerms } from '../../../shared/netrunning/programEffects.js';
 import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
 import { isBurning } from '../../../shared/netrunning/rules.js';
@@ -87,7 +89,7 @@ import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
 import { REPLACEMENT_ERRORS, SHORTED_ERRORS, lostPartFoundation, readReplacement, settledShorted } from '../../../shared/data/cyberwareCondition.js';
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
-import { mirrorVitals } from '../../utils/characterOverlay.js';
+import { mirrorHumanity, mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
 import {
   SPEEDWARE_ERRORS, readSpeedwareState, settledSpeedware, speedwareAfterHours, speedwareTerm, speedwareView, switchedOn, type SpeedwareView,
@@ -1110,6 +1112,11 @@ export class CombatService {
     return this.speedwareNow(campaignId, await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir));
   }
 
+  /** #556: the therapy since the GM last spoke, so it is told once. */
+  async therapyForGM(campaignId: string, since: string | undefined): Promise<ReturnType<typeof therapyForGM>> {
+    return therapyForGM((await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir)).therapy_done, since);
+  }
+
   /** Switches the character's Speedware on (#548, Core PDF p.360) and says its name; every refusal is before any change. The Action is the caller's. */
   switchSpeedwareOn(campaignId: string, state: WorldState): string {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
@@ -1817,9 +1824,9 @@ export class CombatService {
   /**
    * What passing hours do. The one place for it: a rest (24 hours) and `passTime` come here. The caller writes `next`; it is
    * checked before the deck and repair hours pass, which are saved at once. An hour of work on the deck is no hour of the
-   * character's own repair (#495).
+   * character's own repair (#495). `busy`: the character does neither in these hours (#556).
    */
-  private hoursPass(campaignId: string, state: WorldState, hours: number): Omit<PassTimeResult, 'hours'> & { next: WorldState } {
+  private hoursPass(campaignId: string, state: WorldState, hours: number, { busy = false } = {}): Omit<PassTimeResult, 'hours'> & { next: WorldState } {
     const reverted: RestResult['reverted'] = [];
     if (hours >= HOURS_PER_DAY) { // a Quick Fix lasts for the rest of the day
       for (const injury of this.getInjuries(state)) {
@@ -1837,12 +1844,13 @@ export class CombatService {
     if (!characterId) return { next, reverted, deck_jobs: [], repairs: [] };
     return this.db.getDatabase().transaction(() => {
       this.inventoryService.endCoats(characterId);
-      const deck_jobs = this.inventoryService.passDeckHours(characterId, hours);
-      const repairs = this.inventoryService.passRepairHours(characterId, hours - deck_jobs.length, hours);
+      const deck_jobs = busy ? [] : this.inventoryService.passDeckHours(characterId, hours);
+      const repairs = this.inventoryService.passRepairHours(characterId, busy ? 0 : hours - deck_jobs.length, hours);
+      const recovering = this.inventoryService.passRecovery(characterId, hours); // #556
       // A repaired implant can move the maximum HP and the Death Save (#487)
       const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
       const data = parseJsonObject(row?.data);
-      if (repairs.length > 0 && data && next.character) mirrorVitals(data, next.character);
+      if ((repairs.length > 0 || recovering) && data && next.character) mirrorVitals(data, next.character);
       return { next, reverted, deck_jobs, repairs };
     })();
   }
@@ -1864,6 +1872,37 @@ export class CombatService {
       this.dataDir,
     );
     return result;
+  }
+
+  /**
+   * #556: therapy in a campaign (Core PDF p.230-231). A week passes in which the character does nothing else; the Medtech rolls
+   * at its end. One write: a refusal leaves the money, the hours and everybody's work alone.
+   */
+  async therapy(campaignId: string, characterId: string, order: TherapyOrder): Promise<TherapyResult> {
+    await this.validateCampaign(campaignId);
+    let result: TherapyResult | undefined;
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        if (this.campaignManager.getCampaignCharacterId(campaignId) !== characterId) throw new NotFoundError('Character');
+        this.assertTimeCanPass(campaignId, state);
+        this.settleShorted(campaignId, state, true);
+        const finish = this.inventoryService.prepareTherapy(characterId, order);
+        const { next } = this.hoursPass(campaignId, state, THERAPY_HOURS, { busy: true });
+        result = { ...finish(), hours: THERAPY_HOURS };
+        next.therapy_done = { kind: order.kind, by: order.by, success: result.success, at: new Date().toISOString() };
+        const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+        const data = parseJsonObject(row?.data);
+        if (data && next.character) {
+          mirrorHumanity(data, next.character);
+          mirrorVitals(data, next.character);
+        }
+        return next;
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+    return result!;
   }
 
   /**

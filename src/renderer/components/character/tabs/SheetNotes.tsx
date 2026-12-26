@@ -1,3 +1,4 @@
+import { recoveryView } from '@shared/rules/therapy';
 import { useState } from 'react';
 import { ApiError, apiClient } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -134,6 +135,9 @@ export function SheetNotes({ character, characterId, onSaved }: SheetNotesProps)
               {line('Rent due each month', character.rent_due_eb === undefined ? undefined : `${character.rent_due_eb.toLocaleString()} eb`)}
               {character.hp_max_override !== undefined && line('Maximum HP set by the GM', String(character.hp_max_override))}
             </dl>
+            {recoveryView(character.addiction_recovery)?.map((r) => (
+              <p key={r.name} className="text-xs text-warning">Clean of {r.name}. For {r.days_left} more {r.days_left === 1 ? 'day' : 'days'}, every roll against its Secondary Effect fails.</p>
+            ))}
             {canEdit && <Button size="sm" variant="outline" onClick={() => { setOpened(toDraft(character)); setDraft(toDraft(character)); }}>Edit</Button>}
           </>
         )}

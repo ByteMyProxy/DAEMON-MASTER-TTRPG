@@ -10,7 +10,7 @@ import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import DOMPurify from 'isomorphic-dompurify';
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
-import { mirrorVitals, overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
+import { mirrorHumanity, mirrorVitals, overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
 
@@ -23,6 +23,7 @@ function dropCharacterState(state: WorldState): void {
   delete state.cyberdeck_loadout;
   delete state.meat_turn_key;
   delete state.speedware;
+  delete state.therapy_done;
   if (state.defenses) state.defenses = state.defenses.map(({ countered: _countered, ...d }) => d);
 }
 
@@ -418,9 +419,7 @@ export class CampaignManager {
           .get(campaignId) as { data: string } | undefined;
         if (!state.character || !row) return state;
         const data = parseJsonObject(row.data);
-        const humanity = ownValue(data, 'humanity');
-        if (isValidHumanity(humanity)) state.character.humanity = humanity;
-        else delete state.character.humanity;
+        mirrorHumanity(data, state.character);
         if (data) mirrorVitals(data, state.character);
         return state;
       },

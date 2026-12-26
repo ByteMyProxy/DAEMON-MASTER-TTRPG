@@ -4,7 +4,6 @@
  */
 import {
   HUMANITY_MIN,
-  THERAPY,
   cyberpsychosisTier,
   installedHlPieces,
   isValidHumanity,
@@ -16,7 +15,9 @@ import {
   type CyberpsychosisTier,
   type HlLookupEntry,
 } from '@shared/rules/humanity';
-import type { HlInstallSummary, HlRollResult, HumanityTherapyResult, TherapyKind } from '@shared/types/humanity';
+import { THERAPY_ERRORS, THERAPY_LABELS, therapyPrice, type TherapyBy } from '@shared/rules/therapy';
+import type { TherapyServiceRow } from '@shared/types/gamedata';
+import type { HlInstallSummary, HlRollResult, TherapyResult } from '@shared/types/humanity';
 import { ownValue, parseJsonObject } from '@shared/utils/rawObject';
 
 export const TIER_LABEL: Readonly<Record<CyberpsychosisTier, string>> = {
@@ -121,18 +122,25 @@ export function hlRollView(
   };
 }
 
-/** Whether a therapy can be bought; the reason is shown on the disabled button. */
+const eb = (n: number): string => `${n.toLocaleString('en-US')}eb`;
+
+/** Why a therapy cannot start, null when it can. */
 export function therapyAvailability(
-  kind: TherapyKind,
-  balance: number | null,
-  current: number,
-  max: number,
-): { cost: number; disabledReason: string | null } {
-  const cost = THERAPY[kind].cost;
-  if (balance === null) return { cost, disabledReason: 'Balance not loaded' };
-  if (current >= max) return { cost, disabledReason: 'Humanity is already at its maximum' };
-  if (balance < cost) return { cost, disabledReason: 'Insufficient funds' };
-  return { cost, disabledReason: null };
+  row: TherapyServiceRow,
+  by: TherapyBy,
+  { balance, current, max, addiction }: { balance: number | null; current: number; max: number; addiction?: string },
+): string | null {
+  if (row.therapy === 'addiction') {
+    if (addiction === undefined) return 'No addiction noted on the Status tab';
+  } else if (current >= max) return THERAPY_ERRORS.MAXIMUM;
+  if (balance === null) return 'Balance not loaded';
+  return balance < therapyPrice(row, by) ? THERAPY_ERRORS.FUNDS : null;
+}
+
+/** One therapy with its price, the Medtech's check and what it does. */
+export function therapyOfferLine(row: TherapyServiceRow, by: TherapyBy): string {
+  const how = by === 'clinic' ? eb(row.cost) : `materials ${eb(row.materials)}, TECH + Medical Tech over DV${row.dv}`;
+  return `${THERAPY_LABELS[row.therapy]}: ${how}, ${row.dice === undefined ? 'ends one addiction' : `gives back ${row.dice} Humanity`}`;
 }
 
 export function installResultLine(h: HlInstallSummary): string {
@@ -141,8 +149,16 @@ export function installResultLine(h: HlInstallSummary): string {
     + `EMP ${h.emp_before} -> ${h.emp_after}, maximum ${h.max_after}. ${TIER_LABEL[h.tier_after]}.`;
 }
 
-export function therapyResultLine(t: HumanityTherapyResult): string {
-  const label = t.kind === 'standard' ? 'Standard' : 'Extreme';
-  return `${label} therapy (${t.cost}eb): rolled ${t.dice.join(' + ')} = ${t.rolled}, restored ${t.restored}. `
-    + `Humanity ${t.humanity_before} -> ${t.humanity_after} (maximum ${t.max}). Balance ${t.balance}eb.`;
+export function therapyResultLine(t: TherapyResult): string {
+  const parts = [`${THERAPY_LABELS[t.kind]} (${eb(t.price)}):`];
+  if (t.check) parts.push(`the Medtech rolled ${t.check.total} against DV${t.check.dv}.`);
+  if (!t.success) parts.push('It failed: the materials and the week are lost.');
+  if (t.humanity) {
+    const h = t.humanity;
+    parts.push(`rolled ${h.dice.join(' + ')} = ${h.rolled}, restored ${h.restored}. Humanity ${h.before} -> ${h.after} (maximum ${h.max}).`);
+  }
+  if (t.addiction !== undefined) parts.push(`free of ${t.addiction}. For a year every roll against its Secondary Effect fails.`);
+  if (t.hours > 0) parts.push('A week passed.');
+  parts.push(`Balance ${eb(t.balance)}.`);
+  return parts.join(' ');
 }

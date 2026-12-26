@@ -12,6 +12,7 @@ import { carriedDamage, derivedVitals, shiftHp, type Vitals } from '../../../sha
 import { fillLuck } from '../../../shared/rules/luck.js';
 import { readLifepath, withoutRoleTables } from '../../../shared/data/lifepath.js';
 import { nativeLanguageSkill } from '../../../shared/data/culturalOrigin.js';
+import { copyRecovery } from '../../../shared/rules/therapy.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
@@ -19,7 +20,7 @@ const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as 
 /** What a sheet save cannot change: the purchases, how it was created (#484, #482, #486) and its patron (#483). */
 const CREATION_FIELDS = [...PURCHASE_FIELDS, 'creation_method', 'stat_rank', 'patron', 'kit_choices'] as const;
 /** #487: the sheet areas are written only by `updateSheet` and the Death Save is derived; the character PUT keeps the stored values like the creation fields. */
-const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save'] as const;
+const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save', 'addiction_recovery'] as const;
 /** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
 const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
@@ -98,6 +99,9 @@ export class CharacterManager {
     // #487: only the sheet route records a maximum-HP override.
     if (seedMoney === 'catalog') delete input.data.hp_max_override;
     copySheetFields(input.data, input.data, false); // stored cleaned, as the sheet route does
+    // #556: only a therapy starts a year clean; an exported copy keeps it
+    if (seedMoney === 'catalog') delete input.data.addiction_recovery;
+    copyRecovery(input.data, input.data, false);
     fillLuck(input.data); // #488: a new character, or an exported copy, starts with full Luck
 
     const origin = input.origin || null;

@@ -1,7 +1,8 @@
 import type { Side } from '@shared/data/cyberwareMounts';
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
-import type { HlInstallSummary, HlRollResult, HumanityTherapyResult, TherapyKind } from '@shared/types/humanity';
+import type { TherapyOrder } from '@shared/rules/therapy';
+import type { HlInstallSummary, HlRollResult, TherapyResult } from '@shared/types/humanity';
 
 export interface InventoryItem {
   id: string;
@@ -85,7 +86,7 @@ interface InventoryState {
   /** #552: puts an owned item into an implant, takes it out, or applies the vial in it. */
   changeHolder: (characterId: string, holderId: string, change: { hold: string } | { release: string } | { coat: boolean }) => Promise<void>;
   /** Humanity Loss therapy (#292); refetches the inventory and balance afterwards. */
-  therapy: (characterId: string, kind: TherapyKind) => Promise<HumanityTherapyResult>;
+  therapy: (characterId: string, order: TherapyOrder) => Promise<TherapyResult>;
   /** Uninstalls the item and its cascaded options (#288); refetches the inventory afterwards. */
   uninstallCyberware: (characterId: string, inventoryId: string) => Promise<void>;
   /** Marks one cyberware row destroyed (#293); refetches the inventory afterwards. */
@@ -312,12 +313,12 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     await reread(characterId);
   },
 
-  therapy: async (characterId: string, kind: TherapyKind) => {
-    let res: HumanityTherapyResult;
+  therapy: async (characterId: string, order: TherapyOrder) => {
+    let res: TherapyResult;
     try {
-      res = await apiClient.post<HumanityTherapyResult>(
+      res = await apiClient.post<TherapyResult>(
         `/api/inventory/${encodeURIComponent(characterId)}/humanity/therapy`,
-        { kind }
+        order
       );
     } catch (err) {
       console.error('[inventoryStore] therapy:', err);

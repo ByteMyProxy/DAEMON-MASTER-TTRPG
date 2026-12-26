@@ -1,3 +1,4 @@
+import type { TherapyDone } from '../rules/therapy.js';
 import type { ReputationEvent } from './reputation.js';
 import type { CyberpunkCharacter } from './character.js';
 import type { DefenseState, NetrunState } from './netrun.js';
@@ -134,6 +135,8 @@ export interface WorldState {
   meat_turn_key?: string;
   /** #548: the Speedware the character switched on; read it through `readSpeedwareState`. */
   speedware?: SpeedwareState;
+  /** The last therapy, for the GM to tell of once (#556). */
+  therapy_done?: TherapyDone;
   /** #581: the Defenses in play. They stand in the building, so they outlive a run. */
   defenses?: DefenseState[];
   cyberdeck_loadout?: CyberdeckLoadout[];
