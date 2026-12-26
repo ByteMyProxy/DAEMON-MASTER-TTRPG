@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import type { DefenseView } from '@shared/types/netrun'
 import { defenseLine, orderProblem, type DefenseOrder } from '@shared/netrunning/defenses'
 import type { PlayerRollBlock } from '@shared/types/chat'
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis'
+import { useGmControlled } from '@/components/character/GmControl'
 import { useCombatStore } from '@/state/combatStore'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { playerRollFromServer } from '@/lib/diceTrayRoll'
@@ -15,6 +17,7 @@ export function DefensePanel({ campaignId }: { campaignId: string }) {
   const { defenses, fetchDefenses, defenseAction, loading } = useNetrunningStore()
   const run = useNetrunningStore((s) => s.state)
   const encounter = useCombatStore((s) => s.encounter)
+  const gmControlled = useGmControlled(campaignId)
   const [roll, setRoll] = useState<PlayerRollBlock | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -24,7 +27,7 @@ export function DefensePanel({ campaignId }: { campaignId: string }) {
   }, [campaignId, run, encounter, fetchDefenses])
 
   if (defenses.length === 0) return null
-  const noTime = run?.active ? 'Not during a run' : encounter ? 'Not during a fight' : undefined
+  const noTime = gmControlled ? CONTROL_ERRORS.GM : run?.active ? 'Not during a run' : encounter ? 'Not during a fight' : undefined
 
   const act = async (d: DefenseView, action: 'counter' | DefenseOrder) => {
     setError(null)
@@ -46,7 +49,7 @@ export function DefensePanel({ campaignId }: { campaignId: string }) {
           <span title={d.problem}>{defenseLine(d, d.controller)}</span>
           {d.can_counter && <button type="button" className={BUTTON} disabled={loading || noTime !== undefined} title={noTime} aria-label={`Counter ${d.name}`} onClick={() => void act(d, 'counter')}>Counter</button>}
           {d.controller === 'agent' && DEFENSE_BUTTONS.map(({ order, label }) => orderProblem(d, order) === null && (
-            <button key={order} type="button" className={BUTTON} disabled={loading} aria-label={`${label} ${d.name}`} onClick={() => void act(d, order)}>{label}</button>
+            <button key={order} type="button" className={BUTTON} disabled={loading || gmControlled} aria-label={`${label} ${d.name}`} onClick={() => void act(d, order)}>{label}</button>
           ))}
           {d.weapons && <span className="w-full break-words">{d.weapons.map((w) => (w.ammo === undefined ? w.name : `${w.name} (${w.ammo} left)`)).join(', ')}</span>}
           {d.on && <span className="w-full break-words text-[#FF2040]">Still on it: {d.on.join(', ')}. It hits again at the end of each of their Turns until they get off.</span>}

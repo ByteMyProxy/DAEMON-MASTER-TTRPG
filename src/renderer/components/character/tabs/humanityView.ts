@@ -16,8 +16,9 @@ import {
   type HlLookupEntry,
 } from '@shared/rules/humanity';
 import { THERAPY_ERRORS, THERAPY_LABELS, therapyPrice, type TherapyBy } from '@shared/rules/therapy';
-import type { TherapyServiceRow } from '@shared/types/gamedata';
-import type { HlInstallSummary, HlRollResult, TherapyResult } from '@shared/types/humanity';
+import { SCULPT_LABELS, sculptPrice, type SculptBy } from '@shared/rules/bodysculpt';
+import type { SculptServiceRow, TherapyServiceRow } from '@shared/types/gamedata';
+import type { HlInstallSummary, HlRollResult, SculptResult, TherapyResult } from '@shared/types/humanity';
 import { ownValue, parseJsonObject } from '@shared/utils/rawObject';
 
 export const TIER_LABEL: Readonly<Record<CyberpsychosisTier, string>> = {
@@ -141,6 +142,21 @@ export function therapyAvailability(
 export function therapyOfferLine(row: TherapyServiceRow, by: TherapyBy): string {
   const how = by === 'clinic' ? eb(row.cost) : `materials ${eb(row.materials)}, TECH + Medical Tech over DV${row.dv}`;
   return `${THERAPY_LABELS[row.therapy]}: ${how}, ${row.dice === undefined ? 'ends one addiction' : `gives back ${row.dice} Humanity`}`;
+}
+
+/** A Bodysculpting with its price, the Medtech's check and its Humanity Loss (#557). */
+export function sculptOfferLine(row: SculptServiceRow, by: SculptBy, therapeutic: boolean): string {
+  const how = by === 'bought' ? `${eb(row.cost)} at a ${row.venue}` : `materials ${eb(sculptPrice(row, by))}, TECH + Surgery over DV${row.dv}`;
+  return `${how}, ${row.sculpt === 'exotic' && !therapeutic ? `Humanity Loss ${row.humanity_loss}` : 'no Humanity Loss'}`;
+}
+
+export function sculptResultLine(s: SculptResult): string {
+  const parts = [`${SCULPT_LABELS[s.type]} (${eb(s.price)}):`];
+  if (s.check) parts.push(`the Medtech rolled ${s.check.total} against DV${s.check.dv}.`);
+  parts.push(s.success ? `done: ${s.change}.` : 'It failed: the materials are lost and nothing changed.');
+  if (s.humanity) parts.push(`Humanity Loss ${s.humanity.dice.join(' + ')} = ${s.humanity.rolled}. Humanity ${s.humanity.before} -> ${s.humanity.after}.`);
+  if (s.hours > 0) parts.push(`${s.hours} hours passed.`);
+  return parts.join(' ');
 }
 
 export function installResultLine(h: HlInstallSummary): string {

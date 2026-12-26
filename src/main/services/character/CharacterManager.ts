@@ -20,7 +20,7 @@ const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as 
 /** What a sheet save cannot change: the purchases, how it was created (#484, #482, #486) and its patron (#483). */
 const CREATION_FIELDS = [...PURCHASE_FIELDS, 'creation_method', 'stat_rank', 'patron', 'kit_choices'] as const;
 /** #487: the sheet areas are written only by `updateSheet` and the Death Save is derived; the character PUT keeps the stored values like the creation fields. */
-const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save', 'addiction_recovery'] as const;
+const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save', 'addiction_recovery', 'gm_controlled'] as const;
 /** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
 const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
@@ -101,6 +101,7 @@ export class CharacterManager {
     copySheetFields(input.data, input.data, false); // stored cleaned, as the sheet route does
     // #556: only a therapy starts a year clean; an exported copy keeps it
     if (seedMoney === 'catalog') delete input.data.addiction_recovery;
+    if (seedMoney === 'catalog') delete input.data.gm_controlled; // #557: likewise
     copyRecovery(input.data, input.data, false);
     fillLuck(input.data); // #488: a new character, or an exported copy, starts with full Luck
 

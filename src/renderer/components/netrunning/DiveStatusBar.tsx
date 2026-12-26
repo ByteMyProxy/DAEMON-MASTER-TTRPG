@@ -2,6 +2,8 @@ import { useEffect } from 'react'
 import { motion } from 'framer-motion'
 import type { NetrunState } from '@shared/types/netrun'
 import { BLIND_IN_MEATSPACE, NETRUN_ERRORS } from '@shared/netrunning/rules'
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis'
+import { useGmControlled } from '@/components/character/GmControl'
 import { runnerWaits, useCombatStore } from '@/state/combatStore'
 
 function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: number; color?: string }) {
@@ -39,6 +41,7 @@ export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtin
   useEffect(() => { void fetchEncounter(campaignId) }, [fetchEncounter, campaignId])
   // #562: in combat the NET Actions are the character's Turn in the Initiative queue
   const waiting = useCombatStore(runnerWaits)
+  const gmControlled = useGmControlled(campaignId)
   const meatBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
     : state.blind_in_meatspace ? NETRUN_ERRORS.BLIND_MEAT
     : state.turn_action === 'net' ? NETRUN_ERRORS.NET_TAKEN
@@ -166,8 +169,8 @@ export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtin
       {/* Meat Action (Core PDF p.198): instead of the NET Actions of this Turn */}
       <button
         onClick={onMeatAction}
-        disabled={meatBlocked !== null || state.turn_action === 'meat'}
-        title={meatBlocked ?? 'Do something in Meatspace instead of your NET Actions this Turn'}
+        disabled={gmControlled || meatBlocked !== null || state.turn_action === 'meat'}
+        title={(gmControlled ? CONTROL_ERRORS.GM : meatBlocked) ?? 'Do something in Meatspace instead of your NET Actions this Turn'}
         className="disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#8BBFD4]/50 text-[#8BBFD4] rounded-sm hover:bg-[#8BBFD4]/10 transition-colors"
       >
         Meat Action

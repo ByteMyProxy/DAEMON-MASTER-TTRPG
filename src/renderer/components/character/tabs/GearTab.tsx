@@ -1,3 +1,4 @@
+import { useGmControlledSheet } from '../GmControl';
 import { useEffect, useState, useMemo } from 'react';
 import { Shield, ShieldOff, Search, ChevronDown, ChevronRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -308,6 +309,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   // Cyberware install state is owned by the Cyberware tab (#288): no equip or sell here.
   const isCyberware = item.item_category === 'cyberware';
   const holder = useHolderName(item);
+  const gmControlled = useGmControlledSheet(); // #557
   return (
     <div>
       <div
@@ -354,6 +356,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
                   isEquipped ? 'text-neon-cyan hover:text-neon-cyan/70' : 'text-text-muted hover:text-neon-cyan'
                 }`}
                 title={isEquipped ? 'Drop shield' : 'Equip shield'}
+                disabled={gmControlled}
                 onClick={() => onEquip(item.id, !isEquipped)}
               >
                 {isEquipped ? 'Drop' : 'Equip'}
@@ -366,6 +369,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
                   size="sm"
                   className="h-7 px-1.5 text-[10px] font-semibold text-text-muted hover:text-warning transition-colors"
                   title="Equip to head slot"
+                  disabled={gmControlled}
                   onClick={() => onEquip(item.id, true, 'head')}
                 >
                   H
@@ -375,6 +379,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
                   size="sm"
                   className="h-7 px-1.5 text-[10px] font-semibold text-text-muted hover:text-warning transition-colors"
                   title="Equip to body slot"
+                  disabled={gmControlled}
                   onClick={() => onEquip(item.id, true, 'body')}
                 >
                   B
@@ -390,6 +395,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
                     : 'text-text-muted hover:text-neon-cyan'
                 }`}
                 title={isEquipped ? 'Unequip' : 'Equip'}
+                disabled={gmControlled}
                 onClick={() => onEquip(item.id, !isEquipped)}
               >
                 {isEquipped ? <Shield className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}

@@ -142,7 +142,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
                 <LuckSpinner pool={pool} points={points} onChange={setPoints} disabled={busy} />
               )}
               <ModifierPicker state={picker} onChange={setPicker} />
-              <Button disabled={busy} onClick={() => start(item)}>{busy ? '…' : 'Roll the repair check'}</Button>
+              <Button disabled={busy || (!byOther && status?.gm_controlled === true)} onClick={() => start(item)}>{busy ? '…' : 'Roll the repair check'}</Button>
             </>
           )}
         </>

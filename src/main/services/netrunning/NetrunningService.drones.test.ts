@@ -13,6 +13,7 @@ import { GameDataService } from '../GameDataService.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import { readJson, writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError } from '../../../shared/errors.js';
+import { CONTROL_ERRORS } from '../../../shared/rules/cyberpsychosis.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { SYNTHETIC_CORE, SYN_AMMO, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
@@ -204,7 +205,9 @@ describe('an attack of a Demon\'s drone', () => {
     const combatantId = row(WALKER)!.id;
     const attack = { combatantId, targetId: you, weapon: GUN, dv: 13, dodge: false, location: 'body' as const };
     await refused(service.defenseAttack(id, { ...attack, weapon: BLADE }, seq()), DEFENSE_ERRORS.NO_WEAPON);
+    const played = vi.spyOn(service, 'assertByPlayer');
     expect((await service.defenseAttack(id, attack, seq(5, 1, 2))).result).toMatchObject({ attack: { hit: true, rollResult: 16 }, hp_after: 37 });
+    expect(played).not.toHaveBeenCalled(); // #557: a Demon's Defense is no action of the character
     await refused(service.defenseAttack(id, attack, seq(5, 1, 2)), DEFENSE_ERRORS.NOT_READY);
   });
 
@@ -391,7 +394,11 @@ describe('during a run', () => {
     expect(d).toMatchObject({ controller: 'runner', ready: 'runner', combatant_id: row(WALKER)!.id });
     const guard = encounters.addNpc(id, { name: 'Guard', stats: { REF: 5 }, hp_max: 20 }).id;
     const left = (await run()).net_actions_remaining;
-    const { result, state } = await service.defenseAttack(id, { combatantId: d.combatant_id!, targetId: guard, weapon: GUN, dv: 13, dodge: false, location: 'body' }, seq(9, 3, 4));
+    const order = { combatantId: d.combatant_id!, targetId: guard, weapon: GUN, dv: 13, dodge: false, location: 'body' as const };
+    const played = vi.spyOn(service, 'assertByPlayer').mockImplementationOnce(() => { throw new ConflictError(CONTROL_ERRORS.GM); }); // #557
+    await refused(service.defenseAttack(id, order, seq()), CONTROL_ERRORS.GM);
+    expect(played).toHaveBeenCalledWith(id);
+    const { result, state } = await service.defenseAttack(id, order, seq(9, 3, 4));
     expect(result).toMatchObject({ attack: { stat: 7, skill: 0, rollResult: 16, hit: true }, hp_after: 13 });
     expect(state!.net_actions_remaining).toBe(left);
     expect(await lines('DEFENSE')).toEqual([`DEFENSE: ${WALKER}: ${GUN} at Guard: 16 vs 13 — HIT: 7 damage, 7 to HP (2 left)`]);

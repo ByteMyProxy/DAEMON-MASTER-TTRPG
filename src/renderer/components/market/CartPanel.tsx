@@ -8,6 +8,7 @@ import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { hostsOf } from '@shared/data/cyberwareInstall';
 import { pairedHint } from './pairedHint';
 import { checkoutLines } from './marketCatalog';
+import { useGmControlledSheet } from '@/components/character/GmControl';
 
 interface CartPanelProps {
   characterId: string;
@@ -34,6 +35,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
     }
   }
 
+  const gmControlled = useGmControlledSheet(); // #557
   const canAfford = balance !== null && balance >= total;
 
   return (
@@ -117,7 +119,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
         <Button
           size="sm"
           className="w-full"
-          disabled={items.length === 0 || !canAfford || checking}
+          disabled={items.length === 0 || !canAfford || checking || gmControlled}
           onClick={handleCheckout}
         >
           {checking ? 'Processing...' : `Buy (${total}eb)`}

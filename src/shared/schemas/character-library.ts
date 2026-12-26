@@ -283,10 +283,12 @@ export const LibraryCharacterSchema = {
         type: 'object' as const, required: ['name', 'hours_left'] as const, additionalProperties: false,
         properties: { name: { type: 'string' as const, maxLength: RECOVERY_LIMITS.name }, hours_left: { type: 'integer' as const, minimum: 1, maximum: CLEAN_HOURS } }
       }
-    }
+    },
+    // #557: server-owned, a client value is ignored
+    gm_controlled: { type: 'boolean' as const }
   },
   additionalProperties: false,
-  maxProperties: 39
+  maxProperties: 40
 };
 
 /** Body of `PATCH /api/characters/:id/sheet` (#487): at least one sheet field; null clears it. */

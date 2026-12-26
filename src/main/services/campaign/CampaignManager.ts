@@ -24,6 +24,9 @@ function dropCharacterState(state: WorldState): void {
   delete state.meat_turn_key;
   delete state.speedware;
   delete state.therapy_done;
+  // #557: a message costs Humanity once, whoever plays; the GM is not told the old character's loss again
+  if (state.trauma_done) state.trauma_done = { message_id: state.trauma_done.message_id, at: state.trauma_done.at };
+  delete state.bodysculpt_done;
   if (state.defenses) state.defenses = state.defenses.map(({ countered: _countered, ...d }) => d);
 }
 

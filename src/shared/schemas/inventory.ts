@@ -1,3 +1,5 @@
+import { SCULPT_TYPES } from '../types/gamedata.js';
+import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
 import { RECOVERY_LIMITS, THERAPY_BY } from '../rules/therapy.js';
 import { THERAPY_KINDS } from '../types/gamedata.js';
 import Ajv from 'ajv';
@@ -126,6 +128,21 @@ export const HumanityTherapySchema = {
   additionalProperties: false,
 };
 
+// #557: Bodysculpting (Core PDF p.227-228); `sculptOrderProblem` checks what belongs together.
+export const BodysculptSchema = {
+  type: 'object' as const,
+  required: ['type', 'by', 'change'] as const,
+  properties: {
+    type: { type: 'string' as const, enum: SCULPT_TYPES },
+    by: { type: 'string' as const, enum: [...SCULPT_BY, 'self'] as const },
+    tech: { type: 'integer' as const },
+    skill_level: { type: 'integer' as const },
+    therapeutic: { type: 'boolean' as const },
+    change: { type: 'string' as const, maxLength: SCULPT_CHANGE_MAX },
+  },
+  additionalProperties: false,
+};
+
 export const CyberwareUninstallSchema = {
   type: 'object' as const,
   properties: {},
@@ -178,6 +195,7 @@ export const validateDeckInstall = ajv.compile({
   additionalProperties: false,
   properties: { deckId: { type: 'string', maxLength: 60 } },
 });
+export const validateBodysculpt = ajv.compile(BodysculptSchema);
 export const validateHumanityTherapy = ajv.compile(HumanityTherapySchema);
 export const validateCyberwareDestroy = ajv.compile(CyberwareConditionSchema);
 export const validateCyberwareMedicalGrade = ajv.compile(CyberwareConditionSchema);

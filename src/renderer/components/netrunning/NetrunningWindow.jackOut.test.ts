@@ -17,6 +17,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { NETRUN_ERRORS } from '@shared/netrunning/rules';
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
 import type { Campaign } from '@shared/types/campaign';
 import type { ICENode, NetrunState } from '@shared/types/netrun';
 
@@ -69,6 +70,18 @@ describe('the Jack Out dialog', () => {
     act(() => button(/^jack out$/i).click());
     expect(button(/safe disconnect/i)).toMatchObject({ disabled: true, title: NETRUN_ERRORS.NO_NET_ACTIONS });
   });
+});
+
+it('#557: while the GM plays the character nothing is done in the NET, but the way out and the end of the Turn stay', async () => {
+  const { fetchStatus } = useCombatStore.getState();
+  useCombatStore.setState({ statusFor: A, status: { gm_controlled: true } as never, fetchStatus: async () => {} });
+  await show(dive());
+  expect(document.body.textContent).toContain(CONTROL_ERRORS.GM);
+  expect([button(/^meat action$/i), button(/^zap/i)].map((b) => b.disabled)).toEqual([true, true]);
+  expect(button(/^end turn$/i).disabled).toBe(false);
+  act(() => button(/^jack out$/i).click());
+  expect(button(/safe disconnect/i).disabled).toBe(false);
+  useCombatStore.setState({ fetchStatus });
 });
 
 describe('Kraken and fire (#569)', () => {

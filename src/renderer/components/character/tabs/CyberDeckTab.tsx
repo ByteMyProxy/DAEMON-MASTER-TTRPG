@@ -15,6 +15,7 @@ import { safeParseItemData } from './gearDetail'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useInventoryStore } from '@/state/inventoryStore'
 import { useCombatStore } from '@/state/combatStore'
+import { useGmControlledSheet } from '../GmControl'
 import { ProgramTooltip } from '@/components/character/create/ItemTooltip'
 
 interface CyberDeckTabProps {
@@ -135,6 +136,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
   const combatStatus = useCombatStore((s) => s.status) // read again after a rest, which is 24 hours of work
   const { items: inventoryItems, fetchInventory, installProgram, uninstallProgram } = useInventoryStore()
   const [busy, setBusy] = useState(false)
+  const gmControlled = useGmControlledSheet() // #557
   const [error, setError] = useState<string | null>(null)
   const [lockNote, setLockNote] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
@@ -238,7 +240,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
       return (
         <div className="flex items-center gap-2">
           <span className="text-xs text-warning font-mono">{removing ? 'Removing' : 'Installing'}: {hours} hour{hours === 1 ? '' : 's'} left</span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={removing ? install : uninstall} className="h-7 px-3 text-xs rounded-none">
+          <Button size="sm" variant="outline" disabled={busy || gmControlled} onClick={removing ? install : uninstall} className="h-7 px-3 text-xs rounded-none">
             {removing ? 'Keep installed' : 'Cancel install'}
           </Button>
         </div>
@@ -250,7 +252,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
       <div className="flex flex-wrap items-center gap-2">
         {holds > 0 && <span className="text-xs text-warning font-mono">Uninstalling it erases {holds} saved program{holds === 1 ? '' : 's'}</span>}
         {problem && <span className="text-xs text-text-muted font-mono">{problem}</span>}
-        <Button size="sm" variant={here ? 'default' : 'outline'} disabled={busy || problem !== null} onClick={here ? uninstall : install} className="h-7 px-3 text-xs rounded-none">
+        <Button size="sm" variant={here ? 'default' : 'outline'} disabled={busy || gmControlled || problem !== null} onClick={here ? uninstall : install} className="h-7 px-3 text-xs rounded-none">
           {here ? 'Uninstall' : 'Install'}
         </Button>
       </div>
@@ -300,7 +302,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
               <div className="flex flex-wrap items-center gap-2">
                 <span role="alert" className="text-xs text-danger font-mono">{DECK_ERRORS.DECK_LOCKED}.</span>
                 {campaignId && (
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void unlock()} className="h-7 px-3 text-xs rounded-none">
+                  <Button size="sm" variant="outline" disabled={busy || gmControlled} onClick={() => void unlock()} className="h-7 px-3 text-xs rounded-none">
                     Pick the lock (Electronics/Security Tech)
                   </Button>
                 )}
@@ -314,7 +316,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
       {saved.length > 0 && campaignId && (
         <div className="flex flex-wrap items-center justify-between gap-2 border border-warning/50 px-3 py-2">
           <span className="text-xs text-warning font-mono">The Backup Drive saved: {saved.map((r) => r.item_name).join(', ')}</span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void putBack()} className="h-7 px-3 text-xs rounded-none">Put back (Meat Action)</Button>
+          <Button size="sm" variant="outline" disabled={busy || gmControlled} onClick={() => void putBack()} className="h-7 px-3 text-xs rounded-none">Put back (Meat Action)</Button>
         </div>
       )}
 

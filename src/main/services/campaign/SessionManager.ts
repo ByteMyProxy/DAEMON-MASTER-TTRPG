@@ -16,7 +16,7 @@ import { getDataDir } from '../../utils/dataDir.js';
 import { legacyDeckLinks, type LinkRow } from '../../../shared/netrunning/deck.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
-import { isValidHumanity } from '../../../shared/rules/humanity.js';
+import { clearHumanity, copyHumanity } from '../../../shared/rules/cyberpsychosis.js';
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { fillLuck, SAME_GAME_SESSION_MS } from '../../../shared/rules/luck.js';
 import { overlayAuthoritativeCharacterFields, restoreVitals } from '../../utils/characterOverlay.js';
@@ -31,9 +31,7 @@ import { overlayAuthoritativeCharacterFields, restoreVitals } from '../../utils/
 function restoreCharacterSheet(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, wsCharacter: object, version: number): void {
   const record = parseJsonObject(owner.data);
   if (!record) return;
-  const humanity = ownValue(wsCharacter, 'humanity');
-  if (isValidHumanity(humanity)) record.humanity = humanity;
-  else if (version >= 4) delete record.humanity;
+  if (!copyHumanity(wsCharacter, record) && version >= 4) clearHumanity(record); // #557: with the flag that goes with it
   restoreVitals(wsCharacter, record, version >= 5);
   clampHp(wsCharacter);
   const json = JSON.stringify(record);

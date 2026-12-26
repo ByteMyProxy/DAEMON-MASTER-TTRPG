@@ -42,6 +42,9 @@ import { safeNumber } from '../../../shared/utils/math.js';
 import {
   addRecovery, recoveryAfterHours, THERAPY_ERRORS, THERAPY_LABELS, therapyDice, therapyOrderProblem, therapyPrice, therapyRow, type TherapyOrder,
 } from '../../../shared/rules/therapy.js';
+import { cleanChange, SCULPT_ERRORS, SCULPT_LABELS, sculptOrderProblem, sculptPrice, sculptRow, type SculptOrder } from '../../../shared/rules/bodysculpt.js';
+import { isGmControlled, withHumanity } from '../../../shared/rules/cyberpsychosis.js';
+import type { HlDice } from '../../../shared/rules/humanity.js';
 import { readAddictions } from '../../../shared/data/sheetNotes.js';
 import { resolveSkillRoll } from '../rolls/modifierPipeline.js';
 import {
@@ -79,7 +82,7 @@ import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
   ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary, ShortedView,
 } from '../../../shared/types/combat.js';
-import type { HlInstallSummary, HlRollResult, TherapyResult } from '../../../shared/types/humanity.js';
+import type { HlInstallSummary, HlRollResult, HumanityLoss, SculptResult, TherapyResult } from '../../../shared/types/humanity.js';
 
 
 // #288: fixed text per install error code (no item names, forwarded by ValidationError class).
@@ -1401,7 +1404,7 @@ export class InventoryService {
       // putting back a piece paid before (#546); a 0-HL install (medical-grade, fashionware) leaves Humanity alone.
       const lowered = before - record.total;
       const after = Math.max(HUMANITY_MIN, record.total > 0 || paid ? Math.min(lowered, maxAfter) : lowered);
-      this.writeCharacterRecord(characterId, { ...character.data, humanity: after });
+      this.writeCharacterRecord(characterId, withHumanity(character.data, after));
 
       return {
         installed: { ...item, item_data: itemJson, equipped: 1 as const, slot: check.side },
@@ -1457,9 +1460,51 @@ export class InventoryService {
       const { character, max } = humanityNow();
       const roll = rollHumanityLoss({ count: therapyDice(row), sides: 6, divisor: 1 }, this.rng);
       const { after, restored } = therapyResult(character.humanity, max, roll.total);
-      this.writeCharacterRecord(characterId, { ...character.data, humanity: after });
+      this.writeCharacterRecord(characterId, withHumanity(character.data, after));
       return { ...result, humanity: { dice: roll.dice, rolled: roll.total, restored, before: character.humanity, after, max } };
     })();
+  }
+
+  /** An event or a surgery takes Humanity (#557, Core PDF p.227, p.232). Inside the caller's transaction. */
+  loseHumanity(characterId: string, dice: HlDice): HumanityLoss {
+    const character = this.readCharacterHumanity(characterId);
+    const roll = rollHumanityLoss(dice, this.rng);
+    const after = Math.max(HUMANITY_MIN, character.humanity - roll.total);
+    const stored = withHumanity(character.data, after);
+    this.writeCharacterRecord(characterId, stored);
+    return { dice: roll.dice, rolled: roll.total, before: character.humanity, after, gm_controlled: isGmControlled(stored) };
+  }
+
+  /**
+   * Bodysculpting (#557, Core PDF p.227-228), shaped like `prepareTherapy`: every refusal is thrown here; the returned function
+   * pays, lets a Medtech roll and takes the Humanity of an exotic one. A failed check keeps the money and changes nothing else.
+   */
+  prepareBodysculpt(characterId: string, order: SculptOrder): () => SculptResult {
+    const row = sculptRow(this.gameDataService.getMedicalServices(), order.type);
+    const dice = row && order.type === 'exotic' ? parseHumanityLoss(row.humanity_loss)?.dice ?? null : null;
+    if (!row || (order.type === 'exotic' && !dice)) throw new ConflictError(SCULPT_ERRORS.NO_TABLE);
+    const problem = sculptOrderProblem(order);
+    if (problem) throw new ValidationError(problem);
+    this.readCharacterHumanity(characterId); // a sheet that cannot lose Humanity is refused before anything is paid
+    const price = sculptPrice(row, order.by);
+    if (this.getBalanceForUpdate(characterId) < price) throw new ValidationError(SCULPT_ERRORS.FUNDS);
+
+    return () => this.db.getDatabase().transaction((): SculptResult => {
+      const balance = this.adjustBalance(characterId, -price, SCULPT_LABELS[order.type]);
+      const check = order.by === 'bought' ? null : { ...resolveSkillRoll(order.tech!, order.skill_level!, [], row.dv, this.rng), stat_name: 'TECH' as const, dv: row.dv };
+      const success = check === null || check.success === true;
+      return {
+        type: order.type, by: order.by, price, balance, check, success, hours: 0, change: cleanChange(order.change),
+        ...(success && dice && !order.therapeutic ? { humanity: this.loseHumanity(characterId, dice) } : {}),
+      };
+    })();
+  }
+
+  /** #557: at extreme cyberpsychosis the GM plays the character of a campaign (Core PDF p.233); never one of the library. */
+  isGmControlled(characterId: string | null): boolean {
+    if (characterId === null) return false;
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ? AND campaign_id IS NOT NULL').get(characterId) as { data: string } | undefined;
+    return isGmControlled(row?.data);
   }
 
   /** Hours pass on the year after an addiction therapy (#556); true when the list changed. */

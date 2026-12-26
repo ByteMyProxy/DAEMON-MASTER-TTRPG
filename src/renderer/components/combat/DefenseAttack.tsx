@@ -11,6 +11,8 @@ import { defenseLogText, poolBreakdown, resistText, targetDodges } from '@/pages
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
 import type { CombatResult, CombatantView } from '@shared/types/combat';
 import type { DefenseView, DefenseWeaponView } from '@shared/types/netrun';
+import { useGmControlled } from '@/components/character/GmControl';
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
 import { AttackOutcome } from './AttackOutcome';
 
 const weaponLabel = (w: DefenseWeaponView): string => (w.problem ? `${w.name} (${w.problem})` : w.ammo === undefined ? w.name : `${w.name} (${w.ammo} left)`);
@@ -36,11 +38,12 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   const usable = weapons.filter((w) => !w.problem && w.ammo !== 0);
   const weapon = usable.find((w) => w.name === weaponName) ?? usable[0];
   const byItself = drone.controller === 'demon' || drone.controller === 'nobody';
+  const gmControlled = useGmControlled(campaignId) && !byItself; // #557: what the character runs is played by the GM too
   // The player's own goes for the others, any other for the player
   const target = targets.find((c) => c.id === targetId) ?? targets.find((c) => (c.kind === 'player') === byItself) ?? targets[0];
   const ranged = weapon?.kind === 'ranged';
   const canDodge = ranged && target !== undefined && targetDodges(target, [attacker, ...targets], defenses);
-  const why = drone.problem ?? (weapon ? (drone.ready ? null : DEFENSE_ERRORS.NOT_READY) : DEFENSE_ERRORS.NO_WEAPON);
+  const why = gmControlled ? CONTROL_ERRORS.GM : drone.problem ?? (weapon ? (drone.ready ? null : DEFENSE_ERRORS.NOT_READY) : DEFENSE_ERRORS.NO_WEAPON);
 
   const strike = async () => {
     if (!weapon || !target || why) return;

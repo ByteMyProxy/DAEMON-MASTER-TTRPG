@@ -1,5 +1,8 @@
 import { THERAPY_HOURS, therapyForGM, type TherapyOrder } from '../../../shared/rules/therapy.js';
-import type { TherapyResult } from '../../../shared/types/humanity.js';
+import { SCULPT_FAILED_HOURS, SCULPT_HOURS, sculptForGM, type SculptOrder } from '../../../shared/rules/bodysculpt.js';
+import { CONTROL_ERRORS } from '../../../shared/rules/cyberpsychosis.js';
+import { readHumanityLossFence, TRAUMA_ERRORS, traumaForGM, traumaRow, traumaTaken } from '../../../shared/rules/trauma.js';
+import type { SculptResult, TherapyResult, TraumaResult } from '../../../shared/types/humanity.js';
 import { boosterTerms } from '../../../shared/netrunning/programEffects.js';
 import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
 import { isBurning } from '../../../shared/netrunning/rules.js';
@@ -59,7 +62,7 @@ import { buildAppliedModifiers, resolveSkillRoll, type ModifierContext } from '.
 import type { SkillRollResult } from '../rolls/modifierPipeline.js';
 import { buildSkillCatalogMap, isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill } from '../../../shared/rules/improvement.js';
 import { dedupNameKey } from '../../../shared/types/gamedata.js';
-import { isValidHumanity } from '../../../shared/rules/humanity.js';
+import { isValidHumanity, parseHumanityLoss } from '../../../shared/rules/humanity.js';
 import { combineTerms, sumModifiers } from '../../../shared/dice/modifiers.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -1112,9 +1115,19 @@ export class CombatService {
     return this.speedwareNow(campaignId, await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir));
   }
 
-  /** #556: the therapy since the GM last spoke, so it is told once. */
-  async therapyForGM(campaignId: string, since: string | undefined): Promise<ReturnType<typeof therapyForGM>> {
-    return therapyForGM((await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir)).therapy_done, since);
+  /** What happened to the character's body and mind since the GM last spoke, so each is told once: therapy (#556), an event and Bodysculpting (#557). */
+  async treatmentsForGM(campaignId: string, since: string | undefined) {
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    return {
+      therapy: therapyForGM(state.therapy_done, since),
+      trauma: traumaForGM(state.trauma_done, since),
+      bodysculpting: sculptForGM(state.bodysculpt_done, since),
+    };
+  }
+
+  /** #557: a request in which the player acts as the character is refused while the GM plays them (Core PDF p.233). */
+  assertPlayerControls(characterId: string | null): void {
+    if (this.inventoryService.isGmControlled(characterId)) throw new ConflictError(CONTROL_ERRORS.GM);
   }
 
   /** Switches the character's Speedware on (#548, Core PDF p.360) and says its name; every refusal is before any change. The Action is the caller's. */
@@ -1891,13 +1904,73 @@ export class CombatService {
         const { next } = this.hoursPass(campaignId, state, THERAPY_HOURS, { busy: true });
         result = { ...finish(), hours: THERAPY_HOURS };
         next.therapy_done = { kind: order.kind, by: order.by, success: result.success, at: new Date().toISOString() };
-        const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
-        const data = parseJsonObject(row?.data);
-        if (data && next.character) {
-          mirrorHumanity(data, next.character);
-          mirrorVitals(data, next.character);
-        }
+        this.mirrorRow(characterId, next);
         return next;
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+    return result!;
+  }
+
+  /** The stored Humanity, HP and what goes with them onto the world state (mutated), inside the write that changed the row. */
+  private mirrorRow(characterId: string, state: WorldState): void {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+    const data = parseJsonObject(row?.data);
+    if (!data || !state.character) return;
+    mirrorHumanity(data, state.character);
+    mirrorVitals(data, state.character);
+  }
+
+  /** #557: Bodysculpting in a campaign (Core PDF p.227-228): the hours of surgery pass, fewer when the Medtech's check fails. One write. */
+  async bodysculpt(campaignId: string, characterId: string, order: SculptOrder): Promise<SculptResult> {
+    await this.validateCampaign(campaignId);
+    let result: SculptResult | undefined;
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        if (this.campaignManager.getCampaignCharacterId(campaignId) !== characterId) throw new NotFoundError('Character');
+        this.assertPlayerControls(characterId);
+        this.assertTimeCanPass(campaignId, state);
+        this.settleShorted(campaignId, state, true);
+        const done = this.inventoryService.prepareBodysculpt(characterId, order)();
+        result = { ...done, hours: done.success ? SCULPT_HOURS : SCULPT_FAILED_HOURS };
+        const { next } = this.hoursPass(campaignId, state, result.hours, { busy: true });
+        next.bodysculpt_done = { type: done.type, by: done.by, success: done.success, change: done.change, lost: done.humanity?.rolled ?? 0, at: new Date().toISOString() };
+        this.mirrorRow(characterId, next);
+        return next;
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+    return result!;
+  }
+
+  /**
+   * #557: the Humanity Loss of an event the GM named in their newest message (Core PDF p.232). The message is read here, so a
+   * client can neither invent an event nor its dice; one message costs Humanity once, also when the session of a later one is gone.
+   */
+  async takeHumanityLoss(campaignId: string, messageId: string): Promise<TraumaResult> {
+    await this.validateCampaign(campaignId);
+    let result: TraumaResult | undefined;
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        if (characterId === null) throw new ConflictError(TRAUMA_ERRORS.NO_CHARACTER);
+        const message = this.db.getDatabase().prepare(`SELECT id, content, created_at FROM messages WHERE campaign_id = ? AND role = 'assistant'
+          ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(campaignId) as { id: string; content: string; created_at: string } | undefined;
+        if (message?.id !== messageId) throw new ConflictError(TRAUMA_ERRORS.NOT_NEWEST);
+        const event = readHumanityLossFence(message.content);
+        if (event === null) throw new ConflictError(TRAUMA_ERRORS.NO_EVENT);
+        if (traumaTaken(state.trauma_done, message)) throw new ConflictError(TRAUMA_ERRORS.TAKEN);
+        const row = traumaRow(this.gameDataService.getMedicalServices(), event);
+        const dice = row && parseHumanityLoss(row.humanity_loss)?.dice;
+        if (!row || !dice) throw new ConflictError(TRAUMA_ERRORS.NO_TABLE);
+        result = { character_id: characterId, event: row.name, ...this.inventoryService.loseHumanity(characterId, dice) };
+        state.trauma_done = { message_id: messageId, event: row.name, lost: result.rolled, humanity: result.after, at: new Date().toISOString() };
+        this.mirrorRow(characterId, state);
+        return this.validateAndWrite(state);
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
@@ -2243,6 +2316,8 @@ export class CombatService {
       effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
       cyberarm: this.hasCyberware(campaignId, state, 'Cyberarm'),
       shorted: inventoryCharacterId ? this.inventoryService.getShorted(inventoryCharacterId) : [],
+      gm_controlled: this.inventoryService.isGmControlled(inventoryCharacterId),
+      trauma_message_id: state.trauma_done?.message_id ?? null,
       weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId) : [],
     };
   }
