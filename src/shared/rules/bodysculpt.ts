@@ -5,6 +5,7 @@
 import { SCULPT_TYPES, type MedicalServiceRow, type SculptServiceRow, type SculptType } from '../types/gamedata.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { medtechFits } from './medtech.js';
 
 /** Who does it: the hospital or clinic the row names, or another Medtech of the group, who rolls. */
 export const SCULPT_BY = ['bought', 'medtech'] as const;
@@ -43,8 +44,7 @@ export const cleanChange = (text: string): string => capCodePoints(stripInvisibl
 /** What is wrong with an order whose shape is right; null when nothing is. */
 export function sculptOrderProblem(order: { type: SculptType; by: string; tech?: number; skill_level?: number; therapeutic?: boolean; change: string }): string | null {
   if (order.by === 'self') return SCULPT_ERRORS.SELF;
-  const inRange = (v: number | undefined, max: number): boolean => v !== undefined && Number.isInteger(v) && v >= 1 && v <= max;
-  if (order.by === 'medtech' && !(inRange(order.tech, 20) && inRange(order.skill_level, 10))) return SCULPT_ERRORS.MEDTECH;
+  if (order.by === 'medtech' && !medtechFits(order)) return SCULPT_ERRORS.MEDTECH;
   if (order.therapeutic && order.type !== 'exotic') return SCULPT_ERRORS.THERAPEUTIC;
   return cleanChange(order.change) === '' ? SCULPT_ERRORS.CHANGE : null;
 }

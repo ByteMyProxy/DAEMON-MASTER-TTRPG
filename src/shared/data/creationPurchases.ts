@@ -462,7 +462,10 @@ export function linkArmDecks(purchases: readonly ResolvedPurchase[]): ResolvedPu
     if (!isArmDeck(p)) return;
     const deck = free.shift();
     if (deck === undefined) {
-      out[i] = { ...p, equipped: 0, slot: null };
+      // #764: without the install marks, since its price still covers the first installation
+      const item = parsed(p.itemJson);
+      for (const key of ['active', 'location', 'installed_in']) delete item[key];
+      out[i] = { ...p, equipped: 0, slot: null, itemJson: JSON.stringify(item) };
       return;
     }
     const inArm = p.slot as Side;

@@ -97,7 +97,7 @@ export function pieceHlLabel(itemData: unknown, catalogHl: unknown): { hl: numbe
 
 export interface HlOptionView { amount: number; after: number; empAfter: number }
 
-export interface HlRollView extends HlOptionView {
+interface HlRollView extends HlOptionView {
   /** 'Humanity Loss 2d6: 3 + 4 = 7' */
   rollText: string;
   empBefore: number;

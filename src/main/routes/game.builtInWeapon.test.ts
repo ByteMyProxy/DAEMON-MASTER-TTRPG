@@ -1,7 +1,7 @@
 // #553: built-in guns with one round, popup ranged weapons and popup shields through the real app and SQLite
 // (Core PDF p.113, p.116, p.170, p.183, p.345-346, p.361-367). Invented [EXAMPLE] data.
 import { postInstall } from '../services/inventory/__fixtures__/installAverage.js';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import path from 'path';
 import { app, campaignManager, combatService, db, gameDataService, inventoryService, netrunningService } from '../server.js';
@@ -415,6 +415,30 @@ describe('a shield in a popup option', () => {
     await restore();
     expect(s.rows('armor')).toHaveLength(1);
     expect((await s.status()).shields).toMatchObject([{ held_in: 'Lid Arm', usable: true }]);
+  });
+
+  it('#764: a shield row too large to store is left out and blocks nothing; it comes once the row fits', async () => {
+    const s = await scene();
+    await s.put('Cyberarm', 'left');
+    const other = await s.put('Aim Lens');
+    const known = gameDataService.getItemByKey.bind(gameDataService);
+    const tin = known('armor:tin shield')!;
+    let shield: unknown = null; // the catalog does not list it yet
+    const spy = vi.spyOn(gameDataService, 'getItemByKey').mockImplementation((key) => (key === 'armor:tin shield' ? shield : known(key)) as never);
+    try {
+      await s.put('Lid Arm', 'left');
+      expect(s.rows('armor')).toHaveLength(0);
+      expect((await post('/api/sessions/snapshots', { campaign_id: s.id, name: 'old' })).status).toBeLessThan(300);
+      const snap = db.getDatabase().prepare('SELECT id FROM snapshots WHERE campaign_id = ?').get(s.id) as { id: string };
+      shield = { ...tin, item: { ...tin.item, description: 'x'.repeat(2000), notes: 'y'.repeat(1000), flavorText: 'z'.repeat(2000) } };
+      ok(await post('/api/game/pass-time', { campaign_id: s.id, hours: 1 }));
+      ok(await s.of(other, 'uninstall'));
+      ok(await post(`/api/sessions/snapshots/${s.id}/${snap.id}/restore`));
+      expect(s.rows('armor')).toHaveLength(0);
+      shield = tin;
+      ok(await post('/api/game/pass-time', { campaign_id: s.id, hours: 1 }));
+      expect(s.rows('armor').map((r) => r.item_name)).toEqual(['Tin Shield']);
+    } finally { spy.mockRestore(); }
   });
 
   it('a copy keeps shield and mark; the GM reads where it is; a catalog row never has the mark', async () => {

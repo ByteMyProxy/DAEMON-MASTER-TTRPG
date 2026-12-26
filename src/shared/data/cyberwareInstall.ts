@@ -102,9 +102,9 @@ interface CyberwareRules {
   attack_bonus?: AttackBonus;
   /** Derived (#551): the piece connects its user to a Smartgun. */
   smartgun?: true;
-  /** Derived (#552): the piece is a Melee Weapon itself. */
+  /** Derived (#552, #553): the piece is a Melee Weapon, or a gun of the catalog, itself. */
   cyberweapon?: Cyberweapon;
-  /** Derived (#552): the piece holds one owned item (a popup weapon, the vial of the fangs). */
+  /** Derived (#552): the piece holds one owned item (a popup weapon or shield, the round of a built-in gun, the vial of the fangs). */
   holds?: CyberwareHolds;
   /** Derived (#554): the places it adds for arms or eyes. */
   mount?: Mount;

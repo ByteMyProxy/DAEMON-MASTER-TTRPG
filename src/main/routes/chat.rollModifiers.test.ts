@@ -67,7 +67,7 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(prompt).toContain('[EXAMPLE] Cover');
   });
 
-  it('a term label with @, a newline or < is dropped while the roll and the other term remain', async () => {
+  it('a term label with @, a newline or < never reaches the GM; its value does (#764)', async () => {
     const { slice, prompt } = await send(roll([
       { source: 'manual', label: '[EXAMPLE] mail@host', value: -1 },
       { source: 'manual', label: '[EXAMPLE] line\nbreak', value: -1 },
@@ -75,9 +75,25 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
       SMOKE,
     ]));
     expect(slice.roll).toMatchObject({ label: '[EXAMPLE] Spot', total: 15 });
-    expect(slice.roll.modifiers).toEqual([SMOKE]);
+    const unnamed = { source: 'manual', label: 'Modifier', value: -1 };
+    expect(slice.roll.modifiers).toEqual([unnamed, unnamed, unnamed, SMOKE]);
     expect(prompt).not.toContain('mail@host');
     expect(prompt).not.toContain('<system>');
+  });
+
+  it('#764: every term reaches the GM whatever signs its name has', async () => {
+    const { slice } = await send(roll([
+      { source: 'cyberware', label: '[EXAMPLE] Shine\u00ae Cover', value: 2 },
+      { source: 'cyberware', label: '[EXAMPLE] <b>', value: 1 },
+      { source: 'situational', label: '[EXAMPLE] Drunk/tired', value: -2 },
+      { source: 'gm', label: '[EXAMPLE] a@b', value: -1 },
+    ]));
+    expect(slice.roll.modifiers).toEqual([
+      { source: 'gm', label: '[EXAMPLE] Shine Cover', value: 2 },
+      { source: 'gm', label: 'Modifier', value: 1 },
+      { source: 'situational', label: 'Modifier', value: -2 },
+      { source: 'gm', label: 'Modifier', value: -1 },
+    ]);
   });
 
   // Epic #478 review: a server-built applied list may hold 12 request terms plus provider terms.

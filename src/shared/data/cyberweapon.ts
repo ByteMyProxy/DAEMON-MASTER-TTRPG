@@ -16,9 +16,9 @@ import { isShield } from './shields.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 
 /** `damage`: the printed dice; absent when the text only names the class (`classWeapon` has them). */
-export interface MeleeCyberweapon { melee_class: MeleeClass; damage?: string; excellent?: true }
+interface MeleeCyberweapon { melee_class: MeleeClass; damage?: string; excellent?: true }
 /** #553: a gun of the catalog, by its name, with a single round in it. */
-export interface NamedCyberweapon { weapon: string }
+interface NamedCyberweapon { weapon: string }
 export type Cyberweapon = MeleeCyberweapon | NamedCyberweapon;
 export type CyberwareHolds = { what: 'melee'; classes: MeleeClass[] } | { what: 'vial'; names: string[] }
   | { what: 'ranged' } | { what: 'round'; weapon: string } | { what: 'shield'; name: string };

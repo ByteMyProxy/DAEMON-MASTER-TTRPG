@@ -136,7 +136,7 @@ export const HumanityTherapySchema = {
 };
 
 // #557: Bodysculpting (Core PDF p.227-228); `sculptOrderProblem` checks what belongs together.
-export const BodysculptSchema = {
+const BodysculptSchema = {
   type: 'object' as const,
   required: ['type', 'by', 'change'] as const,
   properties: {

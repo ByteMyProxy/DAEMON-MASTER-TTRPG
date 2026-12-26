@@ -51,6 +51,10 @@ describe('the HARVEST fence', () => {
     expect(readHarvestFence(fence({ cyberware: ['Eye', { name: 7 }, { name: '' }, { name: '__proto__' }, { name: 'a<b' }, { name: 'x'.repeat(201) }] }))).toBeNull();
     expect(readHarvestFence(fence({ cyberware: Array.from({ length: 9 }, (_, i) => ({ name: `Eye ${i}` })) }))).toHaveLength(6);
   });
+  it('#764: a name that grows when it is cleaned keeps to the limit, so its record can be stored', () => {
+    const [piece] = readHarvestFence(fence({ cyberware: [{ name: '\uFB03'.repeat(150) }] }))!; // one sign becomes three letters
+    expect(piece.name).toBe('ffi'.repeat(67).slice(0, 200));
+  });
   it('reads nothing from other text, and the first readable one wins', () => {
     for (const text of ['', '<!--HARVEST {"cyberware":[{"name":"x"}]}', fence([]), fence({ cyberware: {} }), fence(null), '<!--HARVEST x HARVEST-->']) expect(readHarvestFence(text)).toBeNull();
     expect(readHarvestFence(`<!--HARVEST x HARVEST-->${fence({ cyberware: [{ name: 'Eye' }] })}${fence({ cyberware: [{ name: 'Ear' }] })}`)).toEqual([{ name: 'Eye' }]);

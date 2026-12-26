@@ -7,6 +7,7 @@ import { getCyberware } from '@shared/data/GameDataLoader';
 import { comesOffFree, HARVEST_ERRORS, type HarvestPiece } from '@shared/rules/harvest';
 import { venueOf, type SurgeryOrder } from '@shared/rules/surgery';
 import type { HarvestResult } from '@shared/types/humanity';
+import { useGmControlled } from '../character/GmControl';
 import { SurgeonPicker } from '../character/SurgeonPicker';
 import { findCatalogByName } from '../character/create/compliance';
 import { harvestResultLine } from '../character/tabs/humanityView';
@@ -18,7 +19,7 @@ export function HarvestPanel({ campaignId, messageId, pieces, newest }: { campai
   // Before the status is read nobody knows what was taken; the server decides anyway
   const known = useCombatStore((s) => s.statusFor === campaignId && s.status !== null);
   const record = useCombatStore((s) => (s.statusFor === campaignId && s.status?.harvest?.message_id === messageId ? s.status.harvest : null));
-  const gmControlled = useCombatStore((s) => s.statusFor === campaignId && s.status?.gm_controlled === true);
+  const gmControlled = useGmControlled(campaignId);
   const character = useCampaignCharacter(campaignId)?.character ?? null;
   const lookup = useCyberwareLookup();
   const [busy, setBusy] = useState(false);

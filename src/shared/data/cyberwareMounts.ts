@@ -52,7 +52,7 @@ export function readMount(description: unknown): Mount | undefined {
   return sides.length > 0 ? { foundation, sides } : undefined;
 }
 
-export interface ExtraSlots { count: number; /** First word of the options it is for, lowercase. */ kind: string; free: boolean }
+interface ExtraSlots { count: number; /** First word of the options it is for, lowercase. */ kind: string; free: boolean }
 
 /** The Option Slots a piece adds to the foundation it is in, and whether it takes none itself. */
 export function readExtraSlots(description: unknown): ExtraSlots | undefined {

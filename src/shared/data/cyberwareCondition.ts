@@ -112,7 +112,7 @@ export function lostPartFoundation(injuryName: unknown): string | undefined {
   return typeof injuryName === 'string' && LOST_PARTS.has(canonicalCyberwareName(injuryName)) ? injuryEntry(injuryName)?.foundation : undefined;
 }
 
-export const REPLACEMENT_PARTS = ['cloned', 'medical_grade'] as const;
+const REPLACEMENT_PARTS = ['cloned', 'medical_grade'] as const;
 export type ReplacementPart = (typeof REPLACEMENT_PARTS)[number];
 /** What replaces a lost part. `bought`: paid for by itself (50eb) instead of being included in a hospital visit. */
 export interface PartReplacement { part: ReplacementPart; side?: 'left' | 'right'; bought: boolean }

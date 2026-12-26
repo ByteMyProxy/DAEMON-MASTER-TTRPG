@@ -202,17 +202,21 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         }
         // #468 (S1): named terms rebuilt entry by entry (<= MODIFIER_LIMITS.appliedCount, since a server-built applied
         // list adds provider terms to the 12 request terms; LABEL_RE, integer -10..10, a known source); a bad entry is
-        // dropped, never the roll. `expression` stays numeric (labels never enter it).
+        // dropped, never the roll. A name the prompt does not take becomes `Modifier` (#764).
+        // `expression` stays numeric (labels never enter it).
         const rawTerms = Object.hasOwn(r, 'modifiers') ? r['modifiers'] : undefined;
         if (Array.isArray(rawTerms)) {
           const terms: { source: string; label: string; value: number }[] = [];
           for (const t of rawTerms.slice(0, MODIFIER_LIMITS.appliedCount)) {
             if (typeof t !== 'object' || t === null || Array.isArray(t)) continue;
             const e = t as Record<string, unknown>;
-            const label = Object.hasOwn(e, 'label') ? e['label'] : undefined;
+            const named = Object.hasOwn(e, 'label') ? e['label'] : undefined;
             const value = Object.hasOwn(e, 'value') ? e['value'] : undefined;
             const source = ROLL_MODIFIER_SOURCES.find((s) => Object.hasOwn(e, 'source') && s === e['source']);
-            if (typeof label !== 'string' || !LABEL_RE.test(label) || source === undefined) continue;
+            if (typeof named !== 'string' || source === undefined) continue;
+            // #764: such a name costs the term its name, never its value
+            const plain = named.replace(/[®™©℠]/gu, '');
+            const label = LABEL_RE.test(plain) ? plain : 'Modifier';
             if (typeof value !== 'number' || !Number.isInteger(value)
               || value < MODIFIER_LIMITS.value[0] || value > MODIFIER_LIMITS.value[1]) continue;
             // #470/#471: server-derived sources (wound, quality, aimed, luck) are never taken from the client;

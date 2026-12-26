@@ -7,6 +7,7 @@ import type { CyberwareLookup, CyberwareState } from '../data/cyberwareInstall.j
 import { changesWithAnAction, isHlPaid } from '../data/quickChange.js';
 import { GM_GRANTED_KEY } from '../data/gmGrant.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { inRange, medtechFits } from './medtech.js';
 
 /** A hospital (the venue's fee, it works), another Medtech, or the character, who is one; both roll. */
 export const SURGERY_METHODS = ['hospital', 'medtech', 'self'] as const;
@@ -38,7 +39,7 @@ export interface SurgeryOrder {
 }
 
 /** `action`: changed with an Action (#546). `included`: bought and never installed, so its price covers it. `surgery`: everything else. */
-export type InstallNeed = 'action' | 'included' | 'surgery';
+type InstallNeed = 'action' | 'included' | 'surgery';
 
 export function installNeed(states: readonly CyberwareState[], id: string, itemData: unknown, lookup: CyberwareLookup): InstallNeed {
   if (changesWithAnAction(states, id, itemData, lookup)) return 'action';
@@ -54,12 +55,10 @@ export function venueOf(catalogItem: unknown, itemData: unknown): InstallVenue |
 export const installRow = (rows: readonly MedicalServiceRow[], venue: InstallVenue): InstallServiceRow | undefined =>
   rows.find((r): r is InstallServiceRow => r.kind === 'install' && r.venue === venue);
 
-const inRange = (v: number | undefined, max: number): boolean => v !== undefined && Number.isInteger(v) && v >= 1 && v <= max;
-
 /** What the rules have against this surgeon; null when nothing. `character`: the sheet, for its Role and rank. */
 export function surgeonProblem(order: SurgeryOrder, character: unknown): string | null {
   if (order.method === 'hospital') return null;
-  if (order.method === 'medtech') return inRange(order.tech, 20) && inRange(order.skill_level, 10) ? null : SURGERY_ERRORS.MEDTECH;
+  if (order.method === 'medtech') return medtechFits(order) ? null : SURGERY_ERRORS.MEDTECH;
   const sheet = asObject(character);
   if (ownValue(sheet, 'role') !== 'Medtech') return SURGERY_ERRORS.NOT_A_MEDTECH;
   const rank = ownValue(sheet, 'role_ability_rank');
