@@ -1,10 +1,11 @@
 import type { CombatResult } from '@shared/types/combat';
-import { defenseLogText, poolBreakdown, resistText } from '@/pages/combatHelpers';
+import { ammoText, defenseLogText, poolBreakdown, resistText } from '@/pages/combatHelpers';
 
 /** What the last attack did, die by die. */
 export function AttackOutcome({ result }: { result: CombatResult }) {
   const defense = defenseLogText(result);
   const resisted = resistText(result);
+  const ammo = ammoText(result);
   return (
     <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30" aria-live="polite">
       <div className={result.attack.hit ? 'text-neon-green font-semibold' : 'text-danger font-semibold'}>
@@ -21,6 +22,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
       {result.attack.weapon_jammed && (
         <div className="text-warning font-semibold">[WEAPON JAMMED]</div>
       )}
+      {ammo && <div>{ammo}</div>}
       {resisted && <div className="text-warning">{resisted}</div>}
       {result.damage && !resisted && (
         <>

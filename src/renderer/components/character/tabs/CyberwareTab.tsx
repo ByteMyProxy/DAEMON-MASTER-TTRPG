@@ -46,6 +46,7 @@ import { apiClient } from '@/lib/api';
 import { repairStartText } from '@/lib/repairText';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { useCombatStore } from '@/state/combatStore';
+import { useNetrunningStore } from '@/state/netrunningStore';
 import { parseJsonObject } from '@shared/utils/rawObject';
 import { LOOSE_ARM_ERRORS, changesWithAnAction, comesOffWhole, readLooseArm, wholeArm } from '@shared/data/quickChange';
 import {
@@ -1242,6 +1243,8 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                 key={s.id} state={s} items={items} disabled={!canAct}
                 onChange={(change, done) => void run(async () => {
                   await changeHolder(characterId, s.id, change);
+                  const dive = useNetrunningStore.getState();
+                  if (campaignId && dive.state?.active) await dive.fetchState(campaignId); // #553: loading a gun takes the Turn's Action
                   setNotice(done);
                   onCharacterChanged?.();
                 })}

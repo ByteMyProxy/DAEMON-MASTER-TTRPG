@@ -1,7 +1,7 @@
 // #552: reading cyberweapons and what an implant holds (Core PDF p.116, p.355, p.364-368). Invented [EXAMPLE] texts and dice.
 import { describe, it, expect } from 'vitest';
 import type { Weapon } from '../types/gamedata.js';
-import { classWeapon, coatedWith, fitsHolder, heldIn, readCyberweapon, readHolds } from './cyberweapon.js';
+import { classWeapon, coatedWith, fitsHolder, heldIn, loadsOf, readCyberweapon, readHolds } from './cyberweapon.js';
 import { makeCyberwareLookup } from './cyberwareInstall.js';
 
 const POPUP = 'Cyberarm Option A One-Handed Light, Medium, or Heavy Melee Weapon (any at all) is installed in the arm and folds away.';
@@ -36,14 +36,41 @@ describe('what an implant holds', () => {
 
   it('fits by category, class and hands', () => {
     const popup = readHolds(POPUP)!;
-    expect(fitsHolder(popup, 'weapons', { melee_class: 'heavy' })).toBe(true);
-    expect(fitsHolder(popup, 'weapons', { melee_class: 'medium', hands: 1 })).toBe(true);
-    for (const item of [{ melee_class: 'very_heavy' }, { melee_class: 'heavy', hands: 2 }, { type: 'ranged' }, {}]) expect(fitsHolder(popup, 'weapons', item)).toBe(false);
-    expect(fitsHolder(popup, 'gear', { melee_class: 'heavy' })).toBe(false);
+    expect(fitsHolder(popup, 'weapons', { melee_class: 'heavy' }, {}, [])).toBe(true);
+    expect(fitsHolder(popup, 'weapons', { melee_class: 'medium', hands: 1 }, {}, [])).toBe(true);
+    for (const item of [{ melee_class: 'very_heavy' }, { melee_class: 'heavy', hands: 2 }, { type: 'ranged' }, {}]) expect(fitsHolder(popup, 'weapons', item, {}, [])).toBe(false);
+    expect(fitsHolder(popup, 'gear', { melee_class: 'heavy' }, {}, [])).toBe(false);
     const fangs = readHolds(FANGS)!;
-    expect(fitsHolder(fangs, 'gear', { name: 'vial of bramble' })).toBe(true);
-    expect(fitsHolder(fangs, 'gear', { name: 'Vial of Water' })).toBe(false);
-    expect(fitsHolder(fangs, 'weapons', { name: 'Vial of Bramble' })).toBe(false);
+    expect(fitsHolder(fangs, 'gear', { name: 'vial of bramble' }, {}, [])).toBe(true);
+    expect(fitsHolder(fangs, 'gear', { name: 'Vial of Water' }, {}, [])).toBe(false);
+    expect(fitsHolder(fangs, 'weapons', { name: 'Vial of Bramble' }, {}, [])).toBe(false);
+  });
+
+  it('reads guns with one round, guns and shields of the owner (#553)', () => {
+    const [eye, launcher] = ['An eye. Blinker Exotic Weapon, with only a single shot in the clip, hidden.', 'Cyberarm Option. A One-Handed Mud Thrower with only a single grenade in its magazine is there.'];
+    expect([readCyberweapon(eye), readHolds(eye)]).toEqual([{ weapon: 'Blinker' }, { what: 'round', weapon: 'Blinker' }]);
+    expect([readCyberweapon(launcher), readHolds(launcher)]).toEqual([{ weapon: 'Mud Thrower' }, { what: 'round', weapon: 'Mud Thrower' }]);
+    expect(readHolds('A One-Handed Ranged Weapon (any) you bring is permanently installed into the arm.')).toEqual({ what: 'ranged' });
+    expect(readHolds('Cyberarm Option. A Tin Shield which is concealed while folded.')).toEqual({ what: 'shield', name: 'Tin Shield' });
+    for (const text of ['A Blinker with two shots in the clip.', 'You see a single shot in the clip.', 'It hides a Ranged Weapon.', 'A Tin Shield is sold apart.']) {
+      expect([readCyberweapon(text), readHolds(text)], text).toEqual([undefined, undefined]);
+    }
+  });
+
+  it('a gun takes what its own text says it fires, a sleeve a one-handed gun, a shield option its shield', () => {
+    const blinker = { name: 'Blinker', ammo_type: 'bullet', description: 'A pistol that fires Non-Basic Arrows.' } as Weapon;
+    expect(loadsOf(blinker)).toEqual({ type: 'arrow', nonBasic: true });
+    expect(loadsOf({ ...blinker, description: '[EXAMPLE]' })).toEqual({ type: 'bullet', nonBasic: false });
+    expect(loadsOf(undefined)).toBeNull();
+    const fits = (name: string, bought: string, weapons = [blinker], types = ['arrow', 'bullet']) =>
+      fitsHolder({ what: 'round', weapon: 'Blinker' }, 'ammunition', { name, compatible_ammo_types: types }, { ammo_type: bought }, weapons);
+    expect([fits('Biting', 'arrow'), fits('Biting', 'bullet'), fits('Basic Ammunition', 'arrow'), fits('Biting', 'arrow', []), fits('Biting', 'arrow', [blinker], ['bullet'])])
+      .toEqual([true, false, false, false, false]);
+    const sleeve = (item: object) => fitsHolder({ what: 'ranged' }, 'weapons', item as never, {}, []);
+    expect([sleeve({ type: 'ranged', skill: 'Handgun', hands: 1 }), sleeve({ type: 'ranged', skill: 'Handgun', hands: 2 }), sleeve({ type: 'ranged', skill: 'Handgun' }), sleeve({ type: 'melee', hands: 1 })])
+      .toEqual([true, false, false, false]);
+    const lid = (item: object) => fitsHolder({ what: 'shield', name: 'Tin Shield' }, 'armor', item as never, {}, []);
+    expect([lid({ name: 'tin shield', hp: 5 }), lid({ name: 'Wood Shield', hp: 5 }), lid({ name: 'Tin Shield', sp: 5 })]).toEqual([true, false, false]);
   });
 
   it('is on the rules of the piece', () => {

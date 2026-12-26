@@ -65,12 +65,16 @@ export function ammoUnitSummary(row: Record<string, unknown>): string {
   return parts.join('; ');
 }
 
+/** Rounds in one stored lot: 1-10. An opened lot (#553) holds fewer than it was bought with. */
+export const isLotRounds = (rounds: unknown): rounds is number =>
+  typeof rounds === 'number' && Number.isInteger(rounds) && rounds >= 1 && rounds <= AMMO_LOT_SIZE;
+
 /** "30 rounds, bullet" for an ammo inventory row; null without a valid rounds_per_unit or quantity. */
 export function ammoHoldingText(itemData: unknown, quantity: unknown): string | null {
   if (typeof itemData !== 'object' || itemData === null || Array.isArray(itemData)) return null;
   const data = itemData as Record<string, unknown>;
   const rounds = Object.hasOwn(data, 'rounds_per_unit') ? data.rounds_per_unit : undefined;
-  if (rounds !== 1 && rounds !== AMMO_LOT_SIZE) return null;
+  if (!isLotRounds(rounds)) return null;
   if (typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity < 1) return null;
   const total = rounds * quantity;
   const noun = total === 1 ? 'round' : 'rounds';

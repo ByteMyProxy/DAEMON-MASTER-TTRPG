@@ -3446,6 +3446,25 @@ Every File and Control Node needs a reason to exist in this place.`;
     return answer;
   }
 
+  /** #553: loading or unloading a built-in gun is the Turn's Action (Core PDF p.170), in or out of a run; none when `act` is refused. */
+  async reload<T>(campaignId: string, act: () => T): Promise<T> {
+    await this.validateCampaign(campaignId);
+    let answer: { result: T } | undefined;
+    await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (stored) => this.db.getDatabase().transaction(() => {
+        const state = { ...stored, ...this.takeOwnMeatAction(campaignId, stored) };
+        answer = { result: act() };
+        if (state.netrun_state?.active) state.netrun_state = NetrunningService.meatTaken(this.getNetrun(state), 'RELOAD: a cyberweapon (Meat Action)');
+        return this.validateAndWrite(state);
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    ));
+    if (!answer) throw new Error('Failed to reload');
+    return answer.result;
+  }
+
   /**
    * #546: cyberware that goes in or out with an Action (Core PDF p.360, p.366: a chip, a Cyberarm on a Quick Change Mount).
    * In combat it takes the Turn's Action, unless `act` is refused or `takesAnAction` says it is none after all; never in a run.

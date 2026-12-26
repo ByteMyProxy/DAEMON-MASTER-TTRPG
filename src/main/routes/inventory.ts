@@ -164,7 +164,7 @@ router.post('/:characterId/cyberware/:inventoryId/chip-skill', (req: Request, re
   } catch (error) { next(error); }
 });
 
-/** #552: the owned item goes into the implant (`hold`) or comes out of it (`release`), outside a fight and a run. */
+/** #552, #553: the owned item goes into the implant (`hold`) or comes out of it (`release`): a round with an Action, all else outside a fight and a run. */
 for (const change of ['hold', 'release'] as const) {
   router.post(`/:characterId/cyberware/:inventoryId/${change}`, async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -173,10 +173,16 @@ for (const change of ['hold', 'release'] as const) {
       if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
       const { item_id } = (req.body ?? {}) as { item_id: string };
       if (!validateHeldItem(req.body) || !isValidUUID(item_id)) throw new ValidationError(CYBERWEAPON_ERRORS.INVALID);
-      const { combatService, inventoryService } = (req as ServiceRequest).services;
+      const { combatService, inventoryService, netrunningService } = (req as ServiceRequest).services;
+      const act = () => inventoryService[change === 'hold' ? 'holdItem' : 'releaseItem'](characterId, inventoryId, item_id);
+      const campaignId = inventoryService.campaignOf(characterId);
+      if (inventoryService.isLoadable(characterId, inventoryId)) {
+        res.json(campaignId === null ? act() : await netrunningService.reload(campaignId, act));
+        return;
+      }
       // Last await before the write: a fight or run that starts meanwhile is seen.
       await combatService.assertNoFightOrRun(characterId);
-      res.json(change === 'hold' ? inventoryService.holdItem(characterId, inventoryId, item_id) : inventoryService.releaseItem(characterId, inventoryId, item_id));
+      res.json(act());
     } catch (error) { next(error); }
   });
 }

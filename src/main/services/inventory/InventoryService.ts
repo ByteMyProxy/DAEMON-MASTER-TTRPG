@@ -5,7 +5,7 @@ import { attackGear, type AttackGear } from '../../../shared/data/attackGear.js'
 import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
 import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
 import {
-  COATED_KEY, CYBERWEAPON_ERRORS, IN_CYBERWARE_KEY, classWeapon, coatedWith, fitsHolder, heldIn, type Cyberweapon,
+  CAME_WITH_KEY, COATED_KEY, CYBERWEAPON_ERRORS, IN_CYBERWARE_KEY, classWeapon, coatedWith, fitsHolder, heldIn, namedWeapon, type Cyberweapon, type CyberwareHolds,
 } from '../../../shared/data/cyberweapon.js';
 import { skillBonusViews, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
@@ -13,7 +13,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
-import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase } from '../../../shared/data/ammoUnit.js';
+import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, isLotRounds } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import {
   cashPaid, creationBudget, creationCharge, creationTotals, exceedsCreationBudget, installedHumanityLoss, kitMissing, linkArmDecks, loadDeck,
@@ -116,6 +116,8 @@ function assertItemDataCap(json: string): void {
     throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
   }
 }
+
+const cameWith = (itemData: string): boolean => ownValue(parseJsonObject(itemData), CAME_WITH_KEY) === true;
 
 /** item_data without one key; every other key is kept. */
 function withoutKey(itemData: string, key: string): string {
@@ -516,7 +518,18 @@ export class InventoryService {
         throw new ValidationError('Uninstall cyberware before selling');
       }
       if (this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
-      if (this.heldBy(characterId, item.id)) throw new ValidationError(CYBERWEAPON_ERRORS.HOLDS);
+      // #553: an option that brought its own shield goes with a shield in it, or a bought and sold one would leave a free shield
+      const inside = this.heldBy(characterId, item.id);
+      const withShield = item.item_category === 'cyberware' && cameWith(item.item_data);
+      if (withShield && !inside) throw new ValidationError(CYBERWEAPON_ERRORS.SHIELD_GONE);
+      if (inside && !withShield) throw new ValidationError(CYBERWEAPON_ERRORS.HOLDS);
+      if (inside) {
+        // One the player paid for stays theirs when the option's own is at hand
+        const own = inside.purchase_price === null ? undefined : this.getInventory(characterId)
+          .find((r) => r.item_key === inside.item_key && r.purchase_price === null && !this.holderOf(characterId, r));
+        if (own) this.setItemData(characterId, inside.id, withoutKey(inside.item_data, IN_CYBERWARE_KEY));
+        this.deleteRow(characterId, (own ?? inside).id);
+      }
       // #546: a Cyberarm that is off is sold with nothing in it; its pieces are not sold out of it
       const link = this.looseArmOf(characterId, item);
       if (link && link.arm !== item.id) throw new ValidationError(item.item_category === 'programs' ? DECK_ERRORS.ARM_SALE : LOOSE_ARM_ERRORS.PIECE);
@@ -584,7 +597,11 @@ export class InventoryService {
     if (item.item_category === 'weapon-attachments') {
       throw new ValidationError(ATTACHMENT_ERRORS.EQUIP);
     }
-    if (equipped && this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
+    const holder = equipped ? this.holderOf(characterId, item) : undefined;
+    if (holder && !shieldRow) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
+    // #553 (Core PDF p.366): a Popup Shield comes out while its option works and it has HP left
+    if (holder && !this.worksNow(characterId, holder.id)) throw new ConflictError(CYBERWEAPON_ERRORS.NOT_WORKING);
+    if (holder && shieldRowHp(item)!.destroyed) throw new ConflictError(CYBERWEAPON_ERRORS.NO_SHIELD_HP);
     // #567: what is on a cyberdeck is written only by installProgram/uninstallProgram; a deck itself can be equipped
     if (item.item_category === 'programs' && (equipped || installOf(item)) && !this.isDeckRow(item)) {
       throw new ValidationError(DECK_ERRORS.USE_THE_TAB);
@@ -944,9 +961,105 @@ export class InventoryService {
     return this.getInventory(characterId).find((r) => heldIn(r.item_data) === holderId);
   }
 
+  private fits(holds: CyberwareHolds, item: InventoryItem): boolean {
+    const hit = this.gameDataService.getItemByKey(item.item_key);
+    return hit !== undefined && hit !== null
+      && fitsHolder(holds, hit.catalogCategory, hit.item, parseJsonObject(item.item_data), this.gameDataService.getAll().weapons as Weapon[]);
+  }
+
+  /** The loose rounds that fit a built-in gun, the first row of each ammunition. */
+  private loadsFor(characterId: string, holds: CyberwareHolds): { item_id: string; name: string }[] {
+    const byKey = new Map<string, InventoryItem>();
+    for (const row of this.getInventory(characterId)) {
+      if (row.item_category === 'ammunition' && !byKey.has(row.item_key) && this.fits(holds, row) && !this.holderOf(characterId, row)) byKey.set(row.item_key, row);
+    }
+    return [...byKey.values()].map((row) => ({ item_id: row.id, name: InventoryService.weaponName(row.item_name) }));
+  }
+
+  /** The round in a built-in gun; anything else that is linked to it is none, and is never used up. */
+  private roundIn(characterId: string, holderId: string): InventoryItem | undefined {
+    const row = this.heldBy(characterId, holderId);
+    return row?.item_category === 'ammunition' ? row : undefined;
+  }
+
+  private worksNow(characterId: string, holderId: string): boolean {
+    const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
+    return state?.working === true && !state.medicalGrade;
+  }
+
+  private deleteRow(characterId: string, id: string): void {
+    this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(id, characterId);
+  }
+
+  /** Whether an implant in the body is a gun with a single round: loading and unloading it is an Action (#553, Core PDF p.170). */
+  isLoadable(characterId: string, holderId: string): boolean {
+    const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
+    return state?.installed === true && state.rules.holds?.what === 'round';
+  }
+
   /**
-   * Puts an owned weapon into a popup option, or a vial into the fangs (Core PDF p.116, p.364, p.368). What the item is, its
-   * catalog row says. Synchronous, one transaction.
+   * Leaves one round in the ammunition row (#553): the rest of its lot becomes a row of its own, and so do the other lots. The
+   * price is shared, so all of it sells for what it cost.
+   */
+  private takeRound(characterId: string, row: InventoryItem): void {
+    const data = parseJsonObject(row.item_data);
+    const rounds = ownValue(data, 'rounds_per_unit');
+    if (!isLotRounds(rounds)) throw new ValidationError(CYBERWEAPON_ERRORS.WRONG_ITEM);
+    this.splitStack(characterId, row);
+    if (rounds === 1) return;
+    const price = row.purchase_price === null ? null : Math.floor(row.purchase_price / rounds);
+    this.db.getDatabase().prepare(`
+      INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      SELECT ?, character_id, item_key, item_name, item_category, ?, 1, purchase_price - ?, acquired_at, 0, NULL
+      FROM character_inventory WHERE id = ? AND character_id = ?
+    `).run(uuidv4(), JSON.stringify({ ...data, rounds_per_unit: rounds - 1 }), price, row.id, characterId);
+    this.db.getDatabase().prepare('UPDATE character_inventory SET purchase_price = ? WHERE id = ? AND character_id = ?').run(price, row.id, characterId);
+  }
+
+  /**
+   * #553: gives an installed Popup Shield the shield it comes with, once (into the option, or loose when the player already put
+   * one in), and folds away every held shield whose option does not work. Idempotent; runs inside the caller's transaction.
+   */
+  private settleShields(characterId: string): void {
+    const states = this.cyberwareStates(characterId);
+    for (const { id, installed, rules: { holds } } of states) {
+      if (holds?.what !== 'shield' || !installed) continue;
+      const option = this.ownedCyberwareRow(characterId, id);
+      const key = `armor:${holds.name.toLowerCase()}`;
+      const hit = this.gameDataService.getItemByKey(key);
+      if (cameWith(option.item_data) || !hit || !isShield(hit.item)) continue;
+      const [shield] = this.insertLines(characterId, [{ ...catalogLine(key, hit, 1), price: null }], new Date(this.now()).toISOString());
+      if (!this.heldBy(characterId, id)) this.setItemData(characterId, shield.id, { ...parseJsonObject(shield.item_data), [IN_CYBERWARE_KEY]: id });
+      this.setItemData(characterId, id, { ...parseJsonObject(option.item_data), [CAME_WITH_KEY]: true });
+    }
+    for (const row of this.getInventory(characterId)) {
+      if (row.item_category !== 'armor' || row.equipped !== 1) continue;
+      const holder = states.find((s) => s.id === heldIn(row.item_data));
+      if (holder && !holder.working) this.fold(characterId, row.id);
+    }
+  }
+
+  private fold(characterId: string, id: string): void {
+    this.db.getDatabase().prepare('UPDATE character_inventory SET equipped = 0, slot = NULL WHERE id = ? AND character_id = ?').run(id, characterId);
+  }
+
+  /** `settleShields` after a snapshot restore. */
+  supplyShields(characterId: string): void {
+    this.db.getDatabase().transaction(() => this.settleShields(characterId))();
+  }
+
+  /** At the start, for every character: options installed before #553 have no shield yet. One that fails is skipped. */
+  supplyAllShields(): void {
+    const ids = this.db.getDatabase()
+      .prepare(`SELECT DISTINCT character_id AS id FROM character_inventory WHERE item_category = 'cyberware' AND equipped = 1`).all() as { id: string }[];
+    for (const { id } of ids) {
+      try { this.supplyShields(id); } catch { console.warn('[inventory] Popup Shield check failed for one character'); }
+    }
+  }
+
+  /**
+   * Puts an owned weapon or shield into a popup option, a round into a built-in gun, or a vial into the fangs (Core PDF p.113,
+   * p.116, p.361-368). What the item is, its catalog row says. A round replaces the one inside. Synchronous, one transaction.
    */
   holdItem(characterId: string, holderId: string, itemId: string): { items: InventoryItem[] } {
     return this.db.getDatabase().transaction(() => {
@@ -954,14 +1067,19 @@ export class InventoryService {
       const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
       if (!state?.rules.holds) throw new ValidationError(CYBERWEAPON_ERRORS.NOT_A_HOLDER);
       if (state.destroyed) throw new ValidationError(CYBERWEAPON_ERRORS.BROKEN);
-      if (this.heldBy(characterId, holderId)) throw new ConflictError(CYBERWEAPON_ERRORS.FULL);
+      const inside = this.heldBy(characterId, holderId);
+      const round = state.rules.holds.what === 'round';
+      if (inside && !round) throw new ConflictError(CYBERWEAPON_ERRORS.FULL);
       const item = this.ownRow(characterId, itemId);
       if (this.holderOf(characterId, item)) throw new ConflictError(CYBERWEAPON_ERRORS.HELD);
-      const hit = this.gameDataService.getItemByKey(item.item_key);
-      if (!hit || !fitsHolder(state.rules.holds, hit.catalogCategory, hit.item)) throw new ValidationError(CYBERWEAPON_ERRORS.WRONG_ITEM);
-      const itemJson = JSON.stringify({ ...parseJsonObject(item.item_data), [IN_CYBERWARE_KEY]: holderId });
+      if (!this.fits(state.rules.holds, item)) {
+        throw new ValidationError(CYBERWEAPON_ERRORS.WRONG_ITEM);
+      }
+      const itemJson = JSON.stringify({ ...parseJsonObject(item.item_data), ...(round ? { rounds_per_unit: 1 } : {}), [IN_CYBERWARE_KEY]: holderId });
       assertItemDataCap(itemJson);
-      this.splitStack(characterId, item, item.equipped);
+      if (inside) this.setItemData(characterId, inside.id, withoutKey(inside.item_data, IN_CYBERWARE_KEY));
+      if (round) this.takeRound(characterId, item);
+      else this.splitStack(characterId, item, item.equipped);
       this.db.getDatabase().prepare('UPDATE character_inventory SET equipped = 0, slot = NULL, item_data = ? WHERE id = ? AND character_id = ?')
         .run(itemJson, item.id, characterId);
       return { items: this.getInventory(characterId) };
@@ -970,10 +1088,14 @@ export class InventoryService {
 
   releaseItem(characterId: string, holderId: string, itemId: string): { items: InventoryItem[] } {
     return this.db.getDatabase().transaction(() => {
-      this.ownedCyberwareRow(characterId, holderId);
+      const holder = this.ownedCyberwareRow(characterId, holderId);
       const item = this.ownRow(characterId, itemId);
       if (heldIn(item.item_data) !== holderId) throw new NotFoundError('Inventory item');
+      // #553 (Core PDF p.366): a ranged weapon is built in; an arm that is off still has its options in it
+      const builtIn = this.cyberwareStates(characterId).find((s) => s.id === holderId)?.rules.holds?.what === 'ranged';
+      if (builtIn && (holder.equipped === 1 || this.looseArmOf(characterId, holder))) throw new ConflictError(CYBERWEAPON_ERRORS.FIXED);
       this.setItemData(characterId, itemId, withoutKey(item.item_data, IN_CYBERWARE_KEY));
+      this.fold(characterId, itemId);
       return { items: this.getInventory(characterId) };
     })();
   }
@@ -994,7 +1116,7 @@ export class InventoryService {
       const itemJson = JSON.stringify({ ...parseJsonObject(holder.item_data), [COATED_KEY]: InventoryService.weaponName(vial.item_name) });
       assertItemDataCap(itemJson);
       this.setItemData(characterId, holderId, itemJson);
-      this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(vial.id, characterId);
+      this.deleteRow(characterId, vial.id);
       return { items: this.getInventory(characterId) };
     })();
   }
@@ -1024,6 +1146,7 @@ export class InventoryService {
   private withVitals<T>(characterId: string, change: () => T): T {
     const before = this.storedVitals(characterId)?.vitals;
     const result = change();
+    this.settleShields(characterId);
     const after = this.storedVitals(characterId);
     if (!before || !after) return result;
     const { data, vitals } = after;
@@ -1482,8 +1605,14 @@ export class InventoryService {
 
   /** Owned shields with their HP, newest first. */
   getShields(characterId: string): ShieldSummary[] {
-    return this.shieldRows(characterId).map(({ row, hp }) => (
-      { inventory_id: row.id, name: row.item_name, current: hp.current, max: hp.max, equipped: row.equipped === 1 }));
+    const states = new Map(this.cyberwareStates(characterId).map((s) => [s.id, s]));
+    return this.shieldRows(characterId).map(({ row, hp }) => {
+      const holder = states.get(heldIn(row.item_data) ?? '');
+      return {
+        inventory_id: row.id, name: row.item_name, current: hp.current, max: hp.max, equipped: row.equipped === 1,
+        ...(holder ? { held_in: InventoryService.weaponName(holder.name), usable: holder.working && !hp.destroyed } : {}),
+      };
+    });
   }
 
   // ── Item repair (#495) ─────────────────────────────────────────────────────
@@ -1724,7 +1853,12 @@ export class InventoryService {
   }
 
   /** A cyberweapon as its text prints it; its dice may be those of its class. Nothing of it is read from item_data. */
-  private cyberweaponFacts({ damage, melee_class, excellent }: Cyberweapon): WeaponRowFacts {
+  private cyberweaponFacts(piece: Cyberweapon): WeaponRowFacts {
+    if ('weapon' in piece) { // #553: the catalog's weapon of that name
+      const gun = namedWeapon(this.gameDataService.getAll().weapons as Weapon[], piece.weapon);
+      return gun ? weaponRowFacts({}, gun as unknown as Record<string, unknown>) : { quality: 'standard', kind: 'ranged', damage_missing: true };
+    }
+    const { damage, melee_class, excellent } = piece;
     const dice = damage ?? classWeapon(this.gameDataService.getAll().weapons as Weapon[], melee_class)?.damage.trim().toLowerCase();
     return { quality: excellent ? 'excellent' : 'standard', kind: 'melee', skill: 'Melee Weapon', ...(dice === undefined ? { damage_missing: true } : { damage: dice }) };
   }
@@ -1734,7 +1868,7 @@ export class InventoryService {
    * quantity >= 1, else 404 `Inventory item`; not equipped, or its implant is not working -> 409. Returns the row, its facts and whether it is jammed (the caller
    * refuses a jammed weapon). Synchronous: the attack unit re-reads through it.
    */
-  attackWeapon(characterId: string, inventoryId: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null } {
+  attackWeapon(characterId: string, inventoryId: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null } {
     const row = this.db.getDatabase()
       .prepare(`SELECT * FROM character_inventory WHERE id = ? AND character_id = ?
                 AND item_category IN ('weapon', 'weapons', 'cyberware') AND quantity >= 1`)
@@ -1745,9 +1879,18 @@ export class InventoryService {
       const state = this.cyberwareStates(characterId).find((s) => s.id === implant.id);
       if (implant === row && !state?.rules.cyberweapon) throw new NotFoundError('Inventory item');
       if (!state?.working || state.medicalGrade) throw new ConflictError(WEAPON_ERRORS.NOT_WORKING);
-      if (implant === row) return { row, facts: this.cyberweaponFacts(state.rules.cyberweapon!), jammed: false, coat: coatedWith(row.item_data) };
+      if (implant === row) {
+        const round = this.isLoadable(characterId, row.id) ? this.roundIn(characterId, row.id) : null;
+        if (round === undefined) throw new ConflictError(WEAPON_ERRORS.EMPTY);
+        return { row, facts: this.cyberweaponFacts(state.rules.cyberweapon!), jammed: false, coat: coatedWith(row.item_data), round };
+      }
     } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
-    return { row, facts: this.weaponFacts(row), jammed: InventoryService.isJammed(row.item_data), coat: null };
+    return { row, facts: this.weaponFacts(row), jammed: InventoryService.isJammed(row.item_data), coat: null, round: null };
+  }
+
+  /** The round of a built-in gun is fired (#553). Inside the attack unit. */
+  useRound(characterId: string, round: InventoryItem): void {
+    this.deleteRow(characterId, round.id);
   }
 
   /** True when the row's item_data with `jammed: true` stays within the 4 KB cap. */
@@ -1807,7 +1950,8 @@ export class InventoryService {
     })();
   }
 
-  private static weaponName(name: string): string {
+  /** An item name as the app shows it: cleaned and capped. */
+  static weaponName(name: string): string {
     return capCodePoints(stripInvisible(name).trim(), MAX_WEAPON_NAME).trim();
   }
 
@@ -1833,6 +1977,7 @@ export class InventoryService {
       const facts = own ? this.cyberweaponFacts(implant!.rules.cyberweapon!) : this.weaponFacts(row);
       const where = [own ? null : implant?.name, implant?.side].filter(Boolean).join(', ');
       const coat = own ? coatedWith(row.item_data) : null;
+      const round = own && implant!.rules.holds?.what === 'round' ? this.roundIn(characterId, row.id) ?? null : undefined;
       const out: InventoryWeaponStatus = {
         inventory_id: row.id,
         name: InventoryService.weaponName(row.item_name) + (where ? ` (${InventoryService.weaponName(where)})` : ''),
@@ -1842,6 +1987,7 @@ export class InventoryService {
         quantity: row.quantity,
         ...(implant ? { cyberweapon: true as const } : {}),
         ...(coat !== null ? { coated_with: coat } : {}),
+        ...(round ? { loaded: InventoryService.weaponName(round.item_name) } : round === null ? { empty: true as const, loads: this.loadsFor(characterId, implant!.rules.holds!) } : {}),
       };
       if (facts.damage !== undefined) out.damage = facts.damage;
       if (facts.damage_missing) out.damage_missing = true;
@@ -2020,6 +2166,7 @@ export class InventoryService {
         const itemJson = p.onDeck === undefined ? p.itemJson : deckData(p.itemJson, { installed_on: ids[p.onDeck] });
         insert.run(ids[i], characterId, p.key, p.name, p.category, itemJson, p.quantity, storedPrice, now, p.equipped, p.slot);
       }
+      this.settleShields(characterId);
 
       // Record a seed transaction
       this.db.getDatabase().prepare(`

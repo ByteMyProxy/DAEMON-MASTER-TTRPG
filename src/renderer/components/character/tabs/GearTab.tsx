@@ -334,9 +334,8 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
               ×{item.quantity}{holding !== null && ` (${holding})`}
             </span>
           )}
-          {holder !== null ? (
-            <span className="text-[10px] text-text-muted font-mono px-1">In {holder}</span>
-          ) : isCyberware ? (
+          {holder !== null && <span className="text-[10px] text-text-muted font-mono px-1">In {holder}</span>}
+          {holder !== null && !isShieldItem ? null : isCyberware ? (
             <Button
               variant="ghost"
               size="sm"

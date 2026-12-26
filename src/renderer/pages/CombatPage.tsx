@@ -8,7 +8,8 @@ import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { timePassed, useCampaignCharacter } from '@/lib/campaignCharacter';
 import { repairDoneText } from '@/lib/repairText';
-import { useInventoryStore } from '@/state/inventoryStore';
+import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
+import { LoadGun } from '@/components/combat/LoadGun';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -57,7 +58,7 @@ import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
   ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackBonusLine, attackKindOptions,
-  attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
+  ammoText, attackStatName, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
   npcAttackLine, npcWeaponFor, readDistance, replacedText, replacementBody, rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
@@ -265,6 +266,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
   // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
   const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcWeaponFor(attacker, activeKind)?.jammed === true;
+  const empty = isPlayerAttacker && !usesBody && invWeapon?.empty === true; // #553
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
@@ -324,7 +326,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   };
 
   const handleAttack = async () => {
-    if (!attacker || !target || missingWeapon || jammed || noDamage) return;
+    if (!attacker || !target || missingWeapon || jammed || empty || noDamage) return;
     if (needsSkillChoice && chosenSkill === '') return;
     let parsedDv: number | undefined;
     if (activeKind === 'ranged') {
@@ -363,11 +365,13 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       const atk = result.attack;
       const defense = defenseLogText(result);
       const resisted = resistText(result);
+      const ammo = ammoText(result);
       setLastResult(
         result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${defense ? `; ${defense}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await onAttacked();
+      if (result.ammo) await refreshInventoryOf(status?.inventory_character_id); // the round is gone
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Attack failed');
       // A refusal (e.g. a jam or an unequip elsewhere) may mean the weapon list changed
@@ -535,6 +539,12 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           <p className="text-warning text-sm" role="status">This weapon has no damage dice in the catalog, so it cannot attack.</p>
         )}
 
+        {empty && invWeapon && status?.inventory_character_id && (
+          <LoadGun
+            key={invWeapon.inventory_id} campaignId={campaignId} characterId={status.inventory_character_id} gun={invWeapon}
+            onLoaded={async () => { await onAttacked(); await refreshInventoryOf(status.inventory_character_id); }}
+          />
+        )}
         {jammed && (
           <div className="flex items-center justify-between gap-2 text-sm">
             <span className="text-warning" role="status">Weapon jammed: clearing it takes an Action.</span>
@@ -542,7 +552,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           </div>
         )}
 
-        <Button onClick={handleAttack} disabled={loading || !attacker || !target || missingWeapon || jammed || noDamage || (needsSkillChoice && chosenSkill === '')} className="w-full">
+        <Button onClick={handleAttack} disabled={loading || !attacker || !target || missingWeapon || jammed || empty || noDamage || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
         </Button>
 
@@ -838,14 +848,14 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
           <CardContent className="p-4 space-y-2">
             {shields.map((s) => (
               <div key={s.inventory_id} className="flex items-center gap-2 text-sm">
-                <span className="flex-1 truncate">{s.name}</span>
+                <span className="flex-1 truncate">{s.name}{s.held_in && !s.equipped ? ` (folded into the ${s.held_in})` : ''}</span>
                 <span className={`font-mono text-xs ${s.current === 0 ? 'text-danger' : 'text-muted-foreground'}`}>
                   HP {s.current}/{s.max}{s.current === 0 ? ' destroyed' : ''}
                 </span>
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={shieldBusy}
+                  disabled={shieldBusy || (!s.equipped && s.usable === false)}
                   onClick={() => void handleShieldEquip(s.inventory_id, !s.equipped)}
                 >
                   {s.equipped ? 'Drop' : 'Equip'}
