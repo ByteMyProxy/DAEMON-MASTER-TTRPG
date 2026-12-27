@@ -22,6 +22,7 @@ import { AIM_ERRORS } from '@shared/combat/aimedShot';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
 import type { Campaign } from '@shared/types/campaign';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
+import { resetBoard, withResult } from '@/pages/__fixtures__/board';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { DefenseView } from '@shared/types/netrun';
 
@@ -44,12 +45,12 @@ const encounter = (combatants: CombatantView[]) => ({ id: 'e', campaign_id: CAMP
 
 let host: HTMLElement;
 let root: Root;
-const logged = vi.fn();
+const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
 const show = (view: DefenseView, rows = [WALKER, YOU, GUARD]) => act(async () => {
   useNetrunningStore.setState({ defenses: [view] });
-  root.render(createElement(AttackForm, {
+  root.render(withResult(CAMPAIGN, createElement(AttackForm, {
     campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: encounter(rows), setLastResult: logged, onAttacked: async () => undefined, status: null,
-  }));
+  })));
 });
 const attackButton = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Attack')!;
 const type = (id: string, value: string) => act(async () => {
@@ -65,7 +66,7 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
 });
-afterEach(() => { act(() => { root.unmount(); }); host.remove(); });
+afterEach(() => { act(() => { root.unmount(); }); host.remove(); resetBoard(); });
 
 // The form's default attacker is the player, so the drone's form is reached with the drone alone in front
 const alone = [WALKER, GUARD];

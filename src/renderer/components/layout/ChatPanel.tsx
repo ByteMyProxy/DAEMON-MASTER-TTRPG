@@ -40,7 +40,7 @@ import {
 } from '@/lib/mechanicsDispatcher';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
 import { dispatchCommittedMessage, dispatchedMessageIds, NETRUN_KEYWORDS } from '@/lib/chatDispatch';
-import { applyGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
+import { applyGmCombat, logGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
@@ -750,7 +750,10 @@ export function ChatPanel() {
       mechanics: (campaignId, block) => mechanicsDispatcher.dispatch(block, campaignId),
       runCombat: async (campaignId, block) => {
         const out = await applyGmCombat(campaignId, block, (path, body) => apiClient.post(path, body));
-        void useCombatStore.getState().refreshFight(campaignId);
+        void useCombatStore.getState().refreshFight(campaignId).then(() => {
+          const { encounter, addLogEntry } = useCombatStore.getState();
+          if (encounter?.campaign_id === campaignId) logGmCombat(out, (text, tag) => addLogEntry(text, campaignId, tag));
+        });
         return out;
       },
       grantItems: async (campaignId, block) => {

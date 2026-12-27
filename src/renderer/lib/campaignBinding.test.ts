@@ -201,7 +201,7 @@ describe('a campaign switch', () => {
   it('takes the reputation, NPCs and combat of the old campaign away, also when the new one cannot be read', async () => {
     useReputationStore.setState({ status: { base: 7, faction_modifiers: {}, corpo_heat: { level: 8, consequence_tier: 'x' } } as never });
     useNpcStore.getState().addNpc({ id: 'n', campaign_id: A, name: '[EXAMPLE] Contact' } as never);
-    useCombatStore.setState({ status: { hp: { current: 1, max: 1 } } as never, statusFor: A, encounter: { round: 2, combatants: [], order: [] } as never, combatLog: ['[EXAMPLE] hit'] });
+    useCombatStore.setState({ status: { hp: { current: 1, max: 1 } } as never, statusFor: A, encounter: { round: 2, combatants: [], order: [] } as never, combatLog: [{ text: '[EXAMPLE] hit', round: 2 }] });
     useGMContextStore.getState().registerContext('reputation', { base: 7 } as never);
     api.get.mockRejectedValue(new Error('down'));
     await activate(B);

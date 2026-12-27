@@ -2,6 +2,7 @@
 // delta. GM output is untrusted: exact field strings, integer checks, invented caps (1 damage call and 4 `combat.*`
 // calls per message, amounts <= GM_MAX_AMOUNT), fixed texts, and a route refusal shown only when it is one of the
 // shared DAMAGE_ROUTE_ERRORS texts.
+import { hpTag } from '@/lib/combatLog';
 import type { MechanicsBlock } from '@shared/types/chat';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
 import { ATTACK_KINDS } from '@shared/combat/rules';
@@ -43,6 +44,8 @@ export interface GmCombatCall {
 export interface GmCombatOutcome {
   kind: 'applied' | 'refused' | 'note';
   text: string;
+  /** #784: what an applied change comes down to, for the combat log. */
+  tag?: string;
 }
 
 const refused = (text: string): GmCombatOutcome => ({ kind: 'refused', text });
@@ -143,6 +146,11 @@ function appliedText(res: unknown): string {
   return text;
 }
 
+/** #784: the GM's applied changes as lines of the combat log of a running fight; what was refused stays on the message. */
+export function logGmCombat(out: readonly GmCombatOutcome[], add: (text: string, tag?: string) => void): void {
+  for (const o of out) if (o.kind === 'applied') add(`GM: ${o.text}`, o.tag);
+}
+
 const ROUTE_TEXTS: ReadonlySet<string> = new Set(Object.values(DAMAGE_ROUTE_ERRORS));
 
 export type GmPost = (path: string, body: Record<string, unknown>) => Promise<unknown>;
@@ -156,7 +164,8 @@ export async function runGmCombat(campaignId: string, calls: GmCombatCall[], pos
   for (const call of calls) {
     try {
       const res = await post(call.path, { campaign_id: campaignId, ...call.body });
-      out.push({ kind: 'applied', text: appliedText(res) });
+      const tag = hpTag(res);
+      out.push({ kind: 'applied', text: appliedText(res), ...(tag ? { tag } : {}) });
     } catch (err) {
       if (err instanceof ApiError && err.status === 429) {
         out.push(refused(GM_COMBAT_ERRORS.RATE_LIMITED));

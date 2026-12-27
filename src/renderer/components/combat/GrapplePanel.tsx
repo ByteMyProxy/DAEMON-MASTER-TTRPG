@@ -26,18 +26,18 @@ interface GrapplePanelProps {
 
 /** #526: Grab, and what the attacker in a Grapple does with it (Core PDF p.177-178, p.184-185). The server rolls and decides. */
 export function GrapplePanel({ campaignId, encounter, status, onDone }: GrapplePanelProps) {
-  const addLogEntry = useCombatStore((s) => s.addLogEntry);
-  const [actorId, setActorId] = useState('');
-  const [targetId, setTargetId] = useState('');
+  const { setLastResult, setActor, setTarget } = useCombatStore.getState();
+  const actorId = useCombatStore((s) => s.actorId);
+  const targetId = useCombatStore((s) => s.targetId);
   const [goalChoice, setGoal] = useState<GrabGoal | ''>('');
   const [itemChoice, setItem] = useState('');
+  const [chosenFor, setChosenFor] = useState('');
   const [reach, setReach] = useState({ of: '', ok: true });
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [luck, setLuck] = useLuckPoints(campaignId);
   const pool = useLuckPool(campaignId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [done, setDone] = useState('');
   if (!encounter) return null;
 
   const live = encounter.combatants.filter((c) => !c.defeated && c.defense_spot === null);
@@ -53,6 +53,11 @@ export function GrapplePanel({ campaignId, encounter, status, onDone }: GrappleP
   const goal = goals.find((g) => g === goalChoice) ?? goals[0];
   const pair = `${actor.id}/${target?.id ?? ''}`;
   const inReach = reach.of === pair ? reach.ok : true;
+  if (chosenFor !== pair) { // picked for somebody else, maybe in another part of the board
+    setChosenFor(pair);
+    setGoal('');
+    setItem('');
+  }
   const isPlayer = actor.kind === 'player';
   const gmPlays = isPlayer && status?.gm_controlled === true;
   const acts = grappleActs(actor);
@@ -67,8 +72,7 @@ export function GrapplePanel({ campaignId, encounter, status, onDone }: GrappleP
     setError('');
     try {
       const text = await what();
-      setDone(text);
-      addLogEntry(text, campaignId);
+      setLastResult(null, text, campaignId, encounter.id);
       setPicker(EMPTY_PICKER);
       setGoal('');
       setItem('');
@@ -111,14 +115,14 @@ export function GrapplePanel({ campaignId, encounter, status, onDone }: GrappleP
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="grapple-actor-label">Who acts</label>
-            <Select value={actor.id} onValueChange={(v) => { setActorId(v); setTargetId(''); setGoal(''); }}>
+            <Select value={actor.id} onValueChange={setActor}>
               <SelectTrigger aria-labelledby="grapple-actor-label"><SelectValue /></SelectTrigger>
               <SelectContent>{live.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}{c.kind === 'player' ? ' (you)' : ''}</SelectItem>)}</SelectContent>
             </Select>
           </div>
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="grapple-target-label">Grabs</label>
-            <Select value={target?.id ?? ''} onValueChange={(v) => { setTargetId(v); setGoal(''); }}>
+            <Select value={target?.id ?? ''} onValueChange={setTarget}>
               <SelectTrigger aria-labelledby="grapple-target-label"><SelectValue placeholder="Nobody" /></SelectTrigger>
               <SelectContent>{others.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}{c.kind === 'player' ? ' (you)' : ''}</SelectItem>)}</SelectContent>
             </Select>
@@ -169,7 +173,6 @@ export function GrapplePanel({ campaignId, encounter, status, onDone }: GrappleP
           </>
         )}
         {error && <p className="text-danger text-sm" role="alert">{error}</p>}
-        {done && <p className="rounded border border-border p-3 text-sm font-mono bg-surface/30" aria-live="polite">{done}</p>}
       </CardContent>
     </Card>
   );

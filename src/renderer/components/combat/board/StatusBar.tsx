@@ -1,0 +1,60 @@
+import { Button } from '@/components/ui/button';
+import { conditionLine } from '@/lib/grapple';
+import { getWoundBadge } from '@/pages/combatHelpers';
+import { useCombatStore } from '@/state/combatStore';
+import { actionNow } from '@shared/combat/attackAction';
+import { FIRE_ERRORS } from '@shared/combat/fireModes';
+import { injuryEffectActive } from '@shared/combat/rules';
+import type { CombatStatus, EncounterView } from '@shared/types/combat';
+import { DetailsButton } from './CombatantDetails';
+import { HpBar } from './Panel';
+
+/** What is left of the character's Action in this Round. */
+export function actionLeft(encounter: EncounterView | null): string {
+  if (!encounter || encounter.round === null) return '—';
+  const used = actionNow(encounter.combatants.find((c) => c.kind === 'player')?.turn_action ?? null, encounter.round);
+  return used === null ? '1 left' : used.more ? '1 more attack' : 'used';
+}
+
+const Fact = ({ label, value }: { label: string; value: string | number }) => (
+  <span className="text-muted-foreground">{label} <b className="text-accent-foreground">{value}</b></span>
+);
+
+/** #784: the line that is always in sight. */
+export function StatusBar({ campaignId, name, status, encounter }: { campaignId: string; name: string; status: CombatStatus | null; encounter: EncounterView | null }) {
+  const nextTurn = useCombatStore((s) => s.nextTurn);
+  const round = encounter?.round ?? null;
+  const active = encounter?.combatants.find((c) => c.id === encounter.active_combatant_id);
+  const own = encounter?.combatants.find((c) => c.kind === 'player');
+  const wound = status && getWoundBadge(status.hp.current, status.hp.max);
+  const injuries = status?.critical_injuries.filter((i) => !i.treated && injuryEffectActive(i)).length ?? 0;
+  const conditions = own && encounter
+    ? [conditionLine(own, (id) => encounter.combatants.find((c) => c.id === id)?.name ?? '?'), own.must_take_cover && !own.defeated && 'Has to get to cover'].filter(Boolean).join(' · ') : '';
+  const blast = !!encounter?.blast;
+  return (
+    <header className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-surface-raised px-3 py-2 text-sm">
+      <h2 className="font-display text-xl font-bold tracking-widest text-primary">COMBAT BOARD</h2>
+      {round !== null && <Fact label="Round" value={round} />}
+      <b className="text-neon-cyan" role="status">
+        {round === null ? (encounter ? 'Initiative not rolled' : 'No fight') : active ? (active.kind === 'player' ? 'Your Turn' : `Turn of ${active.name}`) : 'Nobody can act'}
+      </b>
+      {round !== null && <Fact label="Action" value={actionLeft(encounter)} />}
+      <span className="flex items-center gap-2">
+        <Fact label="HP" value={status ? `${status.hp.current}/${status.hp.max}` : '—'} />
+        {status && <HpBar hp={status.hp} className="w-16" />}
+      </span>
+      <Fact label="Head SP" value={status ? `${status.armor.head_sp.current}/${status.armor.head_sp.max}` : '—'} />
+      <Fact label="Body SP" value={status ? `${status.armor.body_sp.current}/${status.armor.body_sp.max}` : '—'} />
+      {wound && <b className={wound.cls}>{wound.label}</b>}
+      {conditions && <b className="text-warning">{conditions}</b>}
+      {injuries > 0 && <b className="text-danger">{injuries} Critical {injuries === 1 ? 'Injury' : 'Injuries'}</b>}
+      <span className="ml-auto flex items-center gap-2">
+        {(own || status) && <DetailsButton campaignId={campaignId} encounter={own ? encounter : null} id={own?.id ?? ''} title={name} status={status} variant="outline" aria-label={`Details of ${name} (you)`}>You</DetailsButton>}
+        {encounter && (
+          <Button variant="outline" className="border-primary text-neon-cyan" onClick={() => { void nextTurn(campaignId); }} disabled={round === null || blast}>End Turn</Button>
+        )}
+      </span>
+      {blast && <p className="w-full text-xs text-warning" role="status">{FIRE_ERRORS.BLAST_WAITS}.</p>}
+    </header>
+  );
+}

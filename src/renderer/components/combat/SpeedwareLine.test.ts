@@ -15,7 +15,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useCombatStore } from '@/state/combatStore';
 import type { SpeedwareView } from '@shared/data/speedware';
 import { SpeedwareLine, speedwareText } from './SpeedwareLine';
-import { InitiativeTracker } from '@/pages/CombatPage';
+import { Board, resetBoard } from '@/pages/__fixtures__/board';
 import type { EncounterView } from '@shared/types/combat';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -83,33 +83,26 @@ describe('SpeedwareLine', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('[EXAMPLE] refused');
   });
 
-  it('the tracker has the line, names the term of a rolled Initiative and logs it', async () => {
+  it('the board has the line; the details name the term of a rolled Initiative, and so does the log', async () => {
     const hero = {
       id: 'p', kind: 'player', name: '[EXAMPLE] V', npc_id: null, sort: 0, hp: { current: 20, max: 20 },
       armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } }, stats: { REF: 6 }, skills: {}, critical_injuries: [],
       death_save_penalty: 0, armor_penalty: 0, timed_penalties: [], weapons: null, defeated: false, can_dodge: false, initiative: null, initiative_roll: null,
     };
     const view = (more: object) => ({ id: 'e', campaign_id: 'c', round: null, active_combatant_id: null, turn_version: 0, order: [], combatants: [{ ...hero, ...more }] }) as unknown as EncounterView;
-    const Tracker = () => {
-      const s = useCombatStore();
-      return createElement(InitiativeTracker, {
-        campaignId: 'c', character: null, encounter: s.encounter, rollInitiative: s.rollInitiative, addNpc: s.addNpc, removeNpc: s.removeNpc,
-        damageNpc: s.damageNpc, healNpc: s.healNpc, patchCombatant: s.patchCombatant, addLogEntry: s.addLogEntry, nextTurn: s.nextTurn,
-        startCombat: s.startCombat, endCombat: s.endCombat,
-      });
-    };
     const always = { ...ready, kind: 'always_on', bonus: 4, active: true };
     api.get.mockResolvedValue({ speedware: always });
     api.post.mockResolvedValue({ encounter: view({ initiative: 15, initiative_roll: { ref: 6, d10: 5, tie_breaks: [], applied_modifiers: [{ source: 'cyberware', label: '[EXAMPLE] Coil', value: 4 }] } }) });
     await act(async () => {
       useCombatStore.setState({ status: { speedware: always } as never, statusFor: 'c', encounter: view({}), combatLog: [] });
-      root.render(createElement(Tracker));
+      root.render(createElement(Board, { campaignId: 'c' }));
     });
     expect(container.textContent).toContain('[EXAMPLE] Coil +4 to Initiative');
     expect(container.textContent).not.toContain('Initiative: [EXAMPLE] Coil');
     await act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent!.includes('Roll Initiative'))!.click(); });
-    expect(container.textContent).toContain('Initiative: [EXAMPLE] Coil +4');
+    await act(async () => { container.querySelector<HTMLElement>('[aria-label^="Details of"]')!.click(); });
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('15 ([EXAMPLE] Coil +4)');
     expect(JSON.stringify(useCombatStore.getState().combatLog)).toContain('rolled 15 ([EXAMPLE] Coil +4)');
-    act(() => { useCombatStore.setState({ encounter: null, combatLog: [] }); });
+    act(() => { resetBoard(); });
   });
 });

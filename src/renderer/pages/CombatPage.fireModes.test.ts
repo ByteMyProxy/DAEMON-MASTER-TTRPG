@@ -11,6 +11,7 @@ import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { AttackForm } from './CombatPage';
+import { resetBoard, withResult } from './__fixtures__/board';
 import { pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
@@ -44,16 +45,16 @@ const status = (weapon: object) => ({ inventory_character_id: 'c', effective_sta
 describe('AttackForm: ways to fire (#271)', () => {
   let container: HTMLElement;
   let root: Root;
-  const logged = vi.fn();
+  const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
   const attack = () => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!;
   const click = (el: HTMLElement) => act(async () => { el.click(); });
   const field = (label: string) => container.querySelector(`[aria-labelledby="attack-${label}-label"]`);
   const pick = (label: string, option: string) => pickOption(container, `attack-${label}-label`, option);
   const box = (text: string) => [...container.querySelectorAll('fieldset label')].find((l) => l.textContent?.startsWith(text))?.querySelector('button') as HTMLButtonElement | undefined;
   const show = (s: CombatStatus, e: EncounterView = view([YOU, GANGER, BRUISER])) => act(async () => {
-    root.render(createElement(AttackForm, {
+    root.render(withResult(CAMPAIGN, createElement(AttackForm, {
       campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status: s,
-    }));
+    })));
   });
 
   beforeEach(() => {
@@ -68,11 +69,11 @@ describe('AttackForm: ways to fire (#271)', () => {
     });
   });
   afterEach(() => {
+    resetBoard();
     act(() => { root.unmount(); });
     container.remove();
     setCatalogSnapshot({});
     useCatalogStore.setState({ snapshotVersion: null });
-    useCombatStore.setState({ encounter: null });
   });
 
   it('a burst has its own skill, dice and ranges, and is never aimed', async () => {

@@ -1,0 +1,156 @@
+// @vitest-environment jsdom
+// #784: the frame of the Combat Board. Invented data; network calls are stubs.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() } };
+});
+
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { apiClient } from '@/lib/api';
+import { CombatPage } from '@/pages/CombatPage';
+import { resetBoard } from '@/pages/__fixtures__/board';
+import { useCampaignStore } from '@/state/campaignStore';
+import { queueRows, useCombatStore } from '@/state/combatStore';
+import type { CombatantView, EncounterView } from '@shared/types/combat';
+import { CROWDED_FROM, contactOrder } from './ContactCards';
+import { actionLeft } from './StatusBar';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView ??= () => {};
+const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
+const api = apiClient as unknown as Record<'get' | 'post', ReturnType<typeof vi.fn>>;
+const npc = (id: string, extra: Partial<CombatantView> = {}) => ({
+  id, kind: 'npc', name: `[EXAMPLE] ${id}`, npc_id: null, sort: 1, hp: { current: 20, max: 20 }, armor: { head: { current: 7, max: 11 }, body: { current: 11, max: 11 } },
+  stats: { REF: 6, DEX: 6 }, skills: {}, critical_injuries: [], death_save_penalty: 0, armor_penalty: 0, timed_penalties: [], shield: null, turn_action: null,
+  weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } }, defeated: false, can_dodge: false, initiative: null, initiative_roll: null, defense_spot: null, ...extra,
+}) as unknown as CombatantView;
+const YOU = npc('you', { kind: 'player', weapons: null });
+const view = (combatants: CombatantView[], more: Partial<EncounterView> = {}) =>
+  ({ id: 'e', campaign_id: CAMPAIGN, round: null, active_combatant_id: null, turn_version: 0, order: [], combatants, blast: null, ...more }) as unknown as EncounterView;
+const STATUS = {
+  hp: { current: 32, max: 40 }, armor: { head_sp: { current: 7, max: 7 }, body_sp: { current: 9, max: 11 }, sources: [] }, critical_injuries: [], death_save_penalty: 0, inventory_character_id: null,
+  shields: [], repairs: [], timed_penalties: [], armor_penalty: 0, effective_stats: { REF: 6, DEX: 6, MOVE: 6, EMP: 6, BODY: 6 }, weapons: [],
+};
+
+let container: HTMLElement;
+let root: Root;
+const labelled = (label: string) => document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+const card = (name: string) => [...container.querySelectorAll<HTMLButtonElement>('li > button[aria-pressed]')].find((b) => b.textContent?.includes(name))!;
+const click = (el: HTMLElement) => act(async () => { el.click(); });
+const board = async (encounter: EncounterView | null) => {
+  api.get.mockImplementation((url: string) => Promise.resolve(
+    url.includes('/combat-status/') ? STATUS : url.includes('/encounter/') ? { encounter } : url.includes('/api/game/character/') ? { character: { name: 'V', role: 'Solo', stats: { REF: 6 }, skills: [], weapons: [] } } : {}));
+  await act(async () => { root.render(createElement(CombatPage)); });
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  resetBoard();
+  useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN, name: '[EXAMPLE]' } } as never);
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => { root.unmount(); });
+  container.remove();
+  resetBoard();
+  useCampaignStore.setState({ activeCampaign: null });
+  useCombatStore.setState({ status: null, statusFor: null });
+});
+
+it('contacts: the player is none of them, the defeated come last', () => {
+  const rows = queueRows(view([YOU, npc('a', { defeated: true }), npc('b', { sort: 2 }), npc('c', { sort: 3, defeated: true })]));
+  expect(contactOrder(rows).map((r) => r.id)).toEqual(['b', 'a', 'c']);
+});
+
+it('the Action that is left', () => {
+  const of = (turn_action: object | null, round: number | null = 2) => actionLeft(view([{ ...YOU, turn_action } as CombatantView], { round }));
+  expect([of(null, null), of(null), of({ round: 1, attacks: 0, more: false }), of({ round: 2, attacks: 1, more: true }), of({ round: 2, attacks: 0, more: false })])
+    .toEqual(['—', '1 left', '1 left', '1 more attack', 'used']);
+});
+
+describe('the board', () => {
+  it('has the character in its first line', async () => {
+    await board(view([YOU, npc('a')], { round: 3, active_combatant_id: 'you' }));
+    const line = container.querySelector('header')!.textContent!;
+    for (const text of ['Round 3', 'Your Turn', 'Action 1 left', 'HP 32/40', 'Head SP 7/7', 'Body SP 9/11']) expect(line).toContain(text);
+  });
+
+  it('a card says how somebody is, and a click on it chooses the target of every panel', async () => {
+    await board(view([YOU, npc('a'), npc('b', { sort: 2, hp: { current: 4, max: 20 }, prone: true })]));
+    expect(card('b').textContent).toContain('4/20 HP');
+    expect(card('b').textContent).toContain('SP H 7/11 B 11/11');
+    expect(card('b').textContent).toContain('Prone');
+    expect(card('a').getAttribute('aria-pressed')).toBe('true'); // somebody is always chosen
+    await click(card('b'));
+    expect([card('a'), card('b')].map((c) => c.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
+    for (const id of ['attack-target-label', 'grapple-target-label']) expect(container.querySelector(`[aria-labelledby="${id}"]`)!.textContent, id).toBe('[EXAMPLE] b');
+  });
+
+  it('a defeated one is no target, but its details stay open to the GM', async () => {
+    await board(view([YOU, npc('a'), npc('b', { sort: 2, defeated: true })]));
+    expect(card('b').disabled).toBe(true);
+    await click(labelled('Details of [EXAMPLE] b'));
+    expect(labelled('Mark [EXAMPLE] b not defeated')).not.toBeNull();
+    // Lists and dialogs open outside the board: they carry its colors along
+    expect(document.querySelector('[role="dialog"]')!.classList.contains('combat-board')).toBe(true);
+  });
+
+  it('without a fight the injuries and armor of the character can still be read', async () => {
+    const hurt = { ...STATUS, critical_injuries: [{ name: '[EXAMPLE] Bent Thumb', body_part: 'body', effect: '[EXAMPLE] it hurts', quick_fix: '[EXAMPLE] tape', treatment: '[EXAMPLE] rest', treated: false }] };
+    await board(null);
+    act(() => { useCombatStore.setState({ status: hurt as never }); });
+    await click(labelled('Details of V (you)'));
+    for (const text of ['[EXAMPLE] Bent Thumb', '[EXAMPLE] it hurts', 'Quick Fix: [EXAMPLE] tape', 'Treatment: [EXAMPLE] rest', '9/11']) expect(document.querySelector('[role="dialog"]')!.textContent).toContain(text);
+  });
+
+  it('what is set by hand on somebody: a refusal is said in the dialog, and a removal hands on the focus', async () => {
+    await board(view([YOU, npc('a'), npc('b', { sort: 2 })]));
+    await click(labelled('Details of [EXAMPLE] b'));
+    await click(labelled('[EXAMPLE] b has to take cover')); // the GM's word for somebody without a known WILL
+    expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/b/cover`, { must: true });
+    const patch = (apiClient as unknown as { patch: ReturnType<typeof vi.fn> }).patch;
+    patch.mockRejectedValue(new Error('[EXAMPLE] refused'));
+    await click(labelled('Mark [EXAMPLE] b defeated'));
+    expect(document.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull();
+    api.get.mockImplementation((url: string) => Promise.resolve(url.includes('/encounter/') ? { encounter: view([YOU, npc('a')]) } : STATUS));
+    await click(labelled('Remove [EXAMPLE] b'));
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement?.id).toBe('combat-contacts');
+  });
+
+  it('the last attack says who it was and at whom, whoever is picked now', async () => {
+    await board(view([YOU, npc('a'), npc('b', { sort: 2 })]));
+    const result = { attack: { hit: false, total: 5, dv: 13, d10Roll: 2, rollResult: 5, attackerStat: 6, attackerSkill: 0 }, defense: { mode: 'range', total: 13 }, hp_before: 20, hp_after: 20 };
+    act(() => { useCombatStore.getState().setLastResult(result as never, 'V → [EXAMPLE] a with Knife: MISS (5 vs 13)'); });
+    await click(card('b'));
+    expect(container.querySelector('[data-old]')!.textContent).toContain('V → [EXAMPLE] a with Knife');
+  });
+
+  it('whoever is in a Grapple goes for the one who holds them, on the card too', async () => {
+    await board(view([{ ...YOU, grapple: { role: 'defender', other: 'b' } } as never, npc('a'), npc('b', { sort: 2, grapple: { role: 'attacker', other: 'you' } } as never)]));
+    expect(card('b').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[aria-labelledby="grapple-target-label"]')!.textContent).toBe('[EXAMPLE] b');
+  });
+
+  it('leaves out the pictures when it gets crowded', async () => {
+    const many = (n: number) => view([YOU, ...Array.from({ length: n }, (_, i) => npc(`n${i}`, { sort: i + 1 }))]);
+    await board(many(CROWDED_FROM - 1));
+    expect(card('n0').querySelector('svg')).not.toBeNull();
+    act(() => { useCombatStore.getState().applyEncounter(many(CROWDED_FROM)); });
+    expect(card('n0').querySelector('svg')).toBeNull();
+  });
+
+  it('the last result is marked as soon as somebody sets up the next attack', async () => {
+    await board(view([YOU, npc('a')]));
+    act(() => { useCombatStore.getState().setLastResult(null, '[EXAMPLE] it hit'); });
+    expect(container.querySelector('[data-old]')).toBeNull();
+    await click(container.querySelector<HTMLElement>('[aria-labelledby="attack-kind-label"]')!);
+    expect(container.querySelector('[data-old]')!.textContent).toContain('[EXAMPLE] it hit');
+    expect(container.querySelector('[aria-label="Combat log"]')!.textContent).toContain('[EXAMPLE] it hit');
+  });
+});

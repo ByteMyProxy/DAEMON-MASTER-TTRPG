@@ -280,7 +280,7 @@ describe('combatStore server calls', () => {
     const leave = () => {
       useCampaignStore.setState({ activeCampaign: { id: '99999999-9999-4999-8999-999999999999' } as Campaign });
       store().applyEncounter(shown);
-      useCombatStore.setState({ combatLog: ['kept'] as never });
+      useCombatStore.setState({ combatLog: [{ text: 'kept', round: null }] });
     };
     const late = async () => { leave(); return { encounter: viewOf([row('N', 'Late')]), hp: { current: 1, max: 1 } }; };
     const lateFailure = async () => { leave(); throw new ApiError(500, 'Internal server error'); };
@@ -307,7 +307,7 @@ describe('combatStore server calls', () => {
       it.each(actions)(`%s: ${kind} changes nothing on screen`, async (_name, act) => {
         for (const m of [api.get, api.post, api.patch, api.delete]) m.mockImplementation(answer);
         await act();
-        expect(store()).toMatchObject({ encounter: shown, status: null, error: null, loading: false, combatLog: ['kept'] });
+        expect(store()).toMatchObject({ encounter: shown, status: null, error: null, loading: false, combatLog: [{ text: 'kept', round: null }] });
       });
     }
   });

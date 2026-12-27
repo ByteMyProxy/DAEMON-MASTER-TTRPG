@@ -47,6 +47,53 @@
   --font-display: 'Rajdhani', 'Orbitron', sans-serif;
 }
 
+/* #784: the Combat window has a look of its own. Every name whose value comes from another one is set again
+   here: at :root it is already worked out (themeColors.test.ts). */
+.combat-board {
+  --color-void: #0b0605;
+  --color-surface: #140a07;
+  --color-surface-raised: #1d0f0a;
+  --color-surface-bright: #34160b;
+  --color-neon-cyan: #ff9a6b;
+  --color-neon-magenta: #ff5c7a;
+  --color-neon-green: #c8d96f;
+  --color-danger: #ff7a70;
+  --color-warning: #ffc24d;
+  --color-text-primary: #f0dcd4;
+  --color-text-muted: #c79a88;
+  --color-border: #5a2413;
+  --color-amber: #ff8a3d;
+  --color-background: #0b0605;
+  --color-foreground: #f0dcd4;
+  --color-primary: #ff6a2b;
+  --color-primary-foreground: #160703;
+  --color-secondary: #34160b;
+  --color-secondary-foreground: #f0dcd4;
+  --color-muted: #1d0f0a;
+  --color-muted-foreground: #c79a88;
+  --color-accent: #4a1d0d;
+  --color-accent-foreground: #ffffff;
+  --color-destructive: #ff7a70;
+  --color-destructive-foreground: #160703;
+  --color-card: #140a07;
+  --color-card-foreground: #f0dcd4;
+  --color-popover: #1d0f0a;
+  --color-popover-foreground: #f0dcd4;
+  --color-input: #7a3a20;
+  --color-ring: #ffffff;
+  --color-text: #f0dcd4;
+  --color-text-secondary: #d8b5a7;
+  --color-surface-elevated: #1d0f0a;
+  --color-neon-red: #ff7a70;
+  --color-neon-yellow: #ffc24d;
+  background-color: var(--color-void);
+  color: var(--color-text-primary);
+}
+.combat-board :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
 /* Base styles */
 body {
   background-color: var(--color-void);

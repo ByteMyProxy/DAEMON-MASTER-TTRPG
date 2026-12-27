@@ -14,7 +14,8 @@ import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { ChatPanel } from '@/components/layout/ChatPanel';
 import { DiceTrayPanel } from '@/components/layout/DiceTrayPanel';
-import { AttackForm, InitiativeTracker } from '@/pages/CombatPage';
+import { AttackForm } from '@/pages/CombatPage';
+import { Board } from '@/pages/__fixtures__/board';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useChatStore } from '@/state/chatStore';
@@ -204,11 +205,7 @@ describe('Combat', () => {
 
   it('Roll Initiative sends it', async () => {
     const e = encounter(row('you', 'player'), row('foe', 'npc'));
-    const s = useCombatStore.getState();
-    await show(createElement(InitiativeTracker, {
-      campaignId: A, character: null, encounter: e, rollInitiative: s.rollInitiative, addNpc: s.addNpc, removeNpc: s.removeNpc, damageNpc: s.damageNpc,
-      healNpc: s.healNpc, patchCombatant: s.patchCombatant, addLogEntry: s.addLogEntry, nextTurn: s.nextTurn, startCombat: s.startCombat, endCombat: s.endCombat,
-    }));
+    await show(createElement(Board, { campaignId: A, encounter: e }));
     await spend(4);
     api.post.mockImplementation(async () => { left[A] = 2; return { encounter: e }; });
     await act(async () => { button('Roll Initiative').click(); });

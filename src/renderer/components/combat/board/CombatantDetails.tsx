@@ -1,0 +1,258 @@
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
+import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
+import { resultTag } from '@/lib/combatLog';
+import { COVER_TEXT } from '@/lib/fireModes';
+import { armorSourceLabel, injuryKey, injuryStatus, replacedText, woundLabel } from '@/pages/combatHelpers';
+import { queueRows, useCombatStore } from '@/state/combatStore';
+import { useNetrunningStore } from '@/state/netrunningStore';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
+import type { AttackKind } from '@shared/combat/rules';
+import { formatModifiers } from '@shared/dice/modifiers';
+import type { ActiveCriticalInjury } from '@shared/types/character';
+import type { CombatantView, CombatStatus, EncounterView } from '@shared/types/combat';
+
+/** The list of contacts, which takes the focus when one of them is removed. */
+export const CONTACTS_ID = 'combat-contacts';
+
+interface DetailsProps {
+  campaignId: string;
+  encounter: EncounterView | null;
+  /** Of somebody in the fight; without a fight only the character's own details are left. */
+  id: string;
+  /** The character's own; null for anybody else. */
+  status: CombatStatus | null;
+}
+
+/** What the store says about a change it refused without rejecting. */
+const storeError = () => useCombatStore.getState().error ?? 'Failed';
+const failure = (err: unknown) => (err instanceof Error ? err.message : 'Failed');
+
+/** #655: a hit the GM names. It goes through the server's hit function (SP, ablation, injuries), never a client HP write. */
+function NpcDamage({ campaignId, id, name, hp }: { campaignId: string; id: string; name: string; hp: { current: number; max: number } }) {
+  const { damageNpc, healNpc, addLogEntry, logFor } = useCombatStore.getState();
+  const [amount, setAmount] = useState('');
+  const [target, setTarget] = useState<DamageTarget>('body');
+  const [attackKind, setAttackKind] = useState<AttackKind>('ranged');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
+
+  const apply = async () => {
+    const parsed = parseDamageAmount(amount);
+    if (parsed === null) return setError(DAMAGE_AMOUNT_ERROR);
+    setError('');
+    setPending(true);
+    try {
+      const result = await damageNpc(campaignId, id, { amount: parsed, target, attackKind });
+      addLogEntry(damageResultText(result, name), campaignId, resultTag(result), logFor);
+      setAmount('');
+    } catch (err) {
+      // Closed meanwhile, or the row is gone: the refusal has nowhere else to go
+      if (shown.current) setError(failure(err));
+      else addLogEntry(`${name.slice(0, 100)}: ${failure(err)}`, campaignId, undefined, logFor);
+    } finally {
+      setPending(false);
+    }
+  };
+  const heal = async () => {
+    setError('');
+    if (!await healNpc(campaignId, id, 1)) setError(storeError());
+    else addLogEntry(`${name.slice(0, 100)} healed 1 HP (HP ${hp.current} → ${Math.min(hp.max, hp.current + 1)})`, campaignId, '+1 HP', logFor);
+  };
+
+  return (
+    <form className="space-y-1" aria-label={`Damage to ${name}`} onSubmit={(e) => { e.preventDefault(); void apply(); }}>
+      <div className="flex flex-wrap gap-2">
+        <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount" aria-label="NPC damage amount" className="w-24" disabled={pending} />
+        <DamageTargetSelect value={target} label="NPC damage location" disabled={pending} onChange={setTarget} />
+        {target !== 'direct' && <AttackKindSelect value={attackKind} label="NPC damage attack kind" disabled={pending} onChange={setAttackKind} />}
+        <Button type="submit" variant="destructive" disabled={pending}>{pending ? '…' : 'Apply damage'}</Button>
+        <Button type="button" variant="outline" disabled={pending || hp.current >= hp.max} onClick={() => void heal()} aria-label={`Heal ${name}`}>+1 HP</Button>
+      </div>
+      {error && <p className="text-danger text-sm" role="alert">{error}</p>}
+    </form>
+  );
+}
+
+/** The card with the button that had the focus is gone. */
+const focusContacts = () => { setTimeout(() => document.getElementById(CONTACTS_ID)?.focus()); };
+
+const INJURY_COLORS = { active: 'border-danger text-danger', 'quick-fixed': 'border-warning text-warning', treated: 'border-neon-green text-neon-green' } as const;
+
+function Injury({ injury }: { injury: ActiveCriticalInjury }) {
+  const state = injuryStatus(injury);
+  const penalty = state === 'active' ? injury.death_save_penalty ?? 0 : 0;
+  return (
+    <li className="space-y-0.5 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={state === 'active' ? 'text-danger' : 'text-muted-foreground line-through'}>{injury.name}</span>
+        <span className="text-xs text-muted-foreground">({injury.body_part})</span>
+        {injury.until && <span className="text-xs text-warning">for a minute (until Round {injury.until.round})</span>}
+        <Badge variant="outline" className={`text-xs ${INJURY_COLORS[state]}`}>{state}</Badge>
+        {injury.replaced_by && <span className="text-xs text-muted-foreground">{replacedText(injury).slice(2)}</span>}
+        {penalty > 0 && <span className="text-xs text-danger">+{penalty} Death Save</span>}
+      </div>
+      <p className="text-xs text-muted-foreground">{injury.effect}</p>
+      {(injury.quick_fix || injury.treatment) && (
+        <p className="text-xs text-muted-foreground">
+          {[injury.quick_fix && `Quick Fix: ${injury.quick_fix}`, injury.treatment && `Treatment: ${injury.treatment}`].filter(Boolean).join(' · ')}
+        </p>
+      )}
+    </li>
+  );
+}
+
+const Injuries = ({ injuries }: { injuries: readonly ActiveCriticalInjury[] }) => (injuries.length === 0 ? null : (
+  <div className="space-y-1">
+    <h4 className="text-muted-foreground">Critical Injuries</h4>
+    <ul className="space-y-2">{injuries.map((injury, i) => <Injury key={`${injuryKey(injury)}:${i}`} injury={injury} />)}</ul>
+  </div>
+));
+
+type Armor = CombatantView['armor'];
+
+/** HP and armor; of the character with where the SP come from. */
+function Vitals({ hp, armor, status, children }: { hp: { current: number; max: number } | null; armor: Armor; status: CombatStatus | null; children?: ReactNode }) {
+  const source = (where: 'head' | 'body') => status && armorSourceLabel(armor[where], status.armor[`${where}_source`], status.armor.sources);
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+      <dt className="text-muted-foreground">HP</dt>
+      <dd className="font-semibold">{hp ? `${hp.current}/${hp.max}, ${woundLabel(hp.current, hp.max)}` : 'unknown'}</dd>
+      {(['head', 'body'] as const).map((where) => (
+        <div key={where} className="contents">
+          <dt className="text-muted-foreground">{where === 'head' ? 'Head SP' : 'Body SP'}</dt>
+          <dd><b>{armor[where].current}/{armor[where].max}</b> {source(where) && <span className="text-xs text-muted-foreground">{source(where)}</span>}</dd>
+        </div>
+      ))}
+      {children}
+    </dl>
+  );
+}
+
+const armorOf = (status: CombatStatus): Armor => ({ head: status.armor.head_sp, body: status.armor.body_sp });
+
+/** The character while no fight is running: what is treated and repaired then. */
+const OwnState = ({ status }: { status: CombatStatus }) => (
+  <div className="space-y-4 text-sm">
+    <Vitals hp={status.hp} armor={armorOf(status)} status={status} />
+    {status.critical_injuries.length === 0 && <p className="text-muted-foreground">No Critical Injuries.</p>}
+    <Injuries injuries={status.critical_injuries} />
+  </div>
+);
+
+/** Everything about one combatant, and what the table sets by hand. */
+export function CombatantDetails({ campaignId, encounter, id, status, close }: DetailsProps & { encounter: EncounterView; close: (leave?: boolean) => void }) {
+  const store = useCombatStore.getState();
+  const openWindow = useWindowManagerStore((s) => s.openWindow);
+  const [error, setError] = useState('');
+  const row = queueRows(encounter).find((r) => r.id === id);
+  const combatant = encounter.combatants.find((c) => c.id === id);
+  if (!row || !combatant) return null;
+  const { name } = row;
+  const isPlayer = row.kind === 'player';
+  /** `false`: refused, and the store says why. */
+  const act = (what: Promise<unknown>, then?: () => void) => {
+    setError('');
+    what.then((done) => { if (done === false) setError(storeError()); else then?.(); }).catch((err: unknown) => setError(failure(err)));
+  };
+  const putOut = async () => {
+    await store.putOut(campaignId, id);
+    void useNetrunningStore.getState().fetchState(campaignId); // the player's own can be the fire of a deck too
+  };
+  const own = isPlayer ? status : null;
+
+  return (
+    <div className="space-y-4 text-sm">
+      <Vitals hp={combatant.hp && row.hp} armor={own ? armorOf(own) : combatant.armor} status={own}>
+        {row.initiative !== null && (
+          <>
+            <dt className="text-muted-foreground">Initiative</dt>
+            <dd>
+              {row.initiative}
+              {row.applied_modifiers.length > 0 && <span className="text-xs text-muted-foreground"> ({formatModifiers(row.applied_modifiers)})</span>}
+              {row.tie_breaks.length > 0 && <span className="text-xs text-muted-foreground"> Tie-break rolls: {row.tie_breaks.join(', ')}</span>}
+            </dd>
+          </>
+        )}
+      </Vitals>
+      {row.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {row.lowered.join(', ')}</p>}
+
+      {!isPlayer && <NpcDamage campaignId={campaignId} id={id} name={name} hp={row.hp} />}
+
+      {row.condition && <p className="text-warning" role="status">{row.condition}</p>}
+      <div className="flex flex-wrap gap-2">
+        {row.burning && !row.defense && <Button size="sm" variant="outline" onClick={() => act(putOut())} aria-label={`${name} puts out the fire`}>Put out (Action)</Button>}
+        {!row.defeated && !row.defense && (['prone', 'unconscious'] as const).map((k) => (
+          <Button
+            key={k} size="sm" variant={row[k] ? 'secondary' : 'outline'} aria-pressed={row[k]}
+            onClick={() => act(store.setCondition(campaignId, id, { [k]: !row[k] }))}
+            aria-label={`${name}: ${row[k] ? `no longer ${k}` : k}`}
+          >{k === 'prone' ? 'Prone' : 'Unconscious'}</Button>
+        ))}
+        <Button
+          size="sm" variant={row.defeated ? 'secondary' : 'outline'} aria-pressed={row.defeated}
+          onClick={() => act(store.patchCombatant(campaignId, id, { defeated: !row.defeated }))}
+          aria-label={row.defeated ? `Mark ${name} not defeated` : `Mark ${name} defeated`}
+        >{row.defeated ? 'Revive' : 'Defeated'}</Button>
+        {!isPlayer && !row.defeated && <Button size="sm" variant="outline" onClick={() => { close(true); openWindow('world', { npcName: name }); }}>Open in World</Button>}
+        {!isPlayer && <Button size="sm" variant="outline" className="text-danger" onClick={() => act(store.removeNpc(campaignId, id), focusContacts)} aria-label={`Remove ${name}`}>Remove from the fight</Button>}
+      </div>
+
+      {row.shield && !row.shield.kind && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {row.shield.name} HP {row.shield.current}/{row.shield.max}
+            {row.shield.current === 0 ? ' destroyed' : row.shield.in_hand ? ' in hand: in cover' : ' not in hand'}
+          </span>
+          {!isPlayer && !row.defeated && (
+            <Button size="sm" variant="outline" onClick={() => act(store.setNpcShield(campaignId, id, !row.shield?.in_hand))} aria-label={`${name} ${row.shield.in_hand ? 'drops the shield' : 'takes the shield'}`}>
+              {row.shield.in_hand ? 'Drop (Action)' : 'Take in hand (Action)'}
+            </Button>
+          )}
+        </div>
+      )}
+      {row.mustTakeCover && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-warning" role="status">{COVER_TEXT}.</span>
+          <Button size="sm" variant="outline" onClick={() => act(store.setCover(campaignId, id, false))} aria-label={`${name} is in cover`}>In cover</Button>
+        </div>
+      )}
+      {!row.mustTakeCover && !row.defeated && !row.defense && ( // #523: the GM settles it for somebody without a known WILL
+        <Button size="sm" variant="outline" onClick={() => act(store.setCover(campaignId, id, true))} aria-label={`${name} has to take cover`}>Has to take cover</Button>
+      )}
+      {error && <p className="text-danger" role="alert">{error}</p>}
+
+      <Injuries injuries={own ? own.critical_injuries : combatant.critical_injuries} />
+    </div>
+  );
+}
+
+/** A button that opens the details of one combatant. */
+export function DetailsButton({ campaignId, encounter, id, status, title, ...button }: DetailsProps & ComponentProps<typeof Button>) {
+  const [open, setOpen] = useState(false);
+  const leaving = useRef(false);
+  const name = encounter?.combatants.find((c) => c.id === id)?.name ?? title ?? '?';
+  return (
+    <Dialog open={open} onOpenChange={(on) => { leaving.current = false; setOpen(on); }}>
+      <DialogTrigger asChild><Button size="sm" variant="ghost" {...button} /></DialogTrigger>
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto" aria-describedby={undefined}
+        onCloseAutoFocus={(e) => { if (leaving.current) e.preventDefault(); }} // the window that was opened keeps the focus
+      >
+        <DialogHeader><DialogTitle className="break-words">{name}</DialogTitle></DialogHeader>
+        {encounter ? (
+          <CombatantDetails campaignId={campaignId} encounter={encounter} id={id} status={status} close={(leave) => { leaving.current = leave === true; setOpen(false); }} />
+        ) : status && <OwnState status={status} />}
+      </DialogContent>
+    </Dialog>
+  );
+}

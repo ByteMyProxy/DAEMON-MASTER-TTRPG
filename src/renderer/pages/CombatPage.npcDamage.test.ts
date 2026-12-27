@@ -12,7 +12,8 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { InitiativeTracker } from './CombatPage';
+import { Board, logText, resetBoard } from './__fixtures__/board';
+import { useCampaignStore } from '@/state/campaignStore';
 import { useCombatStore } from '@/state/combatStore';
 import type { CombatantView, CombatResult, EncounterView } from '@shared/types/combat';
 
@@ -47,24 +48,15 @@ const bodyHit: CombatResult = {
   },
 };
 
-/** The tracker as CombatPage renders it: rows and actions come from the store. */
-function Harness({ campaignId }: { campaignId: string }) {
-  const s = useCombatStore();
-  return createElement(InitiativeTracker, {
-    campaignId, character: null, encounter: s.encounter, rollInitiative: s.rollInitiative, addNpc: s.addNpc,
-    removeNpc: s.removeNpc, damageNpc: s.damageNpc, healNpc: s.healNpc, patchCombatant: s.patchCombatant,
-    addLogEntry: s.addLogEntry, nextTurn: s.nextTurn, startCombat: s.startCombat, endCombat: s.endCombat,
-  });
-}
-
-describe('InitiativeTracker NPC damage form (#655)', () => {
+describe('NPC damage form in the details (#655, #784)', () => {
   let container: HTMLElement;
   let root: Root;
   const labelled = <T extends HTMLElement = HTMLButtonElement>(label: string) =>
-    container.querySelector<T>(`[aria-label="${label}"]`);
-  const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === text);
-  const log = () => useCombatStore.getState().combatLog;
-  const open = (name: string) => act(async () => { labelled(`Damage ${name}`)!.click(); });
+    document.querySelector<T>(`[aria-label="${label}"]`);
+  const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text);
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const close = () => act(async () => { [...dialog()!.querySelectorAll('button')].find((b) => b.textContent === 'Close')!.click(); });
+  const open = (name: string) => act(async () => { labelled(`Details of ${name}`)!.click(); });
   const type = (value: string) => act(async () => {
     const input = labelled<HTMLInputElement>('NPC damage amount')!;
     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, value);
@@ -76,15 +68,16 @@ describe('InitiativeTracker NPC damage form (#655)', () => {
     const item = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.startsWith(option))!;
     await act(async () => { key(item); });
   };
-  const apply = () => act(async () => { button('Apply')!.click(); });
-  const render = (campaignId: string) => act(async () => { root.render(createElement(Harness, { campaignId })); });
+  const apply = () => act(async () => { button('Apply damage')!.click(); });
+  const render = (campaignId: string) => act(async () => { root.render(createElement(Board, { campaignId })); });
 
   beforeEach(async () => {
     vi.resetAllMocks();
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
-    useCombatStore.setState({ combatLog: [], error: null });
+    resetBoard();
+    useCombatStore.setState({ error: null });
     useCombatStore.getState().applyEncounter(both());
     await render(CAMPAIGN);
   });
@@ -93,20 +86,18 @@ describe('InitiativeTracker NPC damage form (#655)', () => {
     container.remove();
   });
 
-  it('opens one form at a time and changes nothing by itself', async () => {
+  it('opens for the one it was asked for and changes nothing by itself', async () => {
     await open('[EXAMPLE] A');
     expect(labelled('Damage to [EXAMPLE] A')).not.toBeNull();
-    await open('[EXAMPLE] B');
-    expect(labelled('Damage to [EXAMPLE] A')).toBeNull();
-    expect(labelled('Damage to [EXAMPLE] B')).not.toBeNull();
-    await act(async () => { button('Cancel')!.click(); });
+    expect(labelled('Damage to [EXAMPLE] B')).toBeNull();
+    await close();
     expect(labelled('NPC damage amount')).toBeNull();
     expect(api.post).not.toHaveBeenCalled();
     expect(api.patch).not.toHaveBeenCalled();
-    expect(log()).toEqual([]);
+    expect(logText()).toBe('');
   });
 
-  it('Apply posts the hit, logs the server result, closes the form and shows the re-read HP', async () => {
+  it('Apply posts the hit, logs the server result, empties the form and shows the re-read HP', async () => {
     api.post.mockResolvedValueOnce(bodyHit);
     api.get.mockResolvedValueOnce({ encounter: viewOf(npc(A, '[EXAMPLE] A', { hp: { current: 16, max: 20 } })) });
     await open('[EXAMPLE] A');
@@ -115,8 +106,9 @@ describe('InitiativeTracker NPC damage form (#655)', () => {
     expect(api.post).toHaveBeenCalledWith(
       `/api/game/encounter/${CAMPAIGN}/combatants/${A}/damage`, { amount: 15, location: 'body', attack_kind: 'ranged' },
     );
-    expect(log().join('\n')).toContain('[EXAMPLE] A took raw 15 vs SP 11: HP 20 → 16');
-    expect(labelled('NPC damage amount')).toBeNull();
+    expect(logText()).toContain('[EXAMPLE] A took raw 15 vs SP 11: HP 20 → 16');
+    expect(labelled<HTMLInputElement>('NPC damage amount')!.value).toBe('');
+    expect(dialog()!.textContent).toContain('16/20');
     expect(container.textContent).toContain('16/20');
     expect(api.patch).not.toHaveBeenCalled();
   });
@@ -136,26 +128,41 @@ describe('InitiativeTracker NPC damage form (#655)', () => {
     await open('[EXAMPLE] A');
     await type('1.5');
     await apply();
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Enter a whole damage amount from 1 to 1000');
+    expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe('Enter a whole damage amount from 1 to 1000');
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  it('while a request runs, Apply, Cancel, every "−" and that row\'s "+" are disabled', async () => {
+  it('while a request runs, nothing in the form can be pressed again', async () => {
     let settle!: (r: CombatResult) => void;
     api.post.mockReturnValueOnce(new Promise<CombatResult>((r) => { settle = r; }));
     api.get.mockResolvedValue({ encounter: both() });
+    await open('[EXAMPLE] B');
+    expect(labelled('Heal [EXAMPLE] B')!.disabled).toBe(true); // at full HP
+    await close();
+    act(() => { useCombatStore.getState().applyEncounter(viewOf(npc(A, '[EXAMPLE] A', { hp: { current: 16, max: 20 } }))); });
     await open('[EXAMPLE] A');
+    expect(labelled('Heal [EXAMPLE] A')!.disabled).toBe(false);
     await type('5');
     await apply();
-    expect(button('Cancel')!.disabled).toBe(true);
-    expect(button('…')!.disabled).toBe(true);
-    expect(labelled('Damage [EXAMPLE] A')!.disabled).toBe(true);
-    expect(labelled('Damage [EXAMPLE] B')!.disabled).toBe(true);
-    expect(labelled('Heal [EXAMPLE] A')!.disabled).toBe(true);
-    expect(labelled('Heal [EXAMPLE] B')!.disabled).toBe(false);
+    expect([button('…')!.disabled, labelled('Heal [EXAMPLE] A')!.disabled, labelled<HTMLInputElement>('NPC damage amount')!.disabled]).toEqual([true, true, true]);
     await act(async () => { settle(bodyHit); });
-    expect(labelled('Damage [EXAMPLE] B')!.disabled).toBe(false);
-    expect(labelled('Heal [EXAMPLE] A')!.disabled).toBe(false);
+    expect(button('Apply damage')!.disabled).toBe(false);
+  });
+
+  it('a hit whose dialog was closed meanwhile is still logged, a refusal too', async () => {
+    let settle!: (r: CombatResult) => void;
+    let refuse!: (e: Error) => void;
+    api.post.mockReturnValueOnce(new Promise<CombatResult>((r) => { settle = r; })).mockReturnValueOnce(new Promise((_, r) => { refuse = r; }));
+    api.get.mockResolvedValue({ encounter: both() });
+    for (const end of [() => settle(bodyHit), () => refuse(new ApiError(409, 'Combatant is defeated'))]) {
+      await open('[EXAMPLE] A');
+      await type('5');
+      await apply();
+      await close();
+      await act(async () => { end(); });
+    }
+    expect(logText()).toBe('[EXAMPLE] A: Combatant is defeated\n[EXAMPLE] A took raw 15 vs SP 11: HP 20 → 16');
+    expect(useCombatStore.getState().combatLog[1].tag).toBe('-4 HP');
   });
 
   it('a refusal stays in the form; if the row is gone it goes to the log', async () => {
@@ -164,14 +171,14 @@ describe('InitiativeTracker NPC damage form (#655)', () => {
     await open('[EXAMPLE] A');
     await type('5');
     await apply();
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Combatant is defeated');
+    expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe('Combatant is defeated');
     expect(labelled<HTMLInputElement>('NPC damage amount')!.value).toBe('5');
-    expect(log()).toEqual([]);
+    expect(logText()).toBe('');
 
     api.get.mockResolvedValueOnce({ encounter: viewOf(npc(B, '[EXAMPLE] B')) });
     await apply();
     expect(labelled('NPC damage amount')).toBeNull();
-    expect(log().join('\n')).toContain('[EXAMPLE] A: Combatant is defeated');
+    expect(logText()).toContain('[EXAMPLE] A: Combatant is defeated');
   });
 
   it('a refusal whose re-read also fails still shows the refusal', async () => {
@@ -180,35 +187,37 @@ describe('InitiativeTracker NPC damage form (#655)', () => {
     await open('[EXAMPLE] A');
     await type('5');
     await apply();
-    expect(container.querySelector('form [role="alert"]')?.textContent).toBe('Combatant is defeated');
-    expect(log()).toEqual([]);
+    expect(document.querySelector('form [role="alert"]')?.textContent).toBe('Combatant is defeated');
+    expect(logText()).toBe('');
   });
 
-  it('a campaign switch during a request resets the form and logs nothing', async () => {
+  it('a campaign switch during a request closes the form and logs nothing', async () => {
     let settle!: (r: CombatResult) => void;
     api.post.mockReturnValueOnce(new Promise<CombatResult>((r) => { settle = r; }));
-    api.get.mockResolvedValue({ encounter: both() });
+    api.get.mockResolvedValue({ encounter: null });
     await open('[EXAMPLE] A');
     await type('5');
     await apply();
+    await act(async () => { useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN_B } as never }); });
     await render(CAMPAIGN_B);
     expect(labelled('NPC damage amount')).toBeNull();
-    await open('[EXAMPLE] B');
-    expect(button('Apply')!.disabled).toBe(false);
     await act(async () => { settle(bodyHit); });
-    expect(log()).toEqual([]);
-    expect(labelled('Damage to [EXAMPLE] B')).not.toBeNull();
+    expect(logText()).toBe('');
+    await act(async () => { useCampaignStore.setState({ activeCampaign: null }); });
   });
 
   it('says who has to get to cover, the player too; "In cover" takes it off and reads the fight again (#523)', async () => {
     const vee = npc(B, '[EXAMPLE] Vee', { kind: 'player', must_take_cover: true });
     await act(async () => { useCombatStore.getState().applyEncounter(viewOf(npc(A, '[EXAMPLE] A', { must_take_cover: true }), vee)); });
-    expect(container.textContent!.match(/Has to get to cover/g)).toHaveLength(2);
+    expect(container.textContent!.match(/Has to get to cover/g)).toHaveLength(2); // in the status bar and on the card
+    await open('[EXAMPLE] A');
     api.post.mockResolvedValueOnce({ must_take_cover: false });
     api.get.mockResolvedValue({ encounter: viewOf(npc(A, '[EXAMPLE] A'), vee) });
     await act(async () => { labelled('[EXAMPLE] A is in cover')!.click(); });
     expect(api.post.mock.calls).toEqual([[`/api/game/encounter/${CAMPAIGN}/combatants/${A}/cover`, { must: false }]]);
     expect(labelled('[EXAMPLE] A is in cover')).toBeNull();
+    await close();
+    await open('[EXAMPLE] V (you)');
     expect(labelled('[EXAMPLE] Vee is in cover')).not.toBeNull();
     await act(async () => { useCombatStore.getState().applyEncounter(viewOf(npc(A, '[EXAMPLE] A', { must_take_cover: true, defeated: true }))); });
     expect(container.textContent).not.toContain('Has to get to cover');

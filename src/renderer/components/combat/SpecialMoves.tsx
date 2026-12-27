@@ -5,7 +5,6 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { catalogAvailability } from '@/components/catalog/catalogAvailability';
-import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { ambushStops, isUnseen } from '@/lib/ambush';
 import { InTheWay } from '@/components/combat/InTheWay';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
@@ -38,13 +37,13 @@ const NOTHING_SAID = { of: '', reach: true, head: false, moved: false, interpose
 
 /** #527: the Special Moves of the forms somebody knows (Core PDF p.179-181). The server rolls and decides. */
 export function SpecialMoves({ campaignId, encounter, status, onDone }: SpecialMovesProps) {
-  const addLogEntry = useCombatStore((s) => s.addLogEntry);
+  const { setLastResult, setActor, setTarget } = useCombatStore.getState();
+  const actorId = useCombatStore((s) => s.actorId);
+  const targetId = useCombatStore((s) => s.targetId);
   const catalogStatus = useCatalogStore((s) => s.status);
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const rows = useMemo(() => getSpecialMoves(), [catalogVersion]);
   const own = useCampaignCharacter(campaignId);
-  const [actorId, setActorId] = useState('');
-  const [targetId, setTargetId] = useState('');
   const [moveChoice, setMove] = useState<SpecialMoveId | ''>('');
   const [saidState, setSaid] = useState(NOTHING_SAID);
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
@@ -52,7 +51,6 @@ export function SpecialMoves({ campaignId, encounter, status, onDone }: SpecialM
   const pool = useLuckPool(campaignId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [done, setDone] = useState<{ text: string; result: SpecialMoveResult } | null>(null);
   if (!encounter) return null;
 
   const sheet = { character: own?.character ?? null, chips: own?.skillChips ?? [], status };
@@ -92,9 +90,7 @@ export function SpecialMoves({ campaignId, encounter, status, onDone }: SpecialM
         ...(said.head ? { head: true } : {}), ...(said.moved ? { moved: true } : {}), ...(interpose ? { interpose: true } : {}),
         ...(built.terms.length > 0 ? { modifiers: built.terms } : {}), ...(spend > 0 ? { luck_spent: spend } : {}),
       });
-      const text = moveResultText(result, said.head, actor.name, target.name);
-      setDone({ text, result });
-      addLogEntry(text, campaignId);
+      setLastResult(result.strike ?? null, moveResultText(result, said.head, actor.name, target.name), campaignId, encounter.id);
       setPicker(EMPTY_PICKER);
       setSaid(NOTHING_SAID);
       if (target.kind === 'player') await refreshInventoryOf(status?.inventory_character_id); // their armor may have lost SP
@@ -124,14 +120,14 @@ export function SpecialMoves({ campaignId, encounter, status, onDone }: SpecialM
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="move-actor-label">Who acts</label>
-            <Select value={actor.id} onValueChange={(v) => { setActorId(v); setTargetId(''); }}>
+            <Select value={actor.id} onValueChange={setActor}>
               <SelectTrigger aria-labelledby="move-actor-label"><SelectValue /></SelectTrigger>
               <SelectContent>{able.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}{c.kind === 'player' ? ' (you)' : ''}</SelectItem>)}</SelectContent>
             </Select>
           </div>
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="move-target-label">Target</label>
-            <Select value={target.id} onValueChange={setTargetId}>
+            <Select value={target.id} onValueChange={setTarget}>
               <SelectTrigger aria-labelledby="move-target-label"><SelectValue /></SelectTrigger>
               <SelectContent>{others.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}{c.kind === 'player' ? ' (you)' : ''}</SelectItem>)}</SelectContent>
             </Select>
@@ -160,8 +156,6 @@ export function SpecialMoves({ campaignId, encounter, status, onDone }: SpecialM
           </>
         )}
         {error && <p className="text-danger text-sm" role="alert">{error}</p>}
-        {done && (done.result.strike ? <AttackOutcome result={done.result.strike} />
-          : <p className="rounded border border-border p-3 text-sm font-mono bg-surface/30" aria-live="polite">{done.text}</p>)}
       </CardContent>
     </Card>
   );

@@ -532,7 +532,8 @@ describe('around it', () => {
   it('a stabilized character is Unconscious in a fight', async () => {
     const s = await scene();
     ok(await post('/api/game/damage', { campaign_id: s.id, amount: 40 }));
-    const random = vi.spyOn(Math, 'random').mockReturnValue(0.85);
+    // The server's dice come from crypto; a 4 is a 5 on a d10
+    const random = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((buf) => { (buf as Uint8Array).fill(4); return buf; });
     try { expect(ok(await post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 10, actor_tech: 10 })).body.success).toBe(true); } finally { random.mockRestore(); }
     expect((await s.row(s.player)).unconscious).toBe(true);
   });

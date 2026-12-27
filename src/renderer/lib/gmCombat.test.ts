@@ -142,8 +142,8 @@ describe('runGmCombat (#472)', () => {
     const out = await runGmCombat(CAMPAIGN, calls, post);
     expect(post).toHaveBeenNthCalledWith(1, '/api/game/damage', { campaign_id: CAMPAIGN, amount: 5 });
     expect(out).toEqual([
-      { kind: 'applied', text: 'HP 30 → 25, Critical Injury: [EXAMPLE] Bruise' },
-      { kind: 'applied', text: 'HP 25 → 27' },
+      { kind: 'applied', text: 'HP 30 → 25, Critical Injury: [EXAMPLE] Bruise', tag: '-5 HP' },
+      { kind: 'applied', text: 'HP 25 → 27', tag: '+2 HP' },
     ]);
     expect(out.map((o) => o.text).join(' ')).not.toContain('undefined');
   });
@@ -178,7 +178,7 @@ describe('runGmCombat (#472)', () => {
       .mockRejectedValueOnce(new ApiError(429, 'Too many requests'))
       .mockResolvedValue({});
     const out = await runGmCombat(CAMPAIGN, calls, post);
-    expect(out).toEqual([{ kind: 'applied', text: 'HP 30 → 25' }, refused(GM_COMBAT_ERRORS.RATE_LIMITED)]);
+    expect(out).toEqual([{ kind: 'applied', text: 'HP 30 → 25', tag: '-5 HP' }, refused(GM_COMBAT_ERRORS.RATE_LIMITED)]);
     expect(post).toHaveBeenCalledTimes(2);
   });
 
@@ -186,7 +186,7 @@ describe('runGmCombat (#472)', () => {
     const post = vi.fn().mockResolvedValue({ hp_before: 30, hp_after: 26 });
     const out = await applyGmCombat(CAMPAIGN, { damage: { amount: 8, location: 'body' }, state_mutations: [hp(-4)] }, post);
     expect(post).toHaveBeenCalledTimes(1);
-    expect(out).toEqual([{ kind: 'applied', text: 'HP 30 → 26' }, note(GM_COMBAT_NOTES.DELTA_IGNORED)]);
+    expect(out).toEqual([{ kind: 'applied', text: 'HP 30 → 26', tag: '-4 HP' }, note(GM_COMBAT_NOTES.DELTA_IGNORED)]);
   });
 });
 

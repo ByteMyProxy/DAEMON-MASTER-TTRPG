@@ -1,4 +1,5 @@
 /** #527: how the Combat window offers and shows the Special Moves of Martial Arts. Pure; the server decides with the same rule. */
+import { hitDamageText } from '@/lib/combatLog';
 import { aimText, defenseLogText, poolBreakdown, resistText, shieldText, aimedText } from '@/pages/combatHelpers';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS, formSkill, moveProblem, type SpecialMoveId } from '@shared/combat/specialMoves';
 import { effectiveStat } from '@shared/combat/derivedStats';
@@ -64,7 +65,7 @@ export function moveResultText(r: SpecialMoveResult, head: boolean, attacker: st
     const s = r.strike;
     return [
       `${title}${aimText(head ? 'head' : 'body')}: ${s.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(s.attack, s.attack.rollResult)} vs ${s.attack.dv})`,
-      defenseLogText(s), s.shield && shieldText(s.shield), resistText(s), aimedText(s), s.death_save_failed && 'the Death Save fails at once',
+      defenseLogText(s), hitDamageText(s), s.shield && shieldText(s.shield), resistText(s), aimedText(s), s.death_save_failed && 'the Death Save fails at once',
     ].filter(Boolean).join('; ');
   }
   const roll = `${poolBreakdown(r.roll!, r.roll!.total)} vs DV${r.dv}`;

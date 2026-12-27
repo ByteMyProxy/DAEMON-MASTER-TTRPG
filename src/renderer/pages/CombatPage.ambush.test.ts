@@ -15,6 +15,7 @@ import { GrapplePanel } from '@/components/combat/GrapplePanel';
 import { PlaceBlast } from '@/components/combat/PlaceBlast';
 import { AmbushPanel } from '@/components/combat/AmbushPanel';
 import { ambushLine, ambushStops, canTakePart, isUnseen } from '@/lib/ambush';
+import { inFight, logText, resetBoard } from './__fixtures__/board';
 import { pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
@@ -52,7 +53,7 @@ const click = (el: HTMLElement) => act(async () => { el.click(); });
 const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button:not([role="combobox"])')].find((b) => b.textContent?.startsWith(text));
 const box = (label: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
 const render = (el: ReactElement) => act(async () => { root.render(el); });
-const panel = (e: EncounterView) => render(createElement(AmbushPanel, { campaignId: CAMPAIGN, encounter: e }));
+const panel = (e: EncounterView) => render(inFight(createElement(AmbushPanel, { campaignId: CAMPAIGN, encounter: e })));
 const form = (e: EncounterView) => render(createElement(AttackForm, {
   campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status,
 }));
@@ -75,7 +76,7 @@ afterEach(() => {
   container.remove();
   setCatalogSnapshot({});
   useCatalogStore.setState({ snapshotVersion: null });
-  useCombatStore.setState({ encounter: null });
+  resetBoard();
 });
 
 describe('the panel in the tracker', () => {
@@ -90,7 +91,7 @@ describe('the panel in the tracker', () => {
     api.post.mockResolvedValue({ alarm: true, noticed_by: ['guard'], rolls: [roll('you', 'ambusher', 12), roll('guard', 'victim', 13)] });
     await click(button('Roll the ambush')!);
     expect(api.post.mock.calls[0]).toEqual([`/api/game/encounter/${CAMPAIGN}/ambush`, { ambushers: ['you', 'thug'], victims: ['guard'] }]);
-    expect(useCombatStore.getState().combatLog[0]).toMatch(/noticed by \[EXAMPLE\] guard \(\[EXAMPLE\] you Stealth .*; \[EXAMPLE\] guard Perception /);
+    expect(logText()).toMatch(/noticed by \[EXAMPLE\] guard \(\[EXAMPLE\] you Stealth .*; \[EXAMPLE\] guard Perception /);
   });
 
   it('needs both sides, and offers Luck only when the player rolls', async () => {

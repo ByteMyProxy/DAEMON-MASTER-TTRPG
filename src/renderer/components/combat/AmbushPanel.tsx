@@ -14,7 +14,7 @@ type Side = 'ambusher' | 'victim' | 'none';
 
 /** #528: an ambush before Initiative (Core PDF p.400, FAQ p.3). Who hides from whom is the player's word; the server rolls and decides. */
 export function AmbushPanel({ campaignId, encounter }: { campaignId: string; encounter: EncounterView }) {
-  const addLogEntry = useCombatStore((s) => s.addLogEntry);
+  const setLastResult = useCombatStore((s) => s.setLastResult);
   const fetchEncounter = useCombatStore((s) => s.fetchEncounter);
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<ReadonlyMap<string, Side>>(new Map());
@@ -62,7 +62,7 @@ export function AmbushPanel({ campaignId, encounter }: { campaignId: string; enc
       });
       const text = ambushText(result);
       setDone({ of: encounter.id, text });
-      addLogEntry(text, campaignId);
+      setLastResult(null, text, campaignId, encounter.id);
       setPicker(EMPTY_PICKER);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed');

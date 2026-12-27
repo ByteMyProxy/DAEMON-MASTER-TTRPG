@@ -10,8 +10,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
-import { InitiativeTracker } from './CombatPage';
-import { useCombatStore } from '@/state/combatStore';
+import { TurnOrder } from '@/components/combat/board/TurnOrder';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import type { EncounterView } from '@shared/types/combat';
 import type { NetrunState } from '@shared/types/netrun';
@@ -29,14 +28,7 @@ const dive = (active: boolean) => ({
   active, programs: [], floors: [{ ice: [{ id: 'i1', name: '[EXAMPLE] Hound', status: 'active', met: 1 }, { id: 'i2', name: '[EXAMPLE] Unseen', status: 'active' }] }],
 }) as unknown as NetrunState;
 
-function Harness() {
-  const s = useCombatStore();
-  return createElement(InitiativeTracker, {
-    campaignId: 'c', character: null, encounter, rollInitiative: s.rollInitiative, addNpc: s.addNpc,
-    removeNpc: s.removeNpc, damageNpc: s.damageNpc, healNpc: s.healNpc, patchCombatant: s.patchCombatant,
-    addLogEntry: s.addLogEntry, nextTurn: s.nextTurn, startCombat: s.startCombat, endCombat: s.endCombat,
-  });
-}
+const Harness = () => createElement(TurnOrder, { encounter });
 
 describe('Black ICE in the tracker', () => {
   let container: HTMLElement;

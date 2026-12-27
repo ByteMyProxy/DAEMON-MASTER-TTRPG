@@ -12,6 +12,7 @@ import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { AttackForm } from './CombatPage';
+import { resetBoard } from './__fixtures__/board';
 import { pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
@@ -71,6 +72,7 @@ describe('Aimed Shots in the Attack form (#521)', () => {
     });
   });
   afterEach(() => {
+    resetBoard();
     act(() => { root.unmount(); });
     container.remove();
     setCatalogSnapshot({});

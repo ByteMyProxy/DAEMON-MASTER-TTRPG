@@ -12,6 +12,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { SpecialMoves } from '@/components/combat/SpecialMoves';
 import { formLevel, moveResultText, moveText } from '@/lib/specialMoves';
+import { LastResult } from '@/components/combat/board/LastResult';
+import { inFight, logText, resetBoard } from './__fixtures__/board';
 import { pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
@@ -51,7 +53,7 @@ const sheet = (skills: Record<string, number>, will = 6) =>
   api.get.mockResolvedValue({ character: { name: 'V', stats: { WILL: will }, skills: Object.entries(skills).map(([name, level]) => ({ name, level, stat: 'DEX' })) } });
 const panel = async (combatants: CombatantView[], round: number | null = null, s: CombatStatus = status) => {
   const encounter = { id: 'e', campaign_id: CAMPAIGN, round, active_combatant_id: null, turn_version: 0, order: [], combatants, blast: null } as unknown as EncounterView;
-  await act(async () => { root.render(createElement(SpecialMoves, { campaignId: CAMPAIGN, encounter, status: s, onDone })); });
+  await act(async () => { root.render(inFight(createElement(SpecialMoves, { campaignId: CAMPAIGN, encounter, status: s, onDone }))); });
 };
 
 beforeEach(() => {
@@ -71,6 +73,7 @@ afterEach(() => {
   container.remove();
   setCatalogSnapshot({});
   useCatalogStore.setState({ snapshotVersion: null });
+  resetBoard();
 });
 
 describe('the panel', () => {
@@ -90,11 +93,12 @@ describe('the panel', () => {
     api.post.mockResolvedValue({ move: 'bone_breaking', attacker_id: 'you', target_id: 'guard', strike });
     await click(button('Bone Breaking Strike (Action)')!);
     expect(api.post.mock.calls[0]).toEqual(['/api/game/special-move', { campaign_id: CAMPAIGN, attacker_id: 'you', target_id: 'guard', move: 'bone_breaking', in_reach: true, head: true }]);
-    expect(container.textContent).toContain('HIT');
-    expect(container.textContent).not.toContain('Aimed Shot)');
-    expect(useCombatStore.getState().combatLog[0]).toContain('Critical Injury: Cracked Skull');
+    expect(logText()).toContain('Critical Injury: Cracked Skull');
     expect(onDone).toHaveBeenCalled();
     expect(box('At the head')!.getAttribute('aria-checked')).toBe('false'); // the next strike starts over
+    await act(async () => { root.render(createElement(LastResult, { campaignId: CAMPAIGN })); });
+    expect(container.textContent).toContain('HIT');
+    expect(container.textContent).not.toContain('Aimed Shot)');
   });
 
   it('says what is missing: Initiative, the two hits, a second try, the STAT, the Action', async () => {
