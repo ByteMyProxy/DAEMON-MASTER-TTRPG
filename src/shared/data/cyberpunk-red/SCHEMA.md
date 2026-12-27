@@ -475,13 +475,14 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 
 ## Economy (`economy`, extracted, #616)
 
-**No rows ship.** Lifestyles, housing and what a new character starts with are read at import from the player's own Core Rulebook (PDF p.106, p.378-379); there is no base file or template. Not purchasable. Read by `getEconomy()` in `GameDataService` (server) and `GameDataLoader` (renderer). A row has the fields of its `kind` only.
+**No rows ship.** Lifestyles, housing and what a new character starts with are read at import from the player's own Core Rulebook (PDF p.106, p.154, p.378-379); there is no base file or template. Not purchasable. Read by `getEconomy()` in `GameDataService` (server) and `GameDataLoader` (renderer). A row has the fields of its `kind` only.
 
 | Kind | Fields | Notes |
 |------|--------|-------|
 | `lifestyle` | `cost` (1-100,000,000), `description` | Cost per month, and what it covers |
 | `housing` | `rent`, `price`, `corporate` | Rent per month and price to buy, `null` = not offered; no `price` = printed but not readable, so buying is refused until a correction adds it; `corporate: true` = a Corporation gives it (`rent` is `null`) |
 | `start` | `who` (`exec` \| `everyone`), `housing`, `lifestyle` | Names of the rows a new character starts with |
+| `corporate-home` | `rank` (1-10), `homes` (1-3) | #617, PDF p.154: from this Teamwork rank on the Exec's Corporation gives one of these homes, by the names of their rows |
 
 ```json
 { "name": "[EXAMPLE] Shed", "kind": "housing", "rent": 660, "price": 9100 }

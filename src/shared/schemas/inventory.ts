@@ -1,4 +1,4 @@
-import { LIVING_NAME_MAX } from '../rules/living.js';
+import { HOME_ACTS, LIVING_NAME_MAX } from '../rules/living.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
 import { SURGERY_METHODS } from '../rules/surgery.js';
 import { SCULPT_TYPES } from '../types/gamedata.js';
@@ -207,6 +207,17 @@ export const validateLifestyle = ajv.compile({
   required: ['name'],
   additionalProperties: false,
   properties: { name: { type: 'string', minLength: 1, maxLength: LIVING_NAME_MAX } },
+});
+/** #617: rent, buy or move into a home, by name. */
+export const validateHome = ajv.compile({
+  type: 'object',
+  required: ['act', 'name'],
+  additionalProperties: false,
+  properties: { act: { type: 'string', enum: [...HOME_ACTS] }, name: { type: 'string', minLength: 1, maxLength: LIVING_NAME_MAX } },
+});
+/** #617: whether the Exec has a Corporation. */
+export const validateCorporation = ajv.compile({
+  type: 'object', required: ['member'], additionalProperties: false, properties: { member: { type: 'boolean' } },
 });
 /** #555: shorted out, or working again. */
 export const validateShorted = validateCoat;

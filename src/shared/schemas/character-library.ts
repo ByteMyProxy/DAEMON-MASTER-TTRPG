@@ -1,4 +1,4 @@
-import { LIVING_NAME_MAX, MONTH_PATTERN, TENURES } from '../rules/living.js';
+import { LIVING_NAME_MAX, MONTH_PATTERN, OWNED_HOMES_MAX, TENURES } from '../rules/living.js';
 import Ajv from 'ajv';
 import { CLEAN_HOURS, RECOVERY_LIMITS } from '../rules/therapy.js';
 import { BRANCH_SCHEMA } from '../data/lifepathBranches.js';
@@ -305,6 +305,8 @@ export const LibraryCharacterSchema = {
             paid_through: { type: 'string' as const, pattern: MONTH_PATTERN },
           },
         },
+        owned: { type: 'array' as const, maxItems: OWNED_HOMES_MAX, items: { type: 'string' as const, maxLength: LIVING_NAME_MAX } },
+        left_corporation: { type: 'boolean' as const },
       },
     }
   },

@@ -13,7 +13,7 @@ import { fillLuck } from '../../../shared/rules/luck.js';
 import { readLifepath, withoutRoleTables } from '../../../shared/data/lifepath.js';
 import { nativeLanguageSkill } from '../../../shared/data/culturalOrigin.js';
 import { copyRecovery } from '../../../shared/rules/therapy.js';
-import { copyLiving, startingLiving } from '../../../shared/rules/living.js';
+import { copyLiving, followRank, readLiving, startingLiving } from '../../../shared/rules/living.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
@@ -227,6 +227,9 @@ export class CharacterManager {
     if (input.data.role !== existing.data.role && Object.hasOwn(next, 'lifepath_record')) {
       next.lifepath_record = readLifepath(withoutRoleTables(readLifepath(stored.lifepath_record), existing.data.role, input.data.role));
     }
+    // #617: a higher Teamwork rank improves the corporate home; another Role has none
+    const living = followRank(readLiving(next.living), input.data, this.inventoryService.economy());
+    if (living) next.living = living;
     // #489: once chosen, the native language stands; an older character without one may still name it.
     if (Object.hasOwn(stored, 'cultural_origin')) next.cultural_origin = stored.cultural_origin;
     else if (nativeLanguageSkill(input.data.cultural_origin?.language) === null) delete next.cultural_origin;

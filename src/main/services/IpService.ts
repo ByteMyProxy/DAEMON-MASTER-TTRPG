@@ -4,6 +4,8 @@ import type { DatabaseService } from './database/sqlite.js';
 import type { CyberpunkCharacter, CharacterSkill } from '../../shared/types/character.js';
 import type { WorldState } from '../../shared/types/session.js';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
+import type { EconomyRow } from '../../shared/types/gamedata.js';
+import { followRank, readLiving, type Living } from '../../shared/rules/living.js';
 import { updateJson } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
@@ -105,11 +107,14 @@ export interface IpServiceOptions {
   dataDir?: string;
   /** Catalog lookup (exact name or `Base (Specialisation)`); required so costs never fall back silently. */
   resolveSkill: (name: string) => CatalogSkillEntry | undefined;
+  /** #617: a higher Teamwork rank improves the corporate home; none = it stays. */
+  economy?: () => readonly EconomyRow[];
 }
 
 export class IpService {
   private dataDir: string;
   private resolveSkill: (name: string) => CatalogSkillEntry | undefined;
+  private economy: () => readonly EconomyRow[];
 
   constructor(private db: DatabaseService, opts: IpServiceOptions) {
     if (!opts || typeof opts.resolveSkill !== 'function') {
@@ -117,6 +122,7 @@ export class IpService {
     }
     this.dataDir = opts.dataDir ?? getDataDir();
     this.resolveSkill = opts.resolveSkill;
+    this.economy = opts.economy ?? (() => []);
   }
 
   private getWorldStatePath(campaignId: string): string {
@@ -198,6 +204,7 @@ export class IpService {
     // Skill outcome shared with the world-state mirror (canonical stored name, new level, stat for a push).
     let skillUpdate: { name: string; level: number; stat: string } | null = null;
     let rankUpdate: number | null = null;
+    let living: Living | undefined;
 
     this.db.getDatabase().transaction(() => {
       const row = this.db.getDatabase()
@@ -256,6 +263,8 @@ export class IpService {
         expected = roleIpCost(rank + 1);
         rankUpdate = rank + 1;
         charData.role_ability_rank = rank + 1;
+        living = followRank(readLiving(charData.living), charData, this.economy());
+        if (living) charData.living = living;
       }
 
       if (data.cost !== expected) throw new ValidationError('cost does not match the rule cost');
@@ -295,6 +304,7 @@ export class IpService {
       }
       if (rankUpdate !== null) {
         state.character.role_ability_rank = rankUpdate;
+        if (living) state.character.living = living;
       }
       return state;
     }, WS_DEFAULT, this.dataDir);

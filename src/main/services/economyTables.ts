@@ -3,7 +3,7 @@
  * character starts with (p.106, in running text). No LLM and no book data here: a table with an unclear row gives no rows (#252).
  */
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
-import type { EconomyRow, HousingRow, LifestyleRow, StartingLivingRow } from '../../shared/types/gamedata.js';
+import type { CorporateHomeRow, EconomyRow, HousingRow, LifestyleRow, StartingLivingRow } from '../../shared/types/gamedata.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
 const letters = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -44,8 +44,12 @@ const START_LINES = [
   ['exec', /\bif you are an Exec\b/i],
 ] as const;
 
-/** What a whole Core Rulebook gives: both tables and both starts. */
-export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length);
+/** #617: "At Teamwork Rank N, ..." (PDF p.154); only the sentences that name a home count. */
+const TEAMWORK_RE = /^[^a-z0-9]{0,8}At Teamwork Rank[ \t*]{1,8}(\d{1,2})\b/i;
+const CORPORATE_HOME_COUNT = 3;
+
+/** What a whole Core Rulebook gives: both tables, both starts and the corporate homes. */
+export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT);
 
 const MAX_TABLE_LINES = 16;
 
@@ -84,6 +88,36 @@ function startRows(lines: readonly string[], rows: readonly TableRow[]): Startin
   });
 }
 
+/** The homes a sentence names, in its order: "Corporate" may be missing there, and a name may stand in the plural. */
+function homesIn(text: string, names: readonly string[]): string[] {
+  let rest = words(text);
+  const found: { name: string; at: number }[] = [];
+  const forms = names.flatMap((name) => {
+    const full = words(name).trim();
+    return [...new Set([full, full.replace(/^corporate /, '')])].flatMap((f) => [` ${f} `, ` ${f}s `]).map((form) => ({ name, form }));
+  });
+  for (const { name, form } of forms.sort((a, b) => b.form.length - a.form.length)) {
+    const at = rest.indexOf(form);
+    if (at < 0) continue;
+    if (!found.some((f) => f.name === name)) found.push({ name, at });
+    rest = rest.replaceAll(form, ` ${'|'.repeat(form.length - 2)} `);
+  }
+  return found.sort((a, b) => a.at - b.at).map((f) => f.name);
+}
+
+function corporateRows(lines: readonly string[], rows: readonly TableRow[]): CorporateHomeRow[] {
+  const names = rows.filter((r) => r.kind === 'housing').map((r) => r.name);
+  const found = new Map<number, CorporateHomeRow>();
+  for (const line of lines) {
+    if (line.length > MAX_EVIDENCE_LINE_CHARS) continue;
+    const rank = Number(TEAMWORK_RE.exec(line)?.[1]);
+    if (!Number.isInteger(rank) || found.has(rank)) continue;
+    const row: CorporateHomeRow = { name: `Corporate home from Teamwork Rank ${rank}`, kind: 'corporate-home', rank, homes: homesIn(line, names) };
+    if (CATALOG_VALIDATORS.economy(row)) found.set(rank, row);
+  }
+  return [...found.values()].sort((a, b) => a.rank - b.rank);
+}
+
 /** The rows of each table from the first copy that was read completely, then the starts that name rows of both. */
 export function parseEconomyTables(markdown: string): EconomyRow[] {
   const lines = markdown.split('\n');
@@ -97,5 +131,5 @@ export function parseEconomyTables(markdown: string): EconomyRow[] {
     if (rows.length > 0 && !found.has(rows[0].kind)) found.set(rows[0].kind, rows);
   }
   const rows = [...TABLES.values()].flatMap((t) => found.get(t.kind) ?? []);
-  return [...rows, ...startRows(lines, rows)];
+  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows)];
 }
