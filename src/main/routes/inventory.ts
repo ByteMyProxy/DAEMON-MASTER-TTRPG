@@ -12,6 +12,7 @@ import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
 import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
+import { LIVING_ERRORS } from '../../shared/rules/living.js';
 import {
   validateCheckout,
   validateWishlist,
@@ -28,6 +29,7 @@ import {
   validateHeldItem, validateReload,
   validateBodysculpt,
   validateHumanityTherapy,
+  validateLifestyle,
   validateCyberwareDestroy,
   validateCyberwareMedicalGrade,
   formatInventoryValidationErrors,
@@ -76,6 +78,18 @@ router.patch('/:characterId/balance', (req: Request, res: Response, next: NextFu
     const svc = (req as ServiceRequest).services;
     const newBalance = svc.inventoryService.adjustBalance(req.params.characterId, amount, auditDescription);
     res.json({ balance: newBalance });
+  } catch (error) { next(error); }
+});
+
+// PUT /api/inventory/:characterId/lifestyle — the Lifestyle paid from the next month on (#616, Core PDF p.378)
+router.put('/:characterId/lifestyle', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateLifestyle(req.body)) throw new ValidationError(LIVING_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const living = svc.livingService.setLifestyle(req.params.characterId, (req.body as { name: string }).name);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json({ living });
   } catch (error) { next(error); }
 });
 

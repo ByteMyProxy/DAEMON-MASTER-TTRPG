@@ -13,6 +13,7 @@ import { fillLuck } from '../../../shared/rules/luck.js';
 import { readLifepath, withoutRoleTables } from '../../../shared/data/lifepath.js';
 import { nativeLanguageSkill } from '../../../shared/data/culturalOrigin.js';
 import { copyRecovery } from '../../../shared/rules/therapy.js';
+import { copyLiving, startingLiving } from '../../../shared/rules/living.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
@@ -20,7 +21,7 @@ const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as 
 /** What a sheet save cannot change: the purchases, how it was created (#484, #482, #486) and its patron (#483). */
 const CREATION_FIELDS = [...PURCHASE_FIELDS, 'creation_method', 'stat_rank', 'patron', 'kit_choices'] as const;
 /** #487: the sheet areas are written only by `updateSheet` and the Death Save is derived; the character PUT keeps the stored values like the creation fields. */
-const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save', 'addiction_recovery', 'gm_controlled'] as const;
+const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save', 'addiction_recovery', 'gm_controlled', 'living'] as const;
 /** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
 const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
@@ -103,6 +104,10 @@ export class CharacterManager {
     if (seedMoney === 'catalog') delete input.data.addiction_recovery;
     if (seedMoney === 'catalog') delete input.data.gm_controlled; // #557: likewise
     copyRecovery(input.data, input.data, false);
+    // #616: a new character starts with the home and Lifestyle the book gives its Role (none without the rows, #252)
+    if (seedMoney === 'catalog') input.data.living = startingLiving(input.data.role, this.inventoryService.economy());
+    if (!input.data.living) delete input.data.living;
+    copyLiving(input.data, input.data, false);
     fillLuck(input.data); // #488: a new character, or an exported copy, starts with full Luck
 
     const origin = input.origin || null;

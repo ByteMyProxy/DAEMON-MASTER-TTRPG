@@ -7,8 +7,8 @@
 // free-form values can never become prototype-named map keys (SEC-4, F1).
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
-import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
-import { INSTALL_VENUES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import type { CatalogCategory, CatalogItemMap, EconomyKind } from '../types/gamedata.js';
+import { INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -578,6 +578,26 @@ function isRangeTableRow(i: unknown): i is CatalogItemMap['range-table'] {
   return true;
 }
 
+/** #616: caps of an economy row (invented; the book's values stay well inside them). */
+export const ECONOMY_LIMITS = { costMax: 100_000_000, textMax: 2000 } as const;
+const ECONOMY_KEYS: { readonly [K in EconomyKind]: ReadonlySet<string> } = {
+  lifestyle: new Set(['name', 'kind', 'source', 'description', 'cost']),
+  housing: new Set(['name', 'kind', 'source', 'rent', 'price', 'corporate']),
+  start: new Set(['name', 'kind', 'source', 'who', 'housing', 'lifestyle']),
+};
+
+/** One kind's fields only. A home a Corporation gives has no rent. */
+function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
+  if (!isRec(i) || !keyStr(i.name, 200) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  const kind = ECONOMY_KINDS.find((k) => k === i.kind);
+  if (kind === undefined || !Object.keys(i).every((k) => ECONOMY_KEYS[kind].has(k))) return false;
+  const eb = (v: unknown): boolean => intIn(v, 1, ECONOMY_LIMITS.costMax);
+  if (kind === 'lifestyle') return eb(i.cost) && keyStr(i.description, ECONOMY_LIMITS.textMax);
+  if (kind === 'start') return (i.who === 'exec' || i.who === 'everyone') && keyStr(i.housing, 200) && keyStr(i.lifestyle, 200);
+  if (i.corporate !== undefined && (i.corporate !== true || i.rent !== null)) return false;
+  return (i.rent === null || eb(i.rent)) && (i.price === undefined || i.price === null || eb(i.price));
+}
+
 /** #527: caps of a Special Move row (invented; the book's values stay well inside them). */
 export const SPECIAL_MOVE_LIMITS = { dvMax: 50, statMax: 20, ablateMax: 20, distanceMax: 100, injuryMax: 100 } as const;
 const MOVE_BASE_KEYS = ['name', 'move', 'form', 'source'];
@@ -620,4 +640,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   'medical-services': isMedicalServiceRow,
   'range-table': isRangeTableRow,
   'special-moves': isSpecialMoveRow,
+  economy: isEconomyRow,
 };

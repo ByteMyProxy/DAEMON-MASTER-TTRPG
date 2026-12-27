@@ -1,3 +1,4 @@
+import { LIVING_NAME_MAX } from '../rules/living.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
 import { SURGERY_METHODS } from '../rules/surgery.js';
 import { SCULPT_TYPES } from '../types/gamedata.js';
@@ -199,6 +200,13 @@ export const validateCoat = ajv.compile({
   required: ['on'],
   additionalProperties: false,
   properties: { on: { type: 'boolean' } },
+});
+/** #616: the Lifestyle to pay from the next month on, by name. */
+export const validateLifestyle = ajv.compile({
+  type: 'object',
+  required: ['name'],
+  additionalProperties: false,
+  properties: { name: { type: 'string', minLength: 1, maxLength: LIVING_NAME_MAX } },
 });
 /** #555: shorted out, or working again. */
 export const validateShorted = validateCoat;

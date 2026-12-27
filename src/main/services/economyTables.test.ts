@@ -1,0 +1,158 @@
+// #616: Lifestyle and housing tables and the starting situation (Core PDF p.106, p.378-379). Invented names and prices only.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'fs/promises';
+import path from 'path';
+import { ECONOMY_GUARD_ERROR, GameDataExtractor, UPGRADE_VERSION } from './GameDataExtractor.js';
+import { CORE_ECONOMY_ROW_COUNT, parseEconomyTables } from './economyTables.js';
+import { applyFieldPatch } from './GameDataService.js';
+import { chunkHasEvidence } from './extractorRules.js';
+import { getDataDir } from '../utils/dataDir.js';
+import { upgradeCategories } from '../utils/extractionUpgrade.js';
+import { projectStatusMetadata } from '../utils/expansionMetadata.js';
+import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
+import { SYN_ECONOMY } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { precedenceKey } from '../../shared/types/gamedata.js';
+
+const sep = (n: number) => `|${'---|'.repeat(n)}`;
+const LIFE = [
+  '| Lifestyle | What it Entails | Monthly Cost |', sep(3),
+  '| Rations | [EXAMPLE] One film. | 70eb |', '| Plain Canteen | [EXAMPLE] A bar. | 210eb |',
+  '| Fine Canteen | [EXAMPLE] A show. | 440eb |', '| Bistro | [EXAMPLE] Hotels. | 1,310eb |',
+];
+const HOMES = [
+  '| Real Estate | Cost to Rent (per month) | Cost to Buy |', sep(3),
+  '| Doorway | N/A | N/A |', '| Doorway in a Van | N/A | N/A |', '| Bunk | 330eb | N/A |', '| Shed | 1,060eb | 9,100eb |',
+  '| Loft | 1,400eb | 21,000eb |', '| Big Loft | 2,300eb | 33,000eb |', '| Firm Flat | [EXAMPLE] from a Corp | N/A |',
+  '| Tower Flat | 7,100eb | 81,000eb |', '| Roof Suite | 14,000eb | 140,0000eb |',
+  '| Firm House | [EXAMPLE] from a Corp | 190,000eb |', '| Firm Villa | [EXAMPLE] from a Corp | 480,000eb |',
+];
+const START = [
+  "[EXAMPLE] Unless, if you aren't an Exec, you live in a rented Shed on a Rations Lifestyle. Pay 1,130eb next month.",
+  '[EXAMPLE] But if you are an Exec, you have a Firm Flat and a Fine Canteen Lifestyle.',
+];
+const md = (...parts: string[][]) => parts.map((t) => t.join('\n')).join('\n\n');
+const swap = (t: string[], i: number, line: string) => t.map((l, k) => (k === i ? line : l));
+const kinds = (text: string) => parseEconomyTables(text).map((r) => r.kind);
+
+describe('parseEconomyTables', () => {
+  it('reads both tables and both starts, which stand before them', () => {
+    const rows = parseEconomyTables(md([START.join('\n\n')], HOMES, LIFE));
+    expect(rows).toHaveLength(CORE_ECONOMY_ROW_COUNT);
+    expect(rows.every(CATALOG_VALIDATORS.economy)).toBe(true);
+    expect(rows[3]).toEqual({ name: 'Bistro', kind: 'lifestyle', description: '[EXAMPLE] Hotels.', cost: 1310 });
+    expect(rows.slice(4, 15).map((r) => r.kind === 'housing' && [r.name, r.rent, r.price, r.corporate])).toEqual([
+      ['Doorway', null, null, undefined], ['Doorway in a Van', null, null, undefined], ['Bunk', 330, null, undefined], ['Shed', 1060, 9100, undefined],
+      ['Loft', 1400, 21_000, undefined], ['Big Loft', 2300, 33_000, undefined], ['Firm Flat', null, null, true], ['Tower Flat', 7100, 81_000, undefined],
+      ['Roof Suite', 14_000, undefined, undefined], ['Firm House', null, 190_000, true], ['Firm Villa', null, 480_000, true],
+    ]);
+    expect(rows.slice(15).map((r) => r.kind === 'start' && [r.who, r.housing, r.lifestyle])).toEqual([['everyone', 'Shed', 'Rations'], ['exec', 'Firm Flat', 'Fine Canteen']]);
+  });
+
+  it.each([
+    ['a missing tier', LIFE.slice(0, 5)],
+    ['a tier without a price', swap(LIFE, 3, '| Plain Canteen | [EXAMPLE] A bar. | cheap |')],
+    ['a tier twice', swap(LIFE, 3, LIFE[2])],
+    ['another header', swap(LIFE, 0, '| Lifestyle | What it is | Monthly Cost |')],
+    ['a cell too many', swap(LIFE, 3, '| a | b | 1eb | c |')],
+  ])('%s: the Lifestyle table gives nothing, the housing stays', (_what, table) => {
+    expect(kinds(md(table, HOMES))).toEqual(Array(11).fill('housing'));
+  });
+
+  it.each([['an unclear rent', '| Bunk | some | N/A |'], ['an unclear price', '| Bunk | 330eb | ask |']])('%s: no housing', (_what, line) => {
+    expect(kinds(md(swap(HOMES, 4, line), LIFE))).toEqual(Array(4).fill('lifestyle'));
+  });
+
+  it('a start that names two homes, none, or a home without its table is left out', () => {
+    const at = (line: string) => parseEconomyTables(md([line], HOMES, LIFE)).filter((r) => r.kind === 'start');
+    expect(at("if you aren't an Exec: a Shed or a Bunk, Rations")).toEqual([]);
+    expect(at("if you aren't an Exec: Rations")).toEqual([]);
+    expect(at("if you aren't an Exec: a Big Loft, Rations")).toMatchObject([{ housing: 'Big Loft' }]);
+    expect(kinds(md(START, LIFE))).toEqual(Array(4).fill('lifestyle'));
+  });
+
+  it('hostile text stays fast', () => {
+    const start = Date.now();
+    parseEconomyTables(`${md(LIFE, HOMES)}\n${`if you aren't an Exec ${'Shed Bunk '.repeat(180)}\n`.repeat(2000)}${`${LIFE[0]}\n${sep(3)}\n${`| a | b | ${'1,'.repeat(500)} |\n`.repeat(4)}\n`.repeat(300)}`);
+    expect(Date.now() - start).toBeLessThan(3000);
+  });
+});
+
+describe('economy guard', () => {
+  it("takes one kind's fields only, within bounds", () => {
+    const ok = CATALOG_VALIDATORS.economy;
+    expect(SYN_ECONOMY.every(ok)).toBe(true);
+    const life = SYN_ECONOMY[0]; const home = SYN_ECONOMY[5]; const start = SYN_ECONOMY[9];
+    for (const bad of [
+      { ...life, cost: 0 }, { ...life, cost: 1.5 }, { ...life, description: '' }, { ...life, rent: 5 }, { ...life, kind: 'constructor' },
+      { ...home, rent: undefined }, { ...home, rent: -1 }, { ...home, price: '5' }, { ...home, corporate: true }, { ...home, corporate: false },
+      { ...start, who: 'nobody' }, { ...start, housing: '' }, { ...start, name: '__proto__' }, null, [],
+    ]) expect(ok(bad)).toBe(false);
+  });
+
+  it('a correction can add a price that is not there, as a number', () => {
+    const loft = SYN_ECONOMY[6] as unknown as Record<string, unknown>;
+    const fixed = applyFieldPatch(loft, 'price', '61000');
+    expect([fixed.price, CATALOG_VALIDATORS.economy(fixed)]).toEqual([61_000, true]);
+    expect(CATALOG_VALIDATORS.economy(applyFieldPatch(loft, 'price', 'a lot'))).toBe(false);
+  });
+
+  it('the first source of a row wins', () => {
+    expect(precedenceKey('economy', SYN_ECONOMY[0])).toBe(precedenceKey('economy', { ...SYN_ECONOMY[0], cost: 1 }));
+    expect(precedenceKey('economy', SYN_ECONOMY[9])).toBe(precedenceKey('economy', { ...SYN_ECONOMY[9], name: 'other' }));
+    expect(new Set(SYN_ECONOMY.map((r) => precedenceKey('economy', r))).size).toBe(SYN_ECONOMY.length);
+  });
+});
+
+describe('economy extraction', () => {
+  const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
+  const complete = vi.fn(async () => ({ text: '[]', provider: 'cli' }));
+  const extractor = () => {
+    const stmt = { run: vi.fn(() => ({ changes: 1 })), get: vi.fn(() => undefined), all: vi.fn(() => []) };
+    return new GameDataExtractor({ getDatabase: () => ({ prepare: () => stmt }) } as never, { complete, parseJSON: (t: string) => JSON.parse(t) } as never);
+  };
+  async function extract(slug: string, text: string): Promise<Record<string, any>> {
+    const staging = path.join(EXPANSIONS, 'staging', `${slug}.md`);
+    const output = path.join(EXPANSIONS, `${slug}.json`);
+    await fs.mkdir(path.dirname(staging), { recursive: true });
+    await fs.writeFile(staging, text, 'utf-8');
+    await extractor().extract('12345678-1234-4234-8234-123456789012', staging, ['economy']);
+    const out = JSON.parse(await fs.readFile(output, 'utf-8'));
+    await fs.rm(staging, { force: true });
+    await fs.rm(output, { force: true });
+    return out;
+  }
+  beforeEach(() => {
+    complete.mockClear();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('no LLM call; the Core without a whole set is suspicious with fixed public texts, another book is not', async () => {
+    for (const table of [LIFE, HOMES]) expect(chunkHasEvidence('economy', table[0])).toBe(true);
+    expect(chunkHasEvidence('economy', '| Lifestyle | Notes |')).toBe(false);
+    const out = await extract('cyberpunk-red', md(START, LIFE, HOMES));
+    expect(out.economy).toHaveLength(CORE_ECONOMY_ROW_COUNT);
+    expect(out.extraction_metadata.economy).toMatchObject({ status: 'success', count: CORE_ECONOMY_ROW_COUNT });
+    const part = await extract('cyberpunk-red', md(LIFE));
+    const shown = (projectStatusMetadata(part.extraction_metadata) as Record<string, any>).economy;
+    expect(shown).toMatchObject({ status: 'suspicious', count: 4 });
+    expect([shown.suspicious_reason, shown.incomplete_reason]).toEqual([part.extraction_metadata.economy.suspicious_reason, part.extraction_metadata.economy.incomplete_reason]);
+    expect((await extract('example-supplement', '# Empty')).extraction_metadata.economy).toMatchObject({ status: 'success', count: 0 });
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('an admin row the guard refuses gets a fixed text', () => {
+    const v = extractor();
+    for (const row of SYN_ECONOMY) expect(v.validateItem('economy', row)).toEqual({ valid: true, errors: [] });
+    expect(v.validateItem('economy', { ...SYN_ECONOMY[0], rent: 5 }).errors).toEqual([ECONOMY_GUARD_ERROR]);
+  });
+
+  it('UPGRADE_VERSION 23 re-extracts only this category, for a Core file without its entry', () => {
+    expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(23);
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, upgrade_version: 22 };
+    expect(upgradeCategories({ extraction_metadata: meta }, 23, 'cyberpunk-red')).toEqual(['economy']);
+    expect(upgradeCategories({ extraction_metadata: meta }, 23, 'example-supplement')).toEqual([]);
+    expect(upgradeCategories({ extraction_metadata: { ...meta, economy: {} } }, 23, 'cyberpunk-red')).toEqual([]);
+  });
+});

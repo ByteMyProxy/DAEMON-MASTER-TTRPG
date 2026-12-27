@@ -3,7 +3,7 @@ import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
-import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
+import type { CatalogCategory, EconomyRow, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
 import { requireSockets, splitChipTiers } from '../../shared/data/chipRows.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
@@ -42,12 +42,13 @@ interface PrecedenceSnapshot {
 
 /**
  * Type-preserving coercion of one correction value (overlay field_patch and the apply-gamedata-correction route):
- * numeric field -> Number, boolean field or 'true'/'false' -> boolean, else string. Returns a patched copy.
+ * numeric field (also a housing `rent`/`price` that is absent or null) -> Number, boolean field or 'true'/'false' -> boolean, else string. Returns a patched copy.
  */
 export function applyFieldPatch(item: Record<string, unknown>, field: string, newValue: string): Record<string, unknown> {
   const patched = { ...item };
   const existingType = typeof item[field];
-  if (existingType === 'number') {
+  const emptyAmount = (field === 'rent' || field === 'price') && (item[field] === undefined || item[field] === null) && /^\d{1,9}$/.test(newValue);
+  if (existingType === 'number' || emptyAmount) {
     patched[field] = Number(newValue);
   } else if (existingType === 'boolean' || newValue === 'true' || newValue === 'false') {
     patched[field] = newValue === 'true';
@@ -726,6 +727,11 @@ export class GameDataService {
   /** #527: the Martial Arts Special Moves (Core PDF p.179-181). */
   getSpecialMoves(): SpecialMoveRow[] {
     return (this.getAll()['special-moves'] as SpecialMoveRow[]).filter(r => r.source !== 'template');
+  }
+
+  /** #616: Lifestyles, housing and what a new character starts with (Core Rulebook PDF p.106, p.378-379). */
+  getEconomy(): EconomyRow[] {
+    return (this.getAll().economy as EconomyRow[]).filter(r => r.source !== 'template');
   }
 
   getProgramByName(name: string): NetrunnerProgram | undefined {

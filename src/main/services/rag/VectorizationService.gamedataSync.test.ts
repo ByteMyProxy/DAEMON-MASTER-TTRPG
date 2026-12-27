@@ -16,7 +16,7 @@ import { DatabaseService } from '../database/sqlite.js';
 // Hand-written (not imported) so a reorder of the code list is caught here.
 const CATS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy',
 ];
 
 type Meta = Record<string, string>;
@@ -45,6 +45,7 @@ const oneEach = (): Snapshot => ({
   'medical-services': [{ name: '[EXAMPLE] therapy', kind: 'therapy', therapy: 'addiction', cost: 910, dv: 11, materials: 410 }],
   'range-table': [{ name: '[EXAMPLE] tube range', mode: 'single', weapon: 'Tube', bands: [{ from: 0, to: 9, dv: 7 }, { from: 10, to: 19, dv: null }] }],
   'special-moves': [{ name: 'Counter Throw', move: 'counter_throw', form: 'Judo', dv: 7 }],
+  economy: [{ name: '[EXAMPLE] Canteen', kind: 'lifestyle', description: 'Synthetic', cost: 210 }],
 });
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {

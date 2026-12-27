@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
-import { CATALOG_CATEGORIES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type EconomyRow, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
 import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -1152,6 +1152,20 @@ export class VectorizationService {
         const lines = (real('special-moves') as unknown as SpecialMoveRow[]).map(line);
         const name = 'Martial Arts Special Moves: requirements and effects';
         cats.push({ name: 'special-moves', items: lines.length === 0 ? [] : [{ id: 'gamedata:special-moves:all', text: [name, ...lines].join('\n'), name }] });
+      }
+
+      // economy (#616): one chunk per table
+      if (want('economy')) {
+        const rows = real('economy') as unknown as EconomyRow[];
+        const eb = (v: number | null | undefined, none: string): string => (v === undefined ? 'not readable' : v === null ? none : `${v}eb`);
+        const line = (r: EconomyRow): string => (r.kind === 'lifestyle' ? `${r.name}: ${r.cost}eb per month. ${r.description}`
+          : r.kind === 'housing' ? `${r.name}: rent per month ${r.corporate ? 'none, given by a Corporation' : eb(r.rent, 'none')}, to buy ${eb(r.price, 'not for sale')}`
+          : `${r.who === 'exec' ? 'An Exec' : 'Everyone else'} starts in: ${r.housing}, Lifestyle ${r.lifestyle}`);
+        const titles = { lifestyle: 'Lifestyles: monthly cost and what they cover', housing: 'Housing: monthly rent and purchase price', start: 'Starting home and Lifestyle' };
+        cats.push({ name: 'economy', items: (['lifestyle', 'housing', 'start'] as const).flatMap((kind) => {
+          const lines = rows.filter((r) => r.kind === kind).map(line);
+          return lines.length === 0 ? [] : [{ id: `gamedata:economy:${kind}`, text: [titles[kind], ...lines].join('\n'), name: titles[kind] }];
+        }) });
       }
 
       return cats;

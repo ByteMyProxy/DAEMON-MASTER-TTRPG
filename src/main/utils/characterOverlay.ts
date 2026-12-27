@@ -3,6 +3,7 @@ import { carriedDamage, HP_MAX_LIMIT, shiftHp } from '../../shared/rules/derived
 import { copyLuck } from '../../shared/rules/luck.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { copyRecovery } from '../../shared/rules/therapy.js';
+import { copyLiving } from '../../shared/rules/living.js';
 import { copySheetFields } from '../../shared/data/sheetNotes.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
 
@@ -30,6 +31,7 @@ export function overlayAuthoritativeCharacterFields(
     if (data.cultural_origin !== undefined) wsCharacter.cultural_origin = data.cultural_origin; // #489: goes with the skill's name
     copySheetFields(data, wsCharacter, true);
     copyRecovery(data, wsCharacter, true); // #556
+    copyLiving(data, wsCharacter, true); // #616
   }
   if (!data || !copyLuck(data, wsCharacter)) delete wsCharacter.current_luck;
   mirrorHumanity(data, wsCharacter);
@@ -53,14 +55,16 @@ export function mirrorVitals(data: object, wsCharacter: CyberpunkCharacter): voi
   if (!copyLuck(data, wsCharacter)) delete wsCharacter.current_luck;
   copySheetFields(data, wsCharacter, true);
   copyRecovery(data, wsCharacter, true);
+  copyLiving(data, wsCharacter, true);
 }
 
 /**
  * The other way round, for a snapshot restore: HP, Death Save, current Luck and sheet areas of the restored world-state character
  * onto the `characters.data` record (mutated). `exact` also clears the areas the snapshot lacks; a restored maximum HP
- * always takes the snapshot's override (or none) with it, so the two never disagree. Untrusted input.
+ * always takes the snapshot's override (or none) with it, so the two never disagree. `exactLiving` does the same for the home and
+ * the Lifestyle (#616), which older snapshots do not know. Untrusted input.
  */
-export function restoreVitals(wsCharacter: object, record: Record<string, unknown>, exact: boolean): void {
+export function restoreVitals(wsCharacter: object, record: Record<string, unknown>, exact: boolean, exactLiving: boolean): void {
   const hp = asObject(ownValue(wsCharacter, 'hp'));
   const max = whole(ownValue(hp, 'max'), 1, HP_MAX_LIMIT);
   const current = whole(ownValue(hp, 'current'), -10, HP_MAX_LIMIT);
@@ -76,5 +80,6 @@ export function restoreVitals(wsCharacter: object, record: Record<string, unknow
   const lifepath = record.lifepath_record;
   copySheetFields(wsCharacter, record, exact);
   copyRecovery(wsCharacter, record, exact);
+  copyLiving(wsCharacter, record, exactLiving);
   if (lifepath !== undefined && record.lifepath_record === undefined) record.lifepath_record = lifepath;
 }

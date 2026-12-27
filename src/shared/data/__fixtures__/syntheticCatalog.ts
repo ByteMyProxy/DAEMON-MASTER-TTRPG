@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES } from '../../types/gamedata.js';
-import type { CatalogCategory, MedicalServiceRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
+import type { CatalogCategory, EconomyRow, MedicalServiceRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { NET_RATINGS } from '../../types/netrun.js';
@@ -377,6 +377,20 @@ export const SYN_SPECIAL_MOVES: readonly SpecialMoveRow[] = [
   { name: 'Pressure Point Strike', move: 'pressure_point', form: 'Taekwondo', requires: { stat: 'WILL', min: 5 }, injury: SYN_INJURIES_BODY[2].name, head_injury: SYN_INJURIES_HEAD[0].name },
   { name: 'Flying Kick', move: 'flying_kick', form: 'Taekwondo', requires: { stat: 'MOVE', min: 4 }, moved: 3, reach: 2 },
 ];
+/** #616: invented tiers, homes and prices. */
+export const SYN_ECONOMY: readonly EconomyRow[] = [
+  { name: '[EXAMPLE] Dry Rations', kind: 'lifestyle', description: '[EXAMPLE] One film a month.', cost: 70 },
+  { name: '[EXAMPLE] Canteen', kind: 'lifestyle', description: '[EXAMPLE] A bar at the weekend.', cost: 210 },
+  { name: '[EXAMPLE] Bistro', kind: 'lifestyle', description: '[EXAMPLE] A concert a month.', cost: 440 },
+  { name: '[EXAMPLE] Doorway', kind: 'housing', rent: null, price: null },
+  { name: '[EXAMPLE] Bunk', kind: 'housing', rent: 330, price: null },
+  { name: '[EXAMPLE] Shed', kind: 'housing', rent: 660, price: 9100 },
+  { name: '[EXAMPLE] Loft', kind: 'housing', rent: 4200 },
+  { name: '[EXAMPLE] Company Flat', kind: 'housing', rent: null, price: null, corporate: true },
+  { name: '[EXAMPLE] Company House', kind: 'housing', rent: null, price: 77_000, corporate: true },
+  { name: '[EXAMPLE] everyone else starts', kind: 'start', who: 'everyone', housing: '[EXAMPLE] Shed', lifestyle: '[EXAMPLE] Dry Rations' },
+  { name: '[EXAMPLE] an Exec starts', kind: 'start', who: 'exec', housing: '[EXAMPLE] Company Flat', lifestyle: '[EXAMPLE] Bistro' },
+];
 /** A distance at which every synthetic weapon type has this DV. */
 export function atDv(dv: number): number {
   const i = (SYN_RANGE_DVS as readonly number[]).indexOf(dv);
@@ -409,6 +423,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   'medical-services': SYN_MEDICAL,
   'range-table': SYN_RANGE_TABLE,
   'special-moves': SYN_SPECIAL_MOVES,
+  economy: SYN_ECONOMY,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

@@ -5,7 +5,7 @@
 import type { CatalogCategory, RangeBand, SpecialMoveRow } from '@shared/types/gamedata';
 import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves' | 'economy';
 
 export type RecordColumn = {
   header: string;
@@ -95,6 +95,13 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'DV', field: 'dv', tone: 'mono' },
     { header: 'Needs', field: 'requires', tone: 'text', text: rec => { const r = rec.requires as SpecialMoveRow['requires']; return r ? `${r.stat} ${r.min}` : ''; } },
     { header: 'Critical Injury', field: 'injury', tone: 'text', text: rec => [rec.injury, rec.head_injury].filter((x) => typeof x === 'string').join(' / ') },
+  ]],
+  ['economy', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Kind', field: 'kind', tone: 'text' },
+    { header: 'Per month', field: 'cost', tone: 'cost', text: rec => { const v = rec.cost ?? rec.rent; return typeof v === 'number' ? `${v}eb` : rec.corporate === true ? 'From a Corporation' : ''; } },
+    { header: 'To buy', field: 'price', tone: 'cost', text: rec => (typeof rec.price === 'number' ? `${rec.price}eb` : '') },
+    { header: 'Notes', field: 'description', tone: 'text', text: rec => (rec.kind === 'start' ? `${rec.housing}, ${rec.lifestyle}` : typeof rec.description === 'string' ? rec.description : '') },
   ]],
 ]);
 
