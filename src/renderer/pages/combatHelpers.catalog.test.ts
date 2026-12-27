@@ -4,7 +4,7 @@
 // instead of the weapon's skill for Autofire. "When You Don't Have A Skill": STAT + 1d10, i.e. level 0.
 import { describe, it, expect } from 'vitest';
 import {
-  weaponAttackKinds, attackKindOptions, attackStatName, weaponAttackSkill, RANGED_WEAPON_SKILLS,
+  weaponAttackKinds, weaponWays, attackStatName, weaponAttackSkill, RANGED_WEAPON_SKILLS,
   weaponSkillNotice, weaponAttackKind, npcWeaponFor, ammoText, attackBody,
 } from './combatHelpers';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -46,15 +46,11 @@ describe('weaponAttackKinds', () => {
   });
 });
 
-describe('attackKindOptions with weapon type', () => {
-  it("(undefined, true, 0, 'melee')", () => {
-    expect(attackKindOptions(undefined, true, 0, 'melee')).toEqual(['melee', 'thrown', 'brawling']);
-  });
-  it("(undefined, true, 2, 'exotic')", () => {
-    expect(attackKindOptions(undefined, true, 2, 'exotic')).toEqual(['ranged', 'melee', 'thrown', 'brawling', 'martial_arts']);
-  });
-  it("('Handgun', true, 0)", () => {
-    expect(attackKindOptions('Handgun', true, 0)).toEqual(['ranged', 'brawling']);
+describe('weaponWays with weapon type', () => {
+  it('a kind that can be struck with can be thrown', () => {
+    expect(weaponWays(undefined, 'melee')).toEqual(['melee', 'thrown']);
+    expect(weaponWays(undefined, 'exotic')).toEqual(['ranged', 'melee', 'thrown']);
+    expect(weaponWays('Handgun', undefined)).toEqual(['ranged']);
   });
 });
 

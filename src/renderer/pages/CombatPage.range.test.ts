@@ -11,9 +11,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
+import { YourAction } from '@/components/combat/board/YourAction';
 import { resetBoard, withResult } from './__fixtures__/board';
-import { pickOption } from './__fixtures__/pickOption';
+import { goButton, pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
@@ -48,11 +48,11 @@ describe('AttackForm and the range table (#519)', () => {
   let container: HTMLElement;
   let root: Root;
   const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
-  const attack = () => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!;
+  const attack = () => goButton(container);
   const click = () => act(async () => { attack().click(); });
   const pick = (label: string, option: string) => pickOption(container, `attack-${label}-label`, option);
   const show = (e: EncounterView, s: CombatStatus | null = status()) => act(async () => {
-    root.render(withResult(CAMPAIGN, createElement(AttackForm, {
+    root.render(withResult(CAMPAIGN, createElement(YourAction, {
       campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status: s,
     })));
   });
@@ -82,7 +82,7 @@ describe('AttackForm and the range table (#519)', () => {
     expect(container.querySelector('#attack-dv')).toBeNull();
     expect(container.querySelector('[aria-labelledby="attack-type-label"]')).toBeNull();
     expect(attack().disabled).toBe(true);
-    await pick('range', `${atDv(13) - 3}–${atDv(13) + 6} m/yds (DV 13)`);
+    await pick('range', `${atDv(13) - 3}–${atDv(13) + 6}DV 13`);
     await click();
     const body = api.post.mock.calls[0][1];
     expect(body).toMatchObject({ distance: atDv(13) - 3, weapon_inventory_id: 'w' });
@@ -104,7 +104,7 @@ describe('AttackForm and the range table (#519)', () => {
     const legacy = { inventory_character_id: null, weapons: [], effective_stats: { REF: 6, DEX: 6, MOVE: 5, EMP: 5 } } as unknown as CombatStatus;
     const showOwn = (name: string) => act(async () => {
       const weapon = { name, type: 'ranged', damage: '2d6', skill: 'Handgun', equipped: true };
-      root.render(createElement(AttackForm, {
+      root.render(createElement(YourAction, {
         campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo', weapons: [weapon] } as unknown as CyberpunkCharacter,
         encounter: view([YOU, GANGER]), setLastResult: logged, onAttacked: async () => undefined, status: legacy,
       }));
@@ -128,11 +128,11 @@ describe('AttackForm and the range table (#519)', () => {
     const strong = combatant('strong', { sort: 2, stats: { DEX: 6, BODY: 3 } });
     await show(view([YOU, strong, thug]));
     expect(box('within reach')).toBeUndefined(); // a shot asks for the range
-    await pick('kind', 'Brawling');
+    await pick('action', 'Brawling');
     expect(attack().disabled).toBe(true); // no BODY known for V here: no dice
     expect(container.textContent).toContain("needs the attacker's BODY");
     await pick('attacker', '[EXAMPLE] strong');
-    await pick('kind', 'Brawling');
+    await pick('action', 'Brawling');
     expect(container.querySelector('#attack-damage')).toBeNull();
     expect(container.textContent).toContain('1d6');
     await act(async () => { box('has a Cyberarm')!.click(); });
@@ -160,17 +160,17 @@ describe('AttackForm and the range table (#519)', () => {
     catalog({ weapons: [], 'range-table': [...SYN_RANGE_TABLE, launcher] });
     await show(view([YOU, combatant('ganger', { sort: 2, can_dodge: true })]), status(knife));
     expect(container.querySelector('[aria-labelledby="attack-range-label"]')).toBeNull();
-    await pick('kind', 'Thrown');
+    await pick('way', 'Throw');
     expect(container.textContent).toContain('DEX 6 + Athletics lv 0');
     expect(container.textContent).toContain('The target dodges');
-    await pick('range', '10–25 m/yds (DV 9)');
+    await pick('range', '10–25');
     await click();
     expect(api.post.mock.calls[0][1]).toMatchObject({ attack_kind: 'thrown', distance: 10, weapon_inventory_id: 'w' });
     api.post.mockResolvedValueOnce({ attack: { hit: false, rollResult: 9, dv: 13, applied_modifiers: [] }, thrown: true } as unknown as CombatResult);
     await click();
     expect(container.textContent).not.toContain('Athletics'); // back to the weapon's own kind: the next one is not thrown by itself
     expect(logged.mock.calls[0][1]).toContain('no longer in hand');
-    await pick('kind', 'Thrown');
+    await pick('way', 'Throw');
     catalog({ weapons: [], 'range-table': SYN_RANGE_TABLE });
     expect(container.textContent).toContain('No range table in the catalog yet');
   });
@@ -180,7 +180,7 @@ describe('AttackForm and the range table (#519)', () => {
     await show(view([YOU, GANGER]));
     expect(container.textContent).toContain('No range table in the catalog yet');
     expect(attack().disabled).toBe(true);
-    await pick('kind', 'Brawling');
+    await pick('action', 'Brawling');
     expect(container.textContent).not.toContain('No range table');
   });
 

@@ -11,9 +11,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
+import { YourAction } from '@/components/combat/board/YourAction';
 import { resetBoard } from './__fixtures__/board';
-import { pickOption } from './__fixtures__/pickOption';
+import { goButton, openChoices, pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE } from '@shared/data/__fixtures__/syntheticCatalog';
@@ -45,16 +45,9 @@ describe('Aimed Shots in the Attack form (#521)', () => {
   const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith(text));
   const click = (text: string) => act(async () => { button(text)!.click(); });
   const pick = (label: string, option: string) => pickOption(container, `attack-${label}-label`, option);
-  const options = async (label: string) => {
-    const trigger = container.querySelector(`[aria-labelledby="attack-${label}-label"]`)!;
-    await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
-    const list = [...document.querySelectorAll('[role="option"]')];
-    const texts = list.map((o) => o.textContent);
-    await act(async () => { list[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
-    return texts;
-  };
+  const attack = () => act(async () => { goButton(container).click(); });
   const show = (combatants: CombatantView[], s: CombatStatus | null = status()) => act(async () => {
-    root.render(createElement(AttackForm, {
+    root.render(createElement(YourAction, {
       campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, setLastResult: () => undefined, onAttacked: async () => undefined, status: s,
       encounter: { id: 'e', campaign_id: CAMPAIGN, round: null, active_combatant_id: null, turn_version: 0, order: [], combatants },
     }));
@@ -81,10 +74,10 @@ describe('Aimed Shots in the Attack form (#521)', () => {
 
   it('four areas; a leg says what it does, and when there is none left to break', async () => {
     await show([YOU, combatant('ganger', { sort: 2 })]);
-    expect(await options('location')).toEqual(['Body', 'Head (Aimed Shot, -8)', 'Leg (Aimed Shot, -8)', 'Held item (Aimed Shot, -8)']);
+    expect(openChoices(container, 'attack-location-label')).toEqual(['Body', 'Head', 'Leg', 'Held item']);
     await pick('location', 'Leg');
     expect(container.textContent).toContain('Any damage through body SP breaks a leg');
-    await click('Attack (');
+    await attack();
     expect(api.post.mock.calls[0][1]).toMatchObject({ location: 'leg' });
     expect(api.post.mock.calls[0][1]).not.toHaveProperty('held_item');
     const broken: ActiveCriticalInjury = { name: 'Broken Leg', effect: '', body_part: 'body', treated: false };
@@ -97,20 +90,20 @@ describe('Aimed Shots in the Attack form (#521)', () => {
     await show([YOU, ganger]);
     await pick('location', 'Held item');
     await pick('held', 'Melee weapon');
-    await click('Attack (');
+    await attack();
     expect(api.post.mock.calls[0][1]).toMatchObject({ location: 'held_item', held_item: 'melee' });
     await pick('attacker', '[EXAMPLE] ganger');
-    await pick('kind', 'Brawling');
+    await pick('action', 'Brawling');
     await pick('location', 'Held item');
-    expect(await options('held')).toEqual(['Blade', 'Tin Shield']);
+    for (const item of ['Tin Shield', 'Blade']) await pick('held', item);
     await show([YOU, ganger], { ...status([{ ...BLADE, equipped: false }]), shields: [] } as CombatStatus);
-    expect(container.textContent).toContain('The target holds nothing to aim at.');
-    expect(button('Attack (')?.disabled).toBe(true);
+    expect(openChoices(container, 'attack-location-label')).toEqual(['Body', 'Head', 'Leg']);
+    expect(container.querySelector('[aria-labelledby="attack-held-label"]')).toBeNull(); // back to the body
   });
 
   it('a Defense has no legs or hands, and an explosive is never aimed at a person (#524)', async () => {
     await show([YOU, combatant('turret', { sort: 2, defense_spot: 'top' })]);
-    expect(await options('location')).toEqual(['Body', 'Head (Aimed Shot, -8)']);
+    expect(openChoices(container, 'attack-location-label')).toEqual(['Body', 'Head']);
     await show([YOU, combatant('ganger', { sort: 2 })], status([LAUNCHER]));
     for (const field of ['location', 'target']) expect(container.querySelector(`[aria-labelledby="attack-${field}-label"]`), field).toBeNull();
     expect(container.textContent).toContain('never at a person');
@@ -119,9 +112,9 @@ describe('Aimed Shots in the Attack form (#521)', () => {
   it("an NPC's weapon on the ground stops the attack until it is picked up", async () => {
     await show([combatant('ganger', { weapons: inHand({ dropped: true }) }), combatant('other', { sort: 2 })], null);
     expect(container.textContent).not.toContain('on the ground'); // the gun is still in hand
-    await pick('kind', 'Melee');
-    expect(container.textContent).toContain('The weapon is on the ground.');
-    expect(button('Attack (')?.disabled).toBe(true);
+    await pick('action', 'Melee');
+    expect(container.textContent).toContain('The weapon is not in their hand.');
+    expect(goButton(container).disabled).toBe(true);
     await click('Pick it up');
     expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/ganger/pick-up`, { attack_kind: 'melee' });
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Stub'); // a refusal is shown

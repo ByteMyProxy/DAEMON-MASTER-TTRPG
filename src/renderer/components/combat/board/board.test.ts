@@ -87,7 +87,7 @@ describe('the board', () => {
     expect(card('a').getAttribute('aria-pressed')).toBe('true'); // somebody is always chosen
     await click(card('b'));
     expect([card('a'), card('b')].map((c) => c.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
-    for (const id of ['attack-target-label', 'grapple-target-label']) expect(container.querySelector(`[aria-labelledby="${id}"]`)!.textContent, id).toBe('[EXAMPLE] b');
+    expect(container.querySelector('[aria-labelledby="attack-target-label"]')!.textContent).toBe('[EXAMPLE] b');
   });
 
   it('a defeated one is no target, but its details stay open to the GM', async () => {
@@ -134,7 +134,7 @@ describe('the board', () => {
   it('whoever is in a Grapple goes for the one who holds them, on the card too', async () => {
     await board(view([{ ...YOU, grapple: { role: 'defender', other: 'b' } } as never, npc('a'), npc('b', { sort: 2, grapple: { role: 'attacker', other: 'you' } } as never)]));
     expect(card('b').getAttribute('aria-pressed')).toBe('true');
-    expect(container.querySelector('[aria-labelledby="grapple-target-label"]')!.textContent).toBe('[EXAMPLE] b');
+    expect(container.querySelector('[aria-labelledby="attack-target-label"]')!.textContent).toBe('[EXAMPLE] b');
   });
 
   it('leaves out the pictures when it gets crowded', async () => {
@@ -149,7 +149,7 @@ describe('the board', () => {
     await board(view([YOU, npc('a')]));
     act(() => { useCombatStore.getState().setLastResult(null, '[EXAMPLE] it hit'); });
     expect(container.querySelector('[data-old]')).toBeNull();
-    await click(container.querySelector<HTMLElement>('[aria-labelledby="attack-kind-label"]')!);
+    await click(container.querySelector<HTMLElement>('[aria-labelledby="attack-action-label"] button')!);
     expect(container.querySelector('[data-old]')!.textContent).toContain('[EXAMPLE] it hit');
     expect(container.querySelector('[aria-label="Combat log"]')!.textContent).toContain('[EXAMPLE] it hit');
   });

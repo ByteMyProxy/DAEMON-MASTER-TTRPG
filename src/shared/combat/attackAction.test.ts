@@ -1,6 +1,6 @@
 // #519: one Attack Action per Round (Core Rulebook PDF p.127, p.170-171, p.175-177).
 import { describe, it, expect } from 'vitest';
-import { ATTACK_ERRORS, OTHER_ACTION, actionNow, attackRof, nextAttack, readRof, readTurnAction, type TurnAction } from './attackAction.js';
+import { ATTACK_ERRORS, OTHER_ACTION, actionNow, attacksLeft, attackRof, nextAttack, readRof, readTurnAction, type TurnAction } from './attackAction.js';
 
 const two = { rof: 2 as const, aimed: false };
 const one = { rof: 1 as const, aimed: false };
@@ -29,6 +29,12 @@ describe('nextAttack', () => {
   it('nothing after another Action', () => {
     expect(nextAttack(OTHER_ACTION(1), 1, two)).toEqual({ refused: ATTACK_ERRORS.USED });
   });
+});
+
+it('attacksLeft: how often this attack still fits in the Round (#785)', () => {
+  expect([attacksLeft(null, 1, two), attacksLeft(null, 1, one), attacksLeft(null, 1, aimed)]).toEqual([2, 1, 1]);
+  expect([attacksLeft({ round: 1, attacks: 1, more: true }, 1, two), attacksLeft({ round: 1, attacks: 1, more: true }, 1, aimed), attacksLeft(OTHER_ACTION(1), 1, two)]).toEqual([1, 0, 0]);
+  expect(attacksLeft(null, null, two)).toBeNull(); // nobody counts Rounds
 });
 
 it('actionNow: an older Round, no Round and nothing stored say nothing', () => {

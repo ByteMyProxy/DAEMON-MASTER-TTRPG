@@ -10,14 +10,15 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm, SupportActionsPanel } from './CombatPage';
+import { YourAction } from '@/components/combat/board/YourAction';
+import { SupportActionsPanel } from './CombatPage';
 import { ammoText, heldItems } from './combatHelpers';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { GrapplePanel } from '@/components/combat/GrapplePanel';
 import { areaTargetText } from '@/lib/fireModes';
 import { actText, conditionLine, grabGoals, grabItems, grabText, humanShieldText } from '@/lib/grapple';
 import { allDetails, logText, resetBoard, withResult } from './__fixtures__/board';
-import { pickOption } from './__fixtures__/pickOption';
+import { goButton, pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -66,9 +67,13 @@ const box = (text: string) => [...container.querySelectorAll('label')].find((l) 
 const render = (el: ReactElement) => act(async () => { root.render(el); });
 const panel = (combatants: CombatantView[], more: Partial<EncounterView> = {}, s: CombatStatus = status) =>
   render(withResult(CAMPAIGN, createElement(GrapplePanel, { campaignId: CAMPAIGN, encounter: view(combatants, more), status: s, onDone })));
-const form = (...combatants: CombatantView[]) => render(withResult(CAMPAIGN, createElement(AttackForm, {
+const form = (...combatants: CombatantView[]) => render(withResult(CAMPAIGN, createElement(YourAction, {
   campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: view(combatants), setLastResult: logged, onAttacked: async () => undefined, status: { ...status, inventory_character_id: 'c' },
 })));
+const grab = async (...combatants: CombatantView[]) => {
+  await form(...combatants);
+  await pickOption(container, 'attack-action-label', 'Grab');
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -92,35 +97,6 @@ afterEach(() => {
 });
 
 describe('the panel', () => {
-  it('grabs to hold, and says both rolls', async () => {
-    await panel([YOU, GUARD]);
-    api.post.mockResolvedValue(grabbed());
-    await click(button('Grab (Action)'));
-    expect(api.post.mock.calls[0]).toEqual(['/api/game/grab', { campaign_id: CAMPAIGN, attacker_id: 'you', target_id: 'guard', goal: 'hold', in_reach: true }]);
-    expect(container.textContent).toContain('[EXAMPLE] you holds [EXAMPLE] guard (1d10(5) + 6 + 4 = 15 vs 1d10(5) + 6 + 4 = 12)');
-    expect(logText()).toContain('Grab, [EXAMPLE] you');
-    expect(onDone).toHaveBeenCalled();
-  });
-
-  it('takes the chosen item', async () => {
-    await panel([YOU, GUARD]);
-    await pickOption(container, 'grapple-goal-label', 'Take');
-    await pickOption(container, 'grapple-item-label', 'Melee weapon');
-    api.post.mockResolvedValue(grabbed({ goal: 'take', item: 'Melee weapon' }));
-    await click(button('Grab (Action)'));
-    expect(api.post.mock.calls[0][1]).toMatchObject({ goal: 'take', item: 'melee' });
-    expect(container.textContent).toContain('takes: Melee weapon');
-  });
-
-  it('out of reach nothing is sent; a refusal is shown', async () => {
-    await panel([YOU, GUARD]);
-    await click(box('within reach')!);
-    expect(button('Grab (Action)').disabled).toBe(true);
-    await click(box('within reach')!);
-    await click(button('Grab (Action)'));
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Stub');
-  });
-
   it('whoever holds somebody can Choke, Throw, use them as a Human Shield or let go', async () => {
     await panel([{ ...YOU, grapple: holding('guard') }, { ...GUARD, grapple: heldBy('you') }]);
     expect(container.textContent).toContain('Holds [EXAMPLE] guard. -2 to every Action of both');
@@ -143,20 +119,60 @@ describe('the panel', () => {
     const others = [{ ...THUG, grapple: holding('you') }, GUARD];
     await panel([{ ...YOU, grapple: heldBy('thug'), prone: true, can_move: false }, ...others]);
     expect(container.textContent).toContain('Held by [EXAMPLE] thug · Prone · cannot move');
-    api.post.mockResolvedValue(grabbed({ goal: 'break' }));
-    await click(button('Grab (Action)'));
-    expect(api.post.mock.calls[0][1]).toMatchObject({ target_id: 'thug', goal: 'break' });
     api.post.mockResolvedValue({ prone: false });
     await click(button('Get up'));
-    expect(api.post.mock.calls[1][0]).toBe(`/api/game/encounter/${CAMPAIGN}/combatants/you/get-up`);
-    await panel([{ ...YOU, unconscious: true }, ...others]);
+    expect(api.post.mock.calls[0][0]).toBe(`/api/game/encounter/${CAMPAIGN}/combatants/you/get-up`);
+    await panel([{ ...YOU, prone: true, unconscious: true }, GUARD]);
     expect(container.textContent).toContain(GRAPPLE_ERRORS.UNCONSCIOUS);
-    expect(button('Grab (Action)').disabled).toBe(true);
+    expect(button('Get up').disabled).toBe(true);
+    await grab({ ...YOU, grapple: heldBy('thug') }, ...others);
+    api.post.mockResolvedValue(grabbed({ goal: 'break' }));
+    await click(goButton(container));
+    expect(api.post.mock.calls[1][1]).toMatchObject({ target_id: 'thug', goal: 'break' });
   });
 
   it('a character the GM plays does nothing here', async () => {
-    await panel([YOU, GUARD], {}, { ...status, gm_controlled: true });
-    expect(button('Grab (Action)').disabled).toBe(true);
+    const held = [{ ...YOU, grapple: holding('guard') }, { ...GUARD, grapple: heldBy('you') }];
+    await panel(held);
+    expect(button('Choke').disabled).toBe(false);
+    await panel(held, {}, { ...status, gm_controlled: true });
+    expect(button('Choke').disabled).toBe(true);
+  });
+
+  it('is not there when nobody is in a Grapple or down', async () => {
+    await panel([YOU, GUARD]);
+    expect(button('Choke')).toBeUndefined();
+    expect(container.textContent).not.toMatch(/Grapple|On the ground/);
+  });
+});
+
+describe('the Grab card', () => {
+  it('grabs to hold, and says both rolls', async () => {
+    await grab(YOU, GUARD);
+    api.post.mockResolvedValue(grabbed());
+    await click(goButton(container));
+    expect(api.post.mock.calls[0]).toEqual(['/api/game/grab', { campaign_id: CAMPAIGN, attacker_id: 'you', target_id: 'guard', goal: 'hold', in_reach: true }]);
+    expect(container.textContent).toContain('[EXAMPLE] you holds [EXAMPLE] guard (1d10(5) + 6 + 4 = 15 vs 1d10(5) + 6 + 4 = 12)');
+    expect(logText()).toContain('Grab, [EXAMPLE] you');
+  });
+
+  it('takes the chosen item', async () => {
+    await grab(YOU, GUARD);
+    await pickOption(container, 'grapple-goal-label', 'Take');
+    await pickOption(container, 'grapple-item-label', 'Melee weapon');
+    api.post.mockResolvedValue(grabbed({ goal: 'take', item: 'Melee weapon' }));
+    await click(goButton(container));
+    expect(api.post.mock.calls[0][1]).toMatchObject({ goal: 'take', item: 'melee' });
+    expect(container.textContent).toContain('takes: Melee weapon');
+  });
+
+  it('out of reach nothing is sent; a refusal is shown', async () => {
+    await grab(YOU, GUARD);
+    await click(box('within reach')!);
+    expect(goButton(container).disabled).toBe(true);
+    await click(box('within reach')!);
+    await click(goButton(container));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Stub');
   });
 });
 
@@ -201,7 +217,7 @@ describe('an attack', () => {
     await click(box(WAY)!);
     await pickOption(container, 'attack-range-label', '0–');
     api.post.mockResolvedValue({ attack, defense: { mode: 'dv', dv: 13 }, human_shield: took, hp_before: 20, hp_after: 20, death_save_required: false } as CombatResult);
-    await click(button('Attack ('));
+    await click(goButton(container));
     expect(api.post.mock.calls[0][1]).toMatchObject({ target_id: 'guard', interpose: true });
     expect(container.textContent).toContain('[EXAMPLE] thug is in the way and takes the hit: 13 against SP 4; HP 20 → 11');
     expect(logged.mock.calls[0][1]).toContain('is in the way and takes the hit');
@@ -209,7 +225,7 @@ describe('an attack', () => {
     await pickOption(container, 'attack-location-label', 'Head');
     expect(box(WAY)).toBeUndefined();
     expect(container.textContent).toContain(GRAPPLE_ERRORS.HEAD);
-    await pickOption(container, 'attack-kind-label', 'Brawling');
+    await pickOption(container, 'attack-action-label', 'Brawling');
     expect(container.textContent).toContain(GRAPPLE_ERRORS.MELEE);
   });
 
@@ -218,7 +234,7 @@ describe('an attack', () => {
     expect(container.textContent).toContain('In a Grapple: -2 to the attack');
     await form({ ...YOU, unconscious: true }, GUARD);
     expect(container.textContent).toContain(GRAPPLE_ERRORS.UNCONSCIOUS);
-    expect(button('Attack (').disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
   });
 
   it('an NPC in a Grapple is told before the roll that a weapon needs two hands', async () => {
@@ -228,13 +244,13 @@ describe('an attack', () => {
     await pickOption(container, 'attack-attacker-label', '[EXAMPLE] guard');
     await pickOption(container, 'attack-npc-weapon-label', 'Long Gun');
     expect(container.textContent).toContain(GRAPPLE_ERRORS.TWO_HANDED);
-    expect(button('Attack (').disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
   });
 
   it('promises no defense of somebody Unconscious', async () => {
     const line = 'The target defends with DEX';
     await form(YOU, GUARD);
-    await pickOption(container, 'attack-kind-label', 'Brawling');
+    await pickOption(container, 'attack-action-label', 'Brawling');
     expect(container.textContent).toContain(line);
     await form(YOU, { ...GUARD, unconscious: true });
     expect(container.textContent).not.toContain(line);

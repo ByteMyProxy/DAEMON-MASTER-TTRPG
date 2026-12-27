@@ -94,23 +94,10 @@ export function skillLevel(character: CyberpunkCharacter, name: string): number 
   return typeof found?.level === 'number' ? found.level : undefined;
 }
 
-/**
- * Selectable attack kinds: the selected weapon's own kind (none without a weapon), unarmed Brawling,
- * and Martial Arts only when the character has the skill. A melee weapon can be thrown unless it is built in (#497). A
- * ranged weapon cannot be used in melee, so only possible combinations are offered.
- */
-export function attackKindOptions(
-  weaponSkill: string | undefined,
-  hasWeapon: boolean,
-  martialArts: number,
-  weaponType?: CharacterWeapon['type'] | 'thrown',
-  builtIn = false,
-): AttackKind[] {
-  const kinds: AttackKind[] = hasWeapon ? weaponAttackKinds(weaponSkill, weaponType) : [];
-  if (kinds.includes('melee') && !builtIn) kinds.push('thrown');
-  if (!kinds.includes('brawling')) kinds.push('brawling');
-  if (martialArts >= 1) kinds.push('martial_arts');
-  return kinds;
+/** What can be done with a weapon: its own kinds, and a melee weapon can be thrown unless it is built in (#497). */
+export function weaponWays(skill: string | undefined, type: CharacterWeapon['type'] | 'thrown' | undefined, builtIn = false): AttackKind[] {
+  const kinds = weaponAttackKinds(skill, type);
+  return kinds.includes('melee') && !builtIn ? [...kinds, 'thrown'] : kinds;
 }
 
 /**
@@ -438,6 +425,8 @@ export interface LegacyWeaponFacts {
   autofire?: number;
   shells?: true;
   suppressive?: true;
+  /** Only when it is not the standard one. */
+  quality?: WeaponQuality;
   range_names: string[];
 }
 
@@ -452,6 +441,7 @@ export function legacyWeaponFacts(weapon: CharacterWeapon, catalogRow: Weapon | 
   if (facts.autofire !== undefined) out.autofire = facts.autofire;
   if (facts.shells) out.shells = true;
   if (facts.suppressive) out.suppressive = true;
+  if (facts.quality !== 'standard') out.quality = facts.quality;
   if (facts.damage !== undefined) out.damage = facts.damage;
   if (facts.damage_missing) out.damage_missing = true;
   if (facts.skill !== undefined) out.skill = facts.skill;
@@ -461,27 +451,6 @@ export function legacyWeaponFacts(weapon: CharacterWeapon, catalogRow: Weapon | 
 export const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], string>> = {
   poor: 'Poor', standard: 'Standard', excellent: 'Excellent',
 };
-
-function nameWithDamage(name: string, damage: string | undefined): string {
-  return damage ? `${name} (${damage})` : name;
-}
-
-/** One world-state weapon as a picker label (#663): name, damage, missing damage. */
-export function legacyWeaponLabel(name: string, facts: LegacyWeaponFacts): string {
-  return `${nameWithDamage(name, facts.damage)}${facts.damage_missing ? ' · No damage' : ''}`;
-}
-
-/** One inventory weapon as a picker label: name, damage, a non-standard quality, missing damage (#662) and the jam. */
-export function weaponChoiceLabel(w: InventoryWeaponStatus): string {
-  const parts = [nameWithDamage(w.name, w.damage)];
-  if (w.quality !== 'standard') parts.push(QUALITY_LABELS[w.quality]);
-  if (w.damage_missing) parts.push('No damage');
-  if (w.jammed) parts.push('Jammed');
-  if (w.coated_with) parts.push(w.coated_with);
-  if (w.empty) parts.push('Empty');
-  if (w.loaded) parts.push(w.rounds?.size ? `${w.loaded} ${w.rounds.count}/${w.rounds.size}` : w.loaded);
-  return parts.join(' · ');
-}
 
 /**
  * #470 preview of the server-derived inputs, e.g. `REF 4 (8, armor -4) · DEX 2 (6, armor -4) · Seriously Wounded -2
@@ -547,6 +516,9 @@ export function poolBreakdown(p: {
   return `1d10(${p.d10Roll})${p.explodingD10 ? `+crit(${p.explodingD10})` : ''}${p.penaltyD10 ? `-fumble(${p.penaltyD10})` : ''}`
     + ` + ${p.stat ?? '?'} + ${p.skill ?? '?'}${terms} = ${total ?? '?'}`;
 }
+
+/** What an attack had to beat; with the mode `none` there was nothing (#785). */
+export const againstText = ({ attack, defense }: Pick<CombatResult, 'attack' | 'defense'>): string => (defense?.mode === 'none' ? 'nothing defends' : `vs ${attack.dv}`);
 
 /** The defender's side of an attack result as one line; null for a result without a defense (pre-#272 shape). */
 export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'> & Partial<Pick<CombatResult, 'shield' | 'human_shield' | 'unseen'>>, interposed = result.shield !== undefined): string | null {

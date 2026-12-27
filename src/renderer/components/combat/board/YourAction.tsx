@@ -1,0 +1,736 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import { CatalogNotice } from '@/components/catalog/CatalogNotice';
+import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
+import { findCatalogByName } from '@/components/character/create/compliance';
+import { AreaTargets } from '@/components/combat/AreaTargets';
+import { DefenseAttack, droneWeapon } from '@/components/combat/DefenseAttack';
+import { InTheWay } from '@/components/combat/InTheWay';
+import { LoadGun } from '@/components/combat/LoadGun';
+import { MagazineLine } from '@/components/combat/MagazineLine';
+import { ModifierPicker } from '@/components/dice/ModifierPicker';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { leftOf, legacyCards, weaponCards, weaponKey } from '@/lib/actionCards';
+import { ambushStops, isUnseen } from '@/lib/ambush';
+import { apiClient } from '@/lib/api';
+import { areaOdds, attackOdds, statProblem, type Odds, type OwnFacts } from '@/lib/attackOdds';
+import { NO_RANGE, RANGE_REQUIRED, actionLine, namedWeapons, rangeDistance, rangeText, rangeView, type RangeChoice } from '@/lib/attackRange';
+import { useCampaignCharacter } from '@/lib/campaignCharacter';
+import { hitDamageText } from '@/lib/combatLog';
+import {
+  FIRE_CHIPS, NOBODY, SUPPRESSION_LABEL, areaLogText, areaTargets, burstProblem, burstText, coverProblem, fireModes, suppressionLogText, willNote,
+  type AreaPick, type FireMode,
+} from '@/lib/fireModes';
+import { humanShieldText } from '@/lib/grapple';
+import { luckChanged, luckToSpend, useLuckPoints, useLuckPoolOf } from '@/lib/luckPool';
+import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib/modifierForm';
+import {
+  AREA_LABELS, ATTACK_KIND_LABELS, againstText, aimEffect, aimText, aimedText, ammoText, attackBody, attackBonusLine, attackStatName, blastBody,
+  bodyDamageDice, currentPair, defenseLogText, effectiveStatLine, heldItems, legacyWeaponFacts, npcAttackLine, npcWeaponFor, poolBreakdown, resistText,
+  shieldText, targetDodges, weaponAttackSkill, weaponChoices, weaponSkillNotice, weaponWays,
+} from '@/pages/combatHelpers';
+import { useCatalogStore } from '@/state/catalogStore';
+import { useCombatStore } from '@/state/combatStore';
+import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
+import { useNetrunningStore } from '@/state/netrunningStore';
+import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
+import { BLAST_AREA } from '@shared/combat/blast';
+import { CLOSE_ERRORS, canHold, isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
+import { RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
+import { effectiveStat } from '@shared/combat/derivedStats';
+import { AUTOFIRE_DICE, AUTOFIRE_SKILL, FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
+import { GRAPPLE_ERRORS, GRAPPLE_PENALTY, shieldProblem } from '@shared/combat/grapple';
+import { throwRow } from '@shared/combat/rangeTable';
+import { npcWeaponKind, usesRange, type AttackKind } from '@shared/combat/rules';
+import { SHIELD_ERRORS, shieldUp } from '@shared/combat/shield';
+import { getRangeTables, getSituationalModifiers, getWeapons } from '@shared/data/GameDataLoader';
+import { attackChipTerm } from '@shared/data/skillChip';
+import { resolveSituational, type RequestTerm } from '@shared/dice/modifiers';
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
+import { luckTerms } from '@shared/rules/luck';
+import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
+import type { AreaAttackResult, ClearJamResult, CombatResult, CombatStatus, CombatantView, EncounterView, SuppressionResult } from '@shared/types/combat';
+import { ActionCards, Chips, type ActionCard } from './Chips';
+import { ActionBar, ActionFrame, ActionPair, ChanceLine, GoButton, LuckStepper, PairFields } from './ActionFrame';
+import { DistancePicker } from './DistancePicker';
+import { GrabAction, grabStops, type RollExtras } from './GrabAction';
+
+// CyberpunkCharacter.weapons is (string | CharacterWeapon)[]
+const isCharacterWeapon = (w: string | CharacterWeapon): w is CharacterWeapon => typeof w === 'object' && w !== null && 'name' in w;
+
+/** Not a weapon name: the dice and the skill are typed in. */
+const OTHER_WEAPON = ' ';
+const WAY_LABELS: Readonly<Partial<Record<AttackKind, string>>> = { ranged: 'Shoot', melee: 'Strike', thrown: 'Throw' };
+const VERBS: Readonly<Record<AttackKind, string>> = { ranged: 'Shoot', thrown: 'Throw at', melee: 'Strike', brawling: 'Hit', martial_arts: 'Hit' };
+const dice = ({ count, sides }: { count: number; sides: number }) => `${count}d${sides}`;
+
+export interface YourActionProps {
+  campaignId: string;
+  /** Null while it is not known: then only `before` and `more` are there. */
+  character: CyberpunkCharacter | null;
+  /** The campaign's active encounter (#272); null shows the "start a combat" text. */
+  encounter: EncounterView | null;
+  setLastResult: (result: CombatResult | AreaAttackResult | SuppressionResult, logEntry: string, campaignId: string, fight?: string) => void;
+  /** Re-reads the encounter and the player status after an attack. */
+  onAttacked: () => Promise<void>;
+  /** #470: inventory weapons, jam state and the effective STATs come from the combat status. */
+  status: CombatStatus | null;
+  /** What has to be seen to first, on top. */
+  before?: ReactNode;
+  /** Everything else somebody can do, under the choices. */
+  more?: ReactNode;
+}
+
+/** #785: the attack or Grab that is set up now, with its chance and the button that does it. The server rolls and decides. */
+export function YourAction({ before, more, ...form }: YourActionProps) {
+  const { campaignId, character, encounter } = form;
+  return (
+    <ActionFrame before={before} more={more}>
+      {character && encounter ? <ActionForm key={`${campaignId}/${encounter.id}`} {...form} character={character} encounter={encounter} />
+        : !encounter && <p className="text-sm text-muted-foreground">Start a combat (New Combat) to attack.</p>}
+    </ActionFrame>
+  );
+}
+
+function ActionForm({ campaignId, character, encounter, setLastResult, onAttacked, status }: Omit<YourActionProps, 'before' | 'more'> & { character: CyberpunkCharacter; encounter: EncounterView }) {
+  // #470: with an inventory character the weapons are its equipped inventory rows (keyed by inventory id); null =
+  // no inventory character, so the legacy world-state list (keyed by name) applies. Until the status loads: none.
+  const invChoices = useMemo(() => (status ? weaponChoices(status) : []), [status]);
+  const equipped = useMemo(
+    () => (invChoices === null ? (character.weapons ?? []).filter(isCharacterWeapon).filter((w) => w.equipped) : []),
+    [invChoices, character.weapons],
+  );
+  // #663: a world-state weapon is read by the same rule as an inventory row, on the catalog row of its name
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const legacyChoices = useMemo(() => {
+    const catalog = equipped.length > 0 ? getWeapons() : [];
+    return equipped.map((weapon) => {
+      const row = findCatalogByName(catalog, weapon.name);
+      return { name: weapon.name, listed: row !== undefined, catalogName: row?.name, facts: legacyWeaponFacts(weapon, row) };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  }, [equipped, catalogVersion]);
+  const catalogStatus = useCatalogStore((s) => s.status);
+  const { rangeTables, catalogWeapons, conditions } = useMemo(
+    () => ({ rangeTables: getRangeTables(), catalogWeapons: withoutTemplates(getWeapons()), conditions: getSituationalModifiers() }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog reads
+    [catalogVersion],
+  );
+  const [selectedWeapon, setSelectedWeapon] = useState('');
+  const actorId = useCombatStore((s) => s.actorId);
+  const targetId = useCombatStore((s) => s.targetId);
+  const setActor = useCombatStore((s) => s.setActor);
+  const setTarget = useCombatStore((s) => s.setTarget);
+  const [avoid, setAvoid] = useState<'dodge' | 'shield' | null>(null); // #525: one or the other
+  // #519: the distance belongs to the pair, whatever the weapon; the target also changes by itself (a defeated one)
+  const [range, setRange] = useState<{ of: string; band: string; to: number; exact: string }>({ of: '', band: '', to: 0, exact: '' });
+  const [rangeType, setRangeType] = useState<ReadonlyMap<string, string>>(new Map()); // of a weapon that does not say it
+  // #519: the catalog weapon of each NPC, by row and kind; none = its dice and skill are typed in
+  const [npcWeapons, setNpcWeapons] = useState<ReadonlyMap<string, string>>(new Map());
+  const [aimedAt, setLocation] = useState<AttackArea>('body');
+  const [heldChoice, setHeldChoice] = useState('');
+  const [arrowChoice, setArrowChoice] = useState('');
+  const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
+  const [luck, setLuck] = useLuckPoints(campaignId);
+  const own = useCampaignCharacter(campaignId);
+  const pool = useLuckPoolOf(own);
+  const [chosenFor, setChosenFor] = useState<string | undefined>();
+  const [avoidOf, setAvoidOf] = useState<string | undefined>();
+  const [droneArm, setDroneArm] = useState('');
+  const [kind, setKind] = useState<AttackKind | 'grab' | ''>('');
+  // Chosen ranged weapon skill: the player's when the weapon's skill is unknown (never guessed), an NPC's always
+  const [chosenSkill, setChosenSkill] = useState('');
+  const [damageText, setDamageText] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // #271: how the weapon fires, and who stands in front of a shotgun; both belong to the attacker and the weapon
+  const [fire, setFire] = useState<{ of: string; mode: FireMode }>({ of: '', mode: 'single' });
+  const [area, setArea] = useState<{ of: string; pick: AreaPick }>({ of: '', pick: NOBODY });
+  const [reach, setReach] = useState({ of: '', ok: true });
+  const [npcArms, setNpcArms] = useState<ReadonlySet<string>>(new Set());
+  const clearNpcJam = useCombatStore((s) => s.clearNpcJam);
+  const pickUpNpcWeapon = useCombatStore((s) => s.pickUpNpcWeapon);
+  const setEquipped = useInventoryStore((s) => s.setEquipped);
+  const defenses = useNetrunningStore((s) => s.defenses);
+
+  const { live, attacker, targets, target } = currentPair(encounter, actorId, targetId, defenses);
+  if (chosenFor !== attacker?.id) { // another attacker, maybe picked in another part of the board: their usual attack
+    setChosenFor(attacker?.id);
+    setKind('');
+    setChosenSkill('');
+    setDroneArm('');
+    setAvoid(null);
+  }
+  if (avoidOf !== target?.id) { // another target: nobody has said what they do
+    setAvoidOf(target?.id);
+    setAvoid(null);
+  }
+  const isPlayerAttacker = attacker?.kind === 'player';
+  const gmControlled = isPlayerAttacker && status?.gm_controlled === true; // #557
+  const pair = `${attacker?.id ?? ''}/${target?.id ?? ''}`;
+  const attackerSkills = skillLookupFromMap(attacker?.skills ?? {});
+  const facts: OwnFacts = { status, own };
+
+  // The selection follows the list (first option when the stored key is gone, e.g. a jam split or an unequip)
+  const weaponKeys = invChoices === null ? legacyChoices.map((w) => w.name) : invChoices.map((w) => w.inventory_id);
+  const selectedKey = weaponKeys.includes(selectedWeapon) ? selectedWeapon : weaponKeys[0] ?? '';
+  const invWeapon = isPlayerAttacker && invChoices !== null ? invChoices.find((w) => w.inventory_id === selectedKey) : undefined;
+  const legacyWeapon = isPlayerAttacker && invChoices === null ? legacyChoices.find((w) => w.name === selectedKey) : undefined;
+  // One shape for both: an inventory row carries the server's facts, a world-state weapon the ones read above
+  const ownFacts = invWeapon ?? legacyWeapon?.facts;
+  const hasWeapon = ownFacts !== undefined;
+  // #550: what a Skill Chip gives over the character's own level; the server adds it by itself
+  const chipFor = (k: AttackKind, weapon: string | undefined, trained: number) =>
+    (isPlayerAttacker ? attackChipTerm(own?.skillChips ?? [], k, weapon, trained) : null);
+  const maTrained = attackSkillLevel('martial_arts', undefined, attackerSkills);
+  const maLevel = maTrained + (chipFor('martial_arts', undefined, maTrained)?.value ?? 0);
+  // Player: the weapon decides (its skill, else its type). NPC: every kind, Martial Arts only with the skill.
+  const ways: AttackKind[] = hasWeapon ? weaponWays(ownFacts.skill, invWeapon ? invWeapon.kind : legacyWeapon?.facts.type, invWeapon?.cyberweapon) : [];
+  const unarmed: AttackKind[] = ['brawling', ...(maLevel >= 1 ? ['martial_arts' as const] : [])];
+  const kindOptions: AttackKind[] = isPlayerAttacker ? [...ways, ...unarmed.filter((k) => !ways.includes(k))] : ['ranged', 'melee', 'thrown', ...unarmed];
+  // Default (and fallback when the weapon changes): the selected weapon's own kind, else unarmed Brawling
+  const activeKind: AttackKind = kind !== '' && kind !== 'grab' && kindOptions.includes(kind) ? kind : kindOptions[0];
+  const usesBody = isUnarmed(activeKind);
+  const npcKey = `${attacker?.id ?? ''}/${activeKind}`;
+  const npcChoices = isPlayerAttacker ? [] : namedWeapons(catalogWeapons, activeKind);
+  const npcWeapon = npcChoices.find((w) => w.name === npcWeapons.get(npcKey));
+  const weaponFacts = usesBody ? undefined : isPlayerAttacker ? ownFacts : npcWeapon?.facts;
+  const weaponSkillFact = weaponFacts?.skill;
+  // #520: shown only; the server works out the dice from BODY itself. An NPC's Cyberarm is the GM's word.
+  const npcArm = attacker !== undefined && npcArms.has(attacker.id);
+  const bodyDice = isPlayerAttacker ? bodyDamageDice(activeKind, character, status) : unarmedDice(activeKind, attacker?.stats.BODY, npcArm);
+  // #520: no map in the app, so the player says whether a Melee Attack reaches; asked again for every pair
+  const closeUp = !usesRange(activeKind);
+  const inReach = reach.of === pair ? reach.ok : true;
+
+  // Player weapon kinds: the catalog skill, else Melee Weapon for melee, else the player's choice (null = must choose)
+  const resolvedWeaponSkill = usesBody || (!isPlayerAttacker && !npcWeapon) ? null : weaponAttackSkill(activeKind, weaponSkillFact);
+  // #662: the catalog lists the weapon without damage dice, so it cannot attack and nothing is asked for it
+  const noDamage = isPlayerAttacker && weaponFacts?.damage_missing === true;
+  const needsSkillChoice = !noDamage && activeKind === 'ranged' && resolvedWeaponSkill === null;
+  const weaponSkill = resolvedWeaponSkill ?? chosenSkill;
+  const weaponId = usesBody ? '' : invWeapon?.inventory_id ?? legacyWeapon?.name ?? npcWeapon?.name ?? '';
+  const weaponOf = `${attacker?.id ?? ''}/${activeKind}/${weaponId}`;
+  const modes = activeKind === 'ranged' && !noDamage ? fireModes(weaponFacts) : (['single'] as const);
+  const mode = modes.find((m) => fire.of === weaponOf && m === fire.mode) ?? modes[0];
+  const burst = mode === 'autofire';
+  const shells = mode === 'shell';
+  const suppress = mode === 'suppressive'; // #523
+  const fixedRange = shells || suppress; // everybody in front, whatever the range table says
+  const rolledSkill = burst || suppress ? AUTOFIRE_SKILL : weaponSkill;
+  const skillName =
+    activeKind === 'brawling' ? 'Brawling'
+      : activeKind === 'martial_arts' ? 'Martial Arts'
+        : activeKind === 'thrown' ? 'Athletics' : activeKind === 'melee' ? 'Melee Weapon' : rolledSkill;
+  // Shown only: the server reads the attacker's STAT and skill itself (a missing STAT is refused, never defaulted)
+  const level = attackSkillLevel(activeKind, rolledSkill || undefined, attackerSkills);
+  const chip = chipFor(activeKind, rolledSkill || undefined, level);
+  const attackBonuses = isPlayerAttacker ? own?.attackBonuses ?? [] : [];
+  // #519: the DV of a shot is an entry of the range table, by the weapon's own type and the range the player chooses
+  const ranged = usesRange(activeKind) && !noDamage && !fixedRange;
+  // #497: a throw has its own entry of the table, as far as somebody can throw
+  const thrown = activeKind === 'thrown';
+  const rangeMode = burst ? 'autofire' : 'single';
+  const rows = useMemo(
+    () => (thrown ? [throwRow(rangeTables)].filter((r) => r !== undefined) : rangeTables.filter((r) => r.mode === rangeMode)), [thrown, rangeTables, rangeMode],
+  );
+  const weaponName = isPlayerAttacker ? legacyWeapon?.catalogName : npcWeapon?.name;
+  const rangeNames = thrown ? rows.map((r) => r.weapon) : isPlayerAttacker ? ownFacts?.range_names ?? [] : npcWeapon?.rangeNames ?? [];
+  const chosenType = rangeType.get(weaponOf) ?? '';
+  const viewOf = (choice: RangeChoice) => rangeView(rows, rangeNames, choice, burst ? [] : attackBonuses, rangeMode);
+  // The distance said before counts for this weapon too when its table has the same band, and it reaches that far
+  const said = range.of === pair && range.band !== '';
+  const reaches = said && viewOf({ ...NO_RANGE, type: chosenType }).row?.bands.some((b) => String(b.from) === range.band && b.to === range.to && b.dv !== null) === true;
+  const rangeChoice: RangeChoice = { type: chosenType, band: reaches ? range.band : '', exact: reaches ? range.exact : '' };
+  const shot = viewOf(rangeChoice);
+  // #524: a grenade or rocket is aimed at a place and hurts everybody around it
+  const blast = (thrown && (invWeapon?.grenade === true || npcWeapon?.grenade === true)) || (ranged && shot.row !== undefined && isAreaWeapon(activeKind, shot.row.weapon));
+  const wide = fixedRange || blast; // names everybody in an area instead of one target
+  // #521: an area attack is never aimed (FAQ), and a drone has no legs or hands
+  const held = heldItems(target, status);
+  const aimOff = (a: AttackArea): string | undefined =>
+    (a === 'body' ? undefined : burst ? 'not a burst' : a === 'head' ? undefined : target && target.defense_spot !== null ? 'has none' : a === 'held_item' && held.length === 0 ? 'nothing held' : undefined);
+  const location: AttackArea = wide || aimOff(aimedAt) !== undefined ? 'body' : aimedAt;
+  const heldItem = held.find((i) => i.value === heldChoice) ?? held[0];
+  const distance = ranged && shot.band ? rangeDistance(shot, rangeChoice) : undefined;
+  const bonusLine = burst || fixedRange ? '' : attackBonusLine(attackBonuses, {
+    kind: activeKind, aimed: isAimed(location),
+    distance: shot.asksExact && rangeChoice.exact.trim() === '' ? undefined : distance?.ok ? distance.distance : 0,
+  });
+  const rof = burst || suppress ? 1 : weaponFacts?.rof;
+  const action = attacker ? actionLine(attacker, encounter.round, { kind: activeKind, rof, aimed: isAimed(location) }) : { text: '', blocked: false };
+  const statName = attackStatName(activeKind);
+  // #470/#649: the STAT as the server will use it (worst armor penalty applied)
+  const npcBaseStat = attacker?.stats[statName];
+  const statValue = isPlayerAttacker && status?.effective_stats
+    ? status.effective_stats[statName] ?? undefined
+    : npcBaseStat !== undefined && attacker ? effectiveStat(statName, npcBaseStat, { armorPenalty: attacker.armor_penalty, timed: attacker.timed_penalties }) : undefined;
+  // Not in the catalog and no stored damage: the player types it
+  const asksDamage = !usesBody && !noDamage && weaponFacts?.damage === undefined && (hasWeapon || !isPlayerAttacker);
+  const damage = usesBody ? bodyDice ?? '' : asksDamage ? damageText.trim() : weaponFacts?.damage ?? '';
+  const shownDamage = suppress ? 'none' : burst ? dice(AUTOFIRE_DICE) : shells ? dice(SHELL.dice) : damage || '—';
+  const attackLabel = usesBody ? ATTACK_KIND_LABELS[activeKind] : isPlayerAttacker ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : npcWeapon?.name ?? ATTACK_KIND_LABELS[activeKind];
+  const dodges = (c: CombatantView) => !isUnseen(encounter, c.id) && targetDodges(c, live, defenses); // #528: nobody dodges what they do not sense
+  const surprised = !wide && isUnseen(encounter, target?.id);
+  const canDodge = !wide && usesRange(activeKind) && target !== undefined && dodges(target);
+  const dodge = canDodge && avoid === 'dodge';
+  const shield = !wide && !surprised && !target?.unconscious && shieldUp(target?.shield) ? target.shield : null;
+  const cannotShield = shield && attacker ? shieldProblem(shield, { kind: activeKind, head: location === 'head', attackerId: attacker.id }) : null; // #526
+  const interpose = shield !== null && cannotShield === null && avoid === 'shield';
+  // Core PDF p.175: whoever has the REF can dodge a shell too, once it hits
+  const areaPick = area.of === weaponOf ? area.pick : NOBODY;
+  const inArea = (blast ? live : suppress ? targets.filter((c) => c.defense_spot === null && !c.unconscious && !shieldUp(c.shield)) : targets).map((c) => (isUnseen(encounter, c.id) ? { ...c, shield: null } : c)); // a blast can catch whoever threw it
+  const canLeave = suppress ? () => false : dodges; // nobody dodges Suppressive Fire
+  const inFront = areaTargets(areaPick, inArea, canLeave);
+  // An NPC's own weapon of this kind; a grenade is none of them (#524)
+  const npcOwn = isPlayerAttacker || npcWeapon?.grenade ? null : npcWeaponFor(attacker, activeKind);
+  // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
+  const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcOwn?.jammed === true;
+  // #521: on the ground: the NPC's weapon of this kind, or what the player lost hold of or threw
+  const npcDropped = npcOwn?.dropped === true;
+  // #526: what somebody took out of the hand comes back with a Grab, or like anything on the ground once they no longer hold it
+  const takenBy = (id: string | undefined) => live.find((c) => c.id === id && !c.unconscious);
+  const onTheGround = isPlayerAttacker && status?.inventory_character_id ? (status.weapons ?? []).filter((w) => w.dropped) : [];
+  const empty = isPlayerAttacker && !usesBody && invWeapon?.empty === true; // #553
+  // #522: a bow draws an arrow for every shot
+  const arrows = isPlayerAttacker && activeKind === 'ranged' ? invWeapon?.arrows : undefined;
+  const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
+  // #520; #526: an NPC in a Grapple has one hand for a weapon the catalog knows
+  const npcHands = !isPlayerAttacker && !usesBody && attacker?.grapple && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker.stats.BODY ?? null) ? GRAPPLE_ERRORS.TWO_HANDED : undefined;
+  const handsProblem = isPlayerAttacker ? (usesBody ? undefined : invWeapon?.hands_problem) : npcHands;
+  const helpless = target?.unconscious === true || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
+  const derivedLine = !isPlayerAttacker
+    ? attacker ? npcAttackLine(attacker, activeKind) : ''
+    : status ? effectiveStatLine(status, character.stats ?? {}) : '';
+
+  const stops = gmControlled ? `${CONTROL_ERRORS.GM}.` : !attacker ? 'Nobody can act.' : attacker.unconscious ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : '';
+  const ambushed = ambushStops(encounter, attacker?.id, blast ? null : wide ? [...areaPick.hit] : target ? [target.id] : null); // #528
+  /** The first reason why the button is off. */
+  const why = stops || [
+    ambushed && `${ambushed}.`,
+    action.blocked && action.text,
+    noDamage && 'This weapon has no damage dice in the catalog, so it cannot attack.',
+    jammed && 'The weapon is jammed.',
+    npcDropped && 'The weapon is not in their hand.',
+    handsProblem && `${handsProblem}.`,
+    empty && 'It is empty: load it first.',
+    arrows?.length === 0 && 'You have no arrow to shoot.',
+    (burst || suppress) && burstProblem(invWeapon) && `${burstProblem(invWeapon)}.`,
+    usesBody && bodyDice === null && "The damage of this attack needs the attacker's BODY.",
+    needsSkillChoice && chosenSkill === '' && 'Choose the weapon skill.',
+    ranged && (rows.length === 0 ? 'The range table is missing.' : !shot.row ? 'Choose the weapon type.' : !shot.band && `${RANGE_REQUIRED}.`),
+    blast && encounter.blast && `${FIRE_ERRORS.BLAST_WAITS}.`,
+    blast && coverProblem(areaPick, inArea) && `${coverProblem(areaPick, inArea)}.`,
+    wide ? !blast && inFront.length === 0 && 'Say who is in the area.' : !target && 'Nobody to attack.', // a blast can go off where nobody stands
+    closeUp && !inReach && `${CLOSE_ERRORS.OUT_OF_REACH}.`,
+  ].find((r): r is string => typeof r === 'string' && r !== '') || '';
+
+  // #468: the attacker's named terms (the server adds Aimed Shot itself and resolves condition values)
+  const extras: RollExtras = useMemo(() => {
+    const built = buildRequestTerms(picker.selected, picker.manual);
+    const spend = isPlayerAttacker ? luckToSpend(luck, pool) : 0;
+    if (!built.ok) return { terms: [], resolved: [], spend, error: built.error };
+    try {
+      return { terms: built.terms, resolved: [...resolveSituational(built.terms, conditions), ...luckTerms(spend)], spend, error: '' };
+    } catch { // the catalog changed under the form; the server says so
+      return { terms: built.terms, resolved: luckTerms(spend), spend, error: '' };
+    }
+  }, [picker, conditions, isPlayerAttacker, luck, pool]);
+
+  // #582, #583: a drone or a fixed weapon attacks with its own weapons only
+  const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.weapons !== undefined);
+  const arm = drone && droneWeapon(drone, droneArm);
+  const grabbing = kind === 'grab' && attacker !== undefined;
+  const pairFields = (
+    <ActionPair>
+      <PairFields live={live} attacker={attacker} targets={targets} target={target} wide={drone ? arm?.area !== undefined : wide && !grabbing} setActor={setActor} setTarget={setTarget} />
+    </ActionPair>
+  );
+  if (drone && attacker) {
+    return (
+      <>
+        {pairFields}
+        <DefenseAttack
+          key={attacker.id} campaignId={campaignId} drone={drone} attacker={attacker} targets={targets} target={target}
+          weapon={arm} onWeapon={setDroneArm} setLastResult={setLastResult} onAttacked={onAttacked}
+        />
+      </>
+    );
+  }
+
+  const cannotGrab = grabStops(attacker, target, status);
+  const cards: ActionCard[] = attacker ? [
+    ...(isPlayerAttacker ? (invChoices === null ? legacyCards(legacyChoices, attacker, encounter.round) : weaponCards(invChoices, attacker, encounter.round))
+      : (['ranged', 'melee', 'thrown'] as const).map((k): ActionCard => {
+          const weapon = npcWeapons.get(`${attacker.id}/${k}`);
+          const mine = k === 'thrown' && weapon === 'Grenade' ? null : npcWeaponFor(attacker, k);
+          return {
+            key: k, name: ATTACK_KIND_LABELS[k], info: weapon && weapon !== OTHER_WEAPON ? weapon : 'Weapon not named',
+            left: k === activeKind ? leftOf(attacker, encounter.round, { kind: k, rof: weaponFacts?.rof }) : null,
+            problem: mine?.jammed ? 'Jammed' : mine?.dropped ? 'Not in the hand' : undefined,
+          };
+        })),
+    ...unarmed.map((k): ActionCard => ({
+      key: k, name: ATTACK_KIND_LABELS[k], info: (isPlayerAttacker ? bodyDamageDice(k, character, status) : unarmedDice(k, attacker.stats.BODY, npcArm)) ?? 'BODY not known',
+      left: leftOf(attacker, encounter.round, { kind: k }),
+    })),
+    { key: 'grab', name: 'Grab', info: 'Hold them, or take what they hold', problem: cannotGrab ? `${cannotGrab}.` : undefined },
+  ] : [];
+  const onWeapon = isPlayerAttacker && hasWeapon && !(usesBody && !ways.includes(activeKind));
+  const chooseCard = (key: string) => {
+    setError(null);
+    const weapon = weaponKeys.find((k) => weaponKey(k) === key);
+    if (weapon === undefined) return setKind(key as AttackKind | 'grab');
+    setKind('');
+    if (weapon !== selectedKey) setChosenSkill('');
+    setSelectedWeapon(weapon);
+  };
+  const cardGroup = <ActionCards cards={cards} value={kind === 'grab' ? 'grab' : onWeapon ? weaponKey(selectedKey) : activeKind} onChange={chooseCard} />;
+  const luckStepper = isPlayerAttacker ? <LuckStepper pool={pool} points={luck} onChange={setLuck} disabled={loading} /> : null;
+  const terms = picker.selected.length + (picker.manual.label.trim() !== '' || picker.manual.value.trim() !== '' ? 1 : 0);
+  const modifierField = (
+    <details className="text-xs">
+      <summary className="w-fit cursor-pointer text-sm text-text-secondary">Modifiers: {terms === 0 ? 'none' : terms}</summary>
+      <div className="mt-2 max-w-xl"><ModifierPicker state={picker} onChange={setPicker} /></div>
+    </details>
+  );
+  /** After a request that carried Luck: what is left of it is read again. */
+  const luckAsked = (spend: number) => {
+    if (spend === 0) return;
+    setLuck(0);
+    luckChanged(campaignId);
+  };
+
+  // #521: on the ground, for whatever is set up
+  const groundRows = onTheGround.map((w) => (
+    <div key={w.inventory_id} className="flex items-center justify-between gap-2 text-sm">
+      <span className="text-warning" role="status">{takenBy(w.taken_by) ? `${takenBy(w.taken_by)!.name} took ${w.name}: it takes a Grab to get it back.` : `${w.name} is on the ground.`}</span>
+      {!takenBy(w.taken_by) && <Button variant="outline" size="sm" onClick={() => void pickUp(w.inventory_id)} disabled={loading || gmControlled}>Pick it up (Action)</Button>}
+    </div>
+  ));
+
+  // #470: clearing a jam is an Action with no check (Core Rulebook PDF p.343)
+  const handleClearJam = async () => {
+    if (!attacker || !jammed) return;
+    setError(null);
+    setLoading(true);
+    try {
+      if (invWeapon) {
+        await apiClient.post<ClearJamResult>('/api/game/clear-jam', { campaign_id: campaignId, inventory_id: invWeapon.inventory_id });
+        await onAttacked();
+      } else {
+        const which = npcWeaponKind(activeKind);
+        if (which !== null) await clearNpcJam(campaignId, attacker.id, which);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Clear jam failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const pickUp = async (inventoryId?: string) => {
+    const characterId = status?.inventory_character_id;
+    const which = npcWeaponKind(activeKind);
+    setError(null);
+    setLoading(true);
+    try {
+      if (inventoryId !== undefined && characterId) await setEquipped(characterId, inventoryId, true);
+      else if (attacker && which !== null) await pickUpNpcWeapon(campaignId, attacker.id, which);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Picking it up failed');
+    } finally {
+      await onAttacked().catch(() => undefined);
+      setLoading(false);
+    }
+  };
+
+  // #271: one attack at everybody in front of the shotgun; #523: Suppressive Fire; #524: a blast
+  const fireWide = async (modifiers: RequestTerm[], spend: number, distance: number | undefined): Promise<void> => {
+    if (!attacker) return;
+    const result = await apiClient.post<AreaAttackResult | SuppressionResult>('/api/game/area-attack', blast ? blastBody({
+      campaignId, encounterId: encounter.id, attackerId: attacker.id, kind: activeKind, damage, distance, modifiers, luck: spend,
+      weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, weaponType: ranged && !shot.known ? rangeChoice.type : undefined,
+      weaponName: npcWeapon?.grenade ? undefined : weaponName, weaponInventoryId: invWeapon?.inventory_id,
+    }, inFront) : {
+      campaign_id: campaignId, encounter_id: encounter.id, attacker_id: attacker.id, mode, targets: suppress ? inFront.map(({ id }) => ({ id })) : inFront,
+      ...(invWeapon ? { weapon_inventory_id: invWeapon.inventory_id } : { weapon_name: weaponName }),
+      ...(modifiers.length > 0 ? { modifiers } : {}), ...(spend > 0 ? { luck_spent: spend } : {}),
+    });
+    setPicker(EMPTY_PICKER);
+    setArea({ of: '', pick: NOBODY });
+    setLastResult(result, 'suppression' in result ? suppressionLogText(attacker.name, attackLabel, result) : areaLogText(attacker.name, attackLabel, result), campaignId, encounter.id);
+    await onAttacked();
+    if ('thrown' in result) setKind(''); // the next weapon in the list is not thrown unless somebody says so
+    if (result.ammo) await refreshInventoryOf(status?.inventory_character_id);
+  };
+
+  const handleAttack = async () => {
+    if (!attacker || why) return;
+    const far = ranged ? rangeDistance(shot, rangeChoice) : undefined;
+    if (far && !far.ok) {
+      setError(far.error);
+      return;
+    }
+    if (!fixedRange && !/^\d{1,2}d\d{1,2}$/.test(damage)) {
+      setError('Damage must be dice such as 2d6');
+      return;
+    }
+    if (extras.error) {
+      setError(extras.error);
+      return;
+    }
+    const { terms: modifiers, spend } = extras;
+    setError(null);
+    setLoading(true);
+    try {
+      if (wide) {
+        await fireWide(modifiers, spend, far?.distance);
+        return;
+      }
+      if (!target) return;
+      const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
+        campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
+        location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge, interpose,
+        cyberarm: npcArm, distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
+        modifiers, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
+        arrowId: arrow?.item_id, autofire: burst,
+      }));
+      setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
+      setLocation('body');
+      if (result.thrown) setKind(''); // #497: the next weapon in the list is not thrown unless somebody says so
+      const atk = result.attack;
+      const details = [
+        rangeText(result), defenseLogText(result), hitDamageText(result), shieldText(result.shield), humanShieldText(result.human_shield), burstText(result),
+        resistText(result), ammoText(result), aimedText(result), result.death_save_failed && 'the Death Save fails at once',
+      ].filter(Boolean).join('; ');
+      setLastResult(
+        result,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} ${againstText(result)})${details ? `; ${details}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        campaignId, encounter.id,
+      );
+      await onAttacked();
+      if (result.ammo || result.thrown || result.dropped) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Attack failed');
+      // A refusal (e.g. a jam or an unequip elsewhere) may mean the weapon list changed
+      await onAttacked().catch(() => undefined);
+    } finally {
+      setLoading(false);
+      luckAsked(spend);
+    }
+  };
+
+  // The chance, by the same plan as the server's (#785)
+  const roll = {
+    attackKind: activeKind, location, dodge, interpose, unseen: surprised, modifiers: extras.resolved, skill: rolledSkill || undefined, level, noOptics: burst || shells,
+    quality: usesBody ? undefined : isPlayerAttacker ? invWeapon?.quality ?? (legacyWeapon?.catalogName ? legacyWeapon.facts.quality : undefined) : npcOwn?.quality,
+    distance: distance?.ok ? distance.distance : undefined, dv: shot.band?.dv ?? undefined,
+  };
+  const areaDv = shells ? SHELL.dv : roll.dv;
+  const odds: Odds | null = !attacker || (!wide && !target) || suppress ? null
+    : extras.error ? { missing: extras.error }
+      : needsSkillChoice && chosenSkill === '' ? { missing: 'Choose the weapon skill' }
+        : wide ? (areaDv === undefined ? { missing: 'Choose the distance' } : areaOdds(attacker, { ...roll, dv: areaDv }, facts))
+          : attackOdds(attacker, target!, roll, encounter.combatants, defenses, facts);
+  const stop = why || statProblem(odds);
+  const left = attacker && !stop ? leftOf(attacker, encounter.round, { kind: activeKind, rof, aimed: isAimed(location) }) : null;
+  const goLabel = suppress ? 'Suppressive Fire'
+    : `${shells ? 'Fire the shell' : blast ? (thrown ? 'Throw it' : 'Fire it') : `${burst ? 'Burst at' : VERBS[activeKind]} ${target?.name ?? '—'}`}${left === null ? '' : ` (${left} left)`}`;
+
+  const reachField = (label: string) => (
+    <div className="space-y-1">
+      <span className="text-xs text-muted-foreground">Distance</span>
+      <label className="flex h-9 items-center gap-2 text-sm">
+        <Checkbox checked={inReach} onCheckedChange={(v) => setReach({ of: pair, ok: v === true })} />
+        {label}
+      </label>
+    </div>
+  );
+
+  return (
+    <>
+      {pairFields}
+      {!grabbing && (
+        <ActionBar>
+          <ChanceLine odds={odds} other={suppress ? { need: 'Each of them rolls', numbers: 'REF + Autofire against WILL + Concentration' } : undefined} />
+          {luckStepper}
+          <GoButton label={goLabel} why={stop} busy={loading} onClick={() => void handleAttack()} />
+        </ActionBar>
+      )}
+      <div className="grid items-start gap-3 @3xl:grid-cols-2">
+        {grabbing ? reachField('The one to grab is within reach (2 m/yds)') : ranged && rows.length > 0 ? (
+          <DistancePicker
+            rows={rows} view={shot} choice={rangeChoice} lost={said && !reaches && shot.row !== undefined}
+            onType={(type) => { setRangeType(new Map(rangeType).set(weaponOf, type)); setRange({ of: pair, band: '', to: 0, exact: '' }); }}
+            onBand={(b) => setRange({ of: pair, band: String(b.from), to: b.to, exact: '' })} onExact={(exact) => setRange({ ...range, exact })}
+          />
+        ) : ranged ? (
+          <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, rows)} label="range table" />
+        ) : closeUp && reachField('The target is within reach (2 m/yds)')}
+        {!grabbing && !wide && !noDamage && (
+          <Chips
+            id="attack-location-label" label="Aim at" value={location} onChange={setLocation}
+            chips={ATTACK_AREAS.map((a) => ({ value: a, label: AREA_LABELS[a], sub: isAimed(a) ? '-8' : 'not aimed', off: aimOff(a) }))}
+          />
+        )}
+      </div>
+      {wide && !grabbing && (
+        <AreaTargets
+          cover={blast} shield={!suppress}
+          label={blast ? `In the blast: within the ${BLAST_AREA} by ${BLAST_AREA} m/yds around the aimed-at square` : suppress ? SUPPRESSION_LABEL : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`} targets={inArea} canDodge={canLeave} value={areaPick}
+          note={suppress ? willNote : undefined}
+          onChange={(pick) => setArea({ of: weaponOf, pick })}
+        />
+      )}
+      {cardGroup}
+      {grabbing ? (
+        <GrabAction
+          campaignId={campaignId} encounter={encounter} status={status} facts={facts} attacker={attacker} target={target} stops={stops} inReach={inReach} extras={extras}
+          luck={luckStepper} busy={loading} setBusy={setLoading} setError={setError} onDone={onAttacked} onRefused={luckAsked}
+          onRolled={(spend) => { setPicker(EMPTY_PICKER); luckAsked(spend); }}
+        />
+      ) : (
+        <>
+          {isPlayerAttacker && weaponKeys.length === 0 && (
+            <p className="text-sm text-muted-foreground">No equipped weapons: unarmed attacks only. Equip a weapon on the character sheet for weapon attacks.</p>
+          )}
+          <div className="grid items-end gap-3 @3xl:grid-cols-2">
+            {onWeapon && ways.length > 1 && (
+              <Chips id="attack-way-label" label={`With ${attackLabel}`} columns="grid-cols-3" value={activeKind} onChange={setKind} chips={ways.map((k) => ({ value: k, label: WAY_LABELS[k] ?? ATTACK_KIND_LABELS[k] }))} />
+            )}
+            {modes.length > 1 && (
+              <Chips id="attack-fire-label" label="Fire mode" columns="grid-cols-3" value={mode} onChange={(m) => setFire({ of: weaponOf, mode: m })} chips={modes.map((m) => ({ value: m, ...FIRE_CHIPS[m] }))} />
+            )}
+            {npcChoices.length > 0 && (
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground" id="attack-npc-weapon-label">Weapon</label>
+                <Select value={npcWeapon?.name ?? OTHER_WEAPON} onValueChange={(v) => { setNpcWeapons(new Map(npcWeapons).set(npcKey, v)); setChosenSkill(''); }}>
+                  <SelectTrigger aria-labelledby="attack-npc-weapon-label"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={OTHER_WEAPON}>Other (type it in)</SelectItem>
+                    {npcChoices.map((w) => <SelectItem key={w.name} value={w.name}>{w.name} ({w.facts.damage})</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {needsSkillChoice && (
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground" id="attack-skill-label">Weapon skill</label>
+                <Select value={chosenSkill} onValueChange={setChosenSkill}>
+                  <SelectTrigger aria-labelledby="attack-skill-label" aria-required="true"><SelectValue placeholder="Choose a skill" /></SelectTrigger>
+                  <SelectContent>
+                    {RANGED_WEAPON_SKILLS.map((name) => <SelectItem key={name} value={name}>{name} ({attackSkillLevel('ranged', name, attackerSkills)})</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {asksDamage && (
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground" htmlFor="attack-damage">Weapon damage</label>
+                <Input id="attack-damage" value={damageText} onChange={(e) => setDamageText(e.target.value)} maxLength={5} placeholder="2d6" />
+              </div>
+            )}
+            {location === 'held_item' && heldItem && (
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground" id="attack-held-label">Item</label>
+                <Select value={heldItem.value} onValueChange={setHeldChoice}>
+                  <SelectTrigger aria-labelledby="attack-held-label"><SelectValue /></SelectTrigger>
+                  <SelectContent>{held.map((i) => <SelectItem key={i.value} value={i.value}>{i.name}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
+
+          {jammed && (
+            <div className="flex items-center justify-between gap-2 text-sm">
+              <span className="text-warning" role="status">Weapon jammed: clearing it takes an Action.</span>
+              <Button variant="outline" size="sm" onClick={() => void handleClearJam()} disabled={loading || gmControlled}>Clear Jam (Action)</Button>
+            </div>
+          )}
+          {npcDropped && (
+            <div className="flex items-center justify-between gap-2 text-sm">
+              <span className="text-warning" role="status">{takenBy(npcOwn?.taken_by) ? `${takenBy(npcOwn?.taken_by)!.name} took the weapon: it takes a Grab to get it back.` : 'The weapon is on the ground.'}</span>
+              {!takenBy(npcOwn?.taken_by) && <Button variant="outline" size="sm" onClick={() => void pickUp()} disabled={loading}>Pick it up (Action)</Button>}
+            </div>
+          )}
+          {isPlayerAttacker && activeKind === 'ranged' && invWeapon?.rounds && status?.inventory_character_id && (
+            <MagazineLine
+              key={invWeapon.inventory_id} characterId={status.inventory_character_id} weaponId={invWeapon.inventory_id} disabled={gmControlled || loading}
+              rounds={invWeapon.rounds} loaded={invWeapon.loaded} loads={invWeapon.loads}
+            />
+          )}
+          {isPlayerAttacker && activeKind === 'ranged' && invWeapon?.untracked && (
+            <p className="text-xs text-muted-foreground" role="status">The app does not track the ammunition of this weapon: count its shots with the GM.</p>
+          )}
+          {arrow && arrows && (
+            <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              Arrow
+              <select className="border border-border bg-transparent py-1 pl-2 pr-8 text-xs" value={arrow.name} onChange={(e) => setArrowChoice(e.target.value)}>
+                {arrows.map((a) => <option key={a.name} value={a.name}>{a.name} ({a.rounds})</option>)}
+              </select>
+              No Reload needed.
+            </label>
+          )}
+          {empty && !invWeapon?.rounds && invWeapon && status?.inventory_character_id && (
+            <LoadGun
+              key={invWeapon.inventory_id} disabled={gmControlled} campaignId={campaignId} characterId={status.inventory_character_id} gun={invWeapon}
+              onLoaded={async () => { await onAttacked(); await refreshInventoryOf(status.inventory_character_id); }}
+            />
+          )}
+
+          {canDodge && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={dodge} onCheckedChange={(v) => setAvoid(v === true ? 'dodge' : null)} />
+              The target dodges (DEX + Evasion + 1d10 replaces the DV of the range table)
+            </label>
+          )}
+          {shield && (
+            <InTheWay
+              shield={shield} problem={cannotShield} checked={interpose} onChange={(on) => setAvoid(on ? 'shield' : null)}
+              nameOf={(id) => encounter.combatants.find((c) => c.id === id)?.name}
+            />
+          )}
+          {activeKind === 'brawling' && !isPlayerAttacker && attacker && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={npcArm}
+                onCheckedChange={(v) => setNpcArms((arms) => new Set(v === true ? [...arms, attacker.id] : [...arms].filter((id) => id !== attacker.id)))}
+              />
+              {attacker.name} has a Cyberarm
+            </label>
+          )}
+        </>
+      )}
+      {groundRows}
+      {modifierField}
+      {error && <p className="text-sm text-danger" role="alert">{error}</p>}
+
+      {!grabbing && (
+        <div className="space-y-1 text-xs text-muted-foreground">
+          <p>
+            Roll: {statName} {statValue ?? '—'} + {skillName || '—'} lv {level}{chip ? ` + ${chip.value} (Skill Chip)` : ''}. Damage: {shownDamage}
+            {activeKind === 'brawling' ? ' (from BODY, at least 2d6 with a Cyberarm)' : usesBody ? ' (from BODY)' : ''}.
+          </p>
+          {!action.blocked && action.text && <p role="status">{action.text}</p>}
+          {derivedLine && <p role="status">{derivedLine}</p>}
+          {bonusLine && <p role="status">{bonusLine}</p>}
+          {isPlayerAttacker && attacker?.grapple && <p role="status">In a Grapple: {GRAPPLE_PENALTY} to the attack.</p>}
+          {!isPlayerAttacker && attacker?.grapple && !usesBody && !npcWeapon && <p role="status">The app does not know whether this weapon needs two hands. Nobody in a Grapple can use one that does.</p>}
+          {!ambushed && surprised && <p role="status">{target?.name} does not sense this attack: no dodge, no shield{closeUp ? ', and a Melee Attack lands' : ''}. At 0 HP from a silent weapon their Death Save fails at once{!isPlayerAttacker && activeKind === 'ranged' && !npcWeapon ? '; a typed ranged weapon counts as silent only with Archery' : ''}.</p>}
+          {isPlayerAttacker && needsSkillChoice && <p role="status">{weaponSkillNotice(legacyWeapon?.listed === true)}</p>}
+          {suppress && targets.some((c) => shieldUp(c.shield)) && <p role="status">{SHIELD_ERRORS.BEHIND}.</p>}
+          {isAimed(location) && <p>Aimed Shot: -8 to hit, a whole Action. {aimEffect(location, target)}</p>}
+          {burst && <p>{FIRE_ERRORS.AIMED}. A hit does 2d6, times how far it beats the DV (at most x{weaponFacts?.autofire}).</p>}
+          {shells && <p>A shell cannot be aimed. One roll; everybody it hits takes the same damage on the body.</p>}
+          {suppress && <p>REF + Autofire against the WILL + Concentration of each of them. Nobody is hurt; whoever loses has to get to cover.</p>}
+          {blast && <p>Aimed at a place, never at a person. One roll of the damage for everybody in it, on the body; cover holds unless the damage destroys it. A miss still goes off, where the GM says.</p>}
+          {closeUp && !interpose && !surprised && !helpless && <p>The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>}
+          {(activeKind === 'melee' || activeKind === 'martial_arts') && <p>Melee Weapon and Martial Arts attacks ignore half the target&apos;s SP (rounded up).</p>}
+        </div>
+      )}
+    </>
+  );
+}

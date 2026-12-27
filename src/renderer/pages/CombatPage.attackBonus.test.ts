@@ -12,8 +12,8 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
-import { pickOption } from './__fixtures__/pickOption';
+import { YourAction } from '@/components/combat/board/YourAction';
+import { goButton, pickOption } from './__fixtures__/pickOption';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { attackBonusLine } from './combatHelpers';
 import { useCombatStore } from '@/state/combatStore';
@@ -47,7 +47,7 @@ const STATUS = {
 
 function Harness() {
   const encounter = useCombatStore((s) => s.encounter);
-  return createElement(AttackForm, {
+  return createElement(YourAction, {
     campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter,
     setLastResult: () => undefined, onAttacked: async () => undefined, status: STATUS,
   });
@@ -71,7 +71,7 @@ describe('AttackForm with cyberoptics (#551)', () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text);
     field()!.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  const attack = () => act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!.click(); });
+  const attack = () => act(async () => { goButton(container).click(); });
   const show = async (attack_bonuses: AttackBonusView[]) => {
     api.get.mockResolvedValue({ character: { name: 'V' }, attack_bonuses });
     await act(async () => {

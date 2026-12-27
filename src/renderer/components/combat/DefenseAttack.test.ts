@@ -10,8 +10,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
-import { AttackForm } from '@/pages/CombatPage';
-import { DefenseAttack } from './DefenseAttack';
+import { goButton } from '@/pages/__fixtures__/pickOption';
+import { YourAction } from '@/components/combat/board/YourAction';
 import { defenseLogText, resistText, targetDodges } from '@/pages/combatHelpers';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -48,11 +48,11 @@ let root: Root;
 const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
 const show = (view: DefenseView, rows = [WALKER, YOU, GUARD]) => act(async () => {
   useNetrunningStore.setState({ defenses: [view] });
-  root.render(withResult(CAMPAIGN, createElement(AttackForm, {
+  root.render(withResult(CAMPAIGN, createElement(YourAction, {
     campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: encounter(rows), setLastResult: logged, onAttacked: async () => undefined, status: null,
   })));
 });
-const attackButton = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Attack')!;
+const attackButton = () => goButton(host);
 const type = (id: string, value: string) => act(async () => {
   const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
@@ -190,10 +190,9 @@ describe('a weapon that hits an area (#773)', () => {
 describe('a fixed weapon (#583)', () => {
   const gun = (over: Partial<DefenseView> = {}) => drone({ kind: 'emplaced', controller: 'nobody', ready: 'nobody', ...over });
   it('nobody controls it: its own Combat Number, at the player first', async () => {
-    await act(async () => {
-      root.render(createElement(DefenseAttack, { campaignId: CAMPAIGN, drone: gun(), attacker: WALKER, targets: [GUARD, YOU], attackerField: null, setLastResult: logged, onAttacked: async () => undefined }));
-    });
-    expect(host.textContent).toContain('It attacks with its own Combat Number.');
+    useCombatStore.setState({ actorId: 'walker' });
+    await show(gun(), [WALKER, GUARD, YOU]);
+    expect(host.textContent).toContain('With its own Combat Number');
     await type('drone-dv', '13');
     api.post.mockRejectedValue(new Error('x'));
     await act(async () => { attackButton().click(); });

@@ -11,8 +11,8 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
-import { pickOption } from './__fixtures__/pickOption';
+import { YourAction } from '@/components/combat/board/YourAction';
+import { goButton, pickOption } from './__fixtures__/pickOption';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { CombatantView, CombatStatus, EncounterView, InventoryWeaponStatus } from '@shared/types/combat';
@@ -41,9 +41,9 @@ describe('AttackForm with a built-in gun (#553)', () => {
   let container: HTMLElement;
   let root: Root;
   const onAttacked = vi.fn(async () => undefined);
-  const attack = () => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!;
+  const attack = () => goButton(container);
   const show = (w: InventoryWeaponStatus, more: Partial<CombatStatus> = {}) => act(() => {
-    root.render(createElement(AttackForm, {
+    root.render(createElement(YourAction, {
       campaignId: CAMPAIGN,
       character: { name: 'V', role: 'Solo', stats: { BODY: 6 } } as unknown as CyberpunkCharacter,
       encounter, setLastResult: () => undefined, onAttacked,
@@ -83,7 +83,7 @@ describe('AttackForm with a built-in gun (#553)', () => {
     show(weapon({ damage: '2d6', loaded: 'Biting' }));
     expect(container.textContent).not.toContain('Empty');
     await pickOption(container, 'attack-type-label', 'Pistol');
-    await pickOption(container, 'attack-range-label', '0–9 m/yds');
+    await pickOption(container, 'attack-range-label', '0–9');
     expect(attack().disabled).toBe(false);
   });
 
@@ -119,7 +119,7 @@ describe('AttackForm with a built-in gun (#553)', () => {
     const select = [...container.querySelectorAll('select')].find((s) => s.textContent?.includes('Biting'))!;
     act(() => { select.value = 'Biting'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     await pickOption(container, 'attack-type-label', 'Pistol');
-    await pickOption(container, 'attack-range-label', '0–9 m/yds');
+    await pickOption(container, 'attack-range-label', '0–9');
     vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('Stub'));
     await act(async () => { attack().click(); });
     expect(reads()[0]).toEqual(['/api/game/attack', expect.objectContaining({ weapon_inventory_id: 'w', ammo_inventory_id: 'b' })]);

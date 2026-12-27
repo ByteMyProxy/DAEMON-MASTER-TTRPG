@@ -14,7 +14,11 @@ export function fireModes(weapon: { autofire?: number; shells?: true; shell?: tr
   return ['single', ...(weapon?.autofire !== undefined ? ['autofire' as const] : []), ...(weapon?.suppressive ? ['suppressive' as const] : []), ...(weapon?.shells ? ['shell' as const] : [])];
 }
 
-export const FIRE_LABELS: Readonly<Record<FireMode, string>> = { single: 'Single shot', autofire: `Autofire (${BURST_ROUNDS} rounds)`, shell: 'Shotgun shell (everybody in front)', suppressive: `Suppressive Fire (${BURST_ROUNDS} rounds, hurts nobody)`, blast: 'Blast' };
+/** Each way to fire as a choice. */
+export const FIRE_CHIPS: Readonly<Record<FireMode, { label: string; sub: string }>> = {
+  single: { label: 'Single shot', sub: 'one target' }, autofire: { label: 'Autofire', sub: `${BURST_ROUNDS} rounds` },
+  suppressive: { label: 'Suppressive Fire', sub: `${BURST_ROUNDS} rounds, hurts nobody` }, shell: { label: 'Shotgun shell', sub: 'everybody in front' }, blast: { label: 'Blast', sub: '' },
+};
 
 /** Why a burst or Suppressive Fire cannot be fired from this magazine; '' when it can, or when nobody counts its rounds. */
 export const burstProblem = (own: Pick<InventoryWeaponStatus, 'rounds' | 'untracked'> | undefined): string =>
@@ -66,7 +70,12 @@ export function areaTargetText(t: AreaTargetResult, { attack, area }: Pick<AreaA
 }
 
 /** A blast that missed goes off all the same; where is the GM's to say (Core PDF p.175). */
-export const areaRollText = (r: AreaAttackResult): string => `${r.placed ? 'The blast goes off where the GM said; ' : ''}${r.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(r.attack, r.attack.rollResult)} vs ${r.attack.dv})${r.waiting ? '. It still goes off: the GM says where' : ''}${(r.placed || (r.area === 'blast' && r.attack.hit)) && r.targets.length === 0 ? '. Nobody is in it' : ''}`;
+export function areaRollText(r: AreaAttackResult): string {
+  const empty = (r.placed || (r.area === 'blast' && r.attack.hit)) && r.targets.length === 0 ? '. Nobody is in it' : '';
+  const roll = `${poolBreakdown(r.attack, r.attack.rollResult)} vs ${r.attack.dv}`;
+  if (r.placed) return `The blast goes off where the GM said, after a miss (${roll})${empty}`;
+  return `${r.attack.hit ? 'HIT' : 'MISS'} (${roll})${r.waiting ? '. It still goes off: the GM says where' : ''}${empty}`;
+}
 
 /** What a loser of Suppressive Fire has to do (Core PDF p.175). */
 export const COVER_TEXT = 'Has to get to cover with the next Move Action, and Run as the Action when that is not enough';

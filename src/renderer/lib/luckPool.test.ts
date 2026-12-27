@@ -14,7 +14,7 @@ import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { ChatPanel } from '@/components/layout/ChatPanel';
 import { DiceTrayPanel } from '@/components/layout/DiceTrayPanel';
-import { AttackForm } from '@/pages/CombatPage';
+import { YourAction } from '@/components/combat/board/YourAction';
 import { Board } from '@/pages/__fixtures__/board';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
@@ -197,7 +197,7 @@ describe('Combat', () => {
 
   it.each([['the player', ['you', 'foe'], true], ['an NPC', ['foe', 'foe2'], false]] as const)('the Attack form offers it to %s', async (_who, ids, offered) => {
     const e = encounter(...ids.map((id) => row(id, id === 'you' ? 'player' : 'npc')));
-    await show(createElement(AttackForm, {
+    await show(createElement(YourAction, {
       campaignId: A, character: sheet(A) as unknown as CyberpunkCharacter, encounter: e, setLastResult: () => undefined, onAttacked: async () => undefined, status: null,
     }));
     expect(spinner() !== null).toBe(offered);

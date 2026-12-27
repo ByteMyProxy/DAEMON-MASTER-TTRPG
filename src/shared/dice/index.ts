@@ -61,29 +61,24 @@ export function rollDice(count: number, sides: number, rng: RngFn = defaultRng):
   return { rolls, total: rolls.reduce((sum, r) => sum + r, 0) };
 }
 
+/** What the die of a check counts (Core PDF p.130): a natural 10 adds one more d10, a natural 1 takes one away; `extra` is asked for then only. */
+export function poolDie(d10: number, extra: () => number): number {
+  if (d10 === 10) return d10 + extra();
+  return d10 === 1 ? d10 - extra() : d10;
+}
+
 export function rollPool(stat: number, skill: number, modifier: number = 0, rng: RngFn = defaultRng): PoolResult {
   const d10Roll = rollD10(rng);
+  let extra = 0;
+  const die = poolDie(d10Roll, () => { extra = rollD10(rng); return extra; });
   const result: PoolResult = {
     d10Roll,
-    total: stat + skill + d10Roll + modifier,
+    total: stat + skill + die + modifier,
     critical: d10Roll === 10,
     fumble: d10Roll === 1,
   };
-
-  // CPR: critical success = one extra d10 added, no flat bonus, no further chaining
-  if (result.critical) {
-    const extra = rollD10(rng);
-    result.explodingD10 = extra;
-    result.total += extra;
-  }
-
-  // CPR: critical failure = one extra d10 subtracted, no narrative fumble table
-  if (result.fumble) {
-    const penalty = rollD10(rng);
-    result.penaltyD10 = penalty;
-    result.total -= penalty;
-  }
-
+  if (result.critical) result.explodingD10 = extra;
+  if (result.fumble) result.penaltyD10 = extra;
   return result;
 }
 

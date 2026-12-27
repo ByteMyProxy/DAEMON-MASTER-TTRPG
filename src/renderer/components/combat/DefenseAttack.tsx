@@ -1,14 +1,12 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
-import { Card, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib/modifierForm';
-import { aimedText, defenseLogText, poolBreakdown, resistText, shieldText, targetDodges } from '@/pages/combatHelpers';
+import { againstText, aimedText, defenseLogText, poolBreakdown, resistText, shieldText, targetDodges } from '@/pages/combatHelpers';
 import { AIM_ERRORS } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
@@ -25,20 +23,28 @@ import type { DefenseView, DefenseWeaponView } from '@shared/types/netrun';
 import { useGmControlled } from '@/components/character/GmControl';
 import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
 import { AreaTargets } from './AreaTargets';
+import { ActionBar, ChanceLine, GoButton } from './board/ActionFrame';
+import { Chips } from './board/Chips';
 
 const weaponLabel = (w: DefenseWeaponView): string => (w.problem ? `${w.name} (${w.problem})` : w.ammo === undefined ? w.name : `${w.name} (${w.ammo} left)`);
 
-/** The Attack form of a drone or a fixed weapon (#582, #583, Core PDF p.214-215): its own weapons, and only while an attack is due. The server rolls with the Combat Number or the character's Skills. */
-export function DefenseAttack({ campaignId, drone, attacker, targets, attackerField, setLastResult, onAttacked }: {
-  campaignId: string; drone: DefenseView; attacker: CombatantView; targets: CombatantView[]; attackerField: ReactNode;
+const usable = (w: DefenseWeaponView): boolean => !w.problem && w.ammo !== 0;
+/** The weapon a drone attacks with: the one named while it can be used, else the first that can. */
+export function droneWeapon(drone: DefenseView, name: string): DefenseWeaponView | undefined {
+  const can = (drone.weapons ?? []).filter(usable);
+  return can.find((w) => w.name === name) ?? can[0];
+}
+
+/** "Your Action" for a drone or a fixed weapon (#582, #583, Core PDF p.214-215): its own weapons, and only while an attack is due. The server rolls with the Combat Number or the character's Skills. */
+export function DefenseAttack({ campaignId, drone, attacker, targets, target, weapon, onWeapon, setLastResult, onAttacked }: {
+  campaignId: string; drone: DefenseView; attacker: CombatantView; targets: CombatantView[]; target?: CombatantView;
+  /** The one chosen, `droneWeapon`. */
+  weapon?: DefenseWeaponView; onWeapon: (name: string) => void;
   setLastResult: (result: CombatResult | AreaAttackResult, logEntry: string, campaignId: string, fight?: string) => void; onAttacked: () => Promise<void>;
 }) {
   const defenses = useNetrunningStore((s) => s.defenses);
   const attack = useNetrunningStore((s) => s.defenseAttack);
   const encounter = useCombatStore((s) => s.encounter);
-  const [weaponName, setWeaponName] = useState('');
-  const targetId = useCombatStore((s) => s.targetId);
-  const setTarget = useCombatStore((s) => s.setTarget);
   const [dv, setDv] = useState('');
   const [avoid, setAvoid] = useState<{ of?: string; how: 'dodge' | 'shield' } | null>(null); // #525: one or the other, and only of the target it was chosen for
   const [aimedAt, setLocation] = useState<'head' | 'body'>('body');
@@ -47,13 +53,15 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   const [error, setError] = useState<string | null>(null);
   const [area, setArea] = useState<{ of?: string; pick: AreaPick }>({ pick: NOBODY });
 
+  const [chosenFor, setChosenFor] = useState(target?.id);
+  if (chosenFor !== target?.id) { // another target: nobody has said what they do
+    setChosenFor(target?.id);
+    setAvoid(null);
+  }
+
   const weapons = drone.weapons ?? [];
-  const usable = weapons.filter((w) => !w.problem && w.ammo !== 0);
-  const weapon = usable.find((w) => w.name === weaponName) ?? usable[0];
   const byItself = drone.controller === 'demon' || drone.controller === 'nobody';
   const gmControlled = useGmControlled(campaignId) && !byItself; // #557: what the character runs is played by the GM too
-  // The player's own goes for the others, any other for the player
-  const target = targets.find((c) => c.id === targetId) ?? targets.find((c) => (c.kind === 'player') === byItself) ?? targets[0];
   const ranged = weapon?.kind === 'ranged';
   const areaAttack = weapon?.area !== undefined; // #773: everybody in an area; #521: never aimed (FAQ)
   const blast = weapon?.area === 'blast';
@@ -95,7 +103,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
         return;
       }
       const also = [defenseLogText(done), hitDamageText(done), shieldText(done.shield), humanShieldText(done.human_shield), resistText(done), aimedText(done)].filter(Boolean).join('; ');
-      setLastResult(done, `${attacker.name.slice(0, 100)} → ${target!.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} vs ${done.attack.dv})${also ? `; ${also}` : ''}`, campaignId, encounter?.id);
+      setLastResult(done, `${attacker.name.slice(0, 100)} → ${target!.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} ${againstText(done)})${also ? `; ${also}` : ''}`, campaignId, encounter?.id);
       await onAttacked();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Attack failed');
@@ -106,72 +114,57 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   };
 
   return (
-    <Card>
-      <CardContent className="p-4 space-y-3">
-        <h3 className="font-semibold">Attack</h3>
-        <div className="grid grid-cols-2 gap-3">
-          {attackerField}
-          {!areaAttack && <div className="space-y-1">
-            <label className="text-xs text-muted-foreground" id="drone-target-label">Target</label>
-            <Select value={target?.id ?? ''} onValueChange={(v) => { setTarget(v); setAvoid(null); }}>
-              <SelectTrigger aria-labelledby="drone-target-label"><SelectValue placeholder="No target" /></SelectTrigger>
-              <SelectContent>
-                {targets.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}{c.kind === 'player' ? ' (you)' : ''}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>}
-          <div className="space-y-1 col-span-2">
-            <label className="text-xs text-muted-foreground" id="drone-weapon-label">Weapon</label>
-            <Select value={weapon?.name ?? ''} onValueChange={setWeaponName}>
-              <SelectTrigger aria-labelledby="drone-weapon-label" className="text-left"><SelectValue placeholder="None" /></SelectTrigger>
-              <SelectContent>
-                {weapons.map((w) => <SelectItem key={w.name} value={w.name} disabled={!usable.includes(w)}>{weaponLabel(w)}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          {!areaAttack && <div className="space-y-1">
-            <label className="text-xs text-muted-foreground" id="drone-location-label">Location</label>
-            <Select value={location} onValueChange={(v) => setLocation(v as 'head' | 'body')}>
-              <SelectTrigger aria-labelledby="drone-location-label"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="body">Body</SelectItem>
-                <SelectItem value="head">Head (Aimed Shot, -8)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>}
-          {ranged && weapon.area !== 'shell' && (
-            <div className="space-y-1">
-              <label className="text-xs text-muted-foreground" htmlFor="drone-dv">{blast ? 'DV to hit the square' : 'DV to hit'}</label>
-              <Input id="drone-dv" value={dv} onChange={(e) => setDv(e.target.value)} maxLength={2} placeholder="15" />
-            </div>
-          )}
+    <>
+      <ActionBar>
+        <ChanceLine odds={null} other={{ need: 'The server rolls', numbers: drone.controller === 'demon' ? 'With the Combat Number of its Demon' : byItself ? 'With its own Combat Number' : 'With your own Skills' }} />
+        <GoButton
+          label={areaAttack ? 'Attack' : `Attack ${target?.name ?? ''}`} busy={busy} onClick={() => void strike()}
+          why={why ?? areaProblem ?? (areaAttack || target ? '' : 'Nobody to attack.')}
+        />
+      </ActionBar>
+      <div className="grid items-start gap-3 @3xl:grid-cols-2">
+        <div className="space-y-1">
+          <label className="text-xs text-muted-foreground" id="drone-weapon-label">Weapon</label>
+          <Select value={weapon?.name ?? ''} onValueChange={onWeapon}>
+            <SelectTrigger aria-labelledby="drone-weapon-label" className="text-left"><SelectValue placeholder="None" /></SelectTrigger>
+            <SelectContent>
+              {weapons.map((w) => <SelectItem key={w.name} value={w.name} disabled={!usable(w)}>{weaponLabel(w)}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </div>
-        <p className="text-xs text-muted-foreground">
-          {drone.controller === 'demon' ? 'It attacks with the Combat Number of its Demon.' : byItself ? 'It attacks with its own Combat Number.' : 'It attacks with your own Skills.'} The server rolls.
-        </p>
-        {areaAttack && (
-          <>
-            <AreaTargets
-              label={blast ? `In the blast: within the ${BLAST_AREA} by ${BLAST_AREA} m/yds around the aimed-at square` : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`}
-              targets={inArea} canDodge={dodges} cover={blast} shield value={pick} onChange={(next) => setArea({ of: weapon.name, pick: next })}
-            />
-            <p className="text-xs text-muted-foreground">{AIM_ERRORS.AREA_ATTACK}.{blast ? ' One roll of the damage for everybody in it; cover holds unless the damage destroys it. A miss still goes off, where the GM says.' : ''}</p>
-          </>
+        {!areaAttack && (
+          <Chips
+            id="drone-location-label" label="Aim at" columns="grid-cols-2" value={location} onChange={setLocation}
+            chips={[{ value: 'body', label: 'Body', sub: 'not aimed' }, { value: 'head', label: 'Head', sub: '-8' }]}
+          />
         )}
-        <div className="text-xs"><ModifierPicker state={picker} onChange={setPicker} /></div>
-        {canDodge && (
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={dodge} onCheckedChange={(v) => setAvoid(v === true ? { of: target?.id, how: 'dodge' } : null)} />
-            The target dodges (its roll replaces the DV)
-          </label>
+        {ranged && weapon.area !== 'shell' && (
+          <div className="space-y-1">
+            <label className="text-xs text-muted-foreground" htmlFor="drone-dv">{blast ? 'DV to hit the square' : 'DV to hit'}</label>
+            <Input id="drone-dv" value={dv} onChange={(e) => setDv(e.target.value)} maxLength={2} placeholder="15" />
+          </div>
         )}
-        {shield && (
-          <InTheWay shield={shield} problem={cannot} checked={interpose} onChange={(on) => setAvoid(on ? { of: target?.id, how: 'shield' } : null)} nameOf={(id) => targets.find((c) => c.id === id)?.name} />
-        )}
-        {(why ?? areaProblem) && <p className="text-xs text-warning" role="status">{why ?? areaProblem}</p>}
-        {error && <p className="text-danger text-sm" role="alert">{error}</p>}
-        <Button onClick={() => void strike()} disabled={busy || why !== null || areaProblem !== null || (!areaAttack && !target)} className="w-full">{busy ? 'Rolling…' : 'Attack'}</Button>
-      </CardContent>
-    </Card>
+      </div>
+      {areaAttack && (
+        <>
+          <AreaTargets
+            label={blast ? `In the blast: within the ${BLAST_AREA} by ${BLAST_AREA} m/yds around the aimed-at square` : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`}
+            targets={inArea} canDodge={dodges} cover={blast} shield value={pick} onChange={(next) => setArea({ of: weapon.name, pick: next })}
+          />
+          <p className="text-xs text-muted-foreground">{AIM_ERRORS.AREA_ATTACK}.{blast ? ' One roll of the damage for everybody in it; cover holds unless the damage destroys it. A miss still goes off, where the GM says.' : ''}</p>
+        </>
+      )}
+      <div className="max-w-xl text-xs"><ModifierPicker state={picker} onChange={setPicker} /></div>
+      {canDodge && (
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={dodge} onCheckedChange={(v) => setAvoid(v === true ? { of: target?.id, how: 'dodge' } : null)} />
+          The target dodges (its roll replaces the DV)
+        </label>
+      )}
+      {shield && (
+        <InTheWay shield={shield} problem={cannot} checked={interpose} onChange={(on) => setAvoid(on ? { of: target?.id, how: 'shield' } : null)} nameOf={(id) => targets.find((c) => c.id === id)?.name} />
+      )}
+      {error && <p className="text-danger text-sm" role="alert">{error}</p>}
+    </>
   );
 }

@@ -13,7 +13,8 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
-import { AttackForm } from './CombatPage';
+import { goButton, pickOption } from './__fixtures__/pickOption';
+import { YourAction } from '@/components/combat/board/YourAction';
 import type { CombatantView, CombatStatus, EncounterView } from '@shared/types/combat';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 
@@ -44,22 +45,16 @@ const encounter: EncounterView = {
 describe('AttackForm with a world-state weapon (#663)', () => {
   let container: HTMLElement;
   let root: Root;
-  const attack = () => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!;
+  const attack = () => goButton(container);
   const show = (name: string, damage: string) => act(() => {
     const weapon: CharacterWeapon = { name, type: 'exotic', damage, equipped: true };
-    root.render(createElement(AttackForm, {
+    root.render(createElement(YourAction, {
       campaignId: CAMPAIGN,
       character: { name: 'V', role: 'Solo', stats: { BODY: 6 }, weapons: [weapon] } as unknown as CyberpunkCharacter,
       encounter, setLastResult: () => undefined, onAttacked: async () => undefined,
       status: { inventory_character_id: null, weapons: [] } as unknown as CombatStatus,
     }));
   });
-  const choose = async (labelId: string, option: string) => {
-    const key = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    await act(async () => { key(container.querySelector(`[aria-labelledby="${labelId}"]`)!); });
-    const found = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.startsWith(option))!;
-    await act(async () => { key(found); });
-  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -76,7 +71,7 @@ describe('AttackForm with a world-state weapon (#663)', () => {
 
   it('a melee-class exotic attacks in melee with the catalog damage', async () => {
     show(KNIFE.name, '6d6');
-    expect(attack().textContent).toBe('Attack (1d6)');
+    expect(container.textContent).toContain('Damage: 1d6');
     post.mockRejectedValueOnce(new ApiError(409, 'stub'));
     await act(async () => { attack().click(); });
     expect(post).toHaveBeenCalledTimes(1);
@@ -87,7 +82,7 @@ describe('AttackForm with a world-state weapon (#663)', () => {
 
   it('the catalog row is found in the canonical name form, as on the server', () => {
     show(` ${KNIFE.name.toUpperCase()} `, '6d6');
-    expect(attack().textContent).toBe('Attack (1d6)');
+    expect(container.textContent).toContain('Damage: 1d6');
   });
 
   it('a catalog weapon without damage cannot attack, whatever damage is stored', () => {
@@ -98,15 +93,15 @@ describe('AttackForm with a world-state weapon (#663)', () => {
 
   it('that weapon does not block an NPC attacker', async () => {
     show(GLOVE.name, '6d6');
-    await choose('attack-attacker-label', '[EXAMPLE] npc');
-    await choose('attack-kind-label', 'Melee');
+    await pickOption(container, 'attack-attacker-label', '[EXAMPLE] npc');
+    await pickOption(container, 'attack-action-label', 'Melee');
     expect(container.textContent).not.toContain(NOTICE);
     const input = container.querySelector<HTMLInputElement>('#attack-damage')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '2d6');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(attack().textContent).toBe('Attack (2d6)');
+    expect(container.textContent).toContain('Damage: 2d6');
     expect(attack().disabled).toBe(false);
   });
 

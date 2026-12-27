@@ -10,11 +10,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
+import { YourAction } from '@/components/combat/board/YourAction';
 import { PlaceBlast } from '@/components/combat/PlaceBlast';
 import { areaLogText, areaTargetText, coverProblem, NOBODY } from '@/lib/fireModes';
 import { Board, resetBoard, withResult } from './__fixtures__/board';
-import { pickOption } from './__fixtures__/pickOption';
+import { goButton, pickOption } from './__fixtures__/pickOption';
 import { LastResult } from '@/components/combat/board/LastResult';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
@@ -61,7 +61,7 @@ describe('explosives in the Combat window', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const render = (el: ReactElement) => act(async () => { root.render(el); });
-  const show = (s: CombatStatus | null, e: EncounterView = view([YOU, GANGER])) => render(withResult(CAMPAIGN, createElement(AttackForm, {
+  const show = (s: CombatStatus | null, e: EncounterView = view([YOU, GANGER])) => render(withResult(CAMPAIGN, createElement(YourAction, {
     campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status: s,
   })));
 
@@ -91,19 +91,20 @@ describe('explosives in the Combat window', () => {
     await show(status(LAUNCHER));
     for (const label of ['target', 'location']) expect(field(label), label).toBeNull();
     await pick('range', '0–9');
-    expect(button('Attack (6d6)').disabled).toBe(false); // it may be aimed where nobody stands
+    expect(container.textContent).toContain('Damage: 6d6');
+    expect(goButton(container).disabled).toBe(false); // it may be aimed where nobody stands
     await click(box('you'));
     await click(box('ganger'));
     await click(container.querySelector('[aria-label="[EXAMPLE] ganger dodges"]') as HTMLElement);
     await cover('ganger', '1001');
     expect(container.textContent).toContain('Cover has 1 to 1000 HP');
-    expect(button('Attack (').disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
     await cover('ganger', '20');
     api.post.mockResolvedValueOnce({
       area: 'blast', attacker_id: 'you', attack: roll, damage_rolls: [3, 4], ammo: { name: 'Plain', left: 1 },
       targets: [target('ganger', { cover: { hp: 20, left: 13 } }), target('you', { hp_after: 13, damage: { raw_damage: 7, armor_sp: 0, sp_after_ablation: 0, penetrating_damage: 7 } as never })],
     } satisfies AreaAttackResult);
-    await click(button('Attack ('));
+    await click(goButton(container));
     expect(api.post.mock.calls[0]).toEqual(['/api/game/area-attack', expect.objectContaining({
       mode: 'blast', attack_kind: 'ranged', distance: 0, weapon_inventory_id: 'w', targets: [{ id: 'you', dodge: false }, { id: 'ganger', dodge: true, cover_hp: 20 }],
     })]);
@@ -116,15 +117,15 @@ describe('explosives in the Combat window', () => {
     await show(status(GRENADE));
     expect(field('target')).toBeNull();
     await pick('range', '0–9');
-    await click(button('Attack (6d6)'));
+    await click(goButton(container));
     expect(api.post.mock.calls[0][1]).toMatchObject({ mode: 'blast', attack_kind: 'thrown', weapon_inventory_id: 'g', targets: [] });
     const jammed = { quality: 'poor', jammed: true };
     await show(null, view([combatant('ganger', { weapons: { ranged: jammed, melee: jammed } as never }), YOU]));
     await pick('attacker', '[EXAMPLE] ganger');
-    await pick('kind', 'Thrown');
+    await pick('action', 'Thrown');
     await pick('npc-weapon', 'Grenade');
     await pick('range', '0–9');
-    await click(button('Attack (6d6)'));
+    await click(goButton(container));
     expect(api.post.mock.calls[1][1]).toMatchObject({ mode: 'blast', attack_kind: 'thrown', attacker_id: 'ganger' });
     for (const key of ['weapon_name', 'weapon_inventory_id']) expect(api.post.mock.calls[1][1]).not.toHaveProperty(key);
   });
@@ -134,7 +135,7 @@ describe('explosives in the Combat window', () => {
     await show(status(LAUNCHER), waits);
     await pick('range', '0–9');
     expect(container.textContent).toContain(FIRE_ERRORS.BLAST_WAITS);
-    expect(button('Attack (').disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
     await render(createElement(Board, { campaignId: CAMPAIGN, encounter: waits }));
     expect(button('End Turn').disabled).toBe(true);
     expect(container.textContent).toContain(FIRE_ERRORS.BLAST_WAITS);
