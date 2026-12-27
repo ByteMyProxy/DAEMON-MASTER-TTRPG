@@ -5,6 +5,7 @@
 // Presence rules = the extractor schemas' `required` arrays (GameDataExtractor.ts WEAPON_SCHEMA ...
 // VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
 // free-form values can never become prototype-named map keys (SEC-4, F1).
+import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 import { INSTALL_VENUES, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
@@ -574,6 +575,28 @@ function isRangeTableRow(i: unknown): i is CatalogItemMap['range-table'] {
   return true;
 }
 
+/** #527: caps of a Special Move row (invented; the book's values stay well inside them). */
+export const SPECIAL_MOVE_LIMITS = { dvMax: 50, statMax: 20, ablateMax: 20, distanceMax: 100, injuryMax: 100 } as const;
+const MOVE_BASE_KEYS = ['name', 'move', 'form', 'source'];
+
+/** Exactly what the rule for this move needs, no more and no less. */
+function isSpecialMoveRow(i: unknown): i is CatalogItemMap['special-moves'] {
+  if (!isRec(i) || !keyStr(i.name, 200) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  const id = SPECIAL_MOVE_IDS.find((m) => m === i.move);
+  if (id === undefined || i.form !== SPECIAL_MOVES[id].form) return false;
+  const { needs } = SPECIAL_MOVES[id];
+  if (!Object.keys(i).every((k) => MOVE_BASE_KEYS.includes(k) || (needs as readonly string[]).includes(k))) return false;
+  const L = SPECIAL_MOVE_LIMITS;
+  return needs.every((need) => {
+    const v = i[need];
+    if (need === 'dv') return intIn(v, 1, L.dvMax);
+    if (need === 'ablate') return intIn(v, 1, L.ablateMax);
+    if (need === 'moved' || need === 'reach') return intIn(v, 1, L.distanceMax);
+    if (need === 'injury' || need === 'head_injury') return keyStr(v, L.injuryMax);
+    return isRec(v) && Object.keys(v).length === 2 && (v.stat === 'WILL' || v.stat === 'MOVE') && intIn(v.min, 1, L.statMax);
+  });
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -593,4 +616,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   'item-repair': isItemRepairRow,
   'medical-services': isMedicalServiceRow,
   'range-table': isRangeTableRow,
+  'special-moves': isSpecialMoveRow,
 };

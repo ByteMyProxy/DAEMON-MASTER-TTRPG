@@ -73,6 +73,7 @@ import { GRAPPLE_ERRORS, GRAPPLE_PENALTY, shieldProblem } from '@shared/combat/g
 import { humanShieldText } from '@/lib/grapple';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
 import { GrapplePanel } from '@/components/combat/GrapplePanel';
+import { SpecialMoves } from '@/components/combat/SpecialMoves';
 import { InTheWay } from '@/components/combat/InTheWay';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
@@ -1376,7 +1377,7 @@ interface InitiativeTrackerProps {
 }
 
 const EMPTY_NPC_DIALOG: NpcDialogFields = {
-  name: '', hp: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '', will: '', concentration: '', autofire: '',
+  name: '', hp: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '', will: '', move: '', concentration: '', autofire: '',
   weaponSkill: '', weaponSkillLevel: '', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '',
 };
 
@@ -1389,6 +1390,7 @@ const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; labe
   { key: 'body', label: 'BODY (1–20, blank = unknown)', placeholder: '6' },
   { key: 'evasion', label: 'Evasion (0–10, blank = none)', placeholder: '4' },
   { key: 'will', label: 'WILL (1–20, blank = unknown)', placeholder: '4' },
+  { key: 'move', label: 'MOVE (1–20, blank = unknown)', placeholder: '5' },
   { key: 'concentration', label: 'Concentration (0–10, blank = none)', placeholder: '2' },
   { key: 'autofire', label: 'Autofire (0–10, blank = none)', placeholder: '4' },
   {
@@ -2031,6 +2033,16 @@ export function CombatPage() {
       {activeCampaign && (
         <GrapplePanel
           key={`grapple/${activeCampaign.id}`} campaignId={activeCampaign.id} encounter={encounter} status={status}
+          onDone={async () => {
+            await fetchEncounter(activeCampaign.id);
+            await fetchStatus(activeCampaign.id);
+          }}
+        />
+      )}
+
+      {activeCampaign && (
+        <SpecialMoves
+          key={`moves/${activeCampaign.id}`} campaignId={activeCampaign.id} encounter={encounter} status={status}
           onDone={async () => {
             await fetchEncounter(activeCampaign.id);
             await fetchStatus(activeCampaign.id);

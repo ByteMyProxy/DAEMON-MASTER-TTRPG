@@ -43,7 +43,7 @@ import type {
   EncounterView,
   ClearJamResult,
   SkillRollResponse, OpponentRoll,
-  NpcWeaponKind, NpcWeapons, ResistOutcome, GrabResult, GrappleResult, ShieldView,
+  NpcWeaponKind, NpcWeapons, ResistOutcome, GrabResult, GrappleResult, SpecialMoveResult, ArmorSpChange, ShieldView,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
@@ -102,6 +102,8 @@ import { MAGAZINE_ERRORS, ammoName, isShell } from '../../../shared/data/magazin
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, type AreaMode } from '../../../shared/combat/fireModes.js';
 import { blastView, coverLeft, type Blast } from '../../../shared/combat/blast.js';
 import { AIM_ERRORS, BROKEN_LEG, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
+import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
+import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, handsFree, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, handsBusy, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
@@ -173,6 +175,8 @@ export interface AttackRequest {
   luck?: number;
   /** #520: an NPC with a Cyberarm (Brawling only); the server knows the player's. */
   cyberarm?: boolean;
+  /** #527: a strike of Martial Arts instead of an ordinary attack; set by `specialMove` only. */
+  move?: { id: SpecialMoveId; moved: boolean };
 }
 
 /** What is asked of the weapon of an attack. */
@@ -196,6 +200,12 @@ interface InArea { view: CombatantView; defender: DefenderSide; evades: number |
 interface OwnPool { stat: number; skill: number; terms: RollModifier[] }
 
 /** #526: `item` (goal `take`): `ranged`, `melee` or `shield` of an NPC, or a row of the player's inventory; what the target took from an NPC attacker is `own:<kind>`. */
+/** #527. `head` and `interpose` are for a strike only, `moved` for a Flying Kick. */
+export interface SpecialMoveRequest extends Pick<AttackRequest, 'attackerId' | 'targetId' | 'interpose' | 'modifiers' | 'luck'> {
+  move: SpecialMoveId;
+  head?: boolean;
+  moved?: boolean;
+}
 export interface GrabRequest { attackerId: string; targetId: string; goal: GrabGoal; item?: string; modifiers?: RollModifier[]; luck?: number }
 
 /** What an attack is to somebody who may put a shield in its way (#525, #526). */
@@ -356,6 +366,9 @@ export interface HitTarget {
  * One hit (#472). `attack` is a Melee or Ranged Attack hit: location SP, ablation, head x2, crits and the Mortally
  * Wounded rule. `direct` (damage that ignores armor) and `brain` (netrunning brain damage) lower HP only.
  */
+/** #527: a Critical Injury this hit gives whatever armor stops, unless the target has it untreated (Core PDF p.180-181). */
+type NamedInjury = ActiveCriticalInjury;
+
 export type HitInput =
   | {
     kind: 'attack';
@@ -371,15 +384,16 @@ export type HitInput =
     spares?: true;
     /** #521: aimed at a leg, so damage through SP breaks it. */
     aim?: 'leg';
+    named?: NamedInjury;
   }
-  | { kind: 'direct' | 'brain'; damage: { amount: number }; /** #526: a Choke leaves somebody at 1 HP instead of below 0. */ chokes?: true };
+  | { kind: 'direct' | 'brain'; damage: { amount: number }; named?: NamedInjury; /** #526: a Choke leaves somebody at 1 HP instead of below 0. */ chokes?: true };
 
 export interface HitOutcome {
   /** `armor_source` is the covering source's name; `ablated` is left to the caller. */
   damage: DamageBreakdown;
   hpAfter: number;
   injury?: ActiveCriticalInjury;
-  /** #521: the leg an Aimed Shot broke, next to `injury`. */
+  /** #521: the leg an Aimed Shot broke, or the injury a strike names (#527), next to `injury`. */
   aimedInjury?: ActiveCriticalInjury;
   deathSavePenaltyAfter: number;
   /** The target was Mortally Wounded and damaged (the running penalty rose). */
@@ -892,6 +906,9 @@ export class CombatService {
     }
 
     const hpBefore = target.hp.current;
+    const named = hit.named && target.injuries.length < MAX_STORED_INJURIES
+      && !target.injuries.some((i) => i.treated !== true && i.body_part === hit.named!.body_part && typeof i.name === 'string' && i.name.toLowerCase() === hit.named!.name.toLowerCase()) ? hit.named : undefined;
+    const namedBonus = named ? CRITICAL_BONUS_DAMAGE : 0;
     if (hit.kind !== 'attack') {
       return {
         damage: {
@@ -902,15 +919,16 @@ export class CombatService {
           sp_after_ablation: 0,
           multiplier: 1,
           penetrating_damage: raw,
-          bonus_damage: 0,
+          bonus_damage: namedBonus,
           armor_source: null,
           ablated: [],
         },
-        hpAfter: safeNumber(hit.chokes && chokeSpares(hpBefore, raw) ? 1 : Math.max(0, hpBefore - raw)),
+        hpAfter: safeNumber(hit.chokes && chokeSpares(hpBefore, raw) ? 1 : Math.max(0, hpBefore - raw - namedBonus)),
+        ...(named ? { aimedInjury: named } : {}),
         deathSavePenaltyAfter: target.deathSavePenalty,
         mortal: false,
         ablate: false,
-        damaged: raw > 0,
+        damaged: raw + namedBonus > 0,
       };
     }
 
@@ -929,11 +947,13 @@ export class CombatService {
 
     const sixes = sides === 6 ? rolls.filter(r => r === 6).length : 0;
     const critical = !hit.hazard && !hit.spares && sixes >= 2;
-    const mortal = !hit.hazard && hpBefore <= 0 && (penetrating > 0 || critical);
-    const injury = critical || (mortal && !hit.spares) ? this.rollUnheldInjury(location, target.injuries, rng) : undefined;
+    const mortal = !hit.hazard && hpBefore <= 0 && (penetrating > 0 || critical || named !== undefined);
+    // #527: an injury the strike names comes first, so the table never gives the same one; it is what a Mortally Wounded target suffers when armor stopped the rest
+    const before = named ? [...target.injuries, named] : target.injuries;
+    const injury = critical || (mortal && penetrating > 0 && !hit.spares) ? this.rollUnheldInjury(location, before, rng) : undefined;
     // Every Critical Injury deals its Bonus Damage, also the one a Mortally Wounded target suffers (A8)
     let bonus = critical || (mortal && injury !== undefined) ? CRITICAL_BONUS_DAMAGE : 0;
-    const aimedInjury = hit.aim === 'leg' && penetrating > 0 && !hit.spares ? this.brokenLeg(injury ? [...target.injuries, injury] : target.injuries) : undefined;
+    const aimedInjury = named ?? (hit.aim === 'leg' && penetrating > 0 && !hit.spares ? this.brokenLeg(injury ? [...target.injuries, injury] : target.injuries) : undefined);
     if (aimedInjury) bonus += CRITICAL_BONUS_DAMAGE;
     const left = hpBefore - penetrating - bonus;
     const hpAfter = safeNumber(hit.spares && hpBefore > 1 && left < 0 ? 1 : Math.max(0, left));
@@ -1075,7 +1095,7 @@ export class CombatService {
    * The rolls of one attack, shared by every attack (#272, #582): the defender's d10, if they roll one, then the attacker's (FAQ p.13:
    * a dodge is rolled first and is the DV), both with criticals; the caller rolls the damage. Synchronous.
    */
-  private rollAttack(attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number }, rng?: RngFn): RolledAttack {
+  private rollAttack(campaignId: string, attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number }, rng?: RngFn): RolledAttack {
     const { attackKind } = req;
     if (req.dodge && isHumanShield(defender.view)) throw new ConflictError(GRAPPLE_ERRORS.NO_DODGE); // #526 (p.185)
     const helpless = defender.helpless || defender.view.unconscious;
@@ -1120,6 +1140,7 @@ export class CombatService {
       penaltyD10: pool.penaltyD10,
     };
     if (attacker.armorPenalty !== undefined) attack.armor_penalty = attacker.armorPenalty;
+    if (isMeleeAttack(attackKind)) this.encounters.logMelee(campaignId, attacker.view.id, defender.view.id, attackKind, { hit: attack.hit, landed: attack.hit && !req.interpose }); // #527
     return { attack, defense, attacker_id: attacker.view.id, target_id: defender.view.id, target_kind: defender.view.kind };
   }
 
@@ -1172,7 +1193,7 @@ export class CombatService {
       };
     }
     const defender = target.kind === 'player' ? this.characterSide(campaignId, state, target) : this.npcDefender(campaignId, state, target);
-    const r = this.rollAttack(attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, interpose: strike.interpose, dv: strike.dv, modifiers: strike.modifiers }, rng);
+    const r = this.rollAttack(campaignId, attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, interpose: strike.interpose, dv: strike.dv, modifiers: strike.modifiers }, rng);
 
     const hpBefore = target.kind === 'player' ? this.getCharacterHp(state).current : target.hp!.current;
     const result: CombatResult = { ...r, hp_before: hpBefore, hp_after: hpBefore, death_save_required: false };
@@ -1481,13 +1502,13 @@ export class CombatService {
       const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
       applied.finalize();
       return {
-        damage: applied.damage, hp_after: applied.outcome.hpAfter, critical_injury: applied.outcome.injury,
+        damage: applied.damage, hp_after: applied.outcome.hpAfter, critical_injury: applied.outcome.injury, aimed_injury: applied.outcome.aimedInjury,
         death_save_required: applied.outcome.hpAfter <= 0, ...(applied.stabilizationLost ? { stabilization_lost: true } : {}),
       };
     }
     return this.encounters.withActiveNpc(campaignId, target.id, (row) => {
       const { out, damage, update } = this.npcHit(row, hit, rng);
-      return { result: { damage, hp_after: out.hpAfter, critical_injury: out.injury, death_save_required: out.hpAfter <= 0 }, update };
+      return { result: { damage, hp_after: out.hpAfter, critical_injury: out.injury, aimed_injury: out.aimedInjury, death_save_required: out.hpAfter <= 0 }, update };
     });
   }
 
@@ -1600,12 +1621,14 @@ export class CombatService {
     const inTheWay: InTheWay = { kind: attackKind, head: location === 'head', attackerId };
     let range = ranged ? this.rangeOf(req, rangeNames) : undefined;
     const takeAttack = (weapon: AttackWeapon | null) =>
-      this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: burst ? 1 : attackRof(attackKind, weapon?.rof), aimed: isAimed(location) });
+      this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: burst ? 1 : attackRof(attackKind, weapon?.rof), aimed: isAimed(location), ...(req.move ? { alone: MOVE_ERRORS.WHOLE_ACTION } : {}) });
+    // #527: a strike uses its own form, never the best one
+    const levelOf = (weaponSkill: string | undefined, skills: SkillLookup): number => (req.move ? skills(formSkill(req.move.id)) ?? 0 : attackSkillLevel(attackKind, weaponSkill, skills));
 
     // #521: a leg and a held item are hit behind the body armor
     const landing = { location: hitLocation(location), ...(location === 'leg' ? { aim: 'leg' as const } : {}) };
     const roll = (attacker: AttackerSide, defender: DefenderSide, luck: readonly RollModifier[] = []) => this.rollAttack(
-      attacker, defender, { attackKind, location, dodge: req.dodge, interpose: req.interpose, dv: range?.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng,
+      campaignId, attacker, defender, { attackKind, location, dodge: req.dodge, interpose: req.interpose, dv: range?.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng,
     );
     // #271 (Core PDF p.174): a burst rolls its own dice and multiplies them by how far the attack beat its DV
     const burstOf = (attack: AttackResolution, weapon: AttackWeapon | null): Pick<CombatResult, 'autofire'> => (burst
@@ -1614,7 +1637,7 @@ export class CombatService {
       view,
       quality: CombatService.npcWeapon(view, attackKind)?.quality,
       stat: CombatService.statOrThrow(npcStat(view, statName)),
-      skill: attackSkillLevel(attackKind, burst ? AUTOFIRE_SKILL : skill0, skillLookupFromMap(view.skills)),
+      skill: levelOf(burst ? AUTOFIRE_SKILL : skill0, skillLookupFromMap(view.skills)),
       wound: viewWound(view),
       armorPenalty: npcPenalty(view),
     });
@@ -1661,13 +1684,13 @@ export class CombatService {
         if (playerAttack !== null) {
           const armorPenalty = unitCharacterId !== null ? this.inventoryService.getArmorPenalty(unitCharacterId) : 0;
           const weaponSkill = burst ? AUTOFIRE_SKILL : weaponRow?.weapon.skill ?? skill0;
-          const skill = attackSkillLevel(attackKind, weaponSkill, playerAttack.skills);
+          const skill = levelOf(weaponSkill, playerAttack.skills);
           const { chips, painless } = this.chipGear(campaignId);
           side = {
             view: attacker,
             stat: effectiveStat(statName, playerAttack.baseStat, { armorPenalty, wound: playerAttack.wound, timed: playerAttack.timed }),
             skill,
-            chip: attackChipTerm(chips, attackKind, weaponSkill, skill),
+            chip: req.move ? chipTerm(chips, formSkill(req.move.id), skill) : attackChipTerm(chips, attackKind, weaponSkill, skill),
             painless,
             // Cyberoptics help a single shot or an Aimed Shot, never a burst (p.362)
             attackGear: burst ? [] : attackBonusTerms(this.attackGear(campaignId).bonuses, { kind: attackKind, aimed: isAimed(location), distance: req.distance }),
@@ -1679,6 +1702,7 @@ export class CombatService {
           side = npcAttacker(attacker);
         }
         this.checkGrappled(campaignId, state0, attacker, req);
+        const named = this.strikeInjury(campaignId, state0, attacker, target, req);
         const dmg = weaponRow !== null && !burst ? parseWeaponDamage(weaponRow.weapon.damage) : damageOf(side, state0);
         takeAttack(weaponRow?.weapon ?? weapon0);
         const r = roll(side, npcDefender(target), spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack'));
@@ -1695,7 +1719,7 @@ export class CombatService {
         const hpBefore = target.hp.current;
         const common: Omit<CombatResult, 'hp_after' | 'death_save_required'> = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
-          target_kind: r.target_kind, hp_before: hpBefore, ...(range ? { range } : {}), ...(thrown ? { thrown: true as const } : {}),
+          target_kind: r.target_kind, hp_before: hpBefore, ...(req.move ? { special_move: req.move.id } : {}), ...(range ? { range } : {}), ...(thrown ? { thrown: true as const } : {}),
           ...(unarmed ? { damage_dice: `${dmg.count}d${dmg.sides}` } : {}), ...burstOf(r.attack, weaponRow?.weapon ?? weapon0),
         };
         if (jammedId !== undefined) {
@@ -1724,7 +1748,7 @@ export class CombatService {
           const poison = target.defense_spot !== null ? undefined : coat !== null ? this.poisonOf(coat) : ammo?.resist;
           if (poison) common.resist = this.resistCheck(campaignId, state0, target, poison, rng);
           hit = common.resist?.damage === undefined ? null : { kind: 'direct', damage: { amount: common.resist.damage } };
-        } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, ablate: ammo?.ablate, spares: ammo?.spares };
+        } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, ablate: ammo?.ablate, spares: ammo?.spares, named };
         if (hit === null) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
         const applied = this.npcHit(target, hit, rng);
         const result: CombatResult = {
@@ -1735,6 +1759,7 @@ export class CombatService {
           ...(applied.out.aimedInjury ? { aimed_injury: { ...applied.out.aimedInjury } } : {}),
           death_save_required: applied.out.hpAfter <= 0,
         };
+        if (req.move?.id === 'flying_kick') { this.encounters.setProne(campaignId, targetId, true); result.prone = true; }
         if (drop && hit.kind === 'attack' && applied.damage.penetrating_damage > 0) result.dropped = drop();
         return { result, update: applied.update };
       }, this.beforeUnit ? () => this.beforeUnit?.('npc') : undefined);
@@ -1767,12 +1792,13 @@ export class CombatService {
 
         const hp = this.getCharacterHp(state);
         const side = npcAttacker(attacker);
+        const named = this.strikeInjury(campaignId, state, attacker, target, req);
         const dmg = damageOf(side, state);
         takeAttack(weapon0);
         const r = roll(side, this.characterSide(campaignId, state, target));
         const common = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
-          target_kind: r.target_kind, hp_before: hp.current, ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}),
+          target_kind: r.target_kind, hp_before: hp.current, ...(req.move ? { special_move: req.move.id } : {}), ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}),
           ...(unarmed ? { damage_dice: `${dmg.count}d${dmg.sides}` } : {}), ...burstOf(r.attack, weapon0),
         };
         if (!r.attack.hit) {
@@ -1792,7 +1818,7 @@ export class CombatService {
           return this.validateAndWrite(state);
         }
         const applied = this.applyHitToPlayer(
-          campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind }, rng,
+          campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, named }, rng,
         );
         result = {
           ...common,
@@ -1803,6 +1829,7 @@ export class CombatService {
           death_save_required: applied.outcome.hpAfter <= 0,
         };
         if (applied.stabilizationLost) result.stabilization_lost = true;
+        if (req.move?.id === 'flying_kick') { this.encounters.setProne(campaignId, targetId, true); result.prone = true; }
 
         const next = this.validateAndWrite(state);
         if (drop && applied.damage.penetrating_damage > 0) result.dropped = drop();
@@ -1869,7 +1896,7 @@ export class CombatService {
     const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack');
     // Aimed at a place, so nobody defends before the DV is beaten
     const place: DefenderSide = { view: attacker, ref: null, dex: null, skills: skillLookupFromMap({}), wound: null };
-    const { attack } = this.rollAttack(side, place, { attackKind, location: 'body', dodge: false, dv: range?.dv ?? SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng);
+    const { attack } = this.rollAttack(campaignId, side, place, { attackKind, location: 'body', dodge: false, dv: range?.dv ?? SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng);
     const result: AreaAttackResult = { area: req.mode, attacker_id: attackerId, attack, targets: [], ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}) };
     if (weapon.quality === 'poor' && attack.fumble === true && (own || attacker.kind === 'npc')) { // a weapon without a row has no jam to keep
       if (own) result.jammed_inventory_id = this.inventoryService.markJammed(own.characterId, own.row);
@@ -2145,7 +2172,7 @@ export class CombatService {
       update: {
         hp_current: out.hpAfter,
         armor,
-        critical_injuries: [...target.critical_injuries, ...(out.injury ? [out.injury] : []), ...(out.aimedInjury ? [out.aimedInjury] : [])],
+        critical_injuries: [...target.critical_injuries, ...(out.injury ? [out.injury] : []), ...(out.aimedInjury ? [out.aimedInjury] : [])].slice(0, MAX_STORED_INJURIES),
         death_save_penalty: out.deathSavePenaltyAfter,
       },
     };
@@ -3258,40 +3285,149 @@ export class CombatService {
         return result;
       }
       const target = this.inFight(campaignId, me.grapple.other);
-      const bodyOf = (view: CombatantView): number => {
-        const body = view.kind === 'player' ? this.playerBody(campaignId, state) : view.stats.BODY;
-        if (body === null || body === undefined) throw new ConflictError(GRAPPLE_ERRORS.NO_BODY);
-        return body;
-      };
       if (act === 'human_shield') {
         const characterId = me.kind === 'player' ? this.campaignManager.getCampaignCharacterId(campaignId) : null;
         if (me.grapple.human_shield || me.shield?.in_hand || (characterId !== null && this.inventoryService.hasShieldOut(characterId))) throw new ConflictError(GRAPPLE_ERRORS.SHIELD);
-        const body = Math.min(COMBATANT_LIMITS.stat[1], bodyOf(target));
+        const body = Math.min(COMBATANT_LIMITS.stat[1], this.bodyOf(campaignId, state, target));
         this.encounters.takeAction(campaignId, id);
         this.encounters.equipHumanShield(campaignId, id, body);
         return result;
       }
-      const damage = bodyOf(me);
-      if (target.kind === 'player' ? !state.character : target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+      const damage = this.bodyOf(campaignId, state, me);
+      const before = this.hpOrThrow(state, target);
       this.encounters.takeAction(campaignId, id);
-      const before = target.kind === 'player' ? this.getCharacterHp(state).current : target.hp!.current;
       const choke = act === 'choke';
-      const hit = this.land(campaignId, state, target, { kind: 'direct', damage: { amount: damage }, ...(choke ? { chokes: true as const } : {}) }, rng);
-      result.target = {
-        id: target.id, name: target.name, damage, hp_before: before, hp_after: hit.hp_after, death_save_required: hit.death_save_required,
-        ...(hit.stabilization_lost ? { stabilization_lost: true as const } : {}),
-      };
       if (!choke) {
         this.encounters.endGrapple(campaignId, id);
-        this.encounters.setProne(campaignId, target.id, true);
+        result.target = this.throwDown(campaignId, state, target, damage, rng);
         return result;
       }
+      result.target = this.takes(campaignId, state, target, { kind: 'direct', damage: { amount: damage }, chokes: true }, rng).took;
       result.chokes = this.encounters.countChoke(campaignId, id);
       if (chokeSpares(before, damage) || result.chokes >= KNOCKOUT_CHOKES) {
         this.encounters.setUnconscious(campaignId, target.id, true);
         result.unconscious = true;
       }
       return result;
+    });
+  }
+
+  private bodyOf(campaignId: string, state: WorldState, view: CombatantView): number {
+    const body = view.kind === 'player' ? this.playerBody(campaignId, state) : view.stats.BODY;
+    if (body === null || body === undefined) throw new ConflictError(GRAPPLE_ERRORS.NO_BODY);
+    return body;
+  }
+
+  private hpOrThrow(state: WorldState, view: CombatantView): number {
+    if (view.kind === 'player' ? !state.character : view.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+    return view.kind === 'player' ? this.getCharacterHp(state).current : view.hp!.current;
+  }
+
+  /** A hit without an attack roll, and what is said of it. Same terms as `land`. */
+  private takes(campaignId: string, state: WorldState, target: CombatantView, hit: Extract<HitInput, { kind: 'direct' | 'brain' }>, rng?: RngFn): { took: NonNullable<GrappleResult['target']>; injury?: ActiveCriticalInjury } {
+    const before = this.hpOrThrow(state, target);
+    const { hp_after, death_save_required, stabilization_lost, damage, aimed_injury } = this.land(campaignId, state, target, hit, rng);
+    return {
+      took: {
+        id: target.id, name: target.name, damage: hit.damage.amount + (damage?.bonus_damage ?? 0), hp_before: before, hp_after, death_save_required,
+        ...(stabilization_lost ? { stabilization_lost: true as const } : {}),
+      },
+      injury: aimed_injury,
+    };
+  }
+
+  /** The Throw of p.178: BODY straight to HP, and Prone. */
+  private throwDown(campaignId: string, state: WorldState, target: CombatantView, body: number, rng?: RngFn): NonNullable<GrappleResult['target']> {
+    const { took } = this.takes(campaignId, state, target, { kind: 'direct', damage: { amount: body } }, rng);
+    this.encounters.setProne(campaignId, target.id, true);
+    return took;
+  }
+
+  // ── Martial Arts Special Moves (#527, Core PDF p.179-181, FAQ p.4-5) ──
+
+  /** Refuses a Special Move that cannot be tried (`moveProblem`), else its catalog row and the injury it gives. Changes nothing. */
+  private moveReady(campaignId: string, state: WorldState, me: CombatantView, target: CombatantView, { id, moved, head }: { id: SpecialMoveId; moved?: boolean; head?: boolean }): { row: SpecialMoveRow; named?: ActiveCriticalInjury } {
+    if (me.defense_spot !== null) throw new ConflictError(MOVE_ERRORS.BY_DEFENSE);
+    const row = this.gameDataService.getSpecialMoves().find((r) => r.move === id);
+    const form = formSkill(id);
+    const own = me.kind === 'player' ? this.characterSide(campaignId, state, me) : npcSide(me);
+    const level = own.skills(form) ?? 0;
+    const problem = moveProblem(id, {
+      row, log: me.turn_log, canMove: me.can_move, moved: moved === true,
+      level: level + (chipTerm(own.chips ?? [], form, level)?.value ?? 0),
+      stat: row?.requires && this.ownPool(campaignId, state, me, { stat: row.requires.stat, skill: form })?.stat,
+      target: { id: target.id, defense: target.defense_spot !== null },
+      heldBy: me.grapple?.role === 'defender' ? me.grapple.other : null,
+    });
+    if (problem !== null) throw new ConflictError(problem);
+    const name = head ? row!.head_injury : row!.injury;
+    if (name === undefined) return { row: row! };
+    const injury = this.injuryRows().find((r) => r.location === (head ? 'head' : 'body') && r.name.toLowerCase() === name.toLowerCase());
+    if (!injury) throw new ConflictError(MOVE_ERRORS.NO_INJURY);
+    return { row: row!, named: CombatService.injuryRecord(injury) };
+  }
+
+  /** What a strike adds to the attack; also its last check, on the rows of the atomic unit. */
+  private strikeInjury(campaignId: string, state: WorldState, me: CombatantView, target: CombatantView, req: AttackRequest): ActiveCriticalInjury | undefined {
+    return req.move && this.moveReady(campaignId, state, me, target, { ...req.move, head: req.location === 'head' }).named;
+  }
+
+  /**
+   * A Special Move. A strike is the whole Attack Action and an attack like any other (`resolveAttack`); a combination or a Grab Escape takes no
+   * Action, a Counter Throw one: DEX + the form + 1d10 against the move's DV, once per Turn, also when it fails. Every refusal comes before
+   * the Action, the Luck and the dice.
+   */
+  async specialMove(campaignId: string, req: SpecialMoveRequest, rng?: RngFn): Promise<SpecialMoveResult> {
+    const { attackerId, targetId, move, head, modifiers, luck } = req;
+    const said = { move, attacker_id: attackerId, target_id: targetId };
+    if (attackerId === targetId) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
+    if (head && SPECIAL_MOVES[move].needs.every((n) => n !== 'head_injury')) throw new ValidationError(MOVE_ERRORS.HEAD);
+    if (isStrike(move)) {
+      await this.validateCampaign(campaignId);
+      const encounterId = this.encounters.getActive(campaignId)?.id;
+      if (encounterId === undefined) throw new NotFoundError('Encounter');
+      return { ...said, strike: await this.resolveAttack(campaignId, {
+        encounterId, attackerId, targetId, location: head ? 'head' : 'body', attackKind: 'martial_arts', dodge: false, interpose: req.interpose, modifiers, luck, move: { id: move, moved: req.moved === true },
+      }, rng) };
+    }
+    if (req.interpose) throw new ValidationError(MOVE_ERRORS.NO_SHIELD);
+    return this.inUnit(campaignId, (state) => {
+      const [me, target] = [this.inFight(campaignId, attackerId), this.inFight(campaignId, targetId)];
+      for (const c of [me, target]) {
+        CombatService.liveOrThrow(c);
+        if (c.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      }
+      if (luck && me.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
+      const { row, named } = this.moveReady(campaignId, state, me, target, { id: move });
+      const body = move === 'counter_throw' ? this.bodyOf(campaignId, state, me) : 0;
+      if (move !== 'armor_breaking') this.hpOrThrow(state, target);
+      const pool = this.ownPool(campaignId, state, me, { stat: 'DEX', skill: formSkill(move) }, modifiers);
+      if (pool === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+
+      if (SPECIAL_MOVES[move].kind === 'action') this.encounters.takeAction(campaignId, attackerId);
+      this.encounters.useMove(campaignId, attackerId, move);
+      const spent = spendLuck(this.db.getDatabase(), campaignId, luck ?? 0, 'skill_check');
+      const roll = CombatService.rollOwn({ ...pool, terms: [...pool.terms, ...spent] }, rng);
+      const result: SpecialMoveResult = { ...said, roll, dv: row.dv!, success: checkAgainstDV(roll.total, row.dv!) };
+      if (!result.success) return result;
+      if (move === 'armor_breaking') return { ...result, ablated: this.ablateWorn(campaignId, state, target, row.ablate!) };
+      if (me.grapple?.other === target.id) this.encounters.endGrapple(campaignId, attackerId);
+      if (move === 'counter_throw') return { ...result, target: this.throwDown(campaignId, state, target, body, rng) };
+      const { took, injury } = this.takes(campaignId, state, target, { kind: 'direct', damage: { amount: 0 }, named }, rng);
+      return { ...result, target: took, ...(injury ? { injury } : {}) };
+    });
+  }
+
+  /** All worn armor of somebody loses SP: every worn piece once, of a character without an inventory what the sheet says. */
+  private ablateWorn(campaignId: string, state: WorldState, target: CombatantView, by: number): ArmorSpChange[] {
+    if (target.kind === 'npc') return this.encounters.ablateWorn(campaignId, target.id, by);
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (characterId !== null) return this.inventoryService.ablateWorn(characterId, by);
+    return this.armorSources(campaignId, state).sources.flatMap((s): ArmorSpChange[] => {
+      const stored = (state.character!.armor as Record<string, { current: number } | undefined> | undefined)?.[`${s.covers[0]}_sp`];
+      if (!stored || s.current <= 0) return [];
+      stored.current = Math.max(0, s.current - by);
+      return [{ inventory_id: null, name: s.name, sp_before: s.current, sp_after: stored.current }];
     });
   }
 

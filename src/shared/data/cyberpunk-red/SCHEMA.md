@@ -449,6 +449,28 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **Precedence**: `mode|weapon`, first source wins.
 - **Existing installs**: `UPGRADE_VERSION` 20 re-extracts this category for the Core Rulebook when its file has no `range-table` metadata entry (no LLM call).
 
+## Special Moves (`special-moves`, extracted, #527)
+
+**No rows ship.** What the Martial Arts Special Moves need and do is read at import from the player's own Core Rulebook (PDF p.179-181); there is no base file or template. Not purchasable. Read by `getSpecialMoves()` in `GameDataService` (server) and `GameDataLoader` (renderer). Only the six moves whose effects the app tracks (`SPECIAL_MOVES`, `src/shared/combat/specialMoves.ts`) have a row; each has exactly the fields its rule needs.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `name`, `form` | string | The move and the form it belongs to |
+| `move` | enum | `SPECIAL_MOVE_IDS` |
+| `dv` | integer 1-50 | What the roll has to beat, for a move that is not rolled against the target |
+| `requires` | `{ stat: WILL \| MOVE, min: 1-20 }` | STAT minimum |
+| `injury`, `head_injury` | string (1-100) | Name of a row of `critical-injuries` |
+| `ablate` | integer 1-20 | Extra SP all worn armor loses |
+| `moved`, `reach` | integer 1-100 | m/yds |
+
+```json
+{ "name": "[EXAMPLE] Grab Escape", "move": "grab_escape", "form": "Judo", "dv": 7, "injury": "[EXAMPLE] Sore Arm" }
+```
+
+- **No LLM**: `parseSpecialMoves` (`src/main/services/martialArts.ts`) reads the text under each move's heading; a move with anything unclear gives no row.
+- **Precedence**: `move`, first source wins.
+- **Existing installs**: `UPGRADE_VERSION` 21 re-extracts this category for the Core Rulebook when its file has no `special-moves` metadata entry (no LLM call).
+
 ---
 
 ## Usage in Production
@@ -468,7 +490,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services` and `range-table`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table` and `special-moves`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

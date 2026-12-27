@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES } from '../../types/gamedata.js';
-import type { CatalogCategory, MedicalServiceRow, RangeTableRow } from '../../types/gamedata.js';
+import type { CatalogCategory, MedicalServiceRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { NET_RATINGS } from '../../types/netrun.js';
@@ -368,6 +368,15 @@ export const SYN_RANGE_TABLE: readonly RangeTableRow[] = [
   ...['Sidearm', 'Pistol', 'Rifle', 'Launching Tube'].map((weapon): RangeTableRow => ({ name: `[EXAMPLE] ${weapon} range`, mode: 'single', weapon, bands: SYN_BANDS })),
   { name: '[EXAMPLE] Rifle autofire range', mode: 'autofire', weapon: 'Rifle', bands: SYN_BANDS.slice(8, 12).map((b, i) => ({ ...b, from: 10 * i, to: 10 * i + 9 })) },
 ];
+/** #527: invented numbers; the injuries are the synthetic ones. */
+export const SYN_SPECIAL_MOVES: readonly SpecialMoveRow[] = [
+  { name: 'Armor Breaking Combination', move: 'armor_breaking', form: 'Karate', dv: 12, ablate: 3 },
+  { name: 'Bone Breaking Strike', move: 'bone_breaking', form: 'Karate', requires: { stat: 'WILL', min: 4 }, injury: SYN_INJURIES_BODY[0].name, head_injury: 'Cracked Skull' },
+  { name: 'Counter Throw', move: 'counter_throw', form: 'Judo', dv: 11 },
+  { name: 'Grab Escape', move: 'grab_escape', form: 'Judo', dv: 13, injury: SYN_INJURIES_BODY[1].name },
+  { name: 'Pressure Point Strike', move: 'pressure_point', form: 'Taekwondo', requires: { stat: 'WILL', min: 5 }, injury: SYN_INJURIES_BODY[2].name, head_injury: SYN_INJURIES_HEAD[0].name },
+  { name: 'Flying Kick', move: 'flying_kick', form: 'Taekwondo', requires: { stat: 'MOVE', min: 4 }, moved: 3, reach: 2 },
+];
 /** A distance at which every synthetic weapon type has this DV. */
 export function atDv(dv: number): number {
   const i = (SYN_RANGE_DVS as readonly number[]).indexOf(dv);
@@ -399,6 +408,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   'item-repair': SYN_ITEM_REPAIR,
   'medical-services': SYN_MEDICAL,
   'range-table': SYN_RANGE_TABLE,
+  'special-moves': SYN_SPECIAL_MOVES,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

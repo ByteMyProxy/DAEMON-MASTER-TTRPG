@@ -2706,6 +2706,13 @@ export class InventoryService {
     })();
   }
 
+  /** #527: every piece of worn armor loses `by` SP, each once whatever it covers; cyberware armor is not worn. One transaction. */
+  ablateWorn(characterId: string, by: number): ArmorSpChange[] {
+    return this.db.getDatabase().transaction(() => this.armorSourceRows(characterId)
+      .filter((e) => e.source.kind === 'worn' && e.source.current > 0)
+      .flatMap((e) => this.writeCurrentSp(characterId, e, e.source.current - by) ?? []))();
+  }
+
   /**
    * Rest: installed cyberware armor recovers `amount` SP (floored, default 1), never above max (Core p.409). Worn armor
    * is untouched. Returns the rows that changed. One transaction.

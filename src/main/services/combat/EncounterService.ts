@@ -30,6 +30,7 @@ import {
 import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
+import { MOVE_ERRORS, readTurnLog, turnOver, withFaced, withHit, withUsed, type SpecialMoveId, type TurnLog } from '../../../shared/combat/specialMoves.js';
 import { blastView, readBlast, type WaitingBlast } from '../../../shared/combat/blast.js';
 import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, type Rof, type TurnAction } from '../../../shared/combat/attackAction.js';
 import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
@@ -44,7 +45,7 @@ import { MODIFIER_PROVIDERS, buildAppliedModifiers, checkedProviderTerm } from '
 import type { ModifierRegistry } from '../rolls/modifierPipeline.js';
 import { validateNewCombatant, validatePatchCombatant } from '../../../shared/schemas/encounter.js';
 import type { CombatantInput } from '../../../shared/schemas/encounter.js';
-import type { CombatantArmor, CombatantView, EncounterView, InitiativeRoll, NpcWeaponKind, NpcWeapons, ShieldInterposeResult, ShieldView } from '../../../shared/types/combat.js';
+import type { ArmorSpChange, CombatantArmor, CombatantView, EncounterView, InitiativeRoll, NpcWeaponKind, NpcWeapons, ShieldInterposeResult, ShieldView } from '../../../shared/types/combat.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 import { NPC_SHIELD_HP, SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import {
@@ -82,6 +83,7 @@ interface CombatantRow {
   take_cover: unknown;
   shield: unknown;
   conditions: unknown;
+  turn_log: unknown;
   /** Of the encounter. */
   grapples: unknown;
   round: unknown;
@@ -281,7 +283,8 @@ function toView(row: CombatantRow): CombatantView {
   const timed = row.kind === 'player' ? [] : readTimed(row.timed_penalties);
   const [grapples, conditions] = [readGrapples(row.grapples), readConditions(row.conditions)];
   const grapple = grappleOf(grapples, row.id);
-  const unconscious = isOut(conditions, isIntIn(row.round, 1, Number.MAX_SAFE_INTEGER) ? row.round : null);
+  const round = isIntIn(row.round, 1, Number.MAX_SAFE_INTEGER) ? row.round : null;
+  const unconscious = isOut(conditions, round);
   const [prone, held] = [conditions.prone === true, grapple?.role === 'defender'];
   return {
     id: row.id,
@@ -306,6 +309,7 @@ function toView(row: CombatantRow): CombatantView {
     initiative_roll: readInitiativeRoll(row.initiative_roll),
     turn_action: readTurnAction(row.turn_action),
     must_take_cover: isIntIn(row.take_cover, 1, 2),
+    turn_log: round === null ? null : readTurnLog(row.turn_log, round),
     grapple,
     prone,
     unconscious,
@@ -363,7 +367,7 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
   c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties,
-  c.defense_spot, c.turn_action, c.take_cover, c.shield, c.conditions, e.grapples, e.round`;
+  c.defense_spot, c.turn_action, c.take_cover, c.shield, c.conditions, c.turn_log, e.grapples, e.round`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -694,7 +698,7 @@ export class EncounterService {
    * #519: one attack of a combatant's Attack Action, inside the caller's transaction: 409 when this Round has no room for it.
    * Before Initiative nobody counts Rounds.
    */
-  takeAttack(campaignId: string, encounterId: string, id: string, attack: { rof: Rof; aimed: boolean }): void {
+  takeAttack(campaignId: string, encounterId: string, id: string, attack: { rof: Rof; aimed: boolean; alone?: string }): void {
     const round = this.requireTurnState(campaignId).round;
     const row = this.combatantRow(campaignId, encounterId, id);
     if (!row) throw new NotFoundError('Combatant');
@@ -724,6 +728,50 @@ export class EncounterService {
   /** The Turn of the active row is over: its Move Action too (#523). Before the write that moves the Turn on. */
   private turnEnded(state: TurnState): void {
     this.db.prepare('UPDATE encounter_combatants SET take_cover = take_cover - 1 WHERE id = ? AND encounter_id = ? AND take_cover > 0').run(state.active, state.id);
+    const row = state.active === null || state.round === null ? undefined : this.combatantRow(state.campaign_id, state.id, state.active);
+    if (row && row.turn_log !== null) this.writeLog(row, turnOver(readTurnLog(row.turn_log, state.round!)));
+  }
+
+  private writeLog(row: Pick<CombatantRow, 'id' | 'encounter_id'>, log: TurnLog): void {
+    this.db.prepare('UPDATE encounter_combatants SET turn_log = ? WHERE id = ? AND encounter_id = ?').run(JSON.stringify(log), row.id, row.encounter_id);
+  }
+
+  /**
+   * #527: remembers a Melee Attack for the Special Moves that ask about it. `landed`: it hit the target and nothing in the way of it; a hit
+   * something else took is not dodged either. Before Initiative nobody counts Turns. Synchronous, inside the attack's atomic unit.
+   */
+  logMelee(campaignId: string, attackerId: string, targetId: string, kind: TurnLog['hits'][number]['kind'], { hit, landed }: { hit: boolean; landed: boolean }): void {
+    const { round } = this.requireTurnState(campaignId);
+    if (round === null) return;
+    const target = this.requireCombatantRow(campaignId, targetId);
+    this.writeLog(target, withFaced(readTurnLog(target.turn_log, round), attackerId, !hit));
+    const attacker = this.requireCombatantRow(campaignId, attackerId);
+    if (landed) this.writeLog(attacker, withHit(readTurnLog(attacker.turn_log, round), targetId, kind));
+  }
+
+  /** #527: a Special Move that works once per Turn is tried now, whatever comes of it. Synchronous, inside the caller's transaction. */
+  useMove(campaignId: string, id: string, move: SpecialMoveId): void {
+    const { round } = this.requireTurnState(campaignId);
+    const row = this.requireCombatantRow(campaignId, id);
+    this.assertAwake(row);
+    if (round === null) throw new ConflictError(MOVE_ERRORS.NO_TURNS);
+    const log = readTurnLog(row.turn_log, round);
+    if (log.used.includes(move)) throw new ConflictError(MOVE_ERRORS.USED);
+    this.writeLog(row, withUsed(log, move));
+  }
+
+  /** #527: every piece of worn armor of an NPC loses SP. Synchronous, inside the caller's transaction. */
+  ablateWorn(campaignId: string, id: string, by: number): ArmorSpChange[] {
+    const row = this.requireCombatantRow(campaignId, id);
+    if (row.kind !== 'npc') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
+    const armor = readArmor(row.armor);
+    const changes = (['head', 'body'] as const).flatMap((loc): ArmorSpChange[] => {
+      const before = armor[loc].current;
+      armor[loc].current = Math.max(0, before - by);
+      return before > 0 ? [{ inventory_id: null, name: `Armor (${loc})`, sp_before: before, sp_after: armor[loc].current }] : [];
+    });
+    this.db.prepare("UPDATE encounter_combatants SET armor = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(JSON.stringify(armor), row.id, row.encounter_id);
+    return changes;
   }
 
   /** Whether the player's row has a second attack of its Attack Action open. */

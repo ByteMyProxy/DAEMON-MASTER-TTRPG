@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
-import { CATALOG_CATEGORIES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
 import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -1140,6 +1140,18 @@ export class VectorizationService {
           const lines = rows.filter((r) => r.mode === mode).map(line);
           return lines.length === 0 ? [] : [{ id: `gamedata:range-table:${mode}`, text: [titles[mode], ...lines].join('\n'), name: titles[mode] }];
         }) });
+      }
+
+      // special-moves (#527): one chunk with all of them
+      if (want('special-moves')) {
+        const line = (r: SpecialMoveRow): string => [
+          `${r.name} (${r.form})`, r.dv === undefined ? '' : `DV${r.dv}`, r.requires ? `needs ${r.requires.stat} ${r.requires.min}` : '',
+          r.injury ? `Critical Injury ${r.injury}` : '', r.head_injury ? `at the head ${r.head_injury}` : '', r.ablate === undefined ? '' : `all worn armor loses ${r.ablate} more SP`,
+          r.moved === undefined ? '' : `after moving ${r.moved} m/yds`, r.reach === undefined ? '' : `reach ${r.reach} m/yds`,
+        ].filter(Boolean).join(', ');
+        const lines = (real('special-moves') as unknown as SpecialMoveRow[]).map(line);
+        const name = 'Martial Arts Special Moves: requirements and effects';
+        cats.push({ name: 'special-moves', items: lines.length === 0 ? [] : [{ id: 'gamedata:special-moves:all', text: [name, ...lines].join('\n'), name }] });
       }
 
       return cats;

@@ -403,9 +403,9 @@ export function aimEffect(area: AttackArea, target: CombatantView | undefined): 
   return '';
 }
 
-/** #521: what an Aimed Shot did besides its damage. */
-export function aimedText(r: Pick<CombatResult, 'aimed_injury' | 'dropped'>): string {
-  return [r.aimed_injury && `Critical Injury: ${r.aimed_injury.name} (Aimed Shot)`, r.dropped && `Dropped: ${r.dropped.name}. Picking it up takes an Action`].filter(Boolean).join('; ');
+/** #521, #527: what an Aimed Shot or a strike of Martial Arts did besides its damage. */
+export function aimedText(r: Pick<CombatResult, 'aimed_injury' | 'dropped' | 'special_move' | 'prone'>): string {
+  return [r.aimed_injury && `Critical Injury: ${r.aimed_injury.name}${r.special_move ? '' : ' (Aimed Shot)'}`, r.prone && 'Prone', r.dropped && `Dropped: ${r.dropped.name}. Picking it up takes an Action`].filter(Boolean).join('; ');
 }
 
 /** #551: what the cyberoptics do for the attack as it stands, or what is missing for the bonus at long range; '' = nothing. */
@@ -590,7 +590,8 @@ export function ammoText({ ammo, thrown, attack, shield, human_shield, ...own }:
 }
 
 /** Skills the Add NPC dialog offers (one weapon skill per NPC; Evasion has its own field). */
-export const NPC_DIALOG_SKILLS = [...RANGED_WEAPON_SKILLS, 'Athletics', 'Melee Weapon', 'Brawling', 'Martial Arts'] as const;
+export const NPC_DIALOG_SKILLS = [...RANGED_WEAPON_SKILLS, 'Athletics', 'Melee Weapon', 'Brawling',
+  'Martial Arts (Aikido)', 'Martial Arts (Karate)', 'Martial Arts (Judo)', 'Martial Arts (Taekwondo)'] as const;
 
 export interface NpcDialogFields {
   name: string;
@@ -603,6 +604,8 @@ export interface NpcDialogFields {
   evasion: string;
   /** #523: against Suppressive Fire, and to lay it down. */
   will: string;
+  /** #527: a Flying Kick asks for it. */
+  move: string;
   concentration: string;
   autofire: string;
   /** '' = no weapon skill. */
@@ -660,7 +663,7 @@ export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
   if (bodySp === null) return { ok: false, error: rangeError('Body SP', COMBATANT_LIMITS.sp) };
 
   const stats: Record<string, number> = {};
-  for (const [stat, text] of [['REF', f.ref], ['DEX', f.dex], ['BODY', f.body], ['WILL', f.will]] as const) {
+  for (const [stat, text] of [['REF', f.ref], ['DEX', f.dex], ['BODY', f.body], ['WILL', f.will], ['MOVE', f.move]] as const) {
     if (text.trim() === '') continue;
     const v = strictInt(text, ...COMBATANT_LIMITS.stat);
     if (v === null) return { ok: false, error: rangeError(stat, COMBATANT_LIMITS.stat) };

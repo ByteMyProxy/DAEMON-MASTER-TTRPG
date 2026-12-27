@@ -202,6 +202,9 @@ export class DatabaseService {
     if (currentVersion < 54) {
       this.migrateToV54();
     }
+    if (currentVersion < 55) {
+      this.migrateToV55();
+    }
   }
 
   private migrateToV14(): void {
@@ -1669,6 +1672,15 @@ export class DatabaseService {
         if (!columns.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
       }
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(54);
+    })();
+  }
+
+  /** #527: what a combatant hit, tried and faced this Round (`readTurnLog`); NULL = nothing. */
+  private migrateToV55(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'turn_log')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN turn_log TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(55);
     })();
   }
 

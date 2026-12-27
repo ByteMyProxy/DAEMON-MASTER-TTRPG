@@ -35,9 +35,11 @@ export function readTurnAction(json: unknown): TurnAction | null {
 }
 
 /** The Action after one more attack in this Round, or why there is none. */
-export function nextAttack(now: TurnAction | null, round: number, attack: { rof: Rof; aimed: boolean }): TurnAction | { refused: string } {
-  if (now === null) return { round, attacks: 1, more: attack.rof === 2 && !attack.aimed };
+/** `alone` (#527): takes the whole Action like an Aimed Shot, and this is why it cannot follow another attack. */
+export function nextAttack(now: TurnAction | null, round: number, attack: { rof: Rof; aimed: boolean; alone?: string }): TurnAction | { refused: string } {
+  if (now === null) return { round, attacks: 1, more: attack.rof === 2 && !attack.aimed && !attack.alone };
   if (!now.more) return { refused: ATTACK_ERRORS.USED };
+  if (attack.alone) return { refused: attack.alone };
   if (attack.aimed) return { refused: ATTACK_ERRORS.AIMED };
   if (attack.rof !== 2) return { refused: ATTACK_ERRORS.ROF_ONE };
   return { round, attacks: 2, more: false };
