@@ -15,7 +15,7 @@ export const COVER_HP_MAX = 1000;
 export interface Blast { total: number; dv: number; attackKind: 'ranged' | 'thrown'; dice: { count: number; sides: number }; effect: AmmoEffect }
 
 /** One that missed and has not landed yet. */
-export interface WaitingBlast extends Blast { id: string; attacker_id: string; attacker: string; weapon: string; ammo?: string }
+export interface WaitingBlast extends Blast { id: string; attacker_id: string; attacker: string; weapon: string; ammo?: string; /** #528: who did not sense it coming; no dodge and no shield for them. */ unseen?: string[] }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -46,6 +46,8 @@ function readEffect(o: object | null): AmmoEffect | null {
   };
 }
 
+const readUnseen = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, 30).filter((id): id is string => typeof id === 'string' && id.length <= 100) : []);
+
 /** The stored blast; null when there is none or it cannot be read. */
 export function readBlast(json: unknown): WaitingBlast | null {
   const o = parseJsonObject(json);
@@ -53,11 +55,12 @@ export function readBlast(json: unknown): WaitingBlast | null {
   const [total, dv] = [intIn(o, 'total', -1000, 1000), intIn(o, 'dv', 0, 1000)];
   const [dice, effect, kind] = [readDice(asObject(ownValue(o, 'dice'))), readEffect(asObject(ownValue(o, 'effect'))), ownValue(o, 'attackKind')];
   if (!id || !attacker_id || !attacker || !weapon || total === undefined || dv === undefined || !dice || !effect || (kind !== 'ranged' && kind !== 'thrown')) return null;
-  return { id, attacker_id, attacker, weapon, total, dv, dice, effect, attackKind: kind, ...(ammo ? { ammo } : {}) };
+  const unseen = readUnseen(ownValue(o, 'unseen'));
+  return { id, attacker_id, attacker, weapon, total, dv, dice, effect, attackKind: kind, ...(ammo ? { ammo } : {}), ...(unseen.length > 0 ? { unseen } : {}) };
 }
 
 export const blastView = (b: WaitingBlast): BlastView =>
-  ({ id: b.id, attacker_id: b.attacker_id, attacker: b.attacker, weapon: b.weapon, total: b.total, ...(b.effect.other && b.ammo ? { gm_rule: b.ammo } : {}) });
+  ({ id: b.id, attacker_id: b.attacker_id, attacker: b.attacker, weapon: b.weapon, total: b.total, ...(b.unseen ? { unseen: b.unseen } : {}), ...(b.effect.other && b.ammo ? { gm_rule: b.ammo } : {}) });
 
 /** What the damage does to the cover somebody is behind: it holds as long as the damage would not destroy it. */
 export const coverLeft = (hp: number, damage: number): number => Math.max(0, hp - damage);

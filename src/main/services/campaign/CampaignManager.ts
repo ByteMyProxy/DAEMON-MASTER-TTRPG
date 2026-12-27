@@ -1,4 +1,6 @@
 import { readGrapples } from '../../../shared/combat/grapple.js';
+import { readAmbush, without } from '../../../shared/combat/ambush.js';
+import { readBlast } from '../../../shared/combat/blast.js';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import fs from 'fs/promises';
@@ -59,6 +61,13 @@ export class CampaignManager {
   private freshRow(campaignId: string): void {
     const db = this.db.getDatabase();
     db.prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0, conditions = NULL WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
+    const ambushes = db.prepare("SELECT e.id, e.ambush, e.blast, c.id AS player FROM encounters e JOIN encounter_combatants c ON c.encounter_id = e.id AND c.kind = 'player' WHERE e.campaign_id = ? AND e.ambush IS NOT NULL")
+      .all(campaignId) as { id: string; ambush: string; blast: string | null; player: string }[];
+    for (const { id, ambush, blast, player } of ambushes) { // #528: whoever comes in was on no side of it, and sees a blast that waits
+      const [state, waiting] = [readAmbush(ambush), readBlast(blast)];
+      db.prepare('UPDATE encounters SET ambush = ?, blast = ? WHERE id = ?')
+        .run(state && JSON.stringify(without(state, player)), waiting && JSON.stringify({ ...waiting, unseen: waiting.unseen?.filter((v) => v !== player) }), id);
+    }
     const held = db.prepare("SELECT e.id, e.grapples, c.id AS player FROM encounters e JOIN encounter_combatants c ON c.encounter_id = e.id AND c.kind = 'player' WHERE e.campaign_id = ? AND e.grapples IS NOT NULL")
       .all(campaignId) as { id: string; grapples: string; player: string }[];
     for (const { id, grapples, player } of held) {

@@ -90,11 +90,17 @@ function turnSummary(
     const grapples = view.combatants.flatMap((c) => (c.grapple?.role === 'attacker' ? [{
       attacker: combatName(c.name), defender: combatName(byId.get(c.grapple.other)?.name ?? ''), ...(c.grapple.human_shield ? { human_shield: true as const } : {}),
     }] : []));
+    const nameOf = (ids: readonly string[]) => ids.slice(0, COMBAT_QUEUE_MAX).flatMap((id) => (byId.has(id) ? [combatName(byId.get(id)!.name)] : []));
+    const ambush = view.ambush && { // #528
+      ambushers: nameOf(view.ambush.ambushers), victims: nameOf(view.ambush.victims), outcome: view.ambush.alarm ? 'alarm' : 'unnoticed',
+      ...(view.ambush.held.length > 0 ? { still_to_attack: nameOf(view.ambush.held) } : {}), ...(view.ambush.killed.length > 0 ? { killed_at_once: nameOf(view.ambush.killed) } : {}),
+    };
     return {
       time: 'Combat Time',
       round: view.round,
       active_combatant: active ? combatName(active.name) : null,
       queue,
+      ...(ambush ? { ambush } : {}),
       ...(kept.length > 0 ? { must_take_cover: kept } : {}),
       ...(shielded.length > 0 ? { behind_shield: shielded } : {}),
       ...(grapples.length > 0 ? { grapples } : {}),

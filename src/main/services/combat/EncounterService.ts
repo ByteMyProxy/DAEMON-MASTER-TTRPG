@@ -31,6 +31,7 @@ import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '..
 import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { MOVE_ERRORS, readTurnLog, turnOver, withFaced, withHit, withUsed, type SpecialMoveId, type TurnLog } from '../../../shared/combat/specialMoves.js';
+import { AMBUSH_ERRORS, readAmbush, unseenOf, without, withoutHeld, type AmbushState } from '../../../shared/combat/ambush.js';
 import { blastView, readBlast, type WaitingBlast } from '../../../shared/combat/blast.js';
 import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, type Rof, type TurnAction } from '../../../shared/combat/attackAction.js';
 import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
@@ -459,6 +460,7 @@ export class EncounterService {
       turn_version: state.version,
       order: orderOf(combatants),
       blast: blast && blastView(blast),
+      ambush: this.ambushOf(state.id),
     };
   }
 
@@ -471,6 +473,58 @@ export class EncounterService {
   /** Inside the caller's transaction; null: it has landed. */
   setWaitingBlast(campaignId: string, blast: WaitingBlast | null): void {
     this.db.prepare("UPDATE encounters SET blast = ? WHERE campaign_id = ? AND status = 'active'").run(blast && JSON.stringify(blast), campaignId);
+  }
+
+  // ── #528 Ambush ──────────────────────────────────────────────────────────
+
+  private ambushOf(encounterId: string): AmbushState | null {
+    return readAmbush((this.db.prepare('SELECT ambush FROM encounters WHERE id = ?').get(encounterId) as { ambush: unknown } | undefined)?.ambush);
+  }
+
+  /** Inside the caller's transaction. */
+  private writeAmbush(encounterId: string, ambush: AmbushState): void {
+    this.db.prepare('UPDATE encounters SET ambush = ? WHERE id = ?').run(JSON.stringify(ambush), encounterId);
+  }
+
+  setAmbush(campaignId: string, ambush: AmbushState): void {
+    this.writeAmbush(this.requireActiveEncounterId(campaignId), ambush);
+  }
+
+  /** The ambush that still binds: Initiative is not rolled yet. */
+  openAmbush(campaignId: string): AmbushState | null {
+    const state = this.turnState(campaignId);
+    return state === null || state.round !== null ? null : this.ambushOf(state.id);
+  }
+
+  /** Who senses nothing of an attack now. Read before the attack counts, which can use up the last one held. */
+  unseen(campaignId: string): readonly string[] {
+    return unseenOf(this.openAmbush(campaignId), null);
+  }
+
+  /**
+   * Uses the attack somebody holds from the ambush, when there is one and nobody has rolled Initiative: 409 for everybody else, and for one
+   * that goes at none of the victims. `at`: whom it goes at; absent = nobody in particular (a blast, an Action that hurts nobody).
+   */
+  private useHeld(campaignId: string, row: CombatantRow, at?: readonly string[]): void {
+    const ambush = this.openAmbush(campaignId);
+    if (!ambush) return;
+    if (!ambush.held.includes(row.id)) throw new ConflictError(ambush.held.length > 0 ? AMBUSH_ERRORS.NOT_YET : AMBUSH_ERRORS.ROLL_INITIATIVE);
+    if (at && !at.some((id) => ambush.victims.includes(id))) throw new ConflictError(AMBUSH_ERRORS.NOT_A_VICTIM);
+    this.writeAmbush(row.encounter_id, withoutHeld(ambush, row.id));
+  }
+
+  /** A silent weapon took an unseen victim to 0 HP: the Death Save fails at once, and the tracker says defeated. Synchronous, inside the attack's atomic unit. */
+  killUnseen(campaignId: string, id: string): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    const ambush = this.ambushOf(row.encounter_id);
+    if (ambush) this.writeAmbush(row.encounter_id, { ...ambush, killed: [...ambush.killed, id] });
+    this.db.prepare('UPDATE encounter_combatants SET defeated = 1 WHERE id = ? AND encounter_id = ?').run(row.id, row.encounter_id);
+    this.afterDefeatChange(campaignId, row, true);
+  }
+
+  private leaveAmbush(encounterId: string, id: string): void {
+    const ambush = this.ambushOf(encounterId);
+    if (ambush) this.writeAmbush(encounterId, without(ambush, id));
   }
 
   /** #579: an NPC row by its encounter, ended ones included. Null: that encounter is gone; `npc` null: the row is. */
@@ -513,6 +567,7 @@ export class EncounterService {
       if (row.defense_spot === null) {
         this.anchorBefore(state, row.id);
         this.endGrapplesOf(state, row.id); // #526: a Defense holds nobody
+        this.leaveAmbush(state.id, row.id);
       }
       this.db.prepare(`UPDATE encounter_combatants SET defense_spot = ?, initiative = NULL, initiative_roll = NULL, take_cover = CASE WHEN ? THEN take_cover ELSE 0 END
         WHERE id = ? AND encounter_id = ? AND kind = 'npc'`).run(spot, spot === null ? 1 : 0, row.id, row.encounter_id); // #523: a Defense takes no cover
@@ -696,13 +751,14 @@ export class EncounterService {
 
   /**
    * #519: one attack of a combatant's Attack Action, inside the caller's transaction: 409 when this Round has no room for it.
-   * Before Initiative nobody counts Rounds.
+   * Before Initiative nobody counts Rounds, but an ambush leaves each ambusher one attack `at` a victim (#528).
    */
-  takeAttack(campaignId: string, encounterId: string, id: string, attack: { rof: Rof; aimed: boolean; alone?: string }): void {
+  takeAttack(campaignId: string, encounterId: string, id: string, attack: { rof: Rof; aimed: boolean; alone?: string; at?: readonly string[] }): void {
     const round = this.requireTurnState(campaignId).round;
     const row = this.combatantRow(campaignId, encounterId, id);
     if (!row) throw new NotFoundError('Combatant');
     this.assertAwake(row);
+    this.useHeld(campaignId, row, attack.at);
     if (round === null) return;
     const next = nextAttack(actionNow(readTurnAction(row.turn_action), round), round, attack);
     if ('refused' in next) throw new ConflictError(next.refused);
@@ -867,9 +923,12 @@ export class EncounterService {
     if (round !== null) this.writeAction(row, OTHER_ACTION(round));
   }
 
-  /** `useAction` by id, for an Action that is no attack. Synchronous, inside the caller's transaction. */
-  takeAction(campaignId: string, id: string): void {
-    this.useAction(campaignId, this.requireCombatantRow(campaignId, id));
+  /** `useAction` by id, for a Grab and what comes of it: held back by an ambush like an attack (#528). Synchronous, inside the caller's transaction. */
+  takeAction(campaignId: string, id: string, at?: readonly string[]): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    this.assertAwake(row);
+    this.useHeld(campaignId, row, at);
+    this.useAction(campaignId, row);
   }
 
   /** Whether whoever took something still has it: standing, awake and in this fight. */
@@ -1016,6 +1075,7 @@ export class EncounterService {
       this.endGrapplesOf(state, row.id);
       this.moveActiveFrom(state, row.id);
       this.anchorBefore(state, row.id);
+      this.leaveAmbush(state.id, row.id);
       this.db.prepare("DELETE FROM encounter_combatants WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(row.id, row.encounter_id);
     })();
   }
@@ -1053,6 +1113,8 @@ export class EncounterService {
       }, rng);
       if (state.round === null) {
         this.writeTurn(state, state.active, 1);
+        const ambush = this.ambushOf(state.id);
+        if (ambush) this.writeAmbush(state.id, { ...ambush, held: [] }); // #528: whoever has not attacked by now acts in the queue
         // #526: whoever is out already is out for a minute from now
         for (const v of this.views(state)) if (v.unconscious) this.writeConditions({ id: v.id, encounter_id: state.id }, { unconscious: 1 + ROUNDS_PER_MINUTE });
       }
@@ -1165,6 +1227,8 @@ export class EncounterService {
     const state = this.requireTurnState(campaignId);
     if (defeated) {
       this.endGrapplesOf(state, row.id, true);
+      const ambush = this.ambushOf(state.id);
+      if (ambush?.held.includes(row.id)) this.writeAmbush(state.id, withoutHeld(ambush, row.id));
       this.moveActiveFrom(state, row.id);
     } else {
       this.dropCorpseOf(state, row.id); // #526: whoever is back is nobody's corpse

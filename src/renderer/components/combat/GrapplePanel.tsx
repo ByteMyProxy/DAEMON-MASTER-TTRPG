@@ -5,6 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
+import { ambushStops } from '@/lib/ambush';
 import { apiClient } from '@/lib/api';
 import { ACT_LABELS, GOAL_LABELS, actText, conditionLine, grabGoals, grabItems, grabText, grappleActs } from '@/lib/grapple';
 import { luckChanged, luckToSpend, useLuckPoints, useLuckPool } from '@/lib/luckPool';
@@ -58,6 +59,8 @@ export function GrapplePanel({ campaignId, encounter, status, onDone }: GrappleP
   const used = actionNow(actor.turn_action, encounter.round) !== null;
   const line = conditionLine(actor, nameOf);
   const off = busy || gmPlays || actor.unconscious;
+  const ambushed = ambushStops(encounter, actor.id, goal === 'break' || !target ? null : [target.id]); // #528
+  const actStops = (a: GrappleAct) => a !== 'release' && ambushStops(encounter, actor.id, (a === 'choke' || a === 'throw') && actor.grapple ? [actor.grapple.other] : null) !== '';
 
   const run = async (what: () => Promise<string>, spend = 0) => {
     setBusy(true);
@@ -142,9 +145,10 @@ export function GrapplePanel({ campaignId, encounter, status, onDone }: GrappleP
         {line && <p className="text-xs text-warning" role="status">{line}{actor.grapple ? `. ${GRAPPLE_PENALTY} to every Action of both` : ''}</p>}
         {actor.unconscious && <p className="text-xs text-warning" role="status">{GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.</p>}
         {used && !actor.unconscious && <p className="text-xs text-warning" role="status">{ATTACK_ERRORS.USED}.</p>}
+        {ambushed && <p className="text-xs text-warning" role="status">{ambushed}.</p>}
         {(acts.length > 0 || actor.prone) && (
           <div className="flex flex-wrap gap-2">
-            {acts.map((a) => <Button key={a} size="sm" variant="outline" disabled={off || (used && a !== 'release')} onClick={() => doAct(a)}>{ACT_LABELS[a]}</Button>)}
+            {acts.map((a) => <Button key={a} size="sm" variant="outline" disabled={off || (used && a !== 'release') || actStops(a)} onClick={() => doAct(a)}>{ACT_LABELS[a]}</Button>)}
             {actor.prone && <Button size="sm" variant="outline" disabled={off || used} onClick={getUp}>Get up (Action)</Button>}
           </div>
         )}
@@ -161,7 +165,7 @@ export function GrapplePanel({ campaignId, encounter, status, onDone }: GrappleP
               DEX + Brawling + 1d10 of both; ties go to whoever is grabbed. It needs a free hand.
               {goal === 'take' ? ' What is taken is out of their hands; what the taker does with it is for the GM.' : ''}
             </p>
-            <Button className="w-full" onClick={grab} disabled={off || used || !inReach || (goal === 'take' && !item)}>{busy ? 'Rolling…' : 'Grab (Action)'}</Button>
+            <Button className="w-full" onClick={grab} disabled={off || used || ambushed !== '' || !inReach || (goal === 'take' && !item)}>{busy ? 'Rolling…' : 'Grab (Action)'}</Button>
           </>
         )}
         {error && <p className="text-danger text-sm" role="alert">{error}</p>}

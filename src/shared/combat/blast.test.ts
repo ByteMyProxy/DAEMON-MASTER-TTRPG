@@ -15,6 +15,12 @@ describe('readBlast', () => {
     expect(read({ effect: { other: 'yes', more: 1 } })?.effect).toEqual({});
   });
 
+  it('who did not sense it coming is a list of ids, or nobody (#528)', () => {
+    expect(read({ unseen: ['v', 7] })).toEqual({ ...BLAST, unseen: ['v'] });
+    for (const unseen of [[], 'v', { 0: 'v' }]) expect(read({ unseen })).toEqual(BLAST);
+    expect(blastView({ ...BLAST, unseen: ['v'] }).unseen).toEqual(['v']);
+  });
+
   it.each([
     { id: '' }, { attacker_id: 7 }, { attacker: undefined }, { weapon: 'x'.repeat(501) }, { total: 1.5 }, { total: 1001 }, { dv: -1 }, { dv: '13' }, { attackKind: 'melee' },
     { dice: null }, { dice: { count: 21, sides: 6 } }, { dice: { count: 1, sides: 1 } }, { effect: null }, { effect: [] }, { effect: { resist: {} } }, { effect: { resist: { dv: 13, skill: 'Grit', dice: { count: 0, sides: 6 } } } },

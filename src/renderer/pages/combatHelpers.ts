@@ -547,9 +547,10 @@ export function poolBreakdown(p: {
 }
 
 /** The defender's side of an attack result as one line; null for a result without a defense (pre-#272 shape). */
-export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'> & Partial<Pick<CombatResult, 'shield' | 'human_shield'>>, interposed = result.shield !== undefined): string | null {
+export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'> & Partial<Pick<CombatResult, 'shield' | 'human_shield' | 'unseen'>>, interposed = result.shield !== undefined): string | null {
   const d = result.defense;
   if (!d) return null;
+  if (result.unseen && d.mode === 'none') return 'Defense: none, the target does not sense it';
   if (d.mode === 'dv') return `Defense: DV ${d.dv ?? result.attack.dv}`;
   if (d.mode === 'none' && result.human_shield) return 'Defense: none, somebody is held in the way';
   if (d.mode === 'none') return interposed ? 'Defense: none, a shield is in the way' : 'Defense: none, it cannot defend itself';
