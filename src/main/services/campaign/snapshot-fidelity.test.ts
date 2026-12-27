@@ -392,6 +392,31 @@ describe('snapshot cyberware install state (#288)', () => {
     }
   });
 
+  it('brings back the Role and rank of an NPC; one from before v59 leaves them, a wrong rank is dropped (#615)', async () => {
+    const raw = db.getDatabase();
+    const read = () => raw.prepare("SELECT name, role, role_ability_rank FROM npcs WHERE id = 'n1'").get();
+    raw.prepare("INSERT INTO npcs (id, campaign_id, name, relationship, first_met, role, role_ability_rank, created_at, updated_at) VALUES ('n1', ?, '[EXAMPLE] A', 'neutral', 'here', 'Fixer', 5, 'now', 'now')").run(campaignId);
+    const snap = await sessionManager.saveSnapshot(campaignId, 'roles');
+    const file = path.join(TEST_DIR, snap.data_path);
+    raw.prepare("UPDATE npcs SET name = '[EXAMPLE] B', role = 'Solo', role_ability_rank = 2").run();
+    await sessionManager.restoreSnapshot(snap.id, campaignId);
+    expect(read()).toEqual({ name: '[EXAMPLE] A', role: 'Fixer', role_ability_rank: 5 });
+
+    const env = JSON.parse(await fsp.readFile(file, 'utf8')) as { npc_state: { npcs: Record<string, unknown>[] } };
+    const stored = env.npc_state.npcs[0];
+    env.npc_state.npcs = [{ ...stored, role_ability_rank: 99 }];
+    await fsp.writeFile(file, JSON.stringify(env));
+    await sessionManager.restoreSnapshot(snap.id, campaignId);
+    expect(read()).toMatchObject({ role: 'Fixer', role_ability_rank: null });
+
+    const { role: _role, role_ability_rank: _rank, ...older } = stored;
+    env.npc_state.npcs = [older];
+    await fsp.writeFile(file, JSON.stringify(env));
+    raw.prepare("UPDATE npcs SET role = 'Nomad', role_ability_rank = 3").run();
+    await sessionManager.restoreSnapshot(snap.id, campaignId);
+    expect(read()).toEqual({ name: '[EXAMPLE] A', role: 'Nomad', role_ability_rank: 3 });
+  });
+
   it('a snapshot whose session id is a session of another campaign changes nothing there', async () => {
     const other = (await campaignManager.create({ name: 'Other', tone: 'gritty' })).id;
     const theirs = await sessionManager.startSession(other);

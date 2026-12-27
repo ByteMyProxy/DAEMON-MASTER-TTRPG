@@ -474,6 +474,8 @@ function autoCreateMentionedNpc(campaignId: string, mention: NpcMentionFencePayl
     name: mention.name,
     relationship: mention.relationship ?? 'neutral',
     position: mention.role ?? null,
+    role: mention.cpr_role ?? null,
+    role_ability_rank: mention.role_ability_rank ?? null,
     organization: mention.organization ?? null,
     first_met: today,
     attitude_score: 0,
@@ -512,6 +514,10 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
       ));
     }
     if (update.notes !== undefined) patches.notes = update.notes;
+    if (update.cpr_role) {
+      patches.role = update.cpr_role;
+      if (update.role_ability_rank !== undefined) patches.role_ability_rank = update.role_ability_rank;
+    }
     if (update.backstory !== undefined) patches.backstory = update.backstory;
     // Compute updated plot_hooks for add/resolve operations
     if (update.add_hooks?.length || update.resolve_hooks?.length) {

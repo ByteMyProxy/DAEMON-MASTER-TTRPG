@@ -3,6 +3,7 @@ import { useWindowContext } from '@/components/layout/WindowFrame';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useNpcStore } from '@/state/npcStore';
 import { updateNpc } from '@/lib/api';
+import { npcRoleText } from '@shared/data/npcRole';
 import type { NpcRow } from '@shared/types/npc';
 
 const RELATIONSHIP_COLORS: Record<NpcRow['relationship'], string> = {
@@ -69,8 +70,8 @@ export function NpcCard({ npc }: { npc: NpcRow }) {
       {/* Name + org */}
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium text-text truncate">{npc.name}</div>
-        {npc.organization && (
-          <div className="text-xs text-text-muted truncate">{npc.organization}</div>
+        {(npc.organization || npc.role) && (
+          <div className="text-xs text-text-muted truncate">{[npc.organization, npcRoleText(npc)].filter(Boolean).join(' · ')}</div>
         )}
       </div>
 

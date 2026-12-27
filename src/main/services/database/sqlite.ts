@@ -214,6 +214,9 @@ export class DatabaseService {
     if (currentVersion < 58) {
       this.migrateToV58();
     }
+    if (currentVersion < 59) {
+      this.migrateToV59();
+    }
   }
 
   private migrateToV14(): void {
@@ -1746,6 +1749,18 @@ export class DatabaseService {
         CREATE INDEX IF NOT EXISTS idx_turn_dice_next ON turn_dice(campaign_id, stream, lo, hi, used, n);
       `);
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(58);
+    })();
+  }
+
+  /** #615: the Role of an NPC (one of CYBERPUNK_ROLES) and the rank of its Role Ability; NULL = none, not entered. */
+  private migrateToV59(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(npcs)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'role')) this.db.exec('ALTER TABLE npcs ADD COLUMN role TEXT');
+      if (!columns.some((c) => c.name === 'role_ability_rank')) {
+        this.db.exec('ALTER TABLE npcs ADD COLUMN role_ability_rank INTEGER CHECK(role_ability_rank IS NULL OR role_ability_rank BETWEEN 1 AND 10)');
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(59);
     })();
   }
 

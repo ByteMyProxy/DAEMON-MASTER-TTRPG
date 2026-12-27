@@ -20,6 +20,7 @@ import type { NpcGMSummary } from '../services/npc/NpcService.js';
 import type { BeatChart, BeatType, WorldState } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
 import { currentLuck } from '../../shared/rules/luck.js';
+import { npcRoleForGM } from '../../shared/data/npcRole.js';
 import { roleAbilityName } from '../../shared/types/character.js';
 import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
@@ -449,6 +450,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       attitude_score: number;
       organization?: string;
       position?: string;
+      role_ability?: ReturnType<typeof npcRoleForGM>;
       personality_traits?: string[];
       backstory?: string;
       notes?: string;
@@ -486,6 +488,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
               attitude_score: npc.attitude_score,
               ...(npc.organization        && { organization: npc.organization }),
               ...(npc.position            && { position: npc.position }),
+              ...(npc.role                && { role_ability: npcRoleForGM(npc) }),
               ...(npc.personality_traits?.length && { personality_traits: npc.personality_traits }),
               ...(npc.backstory           && { backstory: npc.backstory.slice(0, 400) }),
               ...(npc.notes               && { notes: npc.notes.slice(0, 300) }),

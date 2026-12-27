@@ -1,3 +1,5 @@
+import { readNpcRole } from '@shared/data/npcRole';
+import type { CyberpunkRole } from '@shared/types/character';
 import { withoutHarvestFences } from '@shared/rules/harvest';
 import { withoutHumanityLossFences } from '@shared/rules/trauma';
 import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock, IpMomentFencePayload } from '@shared/types/chat';
@@ -348,14 +350,24 @@ export function stripLootLogFence(text: string): string {
 
 export interface NpcMentionFencePayload {
   name: string;
+  /** The job in words. */
   role?: string;
+  /** #615: one of the ten Roles, with the rank of its Role Ability; both cleaned by `readNpcRole`. */
+  cpr_role?: CyberpunkRole;
+  role_ability_rank?: number;
   organization?: string;
   relationship?: 'friendly' | 'neutral' | 'hostile' | 'allied' | 'enemy';
 }
 
 // S2: allowlist prevents extra keys from leaking through (defense against prototype pollution + unexpected fields)
-const ALLOWED_MENTION_KEYS = new Set(['name', 'role', 'organization', 'relationship']);
+const ALLOWED_MENTION_KEYS = new Set(['name', 'role', 'organization', 'relationship', 'cpr_role', 'role_ability_rank']);
 const VALID_MENTION_RELATIONSHIPS = new Set(['friendly', 'neutral', 'hostile', 'allied', 'enemy']);
+
+/** #615: the Role part of an NPC fence; a wrong one is left out and never costs the fence its other fields. */
+function npcRoleOf(role: unknown, rank: unknown): Pick<NpcMentionFencePayload, 'cpr_role' | 'role_ability_rank'> {
+  const read = readNpcRole(role, rank);
+  return { ...(read.role ? { cpr_role: read.role } : {}), ...(read.role_ability_rank !== null ? { role_ability_rank: read.role_ability_rank } : {}) };
+}
 
 export function parseAllNpcMentionFences(text: string): NpcMentionFencePayload[] {
   const results: NpcMentionFencePayload[] = [];
@@ -369,7 +381,8 @@ export function parseAllNpcMentionFences(text: string): NpcMentionFencePayload[]
       if (Object.keys(parsed).some((k) => !ALLOWED_MENTION_KEYS.has(k))) continue;
       if (typeof parsed['name'] !== 'string' || !parsed['name'].trim()) continue;
       if (parsed['relationship'] && !VALID_MENTION_RELATIONSHIPS.has(parsed['relationship'] as string)) continue;
-      results.push(parsed as unknown as NpcMentionFencePayload);
+      const { cpr_role, role_ability_rank, ...mention } = parsed;
+      results.push({ ...mention, ...npcRoleOf(cpr_role, role_ability_rank) } as NpcMentionFencePayload);
     } catch { /* skip malformed */ }
   }
   return results;
@@ -385,6 +398,8 @@ export function stripNpcMentionFence(text: string): string {
 
 export interface NpcUpdateFencePayload {
   name: string;
+  cpr_role?: CyberpunkRole;
+  role_ability_rank?: number;
   relationship?: 'friendly' | 'neutral' | 'hostile' | 'allied' | 'enemy';
   attitude_delta?: number;
   interaction?: string;
@@ -399,6 +414,7 @@ export interface NpcUpdateFencePayload {
 const ALLOWED_UPDATE_KEYS = new Set([
   'name', 'relationship', 'attitude_delta', 'interaction',
   'notes', 'backstory', 'add_hooks', 'resolve_hooks', 'add_relation', 'add_intel',
+  'cpr_role', 'role_ability_rank',
 ]);
 const VALID_UPDATE_RELATIONSHIPS = new Set(['friendly', 'neutral', 'hostile', 'allied', 'enemy']);
 
@@ -416,7 +432,7 @@ export function parseAllNpcUpdateFences(text: string): NpcUpdateFencePayload[] {
       // Strip markdown entity links: [Name](entity://npc/Name) → Name
       const rawName = parsed['name'].trim().replace(/^\[([^\]]+)\]\(entity:\/\/[^)]+\)$/, '$1').trim();
       if (!rawName) continue;
-      const payload: NpcUpdateFencePayload = { name: rawName };
+      const payload: NpcUpdateFencePayload = { name: rawName, ...npcRoleOf(parsed['cpr_role'], parsed['role_ability_rank']) };
       if (typeof parsed['relationship'] === 'string' && VALID_UPDATE_RELATIONSHIPS.has(parsed['relationship'])) {
         payload.relationship = parsed['relationship'] as NpcUpdateFencePayload['relationship'];
       }
@@ -478,7 +494,7 @@ export function parseAllNpcUpdateFences(text: string): NpcUpdateFencePayload[] {
       if (
         payload.relationship || payload.attitude_delta !== undefined || payload.interaction ||
         payload.notes !== undefined || payload.backstory !== undefined ||
-        payload.add_hooks || payload.resolve_hooks || payload.add_relation || payload.add_intel
+        payload.add_hooks || payload.resolve_hooks || payload.add_relation || payload.add_intel || payload.cpr_role
       ) {
         results.push(payload);
       }

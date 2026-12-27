@@ -173,6 +173,8 @@ NPC_UPDATE-->
 | `add_hooks` | no | string[] | New plot hooks to add (up to 5). Each a short action phrase: "Find out who burned the Afterlife". |
 | `resolve_hooks` | no | string[] | Exact text of hooks to mark as completed (must match existing hook text). |
 | `add_relation` | no | object | Add a relationship link from this NPC to another person/group. Fields: `target_label` (name, required), `relation_type` (required, e.g. "rival", "employer", "asset"), `description` (optional). |
+| `cpr_role` | no | string | One of the ten Roles of the rules (`Solo`, `Netrunner`, `Tech`, `Medtech`, `Media`, `Exec`, `Lawman`, `Fixer`, `Nomad`, `Rockerboy`), once you know this NPC has one. A job in words is no Role. |
+| `role_ability_rank` | no | integer | With `cpr_role`: the rank of their Role Ability, 1 to 10 (4 is a professional). The app keeps it for the rolls where the rules add it. Send it once; `role_ability` in the NPC list shows what is stored, and a rank there that is `not entered` is missing. |
 | `add_intel` | no | object | Add an intel item attributed to this NPC. Fields: `description` (required, what they know), `hot` (optional boolean, true = time-sensitive). |
 
 **`notes` vs `interaction` — decision rule:**

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Star, Trash2, Edit2, Save, X, ChevronLeft } from 'lucide-react';
 import { useWindowContext } from '@/components/layout/WindowFrame';
 import { RoleInput } from './RoleInput';
+import { NpcRoleAbilityInput } from './NpcRoleAbilityInput';
+import { npcRoleText, type NpcRole } from '@shared/data/npcRole';
 import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
 
 const RELATIONSHIP_OPTIONS = ['allied', 'friendly', 'neutral', 'hostile', 'enemy'] as const;
@@ -32,6 +34,7 @@ export function NpcDetailHeader({
   const [relationship, setRelationship] = useState(npc.relationship);
   const [org, setOrg] = useState(npc.organization ?? '');
   const [position, setPosition] = useState(npc.position ?? '');
+  const [role, setRole] = useState<NpcRole>({ role: npc.role, role_ability_rank: npc.role_ability_rank });
   const [saving, setSaving] = useState(false);
 
   async function handleSave() {
@@ -42,6 +45,8 @@ export function NpcDetailHeader({
         relationship,
         organization: org || null,
         position: position || null,
+        // Only a change: the GM may have entered the Role while this window was open
+        ...(role.role !== npc.role || role.role_ability_rank !== npc.role_ability_rank ? role : {}),
       });
       setEditing(false);
     } finally {
@@ -54,6 +59,7 @@ export function NpcDetailHeader({
     setRelationship(npc.relationship);
     setOrg(npc.organization ?? '');
     setPosition(npc.position ?? '');
+    setRole({ role: npc.role, role_ability_rank: npc.role_ability_rank });
     setEditing(false);
   }
 
@@ -101,6 +107,7 @@ export function NpcDetailHeader({
             />
           </div>
           <RoleInput value={position} onChange={(v) => setPosition(v ?? '')} />
+          <NpcRoleAbilityInput value={role} onChange={setRole} />
           <div className="flex gap-2 justify-end">
             <button
               className="text-xs text-text-muted hover:text-text px-2 py-1 flex items-center gap-1"
@@ -147,6 +154,7 @@ export function NpcDetailHeader({
                 )}
               </div>
             )}
+            {npc.role && <div className="text-xs text-text-muted mt-0.5">{npcRoleText(npc)}</div>}
             {npc.first_met && (
               <div className="text-xs text-text-muted/50 mt-0.5">
                 First met: {npc.first_met}
