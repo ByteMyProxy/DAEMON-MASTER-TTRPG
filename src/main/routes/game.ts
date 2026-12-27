@@ -791,9 +791,7 @@ router.post('/damage', async (req: Request, res: Response, next: NextFunction) =
     const { campaign_id, amount, location, attack_kind, interpose_shield, source } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
-    // #787: a block in a chat message, while the app itself rolls the attack of the enemy whose Turn it is: the hit would count twice
     if (source !== undefined && source !== 'gm') throw new ValidationError(DAMAGE_ROUTE_ERRORS.SOURCE);
-    if (source === 'gm' && ['attack', 'grab'].includes(svc.encounterService.enemyTurn(validCampaignId)?.intent.act ?? '')) throw new ConflictError(DAMAGE_ROUTE_ERRORS.ENEMY_TURN);
     const validAmount = validateIntIn(amount, 0, 1000, DAMAGE_ROUTE_ERRORS.AMOUNT);
     const validLocation = validateOptionalLocation(location);
     const attackKind: AttackKind | undefined = attack_kind === undefined
@@ -801,7 +799,7 @@ router.post('/damage', async (req: Request, res: Response, next: NextFunction) =
       : validateOneOf(attack_kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
     const interposeShield = validateOptionalBoolean(interpose_shield, 'interpose_shield');
 
-    const result = await svc.combatService.applyDamage(validCampaignId, validAmount, validLocation, { interposeShield, attackKind });
+    const result = await svc.combatService.applyDamage(validCampaignId, validAmount, validLocation, { interposeShield, attackKind, byGm: source === 'gm' });
 
     res.json(result);
   } catch (error) {

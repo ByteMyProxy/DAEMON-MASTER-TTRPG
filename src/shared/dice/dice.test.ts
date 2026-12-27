@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   rollD10, rollD6, rollDice, rollPool, checkAgainstDV,
-  rollDamage, isCriticalSuccess, isCriticalFail, explodingRoll, rollPercentile
+  rollDamage, isCriticalSuccess, isCriticalFail, rollPercentile
 } from './index.js';
 import type { RngFn } from './index.js';
 
@@ -130,18 +130,6 @@ describe('Dice Engine', () => {
     it('returns true for 1', () => expect(isCriticalFail(1)).toBe(true));
     it('returns false for 2', () => expect(isCriticalFail(2)).toBe(false));
     it('returns false for 10', () => expect(isCriticalFail(10)).toBe(false));
-  });
-
-  describe('explodingRoll', () => {
-    it('returns a single d10 value', () => {
-      expect(explodingRoll(createSeededRng([7]))).toBe(7);
-    });
-    it('returns 10 when seeded with 10 (CPR: no chaining)', () => {
-      expect(explodingRoll(createSeededRng([10]))).toBe(10);
-    });
-    it('produces identical results with same seed', () => {
-      expect(explodingRoll(createSeededRng([5]))).toBe(explodingRoll(createSeededRng([5])));
-    });
   });
 
   describe('rollPercentile (#471, Core PDF p.23-24)', () => {

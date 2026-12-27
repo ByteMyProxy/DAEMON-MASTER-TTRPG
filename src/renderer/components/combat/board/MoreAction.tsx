@@ -115,7 +115,7 @@ function ShieldAction({ campaignId, encounter, status, actor, out, gm, used, bus
 const UNLOAD = ' ';
 
 /** The Reload Action (#522), and a round for an empty built-in gun (#553). */
-function ReloadAction({ campaignId, status, actor, weapons, weaponId, card, out, gm, used, busy, run }: MoreProps) {
+function ReloadAction({ status, actor, weapons, weaponId, card, out, gm, used, busy, run }: MoreProps) {
   const reloadWeapon = useInventoryStore((s) => s.reloadWeapon);
   const [chosen, setChosen] = useState('');
   const [picked, setPicked] = useState({ of: '', name: '' });

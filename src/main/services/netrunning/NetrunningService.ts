@@ -1,4 +1,4 @@
-import { GRAPPLE_ERRORS, GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
+import { GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { randomUUID } from 'crypto';

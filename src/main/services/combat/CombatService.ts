@@ -109,11 +109,11 @@ import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState }
 import { MAGAZINE_ERRORS, ammoName, isShell } from '../../../shared/data/magazine.js';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, type AreaMode } from '../../../shared/combat/fireModes.js';
 import { blastView, coverLeft, type Blast, type WaitingBlast } from '../../../shared/combat/blast.js';
-import { AIM_ERRORS, BROKEN_LEG, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
+import { AIM_ERRORS, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
 import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
-import { CLOSE_ERRORS, canHold, handsFree, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
+import { CLOSE_ERRORS, canHold, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
@@ -127,7 +127,7 @@ import {
 import { NO_CHIP_GEAR, type ChipGear } from '../../../shared/data/chipGear.js';
 import { attackBonusTerms } from '../../../shared/data/attackBonus.js';
 import { NO_ATTACK_GEAR, type AttackGear } from '../../../shared/data/attackGear.js';
-import { attackChipTerm, chipTerm, type SkillChipView } from '../../../shared/data/skillChip.js';
+import { attackChipTerm, chipTerm } from '../../../shared/data/skillChip.js';
 import { SKILL_BONUS_ERRORS, bonusesFor, skillBonusTerms, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { InventoryService } from '../inventory/InventoryService.js';
 import type { InventoryItem, OwnSurgeon } from '../inventory/InventoryService.js';
@@ -2196,11 +2196,15 @@ export class CombatService {
     campaignId: string,
     amount: number,
     location?: 'head' | 'body',
-    opts: { interposeShield?: boolean; attackKind?: AttackKind } = {},
+    opts: { interposeShield?: boolean; attackKind?: AttackKind; /** From a block in a chat message. */ byGm?: boolean } = {},
     rng?: RngFn,
   ): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
+    // #787: the app itself rolls the attack of the enemy whose Turn it is: the GM's hit would count twice. Asked right before the write.
+    const refuse = () => {
+      if (opts.byGm && ['attack', 'grab'].includes(this.encounters.enemyTurn(campaignId)?.intent.act ?? '')) throw new ConflictError(DAMAGE_ROUTE_ERRORS.ENEMY_TURN);
+    };
 
     if (opts.interposeShield === true) {
       // Core Rulebook p.723: the shield takes the entire attack to its HP; the character takes none.
@@ -2216,6 +2220,7 @@ export class CombatService {
       // #525: without an arm to hold it, a shield is in nobody's way
       if (body === null && this.inventoryService.shieldInHand(characterId!, this.getInjuries(state))?.in_hand === false) throw new ValidationError(DAMAGE_ROUTE_ERRORS.NO_SHIELD);
       const dmg = Math.max(0, Math.floor(safeNumber(amount)));
+      refuse();
       const shield = body !== null ? this.encounters.damageShield(campaignId, body, dmg) : this.inventoryService.damageEquippedShield(characterId!, dmg);
       const hpNow = this.getCharacterHp(state).current;
       return {
@@ -2240,6 +2245,7 @@ export class CombatService {
     await updateJson<WorldState>(
       wsPath,
       (state) => {
+        refuse();
         const hpBefore = this.getCharacterHp(state).current;
         const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
         result = {

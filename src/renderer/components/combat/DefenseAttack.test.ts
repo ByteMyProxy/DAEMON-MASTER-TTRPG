@@ -89,6 +89,17 @@ describe('a drone as the attacker', () => {
     expect(host.textContent).toContain(DEFENSE_ERRORS.NOT_READY);
   });
 
+  it('a refusal ends with the Turn, what was typed in stays', async () => {
+    useCombatStore.setState({ encounter: encounter(alone) });
+    await show(drone(), alone);
+    await type('drone-dv', '99');
+    await act(async () => { attackButton().click(); });
+    expect(host.textContent).toContain('DV must be a number');
+    await act(async () => { useCombatStore.setState({ encounter: { ...encounter(alone), turn_version: 1 } }); });
+    expect(host.textContent).not.toContain('DV must be a number');
+    expect(host.querySelector<HTMLInputElement>('#drone-dv')!.value).toBe('99');
+  });
+
   it('a weapon that hits an area is never aimed (#521, FAQ)', async () => {
     await show(drone({ weapons: [{ name: '[EXAMPLE] Rocket Tube with 2 Rockets', kind: 'ranged', ammo: 2, area: 'blast' }] }), alone);
     expect(host.textContent).toContain(AIM_ERRORS.AREA_ATTACK);

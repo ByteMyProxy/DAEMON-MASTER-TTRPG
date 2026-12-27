@@ -649,7 +649,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
 
 export function ChatPanel() {
   const { messages, streamingContent, isStreaming, error, lastCommittedId, loadHistory, sendMessage, updateFeedback, clearMessages } = useChatStore();
-  const { contexts: gmContexts, registerContext, unregisterContext } = useGMContextStore();
+  const { unregisterContext } = useGMContextStore();
   const { activeCampaign } = useCampaignStore();
   const coreSignal = useOnboardingStore((s) => s.signal);
   const pendingRoll = useDiceStore((s) => s.pendingRoll);

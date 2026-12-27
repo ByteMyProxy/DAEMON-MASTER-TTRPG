@@ -54,7 +54,7 @@ import { doclingBaseUrl } from './services/pdf/DoclingHttpConverter.js';
 import { endCarriedHang, loadDoclingHang } from './services/pdf/doclingHang.js';
 import { configureRegionAssist, runPhaseL } from './services/recovery/llmAssist/queue.js';
 import { runPhaseO } from './services/recovery/ocr/ocrPass.js';
-import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
+import { ValidationError, NotFoundError, AppError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
 import ragRoutes from './routes/rag.js';

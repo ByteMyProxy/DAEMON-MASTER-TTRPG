@@ -97,6 +97,9 @@ const oneOf = <T extends string>(v: unknown, list: readonly T[]): T | undefined 
 const idOf = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' && v.length <= 100 ? v : undefined);
 const wholeIn = (v: unknown, lo: number, hi: number): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : undefined);
 
+/** Of a name in the prompt. */
+export const ENEMY_NAME_MAX = 100;
+
 /** Text of the model as the player reads it: one paragraph of plain text, no tag and no fence. */
 export function plainLine(raw: unknown, max: number): string {
   if (typeof raw !== 'string') return '';
@@ -252,9 +255,10 @@ export function readIntent(raw: unknown, letters: ReadonlyMap<string, string>, o
   if (kind === 'brawling' || kind === 'martial_arts') return withLine({ act, target: id, kind, area, attacks: twice ? 2 : 1 });
 
   const named = ownValue(o, 'weapon');
-  const key = typeof named === 'string' ? named.trim().toLowerCase() : '';
+  const listed = (name: string): string => plainLine(name, ENEMY_NAME_MAX).toLowerCase(); // as the GM has read it
+  const key = plainLine(named, ENEMY_NAME_MAX * 3).toLowerCase();
   // The name as listed, or with the note that stood behind it; left out, the only weapon there is. Another name would not fit the line.
-  const weapon = list.find((w) => w.name.toLowerCase() === key) ?? list.find((w) => key.startsWith(`${w.name.toLowerCase()} (`)) ?? (list.length === 1 && key === '' ? list[0] : undefined);
+  const weapon = list.find((w) => listed(w.name) === key) ?? list.find((w) => key.startsWith(`${listed(w.name)} (`)) ?? (list.length === 1 && key === '' ? list[0] : undefined);
   if (!weapon) return ENEMY_TURN_ERRORS.NOT_POSSIBLE;
   const burst = ownValue(o, 'burst') === true && weapon.burst !== undefined && !isAimed(area);
   const rest = { act, target: id, kind, weapon: weapon.name, area, attacks: twice && !burst && weapon.rof === 2 ? 2 as const : 1 as const, ...(burst ? { burst: true as const } : {}) };

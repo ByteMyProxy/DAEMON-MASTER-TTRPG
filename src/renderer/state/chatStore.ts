@@ -28,7 +28,7 @@ interface ChatState {
 /** Counts the messages sent: an older reply that is still streaming never ends the wait for a newer one (#742). */
 let newestSend = 0;
 
-export const useChatStore = create<ChatState>((set, get) => ({
+export const useChatStore = create<ChatState>((set) => ({
   messages: [],
   streamingContent: '',
   isStreaming: false,

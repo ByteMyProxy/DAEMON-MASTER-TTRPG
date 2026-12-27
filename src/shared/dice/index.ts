@@ -130,9 +130,3 @@ export function isCriticalSuccess(d10Roll: number): boolean {
 export function isCriticalFail(d10Roll: number): boolean {
   return d10Roll === 1;
 }
-
-// CPR: explodingRoll returns a single d10. One extra roll on natural 10, no further chaining.
-// rollPool inlines this; explodingRoll is kept for external callers.
-export function explodingRoll(rng: RngFn = defaultRng): number {
-  return rollD10(rng);
-}

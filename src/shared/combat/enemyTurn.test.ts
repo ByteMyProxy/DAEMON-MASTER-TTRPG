@@ -67,6 +67,8 @@ describe('the answer of the GM', () => {
     expect(read(SHOT)).toEqual({ act: 'attack', target: 'B', kind: 'ranged', weapon: '[EXAMPLE] Pistol', distance: 10, area: 'body', attacks: 1, line: 'X aims at you.' });
     expect(read({ ...SHOT, attacks: 2, damage: 90, hit: true, target_hp: 0 })).toEqual({ act: 'attack', target: 'B', kind: 'ranged', weapon: '[EXAMPLE] Pistol', distance: 10, area: 'body', attacks: 2, line: 'X aims at you.' });
     expect(read({ ...SHOT, weapon: '[EXAMPLE] Pistol (to 50 m/yds, twice)' })).toMatchObject({ weapon: '[EXAMPLE] Pistol' });
+    const odd = { ...ARMS[0], name: '[EXAMPLE]  Odd™\nPistol' }; // read as `[EXAMPLE] OddTM Pistol` in the prompt
+    expect(readIntent({ ...SHOT, weapon: plainLine(odd.name, 100) }, LETTERS, enemyOptions(view('X'), [view('B')], [odd], known), 'X')).toMatchObject({ weapon: odd.name });
     expect(read({ act: 'attack', target: 'A', kind: 'melee', line: 'X stabs.' })).toMatchObject({ weapon: '[EXAMPLE] Knife' });
     expect(read({ act: 'attack', target: 'A', kind: 'melee', weapon: 'Axe', line: 'X hacks.' })).toBe(ENEMY_TURN_ERRORS.NOT_POSSIBLE);
     expect(read({ act: 'attack', target: 'a', kind: 'brawling', attacks: 2, line: 'X swings.' })).toMatchObject({ kind: 'brawling', attacks: 2 });
