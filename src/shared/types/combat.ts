@@ -290,6 +290,8 @@ export interface EncounterView {
   ambush: AmbushState | null;
   /** #787: the Turn the GM plays for the active NPC, step by step; null: played by hand, or not begun. */
   enemy_turn: EnemyTurnView | null;
+  /** #789: this Turn can be taken back to its beginning. */
+  undo: boolean;
 }
 
 /** #528: `POST .../ambush`: everybody's own roll. An Unconscious victim has none and notices nothing. */

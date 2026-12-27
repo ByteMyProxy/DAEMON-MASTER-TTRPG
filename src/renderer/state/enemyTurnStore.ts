@@ -26,6 +26,8 @@ interface EnemyTurnState {
   playByHand: (campaignId: string) => Promise<void>;
   /** This Turn is the one now: who was played by hand in an earlier one is not who acts any more. */
   moveOn: (key: string) => void;
+  /** #789: the Turn was undone: it has not begun, and nobody plays it by hand yet. */
+  startOver: () => void;
 }
 
 const IDLE = { of: '', busy: null, error: null, byHand: '' } as const;
@@ -148,6 +150,12 @@ export const useEnemyTurnStore = create<EnemyTurnState>((set, get) => {
       if (!hand || hand.key === key) return;
       if (board().actorId === hand.id) board().setActor('');
       hand = null;
+    },
+
+    startOver: () => {
+      asking = null;
+      set(IDLE);
+      get().moveOn('');
     },
   };
 });

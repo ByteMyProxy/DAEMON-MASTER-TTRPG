@@ -538,7 +538,7 @@ router.post('/encounter/:campaignId/combatants', async (req: Request, res: Respo
   try {
     const svc = (req as ServiceRequest).services;
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
-    res.status(201).json({ combatant: svc.encounterService.addNpc(campaignId, req.body) });
+    res.status(201).json({ combatant: await svc.netrunningService.withTurn(campaignId, () => svc.encounterService.addNpc(campaignId, req.body)) });
   } catch (error) { next(error); }
 });
 
@@ -732,6 +732,21 @@ for (const step of ['react', 'story', 'stop'] as const) router.post(`/encounter/
     const shot = validateOneOf(ownValue(body, 'shot'), [1, 2] as const, ENEMY_TURN_ERRORS.SHOT);
     const reaction = validateOneOf(ownValue(body, 'reaction'), ENEMY_REACTIONS, ENEMY_TURN_ERRORS.REACTION);
     res.json(await svc.enemyTurnService.react(campaignId, { id, shot, reaction }));
+  } catch (error) { next(error); }
+});
+
+// #789: back to the beginning of the Turn that is going on.
+router.post('/encounter/:campaignId/undo', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const body = asObject(req.body);
+    const activeId = validateUuidField(ownValue(body, 'expected_active_id'), 'expected_active_id');
+    const version = readExpectedVersion(ownValue(body, 'expected_version'));
+    const sessionId = ownValue(body, 'session_id');
+    if (sessionId !== undefined) await requireOwnSession(req, campaignId, sessionId);
+    const message = await svc.turnUndoService.undo(campaignId, { activeId, version }, sessionId as string | undefined);
+    res.json({ encounter: await svc.combatService.getEncounterView(campaignId), ...(message ? { message } : {}) });
   } catch (error) { next(error); }
 });
 

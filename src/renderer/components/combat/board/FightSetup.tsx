@@ -31,7 +31,7 @@ export function FightSetup({ campaignId, name, encounter }: { campaignId: string
     const rolled = useCombatStore.getState().encounter?.combatants.find((c) => c.kind === 'player');
     if (rolled && rolled.initiative !== null) {
       const terms = formatModifiers(rolled.initiative_roll?.applied_modifiers ?? []);
-      addLogEntry(`Initiative: ${name.slice(0, 100)} rolled ${rolled.initiative}${terms ? ` (${terms})` : ''}`, campaignId, undefined, encounter?.id);
+      addLogEntry(`Initiative: ${name.slice(0, 100)} rolled ${rolled.initiative}${terms ? ` (${terms})` : ''}`, campaignId, undefined, encounter?.id, '');
     }
   };
 

@@ -215,7 +215,7 @@ describe('Game API encounter routes (#272)', () => {
     const src = fs.readFileSync(path.resolve('./src/main/server.ts'), 'utf-8');
     const patchAt = src.indexOf("app.patch('/api/game/*', writeRateLimit);");
     const deleteAt = src.indexOf("app.delete('/api/game/*', writeRateLimit);");
-    const routerAt = src.indexOf("app.use('/api/game', gameRoutes);");
+    const routerAt = src.indexOf("app.use('/api/game', turnDice('game'), gameRoutes);");
     expect(patchAt).toBeGreaterThan(-1);
     expect(deleteAt).toBeGreaterThan(-1);
     expect(patchAt).toBeLessThan(routerAt);

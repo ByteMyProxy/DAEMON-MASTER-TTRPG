@@ -113,8 +113,8 @@ export class EnemyTurnService {
           this.encounters.setEnemyTurn(campaignId, { ...turn, step: 'told' });
         })();
       }
-      const record = this.encounters.enemyTurn(campaignId);
-      const message = sessionId === undefined ? undefined : this.say(campaignId, sessionId, intent.line);
+      const record = this.encounters.enemyTurn(campaignId); // none: the Turn was taken back meanwhile (#789)
+      const message = sessionId === undefined || !record ? undefined : this.say(campaignId, sessionId, intent.line);
       if (record && message) this.encounters.setEnemyTurn(campaignId, { ...record, message: message.id });
       return this.answer(campaignId, message);
     }, gone);

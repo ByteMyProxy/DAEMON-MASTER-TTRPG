@@ -54,6 +54,8 @@ import type { SpeedwareView } from '../../../shared/data/speedware.js';
 import { CombatService, type AreaOutcome, type AreaTarget, type TrapOutcome } from '../combat/CombatService.js';
 import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
 import { EncounterService } from '../combat/EncounterService.js';
+import { TurnUndoService } from '../combat/TurnUndoService.js';
+import { asOpponent, aside, underWay } from '../../utils/turnDice.js';
 import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { notYet } from '../../../shared/combat/ambush.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
@@ -337,6 +339,7 @@ export class NetrunningService {
   private gameDataService: GameDataService;
   private dataDir: string;
   private combatService: CombatService;
+  private readonly undo: TurnUndoService;
   private meatActions = new Map<string, Promise<void>>();
 
   constructor(
@@ -354,6 +357,7 @@ export class NetrunningService {
     this.gameDataService = gameDataService;
     this.dataDir = dataDir;
     this.combatService = combatService;
+    this.undo = new TurnUndoService(db, dataDir);
   }
 
   /** An amount every damage function takes: an integer 0-1000; a stored effect may hold anything. */
@@ -861,7 +865,10 @@ export class NetrunningService {
       ...dressed.get(level), level, floor_type, dv, ice: (ice ?? []).map((type) => ({ type })),
     })));
 
-    if (name) await this.saveArchitecture(campaignId, name, floors, { ...(archMeta ? { arch_meta: archMeta } : {}), difficulty });
+    const done = underWay(campaignId.toLowerCase()); // #789: from here on, not while the model thinks
+    try {
+      if (name) await this.saveArchitecture(campaignId, name, floors, { ...(archMeta ? { arch_meta: archMeta } : {}), difficulty });
+    } finally { done(); }
     return floors;
   }
 
@@ -946,7 +953,12 @@ Every File and Control Node needs a reason to exist in this place.`;
    * notes, dive logs and known Passwords written at the same time cannot undo each other (#573). `name` is validated.
    */
   private async editArchitecture(campaignId: string, name: string, edit: (old: ArchitectureFile | null) => ArchitectureFile): Promise<void> {
-    await updateJson<unknown>(this.getArchitecturePath(campaignId, name), (raw) => edit(this.readArchitecture(raw)), null, this.dataDir);
+    const file = this.getArchitecturePath(campaignId, name);
+    await updateJson<unknown>(file, (raw) => {
+      const next = edit(this.readArchitecture(raw));
+      this.undo.keepFile(campaignId, file); // #789
+      return next;
+    }, null, this.dataDir);
   }
 
   async loadArchitectureFile(campaignId: string, name: string): Promise<ArchitectureFile | null> {
@@ -1062,6 +1074,10 @@ Every File and Control Node needs a reason to exist in this place.`;
    * `again`: ids slid past earlier, met for the second time.
    */
   private arrive(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn, again: readonly (string | undefined)[] = []): NetrunState {
+    return aside('met', () => this.meetAll(campaignId, state, netrun, rng, again)); // #789: a move is free, so it takes no die from an Action
+  }
+
+  private meetAll(campaignId: string, state: WorldState, netrun: NetrunState, rng: RngFn | undefined, again: readonly (string | undefined)[]): NetrunState {
     let next = this.meetDemons(netrun);
     for (const ice of netrun.floors[netrun.current_floor]?.ice ?? []) {
       if (ice.status !== 'active' || !next.active || (ice.met !== undefined && !again.includes(ice.id))) continue;
@@ -1282,9 +1298,12 @@ Every File and Control Node needs a reason to exist in this place.`;
   private leaveUnsafely(campaignId: string, state: WorldState, netrun: NetrunState, rng?: RngFn, thrownOutBy?: string): NetrunState {
     this.keepAction(campaignId, state, netrun);
     let next: NetrunState = { ...netrun, ...this.ended(campaignId), encounter_log: [...netrun.encounter_log, 'Jacked out (unsafe).', ...stillBurning(netrun)] };
-    for (const ice of encounteredIce(netrun.floors)) {
-      if (ice.id !== thrownOutBy) next = this.landHit(campaignId, state, next, ice, next.turn_number + 1, 'UNSAFE JACK OUT', rng);
-    }
+    // No Action, so with dice of its own (#789)
+    aside('exit', () => {
+      for (const ice of encounteredIce(netrun.floors)) {
+        if (ice.id !== thrownOutBy) next = this.landHit(campaignId, state, next, ice, next.turn_number + 1, 'UNSAFE JACK OUT', rng);
+      }
+    });
     return next;
   }
 
@@ -1470,9 +1489,9 @@ Every File and Control Node needs a reason to exist in this place.`;
       const modifier = sumModifiers(terms);
       const roll = rollPool(0, run.interface_rank, modifier, rng);
       const prey = enemy && program && !effect ? programOf(enemy, this.program)! : undefined;
-      const iceRoll = prey ? this.program(prey.name)!.stats!.def! + rollD10(rng)
+      const iceRoll = asOpponent(foe.id, () => (prey ? this.program(prey.name)!.stats!.def! + rollD10(rng)
         : isRunner(foe) ? this.runnerRoll(campaignId, foe, 0, rng)
-        : (isDemon(foe) ? foe.interface : foe.def) + rollD10(rng);
+        : (isDemon(foe) ? foe.interface : foe.def) + rollD10(rng)));
       const success = roll.total > iceRoll;
       const damage = success && !effect ? rollDice(dice.count, dice.sides, rng).total : undefined;
       const line = `${program ? 'ATTACK' : 'ZAP'}: You ${roll.total}${program ? ` (${program.name}${flak ? `, ATK 0: ${flak.name}` : ''})` : ''} vs ${foe.name}${prey ? `'s ${prey.name}` : ''} ${
@@ -1657,7 +1676,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       ];
       const modifier = sumModifiers(terms);
       const roll = rollPool(0, run.interface_rank, modifier, rng);
-      const iceRoll = ice.per + rollD10(rng);
+      const iceRoll = asOpponent(ice.id, () => ice.per + rollD10(rng));
       const success = roll.total > iceRoll;
       const log = `SLIDE: You ${roll.total}${penalty > 0 ? ` (Slide penalty -${penalty})` : ''} vs ${ice.name} PER ${iceRoll} — ${success ? `ESCAPED to floor ${run.floors[target].level}` : 'CAUGHT'}`;
       result = { success, log, iceRoll, playerTotal: roll.total, roll: { ...roll, modifier, applied_modifiers: terms } };
@@ -1807,7 +1826,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     if (run?.active && run.architecture_name === name) throw new ConflictError(NETRUN_ERRORS.DELETE_IN_RUN);
     const archPath = this.getArchitecturePath(campaignId, name);
     try {
-      await removeJson(archPath, this.dataDir);
+      await removeJson(archPath, this.dataDir, () => { this.undo.keepFile(campaignId, archPath); }); // #789
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         throw new NotFoundError('Architecture');
@@ -1932,22 +1951,29 @@ Every File and Control Node needs a reason to exist in this place.`;
   ): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
     let updated: NetrunState | undefined;
+    let newTurn = false;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       // SQLite too: a hit can take a program out of the inventory
       (stored) => this.db.getDatabase().transaction(() => {
+        const turn = this.undo.now(campaignId);
         const state = { ...stored };
         this.keepDefenses(campaignId, state);
         state.netrun_state = step(this.withRows(campaignId, this.getNetrun(state)), state);
         this.settleDefenses(campaignId, state, rng);
         updated = state.netrun_state;
-        return this.validateAndWrite(state);
+        const next = this.validateAndWrite(state);
+        newTurn = this.undo.follow(campaignId, turn, next); // #789
+        return next;
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
     );
     if (!updated) throw new Error('Failed to update netrun state');
-    if (!updated.active) await this.finalizeDiveLog(campaignId, updated, outcome);
+    if (!updated.active) {
+      await this.finalizeDiveLog(campaignId, updated, outcome);
+      if (newTurn) await this.undo.keepAgain(campaignId);
+    }
     return updated;
   }
 
@@ -2569,21 +2595,30 @@ Every File and Control Node needs a reason to exist in this place.`;
   /** One write of the world state, with or without a run. `step` changes `state` and says whether it did; nothing changed is not checked. */
   private async changeWorld(campaignId: string, step: (state: WorldState) => boolean, rng?: RngFn): Promise<void> {
     let left: NetrunState | undefined;
+    let newTurn = false;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (stored) => this.db.getDatabase().transaction(() => {
+        const turn = this.undo.now(campaignId);
+        const written = (next: WorldState): WorldState => {
+          newTurn = this.undo.follow(campaignId, turn, next); // #789
+          return next;
+        };
         const inRun = stored.netrun_state?.active === true;
         const state = inRun ? { ...stored, netrun_state: this.getNetrun(stored) } : { ...stored };
         const kept = this.keepDefenses(campaignId, state);
         const changed = step(state);
-        if (!this.settleDefenses(campaignId, state, rng) && !changed && !kept) return stored;
+        if (!this.settleDefenses(campaignId, state, rng) && !changed && !kept) return written(stored);
         if (inRun && !state.netrun_state?.active) left = state.netrun_state;
-        return this.validateAndWrite(state);
+        return written(this.validateAndWrite(state));
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
     );
-    if (left) await this.finalizeDiveLog(campaignId, left, 'unsafe');
+    if (left) {
+      await this.finalizeDiveLog(campaignId, left, 'unsafe');
+      if (newTurn) await this.undo.keepAgain(campaignId);
+    }
   }
 
   // ── #581 Defenses ────────────────────────────────────────────────────────
@@ -2669,6 +2704,10 @@ Every File and Control Node needs a reason to exist in this place.`;
    * change more, so it goes on until nothing moves. True when it changed `state`.
    */
   private settleDefenses(campaignId: string, state: WorldState, rng?: RngFn): boolean {
+    return aside('defenses', () => this.settleAll(campaignId, state, rng));
+  }
+
+  private settleAll(campaignId: string, state: WorldState, rng?: RngFn): boolean {
     let changed = this.combatService.expireInjuries(campaignId, state);
     if (this.combatService.settleSpeedware(campaignId, state)) changed = true;
     if (this.combatService.settleShorted(campaignId, state)) changed = true;
@@ -3697,14 +3736,15 @@ Every File and Control Node needs a reason to exist in this place.`;
     };
     const dv = Math.max(...locks().map((row) => readHardware(programOf(row)).lockDv ?? 0));
     const skill = await this.combatService.playerSkillLevel(campaignId, LOCK_SKILL);
-    // Rolled before the write; a refusal inside it throws the roll away unseen
-    const roll = await this.combatService.characterRoll(campaignId, { statName: 'TECH', skillName: LOCK_SKILL, skill, dv, terms: [] }, rng);
+    const check = await this.combatService.ownRoll(campaignId, { statName: 'TECH', skillName: LOCK_SKILL, skill, dv, terms: [] }, rng);
+    let roll!: SkillRollResponse;
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
         if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.UNLOCK_IN_RUN);
         const found = locks();
         const mark = this.takeOwnMeatAction(campaignId, state);
+        roll = check([]); // after every refusal, so none uses up a die of the Turn (#789)
         if (roll.success) for (const row of found) this.placeRow(characterId, row.id, 1, deckData(row.item_data, { installed_on: deckId, locked_to: characterId }));
         return this.validateAndWrite({ ...state, ...mark });
       })(),

@@ -7,7 +7,7 @@ import type { DatabaseService } from '../database/sqlite.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import type { RAGSearchService } from '../rag/RAGSearchService.js';
 import type { SessionManager } from '../campaign/SessionManager.js';
-import { GM_REPLY_SQL } from './gmReply.js';
+import { GM_REPLY_SQL, KEPT_SQL } from './gmReply.js';
 import type { ChatMessage, MessageMetadata, MessageFeedback } from '../../../shared/types/chat.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -91,20 +91,21 @@ export class ChatService {
     return { id, campaign_id: campaignId, session_id: sessionId, role, content, metadata, feedback, created_at };
   }
 
-  /** #787: the text of a message the app wrote itself; null when it is gone. */
+  /** #787: the text of a message the app wrote itself; null when it is gone, or taken back with its Turn (#789). */
   editMessage(campaignId: string, id: string, content: string): ChatMessage | null {
     const db = this.db.getDatabase();
-    const row = db.prepare('UPDATE messages SET content = ? WHERE id = ? AND campaign_id = ? RETURNING session_id, metadata_json, created_at')
+    const row = db.prepare(`UPDATE messages SET content = ? WHERE id = ? AND campaign_id = ? AND ${KEPT_SQL} RETURNING session_id, metadata_json, created_at`)
       .get(content, id, campaignId) as { session_id: string; metadata_json: string | null; created_at: string } | undefined;
     return row ? { id, campaign_id: campaignId, session_id: row.session_id, role: 'assistant', content, metadata: row.metadata_json ? JSON.parse(row.metadata_json) as MessageMetadata : undefined, created_at: row.created_at } : null;
   }
 
-  getHistory(campaignId: string, sessionId: string, limit: number = HISTORY_LIMIT): ChatMessage[] {
+  /** The newest messages of a session. Without what was taken back with its Turn (#789), unless `undone` asks for it (the chat window). */
+  getHistory(campaignId: string, sessionId: string, limit: number = HISTORY_LIMIT, undone = false): ChatMessage[] {
     const db = this.db.getDatabase();
     const rows = db.prepare(`
       SELECT id, campaign_id, session_id, role, content, metadata_json, feedback_json, created_at
       FROM messages
-      WHERE campaign_id = ? AND session_id = ?
+      WHERE campaign_id = ? AND session_id = ?${undone ? '' : ` AND ${KEPT_SQL}`}
       ORDER BY created_at DESC
       LIMIT ?
     `).all(campaignId, sessionId, limit) as Array<{

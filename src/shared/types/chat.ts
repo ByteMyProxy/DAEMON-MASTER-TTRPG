@@ -16,6 +16,10 @@ export interface ChatMessage {
 export interface MessageMetadata {
   /** #787: the app had the GM tell an enemy's Turn. The first key, so the database finds it (`GM_REPLY_SQL`). */
   enemy_turn?: true;
+  /** #789: its Turn was taken back, so it did not happen. The first key, and the only one a player's message has. */
+  undone?: true;
+  /** #789: the notice of an undo. The first key. */
+  undo?: true;
   retrieval: {
     query: string;
     chunks: Array<{ source_id: string; chunk_id: string; content: string; score: number }>;

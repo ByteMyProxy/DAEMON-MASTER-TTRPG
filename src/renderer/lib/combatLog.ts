@@ -3,7 +3,7 @@ import type { AreaAttackResult, CombatResult, SuppressionResult } from '@shared/
 import type { CombatActionResult } from '@/state/combatStore';
 import { damageSummary } from '@/lib/damageText';
 
-export interface LogLine { text: string; /** Null: before Initiative, or no fight. */ round: number | null; tag?: string }
+export interface LogLine { text: string; /** Null: before Initiative, or no fight. */ round: number | null; tag?: string; /** #789: the Turn it was written in (`turnKey`); an undo takes its lines. */ turn?: string }
 
 export const LOG_MAX = 100;
 export const KEY = 'daemon-combat-log';
@@ -70,11 +70,12 @@ function readAll(): { fight: string; lines: LogLine[] }[] {
 }
 
 /** Another version of the app, or somebody's own hand, may have written it. */
-function readLine(raw: { text?: unknown; round?: unknown; tag?: unknown } | null): LogLine[] {
+function readLine(raw: { text?: unknown; round?: unknown; tag?: unknown; turn?: unknown } | null): LogLine[] {
   if (typeof raw?.text !== 'string') return [];
   return [{
     text: raw.text.slice(0, TEXT_MAX), round: Number.isInteger(raw.round) ? raw.round as number : null,
     ...(typeof raw.tag === 'string' ? { tag: raw.tag.slice(0, TAG_MAX) } : {}),
+    ...(typeof raw.turn === 'string' ? { turn: raw.turn.slice(0, 120) } : {}),
   }];
 }
 

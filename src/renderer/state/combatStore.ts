@@ -6,6 +6,7 @@ import type {
   TreatInjuryResult, RestResult, StabilizeResult, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
 import { conditionLine } from '@/lib/grapple';
+import { turnKey } from '@/lib/enemyTurn';
 import { KEY as LOG_KEY, LOG_MAX, readLog, resultTag, writeLog, type LogLine } from '@/lib/combatLog';
 import { initiativeRef } from '@shared/combat/rules';
 import { timedPenaltyLines } from '@shared/combat/timedPenalties';
@@ -176,7 +177,9 @@ interface CombatState {
   /** With the campaign it belongs to, a result or a line that comes after the player left that campaign is dropped. */
   setLastResult: (result: CombatActionResult | null, logEntry: string, campaignId?: string, fight?: string) => void;
   /** `fight`: the encounter it happened in; an answer that comes after the next one began is dropped. */
-  addLogEntry: (entry: string, campaignId?: string, tag?: string, fight?: string | null) => void;
+  addLogEntry: (entry: string, campaignId?: string, tag?: string, fight?: string | null, /** '' when it is no part of the Turn it is written in. */ turn?: string) => void;
+  /** #789: the lines of a Turn that was undone go, and one says so. */
+  takeBack: (turn: string, entry: string) => void;
   markLastOld: () => void;
   setActor: (id: string) => void;
   setTarget: (id: string) => void;
@@ -288,12 +291,17 @@ export const useCombatStore = create<CombatState>((set, get) => {
     get().addLogEntry(logEntry, campaignId, resultTag(result), fight);
   },
 
-  addLogEntry: (text, campaignId, tag, fight) => {
+  addLogEntry: (text, campaignId, tag, fight, turn = turnKey(get().encounter)) => {
     if (gone(campaignId, fight)) return;
     const { combatLog, encounter, logFor } = get();
-    const lines = [{ text, round: encounter?.round ?? null, ...(tag ? { tag } : {}) }, ...combatLog].slice(0, LOG_MAX);
+    const lines = [{ text, round: encounter?.round ?? null, ...(tag ? { tag } : {}), ...(turn ? { turn } : {}) }, ...combatLog].slice(0, LOG_MAX);
     set({ combatLog: lines });
     if (logFor !== null) writeLog(logFor, lines);
+  },
+
+  takeBack: (turn, entry) => {
+    set((s) => ({ last: null, combatLog: s.combatLog.filter((l) => l.turn !== turn) }));
+    get().addLogEntry(entry, undefined, undefined, undefined, '');
   },
 
   markLastOld: () => { if (get().last?.old === false) set((s) => ({ last: s.last && { ...s.last, old: true } })); },

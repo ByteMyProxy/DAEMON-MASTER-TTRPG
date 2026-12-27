@@ -9,6 +9,8 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { ChatService } from '../services/chat/ChatService.js';
 import { GM_REPLY_SQL } from '../services/chat/gmReply.js';
+import { gmWrites } from '../services/combat/TurnUndoService.js';
+import { untilAnswered } from '../utils/turnDice.js';
 import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
 import { cachedCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
 import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
@@ -259,6 +261,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       }
     }
 
+    untilAnswered(res, gmWrites(campaignId)); // #789: no undo between this message and its answer
     svc.chatService.persistMessage(campaignId, sessionId, 'player', content);
 
     const history = svc.chatService.getHistory(campaignId, sessionId);
@@ -677,7 +680,7 @@ router.get('/:campaignId/messages', async (req: Request, res: Response, next: Ne
     }
     if (!isValidUUID(sessionId)) throw new ValidationError('Invalid session ID format');
 
-    const messages = svc.chatService.getHistory(req.params.campaignId, sessionId);
+    const messages = svc.chatService.getHistory(req.params.campaignId, sessionId, undefined, true);
     res.json({ messages });
   } catch (error) {
     next(error);
