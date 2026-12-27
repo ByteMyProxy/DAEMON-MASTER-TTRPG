@@ -17,6 +17,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { useCombatStore } from '@/state/combatStore';
 import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
+import { FIRE_ERRORS } from '@shared/combat/fireModes';
 import { AIM_ERRORS } from '@shared/combat/aimedShot';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
 import type { Campaign } from '@shared/types/campaign';
@@ -88,7 +89,7 @@ describe('a drone as the attacker', () => {
   });
 
   it('a weapon that hits an area is never aimed (#521, FAQ)', async () => {
-    await show(drone({ weapons: [{ name: '[EXAMPLE] Rocket Tube with 2 Rockets', kind: 'ranged', ammo: 2 }] }), alone);
+    await show(drone({ weapons: [{ name: '[EXAMPLE] Rocket Tube with 2 Rockets', kind: 'ranged', ammo: 2, area: 'blast' }] }), alone);
     expect(host.textContent).toContain(AIM_ERRORS.AREA_ATTACK);
     await show(drone(), alone);
     expect(host.textContent).not.toContain(AIM_ERRORS.AREA_ATTACK);
@@ -128,6 +129,63 @@ it('a drone dodges as whoever runs it', () => {
   expect(targetDodges(YOU, all, [])).toBe(true);
 });
 
+describe('a weapon that hits an area (#773)', () => {
+  const LAUNCHER = { name: '[EXAMPLE] Rocket Tube with 2 Rockets', kind: 'ranged' as const, ammo: 2, area: 'blast' as const };
+  const TORCH = { name: '[EXAMPLE] Torch', kind: 'ranged' as const, area: 'shell' as const };
+  const box = (name: string) => [...host.querySelectorAll('label')].find((l) => l.textContent?.startsWith(`[EXAMPLE] ${name}`))!.querySelector('button')!;
+  const press = (el: HTMLElement) => act(async () => { el.click(); });
+  const answer = (area: 'blast' | 'shell') => ({ result: {
+    area, attacker_id: 'walker', attack: { hit: true, dv: 13, rollResult: 16, critical: false }, damage_rolls: [4, 4],
+    targets: [{ target_id: 'guard', target_kind: 'npc', name: '[EXAMPLE] guard', hp_before: 20, hp_after: 12, death_save_required: false, ignited: 4, damage: { kind: 'attack', raw_damage: 8, armor_sp: 0, penetrating_damage: 8 } }],
+  }, state: null, defenses: [drone({ ready: undefined })] });
+
+  it('a blast asks for the DV of the square and who is there, itself included, with their cover', async () => {
+    await show(drone({ weapons: [LAUNCHER] }), alone);
+    expect(host.querySelector('#drone-target-label')).toBeNull();
+    expect(host.querySelector('#drone-location-label')).toBeNull();
+    await press(box('walker'));
+    await press(box('guard'));
+    await act(async () => {
+      const input = host.querySelector<HTMLInputElement>('[aria-label="HP of the cover of [EXAMPLE] guard"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '10');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press(attackButton());
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('between 1 and 30');
+    await type('drone-dv', '13');
+    api.post.mockResolvedValue(answer('blast'));
+    await press(attackButton());
+    expect(api.post.mock.calls).toEqual([['/api/game/defense-attack', {
+      campaign_id: CAMPAIGN, combatant_id: 'walker', weapon: LAUNCHER.name, location: 'body', dv: 13, targets: [{ id: 'walker', dodge: false }, { id: 'guard', dodge: false, cover_hp: 10 }],
+    }]]);
+    expect(host.textContent).toContain('On fire: 4 straight to HP');
+    expect(logged.mock.calls[0][1]).toContain('[EXAMPLE] walker');
+    expect(logged.mock.calls[0][1]).toContain('HP 20 → 12');
+  });
+
+  it('shells have their own DV and need somebody in front, never the Defense itself', async () => {
+    await show(drone({ weapons: [TORCH] }), alone);
+    expect(host.querySelector('#drone-dv')).toBeNull();
+    expect(host.textContent).not.toContain('behind cover');
+    expect(host.textContent).toContain('Say who is in front of it');
+    expect(attackButton().disabled).toBe(true);
+    await press(box('guard'));
+    api.post.mockResolvedValue(answer('shell'));
+    await press(attackButton());
+    expect(api.post.mock.calls[0][1]).toEqual({ campaign_id: CAMPAIGN, combatant_id: 'walker', weapon: TORCH.name, location: 'body', targets: [{ id: 'guard', dodge: false }] });
+  });
+
+  it('no second blast before the first has gone off', async () => {
+    const waits = { ...encounter(alone), blast: { id: 'b', attacker_id: 'walker', by: 'x', weapon: 'y', total: 5, dv: 13 } } as unknown as EncounterView;
+    act(() => { useCombatStore.setState({ encounter: waits }); });
+    await show(drone({ weapons: [LAUNCHER] }), alone);
+    expect([attackButton().disabled, host.textContent!.includes(FIRE_ERRORS.BLAST_WAITS)]).toEqual([true, true]);
+    await show(drone({ weapons: [TORCH] }), alone);
+    expect(host.textContent).not.toContain(FIRE_ERRORS.BLAST_WAITS);
+    act(() => { useCombatStore.setState({ encounter: null }); });
+  });
+});
+
 describe('a fixed weapon (#583)', () => {
   const gun = (over: Partial<DefenseView> = {}) => drone({ kind: 'emplaced', controller: 'nobody', ready: 'nobody', ...over });
   it('nobody controls it: its own Combat Number, at the player first', async () => {
@@ -154,4 +212,10 @@ it('the lines of the log', () => {
   expect(resistText({})).toBeNull();
   expect(resistText({ resist: { dv: 13, skill: 'Grit', dice: { count: 2, sides: 6 } } })).toBe('Grit DV 13, or 2d6 straight to HP: the GM settles it');
   expect(resistText({ resist: { dv: 13, skill: 'Grit', dice: { count: 2, sides: 6 }, total: 15, passed: true } })).toContain('resisted');
+  // #773: injuries for a minute in place of damage
+  const tears = { dv: 13, skill: 'Grit', injuries: ['Blurred Sight'], eyes: true as const };
+  expect(resistText({ target_kind: 'npc', resist: { ...tears, total: 9, passed: false } })).toBe('Grit: 9 vs DV 13 — Blurred Sight for a minute (not with two cybereyes)');
+  expect(resistText({ target_kind: 'player', resist: { ...tears, total: 9, passed: false } })).toBe('Grit: 9 vs DV 13 — Blurred Sight for a minute');
+  expect(resistText({ target_kind: 'npc', resist: tears })).toBe('Grit DV 13, or Blurred Sight for a minute (not with two cybereyes): the GM settles it');
+  expect(resistText({ target_kind: 'player', resist: { ...tears, immune: true } })).toBe('Both eyes are cyberware: it does nothing');
 });

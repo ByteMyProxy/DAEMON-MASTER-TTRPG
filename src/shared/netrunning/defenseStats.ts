@@ -5,6 +5,8 @@
 import { readAmmoEffect, readResist, type AmmoEffect, type ResistedDamage } from '../combat/ammoEffects.js';
 import type { MELEE_CLASSES } from '../data/catalogGuards.js';
 import { weaponRowFacts } from '../combat/derivedStats.js';
+import { isAreaWeapon } from '../combat/aimedShot.js';
+import { SHELL } from '../combat/fireModes.js';
 import { meaningNameKey, type Ammunition, type NetArchitectureRow, type NetDefenseRow, type Weapon } from '../types/gamedata.js';
 
 export const isDefenseRow = (r: NetArchitectureRow): r is NetDefenseRow => r.kind === 'active' || r.kind === 'emplaced' || r.kind === 'environmental';
@@ -122,6 +124,8 @@ export interface DefenseArm {
   rounds?: number;
   ammo?: string;
   effect: AmmoEffect;
+  /** #773: it hits everybody in an area, not one target (Core PDF p.175). */
+  area?: 'shell' | 'blast';
   problem?: string;
 }
 
@@ -131,7 +135,18 @@ export const ARM_PROBLEMS = {
 } as const;
 
 const words = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const SHELLS_RE = /\bshells?\b/i;
 const LOADED_RE = /^(.{1,60}?) with (\d{1,3}) (.{1,60})$/i;
+
+/** #773: what the weapon says of its damage goes before the ammunition. An exotic that burns without a printed number is the GM's (#252). */
+function withWeapon(effect: AmmoEffect, { type, burns, no_critical_injury }: Weapon): AmmoEffect {
+  if (type !== 'exotic') return effect;
+  const { burns: lesser, ...rest } = effect;
+  return {
+    ...rest, ...(burns === undefined ? {} : { burns }), ...(no_critical_injury ? { noInjury: true as const } : {}),
+    ...(lesser !== undefined && burns === undefined ? { other: true as const } : {}),
+  };
+}
 
 /** An option as printed (`<weapon> with <n> <ammunition>`, a melee weapon, a camera), from the catalog's weapon and ammunition rows. */
 export function readArm(option: string, lookup: ArmLookup): DefenseArm {
@@ -149,7 +164,16 @@ export function readArm(option: string, lookup: ArmLookup): DefenseArm {
   const text = `${words(loaded[3])} `;
   const named = (a: Ammunition): string => `${words(a.name.replace(/ ammunition$/i, ''))} `;
   const ammo = lookup.ammunition.filter((a) => named(a) !== ' ' && text.startsWith(named(a))).sort((a, b) => b.name.length - a.name.length)[0];
-  return ammo ? { ...base, skill: facts.skill, rounds: Number(loaded[2]), ammo: ammo.name, effect: readAmmoEffect(ammo.effect) } : unreadable;
+  if (!ammo) return unreadable;
+  const shell = SHELLS_RE.test(loaded[3]);
+  // An exotic fires shells when the weapon it works like does (#773)
+  const like = weapon!.type === 'exotic' && weapon!.counterpart ? lookup.weapons.find((w) => w.type !== 'exotic' && words(w.name) === words(weapon!.counterpart!)) : weapon;
+  if (shell && like?.alt_fire?.shotgun_shell !== true) return unreadable;
+  const area = shell ? 'shell' as const : isAreaWeapon(kind, option) ? 'blast' as const : undefined;
+  return {
+    ...base, skill: facts.skill, rounds: Number(loaded[2]), ammo: ammo.name, effect: withWeapon(readAmmoEffect(ammo.effect, ammo.name), weapon!),
+    ...(area ? { area } : {}), ...(shell ? { damage: `${SHELL.dice.count}d${SHELL.dice.sides}` } : {}),
+  };
 }
 
 /**

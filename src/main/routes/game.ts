@@ -487,11 +487,14 @@ router.post('/defense-attack', async (req: Request, res: Response, next: NextFun
     const { weapon, dv, dodge, interpose } = body;
     const campaignId = validateCampaignId(body.campaign_id);
     const combatantId = validateUuidField(body.combatant_id, 'combatant_id');
-    const targetId = validateUuidField(body.target_id, 'target_id');
+    // #773: everybody in the area of a grenade, rocket or shell; the server knows which it is and refuses what does not fit
+    const targets = body.targets === undefined ? undefined : readAreaTargets(body.targets, 'blast');
+    if (targets && body.target_id !== undefined) throw new ValidationError('Give target_id or targets, not both');
+    const targetId = targets ? undefined : validateUuidField(body.target_id, 'target_id');
     if (typeof weapon !== 'string' || weapon === '' || weapon.length > 100) throw new ValidationError('weapon must be a string with max 100 characters');
     if (dv !== undefined && (typeof dv !== 'number' || !Number.isInteger(dv) || dv < 1 || dv > 30)) throw new ValidationError('dv must be an integer from 1 to 30');
     res.json(await svc.netrunningService.defenseAttack(campaignId, {
-      combatantId, targetId, weapon, dv, dodge: validateOptionalBoolean(dodge, 'dodge') ?? false, interpose: validateOptionalBoolean(interpose, 'interpose'),
+      combatantId, targetId, targets, weapon, dv, dodge: validateOptionalBoolean(dodge, 'dodge') ?? false, interpose: validateOptionalBoolean(interpose, 'interpose'),
       location: validateLocation(body.location), modifiers: parseModifiers(body, svc),
     }));
   } catch (error) {
@@ -594,6 +597,19 @@ router.post('/encounter/:campaignId/combatants/:combatantId/cover', async (req: 
     if (typeof must !== 'boolean') throw new ValidationError('must must be true or false');
     svc.encounterService.setCover(campaignId, combatantId, must);
     res.json({ must_take_cover: must });
+  } catch (error) { next(error); }
+});
+
+// #773 (Core PDF p.180, p.347): putting out the fire on oneself, an Action.
+router.post('/encounter/:campaignId/combatants/:combatantId/put-out', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const player = svc.encounterService.getActive(campaignId)?.combatants.some((c) => c.kind === 'player' && c.id === combatantId);
+    if (player) await svc.netrunningService.extinguishFire(campaignId);
+    else svc.encounterService.putOut(campaignId, combatantId);
+    res.json({ encounter: await svc.combatService.getEncounterView(campaignId) });
   } catch (error) { next(error); }
 });
 

@@ -87,6 +87,8 @@ function turnSummary(
     // #526
     const named = (list: typeof view.combatants) => list.filter((c) => !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     const [prone, out, stuck] = [named(view.combatants.filter((c) => c.prone)), named(view.combatants.filter((c) => c.unconscious)), named(view.combatants.filter((c) => !c.can_move))];
+    // #773: who burns, and what it costs them each Turn
+    const burning = view.combatants.filter((c) => c.burning !== null && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), hp_each_turn: c.burning }));
     const grapples = view.combatants.flatMap((c) => (c.grapple?.role === 'attacker' ? [{
       attacker: combatName(c.name), defender: combatName(byId.get(c.grapple.other)?.name ?? ''), ...(c.grapple.human_shield ? { human_shield: true as const } : {}),
     }] : []));
@@ -104,6 +106,7 @@ function turnSummary(
       ...(kept.length > 0 ? { must_take_cover: kept } : {}),
       ...(shielded.length > 0 ? { behind_shield: shielded } : {}),
       ...(grapples.length > 0 ? { grapples } : {}),
+      ...(burning.length > 0 ? { on_fire: burning } : {}),
       ...(prone.length > 0 ? { prone } : {}),
       ...(out.length > 0 ? { unconscious: out } : {}),
       ...(stuck.length > 0 ? { cannot_move: stuck } : {}),

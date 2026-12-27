@@ -15,6 +15,15 @@ describe('readBlast', () => {
     expect(read({ effect: { other: 'yes', more: 1 } })?.effect).toEqual({});
   });
 
+  it('keeps a fire, injuries for a minute and what the weapon spares (#773)', () => {
+    const effect = { burns: 4, noInjury: true };
+    expect(read({ effect })?.effect).toEqual(effect);
+    const gas = { noDamage: true, resist: { dv: 13, skill: 'Grit', injuries: ['[EXAMPLE] Dull Eye'], eyes: true } };
+    expect(read({ effect: gas })?.effect).toEqual(gas);
+    expect(read({ effect: { burns: 21, noInjury: 1 } })?.effect).toEqual({});
+    for (const injuries of [[], [7], 'x', Array(11).fill('x')]) expect(read({ effect: { resist: { dv: 13, skill: 'Grit', injuries } } })).toBeNull();
+  });
+
   it('who did not sense it coming is a list of ids, or nobody (#528)', () => {
     expect(read({ unseen: ['v', 7] })).toEqual({ ...BLAST, unseen: ['v'] });
     for (const unseen of [[], 'v', { 0: 'v' }]) expect(read({ unseen })).toEqual(BLAST);

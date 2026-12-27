@@ -314,6 +314,7 @@ function toView(row: CombatantRow): CombatantView {
     turn_log: round === null ? null : readTurnLog(row.turn_log, round),
     grapple,
     prone,
+    burning: conditions.burning ?? null,
     unconscious,
     can_move: !held && !prone && !unconscious,
   };
@@ -573,6 +574,8 @@ export class EncounterService {
       this.db.prepare(`UPDATE encounter_combatants SET defense_spot = ?, initiative = NULL, initiative_roll = NULL, take_cover = CASE WHEN ? THEN take_cover ELSE 0 END,
         conditions = CASE WHEN ? THEN conditions END WHERE id = ? AND encounter_id = ? AND kind = 'npc'`)
         .run(spot, spot === null ? 1 : 0, spot === null ? 1 : 0, row.id, row.encounter_id); // #523, #526: a Defense takes no cover, and is neither Prone nor Unconscious
+      const { burning } = readConditions(row.conditions);
+      if (spot !== null && burning !== undefined) this.writeConditions(row, { burning }); // but it burns like anybody (#773)
       this.ensureActive(state);
     })();
   }
@@ -1022,6 +1025,29 @@ export class EncounterService {
     const row = this.requireCombatantRow(campaignId, id);
     if (prone && typeof row.defense_spot === 'string') throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
     this.writeConditions(row, { prone: prone || undefined });
+  }
+
+  /** #773 (Core PDF p.347, p.349): on fire. A second fire counts only when it is worse. */
+  ignite(campaignId: string, id: string, damage: number): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    this.writeConditions(row, { burning: Math.max(damage, readConditions(row.conditions).burning ?? 0) });
+  }
+
+  /** The fire is out. */
+  smother(campaignId: string, id: string): void {
+    this.writeConditions(this.requireCombatantRow(campaignId, id), { burning: undefined });
+  }
+
+  /** An NPC puts out the fire on themselves: their Action; nobody is on board of a Defense to do it. The player's goes through `NetrunningService.extinguishFire`. */
+  putOut(campaignId: string, id: string): CombatantView {
+    return this.db.transaction(() => {
+      const row = this.requireCombatantRow(campaignId, id);
+      if (readConditions(row.conditions).burning === undefined) throw new ConflictError(GRAPPLE_ERRORS.NOT_BURNING);
+      if (typeof row.defense_spot === 'string') throw new ConflictError(GRAPPLE_ERRORS.NO_CREW);
+      this.useAction(campaignId, row);
+      this.smother(campaignId, id);
+      return this.getCombatant(campaignId, row.encounter_id, id);
+    })();
   }
 
   /** What the table says about somebody (sleeping gas, a kick, a slap in the face): no Action, never the Turn. */

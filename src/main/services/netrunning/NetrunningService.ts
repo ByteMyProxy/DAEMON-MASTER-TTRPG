@@ -1,5 +1,5 @@
-import { isAreaWeapon } from '../../../shared/combat/aimedShot.js';
 import { GRAPPLE_ERRORS, GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
+import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { randomUUID } from 'crypto';
 import path from 'path';
@@ -20,11 +20,11 @@ import { BLACK_ICE_DATA_MISSING_ERROR, DEMON_DATA_MISSING_ERROR, NET_TABLES_MISS
 import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, deriveActivePrograms } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { CombatResult, CombatantView, SkillRollResponse } from '../../../shared/types/combat.js';
+import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
 import type { Ammunition, NetDefenseRow, NetrunnerProgram, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isDemonId, isNetRating } from '../../../shared/types/netrun.js';
-import type { Defense, DefenseState, DefenseView, NetFloor, NetrunState, NetStatusEffect, DemonNode, EnemyRunner, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, PlantedVirus, VirusOffer, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry, NetRating } from '../../../shared/types/netrun.js';
+import type { Defense, DefenseAreaAim, DefenseState, DefenseView, NetFloor, NetrunState, NetStatusEffect, DemonNode, EnemyRunner, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, PlantedVirus, VirusOffer, DiveLogEntry, NetHardware, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry, NetRating } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
@@ -51,7 +51,7 @@ import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
 import { ROUNDS_PER_MINUTE } from '../../../shared/combat/rules.js';
 import type { SpeedwareView } from '../../../shared/data/speedware.js';
-import { CombatService, type AreaOutcome, type TrapOutcome } from '../combat/CombatService.js';
+import { CombatService, type AreaOutcome, type AreaTarget, type TrapOutcome } from '../combat/CombatService.js';
 import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
 import { EncounterService } from '../combat/EncounterService.js';
 import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
@@ -101,11 +101,14 @@ export interface RunnerInput {
 }
 
 /** One Interface Check the server rolled. */
+/** Somebody in an area, by id or name; the rest only for a weapon that hits an area (#773). */
+export interface DefenseTargetInput { name: string; dodge?: boolean; cover_hp?: number; interpose?: boolean }
+
 /** What the GM says about a Defense (`defense_state` fence, #581). `defense`: its id or name; `combatant`: the id or name of its row. */
 export interface DefenseInput {
   architecture?: string; defense: string; triggered?: boolean; off?: boolean; combatant?: string;
-  /** #583: everybody in the area of one that attacks them all. #584: whom a trap catches. */
-  targets?: string[];
+  /** #583: everybody in the area of one that attacks them all. #584: whom a trap catches. #773: whom a grenade, rocket or shell hits, and what each does about it. */
+  targets?: (string | DefenseTargetInput)[];
   /** #584: the targets saw the trap and try to cross; the pit has spikes; who is no longer on it. */
   perceived?: boolean; spikes?: boolean; off_it?: string[];
   /** #582: whom it attacks (id or name), the DV of a shot from where it stands, with which weapon, whether the target dodges or puts a shield in the way (#525). */
@@ -114,7 +117,9 @@ export interface DefenseInput {
 
 /** #582: an attack of a drone that is due. `combatantId`: its row in the tracker. */
 export interface DefenseAttackInput {
-  combatantId: string; targetId: string; weapon: string; dv?: number; dodge: boolean; interpose?: boolean; location: 'head' | 'body'; modifiers?: RollModifier[];
+  combatantId: string; weapon: string; dv?: number; dodge: boolean; interpose?: boolean; location: 'head' | 'body'; modifiers?: RollModifier[];
+  /** One target, or everybody in the area of a grenade, rocket or shell (#773). */
+  targetId?: string; targets?: AreaTarget[];
 }
 
 export interface AbilityResult {
@@ -218,23 +223,52 @@ const demonHold = ({ id, name }: DemonNode, check: number): NonNullable<NetFloor
 /** The terms of a check in a stored line: a term can carry a piece's name from the catalog (#549). */
 const termNote = (terms?: readonly RollModifier[]): string => { const note = modifierNote(terms); return note && ` ${plainText(note, 200)}`; };
 const orderLine = ({ name }: Pick<Defense, 'name'>, order: DefenseOrder): string => (order === 'use' ? `You use ${name} with your own Skills` : `You switch ${name} ${order}`);
+/** #582, #773: the check against what a hit carries. */
+function resistNote({ dv, skill, dice, injuries, flash, immune, total, passed, damage, applied_modifiers }: ResistOutcome): string {
+  const list = (injuries ?? []).map((i) => plainText(i, 60)).join(', ');
+  if (immune) return flash ? 'protected against the light and the noise: nothing happens' : 'no eye of flesh: nothing happens';
+  if (total === undefined) return `${skill} DV ${dv} or ${dice ? `${dice.count}d${dice.sides} straight to HP` : `${list} for a minute`}: yours to settle`;
+  return `${skill} ${total}${termNote(applied_modifiers)} vs DV ${dv}: ${passed ? 'RESISTED' : damage !== undefined ? `${damage} straight to HP` : `${list} for a minute`}`;
+}
 /** #582: what an attack of a drone did, for the log, the player and the GM. */
-function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injury: injury, resist, shield, human_shield: body }: CombatResult, left?: number): string {
+function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injury: injury, resist, ignited, shield, human_shield: body }: CombatResult, left?: number): string {
   const said: string[] = [];
   if (shield) said.push(`${plainText(shield.name, 60)} takes ${shield.absorbed}${shield.destroyed ? ' and is destroyed' : ` (${shield.hp_after} HP left)`}`);
   if (body) said.push(`${plainText(body.name, 60)} is held in the way and takes it${body.hp_after === 0 ? ', at 0 HP' : ''}`);
   if (damage && damage.kind === 'attack') said.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP`);
   if (injury) said.push(`Critical Injury: ${plainText(injury.name, 60)}`);
-  if (resist) {
-    said.push(resist.total === undefined ? `${resist.skill} DV ${resist.dv} or ${resist.dice.count}d${resist.dice.sides} straight to HP: yours to settle`
-      : `${resist.skill} ${resist.total}${termNote(resist.applied_modifiers)} vs DV ${resist.dv}: ${resist.passed ? 'RESISTED' : `${resist.damage} straight to HP`}`);
-  }
-  // #525: a round the shield stopped does nothing more; what explodes without damage may reach whoever is behind it
-  const besides = shield && !damage ? arm.effect.noDamage && arm.kind !== undefined && isAreaWeapon(arm.kind, arm.name) : arm.effect.other;
+  if (resist) said.push(resistNote(resist));
+  if (ignited) said.push(`on fire: ${ignited} straight to HP at the end of each of their Turns`);
+  // #525: a round the shield stopped does nothing more
+  const besides = !shield && arm.effect.other;
   if (attack.hit && besides) said.push(`what ${arm.ammo ? plainText(arm.ammo, 60) : 'it'} does besides is yours to settle`);
   if (attack.hit && hp === 0) said.push('at 0 HP');
   const versus = defense?.mode === 'none' ? (shield ? 'the shield is in the way' : 'nothing defends') : `${attack.rollResult} vs ${attack.dv}`;
   return `${plainText(arm.name, 100)} at ${target}: ${versus} — ${attack.hit ? 'HIT' : 'MISS'}${said.length > 0 ? `: ${said.join(' | ')}` : ''}${left === undefined ? '' : ` (${left} left)`}`;
+}
+/** #773: what a grenade, a rocket or a shell of a Defense did; first those the GM has to settle. */
+function areaStrikeLine(arm: DefenseArm, { attack, targets, waiting, ammo }: AreaAttackResult): string {
+  const open = (t: AreaTargetResult) => t.open === true || (t.resist !== undefined && t.resist.total === undefined && !t.resist.immune);
+  const each = [...targets.filter(open), ...targets.filter((t) => !open(t))].map((t) => {
+    const did: string[] = [];
+    if (t.dodged) did.push('out of the way');
+    else if (t.open) did.push('yours to settle');
+    else if (t.cover && t.cover.left > 0) did.push('the cover holds');
+    else {
+      if (t.shield) did.push(`${plainText(t.shield.name, 60)}${t.shield.destroyed ? ' is destroyed' : ' holds'}`);
+      if (t.human_shield) did.push(`${plainText(t.human_shield.name, 60)} is held in the way and takes it`);
+      if (t.damage && !t.resist) did.push(`${t.damage.penetrating_damage + (t.damage.bonus_damage ?? 0)} to HP`);
+      if (t.critical_injury) did.push(`Critical Injury: ${plainText(t.critical_injury.name, 60)}`);
+      if (t.resist) did.push(resistNote(t.resist));
+      if (t.ignited) did.push(`on fire (${t.ignited} each Turn)`);
+      if (t.hp_after === 0) did.push('at 0 HP');
+      if (did.length === 0) did.push('nothing');
+    }
+    return `${plainText(t.name, 30)}: ${did.join(', ')}`;
+  });
+  const outcome = attack.hit ? 'HIT' : waiting ? 'MISS, but it goes off: the GM says where' : 'MISS';
+  return `${plainText(arm.name, 100)}: ${attack.rollResult} vs ${attack.dv} — ${outcome}${ammo?.gm ? `. What ${plainText(ammo.name, 60)} does besides is yours to settle` : ''}${
+    each.length > 0 ? `. ${each.join(' | ')}` : attack.hit ? '. Nobody is in it' : ''}${ammo?.left === undefined ? '' : ` (${ammo.left} left)`}`;
 }
 const AREA_DUE = 'Its attack is due: say who is in its area';
 /** #583: what an area attack did, one line for each; first those the GM has to settle. */
@@ -260,6 +294,7 @@ function trapLines(hits: readonly TrapOutcome[], round: number | null): string[]
   });
 }
 const FIRE_OUT_LOG = 'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)';
+const BODY_OUT_LOG = 'EXTINGUISH: The fire on you is out (Meat Action)';
 
 const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
 
@@ -2441,6 +2476,8 @@ Every File and Control Node needs a reason to exist in this place.`;
     const { result, turnEnded, newRound, first, ended, reached } = this.watchTurn(campaignId, act);
     let next = this.withRows(campaignId, netrun); // after `act`: it may have taken out an enemy Netrunner
     if (turnEnded) next = this.finishTurn(campaignId, state, next);
+    const burnt = this.burnBodies(campaignId, state, next, { ended, newRound, turnEnded });
+    if (burnt.length > 0) next = { ...this.withRows(campaignId, next), encounter_log: [...next.encounter_log, ...burnt.map((l) => `FIRE: ${plainText(l, 200)}`)] };
     next = this.shock(campaignId, state, next, { ended, first }, rng) ?? next;
     this.combatService.settleShorted(campaignId, state); // #555: over before anybody acts in the new Round
     if (newRound) next = this.startRound(campaignId, state, next, rng);
@@ -2477,16 +2514,24 @@ Every File and Control Node needs a reason to exist in this place.`;
       return { result, changed: true };
     }
     // The fire of an ended run still burns at the end of the character's Turn (#569, p.207)
-    const { result, turnEnded, first, ended, reached } = this.watchTurn(campaignId, act);
+    const { result, turnEnded, newRound, first, ended, reached } = this.watchTurn(campaignId, act);
     const burning = turnEnded ? this.burningRun(campaignId, state) : null;
     if (burning) state.netrun_state = this.closeTurn(campaignId, state, burning);
+    const burnt = this.burnBodies(campaignId, state, burning, { ended, newRound, turnEnded });
     const were = state.defenses;
     this.shock(campaignId, state, null, { ended, first }, rng);
     const shocked = state.defenses !== were;
     const settled = this.combatService.settleShorted(campaignId, state); // #555: over before anybody acts in the new Round
     const defense = NetrunningService.actingDefense(state, reached);
     if (defense) this.fire(campaignId, state, null, defense, rng);
-    return { result, changed: burning !== null || shocked || settled || defense !== undefined };
+    return { result, changed: burning !== null || burnt.length > 0 || shocked || settled || defense !== undefined };
+  }
+
+  /** #773: who is on fire in Meatspace loses HP at the end of their Turn. A burning cyberdeck is the same fire: only the worse one hurts. */
+  private burnBodies(campaignId: string, state: WorldState, run: NetrunState | null, { turnEnded, ...step }: { ended: string | null; newRound: boolean; turnEnded: boolean }): string[] {
+    const heat = (effects: readonly NetStatusEffect[] | undefined) => (effects ?? []).filter(isFire).reduce((sum, e) => sum + e.value, 0);
+    return this.combatService.burn(campaignId, state, step, (view) => (view.kind === 'player' ? (turnEnded ? heat(run?.status_effects) : 0)
+      : heat(run?.active ? run.netrunners?.find((r) => r.combatant?.id === view.id)?.status_effects : undefined)));
   }
 
   /** The Defense whose Turn it is now. A trap never has one (`spotFor`). */
@@ -2865,7 +2910,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    */
   private strike(
     campaignId: string, state: WorldState, entry: DefenseState, attack: Omit<DefenseAttackInput, 'combatantId'>, rng?: RngFn,
-  ): { result: CombatResult; line: string } {
+  ): { result: CombatResult | AreaAttackResult; line: string } {
     const arm = this.arm(entry, attack.weapon);
     if (!entry.combatant || !arm?.usable) throw new ConflictError(DEFENSE_ERRORS.NO_WEAPON);
     const controller = controllerOf(entry, state.netrun_state);
@@ -2873,12 +2918,25 @@ Every File and Control Node needs a reason to exist in this place.`;
     const row = controller === 'nobody' ? this.catalogDefense(entry.name) : undefined; // emplaced: its own (#583, p.215)
     const combatNumber = controller === 'demon' ? combatNumberOf(entry, state.netrun_state) : row && readDefenseRow(row).combat_number;
     if (byNumber && combatNumber === undefined) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
-    const target = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === attack.targetId);
-    const result = this.combatService.defenseStrike(campaignId, state, { ...attack, combatantId: entry.combatant.id, arm, combatNumber }, rng);
     const left = arm.ammo_left === undefined ? undefined : arm.ammo_left - 1;
-    const line = strikeLine(plainText(target?.name ?? '', 60), arm, result, left);
+    const { targetId, targets, ...how } = attack;
+    const by = { ...how, combatantId: entry.combatant.id, arm, combatNumber };
+    let result: CombatResult | AreaAttackResult;
+    let line: string;
+    if (arm.area) { // #773
+      if (!targets) throw new ValidationError(DEFENSE_ERRORS.AREA_TARGETS);
+      if (attack.location !== 'body') throw new ValidationError(AIM_ERRORS.AREA_ATTACK);
+      result = this.combatService.defenseArea(campaignId, state, { ...by, targets }, rng);
+      if (result.ammo && left !== undefined) result.ammo.left = left;
+      line = areaStrikeLine(arm, result);
+    } else {
+      if (targetId === undefined) throw new ValidationError(DEFENSE_ERRORS.NO_AREA);
+      const target = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === targetId);
+      result = this.combatService.defenseStrike(campaignId, state, { ...by, targetId }, rng);
+      line = strikeLine(plainText(target?.name ?? '', 60), arm, result, left);
+    }
     this.putDefense(state, {
-      ...entry, ready: undefined, said: line,
+      ...entry, ready: undefined, said: line, ...(arm.area && entry.aim ? { aim: { ...entry.aim, area: undefined } } : {}), // who was there says nothing about the next one
       weapons: entry.weapons?.map((w) => (w.name === arm.name && left !== undefined ? { ...w, ammo: left } : w)),
     });
     return { result, line };
@@ -2929,16 +2987,18 @@ Every File and Control Node needs a reason to exist in this place.`;
     const usable = this.arms(entry).filter((a) => a.usable);
     if (usable.length === 0) return 'It has nothing left to attack with';
     const { aim } = entry;
+    const named = aim?.weapon === undefined ? undefined : this.arm(entry, aim.weapon);
+    const spread = named?.usable ? named : usable.find((a) => a.area && (aim?.area || usable.every((b) => b.area) || (aim?.dv !== undefined && !usable.some((b) => b.kind === 'ranged' && !b.area))));
+    if (spread?.area) return this.planArea(campaignId, state, spread, aim);
     const target = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === aim?.target);
     const hp = target?.kind === 'player' ? state.character?.hp?.current : target?.hp?.current;
     // A drone leaves who is down alone; a fixed weapon goes on until they are dead or the GM ends it (Core PDF p.215)
     if (!aim || !target || target.defeated || (hp === 0 && entry.kind === 'active')) return 'Its attack is due: say whom it attacks';
-    const [shot, blow] = [usable.find((a) => a.kind === 'ranged'), usable.find((a) => a.kind === 'melee')];
-    const arm = aim.weapon === undefined ? undefined : this.arm(entry, aim.weapon);
+    const [shot, blow] = [usable.find((a) => a.kind === 'ranged' && !a.area), usable.find((a) => a.kind === 'melee')];
     // Without a named weapon a DV means a shot; with both kinds left and no DV nobody can tell
-    const use = arm?.usable ? arm : aim.dv !== undefined ? shot ?? blow : shot && blow ? undefined : shot ?? blow;
+    const use = named?.usable ? named : aim.dv !== undefined ? shot ?? blow : shot && blow ? undefined : shot ?? blow;
     if (!use) return 'Its attack is due: say which weapon it uses';
-    const carries = this.combatService.canInterpose(campaignId, state, target, { kind: use.kind!, blast: isAreaWeapon(use.kind!, use.name), attackerId: entry.combatant?.id ?? '' }); // #525
+    const carries = this.combatService.canInterpose(campaignId, state, target, { kind: use.kind!, attackerId: entry.combatant?.id ?? '' }); // #525
     const interpose = carries && aim.interpose === true;
     if (use.kind !== 'ranged') {
       if (carries && aim.interpose === undefined) return 'Its attack is due: say whether its target puts their shield in the way';
@@ -2951,6 +3011,27 @@ Every File and Control Node needs a reason to exist in this place.`;
     const open = [...(dodges && !interpose && aim.dodge === undefined ? ['dodges'] : []), ...(carries && !dodge && aim.interpose === undefined ? ['puts their shield in the way'] : [])];
     if (open.length > 0) return `Its attack is due: say whether its target ${open.join(' or ')}`;
     return { targetId: target.id, weapon: use.name, dv: aim.dv, dodge, interpose, location: 'body' };
+  }
+
+  /** #773: the same for a grenade, a rocket or a shell: who is in the area, and what each of them does about it, is the GM's word. */
+  private planArea(campaignId: string, state: WorldState, use: DefenseArm, aim: DefenseState['aim']): Omit<DefenseAttackInput, 'combatantId'> | string {
+    const [view, blast] = [this.encounters.getActive(campaignId), use.area === 'blast'];
+    if (blast && view?.blast) return 'Its attack is due, but a blast that missed is still to go off: say where first';
+    const there = (aim?.area ?? []).flatMap((a) => { const c = view?.combatants.find((x) => x.id === a.id && !x.defeated); return c && (blast || a.cover_hp === undefined) ? [{ a, c }] : []; }); // a shell hits whom it sees, so nobody in cover
+    if (there.length === 0) return AREA_DUE;
+    if (blast && aim?.dv === undefined) return 'Its attack is due: say the DV to hit the square it aims at';
+    const open = there.some(({ a, c }) => {
+      if (a.dodge || a.cover_hp !== undefined || a.interpose) return false;
+      return (a.dodge === undefined && this.combatService.canDodge(campaignId, state, c)) || (a.interpose === undefined && this.combatService.canInterpose(campaignId, state, c));
+    });
+    if (open) return 'Its attack is due: say of everybody in the area whether they dodge, are in cover or put a shield in the way';
+    return {
+      weapon: use.name, dodge: false, location: 'body', ...(blast ? { dv: aim!.dv } : {}),
+      targets: there.map(({ a, c }) => ({
+        id: c.id, dodge: a.dodge === true && this.combatService.canDodge(campaignId, state, c),
+        ...(a.interpose && this.combatService.canInterpose(campaignId, state, c) ? { interpose: true } : {}), ...(a.cover_hp !== undefined ? { cover_hp: a.cover_hp } : {}),
+      })),
+    };
   }
 
   /** The order of a character who runs a drone: its attack is due, made with their own Skills (Core PDF p.214). */
@@ -2967,9 +3048,9 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   /** #582: makes the attack that is due, whoever ordered it. It costs no Action: the order did. */
-  async defenseAttack(campaignId: string, input: DefenseAttackInput, rng?: RngFn): Promise<{ result: CombatResult; state: NetrunState | null; defenses: DefenseView[] }> {
+  async defenseAttack(campaignId: string, input: DefenseAttackInput, rng?: RngFn): Promise<{ result: CombatResult | AreaAttackResult; state: NetrunState | null; defenses: DefenseView[] }> {
     await this.validateCampaign(campaignId);
-    let result!: CombatResult;
+    let result!: CombatResult | AreaAttackResult;
     await this.changeWorld(campaignId, (state) => {
       const entry = this.freshDefenses(campaignId, state).find((d) => d.combatant?.id === input.combatantId);
       if (!entry) throw new NotFoundError('Defense');
@@ -3007,7 +3088,8 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   /** #581: the GM brings a Defense into play, triggers it, switches it or ties it to its combatant (`defense_state` fence). */
-  async setDefense(campaignId: string, input: DefenseInput, rng?: RngFn): Promise<{ architecture: string; defenses: DefenseView[] }> {
+  async setDefense(campaignId: string, { targets: said, ...rest }: DefenseInput, rng?: RngFn): Promise<{ architecture: string; defenses: DefenseView[] }> {
+    const input = { ...rest, targets: said?.map((t) => (typeof t === 'string' ? { name: t } : t)) };
     const { name, run } = await this.whichArchitecture(campaignId, input.architecture);
     const file = await this.loadArchitectureFile(campaignId, name);
     if (!file) throw new NotFoundError('Architecture');
@@ -3029,8 +3111,9 @@ Every File and Control Node needs a reason to exist in this place.`;
       };
       const trap = entry.kind === 'environmental';
       const area = this.catches(entry);
-      if (input.targets !== undefined && !area && !trap) throw new ValidationError(DEFENSE_ERRORS.NO_AREA);
-      const there = area ? input.targets ?? (input.target === undefined ? undefined : [input.target]) : undefined;
+      const spreads = !area && !trap && this.arms(entry).some((a) => a.area); // #773: a weapon of it hits an area
+      if (input.targets !== undefined && !area && !trap && !spreads) throw new ValidationError(DEFENSE_ERRORS.NO_AREA);
+      const there = area ? input.targets?.map((t) => t.name) ?? (input.target === undefined ? undefined : [input.target]) : undefined;
       if (entry.triggered || there) entry = this.field(campaignId, state, entry);
       if (area) {
         // Set off anew, it asks who is there now
@@ -3073,15 +3156,25 @@ Every File and Control Node needs a reason to exist in this place.`;
   }
 
   /** Whom a drone attacks from now on; what the GM leaves out stays as it was, for a new target only its own. */
-  private aimed(campaignId: string, entry: DefenseState, { target, dv, weapon, dodge, interpose }: DefenseInput): DefenseState['aim'] {
-    if ([target, dv, weapon, dodge, interpose].every((v) => v === undefined)) return entry.aim;
+  private aimed(campaignId: string, entry: DefenseState, { target, targets, dv, weapon, dodge, interpose }: Omit<DefenseInput, 'targets'> & { targets?: DefenseTargetInput[] }): DefenseState['aim'] {
+    if ([target, targets, dv, weapon, dodge, interpose].every((v) => v === undefined)) return entry.aim;
     if (dodge && interpose) throw new ValidationError(SHIELD_ERRORS.NOT_BOTH);
     const id = target === undefined ? entry.aim?.target : this.namedRow(campaignId, target).row.id;
-    if (id === undefined) throw new ValidationError(DEFENSE_TARGET_ERROR);
-    if (id === entry.combatant?.id) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
+    const area = targets && new Map(targets.map(({ name, ...does }): [string, DefenseAreaAim] => {
+      if ([does.dodge === true, does.interpose === true, does.cover_hp !== undefined].filter(Boolean).length > 1) throw new ValidationError(SHIELD_ERRORS.NOT_BOTH);
+      const row = this.namedRow(campaignId, name).row.id;
+      return [row, { id: row, ...does }];
+    }));
+    // With a weapon that hits an area the DV can come before the people
+    if (id === undefined && !area && !this.arms(entry).some((a) => a.area)) throw new ValidationError(DEFENSE_TARGET_ERROR);
+    if (id !== undefined && id === entry.combatant?.id) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
     if (weapon !== undefined && !this.arm(entry, weapon)) throw new ValidationError(DEFENSE_ERRORS.NO_WEAPON);
+    // The newer word says which kind of attack it is: one target, or everybody in an area
+    const kept = entry.aim?.weapon === undefined ? undefined : this.arm(entry, entry.aim.weapon);
+    const stale = kept !== undefined && (area ? !kept.area : target !== undefined && kept.area !== undefined);
     return {
-      ...(id === entry.aim?.target ? entry.aim : { target: id }),
+      ...(id === entry.aim?.target ? entry.aim : { target: id }), ...(stale ? { weapon: undefined } : {}),
+      area: area ? [...area.values()] : target === undefined ? entry.aim?.area : undefined,
       ...(dv === undefined ? {} : { dv }), ...(weapon === undefined ? {} : { weapon: this.arm(entry, weapon)!.name }), ...(dodge === undefined ? {} : { dodge }), ...(interpose === undefined ? {} : { interpose }),
       // Nobody does both: the newer word counts
       ...(dodge ? { interpose: undefined } : interpose ? { dodge: undefined } : {}),
@@ -3153,10 +3246,10 @@ Every File and Control Node needs a reason to exist in this place.`;
         ...shown, controller, ...(problem ? { problem } : {}),
         ...(combatant ? { combatant_id: combatant.id } : {}), can_counter: counterProblem(d, controller) === null,
         ...(forGM && counter_dv !== undefined ? { counter_dv } : {}), ...(forGM && controller === 'demon' && run_by !== undefined ? { run_by, ...(run_cn === undefined ? {} : { run_cn }) } : {}),
-        ...(weapons ? { weapons: this.arms(d).map((a) => ({ name: plainText(a.name, 100), ...(a.kind ? { kind: a.kind } : {}), ...(a.ammo_left === undefined ? {} : { ammo: a.ammo_left }), ...(a.problem ? { problem: a.problem } : {}) })) } : {}),
+        ...(weapons ? { weapons: this.arms(d).map((a) => ({ name: plainText(a.name, 100), ...(a.kind ? { kind: a.kind } : {}), ...(a.ammo_left === undefined ? {} : { ammo: a.ammo_left }), ...(a.area ? { area: a.area } : {}), ...(a.problem ? { problem: a.problem } : {}) })) } : {}),
         ...(this.areaOf(d) ? { area: true as const } : {}),
         ...(forGM && targets ? { targets: targets.map(nameOf) } : {}), ...(on ? { on: on.map(({ id }) => nameOf(id)) } : {}),
-        ...(forGM && aim ? { aim: { ...aim, target: nameOf(aim.target) } } : {}),
+        ...(forGM && aim ? { aim: { ...aim, ...(aim.target === undefined ? {} : { target: nameOf(aim.target) }), ...(aim.area ? { area: aim.area.map((a) => ({ ...a, id: nameOf(a.id) })) } : {}) } } : {}),
       };
     });
   }
@@ -3614,25 +3707,32 @@ Every File and Control Node needs a reason to exist in this place.`;
     return { unlocked: roll.success === true, dv, roll };
   }
 
-  /** Putting out a burning cyberdeck is a Meat Action of its own (Core PDF p.207), jacked in or not. */
-  async extinguishFire(campaignId: string): Promise<NetrunState> {
+  /**
+   * Putting out the fire on oneself is a Meat Action of its own (Core PDF p.180, p.207), jacked in or not: the burning cyberdeck and
+   * what a weapon set on fire (#773). Answers the run, null without one.
+   */
+  async extinguishFire(campaignId: string): Promise<NetrunState | null> {
     await this.validateCampaign(campaignId);
-    let updated: NetrunState | undefined;
+    let updated: NetrunState | null = null;
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
-      (state) => {
+      (state) => this.db.getDatabase().transaction(() => {
         const run = state.netrun_state?.active ? this.getNetrun(state) : this.burningRun(campaignId, state);
-        if (!run?.status_effects.some((e) => e.type === 'cyberdeck_fire')) throw new ConflictError(NETRUN_ERRORS.NO_FIRE);
+        const deck = run?.status_effects.some(isFire) === true;
+        const me = this.encounters.getActive(campaignId)?.combatants.find((c) => c.kind === 'player' && c.burning !== null);
+        if (!deck && !me) throw new ConflictError(NETRUN_ERRORS.NO_FIRE);
         const mark = this.takeOwnMeatAction(campaignId, state);
+        if (me) this.encounters.smother(campaignId, me.id);
+        if (!run) return this.validateAndWrite({ ...state, ...mark });
+        const log = deck ? FIRE_OUT_LOG : BODY_OUT_LOG;
         const before = run.active ? run : this.settleOwedTurn(campaignId, state, run);
-        const out = { ...before, status_effects: before.status_effects.filter((e) => e.type !== 'cyberdeck_fire') };
-        updated = run.active ? NetrunningService.meatTaken(out, FIRE_OUT_LOG) : { ...out, encounter_log: [...out.encounter_log, FIRE_OUT_LOG] };
+        const out = { ...before, status_effects: before.status_effects.filter((e) => !isFire(e)) };
+        updated = run.active ? NetrunningService.meatTaken(out, log) : { ...out, encounter_log: [...out.encounter_log, log] };
         return this.validateAndWrite({ ...state, ...mark, netrun_state: updated });
-      },
+      })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
     ));
-    if (!updated) throw new Error('Failed to put out the fire');
     return updated;
   }
 

@@ -29,6 +29,8 @@
 | `ammo_type` | enum? | The ammunition category it fires, one of the `ammunition` `ammo_type` values; pistol and rifle kinds are `bullet` |
 | `alt_fire` | object? | Alternate fire modes printed with the row: `autofire` (integer 2-10), `suppressive_fire`, `shotgun_shell`, `explosive` (`true` only); at least one key |
 | `counterpart` | string? | Exotics only, set by code: the ordinary weapon whose missing stats it took (Core PDF p.96, p.348) |
+| `burns` | number? | Exotics only, set by code from the weapon's own text (#773): HP that a target it set on fire loses at the end of each Turn (1-20) |
+| `no_critical_injury` | true? | Exotics only, set by code the same way: its damage causes no Critical Injury |
 | `notes` | string? | Special rules or restrictions |
 | `description` | string? | Brief mechanical description |
 | `flavorText` | string? | Narrative description from sourcebook |

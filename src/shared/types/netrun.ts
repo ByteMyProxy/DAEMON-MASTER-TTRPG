@@ -75,12 +75,16 @@ export interface DefenseState extends Omit<Defense, 'weapons'> {
 
 /** Whom a Defense attacks and how (#582): the app knows no distances and no plans, so the GM says it. */
 export interface DefenseAim {
-  target: string;         // combatant id; its name in the GM's context
-  dv?: number;            // to hit from where it stands, for a ranged weapon
+  target?: string;        // combatant id; its name in the GM's context
+  area?: DefenseAreaAim[]; // everybody a grenade, rocket or shotgun shell hits (#773): only for its next attack
+  dv?: number;            // to hit from where it stands, for a ranged weapon; for a blast the square it aims at
   weapon?: string;
   dodge?: boolean;        // whether the target dodges, for one who can
   interpose?: boolean;    // whether they put their shield in the way instead (#525)
 }
+
+/** One in the area, and what they do about it, as the GM says; `id` is their name in the GM's context. */
+export interface DefenseAreaAim { id: string; dodge?: boolean; cover_hp?: number; interpose?: boolean }
 
 /** A Defense in play as the player and the GM see it. `counter_dv`, `run_by`, `run_cn`, `aim` and `targets` (names): for the GM only. */
 export interface DefenseView extends Omit<DefenseState, 'combatant' | 'weapons' | 'acted' | 'fight' | 'on' | 'perceived' | 'spikes'> {
@@ -97,6 +101,7 @@ export interface DefenseWeaponView {
   name: string;
   kind?: 'ranged' | 'melee';
   ammo?: number;
+  area?: 'shell' | 'blast'; // it hits everybody in an area (#773)
   problem?: string;       // why it cannot attack
 }
 

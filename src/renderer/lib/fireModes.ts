@@ -2,7 +2,7 @@
 import { COVER_HP_MAX } from '@shared/combat/blast';
 import { BURST_ROUNDS, FIRE_ERRORS, SUPPRESSION, type AreaMode } from '@shared/combat/fireModes';
 import { shieldUp } from '@shared/combat/shield';
-import { ammoText, defenseLogText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
+import { ammoText, defenseLogText, fireText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
 import { humanShieldText } from '@/lib/grapple';
 import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, InventoryWeaponStatus, SuppressionResult } from '@shared/types/combat';
 
@@ -59,6 +59,7 @@ export function areaTargetText(t: AreaTargetResult, { attack, area }: Pick<AreaA
     ...(resisted ? [resisted] : t.damage ? [`${t.damage.raw_damage} against SP ${t.damage.armor_sp}`] : ['the GM settles what it does']),
     ...(t.hp_before !== t.hp_after || t.damage ? [`HP ${t.hp_before} → ${t.hp_after}`] : []),
     ...(t.critical_injury ? [`Critical Injury: ${t.critical_injury.name}`] : []),
+    ...(t.ignited ? [fireText(t.ignited)] : []),
     ...(t.death_save_required ? ['Death Save required'] : []),
   ];
   return `${t.name}: ${parts.join('; ')}`;

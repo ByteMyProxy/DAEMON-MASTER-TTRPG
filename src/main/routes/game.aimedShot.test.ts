@@ -278,10 +278,10 @@ describe('what is refused', () => {
     }
   });
 
-  it('nor can a turret that carries one', () => {
-    const arm = { name: '[EXAMPLE] Rocket Tube with 2 Rockets', kind: 'ranged', damage: '6d6', effect: {} } as const;
+  it('nor can a turret that carries one: that is an area attack of its own (#773)', () => {
+    const arm = { name: '[EXAMPLE] Rocket Tube with 2 Rockets', kind: 'ranged', damage: '6d6', area: 'blast', effect: {} } as const;
     const strike = { combatantId: 'a', targetId: 'b', arm, location: 'head', dodge: false, dv: 13, modifiers: [] } as never;
-    expect(() => combatService.defenseStrike('none', {} as never, strike, seq())).toThrow(AIM_ERRORS.AREA_ATTACK);
+    expect(() => combatService.defenseStrike('none', {} as never, strike, seq())).toThrow(ENCOUNTER_ERRORS.DEFENSE_WEAPON);
   });
 
   it('a Defense has neither legs nor hands', async () => {

@@ -12,7 +12,7 @@ import { activeRunners, isDemon, isRunner, slideFloors, type Foe, type ProgramTa
 import { readPersonnelEffect } from '@shared/netrunning/programEffects';
 import { getProgramByName } from '@shared/data/GameDataLoader';
 import { isFloorAbility, type FloorAbility } from '@shared/netrunning/abilities';
-import type { CombatResult } from '@shared/types/combat';
+import type { AreaAttackResult, CombatResult } from '@shared/types/combat';
 import type { RequestTerm } from '@shared/dice/modifiers';
 import { isDefenseOrder, type DefenseOrder } from '@shared/netrunning/defenses';
 import { useDiceStore } from '@/state/diceStore';
@@ -76,7 +76,7 @@ interface NetrunningState {
   /** #581: counters a Defense in Meatspace (answers the roll and its result), or gives a countered one an order by Agent. Rejects on a refusal. */
   defenseAction: (campaignId: string, defense: DefenseView, action: 'counter' | DefenseOrder) => Promise<{ roll?: ServerRollResponse; countered?: boolean }>;
   /** #582: makes the attack of a drone that is due. Rejects on a refusal. */
-  defenseAttack: (campaignId: string, attack: DefenseAttackBody) => Promise<CombatResult>;
+  defenseAttack: (campaignId: string, attack: DefenseAttackBody) => Promise<CombatResult | AreaAttackResult>;
   /** NET Actions into the Virus the GM priced: all that are left, or `netActions`. */
   workOnVirus: (campaignId: string, netActions?: number) => Promise<void>;
   dropVirus: (campaignId: string) => Promise<void>;
@@ -94,7 +94,7 @@ interface NetrunningState {
 }
 
 export interface DefenseAttackBody {
-  combatant_id: string; target_id: string; weapon: string; dv?: number; dodge?: boolean; interpose?: boolean; location: 'head' | 'body'; modifiers?: RequestTerm[];
+  combatant_id: string; /** One target, or `targets` for what hits an area (#773). */ target_id?: string; targets?: { id: string; dodge: boolean; cover_hp?: number; interpose?: true }[]; weapon: string; dv?: number; dodge?: boolean; interpose?: boolean; location: 'head' | 'body'; modifiers?: RequestTerm[];
 }
 
 /** Outcome of a generate/import whose campaign the player has left: nothing to select or show. */
@@ -420,7 +420,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 
   defenseAttack: async (campaignId, attack) => {
-    const { result, state, defenses } = await apiClient.post<{ result: CombatResult; state: NetrunState | null; defenses: DefenseView[] }>(
+    const { result, state, defenses } = await apiClient.post<{ result: CombatResult | AreaAttackResult; state: NetrunState | null; defenses: DefenseView[] }>(
       '/api/game/defense-attack', { campaign_id: campaignId, ...attack },
     );
     defenseRequest++;
@@ -487,11 +487,12 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   extinguishFire: async (campaignId) => {
     set({ loading: true, error: null, dataMissing: null });
     try {
-      const data = await apiClient.post<{ state: NetrunState }>(
+      const data = await apiClient.post<{ state: NetrunState | null }>(
         `/api/netrunning/extinguish-fire/${campaignId}`,
         {}
       );
       applyDive(campaignId, data.state);
+      await refreshEncounter(campaignId); // #773: the fire may be on their row
       refreshPlayerHp(campaignId); // no longer on fire
     } catch (err) {
       settle(campaignId, { error: String(err) });

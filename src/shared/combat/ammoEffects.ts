@@ -4,7 +4,18 @@
  */
 const TEXT_MAX = 2000;
 
-export interface ResistedDamage { dv: number; skill: string; dice: { count: number; sides: 6 | 10 } }
+/** Beaten, nothing happens. Else the dice straight to HP, or Critical Injuries for a minute without their Bonus Damage (#773). */
+export interface Resisted {
+  dv: number;
+  skill: string;
+  dice?: { count: number; sides: 6 | 10 };
+  injuries?: string[];
+  /** Only somebody with an eye of flesh (teargas, p.347). */
+  eyes?: true;
+  /** A flashbang (p.347): who is immune to its light or its noise does not suffer the injury of that sense (p.352, p.361, p.363). */
+  flash?: true;
+}
+export interface ResistedDamage extends Resisted { dice: { count: number; sides: 6 | 10 } }
 
 export interface AmmoEffect {
   /** SP lost when armor ablates, instead of 1. */
@@ -13,8 +24,12 @@ export interface AmmoEffect {
   spares?: true;
   /** The hit itself deals no damage. */
   noDamage?: true;
-  /** The target beats the DV or takes the dice straight to HP. */
-  resist?: ResistedDamage;
+  /** The target beats the DV, or takes the dice straight to HP or the injuries. */
+  resist?: Resisted;
+  /** #773: damage through armor sets the target on fire: this much straight to HP at the end of each of their Turns, until an Action puts it out. */
+  burns?: number;
+  /** #773: its damage causes no Critical Injury (what the weapon says, p.349). */
+  noInjury?: true;
   /** It does something the server does not work out: the GM's to describe. */
   other?: true;
 }
@@ -25,6 +40,10 @@ const CHECK_RE = /\b(?:beat|succeed at) an? DV ?(\d{1,2}) {1,3}([A-Z][A-Za-z/ ]{
 const FAILED_RE = /\bfails is dealt (\d{1,2})d(6|10) damage directly to their HP\b/i;
 const SPARES_RES = [/\bcannot cause a Critical Injury\b/i, /\bcannot ablate armor\b/i, /\bleft at 1 HP\b/i];
 const NEEDS_RE = /^([A-Z][A-Za-z -]{2,40}) Cyberware(?: is required\b|\.?$)/;
+const INJURIES_RE = /\bfails suffers the ([A-Za-z ,]{1,120}?) Critical Injur(?:y|ies)\b(?: ?\([^)]{0,40}\))? for the next minute\b/i;
+const EYES_RE = /\bAnyone with meat eyes\b/i;
+const BURNS_RE = /\bthey take (\d{1,2}) damage (?:directly )?to their HP (?:whenever they end their Turn|at the end of their turns?)\b/i;
+const NO_INJURY_RE = /\bDamage dealt by this weapon cannot cause a Critical Injury\b/i;
 const PLAIN_RE = /\bno special features\b/i;
 
 /** A check to resist, and the damage straight to HP for whoever fails it. */
@@ -36,15 +55,54 @@ export function readResist(text: string): ResistedDamage | null {
   return check && failed && dv > 0 && count > 0 && count <= 20 ? { dv, skill: check[2], dice: { count, sides: Number(failed[2]) as 6 | 10 } } : null;
 }
 
-export function readAmmoEffect(effect: unknown): AmmoEffect {
+/** Most injuries one check can give; a longer list is no text of an ammunition. */
+export const RESIST_INJURIES_MAX = 10;
+
+/** Critical Injuries for a minute instead of damage, for whoever fails the check (#773, p.346-347). */
+function readResistedInjuries(text: string): Resisted | null {
+  const t = text.replace(/\/ /g, '/');
+  const check = CHECK_RE.exec(t);
+  const injuries = INJURIES_RE.exec(t)?.[1].split(/,| and /).map((n) => n.trim()).filter((n) => n !== '') ?? [];
+  return check && Number(check[1]) > 0 && injuries.length > 0 && injuries.length <= RESIST_INJURIES_MAX
+    ? { dv: Number(check[1]), skill: check[2], injuries, ...(EYES_RE.test(t) ? { eyes: true as const } : {}) } : null;
+}
+
+/** Cap of what a fire does each Turn; the book's worst is 6 (p.180). */
+export const FIRE_MAX = 20;
+function readBurns(text: string): number | undefined {
+  const n = Number(BURNS_RE.exec(text)?.[1]);
+  return n >= 1 && n <= FIRE_MAX ? n : undefined;
+}
+
+/** #773: what an exotic weapon's own text says of its damage (Core PDF p.348-350); the import keeps it with the weapon. */
+export function readWeaponFacts(text: string): { burns?: number; no_critical_injury?: true } {
+  const t = text.slice(0, TEXT_MAX);
+  const burns = readBurns(t);
+  return { ...(burns === undefined ? {} : { burns }), ...(NO_INJURY_RE.test(t) ? { no_critical_injury: true as const } : {}) };
+}
+
+/** What keeps its wearer from the light or the noise of a flashbang (Core PDF p.352, p.361, p.363), from the catalog text; other wording does nothing (#252). */
+export function readSenseGuard(description: unknown): { light?: true; noise?: true } {
+  const t = typeof description === 'string' ? description.slice(0, TEXT_MAX).replace(/\s+/g, ' ') : '';
+  return {
+    ...(/\buser (?:is )?immune to (?:blindness or other )?effects caused by (?:dangerous )?flashes of light\b/i.test(t) ? { light: true as const } : {}),
+    ...(/\buser (?:is )?immune to (?:deafness or other )?effects caused by (?:dangerously )?loud (?:noises|sounds)\b/i.test(t) ? { noise: true as const } : {}),
+  };
+}
+
+/** `name`: of the ammunition; only that says what a check is against. */
+export function readAmmoEffect(effect: unknown, name?: unknown): AmmoEffect {
   if (typeof effect !== 'string') return { other: true };
   const text = effect.slice(0, TEXT_MAX);
   if (NO_DAMAGE_RE.test(text)) {
-    const resist = readResist(text);
+    const resist: Resisted | null = readResist(text) ?? readResistedInjuries(text);
+    if (resist?.injuries && typeof name === 'string' && /\bflashbang\b/i.test(name)) resist.flash = true;
     return { noDamage: true, ...(resist ? { resist } : { other: true }) };
   }
   const ablate = ABLATE_RE.exec(text);
   if (ablate) return { ablate: Number(ablate[1]) };
+  const burns = readBurns(text);
+  if (burns !== undefined && /\bignite the target\b/i.test(text)) return { burns };
   if (SPARES_RES.every((re) => re.test(text))) return { ablate: 0, spares: true };
   return PLAIN_RE.test(text) ? {} : { other: true };
 }

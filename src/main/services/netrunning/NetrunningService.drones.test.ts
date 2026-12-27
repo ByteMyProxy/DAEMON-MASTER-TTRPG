@@ -17,6 +17,10 @@ import { CONTROL_ERRORS } from '../../../shared/rules/cyberpsychosis.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
+import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
+import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
+import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
+import { GRAPPLE_ERRORS } from '../../../shared/combat/grapple.js';
 import { SYNTHETIC_CORE, SYN_AMMO, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { atRange } from '../combat/__fixtures__/encounter.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -49,18 +53,28 @@ const GUN = 'Training Sidearm with 3 Practice Rounds';
 const BLADE = 'Practice Cleaver';
 const AMMO = [
   { ...SYN_AMMO, effect: 'An invented round with no special features.' },
+  { ...SYN_AMMO, name: 'Practice Ammunition', effect: 'An invented shell with no special features.' },
   { ...SYN_AMMO, name: 'Piercing Rounds', effect: 'An invented round. Hits ablate armor by 2 instead of 1.' },
   { ...SYN_AMMO, name: 'Padded Rounds', effect: 'Invented: it cannot cause a Critical Injury, it cannot ablate armor, and a target is left at 1 HP.' },
+  { ...SYN_AMMO, name: 'Blazing Ammunition', effect: 'Invented: damage through armor will ignite the target. Until an Action puts it out, they take 2 damage directly to their HP whenever they end their Turn.' },
+  { ...SYN_AMMO, name: 'Onion Rounds', effect: 'Invented: they deal no damage. Anyone with meat eyes must beat a DV13 Grit Check. Anyone who fails suffers the Blurred Sight Critical Injury for the next minute.' },
+  { ...SYN_AMMO, name: 'Odd Rounds', effect: 'Invented: they hum.' },
   { ...SYN_AMMO, name: 'Venom Rounds', effect: 'Invented: they deal no damage. The target must beat a DV13 Grit Check. Anyone who fails is dealt 2d6 damage directly to their HP.' },
 ];
 const CARRIER = {
   name: '[EXAMPLE] Carrier', kind: 'active', data: '5 MOVE•20HP',
-  description: 'Equipped with 1 of the following: • Training Sidearm with 3 Piercing Rounds • Training Sidearm with 3 Padded Rounds • Training Sidearm with 3 Venom Rounds DV11 Electronics/Security Tech to counter',
+  description: 'Equipped with 1 of the following: • Training Sidearm with 3 Piercing Rounds • Training Sidearm with 3 Padded Rounds • Training Sidearm with 3 Venom Rounds • Training Sidearm with 3 Blazing Rounds • [EXAMPLE] Boomstick with 2 Practice Shells DV11 Electronics/Security Tech to counter',
 };
+const TWIN = { ...CARRIER, name: '[EXAMPLE] Twin', description: CARRIER.description.replace('with 1 of', 'with 2 of') };
 const SHOTGUN = { ...SYN_WEAPON_PISTOL, name: '[EXAMPLE] Boomstick', skill: 'Shoulder Arms', ammo_type: 'slug', alt_fire: { shotgun_shell: true } };
+const TORCH = { ...SHOTGUN, name: '[EXAMPLE] Torch', type: 'exotic', skill: 'Heavy Weapons', alt_fire: undefined, counterpart: SHOTGUN.name, burns: 4, no_critical_injury: true };
+const NEST = {
+  name: '[EXAMPLE] Nest', kind: 'emplaced', data: 'Combat Number 14•20HP',
+  description: 'Most Ranged Weapons can be installed as one, equipped with 1 of the following: • Training Sidearm with 3 Practice Rounds DV11 Electronics/Security Tech to counter',
+};
 const LOBBER = {
   name: '[EXAMPLE] Lobber', kind: 'active', data: '5 MOVE•20HP',
-  description: 'Equipped with 1 of the following: • Practice Grenade Launcher with 3 Practice Rounds • Practice Grenade Launcher with 3 Venom Rounds DV11 Electronics/Security Tech to counter',
+  description: 'Equipped with 1 of the following: • Practice Grenade Launcher with 3 Practice Rounds • Practice Grenade Launcher with 3 Venom Rounds • Practice Grenade Launcher with 3 Odd Rounds • Practice Grenade Launcher with 3 Onion Rounds DV11 Electronics/Security Tech to counter',
 };
 const DEMON = { type: 'demon', name: GREMLIN.name };
 const node = (defenses: object[], dv = 9) => ({ type: 'control_node', name: '[EXAMPLE] Door', dv, defenses });
@@ -75,7 +89,8 @@ beforeEach(async () => {
   const campaigns = new CampaignManager(db, dir);
   encounters = new EncounterService(db);
   writeSyntheticCore(path.join(dir, 'expansions'), {
-    weapons: [...SYNTHETIC_CORE.weapons, SHOTGUN, { ...SYN_WEAPON_PISTOL, name: 'Practice Grenade Launcher', damage: '3d6' }] as never, programs: [...SYNTHETIC_CORE.programs, GREMLIN] as never, ammunition: AMMO as never, 'net-architecture': [...SYNTHETIC_CORE['net-architecture'], CARRIER, LOBBER] as never,
+    weapons: [...SYNTHETIC_CORE.weapons, SHOTGUN, TORCH, { ...SYN_WEAPON_PISTOL, name: 'Practice Grenade Launcher', damage: '3d6' }] as never, programs: [...SYNTHETIC_CORE.programs, GREMLIN] as never, ammunition: AMMO as never, 'net-architecture': [...SYNTHETIC_CORE['net-architecture'], CARRIER, TWIN, LOBBER, NEST] as never,
+    'critical-injuries': SYNTHETIC_CORE['critical-injuries'].map((r) => ((r as { location: string; roll: number }).location === 'head' && (r as { roll: number }).roll === 2 ? { ...r as object, name: 'Blurred Sight' } : r)) as never,
     skills: [...SYNTHETIC_CORE.skills, { ...SYNTHETIC_CORE.skills[0] as object, name: 'Grit', stat: 'WILL' }] as never,
   });
   gds = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
@@ -300,24 +315,266 @@ describe('a grenade or rocket of a Defense against a shield (#525)', () => {
     await lab(node([{ name: LOBBER.name, weapons: [`Practice Grenade Launcher with 3 ${rounds}`] }]), DEMON);
     const { guard } = await fight();
     await service.withTurn(id, () => encounters.patch(id, guard, { shield: { current: hp, max: hp } }));
-    await said(LOBBER.name, { triggered: true, target: 'Guard', dv: 13, interpose: true });
+    await said(LOBBER.name, { triggered: true, targets: [{ name: 'Guard', interpose: true }], dv: 13 });
     await next(); await next(rng);
     return seen(LOBBER.name);
   };
 
   it('the shield is cover: it holds, or the whole damage goes through', async () => {
-    expect((await its('Practice Rounds', 12, seq(5, 3, 4, 4))).said).toContain('16 vs 13 — HIT: Shield takes 11 (1 HP left) (2 left)');
+    expect((await its('Practice Rounds', 12, seq(5, 3, 4, 4))).said).toContain('16 vs 13 — HIT. Guard: Shield holds (2 left)');
+    expect(row('Guard')!.shield).toMatchObject({ current: 1 });
     expect(row('Guard')!.hp!.current).toBe(20);
   });
 
   it('destroyed, it reaches them as well', async () => {
-    expect((await its('Practice Rounds', 11, seq(5, 3, 4, 4))).said).toContain('HIT: Shield takes 11 and is destroyed | 11 damage, 11 to HP');
+    expect((await its('Practice Rounds', 11, seq(5, 3, 4, 4))).said).toContain('Guard: Shield is destroyed, 11 to HP');
     expect(row('Guard')!.hp!.current).toBe(9);
   });
 
   it('without damage it is the GM\'s to settle', async () => {
-    expect((await its('Venom Rounds', 11, seq(5))).said).toContain('does besides is yours to settle');
+    expect((await its('Venom Rounds', 11, seq(5))).said).toContain('Guard: yours to settle');
     expect(row('Guard')).toMatchObject({ hp: { current: 20 }, shield: { current: 11 } });
+  });
+});
+
+describe('a Defense that hits an area (#773)', () => {
+  const grenades = (rounds = 'Practice Rounds') => `Practice Grenade Launcher with 3 ${rounds}`;
+  /** V has the Turn, the Defense is next but one. */
+  const ready = async (name: string, weapon: string, over: object, floors: object[] = [DEMON]) => {
+    await lab(node([{ name, weapons: [weapon] }]), ...floors);
+    const ids = await fight();
+    await said(name, { triggered: true, ...over });
+    return ids;
+  };
+  const its = async (name: string, rng: RngFn) => { await next(); await next(rng); return seen(name); };
+  const blast = () => encounters.getActive(id)!.blast;
+
+  it('one roll against the square, one roll of the damage for everybody in it, each with their own armor and injury', async () => {
+    await ready(LOBBER.name, grenades(), { targets: ['V', 'Guard'], dv: 13 });
+    const d = await its(LOBBER.name, seq(5, 6, 6, 1, 1, 2, 1, 2)); // 11 + 5; 13; an injury each
+    expect(d).toMatchObject({ weapons: [{ ammo: 2, area: 'blast' }] });
+    expect(d.said).toContain('16 vs 13 — HIT. V: 18 to HP');
+    expect([await hp(), row('Guard')!.hp!.current]).toEqual([40 - 18, 20 - 18]);
+    expect([(await world()).character!.critical_injuries!.length, row('Guard')!.critical_injuries.length]).toEqual([1, 1]);
+    expect(blast()).toBeNull();
+  });
+
+  it('asks who is there before each attack, the DV of the square, and what each does about it', async () => {
+    await ready(LOBBER.name, grenades(), {});
+    expect((await its(LOBBER.name, seq())).said).toBe('Its attack is due: say who is in its area');
+    await said(LOBBER.name, { targets: ['Guard'] });
+    await next(); await next(); await next();
+    expect((await seen(LOBBER.name)).said).toBe('Its attack is due: say the DV to hit the square it aims at');
+    await service.withTurn(id, () => encounters.patch(id, row('Guard')!.id, { shield: { current: 5, max: 5 } }));
+    await said(LOBBER.name, { dv: 13 });
+    await next(); await next(); await next();
+    expect((await seen(LOBBER.name)).said).toBe('Its attack is due: say of everybody in the area whether they dodge, are in cover or put a shield in the way');
+    await said(LOBBER.name, { targets: [{ name: 'Guard', cover_hp: 30 }] });
+    await next(); await next(); await next(seq(5, 3, 4, 4));
+    expect((await seen(LOBBER.name)).said).toContain('Guard: the cover holds');
+    expect(row('Guard')!.hp!.current).toBe(20);
+    await next(); await next(); await next();
+    expect((await seen(LOBBER.name)).said).toBe('Its attack is due: say who is in its area'); // who was there says nothing about the next one
+    expect((await service.getDefenses(id)).every((d) => d.aim === undefined)).toBe(true);
+    expect((await service.getDefenses(id, true))[0].aim).toEqual({ dv: 13 });
+  });
+
+  it('a miss spends the round and goes off where the GM says; until then no other blast', async () => {
+    const { you } = await ready(LOBBER.name, grenades(), { targets: ['Guard'], dv: 25 });
+    const d = await its(LOBBER.name, seq(5));
+    expect(d).toMatchObject({ said: expect.stringContaining('16 vs 25 — MISS, but it goes off: the GM says where'), weapons: [{ ammo: 2 }] });
+    expect(blast()).toMatchObject({ attacker: LOBBER.name, weapon: grenades(), total: 16 });
+    await said(LOBBER.name, { targets: ['Guard'] });
+    await next(); await next(); await next(seq());
+    expect((await seen(LOBBER.name)).said).toContain('a blast that missed is still to go off');
+    await refused(service.defenseAttack(id, { combatantId: row(LOBBER.name)!.id, weapon: grenades(), dv: 13, dodge: false, location: 'body', targets: [{ id: you, dodge: false }] }, seq()), FIRE_ERRORS.BLAST_WAITS);
+    const placed = await combat.placeBlast(id, blast()!.id, [{ id: you, dodge: false }], seq(3, 4, 4));
+    expect(placed).toMatchObject({ placed: true, targets: [{ name: 'V', hp_after: 29 }] });
+    expect(blast()).toBeNull();
+  });
+
+  it('its own shell or grenade is dodged like any other: higher than the attack for a blast, a tie is enough for a shell', async () => {
+    const quick = async (weapon: string, over: object, rng: RngFn) => {
+      await lab(node([{ name: NEST.name, weapons: [weapon] }]));
+      const { guard } = await fight();
+      encounters.end(id);
+      expect(guard).toBeTruthy();
+      encounters.start(id, 'V');
+      encounters.addNpc(id, { name: 'Dancer', stats: { REF: 8, DEX: 8 }, skills: { Evasion: 4 }, hp_max: 20 });
+      await service.withTurn(id, () => encounters.rollInitiative(id, { playerRef: 8, playerTerms: [] }, seq(9, 2)), seq());
+      await said(NEST.name, { triggered: true, targets: [{ name: 'Dancer', dodge: true }], ...over });
+      await next(rng); // on its own place, after V
+      const d = await seen(NEST.name);
+      encounters.end(id);
+      return d;
+    };
+    expect((await quick('[EXAMPLE] Boomstick with 4 Practice Shells', {}, seq(5, 7, 1, 1, 1))).said).toContain('19 vs 13 — HIT. Dancer: out of the way'); // 14 + 5; 12 + 7
+    expect((await quick(grenades(), { dv: 13 }, seq(5, 7, 3, 4, 4))).said).toContain('19 vs 13 — HIT. Dancer: 11 to HP');
+  });
+
+  it('a shell has the DV and the dice of a shell, hits nobody in cover, and is spent on a miss', async () => {
+    await ready(CARRIER.name, '[EXAMPLE] Boomstick with 2 Practice Shells', { targets: ['V', { name: 'Guard', cover_hp: 5 }] });
+    const d = await its(CARRIER.name, seq(5, 3, 4, 5));
+    expect(d.said).toBe('[EXAMPLE] Boomstick with 2 Practice Shells: 16 vs 13 — HIT. V: 12 to HP (1 left)');
+    expect([await hp(), row('Guard')!.hp!.current]).toEqual([28, 20]);
+    await said(CARRIER.name, { targets: ['V'] });
+    await next(); await next(); await next(seq(2));
+    expect(await seen(CARRIER.name)).toMatchObject({ said: expect.stringContaining('MISS (0 left)'), weapons: [{ ammo: 0, area: 'shell' }] });
+    expect(blast()).toBeNull();
+  });
+
+  it('a gun loaded with shells it cannot fire is no weapon', async () => {
+    await expect(lab(node([{ name: NEST.name, weapons: ['Training Sidearm with 3 Practice Shells'] }]))).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('for a character who runs it with their own Skills, and it asks the form for everybody in the area', async () => {
+    const { you, guard } = await ready(LOBBER.name, grenades('Odd Rounds'), {}, []);
+    await setDefense({ countered: true });
+    await service.defenseAction(id, 'lab', 'def-1-0', 'use');
+    const combatantId = row(LOBBER.name)!.id;
+    const attack = { combatantId, weapon: grenades('Odd Rounds'), dv: 13, dodge: false, location: 'body' as const };
+    await refused(service.defenseAttack(id, { ...attack, targetId: guard }, seq()), DEFENSE_ERRORS.AREA_TARGETS, 400);
+    await refused(service.defenseAttack(id, { ...attack, location: 'head', targets: [] }, seq()), AIM_ERRORS.AREA_ATTACK, 400);
+    await refused(service.defenseAttack(id, { ...attack, dv: undefined, targets: [] }, seq()), 'dv is required for ranged attacks', 400);
+    const { result, defenses } = await service.defenseAttack(id, { ...attack, targets: [{ id: guard, dodge: false }, { id: you, dodge: false, cover_hp: 5 }] }, seq(7, 1, 2, 3)); // REF 7 + 7
+    expect(result).toMatchObject({ area: 'blast', attack: { stat: 7, rollResult: 14 }, damage_rolls: [1, 2, 3], ammo: { name: 'Odd Rounds', gm: true, left: 2 }, targets: [{ hp_after: 14 }, { cover: { hp: 5, left: 0 }, hp_after: 34 }] });
+    expect(defenses[0].said).toContain('What Odd Rounds does besides is yours to settle');
+    expect(defenses[0].ready).toBeUndefined();
+  });
+
+  it('the newer word says which attack it is: one target takes the place of an area that waited, and the other way round', async () => {
+    const [shells, gun] = ['[EXAMPLE] Boomstick with 2 Practice Shells', 'Training Sidearm with 3 Blazing Rounds'];
+    await lab(node([{ name: TWIN.name, weapons: [shells, gun] }]), DEMON);
+    await fight();
+    await said(TWIN.name, { triggered: true, targets: ['V'] });
+    await said(TWIN.name, { target: 'Guard', dv: 13 });
+    expect((await its(TWIN.name, seq(5, 1, 2))).said).toContain(gun);
+    expect([await hp(), row('Guard')!.hp!.current]).toEqual([40, 17]);
+    await said(TWIN.name, { target: 'Guard', dv: 13, weapon: gun });
+    await said(TWIN.name, { targets: ['V'] });
+    await next(); await next(); await next(seq(5, 3, 4, 5));
+    expect((await seen(TWIN.name)).said).toContain(`${shells}: 16 vs 13 — HIT. V: 12 to HP`);
+    await said(TWIN.name, { targets: ['V'], weapon: shells });
+    await said(TWIN.name, { target: 'Guard', dv: 13 }); // the same target as before
+    await next(); await next(); await next(seq(5, 1, 1));
+    expect((await seen(TWIN.name)).said).toContain(gun);
+  });
+
+  it('an Agent runs it with the Skills of its owner; a shell hits somebody', async () => {
+    const shells = '[EXAMPLE] Boomstick with 2 Practice Shells';
+    const { guard } = await ready(CARRIER.name, shells, {}, []);
+    await setDefense({ countered: true });
+    await service.defenseAction(id, 'lab', 'def-1-0', 'use');
+    const attack = { combatantId: row(CARRIER.name)!.id, weapon: shells, dodge: false, location: 'body' as const };
+    await refused(service.defenseAttack(id, { ...attack, targets: [] }, seq()), FIRE_ERRORS.TARGETS, 400);
+    expect((await seen(CARRIER.name)).weapons).toMatchObject([{ ammo: 2 }]);
+    const { result } = await service.defenseAttack(id, { ...attack, targets: [{ id: guard, dodge: false }] }, seq(9, 1, 1, 2));
+    expect(result).toMatchObject({ area: 'shell', attack: { stat: 7, rollResult: 16, dv: 13 }, targets: [{ hp_after: 16 }] });
+  });
+
+  it('a weapon for one target takes no list of them', async () => {
+    const { you } = await ready(WALKER, GUN, { target: 'V' });
+    await refused(said(WALKER, { targets: ['V'] }), DEFENSE_ERRORS.NO_AREA, 400);
+    await its(WALKER, seq());
+    await refused(service.defenseAttack(id, { combatantId: row(WALKER)!.id, weapon: GUN, dv: 13, dodge: false, location: 'body', targets: [{ id: you, dodge: false }] }, seq()), DEFENSE_ERRORS.NO_AREA, 400);
+  });
+
+  it('whoever does two things at once is refused, and a name nobody has', async () => {
+    await ready(LOBBER.name, grenades(), {});
+    await refused(said(LOBBER.name, { targets: [{ name: 'Guard', dodge: true, cover_hp: 4 }] }), SHIELD_ERRORS.NOT_BOTH, 400);
+    await expect(said(LOBBER.name, { targets: ['Nobody'] })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  describe('teargas and the like', () => {
+    it('no damage: whoever fails the check sees badly for a minute, without the Bonus Damage', async () => {
+      await ready(LOBBER.name, grenades('Onion Rounds'), { targets: ['V', 'Guard'], dv: 13 });
+      const d = await its(LOBBER.name, seq(5, 5)); // WILL 8 + 5: a tie does not beat the DV
+      expect(d.said).toContain('Guard: Grit DV 13 or Blurred Sight for a minute: yours to settle'); // no WILL on its sheet
+      expect(d.said).toContain('V: Grit 13 vs DV 13: Blurred Sight for a minute');
+      expect((await world()).character).toMatchObject({ hp: { current: 40 }, critical_injuries: [{ name: 'Blurred Sight', until: { round: 22 } }] });
+    });
+    it('beaten, or without an eye of flesh, nothing', async () => {
+      await ready(LOBBER.name, grenades('Onion Rounds'), { targets: ['V'], dv: 13 });
+      expect((await its(LOBBER.name, seq(5, 6))).said).toContain('RESISTED');
+      vi.spyOn((service as unknown as { combatService: { hasMeatEye: () => boolean } }).combatService, 'hasMeatEye').mockReturnValue(false);
+      await said(LOBBER.name, { targets: ['V'] });
+      await next(); await next(); await next(seq(5));
+      expect((await seen(LOBBER.name)).said).toContain('V: no eye of flesh: nothing happens');
+      expect((await world()).character!.critical_injuries).toEqual([]);
+    });
+  });
+
+  describe('fire', () => {
+    const FLAMES = '[EXAMPLE] Torch with 4 Blazing Shells';
+    it('the weapon says how much and that it wounds nobody critically; only damage through armor ignites', async () => {
+      await ready(NEST.name, FLAMES, { targets: ['V', 'Guard'] }, []);
+      await service.withTurn(id, () => encounters.patch(id, row('Guard')!.id, { armor: { head: { current: 0, max: 0 }, body: { current: 18, max: 18 } } }));
+      await next(seq(5, 6, 6, 5)); // on its own place, after V
+      expect((await seen(NEST.name)).said).toContain('V: 17 to HP, on fire (4 each Turn)');
+      expect((await world()).character).toMatchObject({ hp: { current: 23 }, critical_injuries: [] });
+      expect([encounters.getActive(id)!.combatants.find((c) => c.kind === 'player')!.burning, row('Guard')!.burning]).toEqual([4, null]);
+    });
+
+    const alight = async (who: string) => {
+      await ready(CARRIER.name, 'Training Sidearm with 3 Blazing Rounds', { target: who, dv: 13 });
+      const d = await its(CARRIER.name, seq(5, 1, 2));
+      await said(CARRIER.name, { off: true }); // one shot is enough
+      return d;
+    };
+    it('burns at the end of each own Turn, straight to HP, until an Action puts it out', async () => {
+      expect((await alight('V')).said).toContain('on fire: 2 straight to HP at the end of each of their Turns');
+      expect(await hp()).toBe(37);
+      while (active() !== 'V') await next();
+      expect(await hp()).toBe(37);
+      await next();
+      expect(await hp()).toBe(35);
+      while (active() !== 'V') await next();
+      expect(await service.extinguishFire(id)).toBeNull(); // nobody is in the NET
+      await next();
+      expect(await hp()).toBe(35);
+      await refused(service.extinguishFire(id), NETRUN_ERRORS.NO_FIRE);
+    });
+    it('an NPC puts itself out with its Action, once, and a worse fire takes the place of a lesser one', async () => {
+      await alight('Guard');
+      const guard = row('Guard')!.id;
+      encounters.ignite(id, guard, 4);
+      encounters.ignite(id, guard, 2);
+      expect(row('Guard')).toMatchObject({ burning: 4, hp: { current: 17 } });
+      while (active() !== 'Guard') await next();
+      expect(encounters.putOut(id, guard)).toMatchObject({ burning: null, turn_action: { more: false } });
+      expect(() => encounters.putOut(id, guard)).toThrow(GRAPPLE_ERRORS.NOT_BURNING);
+      await next();
+      expect(row('Guard')!.hp!.current).toBe(17);
+    });
+    it('goes out with the fight', async () => {
+      await alight('Guard');
+      encounters.end(id);
+      await fight();
+      expect(encounters.getActive(id)!.combatants.every((c) => c.burning === null)).toBe(true);
+    });
+    it('a Defense burns too', async () => {
+      await ready(WALKER, GUN, {});
+      encounters.ignite(id, row(WALKER)!.id, 3);
+      expect(() => encounters.putOut(id, row(WALKER)!.id)).toThrow(GRAPPLE_ERRORS.NO_CREW);
+      while (active() !== WALKER) await next();
+      expect(row(WALKER)!.hp!.current).toBe(18);
+      await next();
+      expect(row(WALKER)!.hp!.current).toBe(15);
+    });
+    it('together with a burning cyberdeck only the worse one hurts', async () => {
+      await alight('V');
+      await freshDive(service, dir, id, 'lab');
+      await setRun({ active: false, status_effects: [{ type: 'cyberdeck_fire', value: 3, source: '[EXAMPLE]' }] as never });
+      while (active() !== 'V') await next();
+      const before = await hp();
+      await next();
+      expect(before - await hp()).toBe(3);
+      while (active() !== 'V') await next();
+      await service.extinguishFire(id);
+      const out = await hp();
+      await next();
+      expect(await hp()).toBe(out);
+    });
   });
 });
 
