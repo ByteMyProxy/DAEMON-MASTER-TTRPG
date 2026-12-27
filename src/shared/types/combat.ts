@@ -3,6 +3,7 @@ import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
 import type { AreaMode } from '../combat/fireModes.js';
 import type { SpecialMoveId, TurnLog } from '../combat/specialMoves.js';
+import type { AmbushState } from '../combat/ambush.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
 import type { WeaponQuality } from '../combat/derivedStats.js';
@@ -87,6 +88,10 @@ export interface CombatResult {
   /** #521: what the target lost hold of. */
   dropped?: { name: string };
   death_save_required: boolean;
+  /** #528: a silent weapon from a perfect ambush: the Death Save fails at once. */
+  death_save_failed?: true;
+  /** #528: the target did not sense this attack. */
+  unseen?: true;
   weapon_jammed?: boolean;
   /** #470: the inventory row that holds the jam (a stacked row splits one jammed unit off). */
   jammed_inventory_id?: string;
@@ -268,6 +273,15 @@ export interface EncounterView {
   order: string[];
   /** #524: a grenade or rocket that missed: it still goes off, once somebody says where. */
   blast: BlastView | null;
+  /** #528: how the fight began; it binds until Initiative is rolled. */
+  ambush: AmbushState | null;
+}
+
+/** #528: `POST .../ambush`: everybody's own roll. An Unconscious victim has none and notices nothing. */
+export interface AmbushResult {
+  alarm: boolean;
+  rolls: (SuppressionRoll & { id: string; name: string; side: 'ambusher' | 'victim' })[];
+  noticed_by: string[];
 }
 
 /** #524: what is known of a blast that waits to be placed. */
@@ -280,6 +294,8 @@ export interface BlastView {
   total: number;
   /** The ammunition, when it has a rule the app does not know: the GM settles that first. */
   gm_rule?: string;
+  /** #528: who did not sense it coming. */
+  unseen?: string[];
 }
 
 /** The defender's side of an attack (#272). */

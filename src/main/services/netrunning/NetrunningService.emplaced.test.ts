@@ -16,6 +16,7 @@ import { ConflictError } from '../../../shared/errors.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { SYNTHETIC_CORE, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { AMBUSH_ERRORS } from '../../../shared/combat/ambush.js';
 import { atRange } from '../combat/__fixtures__/encounter.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { NetrunState } from '../../../shared/types/netrun.js';
@@ -109,6 +110,19 @@ describe('a fixed weapon nobody controls', () => {
     await said(TURRET, { triggered: true, ...over }, seq(0));
     return ids;
   };
+
+  it('holds its fire while an ambush waits for Initiative, and the Turn goes on (#528)', async () => {
+    await lab(node([{ name: TURRET }], 5), DEMON);
+    await freshDive(service, dir, id, 'lab');
+    const you = encounters.start(id, 'V').encounter.combatants[0].id;
+    const guard = encounters.addNpc(id, { name: 'Guard', stats: { REF: 5 }, hp_max: 20 }).id;
+    await said(TURRET, { triggered: true, target: 'Guard', dv: 13 }, seq(0));
+    encounters.setAmbush(id, { ambushers: [you], victims: [guard], alarm: false, held: [you], killed: [] });
+    await service.endTurn(id, () => 5);
+    expect((await seen(TURRET)).said).toContain(AMBUSH_ERRORS.NOT_YET);
+    expect(row('Guard')!.hp!.current).toBe(20);
+    expect((await run()).turn_number).toBe(2);
+  });
 
   it('enters the tracker with its HP and attacks on its own place with its own Combat Number, Round after Round', async () => {
     await armed();

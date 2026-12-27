@@ -28,9 +28,10 @@ export function PlaceBlast({ campaignId, encounter, onPlaced }: PlaceBlastProps)
   const blast = encounter?.blast ?? null;
   if (!encounter || (!blast && done?.of !== encounter.id)) return null;
 
-  const live = encounter.combatants.filter((c) => !c.defeated);
+  const unseen = blast?.unseen ?? []; // #528: they did not sense it coming
+  const live = encounter.combatants.filter((c) => !c.defeated).map((c) => (unseen.includes(c.id) ? { ...c, shield: null } : c));
   const pick = blast && area.of === blast.id ? area.pick : NOBODY;
-  const canDodge = (c: (typeof live)[number]) => targetDodges(c, live, defenses);
+  const canDodge = (c: (typeof live)[number]) => !unseen.includes(c.id) && targetDodges(c, live, defenses);
   const problem = coverProblem(pick, live);
   const targets = areaTargets(pick, live, canDodge);
   const place = async () => {

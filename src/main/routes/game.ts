@@ -17,6 +17,7 @@ import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatSer
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
 import { GRAB_GOALS, GRAPPLE_ACTS, GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
+import { AMBUSH_ERRORS } from '../../shared/combat/ambush.js';
 import { CLOSE_ERRORS, isUnarmed } from '../../shared/combat/closeCombat.js';
 import { COMBATANT_LIMITS, CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { DISTANCE_ERROR, MAX_DISTANCE } from '../../shared/data/attackBonus.js';
@@ -172,7 +173,7 @@ function parseLuck(body: unknown): number {
 }
 
 /** The routes that take Luck; every other one of this router refuses it (a Death Save, damage, a drone's attack), never drops it silently. */
-const LUCK_PATHS = /^\/(?:roll|attack|area-attack|grab|special-move|repair|encounter\/[^/]+\/initiative)\/?$/i;
+const LUCK_PATHS = /^\/(?:roll|attack|area-attack|grab|special-move|repair|encounter\/[^/]+\/(?:initiative|ambush))\/?$/i;
 router.use((req: Request, _res: Response, next: NextFunction) => {
   try {
     if (!LUCK_PATHS.test(req.path) && parseLuck(req.body) > 0) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
@@ -664,6 +665,25 @@ router.post('/encounter/:campaignId/initiative', async (req: Request, res: Respo
     const encounter = await svc.combatService.rollInitiative(campaignId, terms, (act) => svc.netrunningService.withTurn(campaignId, act), luck);
     if (luck > 0) await mirrorSheet(svc, campaignId);
     res.json({ encounter });
+  } catch (error) { next(error); }
+});
+
+// #528: an ambush, before Initiative. `modifiers` and Luck go into the player's own roll.
+router.post('/encounter/:campaignId/ambush', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const side = (raw: unknown): string[] => {
+      if (!Array.isArray(raw) || raw.length < 1 || raw.length > COMBATANT_LIMITS.combatants || !raw.every((id) => typeof id === 'string' && isValidUUID(id))) throw new ValidationError(AMBUSH_ERRORS.SIDES);
+      return [...new Set(raw as string[])];
+    };
+    const [ambushers, victims] = [side(body.ambushers), side(body.victims)];
+    const modifiers = parseModifiers(body, svc);
+    const luck = parseLuck(req.body);
+    const result = await svc.combatService.ambush(campaignId, { ambushers, victims, modifiers, luck });
+    if (luck > 0) await mirrorSheet(svc, campaignId);
+    res.json(result);
   } catch (error) { next(error); }
 });
 

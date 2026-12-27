@@ -72,6 +72,8 @@ import { NPC_SHIELD_HP, SHIELD_ERRORS, shieldUp } from '@shared/combat/shield';
 import { GRAPPLE_ERRORS, GRAPPLE_PENALTY, shieldProblem } from '@shared/combat/grapple';
 import { humanShieldText } from '@/lib/grapple';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
+import { AmbushPanel } from '@/components/combat/AmbushPanel';
+import { ambushStops, isUnseen } from '@/lib/ambush';
 import { GrapplePanel } from '@/components/combat/GrapplePanel';
 import { SpecialMoves } from '@/components/combat/SpecialMoves';
 import { InTheWay } from '@/components/combat/InTheWay';
@@ -333,17 +335,19 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const attackLabel = npcWeapon && !usesBody ? npcWeapon.name : isPlayerAttacker && !usesBody ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
   // #582, #583: a drone or a fixed weapon attacks with its own weapons only
   const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.weapons !== undefined);
-  const dodges = (c: CombatantView) => targetDodges(c, live, defenses);
+  const dodges = (c: CombatantView) => !isUnseen(encounter, c.id) && targetDodges(c, live, defenses); // #528: nobody dodges what they do not sense
+  const surprised = !wide && isUnseen(encounter, target?.id);
   const canDodge = usesRange(activeKind) && target !== undefined && dodges(target);
   const avoids = avoid?.of === target?.id ? avoid?.how : undefined; // the target also changes by itself
   const dodge = canDodge && avoids === 'dodge';
-  const shield = !wide && !target?.unconscious && shieldUp(target?.shield) ? target.shield : null;
+  const shield = !wide && !surprised && !target?.unconscious && shieldUp(target?.shield) ? target.shield : null;
   const cannotShield = shield && attacker ? shieldProblem(shield, { kind: activeKind, head: location === 'head', attackerId: attacker.id }) : null; // #526
   const interpose = shield !== null && cannotShield === null && avoids === 'shield';
   // Core PDF p.175: whoever has the REF can dodge a shell too, once it hits
   const areaPick = area.of === weaponOf ? area.pick : NOBODY;
-  const inArea = blast ? live : suppress ? targets.filter((c) => c.defense_spot === null && !shieldUp(c.shield)) : targets; // a blast can catch whoever threw it
+  const inArea = (blast ? live : suppress ? targets.filter((c) => c.defense_spot === null && !shieldUp(c.shield)) : targets).map((c) => (isUnseen(encounter, c.id) ? { ...c, shield: null } : c)); // a blast can catch whoever threw it
   const canLeave = suppress ? () => false : dodges; // nobody dodges Suppressive Fire
+  const ambushed = encounter ? ambushStops(encounter, attacker?.id, blast ? null : wide ? [...areaPick.hit] : target ? [target.id] : null) : ''; // #528
   const inFront = areaTargets(areaPick, inArea, canLeave);
   const nobody = wide ? !blast && inFront.length === 0 : !target; // a blast can go off where nobody stands
   const blastProblem = blast ? (encounter?.blast ? FIRE_ERRORS.BLAST_WAITS : coverProblem(areaPick, inArea)) : '';
@@ -363,7 +367,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
   const handsProblem = isPlayerAttacker && !usesBody ? invWeapon?.hands_problem : undefined; // #520
   const magazineProblem = burst || suppress ? burstProblem(invWeapon) : ''; // #271
-  const stopped = attacker?.unconscious === true || magazineProblem !== '' || blastProblem !== '' || missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || arrows?.length === 0 || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
+  const stopped = ambushed !== '' || attacker?.unconscious === true || magazineProblem !== '' || blastProblem !== '' || missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || arrows?.length === 0 || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
@@ -505,7 +509,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       const table = rangeText(result);
       setLastResult(
         result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${result.shield ? `; ${shieldText(result.shield)}` : ''}${result.human_shield ? `; ${humanShieldText(result.human_shield)}` : ''}${result.autofire ? `; ${burstText(result)}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${result.shield ? `; ${shieldText(result.shield)}` : ''}${result.human_shield ? `; ${humanShieldText(result.human_shield)}` : ''}${result.autofire ? `; ${burstText(result)}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.death_save_failed ? '; the Death Save fails at once' : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await onAttacked();
       if (result.ammo || result.thrown || result.dropped) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
@@ -686,6 +690,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         {attacker?.unconscious && <p className="text-xs text-warning" role="status">{GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.</p>}
         {!isPlayerAttacker && attacker?.grapple && !usesBody && !npcWeapon && <p className="text-xs text-muted-foreground" role="status">The app does not know whether this weapon needs two hands. Nobody in a Grapple can use one that does.</p>}
         {derivedLine && <p className="text-xs text-muted-foreground" role="status">{derivedLine}</p>}
+        {ambushed && <p className="text-xs text-warning" role="status">{ambushed}.</p>}
+        {!ambushed && surprised && <p className="text-xs text-muted-foreground" role="status">{target?.name} does not sense this attack: no dodge, no shield{closeUp ? ', and a Melee Attack lands' : ''}. At 0 HP from a silent weapon their Death Save fails at once{!isPlayerAttacker && activeKind === 'ranged' && !npcWeapon ? '; a typed ranged weapon counts as silent only with Archery' : ''}.</p>}
         <div className="text-xs">
           <ModifierPicker state={picker} onChange={setPicker} />
         </div>
@@ -732,7 +738,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         {blast && <p className="text-xs text-muted-foreground">Aimed at a place, never at a person. One roll of the damage for everybody in it, on the body; cover holds unless the damage destroys it. A miss still goes off, where the GM says.</p>}
         {blastProblem && <p className="text-xs text-warning" role="status">{blastProblem}.</p>}
         {location === 'held_item' && !heldItem && <p className="text-xs text-warning" role="status">The target holds nothing to aim at.</p>}
-        {!usesRange(activeKind) && !interpose && (
+        {!usesRange(activeKind) && !interpose && !surprised && (
           <p className="text-xs text-muted-foreground">The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>
         )}
         {(activeKind === 'melee' || activeKind === 'martial_arts') && (
@@ -1548,6 +1554,7 @@ export function InitiativeTracker({
           <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} />
           {rollBlocker && <span className="text-xs text-muted-foreground">{rollBlocker}</span>}
         </div>
+        {campaignId && encounter && <AmbushPanel key={encounter.id} campaignId={campaignId} encounter={encounter} />}
         {campaignId && <ShortedLine campaignId={campaignId} />}
         {campaignId && <SpeedwareLine key={campaignId} campaignId={campaignId} rolled={player != null && player.initiative !== null} />}
 
@@ -1659,6 +1666,7 @@ export function InitiativeTracker({
                   {c.name}
                   {isPlayer && <span className="ml-1 text-xs text-muted-foreground">(you)</span>}
                   {c.defense && <Badge variant="outline" className="ml-2 text-xs">Defense</Badge>}
+                  {round === null && encounter?.ambush?.held.includes(c.id) && <Badge variant="outline" className="ml-2 text-xs border-warning text-warning">Attack from the ambush</Badge>}
                   {c.refMissing && (
                     <Badge variant="outline" className="ml-2 text-xs">REF needed</Badge>
                   )}

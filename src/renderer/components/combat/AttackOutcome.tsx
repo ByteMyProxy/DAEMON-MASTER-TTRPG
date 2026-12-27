@@ -60,6 +60,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
         <div className="text-warning">Critical: {result.critical_injury.name}</div>
       )}
       {aimed && <div className="text-warning">{aimed}</div>}
+      {result.death_save_failed && <div className="text-danger font-semibold">A silent weapon from an unnoticed ambush: the Death Save fails at once.</div>}
       {result.death_save_required && (
         <div className="text-danger font-semibold">⚠ Death save required!</div>
       )}

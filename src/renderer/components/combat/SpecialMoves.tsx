@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { catalogAvailability } from '@/components/catalog/catalogAvailability';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
+import { ambushStops, isUnseen } from '@/lib/ambush';
 import { InTheWay } from '@/components/combat/InTheWay';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
@@ -71,10 +72,11 @@ export function SpecialMoves({ campaignId, encounter, status, onDone }: SpecialM
   const isPlayer = actor.kind === 'player';
   const action = actionNow(actor.turn_action, encounter.round);
   const problem = actor.unconscious ? GRAPPLE_ERRORS.UNCONSCIOUS
-    : problemOf(move, row, actor, target, sheet, said.moved)
+    : (ambushStops(encounter, actor.id, [target.id]) || null) ?? problemOf(move, row, actor, target, sheet, said.moved)
       ?? (SPECIAL_MOVES[move].kind === 'combo' || action === null ? null : strike && action.more ? MOVE_ERRORS.WHOLE_ACTION : ATTACK_ERRORS.USED)
       ?? (said.reach ? null : CLOSE_ERRORS.OUT_OF_REACH);
-  const cover = strike && !target.unconscious && shieldUp(target.shield) ? target.shield : null;
+  const surprised = isUnseen(encounter, target.id); // #528
+  const cover = strike && !surprised && !target.unconscious && shieldUp(target.shield) ? target.shield : null;
   const coverProblem = cover && shieldProblem(cover, { kind: 'martial_arts', head: said.head, attackerId: actor.id });
   const interpose = said.interpose && cover !== null && coverProblem === null;
 
