@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { ChatMessage, MessageFeedback } from '@shared/types/chat';
 import { markDispatched } from '@/lib/chatDispatch';
 import { isOtherCampaign, onCampaignChange } from './activeCampaign';
+import { useSessionStore } from './sessionStore';
 
 interface ChatState {
   messages: ChatMessage[];
@@ -18,6 +19,8 @@ interface ChatState {
     content: string,
     gmContextSlice: Record<string, Record<string, unknown>>,
   ) => Promise<void>;
+  /** #788: a message the server wrote by itself, new or changed (the same id). It never dispatches a fence. */
+  receiveMessage: (campaignId: string, message: ChatMessage) => void;
   updateFeedback: (campaignId: string, messageId: string, feedback: Partial<MessageFeedback>) => Promise<void>;
   clearMessages: () => void;
 }
@@ -134,6 +137,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
         error: err instanceof Error ? err.message : 'Chat failed',
       });
     }
+  },
+
+  receiveMessage: (campaignId, message) => {
+    markDispatched([message.id]);
+    const { browsingSession, currentSession } = useSessionStore.getState();
+    const open = browsingSession ?? currentSession;
+    if (isOtherCampaign(campaignId) || open?.id !== message.session_id) return; // it is read with its own session
+    set(({ messages }) => ({
+      messages: messages.some((m) => m.id === message.id) ? messages.map((m) => (m.id === message.id ? message : m)) : [...messages, message],
+    }));
   },
 
   updateFeedback: async (campaignId, messageId, feedback) => {

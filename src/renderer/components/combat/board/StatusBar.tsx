@@ -2,7 +2,10 @@ import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { conditionLine } from '@/lib/grapple';
 import { getWoundBadge } from '@/pages/combatHelpers';
+import { isWaiting, turnKey } from '@/lib/enemyTurn';
 import { useCombatStore } from '@/state/combatStore';
+import { useEnemyTurnStore } from '@/state/enemyTurnStore';
+import { ENEMY_TURN_ERRORS } from '@shared/combat/enemyTurn';
 import { actionNow } from '@shared/combat/attackAction';
 import { FIRE_ERRORS } from '@shared/combat/fireModes';
 import { injuryEffectActive } from '@shared/combat/rules';
@@ -34,6 +37,8 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
   const conditions = own && encounter
     ? [conditionLine(own, (id) => encounter.combatants.find((c) => c.id === id)?.name ?? '?'), own.must_take_cover && !own.defeated && 'Has to get to cover'].filter(Boolean).join(' · ') : '';
   const blast = !!encounter?.blast;
+  const waiting = isWaiting(encounter);
+  const thinking = useEnemyTurnStore((s) => s.busy !== null && s.of === turnKey(encounter));
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-surface-raised px-3 py-2 text-sm">
       <h2 className="font-display text-xl font-bold tracking-widest text-primary">COMBAT BOARD</h2>
@@ -55,9 +60,10 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
         {(own || status) && <DetailsButton campaignId={campaignId} encounter={own ? encounter : null} id={own?.id ?? ''} title={name} status={status} variant="outline" aria-label={`Details of ${name} (you)`}>You</DetailsButton>}
         {children}
         {encounter && (
-          <Button variant="outline" className="border-primary text-neon-cyan" onClick={() => { void nextTurn(campaignId); }} disabled={round === null || blast}>End Turn</Button>
+          <Button variant="outline" data-end-turn="true" className="border-primary text-neon-cyan" onClick={() => { void nextTurn(campaignId); }} disabled={round === null || blast || waiting || thinking}>End Turn</Button>
         )}
       </span>
+      {waiting && <p className="w-full text-xs text-warning" role="status">{ENEMY_TURN_ERRORS.OPEN}.</p>}
       {blast && <p className="w-full text-xs text-warning" role="status">{FIRE_ERRORS.BLAST_WAITS}.</p>}
     </header>
   );
