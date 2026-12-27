@@ -26,6 +26,7 @@ const ACCEPTED: Array<[string, Record<string, unknown>]> = [
   ['alt_fire autofire + suppressive', { ...RANGED, alt_fire: { autofire: 3, suppressive_fire: true } }],
   ['alt_fire every flag', { ...RANGED, alt_fire: { autofire: 10, suppressive_fire: true, shotgun_shell: true, explosive: true } }],
   ['ranged damage "special" (a printed string)', { ...RANGED, damage: 'special' }],
+  ['exotic that burns and spares (#773)', { ...EXOTIC, burns: 20, no_critical_injury: true }],
   ['counterpart of 200 characters', { ...EXOTIC, counterpart: 'x'.repeat(200) }],
 ];
 
@@ -48,6 +49,10 @@ const REJECTED: Array<[string, Record<string, unknown>]> = [
   ['alt_fire unknown key burst', { ...RANGED, alt_fire: { burst: true } }],
   ['alt_fire an array', { ...RANGED, alt_fire: [] }],
   ['alt_fire JSON __proto__ key', protoAltFire],
+  ['burns 0', { ...EXOTIC, burns: 0 }],
+  ['burns 21', { ...EXOTIC, burns: 21 }],
+  ['burns 1.5', { ...EXOTIC, burns: 1.5 }],
+  ['no_critical_injury false', { ...EXOTIC, no_critical_injury: false }],
   ['counterpart of 201 characters', { ...EXOTIC, counterpart: 'x'.repeat(201) }],
   ['counterpart ""', { ...EXOTIC, counterpart: '' }],
   ['exotic rof -1', { ...EXOTIC, rof: -1 }],

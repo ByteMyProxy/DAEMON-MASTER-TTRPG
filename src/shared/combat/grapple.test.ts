@@ -24,6 +24,11 @@ describe('stored Grapples', () => {
   });
 });
 
+it('a stored fire is a number of HP within its cap (#773)', () => {
+  expect(readConditions('{"burning":4,"prone":true}')).toEqual({ burning: 4, prone: true });
+  for (const burning of [0, 21, 1.5, '4', null]) expect(readConditions(JSON.stringify({ burning }))).toEqual({});
+});
+
 describe('rules', () => {
   it('Unconscious through its last Round, or as long as nobody counts', () => {
     expect([isOut({}, 3), isOut({ unconscious: 5 }, 5), isOut({ unconscious: 5 }, 6), isOut({ unconscious: 0 }, 6), isOut({ unconscious: 5 }, null)]).toEqual([false, true, false, true, true]);
@@ -44,8 +49,8 @@ describe('rules', () => {
   it('a person stops shots at the body, a body and a shield everything', () => {
     const person: ShieldView = { name: 'x', current: 0, max: 0, in_hand: true, kind: 'human', of: 'p' };
     const at = (kind: 'ranged' | 'thrown' | 'melee' | 'brawling', more = {}) => shieldProblem(person, { kind, attackerId: 'q', ...more });
-    expect([at('ranged'), at('thrown'), at('melee'), at('brawling'), at('ranged', { head: true }), at('ranged', { attackerId: 'p' }), at('ranged', { blast: true })])
-      .toEqual([null, null, GRAPPLE_ERRORS.MELEE, GRAPPLE_ERRORS.MELEE, GRAPPLE_ERRORS.HEAD, GRAPPLE_ERRORS.OWN_SHOT, GRAPPLE_ERRORS.BLAST]);
+    expect([at('ranged'), at('thrown'), at('melee'), at('brawling'), at('ranged', { head: true }), at('ranged', { attackerId: 'p' })])
+      .toEqual([null, null, GRAPPLE_ERRORS.MELEE, GRAPPLE_ERRORS.MELEE, GRAPPLE_ERRORS.HEAD, GRAPPLE_ERRORS.OWN_SHOT]);
     for (const kind of [undefined, 'corpse'] as const) expect(shieldProblem({ ...person, kind }, { kind: 'melee', head: true, attackerId: 'p' })).toBeNull();
     expect(heldBody([{ attacker: 'a', defender: 'b', human_shield: 5 }], {}, 'a')).toMatchObject({ kind: 'human', of: 'b' });
     expect(heldBody([], { corpse: { of: 'b', current: 2, max: 5 } }, 'a')).toMatchObject({ kind: 'corpse', current: 2, max: 5 });

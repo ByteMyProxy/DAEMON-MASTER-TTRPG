@@ -30,6 +30,8 @@ export interface Weapon {
   ammo_type?: AmmoType;       // From the magazine cell's ammunition kind (Core PDF p.344-347)
   alt_fire?: WeaponAltFire;   // Alt. fire modes line (Core PDF p.95, p.173)
   counterpart?: string;       // Exotic only: the ordinary row it resolved to (code-set, #475)
+  burns?: number;             // Exotic only, read from its own text (code-set, #773): HP a target it set on fire loses each Turn
+  no_critical_injury?: true;  // Exotic only, same: its damage causes no Critical Injury
   notes?: string;
   description?: string;
   flavorText?: string;

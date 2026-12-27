@@ -108,6 +108,8 @@ export interface CombatResult {
   target_kind?: CombatantKind;
   /** #582: the target's check against what the hit carries, instead of damage. */
   resist?: ResistOutcome;
+  /** #773: the hit set the target on fire: HP at the end of each of their Turns. */
+  ignited?: number;
   /** #552: the hit carried this poison instead of the weapon's damage. Without `resist`: nothing alive was hit, or the GM settles it. */
   coated_with?: string;
   /** #497: the weapon is out of the attacker's hands now, or the grenade in `ammo` is used up. */
@@ -123,7 +125,7 @@ export interface CombatResult {
 }
 
 /** #271: what an area attack did to one combatant. */
-export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'critical_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
+export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'ignited' | 'critical_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
   target_id: string;
   target_kind: CombatantKind;
   name: string;
@@ -172,7 +174,15 @@ export interface SuppressionResult extends Pick<CombatResult, 'ammo'> {
 export interface ResistOutcome {
   dv: number;
   skill: string;
-  dice: { count: number; sides: number };
+  dice?: { count: number; sides: number };
+  /** #773: Critical Injuries for a minute instead of dice: asked for, or once failed what became of each. */
+  injuries?: string[];
+  /** #773: only for eyes of flesh. */
+  eyes?: true;
+  /** #773: a flashbang; the injuries leave out what the target is protected from. */
+  flash?: true;
+  /** #773: nothing to resist: they have no such eye, or both senses are protected. */
+  immune?: true;
   total?: number;
   passed?: boolean;
   /** Wounds and cyberware in that check, when there are any. */
@@ -236,6 +246,8 @@ export interface CombatantView {
   /** #526: the Grapple they are in, or null. */
   grapple: GrappleView | null;
   prone: boolean;
+  /** #773: on fire: what they lose straight to HP at the end of each of their Turns, until an Action puts it out; null: not. */
+  burning: number | null;
   /** #526: out for a minute: no Action, no defense of their own. */
   unconscious: boolean;
   /** #526: false while held, Prone or Unconscious. The app counts no Move Actions: shown, and told to the GM. */
@@ -331,7 +343,7 @@ export interface ShieldView {
 }
 
 /** #526: what the person held as a Human Shield took (Core PDF p.185). */
-export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injury' | 'resist' | 'stabilization_lost'> {
+export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injury' | 'resist' | 'ignited' | 'stabilization_lost'> {
   id: string;
   name: string;
 }

@@ -101,6 +101,8 @@ export interface QueueRow {
   condition: string;
   prone: boolean;
   unconscious: boolean;
+  /** #773: on fire, and somebody who can put it out. */
+  burning: boolean;
 }
 
 /**
@@ -128,6 +130,7 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     condition: c.defeated ? '' : conditionLine(c, (id) => byId.get(id)?.name ?? '?'),
     prone: c.prone === true,
     unconscious: c.unconscious === true,
+    burning: typeof c.burning === 'number' && !c.defeated,
   });
   const out: QueueRow[] = [];
   const seen = new Set<string>();
@@ -184,6 +187,8 @@ interface CombatState {
   setNpcShield: (campaignId: string, id: string, inHand: boolean) => Promise<void>;
   /** #526: what the table says; it takes no Action. */
   setCondition: (campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean }) => Promise<void>;
+  /** #773: the fire on oneself is out, an Action (the player's Meat Action). Rejects on a refusal. */
+  putOut: (campaignId: string, id: string) => Promise<void>;
   /**
    * #655: a GM-entered hit on an NPC through the server's hit function (SP, ablation, injuries), then a re-read of the
    * encounter (skipped when another campaign became active meanwhile). Rejects on a refusal (the caller shows it).
@@ -376,6 +381,14 @@ export const useCombatStore = create<CombatState>((set, get) => {
       await apiClient.post(`${combatantPath(campaignId, id)}/condition`, change);
     } finally {
       await get().fetchEncounter(campaignId);
+    }
+  },
+
+  putOut: async (campaignId, id) => {
+    try {
+      await apiClient.post(`${combatantPath(campaignId, id)}/put-out`);
+    } finally {
+      await get().refreshFight(campaignId);
     }
   },
 

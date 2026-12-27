@@ -68,6 +68,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   16: descriptions came from the book's short list).
  * - `cyberware` (Core Rulebook only) when it has a Skill Chip row and neither a second one for (x2) Skills nor a text to
  *   read its price from (#547, UPGRADE_VERSION 17).
+ * - `weapons` (Core Rulebook only) when it has exotic rows and none says what its damage does (#773, UPGRADE_VERSION 22:
+ *   their descriptions came from the book's short list).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -158,7 +160,9 @@ export function upgradeCategories(
   });
   const typed = weapons.some(r => own(r, 'type') === 'melee' || own(r, 'type') === 'ranged');
   const hasNewField = weapons.some(r => WEAPON_TABLE_FIELDS.some(k => Object.hasOwn(r, k)));
-  if (nonDiceDamage || (typed && !hasNewField)) needs.add('weapons');
+  const exotics = weapons.filter(r => own(r, 'type') === 'exotic');
+  const mute = sourceName === CORE_SLUG && exotics.length > 0 && !exotics.some(r => Object.hasOwn(r, 'burns') || Object.hasOwn(r, 'no_critical_injury'));
+  if (nonDiceDamage || (typed && !hasNewField) || mute) needs.add('weapons');
 
   const dedupCategories = COSTED_CATEGORIES.filter(c => !(PRECEDENCE_CATEGORIES as readonly string[]).includes(c));
   const hasDuplicate = dedupCategories.some(c => {

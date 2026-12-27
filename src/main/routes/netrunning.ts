@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { DEFENSE_ORDER_ERROR, NET_RATING_ERROR, NetrunningService } from '../services/netrunning/NetrunningService.js';
+import { DEFENSE_ORDER_ERROR, NET_RATING_ERROR, NetrunningService, type DefenseTargetInput } from '../services/netrunning/NetrunningService.js';
 import { ValidationError } from '../../shared/errors.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import { ICE_ID_RE, isFoeId, isNetRating, isRunnerId } from '../../shared/types/netrun.js';
 import { INTERFACE_RANK_MAX, MAX_PROGRAMS, MAX_RUNNER_HARDWARE } from '../../shared/netrunning/rules.js';
 import { COMBATANT_LIMITS } from '../../shared/combat/combatants.js';
+import { COVER_HP_MAX } from '../../shared/combat/blast.js';
+import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { SHOP_ERRORS } from '../../shared/netrunning/architecturePrice.js';
 import { DEFENSE_ID_RE, isDefenseOrder } from '../../shared/netrunning/defenses.js';
 import { VIRUS_LIMITS, isFloorAbility, readVirusOffer } from '../../shared/netrunning/abilities.js';
@@ -473,15 +475,31 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       // #582: whom a drone attacks, and how
       if (target !== undefined) validateString(target, 'Target', 100);
       // #583: everybody in the area of one that attacks them all, or whom a trap catches; #584: who got off one
+      // #773: for a weapon that hits an area an entry can say what somebody does about it
+      const there = (v: unknown): (string | DefenseTargetInput)[] | undefined => {
+        if (!Array.isArray(v)) return names(v, 'targets');
+        names(v.map((t: unknown) => (typeof t === 'string' ? t : ownValue(asObject(t), 'name'))), 'targets');
+        return v.map((t: unknown) => {
+          if (typeof t === 'string') return t;
+          const o = asObject(t);
+          const [name, dodge, cover_hp, interpose] = ['name', 'dodge', 'cover_hp', 'interpose'].map((k) => ownValue(o, k) ?? undefined);
+          if (!flag(dodge) || !flag(interpose)) throw new ValidationError('dodge and interpose of a target must be true or false');
+          if (cover_hp !== undefined && (typeof cover_hp !== 'number' || !Number.isInteger(cover_hp) || cover_hp < 1 || cover_hp > COVER_HP_MAX)) throw new ValidationError(`cover_hp of a target must be an integer from 1 to ${COVER_HP_MAX}`);
+          return { name: name as string, ...(dodge === undefined ? {} : { dodge }), ...(cover_hp === undefined ? {} : { cover_hp }), ...(interpose === undefined ? {} : { interpose }) };
+        });
+      };
       const names = (v: unknown, field: string): string[] | undefined => {
         if (v === undefined) return undefined;
         if (!Array.isArray(v) || v.length < 1 || v.length > COMBATANT_LIMITS.combatants) throw new ValidationError(`${field} must list 1 to ${COMBATANT_LIMITS.combatants} combatants`);
-        for (const t of v as unknown[]) validateString(t, 'Target', 100);
+        for (const t of v as unknown[]) {
+          validateString(t, 'Target', 100);
+          if (t === '') throw new ValidationError('Target must have a name');
+        }
         return v as string[];
       };
       if (weapon !== undefined) validateString(weapon, 'Weapon', 100);
       if (dv !== undefined && (typeof dv !== 'number' || !Number.isInteger(dv) || dv < 1 || dv > 30)) throw new ValidationError('dv must be an integer from 1 to 30');
-      res.json(await service.setDefense(campaignId, { architecture, defense, triggered, off, combatant, target, targets: names(targets, 'targets'), dv, weapon, dodge, interpose, perceived, spikes, off_it: names(off_it, 'off_it') }));
+      res.json(await service.setDefense(campaignId, { architecture, defense, triggered, off, combatant, target, targets: there(targets), dv, weapon, dodge, interpose, perceived, spikes, off_it: names(off_it, 'off_it') }));
     } catch (error) {
       next(error);
     }

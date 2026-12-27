@@ -10,6 +10,7 @@ import { writeJsonAtomic } from '../utils/json.js';
 import { installKit } from '../services/netrunning/__fixtures__/dive.js';
 import { postInstall } from '../services/inventory/__fixtures__/installAverage.js';
 import { SYNTHETIC_CORE, SYN_PROGRAM_CYBERDECK, SYN_RANGE_TABLE, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
 import { FIRE_ERRORS } from '../../shared/combat/fireModes.js';
 import { ATTACK_ERRORS } from '../../shared/combat/attackAction.js';
 import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
@@ -25,15 +26,24 @@ const weapon = (name: string, more: object = {}) => ({
 });
 const ammo = (name: string, effect: string) => ({ name: `${name} Ammunition`, cost: 25, availability: 'premium', compatible_ammo_types: ['grenade'], cost_unit: 'per_unit', effect });
 const cyber = (name: string, more: object) => ({ name, type: 'cyberlimbs', humanity_loss: '0', cost: 10, install: 'clinic', description: '[EXAMPLE] Invented.', ...more });
+const SENSES: Record<number, string> = { 2: 'Blurred Sight', 3: 'Sore Eye', 4: 'Sore Ear' };
 const seed = (over: object = {}) => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
     weapons: [weapon('Grenade Launcher'), weapon('Junk Launcher', { quality: 'poor' }), weapon('Thumper', { damage: '4d6', magazine: 1 }), weapon('Quick Pistol', { skill: 'Handgun', ammo_type: 'bullet' }),
       weapon('Tin Knife', { type: 'melee', skill: 'Melee Weapon', melee_class: 'light', ammo_type: undefined, magazine: undefined, damage: '1d6' })],
     ammunition: [...SYNTHETIC_CORE.ammunition, ammo('Plain', 'It has no special features.'), ammo('Biting', 'With it you ablate armor by 3 instead of 1.'),
-      ammo('Fog', 'Shots deal no damage. [EXAMPLE] It is hard to see.'), ammo('Odd', '[EXAMPLE] It turns around once.')],
+      ammo('Fog', 'Shots deal no damage. [EXAMPLE] It is hard to see.'), ammo('Odd', '[EXAMPLE] It turns around once.'),
+      ammo('Hot', '[EXAMPLE] Damage through armor will ignite the target: they take 3 damage directly to their HP whenever they end their Turn.'),
+      ammo('Onion', '[EXAMPLE] These deal no damage. Anyone with meat eyes must beat a DV13 Grit Check. Anyone who fails suffers the Blurred Sight Critical Injury for the next minute.'),
+      ammo('Test Flashbang', '[EXAMPLE] These deal no damage. Everybody must beat a DV13 Grit Check. Anyone who fails suffers the Sore Eye and Sore Ear Critical Injuries for the next minute.')],
     programs: [...SYNTHETIC_CORE.programs, SYN_PROGRAM_CYBERDECK],
     cyberware: [...SYNTHETIC_CORE.cyberware.filter((c) => (c as { name: string }).name !== 'Cyberarm'), cyber('Cyberarm', { foundational: true, slots_provided: 9, limb_type: 'arm' }),
+      cyber('Cybereye', { type: 'cyberoptics', foundational: true, slots_provided: 3, limb_type: undefined }),
+      cyber('Shade', { description: '[EXAMPLE] User is immune to blindness or other effects caused by dangerous flashes of light.' }),
+      cyber('Plug', { description: '[EXAMPLE] User immune to effects caused by loud noises.' }),
       cyber('Thumper Arm', { requires: 'Cyberarm', slot_cost: 1, description: 'Cyberarm Option. A One-Handed Thumper with only a single grenade in its magazine is put in the arm.' })],
+    skills: [...SYNTHETIC_CORE.skills, { ...SYNTHETIC_CORE.skills[0] as object, name: 'Grit', stat: 'WILL' }],
+    'critical-injuries': SYNTHETIC_CORE['critical-injuries'].map((r) => ((r as { location: string; roll: number }).location === 'head' && (r as { roll: number }).roll in SENSES ? { ...r as object, name: SENSES[(r as { roll: number }).roll] } : r)),
     'range-table': [...SYN_RANGE_TABLE, {
       name: '[EXAMPLE] launcher range', mode: 'single', weapon: 'Grenade Launcher', bands: [{ from: 0, to: 9, dv: 8 }, { from: 10, to: 19, dv: 11 }, { from: 20, to: 60, dv: 14 }],
     }], ...over,
@@ -375,5 +385,56 @@ describe('what it costs and what is refused', () => {
     await expect(s.place(id, at(s.npc, other), [6, 6, 6, 1, 1, 1])).rejects.toThrow('rng exhausted');
     expect(await s.row(s.npc)).toMatchObject({ hp: { current: 200 }, critical_injuries: [] });
     expect((await s.view()).blast?.id).toBe(id);
+  });
+});
+
+describe('fire and tears (#773)', () => {
+  const act = (s: { id: string }, who: string) => post(`/api/game/encounter/${s.id}/combatants/${who}/put-out`);
+
+  it('sets everybody on fire whom it hurts through their armor, and each puts it out with an Action', async () => {
+    const s = await scene();
+    const tank = await s.add('Tank', { armor: { head: { current: 18, max: 18 }, body: { current: 18, max: 18 } } });
+    const r = await s.blast(s.armed('Grenade Launcher', 'Hot'), at(s.npc, tank, s.player), [5, 4, 4, 4]);
+    expect(r.targets.map((t) => t.ignited)).toEqual([3, undefined, 3]);
+    expect([(await s.row(s.npc)).burning, (await s.row(tank)).burning, (await s.row(s.player)).burning, (await s.status()).on_fire]).toEqual([3, null, 3, true]);
+    expect(await said(act(s, tank))).toEqual([409, GRAPPLE_ERRORS.NOT_BURNING]);
+    ok(await act(s, s.npc));
+    const view = ok(await act(s, s.player)).body.encounter as EncounterView;
+    expect(view.combatants.map((c) => c.burning)).toEqual([null, null, null]);
+    expect((await s.status()).on_fire).toBe(false);
+    expect((await act(s, s.player)).status).toBe(409);
+    expect((await act(s, '11111111-1111-4111-8111-111111111111')).status).toBe(404);
+    expect((await act(s, 'x')).status).toBe(400);
+  });
+
+  it('one that missed still burns where the GM puts it', async () => {
+    const s = await scene();
+    const id = await s.missed(s.armed('Grenade Launcher', 'Hot'));
+    expect((await s.place(id, at(s.npc), [4, 4, 4])).targets[0].ignited).toBe(3);
+    expect((await s.row(s.npc)).burning).toBe(3);
+  });
+
+  it('a flashbang spares the sense that cyberware protects, and does nothing when both are', async () => {
+    const hit = async (implants: [string, object][], values: number[]) => { const s = await scene({ implants }); return (await s.blast(s.armed('Grenade Launcher', 'Test Flashbang'), at(s.player), values)).targets[0].resist; };
+    expect(await hit([], [5, 2])).toMatchObject({ passed: false, injuries: ['Sore Eye', 'Sore Ear'] });
+    expect(await hit([['Shade', {}]], [5, 2])).toMatchObject({ passed: false, injuries: ['Sore Ear'] });
+    expect(await hit([['Plug', {}]], [5, 2])).toMatchObject({ passed: false, injuries: ['Sore Eye'] });
+    expect(await hit([['Shade', {}], ['Plug', {}]], [5])).toMatchObject({ immune: true });
+  });
+
+  it('somebody Unconscious puts out nothing, and goes on burning', async () => {
+    const s = await scene();
+    await s.blast(s.armed('Grenade Launcher', 'Hot'), at(s.npc), [5, 4, 4, 4]);
+    ok(await post(`/api/game/encounter/${s.id}/combatants/${s.npc}/condition`, { unconscious: true }));
+    expect((await act(s, s.npc)).status).toBe(409);
+    expect((await s.row(s.npc)).burning).toBe(3);
+  });
+
+  it('tears need an eye of flesh: with two cybereyes there is nothing to resist', async () => {
+    const eye = (side: string): [string, object] => ['Cybereye', { side }];
+    const one = await scene({ implants: [eye('left')] });
+    expect((await one.blast(one.armed('Grenade Launcher', 'Onion'), at(one.player), [5, 2])).targets[0].resist).toMatchObject({ total: 7, passed: false, injuries: ['Blurred Sight'] });
+    const two = await scene({ implants: [eye('left'), eye('right')] });
+    expect((await two.blast(two.armed('Grenade Launcher', 'Onion'), at(two.player), [5])).targets[0].resist).toMatchObject({ immune: true });
   });
 });

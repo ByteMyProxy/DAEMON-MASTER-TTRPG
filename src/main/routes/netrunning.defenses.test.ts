@@ -31,11 +31,17 @@ describe('POST /defense', () => {
     expect([res.status, res.body]).toEqual([200, { architecture: 'lab', defenses: [] }]);
     expect(netrunningService.setDefense).toHaveBeenCalledWith(CAMPAIGN, body);
   });
+  it('#773: an entry of targets can say what somebody does about it, and nothing else', async () => {
+    const targets = ['V', { name: 'Guard', dodge: true }, { name: 'Cop', cover_hp: 30 }, { name: 'Medic', interpose: true, dodge: false }];
+    expect((await post('defense', { defense: 'a', targets: [...targets.slice(0, 3), { ...(targets[3] as object), damage: 9, cover_hp: null }] })).status).toBe(200);
+    expect(netrunningService.setDefense).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ targets }));
+  });
   it.each([
     {}, { defense: 7 }, { defense: 'x'.repeat(101) }, { defense: 'a', architecture: 7 }, { defense: 'a', combatant: ['x'] },
     { defense: 'a', triggered: 'true' }, { defense: 'a', triggered: null }, { defense: 'a', off: 1 }, { defense: 'a', dodge: 1 },
     { defense: 'a', dv: 0 }, { defense: 'a', dv: 31 }, { defense: 'a', dv: '13' }, { defense: 'a', target: 7 }, { defense: 'a', weapon: 'x'.repeat(101) },
     { defense: 'a', targets: [] }, { defense: 'a', targets: 'V' }, { defense: 'a', targets: [7] }, { defense: 'a', targets: ['x'.repeat(101)] }, { defense: 'a', targets: Array(31).fill('V') },
+    ...[{}, { name: 7 }, { name: '' }, null, { name: 'V', dodge: 1 }, { name: 'V', interpose: 'yes' }, { name: 'V', cover_hp: 0 }, { name: 'V', cover_hp: 1001 }, { name: 'V', cover_hp: 1.5 }].map((t) => ({ defense: 'a', targets: ['V', t] })),
     { defense: 'a', perceived: 1 }, { defense: 'a', spikes: 'yes' }, { defense: 'a', off_it: [] }, { defense: 'a', off_it: 'V' }, { defense: 'a', off_it: Array(31).fill('V') },
   ])('refuses %j', async (body) => {
     expect((await post('defense', body)).status).toBe(400);
@@ -87,7 +93,7 @@ describe('POST /api/game/defense-attack', () => {
     });
   });
   it.each([
-    { campaign_id: 'x' }, { combatant_id: 'x' }, { target_id: undefined }, { weapon: '' }, { weapon: 7 }, { dv: 31 }, { dv: 1.5 }, { dodge: 'yes' }, { location: 'leg' },
+    { campaign_id: 'x' }, { combatant_id: 'x' }, { target_id: undefined }, { weapon: '' }, { weapon: 7 }, { dv: 31 }, { dv: 1.5 }, { dodge: 'yes' }, { location: 'leg' }, { targets: [] },
     { modifiers: [{ source: 'gm', label: 'x', value: 1 }] }, { modifiers: [{ source: 'manual', label: 'x', value: 11 }] },
   ])('refuses %j', async (over) => {
     expect((await send({ ...attack, ...over })).status).toBe(400);

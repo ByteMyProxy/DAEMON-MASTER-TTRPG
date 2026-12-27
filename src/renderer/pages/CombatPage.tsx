@@ -1436,6 +1436,7 @@ export function InitiativeTracker({
   const openWindow = useWindowManagerStore((s) => s.openWindow)
   const setCover = useCombatStore((s) => s.setCover);
   const setNpcShield = useCombatStore((s) => s.setNpcShield);
+  const putOut = useCombatStore((s) => s.putOut);
   const setCondition = useCombatStore((s) => s.setCondition);
   const [shieldProblem, setShieldProblem] = useState<{ id: string; text: string } | null>(null);
   const holdShield = async (id: string, inHand: boolean) => {
@@ -1445,6 +1446,17 @@ export function InitiativeTracker({
       await setNpcShield(campaignId, id, inHand);
     } catch (err) {
       setShieldProblem({ id, text: err instanceof Error ? err.message : 'Failed' });
+    }
+  };
+  const [fireProblem, setFireProblem] = useState<{ id: string; text: string } | null>(null);
+  const putOutFire = async (id: string) => {
+    if (!campaignId) return;
+    setFireProblem(null);
+    try {
+      await putOut(campaignId, id);
+      void useNetrunningStore.getState().fetchState(campaignId); // the player's own can be the fire of a deck too
+    } catch (err) {
+      setFireProblem({ id, text: err instanceof Error ? err.message : 'Failed' });
     }
   };
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -1731,10 +1743,12 @@ export function InitiativeTracker({
               </div>
               {c.applied_modifiers.length > 0 && <p className="text-xs text-muted-foreground">Initiative: {formatModifiers(c.applied_modifiers)}</p>}
               {c.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {c.lowered.join(', ')}</p>}
+              {c.defense && c.burning && <p className="text-xs text-warning" role="status">{c.condition}</p>}
               {!c.defeated && !c.defense && campaignId && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-warning" role="status">{c.condition}</span>
                   <span className="flex gap-1">
+                    {c.burning && <Button size="sm" variant="outline" className="h-6 px-1 text-xs" onClick={() => void putOutFire(c.id)} aria-label={`${c.name} puts out the fire`}>Put out (Action)</Button>}
                     {(['prone', 'unconscious'] as const).map((k) => (
                       <Button
                         key={k} size="sm" variant="ghost" className={`h-6 px-1 text-xs ${c[k] ? 'text-warning' : 'text-muted-foreground'}`} aria-pressed={c[k]}
@@ -1743,6 +1757,7 @@ export function InitiativeTracker({
                       >{k === 'prone' ? 'Prone' : 'Unconscious'}</Button>
                     ))}
                   </span>
+                  {fireProblem?.id === c.id && c.burning && <span className="w-full text-danger" role="alert">{fireProblem.text}</span>}
                 </div>
               )}
               {c.shield && !c.shield.kind && campaignId && (

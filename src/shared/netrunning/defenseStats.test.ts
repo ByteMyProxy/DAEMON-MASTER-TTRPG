@@ -1,7 +1,7 @@
 // #582 (Core PDF p.214-217, p.344-346, p.374-376): what a Defense row says, read at use time. Invented rows only.
 import { describe, it, expect } from 'vitest';
 import { carriedOption, defenseRow, loadoutOptions, readArea, readArm, readDefenseRow, readTrap, ARM_PROBLEMS } from './defenseStats.js';
-import { readAmmoEffect, readResist } from '../combat/ammoEffects.js';
+import { readAmmoEffect, readResist, readWeaponFacts } from '../combat/ammoEffects.js';
 import { SYN_AMMO, SYN_DEFENSES, SYN_NET_ARCHITECTURE, SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL } from '../data/__fixtures__/syntheticCatalog.js';
 import type { Ammunition, NetArchitectureRow, NetDefenseRow, Weapon } from '../types/gamedata.js';
 
@@ -47,6 +47,21 @@ describe('readArm', () => {
     }
   });
 
+  it('shells, grenades and rockets hit an area; an exotic fires what its counterpart does and says itself how its damage works (#773)', () => {
+    const gun = { ...SYN_WEAPON_PISTOL, name: 'Boomstick', skill: 'Shoulder Arms', damage: '5d6', alt_fire: { shotgun_shell: true } };
+    const torch = { ...gun, name: 'Torch', type: 'exotic', alt_fire: undefined, counterpart: 'Boomstick' };
+    const fire = { ...SYN_AMMO, name: 'Blazing Ammunition', effect: 'It will ignite the target: they take 2 damage directly to their HP whenever they end their Turn.' };
+    const lookup = (...weapons: object[]) => ({ weapons: weapons as Weapon[], ammunition: [...LOOKUP.ammunition, fire] as Ammunition[] });
+    expect(readArm('Boomstick with 4 Blazing Shotgun Shells', lookup(gun))).toMatchObject({ area: 'shell', damage: '3d6', effect: { burns: 2 } });
+    expect(readArm('Boomstick with 4 Blazing Slugs', lookup(gun))).toMatchObject({ damage: '5d6' });
+    expect(readArm('Boomstick with 4 Blazing Slugs', lookup(gun))).not.toHaveProperty('area');
+    expect(readArm('Torch with 4 Blazing Shells', lookup(gun, { ...torch, burns: 4, no_critical_injury: true })).effect).toEqual({ burns: 4, noInjury: true });
+    expect(readArm('Torch with 4 Blazing Shells', lookup(gun, torch)).effect).toEqual({ other: true }); // an import from before: the GM settles the rest
+    expect(readArm('Torch with 4 Blazing Shells', lookup(torch)).problem).toBe(ARM_PROBLEMS.UNREADABLE); // nothing says it fires shells
+    expect(readArm('Training Sidearm with 3 Blazing Shells', lookup(SYN_WEAPON_PISTOL)).problem).toBe(ARM_PROBLEMS.UNREADABLE);
+    for (const name of ['Grenade Launcher', 'Rocket Launcher']) expect(readArm(`${name} with 2 Blazing Rockets`, lookup({ ...gun, name })), name).toMatchObject({ area: 'blast', damage: '5d6' });
+  });
+
   it('the longest ammunition name wins', () => {
     const lookup = { ...LOOKUP, ammunition: LOOKUP.ammunition.map((a) => ({ ...a, name: a.name.replace('[EXAMPLE] ', '') })) };
     expect(readArm('Training Sidearm with 3 Practice Rounds Plus Slugs', lookup)).toMatchObject({ ammo: 'Practice Rounds Plus Ammunition', effect: { ablate: 3 } });
@@ -90,8 +105,24 @@ describe('ammunition effects', () => {
     [VENOM, { noDamage: true, resist: { dv: 14, skill: 'Example Skill/Other', dice: { count: 3, sides: 6 } } }],
     ['They deal no damage. Everybody coughs.', { noDamage: true, other: true }],
     ['They sparkle.', { other: true }],
+    // #773
+    ['They deal no damage. Anyone with meat eyes must beat a DV12 Example Skill/ Other Check. Anyone who fails suffers the Dull Eye Critical injury ( see pg. 1 ) for the next minute.', { noDamage: true, resist: { dv: 12, skill: 'Example Skill/Other', injuries: ['Dull Eye'], eyes: true } }],
+    [`They deal no damage. Everybody must beat a DV12 Example Check. Anyone who fails suffers the ${Array(11).fill('Eye').join(', ')} Critical Injuries for the next minute.`, { noDamage: true, other: true }],
+    ['They deal no damage. Everybody must beat a DV12 Example Check. Anyone who fails suffers the Dull Eye and Dull Ear Critical Injuries for the next minute.', { noDamage: true, resist: { dv: 12, skill: 'Example', injuries: ['Dull Eye', 'Dull Ear'] } }],
+    ['They deal no damage. Everybody must beat a DV12 Example Check. Anyone who fails suffers the Dull Eye Critical Injury.', { noDamage: true, other: true }], // for how long?
+    ['Damage through armor will ignite the target: they take 3 damage directly to their HP whenever they end their Turn.', { burns: 3 }],
+    ['Whoever stands in it: they take 3 damage directly to their HP whenever they end their Turn.', { other: true }], // sets nobody on fire
+    ['Damage through armor will ignite the target: they take 21 damage directly to their HP whenever they end their Turn.', { other: true }],
     [undefined, { other: true }],
   ])('%s', (text, effect) => expect(readAmmoEffect(text)).toEqual(effect));
+
+  it('what an exotic weapon says of its damage (#773)', () => {
+    expect(readWeaponFacts('Invented: until an Action helps they take 5 damage to their HP at the end of their turns. Damage dealt by this weapon cannot cause a Critical Injury, never.')).toEqual({ burns: 5, no_critical_injury: true });
+    expect(readWeaponFacts('Invented: it glows. They take 0 damage to their HP at the end of their turns.')).toEqual({});
+    const from = performance.now();
+    for (const part of ['they take 1 damage ', 'fails suffers the ', 'Damage dealt by ']) { readWeaponFacts(part.repeat(20_000)); readAmmoEffect(`deal no damage ${part.repeat(20_000)}`); }
+    expect(performance.now() - from).toBeLessThan(500);
+  });
 
   it('a check without its damage, or the other way round, is nothing to resist', () => {
     expect(readResist('must beat a DV14 Example Skill Check')).toBeNull();

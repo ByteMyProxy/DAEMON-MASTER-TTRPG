@@ -7,6 +7,7 @@ import { SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
 import { SPEEDWARE_LIMITS } from '../data/speedware.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
 import { DEFENSE_ID_RE, DEFENSE_SAID_MAX, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, MAX_DEFENSE_WEAPONS } from '../netrunning/defenses.js';
+import { COVER_HP_MAX } from '../combat/blast.js';
 import { COMBATANT_LIMITS } from '../combat/combatants.js';
 import { DEFENSE_KINDS, DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS, RUNNER_ID_PATTERN } from '../types/netrun.js';
 import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
@@ -286,9 +287,23 @@ export const WorldStateSchema = {
           hp: { type: 'integer' as const, minimum: 0, maximum: COMBATANT_LIMITS.hpMax[1] },
           aim: {
             type: 'object' as const,
-            required: ['target'] as const,
             properties: {
               target: { type: 'string' as const, maxLength: 60 },
+              area: {
+                type: 'array' as const,
+                maxItems: COMBATANT_LIMITS.combatants,
+                items: {
+                  type: 'object' as const,
+                  required: ['id'] as const,
+                  properties: {
+                    id: { type: 'string' as const, maxLength: 60 },
+                    dodge: { type: 'boolean' as const },
+                    cover_hp: { type: 'integer' as const, minimum: 1, maximum: COVER_HP_MAX },
+                    interpose: { type: 'boolean' as const }
+                  },
+                  additionalProperties: false
+                }
+              },
               dv: { type: 'integer' as const, minimum: 1, maximum: 30 },
               weapon: DEFENSE_WEAPON,
               dodge: { type: 'boolean' as const },

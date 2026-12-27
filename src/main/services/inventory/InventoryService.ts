@@ -1,6 +1,7 @@
+import { readSenseGuard } from '../../../shared/combat/ammoEffects.js';
 import { readRof } from '../../../shared/combat/attackAction.js';
 import { rangeNamesOf } from '../../../shared/combat/rangeTable.js';
-import { MOUNT_ERRORS, sideText } from '../../../shared/data/cyberwareMounts.js';
+import { MOUNT_ERRORS, isNaturalSide, sideText } from '../../../shared/data/cyberwareMounts.js';
 import { v4 as uuidv4 } from 'uuid';
 import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
 import { SPEEDWARE_LIMIT_TEXT, type Fight, type Speedware } from '../../../shared/data/speedware.js';
@@ -987,6 +988,20 @@ export class InventoryService {
   /** The same without the outages (#555): what the implants do once those are over. */
   bodyEffectsUnshorted(characterId: string): BodyEffects {
     return inventoryBodyEffects(unshorted(this.cyberwareRows(characterId)), cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  /** #773 (FAQ): both eyes replaced leave none of flesh; whether they work does not matter. */
+  hasMeatEye(characterId: string): boolean {
+    const eye = canonicalCyberwareName('Cybereye');
+    const gone = new Set(this.cyberwareStates(characterId).flatMap((s) => (s.installed && s.side !== null && isNaturalSide(s.side) && canonicalCyberwareName(s.name) === eye ? [s.side] : [])));
+    return gone.size < 2;
+  }
+
+  /** #773 (Core PDF p.352, p.361, p.363): what working cyberware and worn gear keep out of a flashbang, by their catalog text. */
+  senseGuard(characterId: string): { light?: true; noise?: true } {
+    const working = new Set(this.cyberwareStates(characterId).flatMap((s) => (s.working && !s.medicalGrade ? [s.id] : [])));
+    const worn = this.getInventory(characterId).filter((i) => working.has(i.id) || (i.item_category === 'gear' && i.equipped));
+    return Object.assign({}, ...worn.map((i) => readSenseGuard(this.gameDataService.getItemByKey(i.item_key)?.item.description)));
   }
 
   /** Whether a working piece of this name is in the body (#317); a medical-grade part is no cyberware for such a rule (Core PDF p.227). */

@@ -95,6 +95,8 @@ import { CORE_RANGE_ROW_COUNT, parseRangeTables } from './rangeTables.js';
 import { CORE_SPECIAL_MOVE_COUNT, parseSpecialMoves } from './martialArts.js';
 import { SKILL_TEXT_MAX_CHARS, parseSkillTexts, skillTextKey } from './skillText.js';
 import { parseCyberwareTexts } from './cyberwareText.js';
+import { parseWeaponFacts, withWeaponFacts, type WeaponFacts } from './weaponText.js';
+import { FIRE_MAX } from '../../shared/combat/ammoEffects.js';
 import { SPECIAL_MOVE_IDS } from '../../shared/combat/specialMoves.js';
 import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 
@@ -599,7 +601,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 21;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves
+export const UPGRADE_VERSION = 22;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1134,6 +1136,9 @@ export const WEAPON_SCHEMA = {
       },
     },
     counterpart: { type: 'string', minLength: 1, maxLength: 200 },
+    // #773 (Core PDF p.348-350): exotics only, read from the weapon's own text by code
+    burns: { type: 'integer', minimum: 1, maximum: FIRE_MAX },
+    no_critical_injury: { const: true },
     notes: { type: 'string', maxLength: 1000 },
     description: { type: 'string', maxLength: 2000 },
     flavorText: { type: 'string', maxLength: 2000 },
@@ -1743,6 +1748,8 @@ interface CategoryResult {
   chipTiers?: ReadonlyMap<string, number>;
   /** #549: cyberware only: each piece's own text, handed to the retry. */
   cyberwareTexts?: ReadonlyMap<string, string>;
+  /** #773: weapons only: what each exotic's own text says of its damage, handed to the retry. */
+  weaponFacts?: ReadonlyMap<string, WeaponFacts>;
   /** #665: in memory only: the services and entertainment rows the gear table pass skipped, shared with the retry. */
   servicesDrops?: ServicesDrops;
 }
@@ -2760,7 +2767,8 @@ export class GameDataExtractor {
                 cat === 'gear' ? catResults.gear?.servicesDrops : undefined,
                 cat === 'skills' ? catResults.skills?.skillTexts : undefined,
                 cat === 'cyberware' ? catResults.cyberware?.chipTiers : undefined,
-                cat === 'cyberware' ? catResults.cyberware?.cyberwareTexts : undefined);
+                cat === 'cyberware' ? catResults.cyberware?.cyberwareTexts : undefined,
+                cat === 'weapons' ? catResults.weapons?.weaponFacts : undefined);
               if (cat === 'lifepath' && sourceName === CORE_SLUG) {
                 catResults[cat] = mergeCoreLifepathRetry(catResults[cat]!, retry);
                 catResults[cat]!.metadata.auto_retried = true;
@@ -3843,6 +3851,8 @@ export class GameDataExtractor {
     chipTiersIn?: ReadonlyMap<string, number>,
     // #549: the cyberware texts of this run's first pass, for the same reason.
     cyberwareTextsIn?: ReadonlyMap<string, string>,
+    // #773: and what the exotic weapons' texts say.
+    weaponFactsIn?: ReadonlyMap<string, WeaponFacts>,
   ): Promise<CategoryResult> {
     // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
     const evidenceCategory = isEvidenceCategory(category);
@@ -3862,6 +3872,7 @@ export class GameDataExtractor {
     const chipTiers = category === 'cyberware' ? (chipTiersIn ?? chipPriceTiers(markdown)) : undefined;
     // #549: each piece's own text from the book's item tables; it wins over the LLM's shorter one below.
     const cyberwareTexts = category === 'cyberware' ? (cyberwareTextsIn ?? parseCyberwareTexts(markdown)) : undefined;
+    const weaponFacts = category === 'weapons' ? (weaponFactsIn ?? parseWeaponFacts(markdown)) : undefined;
     const servicesDrops: ServicesDrops | undefined = category === 'gear' ? (servicesIn ?? new Map()) : undefined;
     let tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
@@ -4054,7 +4065,7 @@ export class GameDataExtractor {
     // #475: exotics take their counterpart's missing stats and their printed quality; the LLM hints are removed.
     const weaponsFinish = category === 'weapons' ? finishWeaponRows(derivedRows, this.weaponCandidates(sourceName)) : undefined;
     // #547: chips need a Chipware Socket, and a chip with two printed prices is two rows.
-    const derived = chipTiers ? splitChipTiers(requireSockets(derivedRows), chipTiers) : weaponsFinish?.rows ?? derivedRows;
+    const derived = chipTiers ? splitChipTiers(requireSockets(derivedRows), chipTiers) : weaponsFinish ? withWeaponFacts(weaponsFinish.rows, weaponFacts!) : derivedRows;
     const derivedFields = [...ruleFields, ...(weaponsFinish?.derivedFields ?? []).filter(f => !ruleFields.includes(f))];
     const unresolvedCounterpartNames = weaponsFinish?.unresolvedNames ?? [];
 
@@ -4177,6 +4188,7 @@ export class GameDataExtractor {
       ...(skillTexts ? { skillTexts } : {}),
       ...(chipTiers ? { chipTiers } : {}),
       ...(cyberwareTexts ? { cyberwareTexts } : {}),
+      ...(weaponFacts ? { weaponFacts } : {}),
     };
   }
 

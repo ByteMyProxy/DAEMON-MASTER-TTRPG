@@ -5,6 +5,7 @@
 import type { GrappleView, ShieldView } from '../types/combat.js';
 import type { AttackKind } from './rules.js';
 import { usesRange } from './rules.js';
+import { FIRE_MAX } from './ammoEffects.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 
 /** What the winner of a Grab gets. */
@@ -41,20 +42,21 @@ export const GRAPPLE_ERRORS = {
   TWO_HANDED: 'Nobody in a Grapple can use a weapon that needs two hands',
   UNCONSCIOUS: 'This combatant is Unconscious',
   NOT_PRONE: 'This combatant is not Prone',
+  NOT_BURNING: 'This combatant is not on fire',
+  NO_CREW: 'Nobody is on board to put out the fire on a Defense',
   HELD: 'Somebody else holds this now: it takes a Grab to get it back',
   /** A Human Shield in the way */
   MELEE: 'A Human Shield does not stop a Melee Attack',
   HEAD: 'A Human Shield does not stop an Aimed Shot at the head',
   OWN_SHOT: 'Nobody hides behind themselves',
   NO_DODGE: 'A Human Shield cannot dodge a Ranged Attack',
-  BLAST: 'Whether a Human Shield helps against a blast is for the GM to say',
 } as const;
 
 /** One Grapple as stored: rows of the encounter it is stored with. `human_shield`: the defender is equipped as one; the BODY they leave behind. */
 export interface StoredGrapple { attacker: string; defender: string; chokes?: { count: number; round: number }; human_shield?: number }
 
-/** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. */
-export interface StoredConditions { prone?: true; unconscious?: number; corpse?: { of: string; current: number; max: number } }
+/** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). */
+export interface StoredConditions { prone?: true; burning?: number; unconscious?: number; corpse?: { of: string; current: number; max: number } }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -95,7 +97,9 @@ export function readConditions(json: unknown): StoredConditions {
   const unconscious = intIn(o, 'unconscious', 0, ROUND_MAX);
   const [of, max] = [idOf(c, 'of'), intIn(c, 'max', ...BODY)];
   const current = max === undefined ? undefined : intIn(c, 'current', 0, max);
+  const burning = intIn(o, 'burning', 1, FIRE_MAX);
   return {
+    ...(burning === undefined ? {} : { burning }),
     ...(ownValue(o, 'prone') === true ? { prone: true as const } : {}),
     ...(unconscious === undefined ? {} : { unconscious }),
     ...(of && max !== undefined && current !== undefined ? { corpse: { of, current, max } } : {}),
@@ -139,9 +143,8 @@ export function nextChoke(before: StoredGrapple['chokes'], round: number): { cou
 export const chokeSpares = (hp: number, body: number): boolean => hp > 1 && hp - body < 0;
 
 /** Why what somebody holds in front of them cannot be put in the way of this attack; null: it can. A person is no shield like any other (p.185). */
-export function shieldProblem(shield: ShieldView, attack: { kind: AttackKind; head?: boolean; blast?: boolean; attackerId: string }): string | null {
+export function shieldProblem(shield: ShieldView, attack: { kind: AttackKind; head?: boolean; attackerId: string }): string | null {
   if (shield.kind !== 'human') return null;
-  if (attack.blast) return GRAPPLE_ERRORS.BLAST;
   if (!usesRange(attack.kind)) return GRAPPLE_ERRORS.MELEE;
   if (attack.head) return GRAPPLE_ERRORS.HEAD;
   return shield.of === attack.attackerId ? GRAPPLE_ERRORS.OWN_SHOT : null;
