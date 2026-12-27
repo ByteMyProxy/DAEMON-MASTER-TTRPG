@@ -1,3 +1,4 @@
+import type { SpecialMoveId } from '../combat/specialMoves.js';
 import type { CharacterStats, CyberpunkRole } from './character.js';
 import { DEFENSE_KINDS, type DefenseKind, type NetRating } from './netrun.js';
 import type { AMMO_TYPES, MELEE_CLASSES } from '../data/catalogGuards.js';
@@ -471,6 +472,8 @@ export const CATALOG_CATEGORIES = [
   'medical-services',
   // #519: DV of a ranged attack by weapon type and range (Core PDF p.173-174); not purchasable
   'range-table',
+  // #527: what the Martial Arts Special Moves need and do (Core PDF p.179-181); not purchasable
+  'special-moves',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -509,6 +512,20 @@ export const RANGE_MODES = ['single', 'autofire'] as const;
 export type RangeMode = typeof RANGE_MODES[number];
 /** Both ends included, in m/yds; `dv: null`: the weapon does not reach that far. */
 export interface RangeBand { from: number; to: number; dv: number | null }
+/** #527: the numbers and injuries of a Martial Arts Special Move (Core Rulebook PDF p.179-181); `moved` and `reach` in m/yds. */
+export interface SpecialMoveRow {
+  name: string;
+  move: SpecialMoveId;
+  form: string;
+  dv?: number;
+  requires?: { stat: 'WILL' | 'MOVE'; min: number };
+  injury?: string;
+  head_injury?: string;
+  ablate?: number;
+  moved?: number;
+  reach?: number;
+  source?: string;
+}
 export interface RangeTableRow { name: string; mode: RangeMode; weapon: string; bands: RangeBand[]; source?: string }
 
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow;
@@ -532,6 +549,7 @@ export interface CatalogItemMap {
   'item-repair': ItemRepairRow;
   'medical-services': MedicalServiceRow;
   'range-table': RangeTableRow;
+  'special-moves': SpecialMoveRow;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -544,7 +562,7 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves'] as const satisfies readonly CatalogCategory[];
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -644,6 +662,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
   }
   if (category === 'item-repair') return typeof item.category === 'string' ? item.category : undefined;
+  if (category === 'special-moves') return typeof item.move === 'string' ? item.move : undefined;
   if (category === 'range-table') return typeof item.mode === 'string' && typeof item.weapon === 'string' ? `${item.mode}|${meaningNameKey(item.weapon)}` : undefined;
   if (category === 'medical-services') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.therapy === 'string' ? item.therapy : meaningNameKey(item.name)}` : undefined;
   if (category === 'role-templates') {

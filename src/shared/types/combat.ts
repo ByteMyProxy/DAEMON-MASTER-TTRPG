@@ -2,6 +2,7 @@ import type { Rof, TurnAction } from '../combat/attackAction.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
 import type { AreaMode } from '../combat/fireModes.js';
+import type { SpecialMoveId, TurnLog } from '../combat/specialMoves.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
 import type { WeaponQuality } from '../combat/derivedStats.js';
@@ -78,8 +79,11 @@ export interface CombatResult {
   hp_before: number;
   hp_after: number;
   critical_injury?: ActiveCriticalInjury;
-  /** #521: the leg an Aimed Shot broke. */
+  /** #521: the leg an Aimed Shot broke; #527: the injury a strike of Martial Arts always gives. */
   aimed_injury?: ActiveCriticalInjury;
+  /** #527: which Special Move this attack was, and that it put the target Prone. */
+  special_move?: SpecialMoveId;
+  prone?: true;
   /** #521: what the target lost hold of. */
   dropped?: { name: string };
   death_save_required: boolean;
@@ -222,6 +226,8 @@ export interface CombatantView {
   must_take_cover: boolean;
   /** #519: what became of the Action in its Round (`actionNow`); null: never used. */
   turn_action: TurnAction | null;
+  /** #527: what they hit, tried and faced in this Round, for the Special Moves; null: nobody counts Rounds. */
+  turn_log: TurnLog | null;
   /** #526: the Grapple they are in, or null. */
   grapple: GrappleView | null;
   prone: boolean;
@@ -335,6 +341,22 @@ export interface GrappleResult {
   /** Successive Rounds of Choking; 0 before Initiative. */
   chokes?: number;
   unconscious?: true;
+}
+
+/** #527: `POST /api/game/special-move`. A strike is an attack and has only `strike`; everything else is one roll against the move's DV. */
+export interface SpecialMoveResult {
+  move: SpecialMoveId;
+  attacker_id: string;
+  target_id: string;
+  strike?: CombatResult;
+  roll?: SuppressionRoll;
+  dv?: number;
+  success?: boolean;
+  /** Armor Breaking: what the worn armor lost. */
+  ablated?: ArmorSpChange[];
+  /** Counter Throw and Grab Escape: what the target took, straight off HP. */
+  target?: NonNullable<GrappleResult['target']>;
+  injury?: ActiveCriticalInjury;
 }
 
 /** Outcome of interposing the equipped shield (Core Rulebook p.723: the shield takes the entire attack). */

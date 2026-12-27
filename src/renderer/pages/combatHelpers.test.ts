@@ -376,7 +376,7 @@ describe('defenseLogText', () => {
 describe('parseNpcDialog', () => {
   const fields: NpcDialogFields = {
     name: ' [EXAMPLE] Goon ', hp: '30', headSp: '7', bodySp: '11', ref: '8', dex: '', body: '6',
-    evasion: '4', will: '', concentration: '', autofire: '', weaponSkill: 'Handgun', weaponSkillLevel: '5', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '',
+    evasion: '4', will: '', move: '', concentration: '', autofire: '', weaponSkill: 'Handgun', weaponSkillLevel: '5', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '',
   };
 
   it('a shield with its HP (#525); blank is none', () => {
@@ -386,7 +386,9 @@ describe('parseNpcDialog', () => {
   });
 
   it('WILL, Concentration and Autofire for Suppressive Fire (#523); blank is absent, out of range is refused', () => {
-    const r = parseNpcDialog({ ...fields, will: '4', concentration: '0', autofire: '3' });
+    const r = parseNpcDialog({ ...fields, will: '4', concentration: '0', autofire: '3', move: '' });
+    expect(parseNpcDialog({ ...fields, move: '6', weaponSkill: 'Martial Arts (Judo)', weaponSkillLevel: '3' })).toMatchObject({ ok: true, input: { stats: { MOVE: 6 }, skills: { 'Martial Arts (Judo)': 3 } } });
+    expect(parseNpcDialog({ ...fields, move: '21' }).ok).toBe(false);
     expect(r).toMatchObject({ ok: true, input: { stats: { WILL: 4 }, skills: { Concentration: 0, Autofire: 3 } } });
     const plain = parseNpcDialog(fields) as { input: { stats: object; skills: object } };
     expect(plain.input.stats).not.toHaveProperty('WILL');

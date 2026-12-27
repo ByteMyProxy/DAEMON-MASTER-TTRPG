@@ -1,3 +1,4 @@
+import { MOVE_ERRORS, SPECIAL_MOVES, SPECIAL_MOVE_IDS, isStrike } from '../../shared/combat/specialMoves.js';
 import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
 import { INTERFACE_ABILITIES } from '../../shared/netrunning/programEffects.js';
 import { Router, Request, Response, NextFunction } from 'express';
@@ -171,7 +172,7 @@ function parseLuck(body: unknown): number {
 }
 
 /** The routes that take Luck; every other one of this router refuses it (a Death Save, damage, a drone's attack), never drops it silently. */
-const LUCK_PATHS = /^\/(?:roll|attack|area-attack|grab|repair|encounter\/[^/]+\/initiative)\/?$/i;
+const LUCK_PATHS = /^\/(?:roll|attack|area-attack|grab|special-move|repair|encounter\/[^/]+\/initiative)\/?$/i;
 router.use((req: Request, _res: Response, next: NextFunction) => {
   try {
     if (!LUCK_PATHS.test(req.path) && parseLuck(req.body) > 0) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
@@ -422,12 +423,12 @@ router.post('/area-attack', async (req: Request, res: Response, next: NextFuncti
   }
 });
 
-/** What a combatant does that is no attack: the player's is theirs to do, and the Meat Action of a run unless it is `free` (#526). */
-async function rowAction<T>(svc: ServiceRequest['services'], campaignId: string, id: string, act: () => Promise<T>, free = false): Promise<T> {
+/** What a combatant does: the player's is theirs to do, and the Meat Action of a run unless it is `free` (#526). `attack`: one that may follow another. */
+async function rowAction<T>(svc: ServiceRequest['services'], campaignId: string, id: string, act: () => Promise<T>, free = false, attack = false): Promise<T> {
   const byPlayer = svc.encounterService.getActive(campaignId)?.combatants.some((c) => c.kind === 'player' && c.id === id);
   if (!byPlayer) return act();
   assertByPlayer(svc, campaignId);
-  return free ? act() : svc.netrunningService.meatAction(campaignId, act);
+  return free ? act() : svc.netrunningService.meatAction(campaignId, act, undefined, attack ? () => svc.encounterService.attackGoesOn(campaignId) : undefined);
 }
 
 // #526 (Core PDF p.128, p.177): a Grab, an opposed check that holds somebody, takes what they hold, or breaks a Grapple. The server rolls both.
@@ -446,6 +447,29 @@ router.post('/grab', async (req: Request, res: Response, next: NextFunction) => 
     const luck = parseLuck(req.body);
     const modifiers = parseModifiers(body, svc);
     const result = await rowAction(svc, campaignId, attackerId, () => svc.combatService.grab(campaignId, { attackerId, targetId, goal, item: item as string | undefined, modifiers, luck }));
+    if (luck > 0) await mirrorSheet(svc, campaignId);
+    res.json(result);
+  } catch (error) { next(error); }
+});
+
+// #527 (p.179-181): the Special Moves of Martial Arts. The strikes are attacks, Counter Throw is an Action, the others take none.
+router.post('/special-move', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const body = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(body.campaign_id);
+    const attackerId = validateUuidField(body.attacker_id, 'attacker_id');
+    const targetId = validateUuidField(body.target_id, 'target_id');
+    const move = validateOneOf(body.move, SPECIAL_MOVE_IDS, MOVE_ERRORS.MOVE);
+    if (typeof body.in_reach !== 'boolean') throw new ValidationError(CLOSE_ERRORS.REACH_REQUIRED);
+    if (!body.in_reach) throw new ConflictError(CLOSE_ERRORS.OUT_OF_REACH);
+    if (body.moved !== undefined && (move !== 'flying_kick' || typeof body.moved !== 'boolean')) throw new ValidationError(MOVE_ERRORS.MOVED);
+    const head = validateOptionalBoolean(body.head, 'head');
+    const interpose = validateOptionalBoolean(body.interpose, 'interpose');
+    const luck = parseLuck(req.body);
+    const modifiers = parseModifiers(body, svc);
+    const act = () => svc.combatService.specialMove(campaignId, { attackerId, targetId, move, head, moved: body.moved as boolean | undefined, interpose, modifiers, luck });
+    const result = await rowAction(svc, campaignId, attackerId, act, SPECIAL_MOVES[move].kind === 'combo', isStrike(move));
     if (luck > 0) await mirrorSheet(svc, campaignId);
     res.json(result);
   } catch (error) { next(error); }

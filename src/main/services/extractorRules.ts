@@ -23,7 +23,7 @@ export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
 export const NO_ROUTING_TARGET = 'none';
 
 /** Categories gated on a bounded evidence regex: no LLM call without evidence. */
-export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table'] as const;
+export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves'] as const;
 export type EvidenceCategory = typeof EVIDENCE_CATEGORIES[number];
 
 export function isEvidenceCategory(category: CatalogCategory): category is EvidenceCategory {
@@ -75,6 +75,8 @@ const ITEM_REPAIR_RE = /\bPrice[ \t]{1,3}Category[ \t]{1,3}of[ \t]{1,3}the[ \t]{
 const MEDICAL_TABLE_HEADER_RE = /^\|[ \t]{0,40}(?:Therapy|Typical Installation|Bodysculpting|Type of Trauma)[ \t]{0,200}\|[ \t]{0,40}(?:Description|Surgery DV|Installation|Example of Trauma)\b/i;
 /** #519 document and chunk evidence: the header of a range table, a weapon type column and then ranges (Core PDF p.173-174). Anchored, bounded. */
 const RANGE_TABLE_HEADER_RE = /^\|[ \t]{0,40}Weapon[ \t]{1,3}Type[ \t]{0,200}\|[ \t]{0,40}\d{1,4}[ \t]{0,3}to[ \t]{0,3}\d{1,4}[ \t]{0,3}m\b/i;
+/** #527 document and chunk evidence: the heading above the Martial Arts forms (Core PDF p.179). Anchored, bounded. */
+const SPECIAL_MOVES_HEADING_RE = /^#{1,6}[ \t]{1,3}[^\w\n]{0,10}Forms[ \t]{1,3}and[ \t]{1,3}Special[ \t]{1,3}Moves\b/i;
 /** #468 a signed integer cell; U+2212 minus and U+2013 en dash count as minus. */
 const SIGNED_INT_RE = /^[+\-\u2212\u2013]?\d{1,2}$/;
 const ROLE_BY_LOWER: ReadonlyMap<string, string> = new Map(CYBERPUNK_ROLES.map(r => [r.toLowerCase(), r]));
@@ -97,6 +99,7 @@ const DOCUMENT_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] }
   'item-repair': [ITEM_REPAIR_RE],
   'medical-services': [MEDICAL_TABLE_HEADER_RE],
   'range-table': [RANGE_TABLE_HEADER_RE],
+  'special-moves': [SPECIAL_MOVES_HEADING_RE],
 };
 /** Chunk evidence (chunk filter and retry anchors): lifepath also accepts a Roll 1d6/1d10 line. */
 const CHUNK_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] } = {
