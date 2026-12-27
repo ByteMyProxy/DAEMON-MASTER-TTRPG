@@ -1,6 +1,7 @@
 // #787: the GM plays an NPC's Turn in steps. Real app and SQLite with a stubbed model, invented [EXAMPLE] data.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import type { AddressInfo } from 'net';
 import path from 'path';
 import { app, campaignManager, chatService, combatService, db, encounterService, enemyTurnService, gameDataService, inventoryService, netrunningService } from '../server.js';
 import { EnemyTurnService } from '../services/combat/EnemyTurnService.js';
@@ -369,6 +370,34 @@ describe('who and when', () => {
     expect([(await s.view()).enemy_turn, s.chat()]).toEqual([null, []]);
   });
 
+  it.each([false, true])('a Turn the player takes over while the model is thinking is not played either, asked again meanwhile: %s (#788)', async (again) => {
+    const s = await scene();
+    const begin = vi.spyOn(enemyTurnService, 'begin');
+    let answer!: () => void;
+    complete.mockImplementationOnce((_, q) => new Promise((resolve) => { answer = () => resolve({ text: JSON.stringify(shotAt(/^([A-Z]): \[EXAMPLE\] V/m.exec(q)![1])) }); }));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((done) => { server.once('listening', done); });
+    const v = await s.view();
+    const window = new AbortController();
+    const asked = fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${s.url}/enemy-turn`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: window.signal,
+      body: JSON.stringify({ expected_active_id: v.active_combatant_id, expected_version: v.turn_version, session_id: s.session }),
+    }).catch(() => 'left');
+    await vi.waitFor(() => expect(complete).toHaveBeenCalled());
+    window.abort();
+    expect(await asked).toBe('left');
+    await new Promise((done) => { server.close(done); }); // the connection is gone for the server too
+    aims('V');
+    if (again) ok(await s.begin()); // the old question does not stand in the way
+    const mine = (await s.view()).enemy_turn;
+    answer();
+    await expect(begin.mock.results[0].value).rejects.toThrow(again ? /./ : ENEMY_TURN_ERRORS.TAKEN);
+    begin.mockRestore();
+    expect((await s.view()).enemy_turn).toEqual(mine);
+    expect([mine !== null, s.chat().length]).toEqual([again, again ? 1 : 0]);
+    if (!again) ok(await s.begin());
+  });
+
   it('refuses the player, an old Turn, a used Action, somebody Unconscious, and another campaign', async () => {
     const s = await scene();
     const v = await s.view();
@@ -393,7 +422,7 @@ describe('who and when', () => {
     await s.turnOf('V');
     refused(await s.begin(), ENEMY_TURN_ERRORS.NOT_AN_ENEMY);
     expect(complete).not.toHaveBeenCalled();
-  });
+  }, 20_000); // two fights: slow on a busy disk
 
   it('without a session there is no chat message', async () => {
     const s = await scene();

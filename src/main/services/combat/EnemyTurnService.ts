@@ -60,8 +60,8 @@ const good = ({ stats, skills }: CombatantView): string => [
 ].join(', ') + ' (a skill that is not listed is 0; ranged attacks use REF, all others DEX)';
 
 export class EnemyTurnService {
-  /** The questions the model has right now (a campaign's next Turn, a Turn to be told): two clicks are one question. */
-  private readonly asking = new Set<string>();
+  /** The questions the model has right now (one Turn of a campaign's fight, a Turn to be told): two clicks are one question. */
+  private readonly asking = new Map<string, symbol>();
 
   constructor(
     private readonly db: DatabaseService,
@@ -73,12 +73,13 @@ export class EnemyTurnService {
     private readonly llm: Pick<LLMClient, 'complete' | 'parseJSON'>,
   ) {}
 
-  /** The active NPC's Turn begins: the model says what they try. What needs no reaction happens at once. */
-  begin(campaignId: string, expected: { activeId: string; version: number }, sessionId?: string): Promise<EnemyTurnAnswer> {
-    return this.alone(campaignId, async () => {
+  /** The active NPC's Turn begins: the model says what they try. What needs no reaction happens at once. `gone` ends when nobody waits for it any more: then nothing happens (#788). */
+  begin(campaignId: string, expected: { activeId: string; version: number }, sessionId?: string, gone?: AbortSignal): Promise<EnemyTurnAnswer> {
+    return this.alone(`${campaignId}/${expected.version}`, async () => {
       const before = await this.standing(campaignId, expected);
       const asked = this.options(before.view, before.me);
       const letters = new Map(asked.targets.map((t, i) => [letterOf(i), t.id]));
+      if (gone?.aborted) throw new ConflictError(ENEMY_TURN_ERRORS.TAKEN);
       const answer = await this.ask(SYSTEM, this.question(before.me, asked, campaignId, sessionId));
       let raw: unknown;
       try { raw = this.llm.parseJSON(answer); } catch { throw new ConflictError(ENEMY_TURN_ERRORS.UNCLEAR); }
@@ -91,6 +92,7 @@ export class EnemyTurnService {
       const now = this.encounters.getActive(campaignId);
       if (now?.active_combatant_id !== expected.activeId || now.turn_version !== expected.version) throw new ConflictError(TURN_ERRORS.TURN_CHANGED);
       if (this.encounters.enemyTurn(campaignId)) throw new ConflictError(ENEMY_TURN_ERRORS.STARTED);
+      if (gone?.aborted) throw new ConflictError(ENEMY_TURN_ERRORS.TAKEN);
 
       const turn: EnemyTurn = { id: randomUUID(), by: me.id, round: view.round!, step: 'reaction', intent, shot: 1, shots: [] };
       if (intent.act === 'attack' || intent.act === 'grab') {
@@ -115,7 +117,7 @@ export class EnemyTurnService {
       const message = sessionId === undefined ? undefined : this.say(campaignId, sessionId, intent.line);
       if (record && message) this.encounters.setEnemyTurn(campaignId, { ...record, message: message.id });
       return this.answer(campaignId, message);
-    });
+    }, gone);
   }
 
   /** What the target does about the attack that waits; then it is rolled. A second attack asks again. */
@@ -166,10 +168,14 @@ export class EnemyTurnService {
     return turn;
   }
 
-  private async alone<T>(question: string, work: () => Promise<T>): Promise<T> {
+  private async alone<T>(question: string, work: () => Promise<T>, gone?: AbortSignal): Promise<T> {
     if (this.asking.has(question)) throw new ConflictError(ENEMY_TURN_ERRORS.BUSY);
-    this.asking.add(question);
-    try { return await work(); } finally { this.asking.delete(question); }
+    const mine = Symbol(question);
+    const free = () => { if (this.asking.get(question) === mine) this.asking.delete(question); };
+    this.asking.set(question, mine);
+    // The model's answer can take a minute more, but nobody waits for it: the same question may be asked again
+    gone?.addEventListener('abort', free, { once: true });
+    try { return await work(); } finally { free(); }
   }
 
   private async answer(campaignId: string, message?: ChatMessage): Promise<EnemyTurnAnswer> {

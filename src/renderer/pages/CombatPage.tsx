@@ -17,6 +17,7 @@ import { TimedPenaltyNotice } from '@/components/netrunning/TimedPenaltyNotice';
 import { catalogAvailability } from '@/components/catalog/catalogAvailability';
 import { CombatLog } from '@/components/combat/board/CombatLog';
 import { ContactCards } from '@/components/combat/board/ContactCards';
+import { ByHandNotice, EnemyTurn, useEnemyTurns } from '@/components/combat/board/EnemyTurn';
 import { FightSetup } from '@/components/combat/board/FightSetup';
 import { LastResult } from '@/components/combat/board/LastResult';
 import { YourAction } from '@/components/combat/board/YourAction';
@@ -66,6 +67,7 @@ export function CombatPage() {
   }, [activeCampaign?.id, fetchStatus, fetchEncounter, fetchActiveCampaign]);
 
   useFetchDefenses(activeCampaign?.id);
+  const enemyTurn = useEnemyTurns(activeCampaign?.id, encounter);
 
   // Inject combat state into gmContextStore so the AI GM is aware of combat status
   useEffect(() => {
@@ -134,12 +136,15 @@ export function CombatPage() {
           <div className="grid min-h-0 flex-1 gap-3 p-3 @4xl:grid-cols-[minmax(0,1fr)_20rem] @7xl:grid-cols-[minmax(0,1fr)_26rem]">
             <div className="flex min-h-0 min-w-0 flex-col gap-3">
               <ContactCards campaignId={campaignId} encounter={encounter} />
-              <div className="flex min-h-0 flex-1 flex-col" onClickCapture={settingUp} onChangeCapture={settingUp}>
+              {enemyTurn && encounter && <EnemyTurn campaignId={campaignId} encounter={encounter} status={status} />}
+              {/* #788: out of sight during an enemy's Turn, so what was set up is still there afterwards */}
+              <div hidden={enemyTurn} className="flex min-h-0 flex-1 flex-col" onClickCapture={settingUp} onChangeCapture={settingUp}>
                 <YourAction
                   campaignId={campaignId} character={activeCharacter} encounter={encounter}
                   setLastResult={setLastResult} status={status} onAttacked={again}
                   before={(
                     <>
+                      <ByHandNotice campaignId={campaignId} encounter={encounter} />
                       <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, catalogRows.weapons)} label="weapons" />
                       <CatalogNotice
                         availability={catalogAvailability(catalogStatus, catalogVersion, catalogRows.injuries)}

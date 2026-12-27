@@ -51,6 +51,7 @@ export const ENEMY_TURN_ERRORS = {
   STALE: 'This attack is over or was never made',
   NOT_ROLLED: 'There is nothing to tell yet',
   TOLD: 'The GM has told this already',
+  TAKEN: 'This Turn is played by hand',
   /** 503 */
   GM_DOWN: 'The GM does not answer: try again or play this Turn by hand',
 } as const;
@@ -227,7 +228,7 @@ export function readIntent(raw: unknown, letters: ReadonlyMap<string, string>, o
   if (!act) return ENEMY_TURN_ERRORS.UNCLEAR;
   if (!options.acts.includes(act)) return ENEMY_TURN_ERRORS.NOT_POSSIBLE;
   const said = plainLine(ownValue(o, 'line'), ENEMY_LINE_MAX);
-  const withLine = (intent: Omit<EnemyIntent, 'line'>): EnemyIntent => ({ ...intent, line: said || defaultLine(intent, me, options) });
+  const withLine = (intent: Omit<EnemyIntent, 'line'>): EnemyIntent => ({ ...intent, line: said || plainLine(actLine(intent, me, options.targets.find((t) => t.id === intent.target)?.name ?? ''), ENEMY_LINE_MAX) });
   if (act === 'clear_jam' || act === 'pick_up') {
     const list = act === 'clear_jam' ? options.jammed : options.dropped;
     return withLine({ act, which: oneOf(ownValue(o, 'which'), list) ?? list[0] });
@@ -264,15 +265,14 @@ export function readIntent(raw: unknown, letters: ReadonlyMap<string, string>, o
   return band && band.dv !== null ? withLine({ ...rest, distance }) : ENEMY_TURN_ERRORS.OUT_OF_RANGE;
 }
 
-/** What the player reads when the GM said nothing about it. */
-function defaultLine(intent: Omit<EnemyIntent, 'line'>, me: string, options: EnemyOptions): string {
-  const target = options.targets.find((t) => t.id === intent.target)?.name ?? '';
+/** What somebody does in the app's own words: read when the GM said nothing about it, and what the combat log says (#788). */
+export function actLine(intent: Omit<EnemyIntent, 'line'>, me: string, target: string): string {
   const lines: Record<EnemyAct, string> = {
     attack: `${me} attacks ${target}${intent.weapon ? ` with ${intent.weapon}` : ''}${intent.distance === undefined ? '' : ` from ${intent.distance} m/yds`}.`,
     grab: `${me} grabs for ${target}.`, get_up: `${me} gets up.`, clear_jam: `${me} clears a jam.`, pick_up: `${me} picks up a weapon.`,
     put_out: `${me} puts out the fire.`, shield: `${me} takes a shield in hand.`, other: `${me} holds back.`,
   };
-  return plainLine(lines[intent.act], ENEMY_LINE_MAX);
+  return lines[intent.act];
 }
 
 // ── What came of it ────────────────────────────────────────────────────────

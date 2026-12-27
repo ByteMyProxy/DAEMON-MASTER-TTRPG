@@ -681,10 +681,7 @@ export function ChatPanel() {
   // reply can end while a later one still streams, or after the switch has ended the wait for it (#742).
   if (seenCommitRef.current !== lastCommittedId) {
     seenCommitRef.current = lastCommittedId;
-    const lastMsg = messages[messages.length - 1];
-    if (lastMsg?.role === 'assistant' && lastMsg.id === lastCommittedId) {
-      animatingIdRef.current = lastMsg.id;
-    }
+    if (messages.some((m) => m.id === lastCommittedId && m.role === 'assistant')) animatingIdRef.current = lastCommittedId;
   }
 
   const animatingId = animatingIdRef.current;
@@ -741,8 +738,8 @@ export function ChatPanel() {
   const [combatOutcomes, setCombatOutcomes] = useState<ReadonlyMap<string, GmCombatOutcome[]>>(() => new Map());
   useEffect(() => {
     if (!animatingId) return;
-    const last = messages[messages.length - 1];
-    if (!last || last.id !== animatingId) return;
+    const last = messages.find((m) => m.id === animatingId); // an enemy's Turn may have written behind it (#788)
+    if (!last) return;
     void dispatchCommittedMessage(last, {
       dispatched: dispatchedMessageIds,
       activeCampaignId: useCampaignStore.getState().activeCampaign?.id ?? null,

@@ -715,7 +715,10 @@ router.post('/encounter/:campaignId/enemy-turn', async (req: Request, res: Respo
     const version = readExpectedVersion(ownValue(body, 'expected_version'));
     const sessionId = ownValue(body, 'session_id');
     if (sessionId !== undefined) await requireOwnSession(req, campaignId, sessionId);
-    res.json(await svc.enemyTurnService.begin(campaignId, { activeId, version }, sessionId as string | undefined));
+    // #788: whoever plays the Turn by hand after all ends the request; the GM's answer then does nothing
+    const gone = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) gone.abort(); });
+    res.json(await svc.enemyTurnService.begin(campaignId, { activeId, version }, sessionId as string | undefined, gone.signal));
   } catch (error) { next(error); }
 });
 

@@ -15,23 +15,22 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { leftOf, legacyCards, weaponCards, weaponKey, weaponProblem } from '@/lib/actionCards';
 import { ambushStops, isUnseen } from '@/lib/ambush';
 import { apiClient } from '@/lib/api';
+import { attackLogText } from '@/lib/attackText';
 import { areaOdds, attackOdds, statProblem, type Odds, type OwnFacts } from '@/lib/attackOdds';
-import { NO_RANGE, RANGE_REQUIRED, actionLine, namedWeapons, rangeDistance, rangeText, rangeView, type RangeChoice } from '@/lib/attackRange';
+import { NO_RANGE, RANGE_REQUIRED, actionLine, namedWeapons, rangeDistance, rangeView, type RangeChoice } from '@/lib/attackRange';
 import { useCampaignCharacter } from '@/lib/campaignCharacter';
-import { hitDamageText } from '@/lib/combatLog';
 import {
-  FIRE_CHIPS, NOBODY, SUPPRESSION_LABEL, areaLogText, areaTargets, burstProblem, burstText, coverProblem, fireModes, suppressionLogText, willNote,
+  FIRE_CHIPS, NOBODY, SUPPRESSION_LABEL, areaLogText, areaTargets, burstProblem, coverProblem, fireModes, suppressionLogText, willNote,
   type AreaPick, type FireMode,
 } from '@/lib/fireModes';
-import { humanShieldText } from '@/lib/grapple';
 import { luckChanged, luckToSpend, useLuckPoints, useLuckPoolOf } from '@/lib/luckPool';
 import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib/modifierForm';
 import { moreCards, type MoreKey } from '@/lib/moreActions';
 import { knownMoves } from '@/lib/specialMoves';
 import {
-  AREA_LABELS, ATTACK_KIND_LABELS, againstText, aimEffect, aimText, aimedText, ammoText, attackBody, attackBonusLine, attackStatName, blastBody,
-  bodyDamageDice, currentPair, defenseLogText, effectiveStatLine, heldItems, legacyWeaponFacts, npcAttackLine, npcWeaponFor, poolBreakdown, resistText,
-  shieldText, targetDodges, weaponAttackSkill, weaponChoices, weaponSkillNotice, weaponWays,
+  AREA_LABELS, ATTACK_KIND_LABELS, aimEffect, aimText, attackBody, attackBonusLine, attackStatName, blastBody,
+  bodyDamageDice, currentPair, effectiveStatLine, heldItems, legacyWeaponFacts, npcAttackLine, npcWeaponFor,
+  targetDodges, weaponAttackSkill, weaponChoices, weaponSkillNotice, weaponWays,
 } from '@/pages/combatHelpers';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
@@ -568,16 +567,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
       setLocation('body');
       if (result.thrown) setKind(''); // #497: the next weapon in the list is not thrown unless somebody says so
-      const atk = result.attack;
-      const details = [
-        rangeText(result), defenseLogText(result), hitDamageText(result), shieldText(result.shield), humanShieldText(result.human_shield), burstText(result),
-        resistText(result), ammoText(result), aimedText(result), result.death_save_failed && 'the Death Save fails at once',
-      ].filter(Boolean).join('; ');
-      setLastResult(
-        result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} ${againstText(result)})${details ? `; ${details}` : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
-        campaignId, encounter.id,
-      );
+      setLastResult(result, attackLogText(result, attacker.name, target.name, attackLabel, aimText(location)), campaignId, encounter.id);
       await onAttacked();
       if (result.ammo || result.thrown || result.dropped) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
     } catch (err) {

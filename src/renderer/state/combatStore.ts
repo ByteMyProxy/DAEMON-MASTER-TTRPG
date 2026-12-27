@@ -10,6 +10,7 @@ import { KEY as LOG_KEY, LOG_MAX, readLog, resultTag, writeLog, type LogLine } f
 import { initiativeRef } from '@shared/combat/rules';
 import { timedPenaltyLines } from '@shared/combat/timedPenalties';
 import { TURN_ERRORS } from '@shared/combat/combatants';
+import { ENEMY_TURN_ERRORS } from '@shared/combat/enemyTurn';
 import type { AttackKind } from '@shared/combat/rules';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { npcDamageBody } from '@/lib/damageText';
@@ -468,8 +469,8 @@ export const useCombatStore = create<CombatState>((set, get) => {
       show(campaignId, encounter);
       await follow(campaignId);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && err.message === TURN_ERRORS.TURN_CHANGED) {
-        await get().fetchEncounter(campaignId);
+      if (err instanceof ApiError && err.status === 409 && (err.message === TURN_ERRORS.TURN_CHANGED || err.message === ENEMY_TURN_ERRORS.OPEN)) {
+        await get().fetchEncounter(campaignId); // a reaction that waits (#788) shows its question
         return;
       }
       fail(campaignId, err, 'Failed to end the turn');
