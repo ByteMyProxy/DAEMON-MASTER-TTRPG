@@ -59,6 +59,12 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
     setAvoid(null);
   }
 
+  const [errorOf, setErrorOf] = useState(encounter?.turn_version);
+  if (errorOf !== encounter?.turn_version) { // another Turn, or an undone one: what was refused is over
+    setErrorOf(encounter?.turn_version);
+    setError(null);
+  }
+
   const weapons = drone.weapons ?? [];
   const byItself = drone.controller === 'demon' || drone.controller === 'nobody';
   const gmControlled = useGmControlled(campaignId) && !byItself; // #557: what the character runs is played by the GM too

@@ -456,6 +456,33 @@ describe('undo (#789)', () => {
     expect([stage(), asked('/enemy-turn').length]).toEqual(['idle', 1]);
   });
 
+  it('takes the result of a Death Save off the screen too', async () => {
+    view = { ...view, undo: true } as EncounterView;
+    const get = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (url: string) => (url.includes('/combat-status/') ? { ...STATUS, hp: { current: 0, max: 40 } } : get(url)));
+    api.post.mockImplementation(async (url: string, body: never) => (url.endsWith('/death-save') ? { roll: 9, target: 6, survived: false } : server(url, body)));
+    await open();
+    await click(button('Roll Death Save'));
+    const save = () => container.querySelector('[aria-label="Death Save"]')!.textContent;
+    expect(save()).toContain('Rolled 9');
+    await click(button('Undo Turn'));
+    await click(inDialog('Undo Turn'));
+    expect(save()).not.toContain('Rolled 9');
+  });
+
+  it('the refusal of a waiting blast does not come back with the next one', async () => {
+    const waits = (id: string) => ({ ...view, blast: { id, attacker_id: 'you', attacker: '[EXAMPLE] you', weapon: '[EXAMPLE] Tube', total: 12 } }) as EncounterView;
+    view = waits('one');
+    await open();
+    api.post.mockRejectedValueOnce(new ApiError(429, 'Too many requests'));
+    await click([...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('It goes off')));
+    expect(container.textContent).toContain('Too many requests');
+    act(() => { useCombatStore.getState().applyEncounter({ ...view, blast: null } as EncounterView); });
+    act(() => { useCombatStore.getState().applyEncounter(waits('two')); });
+    expect(container.textContent).toContain('A blast is still to go off');
+    expect(container.textContent).not.toContain('Too many requests');
+  });
+
   it('says why not in the dialog, and is off without a Turn to undo or while the GM thinks or writes', async () => {
     view = { ...view, undo: true } as EncounterView;
     gm = [waitsForever];

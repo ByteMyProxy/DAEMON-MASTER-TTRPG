@@ -15,8 +15,7 @@ import DOMPurify from 'isomorphic-dompurify';
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mirrorHumanity, mirrorVitals, overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
-import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
-import { isValidHumanity } from '../../../shared/rules/humanity.js';
+import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 
 /**
  * What belongs to the character that leaves: their run (#566: its hits take programs away), their old loadout, the Meat Action

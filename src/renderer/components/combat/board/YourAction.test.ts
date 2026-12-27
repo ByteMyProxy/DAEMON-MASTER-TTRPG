@@ -195,6 +195,20 @@ describe('the cards', () => {
   });
 });
 
+describe('a refusal', () => {
+  it('ends with the Turn it was given in, also when that Turn is taken back', async () => {
+    const at = (turn_version: number) => ({ ...view(1, YOU, row('npc')), turn_version });
+    await show(status(), at(1));
+    await pick('action', 'Brawling');
+    await click(goButton(container)); // the stub refuses
+    expect(text()).toContain('Stub');
+    await show(status(), at(1));
+    expect(text()).toContain('Stub');
+    await show(status(), at(2));
+    expect(text()).not.toContain('Stub');
+  });
+});
+
 describe('ammunition (#785)', () => {
   const line = (more: object) => act(async () => { root.render(createElement(MagazineLine, { characterId: 'c', weaponId: 'w9', rounds: { count: 2, size: 8 }, ...more } as never)); });
   const select = () => container.querySelector<HTMLSelectElement>('select[aria-label="Ammunition to reload with"]')!;

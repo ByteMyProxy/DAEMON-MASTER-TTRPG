@@ -189,9 +189,10 @@ describe('what is still being written', () => {
     expect(send('POST', `/missions/complete/${id}/${other}`)).toEqual([true, true]);
     expect(send('POST', `/campaigns/%36${id.slice(1)}/ip/award`)).toEqual([true, false]);
     expect(send('POST', '/game/attack', { campaign_id: id.toUpperCase() })).toEqual([true, false]);
+    for (const m of ['GET', 'HEAD', 'OPTIONS']) expect(send(m, `/chat/${id}/export-training-data`), m).toEqual([false, false]);
     expect(send('DELETE', `/netrunning/architectures/${id}/undo`)).toEqual([true, false]);
     expect(send('DELETE', `/netrunning/architectures/${id}/enemy-turn`)).toEqual([true, false]);
-    for (const p of [`/game/encounter/${id}/undo`, `/game/encounter/${id}/enemy-turn`, `/game/encounter/${id}/enemy-turn/react`, `/netrunning/generate/${id}`, `/missions/generate/${id}/`]) expect(send('POST', p), p).toEqual([false, false]);
+    for (const p of [`/game/encounter/${id}/undo`, `/game/encounter/${id}/enemy-turn`, `/game/encounter/${id}/enemy-turn/react`, `/netrunning/generate/${id}`, `/missions/generate/${id}/`, `/campaigns/${id}/npcs/generate`]) expect(send('POST', p), p).toEqual([false, false]);
     expect(send('GET', `/netrunning/architectures/${id}`)).toEqual([false, false]);
     expect(send('POST', '/x/%zz', { campaign_id: 3 })).toEqual([false, false]);
   });

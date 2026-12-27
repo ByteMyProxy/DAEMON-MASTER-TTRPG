@@ -152,10 +152,10 @@ export function CombatPage() {
                         detail="Critical Injuries from combat are not recorded until the table is in the catalog."
                       />
                       <GmControlNotice controlled={gmPlays} />
-                      <DeathSave key={`dying/${fight}`} campaignId={campaignId} status={status} onDone={again} />
+                      <DeathSave key={`dying/${fight}/${encounter?.turn_version ?? ''}`} campaignId={campaignId} status={status} onDone={again} />
                       <FireNotice campaignId={campaignId} />
                       <TimedPenaltyNotice campaignId={campaignId} />
-                      <PlaceBlast key={`blast/${fight}`} campaignId={campaignId} encounter={encounter} onPlaced={again} />
+                      <PlaceBlast key={`blast/${fight}/${encounter?.blast?.id ?? ''}`} campaignId={campaignId} encounter={encounter} onPlaced={again} />
                     </>
                   )}
                   more={!encounter && (

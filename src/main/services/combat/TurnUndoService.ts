@@ -18,7 +18,7 @@ import { UNDO_ERRORS, undoNotice } from '../../../shared/combat/undo.js';
 import type { ChatMessage, MessageMetadata } from '../../../shared/types/chat.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { getDataDir } from '../../utils/dataDir.js';
-import { holdFiles, swapFiles, updateJson, validatePath, type FileContent } from '../../utils/json.js';
+import { holdFiles, readJson, swapFiles, validatePath, type FileContent } from '../../utils/json.js';
 import { diceStream, isUnderWay, underWay } from '../../utils/turnDice.js';
 
 type Row = Record<string, string | number | null>;
@@ -90,7 +90,9 @@ export class TurnUndoService {
 
   /** What the end of the last Turn wrote after the point was kept (the dive log of a run it ended) belongs to that Turn: the point is kept anew. */
   async keepAgain(campaignId: string): Promise<void> {
-    await updateJson<WorldState | null>(this.worldPath(campaignId), (world) => {
+    const file = this.worldPath(campaignId);
+    await holdFiles([file], async () => {
+      const world = await readJson<WorldState | null>(file, null, this.dataDir);
       this.db.transaction(() => {
         const point = this.point(campaignId);
         const played = this.db.prepare('SELECT 1 FROM turn_dice WHERE campaign_id = ?').get(campaignId);
@@ -98,8 +100,7 @@ export class TurnUndoService {
         this.drop(campaignId);
         this.keep(campaignId, point.turn, world);
       })();
-      return world;
-    }, null, this.dataDir);
+    }, this.dataDir);
   }
 
   drop(campaignId: string): void {

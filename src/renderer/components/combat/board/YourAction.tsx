@@ -141,6 +141,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const pool = useLuckPoolOf(own);
   const [chosenFor, setChosenFor] = useState<string | undefined>();
   const [avoidOf, setAvoidOf] = useState<string | undefined>();
+  const [errorOf, setErrorOf] = useState<string | undefined>();
   const [droneArm, setDroneArm] = useState('');
   const [kind, setKind] = useState<AttackKind | 'grab' | ''>('');
   /** #786: anything but an attack or a Grab; '' = one of those. */
@@ -173,6 +174,11 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   if (avoidOf !== target?.id) { // another target: nobody has said what they do
     setAvoidOf(target?.id);
     setAvoid(null);
+  }
+  const moment = `${attacker?.id ?? ''}/${encounter.turn_version}`;
+  if (errorOf !== moment) { // somebody else, another Turn or an undone one: what was refused is over
+    setErrorOf(moment);
+    setError(null);
   }
   const isPlayerAttacker = attacker?.kind === 'player';
   const gmControlled = isPlayerAttacker && status?.gm_controlled === true; // #557

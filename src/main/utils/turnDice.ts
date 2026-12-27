@@ -85,8 +85,13 @@ export const turnDice = (area: string) => (req: Request, _res: Response, next: N
   else next();
 };
 
-/** These wait for the model: an enemy's Turn checks its Turn again in every write, the others write when they have the answer (`underWay` there). */
-const WAITS = /^(?:game encounter ID enemy-turn(?: [a-z]+)?|(?:netrunning|missions) generate ID)$/;
+/**
+ * These wait for the model: an enemy's Turn checks its Turn again in every write, the generators write when they have the answer (`underWay`
+ * there), and an NPC record is not undone.
+ */
+const WAITS = /^(?:game encounter ID enemy-turn(?: [a-z]+)?|campaigns ID npcs (?:generate|preview)|(?:netrunning|missions) generate ID)$/;
+
+const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * Every writing request under `/api`: an operation can be made of several writes, and no undo may come between them. Whose they are is any id
@@ -95,7 +100,7 @@ const WAITS = /^(?:game encounter ID enemy-turn(?: [a-z]+)?|(?:netrunning|missio
 export const oneOperation = (req: Request, res: Response, next: NextFunction): void => {
   const parts = segments(req.path).map((p) => p.toLowerCase());
   const route = parts.map((p) => (isValidUUID(p) ? 'ID' : p)).join(' ');
-  if (req.method !== 'GET' && route !== 'game encounter ID undo' && !WAITS.test(route)) {
+  if (!READS.has(req.method) && route !== 'game encounter ID undo' && !WAITS.test(route)) {
     const named = req.body !== null && typeof req.body === 'object' ? (req.body as Record<string, unknown>).campaign_id : undefined;
     const done = [...parts, typeof named === 'string' ? named.toLowerCase() : ''].filter((p) => isValidUUID(p)).map(underWay);
     if (done.length > 0) untilAnswered(res, () => { for (const d of done) d(); });
