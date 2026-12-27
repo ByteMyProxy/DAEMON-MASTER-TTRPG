@@ -30,13 +30,17 @@ const START = [
   "[EXAMPLE] Unless, if you aren't an Exec, you live in a rented Shed on a Rations Lifestyle. Pay 1,130eb next month.",
   '[EXAMPLE] But if you are an Exec, you have a Firm Flat and a Fine Canteen Lifestyle.',
 ];
+const TEAM = [
+  "[EXAMPLE] At Teamwork Rank 4, the Exec is given a suit.", "At Teamwork Rank 3, [EXAMPLE] one of the Firm Flats.",
+  'At Teamwork Rank 6, [EXAMPLE] a Firm House.', 'At Teamwork Rank 7, [EXAMPLE] some insurance.', 'At Teamwork Rank 9, [EXAMPLE] a Firm Villa or a Roof Suite.',
+];
 const md = (...parts: string[][]) => parts.map((t) => t.join('\n')).join('\n\n');
 const swap = (t: string[], i: number, line: string) => t.map((l, k) => (k === i ? line : l));
 const kinds = (text: string) => parseEconomyTables(text).map((r) => r.kind);
 
 describe('parseEconomyTables', () => {
   it('reads both tables and both starts, which stand before them', () => {
-    const rows = parseEconomyTables(md([START.join('\n\n')], HOMES, LIFE));
+    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, HOMES, LIFE));
     expect(rows).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(rows.every(CATALOG_VALIDATORS.economy)).toBe(true);
     expect(rows[3]).toEqual({ name: 'Bistro', kind: 'lifestyle', description: '[EXAMPLE] Hotels.', cost: 1310 });
@@ -45,7 +49,8 @@ describe('parseEconomyTables', () => {
       ['Loft', 1400, 21_000, undefined], ['Big Loft', 2300, 33_000, undefined], ['Firm Flat', null, null, true], ['Tower Flat', 7100, 81_000, undefined],
       ['Roof Suite', 14_000, undefined, undefined], ['Firm House', null, 190_000, true], ['Firm Villa', null, 480_000, true],
     ]);
-    expect(rows.slice(15).map((r) => r.kind === 'start' && [r.who, r.housing, r.lifestyle])).toEqual([['everyone', 'Shed', 'Rations'], ['exec', 'Firm Flat', 'Fine Canteen']]);
+    expect(rows.slice(17).map((r) => r.kind === 'corporate-home' && [r.rank, r.homes])).toEqual([[3, ['Firm Flat']], [6, ['Firm House']], [9, ['Firm Villa', 'Roof Suite']]]);
+    expect(rows.slice(15, 17).map((r) => r.kind === 'start' && [r.who, r.housing, r.lifestyle])).toEqual([['everyone', 'Shed', 'Rations'], ['exec', 'Firm Flat', 'Fine Canteen']]);
   });
 
   it.each([
@@ -70,6 +75,17 @@ describe('parseEconomyTables', () => {
     expect(kinds(md(START, LIFE))).toEqual(Array(4).fill('lifestyle'));
   });
 
+  it('a corporate home may be named without "Corporate" and in the plural; one the table does not know gives no row', () => {
+    const homes = HOMES.map((l) => l.replace('Firm House', 'Corporate Hill House').replace('Firm Flat', 'Corporate Den').replace('Big Loft', 'Upper Den'));
+    const at = (line: string) => parseEconomyTables(md([line], homes)).flatMap((r) => (r.kind === 'corporate-home' ? [r.homes] : []));
+    expect(at('At Teamwork Rank 6, a Hill House.')).toEqual([['Corporate Hill House']]);
+    expect(at("At Teamwork Rank 2, one of the Corporate Dens.")).toEqual([['Corporate Den']]);
+    expect(at('At Teamwork Rank 2, an Upper Den.')).toEqual([['Upper Den']]);
+    expect(at('At Teamwork Rank 6, a palace.')).toEqual([]);
+    expect(at('At Teamwork Rank 11, a Hill House.')).toEqual([]);
+    expect(at('Later, At Teamwork Rank 6, a Hill House.')).toEqual([]);
+  });
+
   it('hostile text stays fast', () => {
     const start = Date.now();
     parseEconomyTables(`${md(LIFE, HOMES)}\n${`if you aren't an Exec ${'Shed Bunk '.repeat(180)}\n`.repeat(2000)}${`${LIFE[0]}\n${sep(3)}\n${`| a | b | ${'1,'.repeat(500)} |\n`.repeat(4)}\n`.repeat(300)}`);
@@ -85,7 +101,8 @@ describe('economy guard', () => {
     for (const bad of [
       { ...life, cost: 0 }, { ...life, cost: 1.5 }, { ...life, description: '' }, { ...life, rent: 5 }, { ...life, kind: 'constructor' },
       { ...home, rent: undefined }, { ...home, rent: -1 }, { ...home, price: '5' }, { ...home, corporate: true }, { ...home, corporate: false },
-      { ...start, who: 'nobody' }, { ...start, housing: '' }, { ...start, name: '__proto__' }, null, [],
+      { ...start, who: 'nobody' }, { ...start, housing: '' }, { ...start, name: '__proto__' }, { ...SYN_ECONOMY[11], rank: 0 }, { ...SYN_ECONOMY[11], homes: [] }, { ...SYN_ECONOMY[11], homes: ['a', 'b', 'c', 'd'] }, { ...SYN_ECONOMY[11], homes: 'a' },
+      null, [],
     ]) expect(ok(bad)).toBe(false);
   });
 
@@ -131,7 +148,7 @@ describe('economy extraction', () => {
   it('no LLM call; the Core without a whole set is suspicious with fixed public texts, another book is not', async () => {
     for (const table of [LIFE, HOMES]) expect(chunkHasEvidence('economy', table[0])).toBe(true);
     expect(chunkHasEvidence('economy', '| Lifestyle | Notes |')).toBe(false);
-    const out = await extract('cyberpunk-red', md(START, LIFE, HOMES));
+    const out = await extract('cyberpunk-red', md(START, TEAM, LIFE, HOMES));
     expect(out.economy).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(out.extraction_metadata.economy).toMatchObject({ status: 'success', count: CORE_ECONOMY_ROW_COUNT });
     const part = await extract('cyberpunk-red', md(LIFE));
@@ -154,5 +171,8 @@ describe('economy extraction', () => {
     expect(upgradeCategories({ extraction_metadata: meta }, 23, 'cyberpunk-red')).toEqual(['economy']);
     expect(upgradeCategories({ extraction_metadata: meta }, 23, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, economy: {} } }, 23, 'cyberpunk-red')).toEqual([]);
+    const entry = { ...meta, economy: {}, upgrade_version: 23 };
+    expect(upgradeCategories({ economy: SYN_ECONOMY.slice(0, 11), extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual(['economy']); // #617
+    expect(upgradeCategories({ economy: SYN_ECONOMY, extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual([]);
   });
 });

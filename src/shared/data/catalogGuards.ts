@@ -579,11 +579,12 @@ function isRangeTableRow(i: unknown): i is CatalogItemMap['range-table'] {
 }
 
 /** #616: caps of an economy row (invented; the book's values stay well inside them). */
-export const ECONOMY_LIMITS = { costMax: 100_000_000, textMax: 2000 } as const;
+export const ECONOMY_LIMITS = { costMax: 100_000_000, textMax: 2000, homesMax: 3 } as const;
 const ECONOMY_KEYS: { readonly [K in EconomyKind]: ReadonlySet<string> } = {
   lifestyle: new Set(['name', 'kind', 'source', 'description', 'cost']),
   housing: new Set(['name', 'kind', 'source', 'rent', 'price', 'corporate']),
   start: new Set(['name', 'kind', 'source', 'who', 'housing', 'lifestyle']),
+  'corporate-home': new Set(['name', 'kind', 'source', 'rank', 'homes']),
 };
 
 /** One kind's fields only. A home a Corporation gives has no rent. */
@@ -594,6 +595,9 @@ function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
   const eb = (v: unknown): boolean => intIn(v, 1, ECONOMY_LIMITS.costMax);
   if (kind === 'lifestyle') return eb(i.cost) && keyStr(i.description, ECONOMY_LIMITS.textMax);
   if (kind === 'start') return (i.who === 'exec' || i.who === 'everyone') && keyStr(i.housing, 200) && keyStr(i.lifestyle, 200);
+  if (kind === 'corporate-home') {
+    return intIn(i.rank, 1, 10) && Array.isArray(i.homes) && i.homes.length >= 1 && i.homes.length <= ECONOMY_LIMITS.homesMax && i.homes.every((h) => keyStr(h, 200));
+  }
   if (i.corporate !== undefined && (i.corporate !== true || i.rent !== null)) return false;
   return (i.rent === null || eb(i.rent)) && (i.price === undefined || i.price === null || eb(i.price));
 }

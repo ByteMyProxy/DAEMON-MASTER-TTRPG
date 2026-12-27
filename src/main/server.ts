@@ -373,6 +373,7 @@ const intelService = new IntelService(db);
 // Merged catalog (base + expansions + corrections) on every spend, so IP costs follow corrections.
 const ipService = new IpService(db, {
   resolveSkill: (name) => resolveCatalogSkill(buildSkillCatalogMap(gameDataService.getAll().skills), name),
+  economy: () => gameDataService.getEconomy(),
 });
 const sessionBeatService = new SessionBeatService(db);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
@@ -769,6 +770,8 @@ app.post('/api/inventory/:characterId/programs/:inventoryId/uninstall', writeRat
 app.post('/api/inventory/:characterId/humanity/therapy', writeRateLimit);
 app.post('/api/inventory/:characterId/bodysculpt', writeRateLimit);
 app.put('/api/inventory/:characterId/lifestyle', writeRateLimit);
+app.post('/api/inventory/:characterId/home', writeRateLimit);
+app.put('/api/inventory/:characterId/corporation', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/destroy', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/medical-grade', writeRateLimit);
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/shorted', writeRateLimit);

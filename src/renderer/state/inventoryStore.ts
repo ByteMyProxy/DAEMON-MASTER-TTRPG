@@ -101,6 +101,8 @@ interface InventoryState {
   setShorted: (characterId: string, inventoryId: string, on: boolean) => Promise<void>;
   /** 50eb medical-grade replacement of a destroyed installed Cybereye/Cyberarm/Cyberleg (#293); refetches inventory and balance. */
   replaceWithMedicalGrade: (characterId: string, inventoryId: string) => Promise<MedicalGradeResult>;
+  /** The new balance of a payment made elsewhere (rent, a home). */
+  noteBalance: (characterId: string, balance: number) => void;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
   removeFromWishlist: (characterId: string, wishlistId: string) => Promise<void>;
   /** After something else changed this character's money: every window that shows it reads it again. */
@@ -406,6 +408,8 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     await reread(characterId);
     return res;
   },
+
+  noteBalance: (characterId: string, balance: number) => apply(characterId, { balance }),
 
   addToWishlist: async (characterId: string, itemKey: string) => {
     try {

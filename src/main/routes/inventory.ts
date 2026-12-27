@@ -12,7 +12,7 @@ import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
 import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
-import { LIVING_ERRORS } from '../../shared/rules/living.js';
+import { LIVING_ERRORS, type HomeAct } from '../../shared/rules/living.js';
 import {
   validateCheckout,
   validateWishlist,
@@ -29,7 +29,7 @@ import {
   validateHeldItem, validateReload,
   validateBodysculpt,
   validateHumanityTherapy,
-  validateLifestyle,
+  validateLifestyle, validateHome, validateCorporation,
   validateCyberwareDestroy,
   validateCyberwareMedicalGrade,
   formatInventoryValidationErrors,
@@ -88,6 +88,31 @@ router.put('/:characterId/lifestyle', byPlayer, async (req: Request, res: Respon
     if (!validateLifestyle(req.body)) throw new ValidationError(LIVING_ERRORS.INVALID);
     const svc = (req as ServiceRequest).services;
     const living = svc.livingService.setLifestyle(req.params.characterId, (req.body as { name: string }).name);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json({ living });
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/home - rent, buy or move into a home (#617, Core PDF p.154, p.379-381)
+router.post('/:characterId/home', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateHome(req.body)) throw new ValidationError(LIVING_ERRORS.HOME_INVALID);
+    const svc = (req as ServiceRequest).services;
+    const { act, name } = req.body as { act: HomeAct; name: string };
+    const moved = svc.livingService.moveHome(req.params.characterId, act, name);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json(moved);
+  } catch (error) { next(error); }
+});
+
+// PUT /api/inventory/:characterId/corporation - an Exec left or joined a Corporation (#617, Core PDF p.154). The GM's record too.
+router.put('/:characterId/corporation', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateCorporation(req.body)) throw new ValidationError(LIVING_ERRORS.HOME_INVALID);
+    const svc = (req as ServiceRequest).services;
+    const living = svc.livingService.setCorporation(req.params.characterId, (req.body as { member: boolean }).member);
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
     res.json({ living });
   } catch (error) { next(error); }

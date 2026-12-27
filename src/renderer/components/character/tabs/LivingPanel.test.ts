@@ -62,4 +62,26 @@ describe('LivingPanel', () => {
     expect(box.textContent).toContain('cost not in catalog');
     expect(box.textContent).toContain('Import the Core Rulebook');
   });
+
+  it('offers what a home allows with its price, sends it and takes the new balance; an Exec can leave (#617)', async () => {
+    const post = apiClient.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockResolvedValue({ balance: 40 });
+    const press = async (text: string) => { await act(async () => { [...box.querySelectorAll('button')].find((b) => b.textContent === text)!.click(); }); };
+    const buttons = () => [...box.querySelectorAll('button')].map((b) => b.textContent);
+    const other = async (value: string) => { await act(async () => { const s = box.querySelectorAll('select')[1]; s.value = value; s.dispatchEvent(new Event('change', { bubbles: true })); }); };
+    await render({ character: { ...sheet({ home: { name: '[EXAMPLE] Bunk', tenure: 'rented' }, owned: ['[EXAMPLE] Loft'] }), role_ability_rank: 4 }, characterId: 'c1', onSaved: saved });
+    expect(box.textContent).toContain('Also owned[EXAMPLE] Loft');
+    await other('[EXAMPLE] Company Flat');
+    expect([buttons(), box.textContent!.includes('Only a Corporation gives this home')]).toEqual([[], true]);
+    await other('[EXAMPLE] Shed');
+    expect(buttons()).toEqual(['Rent, first month 660 eb', 'Buy 9,100 eb']);
+    await press('Buy 9,100 eb');
+    expect(post).toHaveBeenCalledWith('/api/inventory/c1/home', { act: 'buy', name: '[EXAMPLE] Shed' });
+    expect(saved).toHaveBeenCalled();
+    await render({ character: { ...sheet(), role: 'Exec', role_ability_rank: 4 } as never, characterId: 'c1', onSaved: saved });
+    await other('[EXAMPLE] Company Flat');
+    expect(buttons()).toEqual(['Move in (Corporation pays)', 'Left the Corporation']);
+    await press('Left the Corporation');
+    expect(put).toHaveBeenCalledWith('/api/inventory/c1/corporation', { member: false });
+  });
 });

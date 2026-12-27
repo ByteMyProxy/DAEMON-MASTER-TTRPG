@@ -1,12 +1,13 @@
 /**
- * How a character lives (#616, Core Rulebook PDF p.106, p.378-379): the Lifestyle that is paid for and the home. Costs are never
+ * How a character lives (#616, #617, Core Rulebook PDF p.106, p.154, p.378-379): the Lifestyle that is paid for and the home. Costs are never
  * stored: they are read from the `economy` rows of the player's own rulebook at use time (#252). Pure: server and UI.
  */
-import type { EconomyRow, HousingRow, LifestyleRow } from '../types/gamedata.js';
+import type { CorporateHomeRow, EconomyRow, HousingRow, LifestyleRow } from '../types/gamedata.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 
-export const TENURES = ['rented', 'owned', 'corporate'] as const;
+/** `none`: a home that costs nothing, such as the street or a vehicle. */
+export const TENURES = ['rented', 'owned', 'corporate', 'none'] as const;
 export type Tenure = typeof TENURES[number];
 
 /** `paid_through`: the last month paid for (`YYYY-MM`); absent = the month the character starts in. */
@@ -25,15 +26,32 @@ export interface CharacterHome {
 export interface Living {
   lifestyle?: CharacterLifestyle;
   home?: CharacterHome;
+  /** #617: homes the character owns but does not live in. */
+  owned?: string[];
+  /** #617: the Exec has no Corporation at the moment, so none gives them a home. */
+  left_corporation?: true;
 }
 
 export const LIVING_ERRORS = Object.freeze({
   INVALID: 'Invalid Lifestyle',
   NO_TABLE: 'The Lifestyle table is not in the catalog. Import the Core Rulebook first.',
   UNKNOWN: 'That Lifestyle is not in the catalog',
+  HOME_INVALID: 'Invalid home request',
+  NO_HOMES: 'The housing table is not in the catalog. Import the Core Rulebook first.',
+  HOME_UNKNOWN: 'That home is not in the catalog',
+  LIVES_THERE: 'The character lives there already',
+  OWNS_IT: 'The character owns that home already. Move in instead.',
+  NO_RENT: 'This home cannot be rented',
+  NOT_FOR_SALE: 'This home cannot be bought',
+  NO_PRICE: 'The rulebook does not give a readable price for this home. Add it as a correction first.',
+  NOT_FREE: 'This home has to be rented or bought first',
+  TOO_MANY_HOMES: 'The character owns too many homes',
+  NOT_EXEC: 'Only an Exec has a Corporation that gives a home',
 });
 
 export const LIVING_NAME_MAX = 200;
+/** Invented cap. */
+export const OWNED_HOMES_MAX = 20;
 export const MONTH_PATTERN = '^[0-9]{4}-(?:0[1-9]|1[0-2])$';
 const MONTH_RE = new RegExp(MONTH_PATTERN);
 
@@ -47,11 +65,15 @@ export function readLiving(raw: unknown): Living | undefined {
   const [life, home] = [asObject(ownValue(o, 'lifestyle')), asObject(ownValue(o, 'home'))];
   const [lifeName, next, homeName] = [readName(ownValue(life, 'name')), readName(ownValue(life, 'next')), readName(ownValue(home, 'name'))];
   const tenure = TENURES.find((t) => t === ownValue(home, 'tenure'));
+  const stored = ownValue(o, 'owned');
+  const owned = Array.isArray(stored) ? stored.slice(0, OWNED_HOMES_MAX).flatMap((n) => readName(n) ?? []) : [];
   const out: Living = {
     ...(lifeName ? { lifestyle: { name: lifeName, ...readMonth(ownValue(life, 'paid_through')), ...(next && next !== lifeName ? { next } : {}) } } : {}),
     ...(homeName && tenure ? { home: { name: homeName, tenure, ...readMonth(ownValue(home, 'paid_through')) } } : {}),
+    ...(owned.length > 0 ? { owned } : {}),
+    ...(ownValue(o, 'left_corporation') === true ? { left_corporation: true as const } : {}),
   };
-  return out.lifestyle || out.home ? out : undefined;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Copies the record (cleaned) from one character to another; `exact` also clears it when `from` has none. */
@@ -89,7 +111,66 @@ export function withLifestyle(living: Living | undefined, row: LifestyleRow): Li
   return { ...living, lifestyle: now.name === row.name ? paid : { ...paid, next: row.name } };
 }
 
-/** What the home costs each month: 0 when owned or corporate, null when the catalog does not say. */
+export const HOME_ACTS = ['rent', 'buy', 'move'] as const;
+export type HomeAct = typeof HOME_ACTS[number];
+/** Who asks: a Corporation gives homes to an Exec only, by Teamwork rank. */
+export interface Resident { role?: unknown; role_ability_rank?: unknown }
+
+/** The homes the Exec's Corporation offers now, by the highest rank reached; [] for anybody else, without a Corporation or without rows. */
+export function corporateHomes(living: Living | undefined, who: Resident, rows: readonly EconomyRow[]): string[] {
+  const rank = who.role_ability_rank;
+  if (who.role !== 'Exec' || typeof rank !== 'number' || living?.left_corporation) return [];
+  const reached = rows.filter((r): r is CorporateHomeRow => r.kind === 'corporate-home' && r.rank <= rank);
+  return reached.reduce<CorporateHomeRow | undefined>((best, r) => (best && best.rank >= r.rank ? best : r), undefined)?.homes ?? [];
+}
+
+/** A stored name is cleaned (`readName`), the catalog's may not be. */
+const same = (a: string, b: string): boolean => readName(a)?.toLowerCase() === readName(b)?.toLowerCase();
+const isFree = (row: HousingRow): boolean => row.rent === null && row.price === null && !row.corporate;
+
+/** The record after moving, with what it costs now, or the fixed text it is refused with. A month's rent is due at once (Core PDF p.379). */
+export function moveHome(living: Living | undefined, act: HomeAct, row: HousingRow, who: Resident, rows: readonly EconomyRow[]): { living: Living; cost: number } | string {
+  const [home, owned] = [living?.home, living?.owned ?? []];
+  const [here, mine] = [home !== undefined && same(home.name, row.name), owned.some((n) => same(n, row.name))];
+  const into = (tenure: Tenure, cost: number): { living: Living; cost: number } | string => {
+    const left = [...owned.filter((n) => tenure !== 'owned' || !same(n, row.name)), ...(home?.tenure === 'owned' && !here ? [home.name] : [])];
+    if (left.length > OWNED_HOMES_MAX) return LIVING_ERRORS.TOO_MANY_HOMES;
+    const { owned: _dropped, ...rest } = living ?? {};
+    return { living: { ...rest, home: { name: row.name, tenure }, ...(left.length > 0 ? { owned: left } : {}) }, cost };
+  };
+  if (mine && act !== 'move') return LIVING_ERRORS.OWNS_IT;
+  const offered = corporateHomes(living, who, rows).some((n) => same(n, row.name));
+  if (here && act === 'move' && home?.tenure === 'rented' && offered) return into('corporate', 0); // the Corporation takes over the rent
+  if (here && (act !== 'buy' || home?.tenure === 'owned')) return LIVING_ERRORS.LIVES_THERE;
+  if (act === 'rent') return row.rent === null ? LIVING_ERRORS.NO_RENT : into('rented', row.rent);
+  if (act === 'buy') return row.price === undefined ? LIVING_ERRORS.NO_PRICE : row.price === null ? LIVING_ERRORS.NOT_FOR_SALE : into('owned', row.price);
+  if (mine) return into('owned', 0);
+  if (offered) return into('corporate', 0);
+  return isFree(row) ? into('none', 0) : LIVING_ERRORS.NOT_FREE;
+}
+
+/** A higher Teamwork rank improves the corporate home the Exec lives in; the first one when there is a choice. Who is no Exec has none. */
+export function followRank(living: Living | undefined, who: Resident, rows: readonly EconomyRow[]): Living | undefined {
+  if (living && who.role !== 'Exec') {
+    const { left_corporation: _was, ...rest } = living;
+    if (rest.home?.tenure === 'corporate') delete rest.home;
+    return rest;
+  }
+  if (living?.home?.tenure !== 'corporate') return living;
+  const homes = corporateHomes(living, who, rows);
+  if (homes.length === 0 || homes.some((n) => same(n, living.home!.name))) return living;
+  return { ...living, home: { name: homes[0], tenure: 'corporate' } };
+}
+
+/** The Exec left their Corporation, which ends the corporate home, or joined another, which offers one again (Core PDF p.154). */
+export function withCorporation(living: Living | undefined, member: boolean): Living {
+  const { left_corporation: _was, ...rest } = living ?? {};
+  if (member) return rest;
+  if (rest.home?.tenure === 'corporate') delete rest.home;
+  return { ...rest, left_corporation: true };
+}
+
+/** What the home costs each month: 0 when owned, corporate or free, null when the catalog does not say. */
 export function monthlyRent(home: CharacterHome, rows: readonly EconomyRow[]): number | null {
   return home.tenure === 'rented' ? housingRow(rows, home.name)?.rent ?? null : 0;
 }
@@ -98,11 +179,13 @@ export function monthlyRent(home: CharacterHome, rows: readonly EconomyRow[]): n
 export function livingForGM(raw: unknown, rows: readonly EconomyRow[]): Record<string, unknown> | undefined {
   const living = readLiving(raw);
   if (!living) return undefined;
-  const { lifestyle, home } = living;
+  const { lifestyle, home, owned, left_corporation } = living;
   const row = lifestyle && lifestyleRow(rows, lifestyle.name);
   const rent = home && monthlyRent(home, rows);
   return {
     ...(lifestyle ? { lifestyle: { name: lifestyle.name, ...(row ? { covers: row.description, monthly_cost: row.cost } : {}), ...(lifestyle.next ? { from_next_month: lifestyle.next } : {}) } } : {}),
     ...(home ? { home: { name: home.name, tenure: home.tenure, ...(typeof rent === 'number' ? { monthly_rent: rent } : {}) } } : {}),
+    ...(owned ? { owns_but_does_not_live_in: owned } : {}),
+    ...(left_corporation ? { without_corporation: true } : {}),
   };
 }

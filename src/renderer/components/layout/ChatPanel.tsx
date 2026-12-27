@@ -48,7 +48,7 @@ import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { SkillBonusPicker } from '@/components/dice/SkillBonusPicker';
 import { bonusesFor, claimedNow } from '@shared/data/skillBonus';
 import type { SkillBonusView } from '@shared/data/skillBonus';
-import { readCampaignCharacter, useCampaignCharacter } from '@/lib/campaignCharacter';
+import { characterChanged, readCampaignCharacter, useCampaignCharacter } from '@/lib/campaignCharacter';
 import { luckChanged, luckToSpend, takesLuck, useLuckPoolOf, withLuck } from '@/lib/luckPool';
 import type { LuckPool } from '@/lib/luckPool';
 import { opposedOf, planRollNow, rollNowBody, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
@@ -711,6 +711,18 @@ export function ChatPanel() {
     mechanicsDispatcher.register('inventory', (mutations, campaignId) => {
       applyGmMoney(campaignId, mutations.flatMap((m) =>
         m.field === 'inventory.balance' && m.delta !== undefined ? [m.delta] : []));
+    });
+    // living namespace (#617): the GM records that the Exec left or joined a Corporation
+    mechanicsDispatcher.register('living', (mutations, campaignId) => {
+      const value = mutations.filter((m) => m.field === 'living.corporation').at(-1)?.value;
+      if (value !== 'left' && value !== 'joined') return;
+      void readCampaignCharacter(campaignId)
+        .then(async ({ campaignCharacterId }) => {
+          if (!campaignCharacterId) return;
+          await apiClient.put(`/api/inventory/${encodeURIComponent(campaignCharacterId)}/corporation`, { member: value === 'joined' });
+          await characterChanged(campaignId);
+        })
+        .catch(() => { /* best-effort */ });
     });
     // reputation namespace: persists GM-awarded rep, faction, and heat changes
     mechanicsDispatcher.register('reputation', (mutations, campaignId) => {

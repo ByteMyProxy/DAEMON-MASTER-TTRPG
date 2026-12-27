@@ -64,7 +64,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `medical-services` (Core Rulebook only) when the metadata has no own entry for it (#556, UPGRADE_VERSION 19). No LLM call.
  * - `range-table` (Core Rulebook only) when the metadata has no own entry for it (#519, UPGRADE_VERSION 20). No LLM call.
  * - `special-moves` (Core Rulebook only) when the metadata has no own entry for it (#527, UPGRADE_VERSION 21). No LLM call.
- * - `economy` (Core Rulebook only) when the metadata has no own entry for it (#616, UPGRADE_VERSION 23). No LLM call.
+ * - `economy` (Core Rulebook only) when the metadata has no own entry for it (#616, UPGRADE_VERSION 23), or when it has rows but
+ *   none of kind `corporate-home` (#617, 24). No LLM call.
  * - `skills` (Core Rulebook only) when fewer than half of its rows say what each Base level can do (#499, UPGRADE_VERSION
  *   16: descriptions came from the book's short list).
  * - `cyberware` (Core Rulebook only) when it has a Skill Chip row and neither a second one for (x2) Skills nor a text to
@@ -119,7 +120,11 @@ export function upgradeCategories(
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'medical-services')) needs.add('medical-services');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'range-table')) needs.add('range-table');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'special-moves')) needs.add('special-moves');
-  if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'economy')) needs.add('economy');
+  const economy = rows('economy');
+  if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'economy')
+    || (economy.length > 0 && !['corporate-home'].every(kind => economy.some(r => isRecord(r) && own(r, 'kind') === kind))))) {
+    needs.add('economy');
+  }
   const skills = rows('skills').filter(isRecord);
   const complete = skills.filter(r => { const d = own(r, 'description'); return typeof d === 'string' && hasBaseGuidance(d); });
   if (sourceName === CORE_SLUG && skills.length > 0 && complete.length * 2 < skills.length) needs.add('skills');
