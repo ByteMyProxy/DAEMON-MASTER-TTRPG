@@ -87,6 +87,9 @@ export const withFaced = (log: TurnLog, by: string, dodged: boolean): TurnLog =>
   faced: dodged ? { ...log.faced, dodged: [...new Set([...log.faced.dodged, by])].slice(-LOG_LIMITS.dodged) } : { ...log.faced, hit: true },
 });
 export const withUsed = (log: TurnLog, move: SpecialMoveId): TurnLog => ({ ...log, used: [...log.used, move] });
+/** Without what somebody was hit by or dodged who is no longer there. */
+export const withoutCombatant = (log: TurnLog, id: string): TurnLog =>
+  ({ ...log, hits: log.hits.filter((h) => h.target !== id), faced: { ...log.faced, dodged: log.faced.dodged.filter((d) => d !== id) } });
 export const turnOver = (log: TurnLog): TurnLog => ({ ...log, faced: { hit: false, dodged: [] } });
 
 /** Everything a Special Move asks about, as the server or the window knows it. `log` null: nobody counts Rounds. */

@@ -42,7 +42,7 @@ export function rangeRowFor(rows: readonly RangeTableRow[], names: readonly (str
 }
 
 /** Nothing is thrown farther (#497, Core PDF p.177), in m/yds. */
-export const THROW_MAX_RANGE = 25;
+const THROW_MAX_RANGE = 25;
 const THROW_ROW = 'Grenade Launcher';
 
 /** The entry a throw is made on: that of the weapon the book names for it, as far as somebody can throw. */

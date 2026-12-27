@@ -260,3 +260,10 @@ describe('POST /encounter/:campaignId/combatants/:combatantId/cover', () => {
     expect(await s.kept()).toEqual([s.npc]);
   });
 });
+
+it('is not fired at somebody Unconscious, and costs nothing then', async () => {
+  const s = await scene();
+  const weapon = s.own('Loose Rifle');
+  encounterService.setUnconscious(s.id, s.npc, true);
+  await expect(s.fire(weapon, [s.npc], [])).rejects.toThrow(FIRE_ERRORS.UNCONSCIOUS);
+});

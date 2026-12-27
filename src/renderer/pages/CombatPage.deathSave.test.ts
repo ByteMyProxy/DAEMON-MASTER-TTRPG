@@ -41,7 +41,7 @@ describe('Death Save refusal (#650)', () => {
     act(() => {
       root.render(createElement(SupportActionsPanel, {
         campaignId: '11111111-1111-4111-8111-111111111111', characterName: 'V', status: DYING,
-        setLastResult: () => undefined, fetchStatus: async () => undefined,
+        setLastResult: () => undefined, refreshFight: async () => undefined,
       }));
     });
   });

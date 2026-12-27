@@ -223,8 +223,27 @@ describe('an attack', () => {
     expect(button('Attack (').disabled).toBe(true);
   });
 
+  it('an NPC in a Grapple is told before the roll that a weapon needs two hands', async () => {
+    setCatalogSnapshot({ weapons: [{ ...SYN_WEAPON_PISTOL, name: 'Long Gun', hands: 2 }], 'range-table': SYN_RANGE_TABLE } as never);
+    act(() => { useCatalogStore.setState({ snapshotVersion: 'two-hands' } as never); });
+    await form(YOU, { ...GUARD, grapple: heldBy('you') });
+    await pickOption(container, 'attack-attacker-label', '[EXAMPLE] guard');
+    await pickOption(container, 'attack-npc-weapon-label', 'Long Gun');
+    expect(container.textContent).toContain(GRAPPLE_ERRORS.TWO_HANDED);
+    expect(button('Attack (').disabled).toBe(true);
+  });
+
+  it('promises no defense of somebody Unconscious', async () => {
+    const line = 'The target defends with DEX';
+    await form(YOU, GUARD);
+    await pickOption(container, 'attack-kind-label', 'Brawling');
+    expect(container.textContent).toContain(line);
+    await form(YOU, { ...GUARD, unconscious: true });
+    expect(container.textContent).not.toContain(line);
+  });
+
   it('a hit typed in goes to the body in the way, never to a person', async () => {
-    const support = () => render(createElement(SupportActionsPanel, { campaignId: CAMPAIGN, characterName: 'V', status, setLastResult: logged, fetchStatus: async () => undefined }));
+    const support = () => render(createElement(SupportActionsPanel, { campaignId: CAMPAIGN, characterName: 'V', status, setLastResult: logged, refreshFight: async () => undefined }));
     act(() => { useCombatStore.setState({ encounter: view([{ ...YOU, shield: BODY }]) }); });
     await support();
     expect(container.textContent).toContain('Interpose body (Corpse shield, HP 3/5)');
@@ -237,7 +256,7 @@ describe('an attack', () => {
 describe('texts', () => {
   it('a Grab and what follows', () => {
     expect(grabText(grabbed({ won: false }), 'A', 'B')).toContain('B gets away');
-    expect(grabText(grabbed({ opponent: undefined }), 'A', 'B')).toContain('Unconscious, no resistance');
+    expect(grabText(grabbed({ opponent: undefined }), 'A', 'B')).toContain('vs no resistance');
     expect(actText({ combatant_id: 'a', act: 'throw', target: { id: 'b', name: 'B', damage: 6, hp_before: 6, hp_after: 0, death_save_required: true } }, 'A', 'B')).toBe('A throws B: 6 straight to HP (6 → 0); Prone, and out of the Grapple; Death Save required');
     expect([actText({ combatant_id: 'a', act: 'release' }, 'A', 'B'), actText({ combatant_id: 'a', act: 'drop_body' }, 'A', '?')]).toEqual(['A lets go of B', 'A drops the body']);
     expect(conditionLine({ ...GUARD, shield: BODY }, () => '?')).toBe('Behind a body (HP 3/5)');

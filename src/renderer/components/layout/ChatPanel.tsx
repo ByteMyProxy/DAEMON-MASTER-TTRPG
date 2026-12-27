@@ -750,14 +750,14 @@ export function ChatPanel() {
       mechanics: (campaignId, block) => mechanicsDispatcher.dispatch(block, campaignId),
       runCombat: async (campaignId, block) => {
         const out = await applyGmCombat(campaignId, block, (path, body) => apiClient.post(path, body));
-        void useCombatStore.getState().fetchStatus(campaignId);
+        void useCombatStore.getState().refreshFight(campaignId);
         return out;
       },
       grantItems: async (campaignId, block) => {
         const { outcomes, characterId } = await applyGmGrant(campaignId, block, (path, body) => apiClient.post(path, body));
         if (characterId !== null) {
           // A weapon or a shield shows in the Combat window, and the quick view follows the status
-          void useCombatStore.getState().fetchStatus(campaignId);
+          void useCombatStore.getState().refreshFight(campaignId);
           void refreshInventoryOf(characterId);
         }
         return outcomes;

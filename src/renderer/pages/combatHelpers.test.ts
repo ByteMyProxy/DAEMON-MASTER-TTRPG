@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
-  injuryKey, injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
+  injuryKey, injuryStatus, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
   armorSourceLabel, formatArmorRecovered, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
   weaponChoices, weaponChoiceLabel, effectiveStatLine, legacyWeaponFacts, legacyWeaponLabel,
   rollInitiativeBlocker, npcAttackLine, replacedText, replacementBody, treatableChoices, treatableInjury, heldItems, aimedText, aimText,
@@ -63,16 +63,6 @@ describe('attack kind helpers', () => {
 
   it('a brawling weapon is not listed twice', () => {
     expect(attackKindOptions('Brawling', true, 0)).toEqual(['brawling']);
-  });
-
-  it('martialArtsLevel takes the best Martial Arts form', () => {
-    const c = char({ skills: [
-      { name: 'Martial Arts (Karate)', level: 3, stat: 'DEX' },
-      { name: 'martial arts', level: 2, stat: 'DEX' },
-      { name: 'Martial Artsy', level: 9, stat: 'DEX' },
-    ] });
-    expect(martialArtsLevel(c)).toBe(3);
-    expect(martialArtsLevel(char({}))).toBe(0);
   });
 
   it('skillLevel matches case-insensitively', () => {

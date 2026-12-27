@@ -71,7 +71,7 @@ export function SnapshotManager() {
       const freshCampaign = useCampaignStore.getState().activeCampaign;
       if (freshCampaign) {
         await fetchActiveSession(freshCampaign.id);
-        void useCombatStore.getState().fetchStatus(freshCampaign.id); // HP, armor and open repairs are the snapshot's now
+        void useCombatStore.getState().refreshFight(freshCampaign.id); // HP, armor and open repairs are the snapshot's now
         const freshSession = useSessionStore.getState().currentSession;
         if (freshSession) {
           await loadHistory(freshCampaign.id, freshSession.id);

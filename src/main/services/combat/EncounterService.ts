@@ -31,7 +31,8 @@ import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '..
 import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { MOVE_ERRORS, readTurnLog, turnOver, withFaced, withHit, withUsed, type SpecialMoveId, type TurnLog } from '../../../shared/combat/specialMoves.js';
-import { AMBUSH_ERRORS, readAmbush, unseenOf, without, withoutHeld, type AmbushState } from '../../../shared/combat/ambush.js';
+import { AMBUSH_ERRORS, notYet, readAmbush, unseenOf, without, withoutHeld, type AmbushState } from '../../../shared/combat/ambush.js';
+import { MAGAZINE_ERRORS } from '../../../shared/data/magazine.js';
 import { blastView, readBlast, type WaitingBlast } from '../../../shared/combat/blast.js';
 import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, type Rof, type TurnAction } from '../../../shared/combat/attackAction.js';
 import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
@@ -508,7 +509,7 @@ export class EncounterService {
   private useHeld(campaignId: string, row: CombatantRow, at?: readonly string[]): void {
     const ambush = this.openAmbush(campaignId);
     if (!ambush) return;
-    if (!ambush.held.includes(row.id)) throw new ConflictError(ambush.held.length > 0 ? AMBUSH_ERRORS.NOT_YET : AMBUSH_ERRORS.ROLL_INITIATIVE);
+    if (!ambush.held.includes(row.id)) throw new ConflictError(notYet(ambush));
     if (at && !at.some((id) => ambush.victims.includes(id))) throw new ConflictError(AMBUSH_ERRORS.NOT_A_VICTIM);
     this.writeAmbush(row.encounter_id, withoutHeld(ambush, row.id));
   }
@@ -569,8 +570,9 @@ export class EncounterService {
         this.endGrapplesOf(state, row.id); // #526: a Defense holds nobody
         this.leaveAmbush(state.id, row.id);
       }
-      this.db.prepare(`UPDATE encounter_combatants SET defense_spot = ?, initiative = NULL, initiative_roll = NULL, take_cover = CASE WHEN ? THEN take_cover ELSE 0 END
-        WHERE id = ? AND encounter_id = ? AND kind = 'npc'`).run(spot, spot === null ? 1 : 0, row.id, row.encounter_id); // #523: a Defense takes no cover
+      this.db.prepare(`UPDATE encounter_combatants SET defense_spot = ?, initiative = NULL, initiative_roll = NULL, take_cover = CASE WHEN ? THEN take_cover ELSE 0 END,
+        conditions = CASE WHEN ? THEN conditions END WHERE id = ? AND encounter_id = ? AND kind = 'npc'`)
+        .run(spot, spot === null ? 1 : 0, spot === null ? 1 : 0, row.id, row.encounter_id); // #523, #526: a Defense takes no cover, and is neither Prone nor Unconscious
       this.ensureActive(state);
     })();
   }
@@ -858,6 +860,7 @@ export class EncounterService {
       if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
       const was = readWeapons(row.weapons)[kind][what] === true;
       if (was) {
+        if (what === 'jammed' && readWeapons(row.weapons)[kind].dropped) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
         if (what === 'dropped' && this.holds(campaignId, readWeapons(row.weapons)[kind].taken_by)) throw new ConflictError(GRAPPLE_ERRORS.HELD);
         this.useAction(campaignId, row);
         this.writeWeapon(row, kind, { [what]: false });
@@ -1232,6 +1235,8 @@ export class EncounterService {
       this.moveActiveFrom(state, row.id);
     } else {
       this.dropCorpseOf(state, row.id); // #526: whoever is back is nobody's corpse
+      const ambush = this.ambushOf(state.id);
+      if (ambush?.killed.includes(row.id)) this.writeAmbush(state.id, { ...ambush, killed: ambush.killed.filter((id) => id !== row.id) }); // #528: nor killed at once
       this.ensureActive(state);
     }
   }

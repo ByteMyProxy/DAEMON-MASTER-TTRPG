@@ -68,7 +68,7 @@ export function GrapplePanel({ campaignId, encounter, status, onDone }: GrappleP
     try {
       const text = await what();
       setDone(text);
-      addLogEntry(text);
+      addLogEntry(text, campaignId);
       setPicker(EMPTY_PICKER);
       setGoal('');
       setItem('');
@@ -162,7 +162,7 @@ export function GrapplePanel({ campaignId, encounter, status, onDone }: GrappleP
             </label>
             {!inReach && <p className="text-xs text-warning" role="status">{CLOSE_ERRORS.OUT_OF_REACH}.</p>}
             <p className="text-xs text-muted-foreground">
-              DEX + Brawling + 1d10 of both; ties go to whoever is grabbed. It needs a free hand.
+              DEX + Brawling + 1d10 of both; ties go to whoever is grabbed, and who senses nothing of it rolls nothing. It needs a free hand.
               {goal === 'take' ? ' What is taken is out of their hands; what the taker does with it is for the GM.' : ''}
             </p>
             <Button className="w-full" onClick={grab} disabled={off || used || ambushed !== '' || !inReach || (goal === 'take' && !item)}>{busy ? 'Rolling…' : 'Grab (Action)'}</Button>

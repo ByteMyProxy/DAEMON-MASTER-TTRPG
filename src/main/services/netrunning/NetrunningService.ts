@@ -55,6 +55,7 @@ import { CombatService, type AreaOutcome, type TrapOutcome } from '../combat/Com
 import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
 import { EncounterService } from '../combat/EncounterService.js';
 import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
+import { notYet } from '../../../shared/combat/ambush.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
@@ -218,9 +219,10 @@ const demonHold = ({ id, name }: DemonNode, check: number): NonNullable<NetFloor
 const termNote = (terms?: readonly RollModifier[]): string => { const note = modifierNote(terms); return note && ` ${plainText(note, 200)}`; };
 const orderLine = ({ name }: Pick<Defense, 'name'>, order: DefenseOrder): string => (order === 'use' ? `You use ${name} with your own Skills` : `You switch ${name} ${order}`);
 /** #582: what an attack of a drone did, for the log, the player and the GM. */
-function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injury: injury, resist, shield }: CombatResult, left?: number): string {
+function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injury: injury, resist, shield, human_shield: body }: CombatResult, left?: number): string {
   const said: string[] = [];
   if (shield) said.push(`${plainText(shield.name, 60)} takes ${shield.absorbed}${shield.destroyed ? ' and is destroyed' : ` (${shield.hp_after} HP left)`}`);
+  if (body) said.push(`${plainText(body.name, 60)} is held in the way and takes it${body.hp_after === 0 ? ', at 0 HP' : ''}`);
   if (damage && damage.kind === 'attack') said.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP`);
   if (injury) said.push(`Critical Injury: ${plainText(injury.name, 60)}`);
   if (resist) {
@@ -2633,7 +2635,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         changed = true;
       }
       for (const d of state.defenses ?? []) {
-        if (!this.goesOff(d, state)) continue;
+        if (!this.goesOff(campaignId, d, state)) continue;
         this.burst(campaignId, state, d, rng);
         changed = true;
       }
@@ -2745,12 +2747,13 @@ Every File and Control Node needs a reason to exist in this place.`;
    * #583: one that attacks everybody in its area stands in no queue. It goes off as soon as the GM has said who is there: when its
    * attack was ordered, or by itself when it is triggered. Only a Demon in a run needs a NET Action first (`demonDefends`).
    */
-  private goesOff(d: DefenseState, state: WorldState): boolean {
+  private goesOff(campaignId: string, d: DefenseState, state: WorldState): boolean {
     if (!d.targets?.length || !this.catches(d)) return false;
     const run = state.netrun_state;
     const controller = controllerOf(d, run);
     if (defenseProblem(d, controller) !== null) return false;
     if (d.kind === 'environmental') return d.triggered === true; // a trap works by itself, whoever controls it (p.216)
+    if (this.encounters.openAmbush(campaignId)) return false; // #528: it waits for Initiative like every other Defense
     return d.ready === controller || (d.triggered === true && (controller === 'nobody' || (controller === 'demon' && !(run?.active && run.architecture_name === d.architecture))));
   }
 
@@ -2892,8 +2895,9 @@ Every File and Control Node needs a reason to exist in this place.`;
     const controller = found && controllerOf(found, state.netrun_state);
     if (found && controller === 'demon' && this.areaOf(found)) {
       if (found.acted === key || defenseProblem(found, controller) !== null) return run;
-      if (found.targets?.length) this.burst(campaignId, state, { ...found, acted: key }, rng);
-      else this.putDefense(state, { ...found, acted: key, ready: 'demon', said: AREA_DUE });
+      const ambush = found.targets?.length ? this.encounters.openAmbush(campaignId) : null; // #528: ordered, it waits for Initiative
+      if (found.targets?.length && !ambush) this.burst(campaignId, state, { ...found, acted: key }, rng);
+      else this.putDefense(state, { ...found, acted: key, ready: 'demon', said: ambush ? notYet(ambush) : AREA_DUE });
       return state.netrun_state ?? null;
     }
     const entry = found && this.equip(found, undefined, rng); // one from before #583 has its weapons not drawn yet

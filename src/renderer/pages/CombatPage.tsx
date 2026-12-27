@@ -57,7 +57,7 @@ import { formatModifiers } from '@shared/dice/modifiers';
 import type { RequestTerm } from '@shared/dice/modifiers';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
-import { CLOSE_ERRORS, isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
+import { CLOSE_ERRORS, canHold, isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import { ATTACK_KINDS, STABILIZE_SKILLS, npcWeaponKind, usesRange } from '@shared/combat/rules';
 import { throwRow } from '@shared/combat/rangeTable';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
@@ -156,7 +156,7 @@ interface AttackFormProps {
   character: CyberpunkCharacter;
   /** The campaign's active encounter (#272); null shows the "start a combat" text. */
   encounter: EncounterView | null;
-  setLastResult: (result: CombatResult | AreaAttackResult | SuppressionResult, logEntry: string) => void;
+  setLastResult: (result: CombatResult | AreaAttackResult | SuppressionResult, logEntry: string, campaignId: string) => void;
   /** Re-reads the encounter and the player status after an attack. */
   onAttacked: () => Promise<void>;
   /** #470: inventory weapons, jam state and the effective STATs come from the combat status. */
@@ -345,7 +345,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const interpose = shield !== null && cannotShield === null && avoids === 'shield';
   // Core PDF p.175: whoever has the REF can dodge a shell too, once it hits
   const areaPick = area.of === weaponOf ? area.pick : NOBODY;
-  const inArea = (blast ? live : suppress ? targets.filter((c) => c.defense_spot === null && !shieldUp(c.shield)) : targets).map((c) => (isUnseen(encounter, c.id) ? { ...c, shield: null } : c)); // a blast can catch whoever threw it
+  const inArea = (blast ? live : suppress ? targets.filter((c) => c.defense_spot === null && !c.unconscious && !shieldUp(c.shield)) : targets).map((c) => (isUnseen(encounter, c.id) ? { ...c, shield: null } : c)); // a blast can catch whoever threw it
   const canLeave = suppress ? () => false : dodges; // nobody dodges Suppressive Fire
   const ambushed = encounter ? ambushStops(encounter, attacker?.id, blast ? null : wide ? [...areaPick.hit] : target ? [target.id] : null) : ''; // #528
   const inFront = areaTargets(areaPick, inArea, canLeave);
@@ -365,7 +365,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   // #522: a bow draws an arrow for every shot
   const arrows = isPlayerAttacker && activeKind === 'ranged' ? invWeapon?.arrows : undefined;
   const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
-  const handsProblem = isPlayerAttacker && !usesBody ? invWeapon?.hands_problem : undefined; // #520
+  // #520; #526: an NPC in a Grapple has one hand for a weapon the catalog knows
+  const npcHands = !isPlayerAttacker && !usesBody && attacker?.grapple && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker.stats.BODY ?? null) ? GRAPPLE_ERRORS.TWO_HANDED : undefined;
+  const handsProblem = isPlayerAttacker && !usesBody ? invWeapon?.hands_problem : npcHands;
+  const helpless = target?.unconscious === true || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
   const magazineProblem = burst || suppress ? burstProblem(invWeapon) : ''; // #271
   const stopped = ambushed !== '' || attacker?.unconscious === true || magazineProblem !== '' || blastProblem !== '' || missingWeapon || jammed || npcDropped || (location === 'held_item' && !heldItem) || empty || arrows?.length === 0 || noDamage || handsProblem !== undefined || (usesBody && bodyDice === null) || (closeUp && !inReach);
   const derivedLine = !isPlayerAttacker
@@ -458,7 +461,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     setLocalResult(result);
     setPicker(EMPTY_PICKER);
     setArea({ of: '', pick: NOBODY });
-    setLastResult(result, 'suppression' in result ? suppressionLogText(attacker.name, attackLabel, result) : areaLogText(attacker.name, attackLabel, result));
+    setLastResult(result, 'suppression' in result ? suppressionLogText(attacker.name, attackLabel, result) : areaLogText(attacker.name, attackLabel, result), campaignId);
     await onAttacked();
     if ('thrown' in result) setKind(''); // the next weapon in the list is not thrown unless somebody says so
     if (result.ammo) await refreshInventoryOf(status?.inventory_character_id);
@@ -510,6 +513,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       setLastResult(
         result,
         `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${result.shield ? `; ${shieldText(result.shield)}` : ''}${result.human_shield ? `; ${humanShieldText(result.human_shield)}` : ''}${result.autofire ? `; ${burstText(result)}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.death_save_failed ? '; the Death Save fails at once' : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        campaignId,
       );
       await onAttacked();
       if (result.ammo || result.thrown || result.dropped) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
@@ -738,7 +742,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         {blast && <p className="text-xs text-muted-foreground">Aimed at a place, never at a person. One roll of the damage for everybody in it, on the body; cover holds unless the damage destroys it. A miss still goes off, where the GM says.</p>}
         {blastProblem && <p className="text-xs text-warning" role="status">{blastProblem}.</p>}
         {location === 'held_item' && !heldItem && <p className="text-xs text-warning" role="status">The target holds nothing to aim at.</p>}
-        {!usesRange(activeKind) && !interpose && !surprised && (
+        {!usesRange(activeKind) && !interpose && !surprised && !helpless && (
           <p className="text-xs text-muted-foreground">The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>
         )}
         {(activeKind === 'melee' || activeKind === 'martial_arts') && (
@@ -813,11 +817,12 @@ interface SupportActionsPanelProps {
   campaignId: string;
   characterName: string;
   status: CombatStatus | null;
-  setLastResult: (result: CombatActionResult, logEntry: string) => void;
-  fetchStatus: (campaignId: string) => Promise<void>;
+  setLastResult: (result: CombatActionResult, logEntry: string, campaignId: string) => void;
+  /** Reads the combat status and the encounter again. */
+  refreshFight: (campaignId: string) => Promise<void>;
 }
 
-export function SupportActionsPanel({ campaignId, characterName, status, setLastResult, fetchStatus }: SupportActionsPanelProps) {
+export function SupportActionsPanel({ campaignId, characterName, status, setLastResult, refreshFight }: SupportActionsPanelProps) {
   const [damageAmt, setDamageAmt] = useState('');
   const [damageLocation, setDamageLocation] = useState<DamageTarget>('body');
   const [damageKind, setDamageKind] = useState<AttackKind>('ranged');
@@ -854,8 +859,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
     } catch (err) {
       setShieldError(err instanceof Error ? err.message : 'Failed');
     } finally {
-      await fetchStatus(campaignId);
-      await useCombatStore.getState().fetchEncounter(campaignId); // picking one up takes the Action (#521)
+      await refreshFight(campaignId); // picking one up takes the Action (#521)
       setShieldBusy(false);
     }
   };
@@ -909,12 +913,11 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
         const tail = s.destroyed
           ? `${s.excess_lost > 0 ? ` (${s.excess_lost} excess lost)` : ''} - destroyed`
           : '';
-        setLastResult(result, `${s.name} absorbed ${s.absorbed}: HP ${s.hp_before} → ${s.hp_after}${tail}`);
+        setLastResult(result, `${s.name} absorbed ${s.absorbed}: HP ${s.hp_before} → ${s.hp_after}${tail}`, campaignId);
       } else {
-        setLastResult(result, damageResultText(result, characterName));
+        setLastResult(result, damageResultText(result, characterName), campaignId);
       }
-      await fetchStatus(campaignId);
-      if (front && interpose) await useCombatStore.getState().fetchEncounter(campaignId); // what it did to them
+      await refreshFight(campaignId);
       setDamageAmt('');
       setDamageLocation('body');
       setInterposeShield(false);
@@ -938,8 +941,8 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
         campaign_id: campaignId,
         amount: parsed,
       });
-      setLastResult(result, `${characterName} healed ${result.amount_healed} HP (${result.hp_before} → ${result.hp_after})`);
-      await fetchStatus(campaignId);
+      setLastResult(result, `${characterName} healed ${result.amount_healed} HP (${result.hp_before} → ${result.hp_after})`, campaignId);
+      await refreshFight(campaignId);
       setHealAmt('');
     } catch (err) {
       setHealError(err instanceof Error ? err.message : 'Failed');
@@ -987,6 +990,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       setLastResult(
         result,
         `${KIND_LABELS[result.kind]} "${injury.name}" (${injury.body_part}) with ${result.skill_used}: ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})${replacedText(result.injury)}`,
+        campaignId,
       );
       if (result.success) setReplacement(INCLUDED_CLONE); // a failed one keeps the choice for the next try
       await timePassed(campaignId); // #316: a medical-grade part is a new inventory row
@@ -1011,7 +1015,7 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
         parts.push(`armor SP recovered: ${formatArmorRecovered(result.armor_recovered)}`);
       }
       parts.push(...(result.repairs ?? []).map(repairDoneText));
-      setLastResult(result, `Rest (end of day): ${parts.join('; ')}`);
+      setLastResult(result, `Rest (end of day): ${parts.join('; ')}`, campaignId);
       await timePassed(campaignId); // #495: a day of work may have finished a repair
     } catch (err) {
       setRestError(err instanceof Error ? err.message : 'Failed');
@@ -1037,8 +1041,9 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       setLastResult(
         result,
         `Stabilize (${stabSkill}): ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})${result.unconscious ? `; HP ${result.hp_before} → ${result.hp_after}, unconscious for 1 minute` : ''}`,
+        campaignId,
       );
-      await fetchStatus(campaignId);
+      await refreshFight(campaignId);
     } catch (err) {
       setStabError(err instanceof Error ? err.message : 'Failed');
     } finally {
@@ -1058,8 +1063,9 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
       setLastResult(
         result,
         `Death Save: rolled ${result.roll}, must roll under ${result.target} — ${result.survived ? 'SURVIVED' : 'FAILED'}`,
+        campaignId,
       );
-      await fetchStatus(campaignId);
+      await refreshFight(campaignId);
     } catch (err) {
       setDsError(err instanceof Error ? err.message : 'Failed');
     } finally {
@@ -1376,7 +1382,7 @@ interface InitiativeTrackerProps {
   damageNpc: (campaignId: string, id: string, hit: NpcDamageInput) => Promise<CombatResult>;
   healNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
   patchCombatant: (campaignId: string, id: string, patch: CombatantPatch) => Promise<void>;
-  addLogEntry: (entry: string) => void;
+  addLogEntry: (entry: string, campaignId?: string) => void;
   nextTurn: (campaignId: string) => Promise<void>;
   startCombat: (campaignId: string) => Promise<void>;
   endCombat: (campaignId: string) => Promise<void>;
@@ -1503,12 +1509,12 @@ export function InitiativeTracker({
     if (request !== hitRequest.current) return;
     setDamagePending(false);
     if (line !== null) {
-      addLogEntry(line);
+      addLogEntry(line, campaignId);
       setDamageForm(null);
       return;
     }
     const rowLeft = useCombatStore.getState().encounter?.combatants.some((c) => c.id === id) === true;
-    if (!rowLeft) addLogEntry(`${name.slice(0, 100)}: ${refusal}`);
+    if (!rowLeft) addLogEntry(`${name.slice(0, 100)}: ${refusal}`, campaignId);
     setDamageForm((f) => (rowLeft && f ? { ...f, error: refusal } : null));
   };
 
@@ -1684,25 +1690,27 @@ export function InitiativeTracker({
                 <span className="font-mono text-xs shrink-0">
                   {c.hp.current}/{c.hp.max} HP
                 </span>
-                {!isPlayer && campaignId && (
+                {campaignId && (
                   <div className="flex gap-1 shrink-0">
-                    <Button
-                      size="sm" variant="ghost"
-                      className="h-6 w-6 p-0 text-danger hover:text-danger"
-                      onClick={() => setDamageForm(damageForm?.id === c.id
-                        ? null
-                        : { id: c.id, name: c.name, amount: '', target: 'body', attackKind: 'ranged', error: null })}
-                      disabled={damagePending}
-                      aria-expanded={damageForm?.id === c.id}
-                      aria-label={`Damage ${c.name}`}
-                    >−</Button>
-                    <Button
-                      size="sm" variant="ghost"
-                      className="h-6 w-6 p-0 text-neon-green hover:text-neon-green"
-                      onClick={() => { void healNpc(campaignId, c.id, 1); addLogEntry(`${c.name.slice(0, 100)} healed 1 HP (HP ${c.hp.current} → ${Math.min(c.hp.max, c.hp.current + 1)})`); }}
-                      disabled={damagePending && damageForm?.id === c.id}
-                      aria-label={`Heal ${c.name}`}
-                    >+</Button>
+                    {!isPlayer && <>
+                      <Button
+                        size="sm" variant="ghost"
+                        className="h-6 w-6 p-0 text-danger hover:text-danger"
+                        onClick={() => setDamageForm(damageForm?.id === c.id
+                          ? null
+                          : { id: c.id, name: c.name, amount: '', target: 'body', attackKind: 'ranged', error: null })}
+                        disabled={damagePending}
+                        aria-expanded={damageForm?.id === c.id}
+                        aria-label={`Damage ${c.name}`}
+                      >−</Button>
+                      <Button
+                        size="sm" variant="ghost"
+                        className="h-6 w-6 p-0 text-neon-green hover:text-neon-green"
+                        onClick={() => { void healNpc(campaignId, c.id, 1); addLogEntry(`${c.name.slice(0, 100)} healed 1 HP (HP ${c.hp.current} → ${Math.min(c.hp.max, c.hp.current + 1)})`); }}
+                        disabled={damagePending && damageForm?.id === c.id}
+                        aria-label={`Heal ${c.name}`}
+                      >+</Button>
+                    </>}
                     <Button
                       size="sm" variant="ghost"
                       className="h-6 px-1 text-xs text-muted-foreground"
@@ -1710,12 +1718,14 @@ export function InitiativeTracker({
                       aria-pressed={c.defeated}
                       aria-label={c.defeated ? `Mark ${c.name} not defeated` : `Mark ${c.name} defeated`}
                     >{c.defeated ? 'Revive' : 'Defeated'}</Button>
-                    <Button
-                      size="sm" variant="ghost"
-                      className="h-6 w-6 p-0 text-muted-foreground"
-                      onClick={() => { void removeNpc(campaignId, c.id); }}
-                      aria-label={`Remove ${c.name}`}
-                    >✕</Button>
+                    {!isPlayer && (
+                      <Button
+                        size="sm" variant="ghost"
+                        className="h-6 w-6 p-0 text-muted-foreground"
+                        onClick={() => { void removeNpc(campaignId, c.id); }}
+                        aria-label={`Remove ${c.name}`}
+                      >✕</Button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1818,6 +1828,7 @@ export function CombatPage() {
   const error = useCombatStore((s) => s.error);
   const fetchStatus = useCombatStore((s) => s.fetchStatus);
   const fetchEncounter = useCombatStore((s) => s.fetchEncounter);
+  const refreshFight = useCombatStore((s) => s.refreshFight);
   const clearError = useCombatStore((s) => s.clearError);
   const setLastResult = useCombatStore((s) => s.setLastResult);
   const addLogEntry = useCombatStore((s) => s.addLogEntry);
@@ -2016,45 +2027,34 @@ export function CombatPage() {
       {activeCampaign && (
         <PlaceBlast
           key={activeCampaign.id} campaignId={activeCampaign.id} encounter={encounter}
-          onPlaced={async () => {
-            await fetchEncounter(activeCampaign.id);
-            await fetchStatus(activeCampaign.id);
-          }}
+          onPlaced={() => refreshFight(activeCampaign.id)}
         />
       )}
 
       {/* Phase 3: Attack Form — guard on character + campaign (advisory 3.4) */}
       {activeCharacter && activeCampaign && (
         <AttackForm
+          key={`attack/${activeCampaign.id}/${encounter?.id ?? ''}`}
           campaignId={activeCampaign.id}
           character={activeCharacter}
           encounter={encounter}
           setLastResult={setLastResult}
           status={status}
-          onAttacked={async () => {
-            await fetchEncounter(activeCampaign.id);
-            await fetchStatus(activeCampaign.id);
-          }}
+          onAttacked={() => refreshFight(activeCampaign.id)}
         />
       )}
 
       {activeCampaign && (
         <GrapplePanel
-          key={`grapple/${activeCampaign.id}`} campaignId={activeCampaign.id} encounter={encounter} status={status}
-          onDone={async () => {
-            await fetchEncounter(activeCampaign.id);
-            await fetchStatus(activeCampaign.id);
-          }}
+          key={`grapple/${activeCampaign.id}/${encounter?.id ?? ''}`} campaignId={activeCampaign.id} encounter={encounter} status={status}
+          onDone={() => refreshFight(activeCampaign.id)}
         />
       )}
 
       {activeCampaign && (
         <SpecialMoves
-          key={`moves/${activeCampaign.id}`} campaignId={activeCampaign.id} encounter={encounter} status={status}
-          onDone={async () => {
-            await fetchEncounter(activeCampaign.id);
-            await fetchStatus(activeCampaign.id);
-          }}
+          key={`moves/${activeCampaign.id}/${encounter?.id ?? ''}`} campaignId={activeCampaign.id} encounter={encounter} status={status}
+          onDone={() => refreshFight(activeCampaign.id)}
         />
       )}
 
@@ -2065,7 +2065,7 @@ export function CombatPage() {
           characterName={activeCharacter?.name ?? 'Player'}
           status={status}
           setLastResult={setLastResult}
-          fetchStatus={fetchStatus}
+          refreshFight={refreshFight}
         />
       )}
 

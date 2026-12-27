@@ -162,13 +162,13 @@ const takenBy = (itemData: string | null): string | undefined => {
   const id = ownValue(parseJsonObject(itemData), TAKEN_KEY);
   return typeof id === 'string' ? id : undefined;
 };
-/** In the hand again: neither on the ground nor anybody else's. */
 /** Out of the hand, and who has it (#521, #526), for the status of the character. */
 const outOfHand = (itemData: string | null): { dropped?: true; taken_by?: string } => {
   if (!isDropped(parseJsonObject(itemData))) return {};
   const taker = takenBy(itemData);
   return { dropped: true, ...(taker ? { taken_by: taker } : {}) };
 };
+/** In the hand again: neither on the ground nor anybody else's. */
 const inHandAgain = (itemData: string): string => withoutKey(withoutKey(itemData, DROPPED_KEY), TAKEN_KEY);
 
 /** An item on its way into the inventory. */
@@ -572,6 +572,7 @@ export class InventoryService {
         throw new ValidationError('Uninstall cyberware before selling');
       }
       if (this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
+      this.assertNotTaken(characterId, item.item_data); // #526
       if (isDropped(parseJsonObject(item.item_data))) throw new ValidationError(AIM_ERRORS.SALE); // #521
       if (isFired(item.item_data)) throw new ValidationError(MAGAZINE_ERRORS.FIRED);
       if (!isLoose(item, this.getInventory(characterId))) throw new ValidationError(MAGAZINE_ERRORS.LOADED);
@@ -2584,6 +2585,7 @@ export class InventoryService {
         .get(inventoryId, characterId) as Pick<InventoryItem, 'id' | 'item_name' | 'item_data'> | undefined;
       if (!row) throw new NotFoundError('Inventory item');
       const data = parseJsonObject(row.item_data);
+      if (isDropped(data)) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND); // #521, #526
       const wasJammed = ownValue(data, 'jammed') === true;
       if (data !== null && Object.hasOwn(data, 'jammed')) {
         delete data.jammed;

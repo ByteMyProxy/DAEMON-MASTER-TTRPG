@@ -21,6 +21,7 @@ export const OPPOSED_ERRORS = {
   CAMPAIGN: 'An opposed roll needs campaign_id',
   NET: 'An opposed roll takes no interface_ability',
   NO_STAT: 'The app does not know the opponent\'s STAT for that skill, and the GM named none',
+  UNCONSCIOUS: 'The opponent is Unconscious, so there is nothing to roll against',
 } as const;
 
 /** Who the player rolls against. Stored numbers win over the ones in the request. */

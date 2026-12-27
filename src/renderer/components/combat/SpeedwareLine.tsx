@@ -31,7 +31,7 @@ export function SpeedwareLine({ campaignId, rolled }: { campaignId: string; roll
     try {
       await apiClient.post('/api/game/speedware', { campaign_id: campaignId });
       const dive = useNetrunningStore.getState();
-      await Promise.all([useCombatStore.getState().fetchStatus(campaignId), dive.state?.active ? dive.fetchState(campaignId) : undefined]);
+      await Promise.all([useCombatStore.getState().refreshFight(campaignId), dive.state?.active ? dive.fetchState(campaignId) : undefined]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Change failed');
     } finally {

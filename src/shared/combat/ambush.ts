@@ -60,3 +60,6 @@ const fold = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, 
  */
 export const isSilent = (kind: AttackKind, skill: string | undefined, names: readonly string[]): boolean =>
   kind !== 'ranged' || skill === 'Archery' || names.some((n) => fold(n) === 'dartgun');
+
+/** What is said to whoever holds no attack of an open ambush. */
+export const notYet = (ambush: Pick<AmbushState, 'held'>): string => (ambush.held.length > 0 ? AMBUSH_ERRORS.NOT_YET : AMBUSH_ERRORS.ROLL_INITIATIVE);

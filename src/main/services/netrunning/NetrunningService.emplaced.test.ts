@@ -289,6 +289,17 @@ describe('an attack on everybody in an area', () => {
     expect(await hp()).toBe(33);
   });
 
+  it('waits while an ambush is open, and goes off once Initiative is rolled (#528)', async () => {
+    await lab(node([{ name: FOG.name }]));
+    const you = encounters.start(id, 'V').encounter.combatants[0].id;
+    const tough = encounters.addNpc(id, { name: 'Tough', ...grit(3) }).id;
+    encounters.setAmbush(id, { ambushers: [you], victims: [tough], alarm: false, held: [you], killed: [] });
+    await said(FOG.name, { triggered: true, targets: ['Tough'] }, seq());
+    expect(row('Tough')!.hp!.current).toBe(20);
+    await service.withTurn(id, () => encounters.rollInitiative(id, { playerRef: 8, playerTerms: [] }, seq(8, 6)), seq(2, 3, 4)); // 5 against DV 13
+    expect(row('Tough')!.hp!.current).toBe(13);
+  });
+
   it('starts the fight, waits for who is there, and hits one at 0 HP but nobody defeated and no Defense', async () => {
     await lab(node([{ name: FOG.name }, { name: TURRET }]));
     await said(FOG.name, { triggered: true });
@@ -338,6 +349,20 @@ describe('an attack on everybody in an area', () => {
     await said(FOG.name, { triggered: true, targets: ['V'] }, seq());
     await service.endTurn(id, seq(5, 3, 4, 9, 2));
     expect(await hp()).toBe(26);
+  });
+
+  it("a Demon's order waits for Initiative too while an ambush is open (#528)", async () => {
+    await lab(node([{ name: FOG.name }]), DEMON);
+    await freshDive(service, dir, id, 'lab');
+    const you = encounters.start(id, 'V').encounter.combatants[0].id;
+    const tough = encounters.addNpc(id, { name: 'Tough', ...grit(3) }).id;
+    encounters.setAmbush(id, { ambushers: [you], victims: [tough], alarm: false, held: [you], killed: [] });
+    await said(FOG.name, { triggered: true, targets: ['Tough'] }, seq());
+    await service.endTurn(id, () => 5);
+    expect(row('Tough')!.hp!.current).toBe(20);
+    expect(await seen(FOG.name)).toMatchObject({ ready: 'demon', said: AMBUSH_ERRORS.NOT_YET });
+    await service.withTurn(id, () => encounters.rollInitiative(id, { playerRef: 8, playerTerms: [] }, seq(8, 6)), () => 5);
+    expect(row('Tough')!.hp!.current).toBe(10);
   });
 
   it('is not stranded when its Demon goes down or the runner leaves before that Turn', async () => {

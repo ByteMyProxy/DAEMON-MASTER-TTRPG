@@ -264,8 +264,7 @@ const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy
 
 /** #557: while the GM plays the campaign's character (extreme cyberpsychosis), the player does not act as them. */
 function assertByPlayer(svc: ServiceRequest['services'], campaignId: string): void {
-  svc.combatService.assertPlayerControls(svc.campaignManager.getCampaignCharacterId(campaignId));
-  svc.combatService.assertPlayerAwake(campaignId); // also without a character row (#526)
+  svc.netrunningService.assertByPlayer(campaignId);
 }
 
 /** A short name that is only looked up, never shown back. */
@@ -349,12 +348,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
       location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, interpose: validateOptionalBoolean(interpose, 'interpose'), modifiers, weaponInventoryId, arrowId, luck, cyberarm: npcCyberarm,
     });
-    // #562: for a jacked-in character an attack is the Meat Action of the Turn
-    const byPlayer = svc.encounterService.getActive(validCampaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
-    if (byPlayer) assertByPlayer(svc, validCampaignId);
-    const result = byPlayer
-      ? await svc.netrunningService.meatAction(validCampaignId, attack, undefined, () => svc.encounterService.attackGoesOn(validCampaignId))
-      : await attack();
+    const result = await rowAction(svc, validCampaignId, attackerId, attack, false, true);
     if (luck > 0) await mirrorSheet(svc, validCampaignId);
 
     res.json(result);
@@ -412,11 +406,7 @@ router.post('/area-attack', async (req: Request, res: Response, next: NextFuncti
     };
     if (request.weaponInventoryId !== undefined && request.weaponName !== undefined) throw new ValidationError(WEAPON_ERRORS.NAME_AND_ROW);
     const attack = () => svc.combatService.areaAttack(campaignId, request);
-    const byPlayer = svc.encounterService.getActive(campaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
-    if (byPlayer) assertByPlayer(svc, campaignId);
-    const result = byPlayer
-      ? await svc.netrunningService.meatAction(campaignId, attack, undefined, () => svc.encounterService.attackGoesOn(campaignId))
-      : await attack();
+    const result = await rowAction(svc, campaignId, attackerId, attack, false, true);
     if (luck > 0) await mirrorSheet(svc, campaignId);
     res.json(result);
   } catch (error) {
@@ -424,7 +414,7 @@ router.post('/area-attack', async (req: Request, res: Response, next: NextFuncti
   }
 });
 
-/** What a combatant does: the player's is theirs to do, and the Meat Action of a run unless it is `free` (#526). `attack`: one that may follow another. */
+/** What a combatant does: the player's is theirs to do, and the Meat Action of a run (#562) unless it is `free` (#526). `attack`: one that may follow another. */
 async function rowAction<T>(svc: ServiceRequest['services'], campaignId: string, id: string, act: () => Promise<T>, free = false, attack = false): Promise<T> {
   const byPlayer = svc.encounterService.getActive(campaignId)?.combatants.some((c) => c.kind === 'player' && c.id === id);
   if (!byPlayer) return act();

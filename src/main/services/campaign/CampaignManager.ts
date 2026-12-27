@@ -1,5 +1,6 @@
 import { readGrapples } from '../../../shared/combat/grapple.js';
 import { readAmbush, without } from '../../../shared/combat/ambush.js';
+import { readTurnLog, withoutCombatant } from '../../../shared/combat/specialMoves.js';
 import { readBlast } from '../../../shared/combat/blast.js';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
@@ -34,6 +35,19 @@ function dropCharacterState(state: WorldState): void {
   if (state.defenses) state.defenses = state.defenses.map(({ countered: _countered, ...d }) => d);
 }
 
+/** #584: nor does the next character stand on the trap the last one stepped on, or in the sights of a Defense that had them. */
+function leaveDefenses(state: WorldState, player: string): void {
+  state.defenses = state.defenses?.map((d) => {
+    const { on, targets, aim, triggered, ...rest } = d;
+    const [standing, named] = [on?.filter((o) => o.id !== player), targets?.filter((t) => t !== player)];
+    const nobodyLeft = Boolean(on?.length || targets?.length) && !standing?.length && !named?.length;
+    return {
+      ...rest, ...(standing?.length ? { on: standing } : {}), ...(named?.length ? { targets: named } : {}),
+      ...(aim && aim.target !== player ? { aim } : {}), ...(triggered && !nobodyLeft ? { triggered } : {}),
+    };
+  });
+}
+
 export class CampaignManager {
   private db: DatabaseService;
   private dataDir: string;
@@ -56,17 +70,26 @@ export class CampaignManager {
 
   /**
    * #519: whoever plays now has not used their Action of this Round; that goes with `meat_turn_key`. Nor did anybody keep them down (#523),
-   * hold them or knock them out, or take anything out of a hand (#526): it lies on the ground.
+   * hold them or knock them out, or take anything out of a hand (#526): it lies on the ground. Nobody has hit or dodged them (#527), and
+   * who was defeated was somebody else.
    */
-  private freshRow(campaignId: string): void {
+  private freshRow(campaignId: string, state: WorldState): void {
     const db = this.db.getDatabase();
-    db.prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0, conditions = NULL WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
+    const players = db.prepare("SELECT c.id FROM encounter_combatants c JOIN encounters e ON e.id = c.encounter_id WHERE e.campaign_id = ? AND e.status = 'active' AND c.kind = 'player'").all(campaignId) as { id: string }[];
+    for (const { id } of players) leaveDefenses(state, id);
+    db.prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0, conditions = NULL, turn_log = NULL, defeated = 0 WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
     const ambushes = db.prepare("SELECT e.id, e.ambush, e.blast, c.id AS player FROM encounters e JOIN encounter_combatants c ON c.encounter_id = e.id AND c.kind = 'player' WHERE e.campaign_id = ? AND e.ambush IS NOT NULL")
       .all(campaignId) as { id: string; ambush: string; blast: string | null; player: string }[];
     for (const { id, ambush, blast, player } of ambushes) { // #528: whoever comes in was on no side of it, and sees a blast that waits
-      const [state, waiting] = [readAmbush(ambush), readBlast(blast)];
+      const [sides, waiting] = [readAmbush(ambush), readBlast(blast)];
       db.prepare('UPDATE encounters SET ambush = ?, blast = ? WHERE id = ?')
-        .run(state && JSON.stringify(without(state, player)), waiting && JSON.stringify({ ...waiting, unseen: waiting.unseen?.filter((v) => v !== player) }), id);
+        .run(sides && JSON.stringify(without(sides, player)), waiting && JSON.stringify({ ...waiting, unseen: waiting.unseen?.filter((v) => v !== player) }), id);
+    }
+    const logs = db.prepare(`SELECT c.id, c.turn_log, e.round, p.id AS player FROM encounter_combatants c JOIN encounters e ON e.id = c.encounter_id
+      JOIN encounter_combatants p ON p.encounter_id = e.id AND p.kind = 'player' WHERE e.campaign_id = ? AND c.kind = 'npc' AND c.turn_log IS NOT NULL AND e.round IS NOT NULL`)
+      .all(campaignId) as { id: string; turn_log: string; round: number; player: string }[];
+    for (const { id, turn_log, round, player } of logs) {
+      db.prepare('UPDATE encounter_combatants SET turn_log = ? WHERE id = ?').run(JSON.stringify(withoutCombatant(readTurnLog(turn_log, round), player)), id);
     }
     const held = db.prepare("SELECT e.id, e.grapples, c.id AS player FROM encounters e JOIN encounter_combatants c ON c.encounter_id = e.id AND c.kind = 'player' WHERE e.campaign_id = ? AND e.grapples IS NOT NULL")
       .all(campaignId) as { id: string; grapples: string; player: string }[];
@@ -291,7 +314,7 @@ export class CampaignManager {
         (state) => {
           state.character = character;
           dropCharacterState(state);
-          this.freshRow(campaignId);
+          this.freshRow(campaignId, state);
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
@@ -377,7 +400,7 @@ export class CampaignManager {
         (state) => {
           state.character = null;
           dropCharacterState(state);
-          this.freshRow(campaignId);
+          this.freshRow(campaignId, state);
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,

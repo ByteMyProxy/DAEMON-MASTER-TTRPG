@@ -41,7 +41,7 @@ export function PlaceBlast({ campaignId, encounter, onPlaced }: PlaceBlastProps)
     try {
       const result = await apiClient.post<AreaAttackResult>(`/api/game/encounter/${campaignId}/blast`, { blast_id: blast.id, targets });
       setDone({ of: encounter.id, result });
-      setLastResult(result, areaLogText(blast.attacker, blast.weapon, result));
+      setLastResult(result, areaLogText(blast.attacker, blast.weapon, result), campaignId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Not saved');
     } finally {

@@ -208,7 +208,9 @@ describe('the attack that was held', () => {
     const more = await s.add('Third');
     await s.ambush([s.player, s.thug, more], [s.guard], [5, 5, 5, 2]);
     expect(await refused(s.grab(s.thug, more, []))).toBe(AMBUSH_ERRORS.NOT_A_VICTIM);
-    expect(await s.grab(s.thug, s.guard, [9, 2])).toMatchObject({ won: true });
+    const held = await s.grab(s.thug, s.guard, [1, 1]); // one roll, criticals and all: whoever senses nothing does not resist
+    expect(held).toMatchObject({ won: true });
+    expect(held).not.toHaveProperty('opponent');
     expect(await refused(combatService.grappleAct(s.id, s.thug, 'throw'))).toBe(AMBUSH_ERRORS.NOT_YET);
     await combatService.grappleAct(s.id, s.thug, 'release'); // always free
     const shell = { mode: 'shell', weaponName: 'Loud Rifle' } as const;
@@ -296,6 +298,8 @@ describe('a silent weapon', () => {
     expect(r.death_save_failed).toBe(dies ? true : undefined);
     expect((await s.row(s.guard)).defeated).toBe(dies);
     expect((await s.view()).ambush!.killed).toEqual(dies ? [s.guard] : []);
+    await s.patch(s.guard, { defeated: false }); // the GM decides otherwise: nobody is told they are dead
+    expect((await s.view()).ambush!.killed).toEqual([]);
   });
 
   it('takes the player too, but nobody who was at 0 HP already, and nobody after Initiative', async () => {
