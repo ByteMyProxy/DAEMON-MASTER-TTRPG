@@ -208,6 +208,9 @@ export class DatabaseService {
     if (currentVersion < 56) {
       this.migrateToV56();
     }
+    if (currentVersion < 57) {
+      this.migrateToV57();
+    }
   }
 
   private migrateToV14(): void {
@@ -1693,6 +1696,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'ambush')) this.db.exec('ALTER TABLE encounters ADD COLUMN ambush TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(56);
+    })();
+  }
+
+  /** #787: the Turn the GM plays for an NPC (`readEnemyTurn`); NULL = none. */
+  private migrateToV57(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'enemy_turn')) this.db.exec('ALTER TABLE encounters ADD COLUMN enemy_turn TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(57);
     })();
   }
 

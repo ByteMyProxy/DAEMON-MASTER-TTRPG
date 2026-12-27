@@ -3,6 +3,7 @@ import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
 import type { AreaMode } from '../combat/fireModes.js';
 import type { SpecialMoveId, TurnLog } from '../combat/specialMoves.js';
+import type { EnemyTurnView } from '../combat/enemyTurn.js';
 import type { AmbushState } from '../combat/ambush.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
@@ -203,7 +204,7 @@ export interface CombatantArmor {
 
 /** #649: an NPC's weapon per armed attack kind. Only a Poor weapon can be jammed (Core PDF p.343). */
 export type NpcWeaponKind = Extract<AttackKind, 'ranged' | 'melee'>;
-export type NpcWeapons = Record<NpcWeaponKind, { quality: WeaponQuality; jammed: boolean; /** #521: on the ground */ dropped?: true; /** #526: who took it out of their hand (the row's id) */ taken_by?: string }>;
+export type NpcWeapons = Record<NpcWeaponKind, { quality: WeaponQuality; jammed: boolean; /** #521: on the ground */ dropped?: true; /** #526: who took it out of their hand (the row's id) */ taken_by?: string; /** #787: the catalog weapon they were seen with */ name?: string }>;
 
 /** One encounter combatant as the client sees it. The player row resolves live from the world-state character. */
 export interface CombatantView {
@@ -287,6 +288,8 @@ export interface EncounterView {
   blast: BlastView | null;
   /** #528: how the fight began; it binds until Initiative is rolled. */
   ambush: AmbushState | null;
+  /** #787: the Turn the GM plays for the active NPC, step by step; null: played by hand, or not begun. */
+  enemy_turn: EnemyTurnView | null;
 }
 
 /** #528: `POST .../ambush`: everybody's own roll. An Unconscious victim has none and notices nothing. */

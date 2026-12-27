@@ -203,7 +203,9 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const usesBody = isUnarmed(activeKind);
   const npcKey = `${attacker?.id ?? ''}/${activeKind}`;
   const npcChoices = isPlayerAttacker ? [] : namedWeapons(catalogWeapons, activeKind);
-  const npcWeapon = npcChoices.find((w) => w.name === npcWeapons.get(npcKey));
+  /** The weapon picked for this NPC, else the one they were seen with (#787). */
+  const npcWeaponOf = (k: AttackKind) => npcWeapons.get(`${attacker?.id ?? ''}/${k}`) ?? (k === 'ranged' || k === 'melee' ? attacker?.weapons?.[k].name : undefined);
+  const npcWeapon = npcChoices.find((w) => w.name === npcWeaponOf(activeKind));
   const weaponFacts = usesBody ? undefined : isPlayerAttacker ? ownFacts : npcWeapon?.facts;
   const weaponSkillFact = weaponFacts?.skill;
   // #520: shown only; the server works out the dice from BODY itself. An NPC's Cyberarm is the GM's word.
@@ -377,7 +379,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const cards: ActionCard[] = attacker ? [
     ...(isPlayerAttacker ? (invChoices === null ? legacyCards(legacyChoices, attacker, encounter.round) : weaponCards(invChoices, attacker, encounter.round))
       : (['ranged', 'melee', 'thrown'] as const).map((k): ActionCard => {
-          const weapon = npcWeapons.get(`${attacker.id}/${k}`);
+          const weapon = npcWeaponOf(k);
           const mine = k === 'thrown' && weapon === 'Grenade' ? null : npcWeaponFor(attacker, k);
           return {
             key: k, name: ATTACK_KIND_LABELS[k], info: weapon && weapon !== OTHER_WEAPON ? weapon : 'Weapon not named',
@@ -403,7 +405,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   };
   // #786: a weapon in hand that can fire so: the chosen one, else one that can do it now
   const firing = (m: 'suppressive' | 'shell'): { key: string; name: string; problem?: string } | undefined => {
-    const named = namedWeapons(catalogWeapons, 'ranged').find((w) => w.name === npcWeapons.get(`${attacker?.id ?? ''}/ranged`));
+    const named = namedWeapons(catalogWeapons, 'ranged').find((w) => w.name === npcWeaponOf('ranged'));
     const guns: { key: string; name: string; facts: Parameters<typeof fireModes>[0]; problem?: string }[] = !isPlayerAttacker
       ? (named ? [{ key: named.name, name: named.name, facts: named.facts, problem: npcWeaponFor(attacker, 'ranged')?.jammed ? 'Jammed' : npcWeaponFor(attacker, 'ranged')?.dropped ? 'Not in the hand' : undefined }] : [])
       : invChoices === null ? legacyChoices.map((w) => ({ key: w.name, name: w.name, facts: w.facts, problem: w.facts.damage_missing ? 'No damage' : undefined }))

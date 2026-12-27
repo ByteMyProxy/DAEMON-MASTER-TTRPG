@@ -2296,6 +2296,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     const programs = this.runnerPrograms(input.programs ?? []);
     const hardware = this.runnerHardware(input.hardware ?? []);
     return this.change(campaignId, (run) => {
+      this.encounters.assertNoReaction(campaignId); // #787: a trap can spring on them
       const here = run.netrunners ?? [];
       const view = this.encounters.getActive(campaignId);
       const row = this.runnerRow(view?.combatants ?? [], plainText(input.name, 100), input.combatantId);
@@ -2368,6 +2369,7 @@ Every File and Control Node needs a reason to exist in this place.`;
   /** The enemy Netrunner is gone: jacked out, dead or left behind. While something holds them (#580) there is no safe Jack Out. */
   async removeRunner(campaignId: string, id: string, { safe = true }: { safe?: boolean } = {}, rng?: RngFn): Promise<NetrunState> {
     return this.change(campaignId, (run) => {
+      this.encounters.assertNoReaction(campaignId);
       const gone = activeRunners(run.netrunners).find((r) => r.id === id);
       if (!gone) throw new NotFoundError('Netrunner');
       return this.runnerLeaves(campaignId, run, id, safe && !isLocked({ status_effects: gone.status_effects ?? [], turn_number: run.turn_number }), rng);
@@ -2794,6 +2796,7 @@ Every File and Control Node needs a reason to exist in this place.`;
    */
   private goesOff(campaignId: string, d: DefenseState, state: WorldState): boolean {
     if (!d.targets?.length || !this.catches(d)) return false;
+    if (this.encounters.enemyTurn(campaignId)?.step === 'reaction') return false; // #787: somebody is being attacked; it goes off after that
     const run = state.netrun_state;
     const controller = controllerOf(d, run);
     if (defenseProblem(d, controller) !== null) return false;
@@ -3052,6 +3055,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     await this.validateCampaign(campaignId);
     let result!: CombatResult | AreaAttackResult;
     await this.changeWorld(campaignId, (state) => {
+      this.encounters.assertNoReaction(campaignId); // #787
       const entry = this.freshDefenses(campaignId, state).find((d) => d.combatant?.id === input.combatantId);
       if (!entry) throw new NotFoundError('Defense');
       const controller = controllerOf(entry, state.netrun_state);
@@ -3519,7 +3523,10 @@ Every File and Control Node needs a reason to exist in this place.`;
 
   /** Leaving without a Jack Out costs nothing and is unsafe. */
   async jackOutUnsafe(campaignId: string, rng?: RngFn): Promise<NetrunState> {
-    return this.change(campaignId, (netrun, state) => this.leaveUnsafely(campaignId, state, netrun, rng), 'unsafe', rng);
+    return this.change(campaignId, (netrun, state) => {
+      this.encounters.assertNoReaction(campaignId); // #787
+      return this.leaveUnsafely(campaignId, state, netrun, rng);
+    }, 'unsafe', rng);
   }
 
   /** Ends the runner's Turn. In combat it passes to the next combatant; else the run's own next Turn starts. */

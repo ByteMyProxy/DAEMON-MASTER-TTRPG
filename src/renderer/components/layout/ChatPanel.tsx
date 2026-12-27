@@ -1111,7 +1111,7 @@ export function ChatPanel() {
                 luck={luckPool}
                 rollDisabled={rollNowBusy}
                 combatOutcomes={combatOutcomes.get(msg.id)}
-                newest={!isBrowsing && !isStreaming && i === messages.length - 1}
+                newest={!isBrowsing && !isStreaming && !messages.slice(i + 1).some((m) => m.metadata?.enemy_turn !== true)}
               />
             ))}
             {isStreaming && <StreamingBubble content={streamingContent} />}

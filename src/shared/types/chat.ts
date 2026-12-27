@@ -14,6 +14,8 @@ export interface ChatMessage {
 }
 
 export interface MessageMetadata {
+  /** #787: the app had the GM tell an enemy's Turn. The first key, so the database finds it (`GM_REPLY_SQL`). */
+  enemy_turn?: true;
   retrieval: {
     query: string;
     chunks: Array<{ source_id: string; chunk_id: string; content: string; score: number }>;

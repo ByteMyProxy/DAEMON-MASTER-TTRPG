@@ -163,7 +163,7 @@ export async function runGmCombat(campaignId: string, calls: GmCombatCall[], pos
   const out: GmCombatOutcome[] = [];
   for (const call of calls) {
     try {
-      const res = await post(call.path, { campaign_id: campaignId, ...call.body });
+      const res = await post(call.path, { campaign_id: campaignId, ...call.body, ...(call.path === '/api/game/damage' ? { source: 'gm' } : {}) }); // #787: refused while the app rolls that attack itself
       const tag = hpTag(res);
       out.push({ kind: 'applied', text: appliedText(res), ...(tag ? { tag } : {}) });
     } catch (err) {

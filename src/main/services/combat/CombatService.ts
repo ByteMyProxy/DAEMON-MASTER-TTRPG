@@ -67,7 +67,9 @@ import type { WeaponQuality, WeaponRowFacts } from '../../../shared/combat/deriv
 import type { CprStat, DefenseMode, SkillLookup } from '../../../shared/combat/combatants.js';
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
-import type { NpcHitUpdate } from './EncounterService.js';
+import { ENEMY_TURN_ERRORS, type EnemyTurn, type EnemyTurnView } from '../../../shared/combat/enemyTurn.js';
+import { GM_REPLY_SQL } from '../chat/gmReply.js';
+import type { NpcHitUpdate, TurnKey } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll, type ModifierContext } from '../rolls/modifierPipeline.js';
 import type { SkillRollResult } from '../rolls/modifierPipeline.js';
 import {
@@ -111,7 +113,7 @@ import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, handsFree, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
-import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, handsBusy, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
+import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
 import { REPLACEMENT_ERRORS, SHORTED_ERRORS, lostPartFoundation, readReplacement, settledShorted } from '../../../shared/data/cyberwareCondition.js';
@@ -182,6 +184,10 @@ export interface AttackRequest {
   cyberarm?: boolean;
   /** #527: a strike of Martial Arts instead of an ordinary attack; set by `specialMove` only. */
   move?: { id: SpecialMoveId; moved: boolean };
+  /** #787: this is the attack of an enemy Turn that waits for its reaction. */
+  turn?: TurnKey;
+  /** #787: runs in the attack's own transaction once it is resolved: what it writes is there when the attack is, and only then. */
+  commit?: (result: CombatResult) => void;
 }
 
 /** What is asked of the weapon of an attack. */
@@ -214,7 +220,7 @@ export interface SpecialMoveRequest extends Pick<AttackRequest, 'attackerId' | '
 export interface AmbushRequest { ambushers: readonly string[]; victims: readonly string[]; modifiers?: readonly RollModifier[]; luck?: number }
 
 /** #526: `item` (goal `take`): `ranged`, `melee` or `shield` of an NPC, or a row of the player's inventory; what the target took from an NPC attacker is `own:<kind>`. */
-export interface GrabRequest { attackerId: string; targetId: string; goal: GrabGoal; item?: string; modifiers?: RollModifier[]; luck?: number }
+export interface GrabRequest { attackerId: string; targetId: string; goal: GrabGoal; item?: string; modifiers?: RollModifier[]; luck?: number; turn?: TurnKey; commit?: (result: GrabResult) => void }
 
 /** What an attack is to somebody who may put a shield in its way (#525, #526). */
 type InTheWay = Parameters<typeof shieldProblem>[1];
@@ -1072,6 +1078,22 @@ export class CombatService {
     return !side.helpless && (side.combatNumber !== undefined || (side.ref ?? 0) >= DODGE_MIN_REF);
   }
 
+  /** #787: what the target of an enemy's attack that waits can do about it. Against a Melee Attack or a Grab they roll anyway. */
+  private withReactions(campaignId: string, state: WorldState, view: EncounterView, turn: EnemyTurn): EnemyTurnView {
+    const target = turn.step === 'reaction' ? view.combatants.find((c) => c.id === turn.intent.target) : undefined;
+    const { kind, area, act } = turn.intent;
+    if (!target || act !== 'attack' || !kind) return turn;
+    const attack: InTheWay = { kind, head: area === 'head', attackerId: turn.by };
+    const shield = target.unconscious ? null : this.shieldOf(campaignId, state, target);
+    return {
+      ...turn,
+      reactions: {
+        dodge: !usesRange(kind) ? ENEMY_TURN_ERRORS.OPPOSED : this.canDodge(campaignId, state, target) || ENEMY_TURN_ERRORS.NO_DODGE,
+        shield: this.canInterpose(campaignId, state, target, attack) || (shieldUp(shield) && shieldProblem(shield, attack)) || SHIELD_ERRORS.NONE,
+      },
+    };
+  }
+
   /**
    * The rolls of one attack, shared by every attack (#272, #582): the defender's d10, if they roll one, then the attacker's (FAQ p.13:
    * a dodge is rolled first and is the DV), both with criticals; the caller rolls the damage. Synchronous.
@@ -1462,8 +1484,9 @@ export class CombatService {
     if (campaignId !== null) this.assertPlayerAwake(campaignId);
   }
 
-  /** #526: who is Unconscious in the fight does nothing, not to themselves either. */
+  /** #526: who is Unconscious in the fight does nothing, not to themselves either; nor does anybody before they have reacted to the attack that waits (#787). */
   assertPlayerAwake(campaignId: string): void {
+    this.encounters.assertNoReaction(campaignId);
     if (this.playerRow(campaignId)?.unconscious) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
   }
 
@@ -1686,8 +1709,11 @@ export class CombatService {
     const ranged = usesRange(attackKind);
     const inTheWay: InTheWay = { kind: attackKind, head: location === 'head', attackerId };
     let range = ranged ? this.rangeOf(req, rangeNames) : undefined;
-    const takeAttack = (weapon: AttackWeapon | null) =>
-      this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: burst ? 1 : attackRof(attackKind, weapon?.rof), aimed: isAimed(location), at: [targetId], ...(req.move ? { alone: MOVE_ERRORS.WHOLE_ACTION } : {}) });
+    const takeAttack = (weapon: AttackWeapon | null) => {
+      this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: burst ? 1 : attackRof(attackKind, weapon?.rof), aimed: isAimed(location), at: [targetId], turn: req.turn, ...(req.move ? { alone: MOVE_ERRORS.WHOLE_ACTION } : {}) });
+      const seen = npcWeaponKind(attackKind);
+      if (req.weaponName !== undefined && attackKind !== 'thrown' && seen !== null) this.encounters.rememberWeapon(campaignId, attackerId, seen, req.weaponName); // #787
+    };
     // #527: a strike uses its own form, never the best one
     const levelOf = (weaponSkill: string | undefined, skills: SkillLookup): number => (req.move ? skills(formSkill(req.move.id)) ?? 0 : attackSkillLevel(attackKind, weaponSkill, skills));
 
@@ -1737,7 +1763,7 @@ export class CombatService {
     };
 
     if (target0.kind === 'npc') {
-      const unit = () => this.encounters.withNpcTarget<CombatResult>(campaignId, encounterId, targetId, (target) => {
+      const rollUnit = () => this.encounters.withNpcTarget<CombatResult>(campaignId, encounterId, targetId, (target) => {
         CombatService.liveOrThrow(target);
         const attacker = this.encounters.getCombatant(campaignId, encounterId, attackerId);
         CombatService.liveOrThrow(attacker);
@@ -1841,6 +1867,11 @@ export class CombatService {
         if (drop && hit.kind === 'attack' && applied.damage.penetrating_damage > 0) result.dropped = drop();
         return { result, update: applied.update };
       }, this.beforeUnit ? () => this.beforeUnit?.('npc') : undefined);
+      const unit = () => this.db.getDatabase().transaction(() => {
+        const done = rollUnit();
+        req.commit?.(done);
+        return done;
+      })();
       if (!req.interpose) return unit();
       // #526: the person in the way may be the player, whose HP are in the world-state
       let inWay: CombatResult | undefined;
@@ -1853,74 +1884,78 @@ export class CombatService {
     }
 
     let result: CombatResult | undefined;
+    const rollAtPlayer = (state: WorldState): WorldState => {
+      this.beforeUnit?.('player');
+      this.encounters.requireActive(campaignId, encounterId);
+      const attacker = this.encounters.getCombatant(campaignId, encounterId, attackerId);
+      const target = this.encounters.getCombatant(campaignId, encounterId, targetId);
+      CombatService.liveOrThrow(attacker);
+      CombatService.liveOrThrow(target);
+      if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      const drop = this.checkAim(campaignId, target, req);
+      const unseen = checkSurprise();
+      this.checkInterpose(campaignId, state, target, req, inTheWay);
+      this.checkGrappled(campaignId, state, attacker, req);
+
+      const hp = this.getCharacterHp(state);
+      const side = npcAttacker(attacker);
+      const named = this.strikeInjury(campaignId, state, attacker, target, req);
+      const dmg = damageOf(side, state);
+      takeAttack(weapon0);
+      const r = roll(side, this.characterSide(campaignId, state, target), unseen);
+      const common = {
+        attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
+        target_kind: r.target_kind, hp_before: hp.current, ...(req.move ? { special_move: req.move.id } : {}), ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}),
+        ...(unarmed ? { damage_dice: `${dmg.count}d${dmg.sides}` } : {}), ...burstOf(r.attack, weapon0), ...(unseen ? { unseen: true as const } : {}),
+      };
+      if (!r.attack.hit) {
+        // A miss changes nothing (updateJson rewrites the same content)
+        result = { ...common, hp_after: hp.current, death_save_required: false };
+        if (jamNpc(side, r.attack)) result.weapon_jammed = true;
+        return state;
+      }
+
+      const { rolls } = rollDamage(dmg.count, dmg.sides, rng);
+      if (req.interpose) {
+        result = {
+          ...common, ...this.hitInTheWay(campaignId, state, target, { rolls, sides: dmg.sides, times: common.autofire?.times, attackKind }, {}, rng),
+          hp_after: hp.current, death_save_required: false,
+        };
+        if (jamNpc(side, r.attack)) result.weapon_jammed = true;
+        return this.validateAndWrite(state);
+      }
+      const applied = this.applyHitToPlayer(
+        campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, named }, rng,
+      );
+      result = {
+        ...common,
+        damage: applied.damage,
+        hp_after: applied.outcome.hpAfter,
+        critical_injury: applied.outcome.injury ? { ...applied.outcome.injury } : undefined,
+        ...(applied.outcome.aimedInjury ? { aimed_injury: { ...applied.outcome.aimedInjury } } : {}),
+        death_save_required: applied.outcome.hpAfter <= 0,
+      };
+      if (silentKill(unseen, hp.current, applied.outcome.hpAfter, skill0)) Object.assign(result, { death_save_required: false, death_save_failed: true });
+      if (applied.stabilizationLost) result.stabilization_lost = true;
+      if (req.move?.id === 'flying_kick') { this.encounters.setProne(campaignId, targetId, true); result.prone = true; }
+
+      const next = this.validateAndWrite(state);
+      if (drop && applied.damage.penetrating_damage > 0) result.dropped = drop();
+      if (jamNpc(side, r.attack)) result.weapon_jammed = true;
+      applied.finalize();
+      return next;
+    };
     await updateJson<WorldState>(
       wsPath,
       // One SQLite transaction too: a refusal takes back the attack it counted (#519)
       (state) => this.db.getDatabase().transaction(() => {
-        this.beforeUnit?.('player');
-        this.encounters.requireActive(campaignId, encounterId);
-        const attacker = this.encounters.getCombatant(campaignId, encounterId, attackerId);
-        const target = this.encounters.getCombatant(campaignId, encounterId, targetId);
-        CombatService.liveOrThrow(attacker);
-        CombatService.liveOrThrow(target);
-        if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
-        const drop = this.checkAim(campaignId, target, req);
-        const unseen = checkSurprise();
-        this.checkInterpose(campaignId, state, target, req, inTheWay);
-        this.checkGrappled(campaignId, state, attacker, req);
-
-        const hp = this.getCharacterHp(state);
-        const side = npcAttacker(attacker);
-        const named = this.strikeInjury(campaignId, state, attacker, target, req);
-        const dmg = damageOf(side, state);
-        takeAttack(weapon0);
-        const r = roll(side, this.characterSide(campaignId, state, target), unseen);
-        const common = {
-          attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
-          target_kind: r.target_kind, hp_before: hp.current, ...(req.move ? { special_move: req.move.id } : {}), ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}),
-          ...(unarmed ? { damage_dice: `${dmg.count}d${dmg.sides}` } : {}), ...burstOf(r.attack, weapon0), ...(unseen ? { unseen: true as const } : {}),
-        };
-        if (!r.attack.hit) {
-          // A miss changes nothing (updateJson rewrites the same content)
-          result = { ...common, hp_after: hp.current, death_save_required: false };
-          if (jamNpc(side, r.attack)) result.weapon_jammed = true;
-          return state;
-        }
-
-        const { rolls } = rollDamage(dmg.count, dmg.sides, rng);
-        if (req.interpose) {
-          result = {
-            ...common, ...this.hitInTheWay(campaignId, state, target, { rolls, sides: dmg.sides, times: common.autofire?.times, attackKind }, {}, rng),
-            hp_after: hp.current, death_save_required: false,
-          };
-          if (jamNpc(side, r.attack)) result.weapon_jammed = true;
-          return this.validateAndWrite(state);
-        }
-        const applied = this.applyHitToPlayer(
-          campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, named }, rng,
-        );
-        result = {
-          ...common,
-          damage: applied.damage,
-          hp_after: applied.outcome.hpAfter,
-          critical_injury: applied.outcome.injury ? { ...applied.outcome.injury } : undefined,
-          ...(applied.outcome.aimedInjury ? { aimed_injury: { ...applied.outcome.aimedInjury } } : {}),
-          death_save_required: applied.outcome.hpAfter <= 0,
-        };
-        if (silentKill(unseen, hp.current, applied.outcome.hpAfter, skill0)) Object.assign(result, { death_save_required: false, death_save_failed: true });
-        if (applied.stabilizationLost) result.stabilization_lost = true;
-        if (req.move?.id === 'flying_kick') { this.encounters.setProne(campaignId, targetId, true); result.prone = true; }
-
-        const next = this.validateAndWrite(state);
-        if (drop && applied.damage.penetrating_damage > 0) result.dropped = drop();
-        if (jamNpc(side, r.attack)) result.weapon_jammed = true;
-        applied.finalize();
+        const next = rollAtPlayer(state);
+        req.commit?.(result!);
         return next;
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
-
     return result!;
   }
 
@@ -2042,6 +2077,7 @@ export class CombatService {
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
+        this.encounters.assertNoReaction(campaignId); // #787
         const encounter = this.encounters.getActive(campaignId);
         const blast = this.encounters.waitingBlast(campaignId);
         if (!encounter || blast?.id !== blastId) throw new ConflictError(FIRE_ERRORS.BLAST_GONE);
@@ -2362,6 +2398,7 @@ export class CombatService {
     await updateJson<WorldState>(
       wsPath,
       (state) => {
+        this.encounters.assertNoReaction(campaignId); // #787
         if (!state.character) throw new ValidationError('No character in campaign');
 
         // #521: two Broken Legs are two records: a Quick Fix goes to the one that has none yet
@@ -2740,7 +2777,7 @@ export class CombatService {
   }
 
   private newestGmMessage(campaignId: string): { id: string; content: string; created_at: string } | undefined {
-    return this.db.getDatabase().prepare(`SELECT id, content, created_at FROM messages WHERE campaign_id = ? AND role = 'assistant'
+    return this.db.getDatabase().prepare(`SELECT id, content, created_at FROM messages WHERE campaign_id = ? AND role = 'assistant' AND ${GM_REPLY_SQL}
       ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(campaignId) as { id: string; content: string; created_at: string } | undefined;
   }
 
@@ -2795,6 +2832,7 @@ export class CombatService {
     await updateJson<WorldState>(
       wsPath,
       (state) => this.db.getDatabase().transaction(() => {
+        this.encounters.assertNoReaction(campaignId); // #787
         if (!state.character) throw new ValidationError('No character in campaign');
         const character = state.character;
 
@@ -2912,6 +2950,7 @@ export class CombatService {
     await updateJson<WorldState>(
       wsPath,
       (state) => {
+        this.encounters.assertNoReaction(campaignId); // #787
         if (!state.character) throw new ValidationError('No character in campaign');
 
         // Death Saves are only made while Mortally Wounded (HP < 1)
@@ -3010,6 +3049,7 @@ export class CombatService {
     }
     return {
       ...view,
+      enemy_turn: view.enemy_turn && this.withReactions(campaignId, state, view, view.enemy_turn),
       combatants: view.combatants.map((c) => c.kind !== 'player' ? c : {
         ...c,
         hp: { ...status.hp },
@@ -3321,8 +3361,7 @@ export class CombatService {
   private handsFor(campaignId: string, state: WorldState, view: CombatantView): number {
     const characterId = view.kind === 'player' ? this.campaignManager.getCampaignCharacterId(campaignId) : null;
     if (characterId !== null) return this.inventoryService.freeHands(characterId, this.getInjuries(state));
-    const injuries = view.kind === 'player' ? this.getInjuries(state) : view.critical_injuries;
-    return handsFree([], view.shield !== null && !view.shield.kind && view.shield.in_hand, injuries) - handsBusy(view);
+    return npcHands(view.kind === 'player' ? { ...view, critical_injuries: this.getInjuries(state) } : view);
   }
 
   /** What a Grab for an object is after, and what winning it does. The attacker gets no item from it: what they do with it is the GM's (#498). Their own comes back into their hand. */
@@ -3382,16 +3421,16 @@ export class CombatService {
       const theirs = target.unconscious || this.encounters.unseen(campaignId).includes(targetId) ? undefined : this.ownPool(campaignId, state, target, brawl);
       if (mine === null || theirs === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
 
-      this.encounters.takeAction(campaignId, attackerId, goal === 'break' ? undefined : [targetId]);
+      this.encounters.takeAction(campaignId, attackerId, goal === 'break' ? undefined : [targetId], req.turn);
       const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'skill_check');
       const roll = CombatService.rollOwn({ ...mine, terms: [...mine.terms, ...luck] }, rng);
       const opponent = theirs && CombatService.rollOwn(theirs, rng);
       const won = opponent === undefined || playerWinsOpposed('attacker', roll.total, opponent.total);
       const result: GrabResult = { attacker_id: attackerId, target_id: targetId, goal, won, roll, ...(opponent ? { opponent } : {}) };
-      if (!won) return result;
-      if (goal === 'hold') this.encounters.startGrapple(campaignId, attackerId, targetId);
-      else if (goal === 'break') this.encounters.endGrapple(campaignId, targetId);
-      else result.item = take!();
+      if (won && goal === 'hold') this.encounters.startGrapple(campaignId, attackerId, targetId);
+      else if (won && goal === 'break') this.encounters.endGrapple(campaignId, targetId);
+      else if (won) result.item = take!();
+      req.commit?.(result);
       return result;
     });
   }
@@ -3402,6 +3441,7 @@ export class CombatService {
    */
   grappleAct(campaignId: string, id: string, act: GrappleAct, rng?: RngFn): Promise<GrappleResult> {
     return this.inUnit(campaignId, (state) => {
+      this.encounters.assertNoReaction(campaignId); // #787: letting go takes no Action
       const me = this.inFight(campaignId, id);
       CombatService.liveOrThrow(me);
       if (me.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
