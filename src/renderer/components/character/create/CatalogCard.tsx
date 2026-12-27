@@ -75,7 +75,7 @@ export function CatalogCard({
               variant="ghost"
               size="sm"
               onClick={onRemove}
-              className="h-7 w-7 p-0 text-danger hover:text-danger"
+              className="h-7 w-7 p-0 text-danger hover:bg-danger/10 hover:text-danger"
               title="Remove"
             >
               <Minus className="w-4 h-4" />

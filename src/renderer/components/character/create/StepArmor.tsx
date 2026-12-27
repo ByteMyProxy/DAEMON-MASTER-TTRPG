@@ -88,7 +88,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
         variant="ghost"
         size="sm"
         onClick={onRemove}
-        className="h-6 w-6 p-0 text-danger hover:text-danger"
+        className="h-6 w-6 p-0 text-danger hover:bg-danger/10 hover:text-danger"
         title="Remove"
       >
         <X className="w-3 h-3" />
@@ -130,7 +130,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
             variant="ghost"
             size="sm"
             onClick={() => handleDeselect(slot)}
-            className="h-6 w-6 p-0 text-danger hover:text-danger"
+            className="h-6 w-6 p-0 text-danger hover:bg-danger/10 hover:text-danger"
             title="Remove"
           >
             <X className="w-3 h-3" />
@@ -214,7 +214,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
               variant="ghost"
               size="sm"
               onClick={() => dispatch({ type: 'SELECT_SHIELD', shieldName: null })}
-              className="h-6 w-6 p-0 text-danger hover:text-danger"
+              className="h-6 w-6 p-0 text-danger hover:bg-danger/10 hover:text-danger"
               title="Remove"
             >
               <X className="w-3 h-3" />

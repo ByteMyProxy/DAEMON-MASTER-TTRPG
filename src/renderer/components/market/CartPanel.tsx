@@ -86,7 +86,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-5 w-5 p-0 text-danger"
+                    className="h-5 w-5 p-0 text-danger hover:bg-danger/10 hover:text-danger"
                     onClick={() => removeItem(item.lineKey)}
                   >
                     <Trash2 className="w-3 h-3" />

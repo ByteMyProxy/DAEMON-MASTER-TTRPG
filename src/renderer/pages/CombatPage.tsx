@@ -1707,7 +1707,7 @@ export function InitiativeTracker({
                     {!isPlayer && <>
                       <Button
                         size="sm" variant="ghost"
-                        className="h-6 w-6 p-0 text-danger hover:text-danger"
+                        className="h-6 w-6 p-0 text-danger hover:bg-danger/10 hover:text-danger"
                         onClick={() => setDamageForm(damageForm?.id === c.id
                           ? null
                           : { id: c.id, name: c.name, amount: '', target: 'body', attackKind: 'ranged', error: null })}
