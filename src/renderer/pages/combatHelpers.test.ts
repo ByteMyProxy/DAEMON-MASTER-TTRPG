@@ -1,13 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
-  attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
+  attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
   injuryKey, injuryStatus, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
   armorSourceLabel, formatArmorRecovered, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
-  weaponChoices, weaponChoiceLabel, effectiveStatLine, legacyWeaponFacts, legacyWeaponLabel,
+  weaponChoices, weaponWays, effectiveStatLine, legacyWeaponFacts,
   rollInitiativeBlocker, npcAttackLine, replacedText, replacementBody, treatableChoices, treatableInjury, heldItems, aimedText, aimText,
 } from './combatHelpers';
-import type { NpcDialogFields } from './combatHelpers';
+import type { LegacyWeaponFacts, NpcDialogFields } from './combatHelpers';
 import { weaponAttackSkill } from './combatHelpers';
+import { legacyCards, weaponCards } from '@/lib/actionCards';
 import { weaponRowFacts } from '@shared/combat/derivedStats';
 import { SYN_WEAPON_EXOTIC } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus } from '@shared/types/combat';
@@ -51,18 +52,11 @@ describe('attack kind helpers', () => {
     expect(attackStatName('brawling')).toBe('DEX');
   });
 
-  it('a ranged weapon offers ranged + unarmed brawling, never melee', () => {
-    expect(attackKindOptions('Handgun', true, 0)).toEqual(['ranged', 'brawling']);
-  });
-
-  it('martial arts is offered only with the skill', () => {
-    expect(attackKindOptions('Melee Weapon', true, 3)).toEqual(['melee', 'thrown', 'brawling', 'martial_arts']);
-    expect(attackKindOptions('Melee Weapon', true, 0, 'melee', true)).toEqual(['melee', 'brawling']); // built into an implant
-    expect(attackKindOptions(undefined, false, 0)).toEqual(['brawling']);
-  });
-
-  it('a brawling weapon is not listed twice', () => {
-    expect(attackKindOptions('Brawling', true, 0)).toEqual(['brawling']);
+  it('a gun only shoots; a melee weapon strikes or is thrown, unless it is built into an implant', () => {
+    expect(weaponWays('Handgun', undefined)).toEqual(['ranged']);
+    expect(weaponWays('Melee Weapon', undefined)).toEqual(['melee', 'thrown']);
+    expect(weaponWays('Melee Weapon', 'melee', true)).toEqual(['melee']);
+    expect(weaponWays('Brawling', undefined)).toEqual(['brawling']);
   });
 
   it('skillLevel matches case-insensitively', () => {
@@ -294,13 +288,25 @@ describe('inventory weapons and derived STATs (#470)', () => {
     expect(weaponChoices({ inventory_character_id: null, weapons: [] })).toBeNull();
   });
 
-  it('weaponChoiceLabel names quality and jam', () => {
-    expect(weaponChoiceLabel(row({}))).toBe('[EXAMPLE] Pistol (2d6)');
-    expect(weaponChoiceLabel(row({ quality: 'poor', jammed: true }))).toBe('[EXAMPLE] Pistol (2d6) · Poor · Jammed');
-    expect(weaponChoiceLabel(row({ quality: 'excellent', damage: undefined }))).toBe('[EXAMPLE] Pistol · Excellent');
+  it('a weapon card names quality, rounds and what keeps it from shooting (#785)', () => {
+    const card = (over: Partial<InventoryWeaponStatus>, round: number | null = null, turn_action: CombatantView['turn_action'] = null) => {
+      const [{ info, problem, left }] = weaponCards([row(over)], { turn_action }, round);
+      return { info, problem, left };
+    };
+    expect(card({})).toEqual({ info: '2d6', problem: undefined, left: null });
+    expect(card({ quality: 'poor', jammed: true })).toMatchObject({ info: '2d6 · Poor', problem: 'Jammed' });
+    expect(card({ quality: 'excellent', damage: undefined })).toMatchObject({ info: 'Damage not known · Excellent', problem: undefined });
     // #662: the catalog lists the weapon without damage dice
-    expect(weaponChoiceLabel(row({ quality: 'poor', jammed: true, damage: undefined, damage_missing: true })))
-      .toBe('[EXAMPLE] Pistol · Poor · No damage · Jammed');
+    expect(card({ jammed: true, damage: undefined, damage_missing: true }).problem).toBe('No damage');
+    expect(card({ rounds: { count: 0, size: 8 }, empty: true })).toMatchObject({ info: '2d6 · 0/8 rounds', problem: 'Empty' });
+    expect(card({ rounds: { count: 5, size: 8 }, loaded: 'Plain' }).info).toBe('2d6 · 5/8 rounds · Plain');
+    expect(card({ arrows: [] })).toMatchObject({ info: '2d6 · 0 arrows', problem: 'No arrows' });
+    expect(card({ hands_problem: 'It needs two free hands' }).problem).toBe('It needs two free hands');
+    // What is left of the Action, once Rounds are counted
+    expect(card({ rof: 2 }, 3).left).toBe(2);
+    expect(card({ rof: 2 }, 3, { round: 3, attacks: 1, more: true }).left).toBe(1);
+    expect(card({ rof: 2 }, 3, { round: 3, attacks: 2, more: false }).left).toBe(0);
+    expect(card({ rof: 2 }, 3, { round: 2, attacks: 2, more: false }).left).toBe(2);
   });
 
   it('effectiveStatLine says when a Pain Editor ignores the wound (#550)', () => {
@@ -471,7 +477,7 @@ describe('Attack form with a resolved exotic (#475)', () => {
   it('a catalog exotic with counterpart damage/skill offers only its kind, its skill and no free damage', () => {
     const facts = weaponRowFacts({ name: SYN_WEAPON_EXOTIC.name }, SYN_WEAPON_EXOTIC);
     expect(facts).toEqual({ quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged', rof: 2 });
-    expect(attackKindOptions(facts.skill, true, 0, facts.kind)).toEqual(['ranged', 'brawling']);
+    expect(weaponWays(facts.skill, facts.kind)).toEqual(['ranged']);
     expect(weaponAttackSkill('ranged', facts.skill)).toBe('Handgun');
     // CombatPage.tsx: rowDamageMissing = invWeapon.damage === undefined (the free damage input)
     expect(facts.damage === undefined).toBe(false);
@@ -479,7 +485,7 @@ describe('Attack form with a resolved exotic (#475)', () => {
 
   it('a melee exotic (melee_class, no skill) offers melee with Melee Weapon', () => {
     const facts = weaponRowFacts(null, { name: '[EXAMPLE] Glow Knife', type: 'exotic', damage: '1d6', melee_class: 'light' });
-    expect(attackKindOptions(facts.skill, true, 0, facts.kind)).toEqual(['melee', 'thrown', 'brawling']);
+    expect(weaponWays(facts.skill, facts.kind)).toEqual(['melee', 'thrown']);
     expect(weaponAttackSkill('melee', facts.skill)).toBe('Melee Weapon');
   });
 });
@@ -493,7 +499,7 @@ describe('legacyWeaponFacts (#663)', () => {
   it('an exotic with a melee class and no skill is a melee weapon', () => {
     const facts = legacyWeaponFacts(stored(), row({ damage: '1d6', melee_class: 'light' }));
     expect(facts).toEqual({ type: 'melee', damage: '1d6', rof: 2, range_names: ['[EXAMPLE] Glow Thing'] });
-    expect(attackKindOptions(facts.skill, true, 0, facts.type)).toEqual(['melee', 'thrown', 'brawling']);
+    expect(weaponWays(facts.skill, facts.type)).toEqual(['melee', 'thrown']);
     expect(weaponAttackSkill('melee', facts.skill)).toBe('Melee Weapon');
   });
 
@@ -512,10 +518,11 @@ describe('legacyWeaponFacts (#663)', () => {
     expect(legacyWeaponFacts(stored(), row())).toEqual({ type: 'exotic', damage_missing: true, range_names: ['[EXAMPLE] Glow Thing'] });
   });
 
-  it('the label shows the damage, that there is none, or only the name', () => {
-    expect(legacyWeaponLabel('[EXAMPLE] A', { damage: '2d6' })).toBe('[EXAMPLE] A (2d6)');
-    expect(legacyWeaponLabel('[EXAMPLE] A', { damage_missing: true })).toBe('[EXAMPLE] A · No damage');
-    expect(legacyWeaponLabel('[EXAMPLE] A', {})).toBe('[EXAMPLE] A');
+  it('its card shows the damage, that there is none, or that nobody knows it', () => {
+    const card = (facts: LegacyWeaponFacts) => legacyCards([{ name: '[EXAMPLE] A', facts }], { turn_action: null }, null)[0];
+    expect(card({ damage: '2d6' })).toMatchObject({ name: '[EXAMPLE] A', info: '2d6', problem: undefined });
+    expect(card({ damage_missing: true }).problem).toBe('No damage');
+    expect(card({}).info).toBe('Damage not known');
   });
 });
 

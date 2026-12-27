@@ -2,7 +2,7 @@ import type { CombatResult } from '@shared/types/combat';
 import { rangeText } from '@/lib/attackRange';
 import { burstText } from '@/lib/fireModes';
 import { humanShieldText } from '@/lib/grapple';
-import { aimedText, ammoText, defenseLogText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
+import { againstText, aimedText, ammoText, defenseLogText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
 
 /** What the last attack did, die by die. */
 export function AttackOutcome({ result }: { result: CombatResult }) {
@@ -15,8 +15,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
   return (
     <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30" aria-live="polite">
       <div className={result.attack.hit ? 'text-neon-green font-semibold' : 'text-danger font-semibold'}>
-        {result.attack.hit ? '✓ HIT' : '✗ MISS'} — {poolBreakdown(result.attack, result.attack.rollResult)} vs{' '}
-        {result.attack.dv}
+        {result.attack.hit ? '✓ HIT' : '✗ MISS'} — {poolBreakdown(result.attack, result.attack.rollResult)} {againstText(result)}
         {result.attack.critical && (
           <span className="ml-2 text-warning">[CRITICAL]</span>
         )}

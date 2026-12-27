@@ -12,7 +12,8 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
+import { goButton, pickOption } from './__fixtures__/pickOption';
+import { YourAction } from '@/components/combat/board/YourAction';
 import type { CombatantView, CombatStatus, EncounterView, InventoryWeaponStatus } from '@shared/types/combat';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -41,21 +42,16 @@ const weapon = (over: Partial<InventoryWeaponStatus>): InventoryWeaponStatus => 
 describe('AttackForm with a weapon without damage (#662)', () => {
   let container: HTMLElement;
   let root: Root;
-  const attack = () => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!;
+  const attack = () => goButton(container);
   const show = (w: InventoryWeaponStatus) => act(() => {
-    root.render(createElement(AttackForm, {
+    root.render(createElement(YourAction, {
       campaignId: CAMPAIGN,
       character: { name: 'V', role: 'Solo', stats: { BODY: 6 } } as unknown as CyberpunkCharacter,
       encounter, setLastResult: () => undefined, onAttacked: async () => undefined,
       status: { inventory_character_id: 'c', weapons: [w] } as unknown as CombatStatus,
     }));
   });
-  const chooseKind = async (label: string) => {
-    const key = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    await act(async () => { key(container.querySelector('[aria-labelledby="attack-kind-label"]')!); });
-    const option = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.startsWith(label))!;
-    await act(async () => { key(option); });
-  };
+  const chooseCard = (name: string) => pickOption(container, 'attack-action-label', name);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -72,7 +68,6 @@ describe('AttackForm with a weapon without damage (#662)', () => {
     show(weapon({ damage_missing: true }));
     expect(container.textContent).toContain(NOTICE);
     expect(container.querySelector(DAMAGE_INPUT)).toBeNull();
-    expect(attack().textContent).toBe('Attack (—)');
     expect(attack().disabled).toBe(true);
     await act(async () => { attack().click(); });
     expect(apiClient.post).not.toHaveBeenCalled();
@@ -86,12 +81,11 @@ describe('AttackForm with a weapon without damage (#662)', () => {
 
   it('Brawling stays available and its dice do not leak back to the weapon', async () => {
     show(weapon({ damage_missing: true }));
-    await chooseKind('Brawling');
+    await chooseCard('Brawling');
     expect(container.textContent).not.toContain(NOTICE);
-    expect(attack().textContent).toMatch(/^Attack \(\dd6\)$/);
+    expect(container.textContent).toMatch(/Damage: \dd6/);
     expect(attack().disabled).toBe(false);
-    await chooseKind('Ranged');
-    expect(attack().textContent).toBe('Attack (—)');
+    await chooseCard('[EXAMPLE]');
     expect(attack().disabled).toBe(true);
   });
 

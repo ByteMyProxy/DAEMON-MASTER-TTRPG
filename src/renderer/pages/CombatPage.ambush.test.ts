@@ -10,13 +10,12 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
-import { GrapplePanel } from '@/components/combat/GrapplePanel';
+import { YourAction } from '@/components/combat/board/YourAction';
 import { PlaceBlast } from '@/components/combat/PlaceBlast';
 import { AmbushPanel } from '@/components/combat/AmbushPanel';
 import { ambushLine, ambushStops, canTakePart, isUnseen } from '@/lib/ambush';
 import { inFight, logText, resetBoard } from './__fixtures__/board';
-import { pickOption } from './__fixtures__/pickOption';
+import { goButton, pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -54,7 +53,7 @@ const button = (text: string) => [...container.querySelectorAll<HTMLButtonElemen
 const box = (label: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
 const render = (el: ReactElement) => act(async () => { root.render(el); });
 const panel = (e: EncounterView) => render(inFight(createElement(AmbushPanel, { campaignId: CAMPAIGN, encounter: e })));
-const form = (e: EncounterView) => render(createElement(AttackForm, {
+const form = (e: EncounterView) => render(createElement(YourAction, {
   campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status,
 }));
 
@@ -127,7 +126,7 @@ describe('the Attack form', () => {
     api.post.mockResolvedValue({
       attack: { hit: true, rollResult: 15, dv: 13, d10Roll: 7, stat: 6, skill: 2 }, defense: { mode: 'dv', dv: 13 }, unseen: true, hp_before: 5, hp_after: 0, death_save_required: false, death_save_failed: true,
     } as unknown as CombatResult);
-    await click(button('Attack (')!);
+    await click(goButton(container));
     expect(api.post.mock.calls[0]).toEqual(['/api/game/attack', expect.objectContaining({ target_id: 'guard', dodge: false })]);
     expect(logged.mock.calls[0][1]).toContain('the Death Save fails at once');
     await form(view(HIDDEN, 1));
@@ -137,7 +136,7 @@ describe('the Attack form', () => {
   it('holds back whoever has no attack from the ambush', async () => {
     await form(view({ ...HIDDEN, held: ['thug'] }));
     expect(container.textContent).toContain(`${AMBUSH_ERRORS.NOT_YET}.`);
-    expect(button('Attack (')!.disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
     await form(view({ ...HIDDEN, alarm: true, held: [] }));
     expect(container.textContent).toContain(`${AMBUSH_ERRORS.ROLL_INITIATIVE}.`);
   });
@@ -145,11 +144,11 @@ describe('the Attack form', () => {
 
 describe('the other panels', () => {
   it('a Grab waits like an attack, a blast that missed offers no dodge to who did not sense it', async () => {
-    const grapple = (e: EncounterView) => render(createElement(GrapplePanel, { campaignId: CAMPAIGN, encounter: e, status, onDone: async () => undefined }));
-    await grapple(view(HIDDEN));
-    expect(button('Grab (Action)')!.disabled).toBe(false);
-    await grapple(view({ ...HIDDEN, held: ['thug'] }));
-    expect(button('Grab (Action)')!.disabled).toBe(true);
+    await form(view(HIDDEN));
+    await pickOption(container, 'attack-action-label', 'Grab');
+    expect(goButton(container).disabled).toBe(false);
+    await form(view({ ...HIDDEN, held: ['thug'] }));
+    expect(goButton(container).disabled).toBe(true);
     expect(container.textContent).toContain(AMBUSH_ERRORS.NOT_YET);
     const blast = { id: 'b', attacker_id: 'you', attacker: 'V', weapon: '[EXAMPLE] Tube', total: 7, unseen: ['guard'] };
     await render(createElement(PlaceBlast, { campaignId: CAMPAIGN, encounter: { ...view({ ...HIDDEN, held: [] }, 1), blast } as EncounterView, onPlaced: async () => undefined }));

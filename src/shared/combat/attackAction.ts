@@ -47,6 +47,13 @@ export function nextAttack(now: TurnAction | null, round: number, attack: { rof:
   return { round, attacks: 2, more: false };
 }
 
+/** How many attacks like this one are left in the Round (#785); null while nobody counts Rounds. */
+export function attacksLeft(now: TurnAction | null, round: number | null, attack: { rof: Rof; aimed: boolean }): number | null {
+  if (round === null) return null;
+  const next = nextAttack(now, round, attack);
+  return 'refused' in next ? 0 : next.more ? 2 : 1;
+}
+
 /** How often this attack fits in one Action: the weapon's own ROF; every melee attack but one with a Very Heavy weapon twice (Core PDF p.175-177); a throw is the whole Action (p.177). */
 export function attackRof(kind: AttackKind, weaponRof: Rof | undefined): Rof {
   if (kind === 'thrown') return 1;

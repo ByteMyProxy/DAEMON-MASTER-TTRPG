@@ -10,14 +10,15 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
+import { YourAction } from '@/components/combat/board/YourAction';
 import { ammoText, heldItems, shieldText } from './combatHelpers';
 import { AreaTargets } from '@/components/combat/AreaTargets';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
-import { DefenseAttack } from '@/components/combat/DefenseAttack';
+import { DefenseAttack, droneWeapon } from '@/components/combat/DefenseAttack';
+import { ActionFrame } from '@/components/combat/board/ActionFrame';
 import { areaTargetText, areaTargets, coverProblem, NOBODY, type AreaPick } from '@/lib/fireModes';
 import { allDetails, resetBoard, withResult } from './__fixtures__/board';
-import { pickOption } from './__fixtures__/pickOption';
+import { goButton, pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
@@ -58,7 +59,7 @@ const button = (text: string) => [...container.querySelectorAll('button')].find(
 /** The checkbox of the label that says this, or undefined. */
 const box = (text: string) => [...container.querySelectorAll('label')].find((l) => l.textContent?.includes(text))?.querySelector('button') as HTMLButtonElement | undefined;
 const render = (el: ReactElement) => act(async () => { root.render(el); });
-const form = (e: EncounterView) => render(withResult(CAMPAIGN, createElement(AttackForm, {
+const form = (e: EncounterView) => render(withResult(CAMPAIGN, createElement(YourAction, {
   campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status,
 })));
 
@@ -93,7 +94,7 @@ describe('the Attack form', () => {
     expect([box('The target dodges')!.getAttribute('aria-checked'), box(WAY)!.getAttribute('aria-checked')]).toEqual(['false', 'true']);
     await pickOption(container, 'attack-range-label', '0–');
     api.post.mockResolvedValue({ attack, defense: { mode: 'dv', dv: 13 }, shield: took(), hp_before: 20, hp_after: 20, death_save_required: false } as CombatResult);
-    await click(button('Attack ('));
+    await click(goButton(container));
     expect(api.post.mock.calls[0]).toEqual(['/api/game/attack', expect.objectContaining({ target_id: 'guard', dodge: false, interpose: true })]);
     expect(container.textContent).toContain('Shield takes 6 (HP 8 → 2)');
     expect(logged.mock.calls[0][1]).toContain('; Shield takes 6 (HP 8 → 2)');
@@ -107,7 +108,7 @@ describe('the Attack form', () => {
       expect(box(WAY)).toBeUndefined();
     }
     await pickOption(container, 'attack-range-label', '0–');
-    await click(button('Attack ('));
+    await click(goButton(container));
     expect(api.post.mock.calls[0][1]).not.toHaveProperty('interpose');
   });
 
@@ -178,11 +179,11 @@ describe('a choice belongs to its target', () => {
 describe('a Defense', () => {
   it('asks for the shield of its target too', async () => {
     const drone = { architecture: 'lab', id: 'def-1-0', level: '2', name: '[EXAMPLE] walker', kind: 'active', controller: 'demon', can_counter: false, combatant_id: 'walker', ready: 'demon', weapons: [{ name: '[EXAMPLE] Blade', kind: 'melee' }] } as DefenseView;
-    await render(createElement(DefenseAttack, {
-      campaignId: CAMPAIGN, drone, attacker: combatant('walker'), targets: [GUARD], attackerField: null, setLastResult: logged, onAttacked: async () => undefined,
-    }));
+    await render(createElement(ActionFrame, null, createElement(DefenseAttack, {
+      campaignId: CAMPAIGN, drone, attacker: combatant('walker'), targets: [GUARD], target: GUARD, weapon: droneWeapon(drone, ''), onWeapon: () => undefined, setLastResult: logged, onAttacked: async () => undefined,
+    })));
     await click(box(WAY)!);
-    await click(button('Attack'));
+    await click(goButton(container));
     expect(api.post.mock.calls[0]).toEqual(['/api/game/defense-attack', { campaign_id: CAMPAIGN, combatant_id: 'walker', target_id: 'guard', weapon: '[EXAMPLE] Blade', location: 'body', interpose: true }]);
   });
 });

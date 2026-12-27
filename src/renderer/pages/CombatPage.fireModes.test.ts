@@ -10,9 +10,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
+import { YourAction } from '@/components/combat/board/YourAction';
 import { resetBoard, withResult } from './__fixtures__/board';
-import { pickOption } from './__fixtures__/pickOption';
+import { goButton, openChoices, pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
@@ -46,13 +46,13 @@ describe('AttackForm: ways to fire (#271)', () => {
   let container: HTMLElement;
   let root: Root;
   const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
-  const attack = () => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!;
+  const attack = () => goButton(container);
   const click = (el: HTMLElement) => act(async () => { el.click(); });
   const field = (label: string) => container.querySelector(`[aria-labelledby="attack-${label}-label"]`);
   const pick = (label: string, option: string) => pickOption(container, `attack-${label}-label`, option);
   const box = (text: string) => [...container.querySelectorAll('fieldset label')].find((l) => l.textContent?.startsWith(text))?.querySelector('button') as HTMLButtonElement | undefined;
   const show = (s: CombatStatus, e: EncounterView = view([YOU, GANGER, BRUISER])) => act(async () => {
-    root.render(withResult(CAMPAIGN, createElement(AttackForm, {
+    root.render(withResult(CAMPAIGN, createElement(YourAction, {
       campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status: s,
     })));
   });
@@ -81,12 +81,10 @@ describe('AttackForm: ways to fire (#271)', () => {
     await pick('location', 'Head');
     await pick('fire', 'Autofire');
     expect(container.textContent).toContain('+ Autofire lv 5');
-    expect(attack().textContent).toBe('Attack (2d6)');
+    expect(container.textContent).toContain('Damage: 2d6');
     expect(container.textContent).toContain('at most x4');
-    await act(async () => { field('location')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
-    expect([...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)).toEqual(['Body']);
-    await act(async () => { document.querySelector('[role="option"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
-    await pick('range', '30–39 m/yds (DV 16)');
+    expect(openChoices(container, 'attack-location-label')).toEqual(['Body']);
+    await pick('range', '30–39');
     await click(attack());
     expect(api.post.mock.calls[0]).toEqual(['/api/game/attack', expect.objectContaining({ fire_mode: 'autofire', distance: 30, location: 'body', weapon_inventory_id: 'w', weapon_damage: '5d6' })]);
   });
@@ -97,7 +95,7 @@ describe('AttackForm: ways to fire (#271)', () => {
     await pick('range', '0–9');
     expect(container.textContent).toContain(FIRE_ERRORS.TOO_FEW);
     expect(attack().disabled).toBe(true);
-    await pick('fire', 'Single shot');
+    await pick('fire', 'Single');
     await pick('range', '0–9');
     expect(attack().disabled).toBe(false);
     await click(attack());
@@ -116,7 +114,7 @@ describe('AttackForm: ways to fire (#271)', () => {
   it('a loaded shell asks who stands in front and who dodges, not for a target, range or location', async () => {
     await show(status(SHOTGUN));
     for (const label of ['fire', 'target', 'range', 'location', 'type']) expect(field(label), label).toBeNull();
-    expect(attack().textContent).toBe('Attack (3d6)');
+    expect(container.textContent).toContain('Damage: 3d6');
     expect(attack().disabled).toBe(true);
     await click(box('[EXAMPLE] ganger')!);
     await click(box('[EXAMPLE] bruiser')!);
@@ -177,8 +175,7 @@ describe('AttackForm: ways to fire (#271)', () => {
     await pick('fire', 'Suppressive Fire');
     for (const label of ['target', 'range', 'location', 'type']) expect(field(label), label).toBeNull();
     expect(container.textContent).toContain('+ Autofire lv 5');
-    const fire = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Suppressive Fire') as HTMLButtonElement;
-    expect(fire().disabled).toBe(true);
+    expect(attack().disabled).toBe(true);
     expect(box('[EXAMPLE] turret')).toBeUndefined();
     expect(container.textContent!.match(/WILL unknown/g)).toHaveLength(1);
     await click(box('[EXAMPLE] ganger')!);
@@ -190,7 +187,7 @@ describe('AttackForm: ways to fire (#271)', () => {
       targets: [{ target_id: 'ganger', name: '[EXAMPLE] ganger', open: true, must_take_cover: false }, { target_id: 'guard', name: '[EXAMPLE] guard', must_take_cover: true, roll: { ...roll, stat: 4, skill: 0, total: 9 } }],
     };
     api.post.mockResolvedValueOnce(result);
-    await click(fire());
+    await click(attack());
     expect(api.post.mock.calls[0]).toEqual(['/api/game/area-attack', {
       campaign_id: CAMPAIGN, encounter_id: 'e', attacker_id: 'you', mode: 'suppressive', weapon_inventory_id: 'w', targets: [{ id: 'ganger' }, { id: 'guard' }],
     }]);
@@ -211,16 +208,18 @@ describe('AttackForm: ways to fire (#271)', () => {
     await pick('npc-weapon', 'Burst Rifle');
     await pick('fire', 'Suppressive Fire');
     await click(box('[EXAMPLE] you')!);
-    await click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Suppressive Fire')!);
+    await click(attack());
     expect(api.post.mock.calls[0]).toEqual(['/api/game/area-attack', expect.objectContaining({ attacker_id: 'ganger', mode: 'suppressive', weapon_name: 'Burst Rifle', targets: [{ id: 'you' }] })]);
   });
 
   it('Suppressive Fire takes ten rounds and the whole Action too', async () => {
     const used = { ...YOU, turn_action: { round: 1, attacks: 1 as const, more: true } };
-    await show(status({ ...RIFLE, rof: 2, suppressive: true, rounds: { count: 9, size: 25 } }), view([used, GANGER], 1));
+    const low = status({ ...RIFLE, rof: 2, suppressive: true, rounds: { count: 9, size: 25 } });
+    await show(low, view([YOU, GANGER], 1));
     await pick('fire', 'Suppressive Fire');
     await click(box('[EXAMPLE] ganger')!);
-    for (const text of [FIRE_ERRORS.TOO_FEW, ATTACK_ERRORS.ROF_ONE]) expect(container.textContent).toContain(text);
-    expect([...container.querySelectorAll('button')].find((b) => b.textContent === 'Suppressive Fire')!.disabled).toBe(true);
+    expect([attack().disabled, container.textContent!.includes(FIRE_ERRORS.TOO_FEW)]).toEqual([true, true]);
+    await show(low, view([used, GANGER], 1));
+    expect([attack().disabled, container.textContent!.includes(ATTACK_ERRORS.ROF_ONE)]).toEqual([true, true]);
   });
 });

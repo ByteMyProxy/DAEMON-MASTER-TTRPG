@@ -53,7 +53,7 @@ import { safeNumber } from '../../../shared/utils/math.js';
 import { rollPool, rollDamage, rollDice, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import {
   COMBATANT_LIMITS, CPR_STATS, DODGE_MIN_REF, ENCOUNTER_ERRORS, TURN_ERRORS, RANGED_WEAPON_SKILLS, WEAPON_ERRORS, attackSkillLevel, attackStatName,
-  cleanCombatantSkills, cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
+  cleanCombatantSkills, cleanCombatantStats, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat, weaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import { readAmmoEffect, readAmmoNeeds, type AmmoEffect, type Resisted, type ResistedDamage } from '../../../shared/combat/ammoEffects.js';
@@ -70,6 +70,9 @@ import { EncounterService } from './EncounterService.js';
 import type { NpcHitUpdate } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll, type ModifierContext } from '../rolls/modifierPipeline.js';
 import type { SkillRollResult } from '../rolls/modifierPipeline.js';
+import {
+  defensePlan, npcAttackerSide, npcSide, planAttack, viewWound, type AttackRollProblem, type AttackerSide, type DefenderSide, type Pool,
+} from '../../../shared/combat/attackRoll.js';
 import { buildSkillCatalogMap, isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill } from '../../../shared/rules/improvement.js';
 import { dedupNameKey } from '../../../shared/types/gamedata.js';
 import { isValidHumanity, parseHumanityLoss } from '../../../shared/rules/humanity.js';
@@ -196,7 +199,7 @@ export interface AreaAttackRequest extends Pick<AttackRequest, 'encounterId' | '
 export interface AreaTarget { id: string; dodge: boolean; cover_hp?: number; interpose?: boolean }
 
 /** Somebody in an area, read before anything is spent. */
-interface InArea { view: CombatantView; defender: DefenderSide; evades: number | null; cover?: number; interpose?: boolean }
+interface InArea { view: CombatantView; defender: DefenderSide; /** The roll of whoever dodges. */ evades: Pool | null; cover?: number; interpose?: boolean }
 
 /** STAT, Skill level and named terms of one roll, before the die. */
 interface OwnPool { stat: number; skill: number; terms: RollModifier[] }
@@ -293,11 +296,6 @@ function manualHit(amount: number, location?: 'head' | 'body', attackKind?: Atta
     : { kind: 'direct', damage: { amount } };
 }
 
-/** The wound state of an encounter row (#470): from its HP; null when the row has none. */
-function viewWound(view: CombatantView): WoundState | null {
-  return view.hp === null ? null : woundState(view.hp.current, view.hp.max);
-}
-
 /** What a trap did to one target (#584). `open`: the GM settles it, nothing was rolled for it. */
 export interface TrapOutcome {
   id: string; name: string; open?: true;
@@ -309,37 +307,7 @@ export interface TrapOutcome {
 /** What an area attack did to one combatant. */
 export interface AreaOutcome { name: string; resist: ResistOutcome; hp_after?: number }
 
-/** One side of an attack. `combatNumber`: a drone a Demon runs; `helpless`: a drone nobody runs, or a fixed weapon (#582, #583). */
-interface DefenderSide {
-  view: CombatantView;
-  ref: number | null;
-  dex: number | null;
-  skills: SkillLookup;
-  wound: WoundState | null;
-  armorPenalty?: number;
-  combatNumber?: number;
-  helpless?: true;
-  /** #550: the Skill Chips and the Pain Editor of the campaign's character; an NPC has none. */
-  chips?: readonly SkillChipView[];
-  painless?: boolean;
-  /** #526: the Grapple of the character who runs a Defense, which has none itself. */
-  grappled?: ModifierContext['grappled'];
-}
-interface AttackerSide {
-  view: CombatantView; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality;
-  chip?: RollModifier | null; painless?: boolean; attackGear?: readonly RollModifier[]; grappled?: ModifierContext['grappled'];
-}
 type RolledAttack = Pick<CombatResult, 'attack' | 'defense' | 'attacker_id' | 'target_id' | 'target_kind'>;
-
-/** #649: an NPC's STATs after its row's armor penalty (echoed only when it has one). */
-function npcStat(view: CombatantView, name: 'REF' | 'DEX'): number | null {
-  const base = view.stats[name];
-  return base === undefined ? null : effectiveStat(name, base, { armorPenalty: view.armor_penalty, timed: view.timed_penalties });
-}
-const npcPenalty = (view: CombatantView): number | undefined => (view.armor_penalty !== 0 ? view.armor_penalty : undefined);
-const npcSide = (view: CombatantView): DefenderSide => ({
-  view, ref: npcStat(view, 'REF'), dex: npcStat(view, 'DEX'), skills: skillLookupFromMap(view.skills), wound: viewWound(view), armorPenalty: npcPenalty(view),
-});
 
 /** One attack of a drone (#582). Without `combatNumber` the campaign's character makes it. */
 export interface DefenseStrike {
@@ -1110,34 +1078,13 @@ export class CombatService {
    */
   private rollAttack(campaignId: string, attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number; unseen?: boolean }, rng?: RngFn): RolledAttack {
     const { attackKind } = req;
-    if (req.dodge && isHumanShield(defender.view)) throw new ConflictError(GRAPPLE_ERRORS.NO_DODGE); // #526 (p.185)
-    const helpless = defender.helpless || defender.view.unconscious || req.unseen; // #528: an attack nobody senses is not defended against
-    // Nobody runs that drone, so it does nothing to avoid a hit: a Melee Attack lands, a shot only has its DV to beat (#582)
-    // #525: whoever puts a shield in the way does nothing else against the attack
-    const mode: DefenseMode | 'cannot_dodge' | 'stat_missing' = req.interpose ? (usesRange(attackKind) ? 'dv' : 'none') : helpless && !usesRange(attackKind) ? 'none'
-      : helpless ? (req.dodge ? 'cannot_dodge' : 'dv')
-        : defender.combatNumber !== undefined ? (!usesRange(attackKind) ? 'opposed' : req.dodge ? 'dodge' : 'dv')
-          : defenseMode(attackKind, req.dodge, defender.ref);
-    if (mode === 'cannot_dodge') throw new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
-    if (mode === 'stat_missing') throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
-    const opposed = mode === 'opposed' || mode === 'dodge';
-    const own = opposed ? CombatService.statOrThrow(defender.combatNumber ?? defender.dex) : 0;
-    if (mode === 'dv' && req.dv === undefined) throw new ValidationError('dv is required for ranged attacks');
-
-    // #468/#470: provider terms (Aimed Shot, wound, quality) then the request terms; synchronous, inside the unit
-    const aimed = isAimed(req.location);
-    const attackTerms = buildAppliedModifiers('attack', {
-      combatant: attacker.view, aimed, attackKind, wound: attacker.wound, weaponQuality: attacker.quality, chip: attacker.chip, painless: attacker.painless,
-      attackGear: attacker.attackGear, grappled: attacker.grappled,
-    }, req.modifiers ?? []);
-    const modifier = sumModifiers(attackTerms);
-    let threshold = req.dv ?? 0;
-    let defense: DefenseResolution = mode === 'dv' ? { mode, dv: threshold } : { mode };
-    if (opposed) {
-      defense = CombatService.rollDefense(defender, mode, own, { aimed, attackKind }, rng);
-      threshold = defense.total!;
-    } else if (mode === 'none') threshold = 0;
-    const pool = rollPool(attacker.stat, attacker.skill, modifier, rng);
+    const plan = planAttack(attacker, defender, req, buildAppliedModifiers); // #785: the window shows its odds by the same plan
+    if ('problem' in plan) throw CombatService.noRoll(plan.problem);
+    const { mode, attack: own } = plan;
+    const defense: DefenseResolution = plan.defense ? CombatService.rollDefense(defender, mode, plan.defense, rng) : mode === 'dv' ? { mode, dv: plan.dv } : { mode };
+    const threshold = defense.total ?? plan.dv ?? 0;
+    const modifier = sumModifiers(own.terms);
+    const pool = rollPool(own.stat, own.skill, modifier, rng);
     const attack: AttackResolution = {
       hit: mode === 'none' || checkAgainstDV(pool.total, threshold),
       rollResult: pool.total,
@@ -1145,10 +1092,10 @@ export class CombatService {
       critical: pool.critical,
       fumble: pool.fumble,
       d10Roll: pool.d10Roll,
-      stat: attacker.stat,
-      skill: attacker.skill,
+      stat: own.stat,
+      skill: own.skill,
       modifier,
-      applied_modifiers: attackTerms,
+      applied_modifiers: own.terms,
       explodingD10: pool.explodingD10,
       penaltyD10: pool.penaltyD10,
     };
@@ -1157,16 +1104,18 @@ export class CombatService {
     return { attack, defense, attacker_id: attacker.view.id, target_id: defender.view.id, target_kind: defender.view.kind };
   }
 
-  /** The defender's own roll: DEX + Evasion, or the Combat Number of whoever runs a drone (`own`), + 1d10. */
-  private static rollDefense(defender: DefenderSide, mode: 'opposed' | 'dodge', own: number, attack: { aimed: boolean; attackKind: AttackKind }, rng?: RngFn): DefenseResolution {
-    const evasion = defender.combatNumber !== undefined ? 0 : evasionLevel(defender.skills);
-    const terms = buildAppliedModifiers('defense', {
-      combatant: defender.view, ...attack, wound: defender.wound, chip: chipTerm(defender.chips ?? [], 'Evasion', evasion), painless: defender.painless, grappled: defender.grappled,
-    }, []);
-    const d = rollPool(own, evasion, sumModifiers(terms), rng);
+  private static noRoll(problem: AttackRollProblem): Error {
+    if (problem === 'held') return new ConflictError(GRAPPLE_ERRORS.NO_DODGE);
+    if (problem === 'cannot_dodge') return new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
+    return problem === 'stat_missing' ? new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING) : new ValidationError('dv is required for ranged attacks');
+  }
+
+  /** The defender's own roll (`defensePlan`) + 1d10. */
+  private static rollDefense(defender: DefenderSide, mode: DefenseMode, { stat, skill, terms }: Pool, rng?: RngFn): DefenseResolution {
+    const d = rollPool(stat, skill, sumModifiers(terms), rng);
     return {
       mode, total: d.total, d10Roll: d.d10Roll, explodingD10: d.explodingD10, penaltyD10: d.penaltyD10,
-      stat: own, skill: evasion, applied_modifiers: terms,
+      stat, skill, applied_modifiers: terms,
       ...(defender.combatNumber !== undefined ? { combat_number: true as const } : {}),
       ...(defender.armorPenalty !== undefined ? { armor_penalty: defender.armorPenalty } : {}),
     };
@@ -1762,14 +1711,11 @@ export class CombatService {
     // #271 (Core PDF p.174): a burst rolls its own dice and multiplies them by how far the attack beat its DV
     const burstOf = (attack: AttackResolution, weapon: AttackWeapon | null): Pick<CombatResult, 'autofire'> => (burst
       ? { autofire: { rounds: BURST_ROUNDS, max: weapon!.autofire!, ...(attack.hit ? { times: autofireTimes(attack.rollResult, attack.dv, weapon!.autofire!) } : {}) } } : {});
-    const npcAttacker = (view: CombatantView): AttackerSide => ({
-      view,
-      quality: CombatService.npcWeapon(view, attackKind)?.quality,
-      stat: CombatService.statOrThrow(npcStat(view, statName)),
-      skill: levelOf(burst ? AUTOFIRE_SKILL : skill0, skillLookupFromMap(view.skills)),
-      wound: viewWound(view),
-      armorPenalty: npcPenalty(view),
-    });
+    const npcAttacker = (view: CombatantView): AttackerSide => {
+      const side = npcAttackerSide(view, attackKind, levelOf(burst ? AUTOFIRE_SKILL : skill0, skillLookupFromMap(view.skills)), CombatService.npcWeapon(view, attackKind)?.quality);
+      if (side === null) throw CombatService.noRoll('stat_missing');
+      return side;
+    };
     // #520: the dice of an unarmed attack come from the attacker's BODY as it is in the unit; refused before the attack counts
     const damageOf = (side: AttackerSide, state: WorldState): { count: number; sides: number } => {
       if (burst) return AUTOFIRE_DICE;
@@ -2057,7 +2003,9 @@ export class CombatService {
       CombatService.checkUnseen(unseen, id, { dodge, interpose });
       if (dodge && !this.canDodge(campaignId, state, view)) throw new ConflictError(isHumanShield(view) ? GRAPPLE_ERRORS.NO_DODGE : ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
       this.checkInterpose(campaignId, state, view, target, attack);
-      return { view, defender, evades: dodge ? CombatService.statOrThrow(defender.combatNumber ?? defender.dex) : null, cover: cover_hp, interpose };
+      const evades = dodge ? defensePlan(defender, { aimed: false, attackKind: attack.kind }, buildAppliedModifiers) : undefined;
+      if (evades === null) throw CombatService.noRoll('stat_missing');
+      return { view, defender, evades: evades ?? null, cover: cover_hp, interpose };
     });
   }
 
@@ -2068,7 +2016,7 @@ export class CombatService {
    * the attack unit.
    */
   private landArea(campaignId: string, state: WorldState, mode: AreaMode, targets: readonly InArea[], { total, attackKind, dice, effect }: Blast, rng?: RngFn): Pick<AreaAttackResult, 'damage_rolls' | 'targets'> {
-    const dodges = targets.map(({ defender, evades }) => (evades === null ? undefined : CombatService.rollDefense(defender, 'dodge', evades, { aimed: false, attackKind }, rng)));
+    const dodges = targets.map(({ defender, evades }) => (evades === null ? undefined : CombatService.rollDefense(defender, 'dodge', evades, rng)));
     const { sides } = dice;
     const rolls = effect.noDamage || targets.length === 0 ? [] : rollDamage(dice.count, sides, rng).rolls;
     const damage = sum(rolls);
@@ -2170,10 +2118,9 @@ export class CombatService {
     const range = blast ? this.rangeOf({ attackKind, fireMode: req.mode, weaponType: req.weaponType, distance: req.distance }, rangeNames) : undefined;
     const statName = attackStatName(attackKind);
     if (!player) {
-      return { weapon: { ...weapon, quality: npcWeapon?.quality ?? 'standard' }, range, side: {
-        view, quality: npcWeapon?.quality, stat: CombatService.statOrThrow(npcStat(view, statName)), skill: attackSkillLevel(attackKind, weapon.skill, skillLookupFromMap(view.skills)),
-        wound: viewWound(view), armorPenalty: npcPenalty(view),
-      } };
+      const side = npcAttackerSide(view, attackKind, attackSkillLevel(attackKind, weapon.skill, skillLookupFromMap(view.skills)), npcWeapon?.quality);
+      if (side === null) throw CombatService.noRoll('stat_missing');
+      return { weapon: { ...weapon, quality: npcWeapon?.quality ?? 'standard' }, range, side };
     }
     const { ref, dex, skills, wound, armorPenalty, chips, painless, grappled } = this.characterSide(campaignId, state, view);
     const skill = attackSkillLevel(attackKind, weapon.skill, skills);

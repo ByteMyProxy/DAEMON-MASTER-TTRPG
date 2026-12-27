@@ -12,8 +12,8 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm } from './CombatPage';
-import { pickOption } from './__fixtures__/pickOption';
+import { YourAction } from '@/components/combat/board/YourAction';
+import { goButton, pickOption } from './__fixtures__/pickOption';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE } from '@shared/data/__fixtures__/syntheticCatalog';
 import { useCombatStore } from '@/state/combatStore';
@@ -49,7 +49,7 @@ const viewOf = (jammed: boolean): EncounterView => ({
 /** The form as CombatPage renders it: the encounter comes from the store. */
 function Harness() {
   const encounter = useCombatStore((s) => s.encounter);
-  return createElement(AttackForm, {
+  return createElement(YourAction, {
     campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter,
     setLastResult: () => undefined, onAttacked: async () => undefined, status: null,
   });
@@ -64,7 +64,7 @@ describe('AttackForm with an NPC attacker (#649)', () => {
   const chooseHandgun = async () => {
     await pickOption(container, 'attack-skill-label', 'Handgun');
     await pickOption(container, 'attack-type-label', 'Pistol'); // #519: a typed-in weapon says no type
-    await pickOption(container, 'attack-range-label', '0–9 m/yds');
+    await pickOption(container, 'attack-range-label', '0–9');
   };
 
   beforeEach(() => {
@@ -89,7 +89,7 @@ describe('AttackForm with an NPC attacker (#649)', () => {
     expect(container.textContent).toContain('+ Handgun lv 0');
     expect(container.textContent).toContain('REF 4 (6, armor -2) · Poor weapon · Jammed');
     expect(container.textContent).toContain('Weapon jammed: clearing it takes an Action.');
-    expect(button('Attack (')?.disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
   });
 
   it('Clear Jam posts to the NPC route, the notice goes away and Attack is enabled', async () => {
@@ -99,7 +99,7 @@ describe('AttackForm with an NPC attacker (#649)', () => {
     await act(async () => { button('Clear Jam')!.click(); });
     expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/${NPC}/clear-jam`, { attack_kind: 'ranged' });
     expect(container.textContent).not.toContain('Weapon jammed');
-    expect(button('Attack (')?.disabled).toBe(false);
+    expect(goButton(container).disabled).toBe(false);
   });
 
   it('a refusal is shown and the jam stays', async () => {

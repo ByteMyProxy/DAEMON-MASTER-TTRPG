@@ -10,8 +10,6 @@ import type { RangeBand, RangeMode, RangeTableRow, Weapon } from '@shared/types/
 
 const span = (b: { from: number; to: number }): string => `${b.from}–${b.to} m/yds`;
 
-export const bandLabel = (b: RangeBand): string => `${span(b)} (${b.dv === null ? 'out of range' : `DV ${b.dv}`})`;
-
 /** The weapon types of these entries. The caller passes those of one way to fire (#271). */
 export const rangeTypes = (rows: readonly RangeTableRow[]): string[] => rows.map((r) => r.weapon);
 

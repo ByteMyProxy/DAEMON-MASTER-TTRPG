@@ -5,7 +5,8 @@ import { act, createElement, type FunctionComponent } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CyberwareTab } from './tabs/CyberwareTab';
 import { GearTab } from './tabs/GearTab';
-import { ammoText, resistText, weaponChoiceLabel } from '@/pages/combatHelpers';
+import { ammoText, resistText } from '@/pages/combatHelpers';
+import { weaponCards } from '@/lib/actionCards';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { apiClient } from '@/lib/api';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -114,8 +115,9 @@ it('a folded shield can be brought out from the Gear tab, but not sold (#553)', 
 
 it('says what a built-in gun has in it and what it fired (#553)', () => {
   const w = { inventory_id: 'a', name: 'Winker', damage: '3d6', quality: 'standard' as const, jammed: false, equipped: true, quantity: 1 };
-  expect(weaponChoiceLabel({ ...w, empty: true })).toBe('Winker (3d6) · Empty');
-  expect(weaponChoiceLabel({ ...w, loaded: 'Biting' })).toBe('Winker (3d6) · Biting');
+  const card = (more: object) => weaponCards([{ ...w, ...more }], { turn_action: null }, null)[0];
+  expect(card({ empty: true }).problem).toBe('Empty');
+  expect(card({ loaded: 'Biting' }).info).toBe('3d6 · 1 round · Biting');
   const text = (r: object) => ammoText(r as never);
   expect(text({ attack: { hit: true }, damage: {} })).toBeNull();
   expect(text({ ammo: { name: 'Biting', left: 0 }, attack: { hit: false } })).toBe('Fired: Biting; the weapon is empty now');
@@ -136,7 +138,8 @@ it('the Gear tab says where a held item is, without Equip or Sell', async () => 
 });
 
 it('says the poison on the weapon and on a hit without a check', () => {
-  expect(weaponChoiceLabel({ inventory_id: 'a', name: 'Teeth', damage: '1d6', quality: 'standard', jammed: false, equipped: true, quantity: 1, coated_with: 'Vial of Poison' })).toContain('Vial of Poison');
+  const teeth = { inventory_id: 'a', name: 'Teeth', damage: '1d6', quality: 'standard' as const, jammed: false, equipped: true, quantity: 1, coated_with: 'Vial of Poison' };
+  expect(weaponCards([teeth], { turn_action: null }, null)[0].info).toBe('1d6 · Vial of Poison');
   expect(resistText({ coated_with: 'Vial of Poison', attack: { hit: true } as never })).toContain('GM settles');
   expect(resistText({ attack: { hit: true } as never })).toBeNull();
 });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
@@ -12,14 +12,19 @@ type MagazineLineProps = {
   disabled?: boolean;
 } & Required<Pick<InventoryWeaponStatus, 'rounds'>> & Pick<InventoryWeaponStatus, 'loaded' | 'loads'>;
 
+/** #785: what each weapon was last loaded with: an empty one does not say it any more. */
+const lastLoaded = new Map<string, string>();
+
 /** #522: the magazine of an owned weapon and its Reload Action (Core PDF p.170-171), in the Attack form and on the Gear tab. The server decides. */
 export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = [], disabled = false }: MagazineLineProps) {
   const reloadWeapon = useInventoryStore((s) => s.reloadWeapon);
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // What is in it already is topped up unless the player picks something else
-  const choice = loads.find((l) => l.name === picked) ?? loads.find((l) => l.name === loaded) ?? loads[0];
+  useEffect(() => { if (loaded !== undefined) lastLoaded.set(weaponId, loaded); }, [weaponId, loaded]);
+  // What was in it is loaded again; another kind only when the player says so
+  const wanted = loaded ?? lastLoaded.get(weaponId);
+  const choice = loads.find((l) => l.name === picked) ?? loads.find((l) => l.name === wanted) ?? (wanted === undefined && loads.length === 1 ? loads[0] : undefined);
   const nothingToDo = !choice || (rounds.count >= (rounds.size ?? 0) && choice.name === loaded);
 
   const change = async (itemId: string | null) => {
@@ -48,8 +53,10 @@ export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = []
       {loads.length > 0 ? (
         <>
           <select aria-label="Ammunition to reload with" className="bg-transparent border border-border py-1 pl-2 pr-8 text-xs" value={choice?.name ?? ''} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
+            {!choice && <option value="" disabled>Choose the ammunition</option>}
             {loads.map((l) => <option key={l.name} value={l.name}>{l.name} ({l.rounds})</option>)}
           </select>
+          {!choice && wanted !== undefined && <span className="text-warning">No more {wanted}.</span>}
           <Button variant="outline" size="sm" title="An Action in combat" disabled={busy || disabled || nothingToDo} onClick={() => { void change(choice!.item_id); }}>Reload</Button>
         </>
       ) : rounds.size !== null && <span className="text-muted-foreground">You own no {rounds.count > 0 ? 'more ' : ''}ammunition for it.</span>}
