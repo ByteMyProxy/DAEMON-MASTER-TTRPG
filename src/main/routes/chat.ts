@@ -8,6 +8,7 @@ import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { ChatService } from '../services/chat/ChatService.js';
+import { GM_REPLY_SQL } from '../services/chat/gmReply.js';
 import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
 import { cachedCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
 import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
@@ -102,6 +103,7 @@ function turnSummary(
       round: view.round,
       active_combatant: active ? combatName(active.name) : null,
       queue,
+      ...(view.enemy_turn && active ? { enemy_turn: { who: combatName(active.name), step: view.enemy_turn.step } } : {}), // #787
       ...(ambush ? { ambush } : {}),
       ...(kept.length > 0 ? { must_take_cover: kept } : {}),
       ...(shielded.length > 0 ? { behind_shield: shielded } : {}),
@@ -421,7 +423,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     // The time of that answer first, in its own step: a campaign can have thousands of messages.
     const lastSpoke = (svc.db.getDatabase().prepare(`
       SELECT COALESCE((SELECT MAX(p.created_at) FROM messages p WHERE p.campaign_id = @id AND p.role = 'player' AND p.created_at <= a.at), a.at) AS at
-      FROM (SELECT MAX(created_at) AS at FROM messages WHERE campaign_id = @id AND role = 'assistant') a`).get({ id: campaignId }) as { at: string | null }).at ?? undefined;
+      FROM (SELECT MAX(created_at) AS at FROM messages WHERE campaign_id = @id AND role = 'assistant' AND ${GM_REPLY_SQL}) a`).get({ id: campaignId }) as { at: string | null }).at ?? undefined;
     const netrunEnded = netrunState && !netrunState.active && lastSpoke
       ? await svc.netrunningService.endedSince(campaignId, netrunState, lastSpoke).catch(() => null)
       : null;

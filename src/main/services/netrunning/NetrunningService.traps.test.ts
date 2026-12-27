@@ -126,6 +126,17 @@ const set = (t: { name: string }, targets: string[] | undefined, over: object = 
 beforeEach(async () => { await lab(node([...TRAPS.slice(0, 5)]), node([GLUE])); });
 
 describe('a trap hits whom the GM names', () => {
+  it('waits while somebody says how they react to an enemy (#787), and goes off after that', async () => {
+    const { guard, you } = await fight();
+    await next(seq());
+    encounters.setEnemyTurn(id, { id: randomUUID(), by: guard, round: 1, step: 'reaction', intent: { act: 'attack', target: you, kind: 'brawling', area: 'body', attacks: 1, line: 'A swing.' }, shot: 1, shots: [] });
+    await set(RODS, ['V'], {}, seq());
+    expect(await hp()).toBe(40);
+    encounters.setEnemyTurn(id, null);
+    await next(seq(3, 3, 3, 3));
+    expect(await hp()).toBe(28);
+  });
+
   it('damage goes against body armor and wears it down, without a Critical Injury for two 6s', async () => {
     await armor(11);
     encounters.start(id, 'V');

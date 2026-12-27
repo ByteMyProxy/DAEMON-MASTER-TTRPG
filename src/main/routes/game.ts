@@ -17,6 +17,8 @@ import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatSer
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
 import { GRAB_GOALS, GRAPPLE_ACTS, GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
+import { ENEMY_REACTIONS, ENEMY_TURN_ERRORS } from '../../shared/combat/enemyTurn.js';
+import { requireOwnSession } from '../utils/ownSession.js';
 import { AMBUSH_ERRORS } from '../../shared/combat/ambush.js';
 import { CLOSE_ERRORS, isUnarmed } from '../../shared/combat/closeCombat.js';
 import { COMBATANT_LIMITS, CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, SKILL_NAME_RE, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
@@ -140,7 +142,7 @@ function validateOptionalBoolean(value: unknown, name: string): boolean | undefi
 }
 
 /** Strict membership check against a fixed array (no object-key lookup); fixed error text. */
-function validateOneOf<T extends string>(value: unknown, allowed: readonly T[], message: string): T {
+function validateOneOf<T extends string | number>(value: unknown, allowed: readonly T[], message: string): T {
   const found = allowed.find(a => a === value);
   if (found === undefined) throw new ValidationError(message);
   return found;
@@ -695,6 +697,41 @@ router.post('/encounter/:campaignId/ambush', async (req: Request, res: Response,
 
 const TURN_VERSION_MAX = 2147483647;
 
+/** The Turn the client saw. */
+function readExpectedVersion(version: unknown): number {
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0 || version > TURN_VERSION_MAX) {
+    throw new ValidationError('expected_version must be a non-negative integer');
+  }
+  return version;
+}
+
+// #787: the GM plays the active NPC's Turn in steps. The model is asked in the first and the third; the server rolls in between.
+router.post('/encounter/:campaignId/enemy-turn', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const body = asObject(req.body);
+    const activeId = validateUuidField(ownValue(body, 'expected_active_id'), 'expected_active_id');
+    const version = readExpectedVersion(ownValue(body, 'expected_version'));
+    const sessionId = ownValue(body, 'session_id');
+    if (sessionId !== undefined) await requireOwnSession(req, campaignId, sessionId);
+    res.json(await svc.enemyTurnService.begin(campaignId, { activeId, version }, sessionId as string | undefined));
+  } catch (error) { next(error); }
+});
+
+for (const step of ['react', 'story', 'stop'] as const) router.post(`/encounter/:campaignId/enemy-turn/${step}`, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const body = asObject(req.body);
+    const id = validateUuidField(ownValue(body, 'id'), 'id');
+    if (step !== 'react') return void res.json(await svc.enemyTurnService[step](campaignId, id));
+    const shot = validateOneOf(ownValue(body, 'shot'), [1, 2] as const, ENEMY_TURN_ERRORS.SHOT);
+    const reaction = validateOneOf(ownValue(body, 'reaction'), ENEMY_REACTIONS, ENEMY_TURN_ERRORS.REACTION);
+    res.json(await svc.enemyTurnService.react(campaignId, { id, shot, reaction }));
+  } catch (error) { next(error); }
+});
+
 // #469: end the active turn. Compare-and-swap on the turn the client saw (both keys required; `null` = no active row).
 router.post('/encounter/:campaignId/next-turn', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -712,10 +749,7 @@ router.post('/encounter/:campaignId/next-turn', async (req: Request, res: Respon
     if (activeId !== null && (typeof activeId !== 'string' || !isValidUUID(activeId))) {
       throw new ValidationError('Invalid expected_active_id');
     }
-    const version = body.expected_version;
-    if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0 || version > TURN_VERSION_MAX) {
-      throw new ValidationError('expected_version must be a non-negative integer');
-    }
+    const version = readExpectedVersion(body.expected_version);
     await svc.netrunningService.withTurn(campaignId, () => svc.encounterService.nextTurn(campaignId, { activeId, version }));
     res.json({ encounter: await svc.combatService.getEncounterView(campaignId) });
   } catch (error) { next(error); }
@@ -736,9 +770,12 @@ router.post('/encounter/:campaignId/end', async (req: Request, res: Response, ne
 router.post('/damage', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, amount, location, attack_kind, interpose_shield } = req.body as Record<string, unknown>;
+    const { campaign_id, amount, location, attack_kind, interpose_shield, source } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
+    // #787: a block in a chat message, while the app itself rolls the attack of the enemy whose Turn it is: the hit would count twice
+    if (source !== undefined && source !== 'gm') throw new ValidationError(DAMAGE_ROUTE_ERRORS.SOURCE);
+    if (source === 'gm' && ['attack', 'grab'].includes(svc.encounterService.enemyTurn(validCampaignId)?.intent.act ?? '')) throw new ConflictError(DAMAGE_ROUTE_ERRORS.ENEMY_TURN);
     const validAmount = validateIntIn(amount, 0, 1000, DAMAGE_ROUTE_ERRORS.AMOUNT);
     const validLocation = validateOptionalLocation(location);
     const attackKind: AttackKind | undefined = attack_kind === undefined

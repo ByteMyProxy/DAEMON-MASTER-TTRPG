@@ -5,6 +5,7 @@
 import type { GrappleView, ShieldView } from '../types/combat.js';
 import type { AttackKind } from './rules.js';
 import { usesRange } from './rules.js';
+import { handsFree } from './closeCombat.js';
 import { FIRE_MAX } from './ammoEffects.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 
@@ -129,6 +130,10 @@ export function heldBody(grapples: readonly StoredGrapple[], conditions: StoredC
 /** What of somebody's hands a Grapple or a body takes: one for either. */
 export const handsBusy = (view: { grapple: GrappleView | null; shield: ShieldView | null }): number =>
   (view.grapple?.role === 'attacker' ? 1 : 0) + (view.shield?.kind === 'corpse' ? 1 : 0);
+
+/** Hands an NPC has free; what they hold is known only for a shield, a Grapple and a body. A weapon does not count: it can be let go at any time (p.127). */
+export const npcHands = (view: { grapple: GrappleView | null; shield: ShieldView | null; critical_injuries: Parameters<typeof handsFree>[2] }): number =>
+  handsFree([], view.shield !== null && !view.shield.kind && view.shield.in_hand, view.critical_injuries) - handsBusy(view);
 
 /** Held in front of somebody: no dodging a Ranged Attack (p.185). */
 export const isHumanShield = (view: { grapple: GrappleView | null }): boolean => view.grapple?.role === 'defender' && view.grapple.human_shield;

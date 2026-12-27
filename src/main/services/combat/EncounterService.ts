@@ -32,6 +32,7 @@ import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { MOVE_ERRORS, readTurnLog, turnOver, withFaced, withHit, withUsed, type SpecialMoveId, type TurnLog } from '../../../shared/combat/specialMoves.js';
 import { AMBUSH_ERRORS, notYet, readAmbush, unseenOf, without, withoutHeld, type AmbushState } from '../../../shared/combat/ambush.js';
+import { ENEMY_TURN_ERRORS, readEnemyTurn, type EnemyTurn } from '../../../shared/combat/enemyTurn.js';
 import { MAGAZINE_ERRORS } from '../../../shared/data/magazine.js';
 import { blastView, readBlast, type WaitingBlast } from '../../../shared/combat/blast.js';
 import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, type Rof, type TurnAction } from '../../../shared/combat/attackAction.js';
@@ -115,6 +116,9 @@ export interface NpcHitUpdate {
   death_save_penalty: number;
 }
 
+/** #787: which attack of the enemy Turn that is going on this is. */
+export interface TurnKey { id: string; shot: 1 | 2 }
+
 const isIntIn = (v: unknown, lo: number, hi: number): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 
@@ -153,6 +157,12 @@ const takenBy = (o: object | null): { taken_by?: string } => {
   return typeof id === 'string' && id !== '' && id.length <= 100 ? { taken_by: id } : {};
 };
 
+/** #787: the name of the catalog weapon somebody was seen with. */
+const weaponNameOf = (o: object | null): { name?: string } => {
+  const name = ownValue(o, 'name');
+  return typeof name === 'string' && name !== '' && name.length <= 200 ? { name } : {};
+};
+
 const WEAPON_KINDS: readonly NpcWeaponKind[] = ['ranged', 'melee'];
 
 /** #649: stored weapons re-checked per kind: an unknown quality reads as standard; only a Poor weapon can be jammed. */
@@ -163,7 +173,7 @@ function readWeapons(json: unknown): NpcWeapons {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { quality: 'standard', jammed: false };
     const stored = ownValue(raw, 'quality');
     const quality = WEAPON_QUALITIES.find((q) => q === stored) ?? 'standard';
-    return { quality, jammed: quality === 'poor' && ownValue(raw, 'jammed') === true, ...(ownValue(raw, 'dropped') === true ? { dropped: true as const, ...takenBy(raw) } : {}) };
+    return { quality, jammed: quality === 'poor' && ownValue(raw, 'jammed') === true, ...(ownValue(raw, 'dropped') === true ? { dropped: true as const, ...takenBy(raw) } : {}), ...weaponNameOf(raw) };
   };
   return { ranged: read('ranged'), melee: read('melee') };
 }
@@ -398,7 +408,7 @@ export class EncounterService {
     return row ? row.id : null;
   }
 
-  private requireActiveEncounterId(campaignId: string): string {
+  requireActiveEncounterId(campaignId: string): string {
     const id = this.activeEncounterId(campaignId);
     if (id === null) throw new NotFoundError('Encounter');
     return id;
@@ -463,6 +473,7 @@ export class EncounterService {
       order: orderOf(combatants),
       blast: blast && blastView(blast),
       ambush: this.ambushOf(state.id),
+      enemy_turn: this.enemyTurnOf(state),
     };
   }
 
@@ -475,6 +486,37 @@ export class EncounterService {
   /** Inside the caller's transaction; null: it has landed. */
   setWaitingBlast(campaignId: string, blast: WaitingBlast | null): void {
     this.db.prepare("UPDATE encounters SET blast = ? WHERE campaign_id = ? AND status = 'active'").run(blast && JSON.stringify(blast), campaignId);
+  }
+
+  // ── #787 Enemy Turns ─────────────────────────────────────────────────────
+
+  /** The Turn the GM plays for the active NPC; one of another Round or of somebody whose Turn it no longer is counts as none. */
+  private enemyTurnOf(state: TurnState): EnemyTurn | null {
+    const turn = readEnemyTurn((this.db.prepare('SELECT enemy_turn FROM encounters WHERE id = ?').get(state.id) as { enemy_turn: unknown } | undefined)?.enemy_turn);
+    return turn && turn.by === state.active && turn.round === state.round ? turn : null;
+  }
+
+  enemyTurn(campaignId: string): EnemyTurn | null {
+    const state = this.turnState(campaignId);
+    return state && this.enemyTurnOf(state);
+  }
+
+  /** Inside the caller's transaction, or as its only write. */
+  setEnemyTurn(campaignId: string, turn: EnemyTurn | null): void {
+    this.db.prepare("UPDATE encounters SET enemy_turn = ? WHERE campaign_id = ? AND status = 'active'").run(turn && JSON.stringify(turn), campaignId);
+  }
+
+  /** 409 while the attack of an enemy waits for the reaction to it: nobody does anything else. That attack itself has the `key`, which works once. */
+  assertNoReaction(campaignId: string, key?: TurnKey): void {
+    const turn = this.enemyTurn(campaignId);
+    const waits = turn?.step === 'reaction' ? turn : null;
+    if (key ? waits?.id !== key.id || waits.shot !== key.shot : waits) throw new ConflictError(key ? ENEMY_TURN_ERRORS.STALE : ENEMY_TURN_ERRORS.OPEN);
+  }
+
+  /** The catalog weapon this NPC was seen with: the one they go on with. Synchronous, inside the attack's atomic unit. */
+  rememberWeapon(campaignId: string, id: string, kind: NpcWeaponKind, name: string): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    if (row.kind === 'npc') this.writeWeapon(row, kind, { name });
   }
 
   // ── #528 Ambush ──────────────────────────────────────────────────────────
@@ -758,7 +800,8 @@ export class EncounterService {
    * #519: one attack of a combatant's Attack Action, inside the caller's transaction: 409 when this Round has no room for it.
    * Before Initiative nobody counts Rounds, but an ambush leaves each ambusher one attack `at` a victim (#528).
    */
-  takeAttack(campaignId: string, encounterId: string, id: string, attack: { rof: Rof; aimed: boolean; alone?: string; at?: readonly string[] }): void {
+  takeAttack(campaignId: string, encounterId: string, id: string, attack: { rof: Rof; aimed: boolean; alone?: string; at?: readonly string[]; turn?: TurnKey }): void {
+    this.assertNoReaction(campaignId, attack.turn);
     const round = this.requireTurnState(campaignId).round;
     const row = this.combatantRow(campaignId, encounterId, id);
     if (!row) throw new NotFoundError('Combatant');
@@ -812,6 +855,7 @@ export class EncounterService {
 
   /** #527: a Special Move that works once per Turn is tried now, whatever comes of it. Synchronous, inside the caller's transaction. */
   useMove(campaignId: string, id: string, move: SpecialMoveId): void {
+    this.assertNoReaction(campaignId);
     const { round } = this.requireTurnState(campaignId);
     const row = this.requireCombatantRow(campaignId, id);
     this.assertAwake(row);
@@ -922,7 +966,8 @@ export class EncounterService {
   }
 
   /** Uses the whole Action of the row in this Round; before Initiative nobody counts. Inside the caller's transaction, before what it is used for. */
-  private useAction(campaignId: string, row: CombatantRow): void {
+  private useAction(campaignId: string, row: CombatantRow, turn?: TurnKey): void {
+    this.assertNoReaction(campaignId, turn);
     this.assertAwake(row);
     const round = this.requireTurnState(campaignId).round;
     if (actionNow(readTurnAction(row.turn_action), round) !== null) throw new ConflictError(ATTACK_ERRORS.USED);
@@ -930,11 +975,11 @@ export class EncounterService {
   }
 
   /** `useAction` by id, for a Grab and what comes of it: held back by an ambush like an attack (#528). Synchronous, inside the caller's transaction. */
-  takeAction(campaignId: string, id: string, at?: readonly string[]): void {
+  takeAction(campaignId: string, id: string, at?: readonly string[], turn?: TurnKey): void {
     const row = this.requireCombatantRow(campaignId, id);
     this.assertAwake(row);
     this.useHeld(campaignId, row, at);
-    this.useAction(campaignId, row);
+    this.useAction(campaignId, row, turn);
   }
 
   /** #786: first aid by somebody in the fight is their Action (Core PDF p.127). Synchronous, inside the caller's transaction. */
@@ -1092,8 +1137,9 @@ export class EncounterService {
   }
 
   /** `row` must come from a campaign-scoped read in the caller's transaction (`combatantRow`, `requireCombatantRow`). */
-  private writeWeapon(row: CombatantRow, kind: NpcWeaponKind, change: { jammed?: boolean; dropped?: boolean; taken_by?: string }): void {
+  private writeWeapon(row: CombatantRow, kind: NpcWeaponKind, change: { jammed?: boolean; dropped?: boolean; taken_by?: string; name?: string }): void {
     const weapons = readWeapons(row.weapons);
+    if (change.name !== undefined) weapons[kind].name = change.name;
     if (change.jammed !== undefined) weapons[kind].jammed = change.jammed;
     if (change.dropped !== undefined) {
       delete weapons[kind].dropped;
@@ -1168,6 +1214,7 @@ export class EncounterService {
    */
   nextTurn(campaignId: string, expected: { activeId: string | null; version: number }): EncounterView {
     this.db.transaction(() => {
+      this.assertNoReaction(campaignId);
       const state = this.requireTurnState(campaignId);
       if (state.round === null) throw new ConflictError(TURN_ERRORS.INITIATIVE_NOT_ROLLED);
       const views = this.views(state);
