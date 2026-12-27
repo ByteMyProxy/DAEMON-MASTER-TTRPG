@@ -44,19 +44,21 @@ export interface ActionCard {
   problem?: string;
 }
 
-export function ActionCards({ cards, value, onChange }: { cards: readonly ActionCard[]; value: string; onChange: (key: string) => void }) {
+export function ActionCards({ id = 'attack-action-label', label = 'Actions', compact = false, cards, value, onChange }: {
+  id?: string; label?: string; /** Smaller, with either what it does or why it cannot be done. */ compact?: boolean; cards: readonly ActionCard[]; value: string; onChange: (key: string) => void;
+}) {
   return (
     <div className="space-y-1">
-      <h4 id="attack-action-label" className="text-xs text-muted-foreground">Actions</h4>
-      <div role="group" aria-labelledby="attack-action-label" className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-1.5">
+      <h4 id={id} className="text-xs text-muted-foreground">{label}</h4>
+      <div role="group" aria-labelledby={id} className={`grid gap-1.5 ${compact ? 'grid-cols-[repeat(auto-fill,minmax(8rem,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]'}`}>
         {cards.map((c) => (
           <button
             key={c.key} type="button" aria-pressed={c.key === value} onClick={() => onChange(c.key)}
-            className={`flex min-w-0 flex-col gap-0.5 border px-2 py-1.5 text-left text-xs ${c.key === value ? 'border-primary bg-surface-bright' : 'border-border bg-surface-raised hover:border-input'} ${c.problem ? 'opacity-70' : ''}`}
+            className={`flex min-w-0 flex-col gap-0.5 border px-2 text-left text-xs ${c.key === value ? 'border-primary bg-surface-bright' : 'border-border bg-surface-raised hover:border-input'} ${compact ? 'py-1' : 'py-1.5'} ${c.problem ? 'opacity-70' : ''}`}
           >
-            <span className="truncate font-display text-base font-bold leading-tight text-accent-foreground" title={c.name}>{c.name}</span>
-            <span className="text-text-secondary">{c.info}</span>
-            {c.problem ? <span className="text-warning">{c.problem}</span>
+            <span className={`truncate font-display font-bold leading-tight text-accent-foreground ${compact ? 'text-sm' : 'text-base'}`} title={c.name}>{c.name}</span>
+            {!(compact && c.problem) && <span className={`text-text-secondary ${compact ? 'truncate' : ''}`} title={compact ? c.info : undefined}>{c.info}</span>}
+            {c.problem ? <span className={`text-warning ${compact ? 'truncate' : ''}`} title={compact ? c.problem : undefined}>{c.problem}</span>
               : c.left !== undefined && c.left !== null && <span className="text-text-secondary">{c.left === 0 ? 'No attack left' : `${c.left} left this Round`}</span>}
           </button>
         ))}

@@ -1,0 +1,289 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { loadChoice, rememberLoaded } from '@/components/combat/MagazineLine';
+import { speedwareText } from '@/components/combat/SpeedwareLine';
+import { DefensePanel } from '@/components/netrunning/DefensePanel';
+import { Input } from '@/components/ui/input';
+import { apiClient } from '@/lib/api';
+import { fallenItems, jammedWeapons, reloadable, type MoreKey } from '@/lib/moreActions';
+import type { OwnSheet } from '@/lib/specialMoves';
+import { stabilizeDvFor, stabilizeText, woundLabel } from '@/pages/combatHelpers';
+import { useCombatStore, type CombatActionResult } from '@/state/combatStore';
+import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
+import { useNetrunningStore } from '@/state/netrunningStore';
+import { skillLookupFromList, skillLookupFromMap } from '@shared/combat/combatants';
+import { STABILIZE_SKILLS, type StabilizeSkill } from '@shared/combat/rules';
+import { TWO_HANDED_WARNING } from '@shared/data/shields';
+import type { ClearJamResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, StabilizeResult } from '@shared/types/combat';
+import { ActionBar, ChanceLine, GoButton } from './ActionFrame';
+import { AmbushAction } from './AmbushAction';
+import { Chips, type ActionCard } from './Chips';
+import type { RollExtras } from './GrabAction';
+import { GrappleAction } from './GrappleAction';
+import { SpecialMoveAction } from './SpecialMoveAction';
+
+/** What every action besides an attack gets from "Your Action" (#786). */
+export interface MoreProps {
+  campaignId: string;
+  encounter: EncounterView;
+  status: CombatStatus | null;
+  sheet: OwnSheet;
+  actor: CombatantView;
+  target?: CombatantView;
+  /** The character's weapons in hand, and the one chosen among the cards. */
+  weapons: readonly InventoryWeaponStatus[];
+  weaponId: string;
+  card?: ActionCard;
+  /** Why the actor can do nothing at all, whoever plays them (`out`) or because the GM plays them (`gm`); '' when they can. */
+  out: string;
+  gm: string;
+  /** The Action of this Round is used; '' when it is not. */
+  used: string;
+  extras: RollExtras;
+  luck: ReactNode;
+  busy: boolean;
+  /** Sends it, shows the result and reads the fight again; `spend`: the Luck in it. */
+  run: (work: () => Promise<{ text: string; result?: CombatActionResult }>, spend?: number) => Promise<void>;
+}
+
+/** The first reason that is one. */
+export const firstOf = (...reasons: (string | false | null | undefined)[]): string => reasons.find((r): r is string => typeof r === 'string' && r !== '') ?? '';
+export const cut = (name: string): string => name.slice(0, 100);
+const Hint = ({ children }: { children: ReactNode }) => <p className="text-xs text-muted-foreground">{children}</p>;
+const sentence = (text: string | undefined) => (text ? `${text}.` : '');
+
+/** The choices of the card that is picked, in the place of the attack's. */
+export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) {
+  switch (which) {
+    case 'shield': return <ShieldAction {...props} />;
+    case 'reload': return <ReloadAction {...props} />;
+    case 'first_aid': return <FirstAidAction key={props.actor.id} {...props} />;
+    case 'grapple': return <GrappleAction {...props} />;
+    case 'moves': return <SpecialMoveAction {...props} />;
+    case 'pick_up': return <PickUpAction {...props} />;
+    case 'jam': return <ClearJamAction {...props} />;
+    case 'ambush': return <AmbushAction {...props} />;
+    case 'speedware': return <SpeedwareAction {...props} />;
+    case 'get_up': return <GetUpAction {...props} />;
+    case 'fire': return <PutOutAction {...props} />;
+    case 'defense': return <DefensePanel campaignId={props.campaignId} fetches={false} />;
+    default: return null; // Suppressive Fire and a shell are ways to fire the weapon
+  }
+}
+
+const Bar = ({ label, why, busy, onClick }: { label: string; why: string; busy: boolean; onClick: () => void }) => (
+  <ActionBar><GoButton label={label} why={why} busy={busy} onClick={onClick} /></ActionBar>
+);
+
+/** A shield in hand or out of it (#525); a Popup Shield comes out of its option without an Action. */
+function ShieldAction({ campaignId, encounter, status, actor, out, gm, used, busy, run }: MoreProps) {
+  const setEquipped = useInventoryStore((s) => s.setEquipped);
+  const setNpcShield = useCombatStore((s) => s.setNpcShield);
+  const [chosen, setChosen] = useState('');
+  const takenBy = (id: string | undefined) => encounter.combatants.find((c) => c.id === id && !c.defeated && !c.unconscious)?.name;
+  const characterId = actor.kind === 'player' ? status?.inventory_character_id : null;
+  const all = actor.kind === 'player'
+    ? (status?.shields ?? []).map((s) => ({
+        key: s.inventory_id, name: s.name, current: s.current, max: s.max, up: s.equipped, thief: takenBy(s.taken_by), free: s.held_in !== undefined && !s.dropped && s.current > 0,
+        where: s.held_in && !s.equipped && !s.dropped ? `in the ${s.held_in}` : s.dropped ? 'on the ground' : '', broken: !s.equipped && s.usable === false,
+        label: s.held_in && !s.dropped ? (s.equipped ? (s.current === 0 ? 'Fold away (Action)' : 'Fold away') : 'Bring out') : s.equipped ? 'Drop (Action)' : s.dropped ? 'Pick up (Action)' : 'Take in hand (Action)',
+      }))
+    : actor.shield && !actor.shield.kind ? [{
+        key: 'own', name: actor.shield.name, current: actor.shield.current, max: actor.shield.max, up: actor.shield.in_hand, thief: takenBy(actor.shield.taken_by), free: false,
+        where: '', broken: false, label: actor.shield.in_hand ? 'Drop (Action)' : 'Take in hand (Action)',
+      }] : [];
+  const shield = all.find((s) => s.key === chosen) ?? all.find((s) => s.up) ?? all[0];
+  if (!shield) return null;
+  const why = firstOf(out, gm, shield.thief && `${shield.thief} took it: it takes a Grab to get it back.`, shield.broken && 'It cannot come out now.', !shield.free && used);
+  const go = () => run(async () => {
+    const warnings = characterId ? await setEquipped(characterId, shield.key, !shield.up) : [];
+    if (actor.kind === 'npc') await setNpcShield(campaignId, actor.id, !shield.up);
+    return { text: `${cut(actor.name)}: ${shield.label.replace(' (Action)', '')}, ${shield.name}${warnings.includes('two_handed_weapon') ? `. ${TWO_HANDED_WARNING}` : ''}` };
+  });
+  return (
+    <>
+      <Bar label={shield.label} why={why} busy={busy} onClick={() => void go()} />
+      <Chips
+        id="more-shield-label" label="Shield" columns="grid-cols-3" value={shield.key} onChange={setChosen}
+        chips={all.map((s) => ({ value: s.key, label: s.name, sub: [`HP ${s.current}/${s.max}`, s.current === 0 ? 'destroyed' : s.up ? 'in hand' : s.where].filter(Boolean).join(', ') }))}
+      />
+      <Hint>In hand it can take all of a hit in place of its owner. It needs a free hand.</Hint>
+    </>
+  );
+}
+
+/** Not the id of any ammunition. */
+const UNLOAD = ' ';
+
+/** The Reload Action (#522), and a round for an empty built-in gun (#553). */
+function ReloadAction({ campaignId, status, actor, weapons, weaponId, card, out, gm, used, busy, run }: MoreProps) {
+  const reloadWeapon = useInventoryStore((s) => s.reloadWeapon);
+  const [chosen, setChosen] = useState('');
+  const [picked, setPicked] = useState({ of: '', name: '' });
+  useEffect(() => { weapons.forEach((w) => rememberLoaded(w.inventory_id, w.loaded)); }, [weapons]);
+  const guns = reloadable(weapons);
+  const needs = (w: InventoryWeaponStatus) => !w.rounds || w.rounds.count < (w.rounds.size ?? 0);
+  const gun = guns.find((w) => w.inventory_id === chosen) ?? guns.find((w) => w.inventory_id === weaponId && needs(w)) ?? guns.find(needs) ?? guns[0];
+  const characterId = status?.inventory_character_id;
+  if (!gun || !characterId) return null;
+  const loads = gun.loads ?? [];
+  const name = picked.of === gun.inventory_id ? picked.name : '';
+  const unload = name === UNLOAD && (gun.rounds?.count ?? 0) > 0;
+  const { choice, wanted } = gun.rounds ? loadChoice(gun, name) : { choice: loads.find((l) => l.name === name) ?? loads[0], wanted: undefined };
+  const full = !unload && choice !== undefined && gun.rounds !== undefined && gun.rounds.count >= (gun.rounds.size ?? 0) && choice.name === gun.loaded;
+  const why = firstOf(out, gm, unload ? '' : loads.length === 0 ? sentence(card?.problem) || 'You own no ammunition for it.' : !choice ? (wanted ? `No more ${wanted}: choose the ammunition.` : 'Choose the ammunition.') : full && 'It is fully loaded.', used);
+  const go = () => run(async () => {
+    if (gun.rounds) await reloadWeapon(characterId, gun.inventory_id, unload ? null : choice!.item_id);
+    else {
+      await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(gun.inventory_id)}/hold`, { item_id: choice!.item_id });
+      await refreshInventoryOf(characterId);
+    }
+    setPicked({ of: '', name: '' });
+    return { text: `${cut(actor.name)} ${unload ? `unloads ${gun.name}` : `reloads ${gun.name} with ${choice!.name}`}` };
+  });
+  return (
+    <>
+      <Bar label={`${unload ? 'Unload' : 'Reload'} ${gun.name} (Action)`} why={why} busy={busy} onClick={() => void go()} />
+      <div className="grid items-start gap-3 @3xl:grid-cols-2">
+        <Chips
+          id="more-gun-label" label="Weapon" columns="grid-cols-2" value={gun.inventory_id} onChange={setChosen}
+          chips={guns.map((w) => ({ value: w.inventory_id, label: w.name, sub: w.rounds ? `${w.rounds.count}/${w.rounds.size} rounds${w.loaded ? `, ${w.loaded}` : ''}` : 'Empty' }))}
+        />
+        {(loads.length > 0 || (gun.rounds?.count ?? 0) > 0) && (
+          <Chips
+            id="more-ammo-label" label="Ammunition" columns="grid-cols-2" value={unload ? UNLOAD : choice?.name ?? ''} onChange={(n) => setPicked({ of: gun.inventory_id, name: n })}
+            chips={[...loads.map((l) => ({ value: l.name, label: l.name, sub: l.rounds === undefined ? 'one round' : `${l.rounds} owned` })), ...((gun.rounds?.count ?? 0) > 0 ? [{ value: UNLOAD, label: 'Nothing', sub: 'take the rounds out' }] : [])]}
+          />
+        )}
+      </div>
+    </>
+  );
+}
+
+/** Stabilization of the character (Core PDF p.223-224) by whoever acts: TECH + First Aid or Paramedic. */
+function FirstAidAction({ campaignId, status, sheet, actor, card, out, used, busy, run }: MoreProps) {
+  const own = actor.kind === 'player';
+  const levelOf = own ? skillLookupFromList(sheet.character?.skills) : skillLookupFromMap(actor.skills);
+  const [chosen, setChosen] = useState<StabilizeSkill | ''>('');
+  const skill = chosen || ((levelOf('Paramedic') ?? 0) > (levelOf('First Aid') ?? 0) ? 'Paramedic' : 'First Aid');
+  const [typed, setTyped] = useState<{ tech?: string; level?: string }>({});
+  const level = typed.level ?? String(levelOf(skill) ?? 0);
+  const tech = typed.tech ?? String(actor.stats.TECH ?? '');
+  const dv = status ? stabilizeDvFor(status.hp.current, status.hp.max) : null;
+  const inRange = (text: string, min: number, max: number) => /^\d{1,2}$/.test(text.trim()) && Number(text) >= min && Number(text) <= max;
+  const why = firstOf(out, dv === null && (sentence(card?.problem) || 'Nobody to stabilize.'), !inRange(level, 0, 10) && `The level of ${skill} is 0 to 10.`, !own && !inRange(tech, 1, 20) && 'Their TECH is not known: type it, 1 to 20.', used);
+  const go = () => run(async () => {
+    const result = await apiClient.post<StabilizeResult>('/api/game/stabilize', {
+      campaign_id: campaignId, combatant_id: actor.id, skill, skill_level: Number(level), ...(own ? {} : { actor_tech: Number(tech) }),
+    });
+    return { text: `${cut(actor.name)}: ${stabilizeText(skill, result)}`, result };
+  });
+  const field = (id: string, label: string, value: string, change: (text: string) => void) => (
+    <div className="space-y-1">
+      <label className="text-xs text-muted-foreground" htmlFor={id}>{label}</label>
+      <Input id={id} inputMode="numeric" maxLength={2} value={value} onChange={(e) => change(e.target.value)} />
+    </div>
+  );
+  return (
+    <>
+      <ActionBar>
+        <ChanceLine odds={null} other={{ need: dv === null ? 'Not wounded' : `Has to beat DV ${dv}`, numbers: `TECH + ${skill} ${level} + 1d10` }} />
+        <GoButton label="Stabilize (Action)" why={why} busy={busy} onClick={() => void go()} />
+      </ActionBar>
+      <div className="grid items-end gap-3 @3xl:grid-cols-2">
+        <Chips id="more-aid-label" label="Skill" columns="grid-cols-2" value={skill} onChange={(s) => { setChosen(s); setTyped({ ...typed, level: undefined }); }} chips={STABILIZE_SKILLS.map((s) => ({ value: s, label: s, sub: `level ${levelOf(s) ?? 0}` }))} />
+        <div className="grid grid-cols-2 gap-3">
+          {field('more-aid-level', 'Skill level', level, (text) => setTyped({ ...typed, level: text }))}
+          {!own && field('more-aid-tech', 'TECH', tech, (text) => setTyped({ ...typed, tech: text }))}
+        </div>
+      </div>
+      <Hint>{own ? 'You can stabilize yourself.' : `${actor.name} stabilizes your character.`} {status && dv !== null ? `${woundLabel(status.hp.current, status.hp.max)}: DV ${dv}.` : ''} Wounds and other penalties come on top.</Hint>
+    </>
+  );
+}
+
+/** Off the ground again, an Action (#521). */
+function PickUpAction({ campaignId, encounter, status, actor, card, out, gm, used, busy, run }: MoreProps) {
+  const setEquipped = useInventoryStore((s) => s.setEquipped);
+  const pickUpNpcWeapon = useCombatStore((s) => s.pickUpNpcWeapon);
+  const [chosen, setChosen] = useState('');
+  const items = fallenItems(actor, { encounter, status });
+  const item = items.find((i) => i.key === chosen) ?? items.find((i) => !i.takenBy) ?? items[0];
+  const why = firstOf(out, gm, item ? item.takenBy && `${item.takenBy} took it: it takes a Grab to get it back.` : sentence(card?.problem), used);
+  const go = () => run(async () => {
+    const characterId = status?.inventory_character_id;
+    const warnings = actor.kind === 'player' && characterId ? await setEquipped(characterId, item.key, true) : [];
+    if (actor.kind === 'npc') await pickUpNpcWeapon(campaignId, actor.id, item.key as NpcWeaponKind);
+    return { text: `${cut(actor.name)} picks up: ${item.name}${warnings.includes('two_handed_weapon') ? `. ${TWO_HANDED_WARNING}` : ''}` };
+  });
+  return (
+    <>
+      <Bar label={`Pick up ${item?.name ?? ''} (Action)`} why={why} busy={busy} onClick={() => void go()} />
+      {items.length > 0 && <Chips id="more-item-label" label="Item" columns="grid-cols-3" value={item.key} onChange={setChosen} chips={items.map((i) => ({ value: i.key, label: i.name, sub: i.takenBy ? `taken by ${i.takenBy}` : 'on the ground' }))} />}
+      <Hint>It is in hand again afterwards.</Hint>
+    </>
+  );
+}
+
+/** An Action without a check (#470, Core PDF p.343). */
+function ClearJamAction({ campaignId, actor, weapons, card, out, gm, used, busy, run }: MoreProps) {
+  const clearNpcJam = useCombatStore((s) => s.clearNpcJam);
+  const [chosen, setChosen] = useState('');
+  const jammed = jammedWeapons(actor, weapons);
+  const weapon = jammed.find((w) => w.key === chosen) ?? jammed[0];
+  const go = () => run(async () => {
+    if (actor.kind === 'npc') await clearNpcJam(campaignId, actor.id, weapon.key as NpcWeaponKind);
+    else await apiClient.post<ClearJamResult>('/api/game/clear-jam', { campaign_id: campaignId, inventory_id: weapon.key });
+    return { text: `${cut(actor.name)} clears the jam: ${weapon.name}` };
+  });
+  return (
+    <>
+      <Bar label="Clear jam (Action)" why={firstOf(out, gm, !weapon && sentence(card?.problem), used)} busy={busy} onClick={() => void go()} />
+      {jammed.length > 0 && <Chips id="more-jam-label" label="Weapon" columns="grid-cols-3" value={weapon.key} onChange={setChosen} chips={jammed.map((w) => ({ value: w.key, label: w.name, sub: 'jammed' }))} />}
+      <Hint>No check is needed.</Hint>
+    </>
+  );
+}
+
+function GetUpAction({ campaignId, actor, card, out, gm, used, busy, run }: MoreProps) {
+  const go = () => run(async () => {
+    await apiClient.post(`/api/game/encounter/${encodeURIComponent(campaignId)}/combatants/${encodeURIComponent(actor.id)}/get-up`);
+    return { text: `${cut(actor.name)} gets up` };
+  });
+  return (
+    <>
+      <Bar label="Get up (Action)" why={firstOf(out, gm, sentence(card?.problem), used)} busy={busy} onClick={() => void go()} />
+      <Hint>No roll is needed.</Hint>
+    </>
+  );
+}
+
+/** Whatever burns on them, a cyberdeck too; also while the GM plays the character. */
+function PutOutAction({ campaignId, actor, card, out, used, busy, run }: MoreProps) {
+  const putOut = useCombatStore((s) => s.putOut);
+  const go = () => run(async () => {
+    await putOut(campaignId, actor.id);
+    await useNetrunningStore.getState().fetchState(campaignId); // the deck of an ended run may have burned
+    return { text: `${cut(actor.name)} puts out the fire` };
+  });
+  return (
+    <>
+      <Bar label="Put out the fire (Action)" why={firstOf(out, sentence(card?.problem), used)} busy={busy} onClick={() => void go()} />
+      <Hint>It hurts at the end of each of their Turns until it is out.</Hint>
+    </>
+  );
+}
+
+function SpeedwareAction({ campaignId, status, actor, card, out, gm, used, busy, run }: MoreProps) {
+  const speedware = status?.speedware;
+  if (!speedware) return null;
+  const go = () => run(async () => {
+    await apiClient.post('/api/game/speedware', { campaign_id: campaignId });
+    return { text: `${cut(actor.name)} activates ${speedware.name}` };
+  });
+  return (
+    <>
+      <Bar label={`Activate ${speedware.name} (Action)`} why={firstOf(out, gm, sentence(card?.problem), used)} busy={busy} onClick={() => void go()} />
+      <Hint>{speedwareText(speedware)}.{actor.initiative !== null ? ' It counts for Initiative rolls only, and yours is already rolled.' : ''}</Hint>
+    </>
+  );
+}

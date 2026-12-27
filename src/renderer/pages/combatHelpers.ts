@@ -27,6 +27,7 @@ import type { DefenseView } from '@shared/types/netrun';
 import { droneDodges } from '@shared/netrunning/defenses';
 import type {
   ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, NpcWeapons, ShieldInterposeResult,
+  StabilizeResult,
 } from '@shared/types/combat';
 
 // Moved to the shared combatant rules (#272); re-exported for the page and its tests.
@@ -142,6 +143,10 @@ export function stabilizeDvFor(current: number, max: number): number | null {
   const ws = woundState(current, max);
   return ws === 'full' ? null : stabilizationDv[ws];
 }
+
+/** One line for the log and the last result. */
+export const stabilizeText = (skill: string, r: StabilizeResult): string =>
+  `Stabilize (${skill}): ${r.success ? 'SUCCESS' : 'FAILED'} (roll ${r.roll} vs DV ${r.dv})${r.unconscious ? `; HP ${r.hp_before} → ${r.hp_after}, unconscious for 1 minute` : ''}`;
 
 // ── Critical injuries ───────────────────────────────────────────────────────
 

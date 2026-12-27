@@ -11,14 +11,13 @@ import { createElement, act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { YourAction } from '@/components/combat/board/YourAction';
-import { SupportActionsPanel } from './CombatPage';
+import { CarePanel } from '@/components/combat/CarePanel';
 import { ammoText, heldItems } from './combatHelpers';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
-import { GrapplePanel } from '@/components/combat/GrapplePanel';
 import { areaTargetText } from '@/lib/fireModes';
 import { actText, conditionLine, grabGoals, grabItems, grabText, humanShieldText } from '@/lib/grapple';
 import { allDetails, logText, resetBoard, withResult } from './__fixtures__/board';
-import { goButton, pickOption } from './__fixtures__/pickOption';
+import { goButton, openChoices, pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -60,16 +59,20 @@ const took: HumanShieldHit = { id: 'thug', name: '[EXAMPLE] thug', hp_before: 20
 let container: HTMLElement;
 let root: Root;
 const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
-const onDone = vi.fn(async () => undefined);
 const click = (el: HTMLElement) => act(async () => { el.click(); });
-const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith(text))!;
 const box = (text: string) => [...container.querySelectorAll('label')].find((l) => l.textContent?.includes(text))?.querySelector('button') as HTMLButtonElement | undefined;
 const render = (el: ReactElement) => act(async () => { root.render(el); });
-const panel = (combatants: CombatantView[], more: Partial<EncounterView> = {}, s: CombatStatus = status) =>
-  render(withResult(CAMPAIGN, createElement(GrapplePanel, { campaignId: CAMPAIGN, encounter: view(combatants, more), status: s, onDone })));
-const form = (...combatants: CombatantView[]) => render(withResult(CAMPAIGN, createElement(YourAction, {
-  campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: view(combatants), setLastResult: logged, onAttacked: async () => undefined, status: { ...status, inventory_character_id: 'c' },
+const board = (encounter: EncounterView, s: CombatStatus) => render(withResult(CAMPAIGN, createElement(YourAction, {
+  campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter, setLastResult: logged, onAttacked: async () => undefined, status: { ...s, inventory_character_id: 'c' },
 })));
+const form = (...combatants: CombatantView[]) => board(view(combatants), status);
+const pickMore = (card: string) => pickOption(container, 'more-action-label', card);
+const choose = (what: string) => pickOption(container, 'more-grapple-label', what);
+/** The Grapple card, chosen. */
+const panel = async (combatants: CombatantView[], more: Partial<EncounterView> = {}, s: CombatStatus = status) => {
+  await board(view(combatants, more), s);
+  await pickMore('Grapple');
+};
 const grab = async (...combatants: CombatantView[]) => {
   await form(...combatants);
   await pickOption(container, 'attack-action-label', 'Grab');
@@ -96,23 +99,28 @@ afterEach(() => {
   useCatalogStore.setState({ snapshotVersion: null });
 });
 
-describe('the panel', () => {
+describe('the Grapple card', () => {
   it('whoever holds somebody can Choke, Throw, use them as a Human Shield or let go', async () => {
     await panel([{ ...YOU, grapple: holding('guard') }, { ...GUARD, grapple: heldBy('you') }]);
     expect(container.textContent).toContain('Holds [EXAMPLE] guard. -2 to every Action of both');
     api.post.mockResolvedValue({ combatant_id: 'you', act: 'choke', chokes: 2, target: { id: 'guard', name: '[EXAMPLE] guard', damage: 6, hp_before: 20, hp_after: 14, death_save_required: false } });
-    await click(button('Choke'));
+    await click(goButton(container));
     expect(api.post.mock.calls[0]).toEqual(['/api/game/grapple', { campaign_id: CAMPAIGN, combatant_id: 'you', act: 'choke' }]);
     expect(container.textContent).toContain('chokes [EXAMPLE] guard: 6 straight to HP (20 → 14); Round 2 of choking');
-    expect([button('Throw'), button('Human Shield'), button('Let go')].every(Boolean)).toBe(true);
+    expect(openChoices(container, 'more-grapple-label')).toEqual(['Choke', 'Throw', 'Human Shield', 'Let go']);
   });
 
   it('after the Action only letting go is left', async () => {
     const used = { round: 2, attacks: 0 as const, more: false };
     await panel([{ ...YOU, grapple: holding('guard', true), turn_action: used }, { ...GUARD, grapple: heldBy('you', true) }], { round: 2 });
     expect(container.textContent).toContain(ATTACK_ERRORS.USED);
-    expect(button('Human Shield')).toBeUndefined(); // is one already
-    expect([button('Choke').disabled, button('Throw').disabled, button('Let go').disabled]).toEqual([true, true, false]);
+    expect(openChoices(container, 'more-grapple-label')).toEqual(['Choke', 'Throw', 'Let go']); // a Human Shield already
+    const off: boolean[] = [];
+    for (const what of ['Choke', 'Throw', 'Let go']) {
+      await choose(what);
+      off.push(goButton(container).disabled);
+    }
+    expect(off).toEqual([true, true, false]);
   });
 
   it('whoever is held goes for the one who holds them, and gets up when Prone; Unconscious nothing', async () => {
@@ -120,11 +128,15 @@ describe('the panel', () => {
     await panel([{ ...YOU, grapple: heldBy('thug'), prone: true, can_move: false }, ...others]);
     expect(container.textContent).toContain('Held by [EXAMPLE] thug · Prone · cannot move');
     api.post.mockResolvedValue({ prone: false });
-    await click(button('Get up'));
+    expect(goButton(container).disabled).toBe(true);
+    expect(container.textContent).toContain('Held: Grab to break free.');
+    await pickMore('Get up');
+    await click(goButton(container));
     expect(api.post.mock.calls[0][0]).toBe(`/api/game/encounter/${CAMPAIGN}/combatants/you/get-up`);
     await panel([{ ...YOU, prone: true, unconscious: true }, GUARD]);
     expect(container.textContent).toContain(GRAPPLE_ERRORS.UNCONSCIOUS);
-    expect(button('Get up').disabled).toBe(true);
+    await pickMore('Get up');
+    expect(goButton(container).disabled).toBe(true);
     await grab({ ...YOU, grapple: heldBy('thug') }, ...others);
     api.post.mockResolvedValue(grabbed({ goal: 'break' }));
     await click(goButton(container));
@@ -134,15 +146,17 @@ describe('the panel', () => {
   it('a character the GM plays does nothing here', async () => {
     const held = [{ ...YOU, grapple: holding('guard') }, { ...GUARD, grapple: heldBy('you') }];
     await panel(held);
-    expect(button('Choke').disabled).toBe(false);
+    expect(goButton(container).disabled).toBe(false);
     await panel(held, {}, { ...status, gm_controlled: true });
-    expect(button('Choke').disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
   });
 
-  it('is not there when nobody is in a Grapple or down', async () => {
+  it('says so when nobody is in a Grapple or down', async () => {
     await panel([YOU, GUARD]);
-    expect(button('Choke')).toBeUndefined();
-    expect(container.textContent).not.toMatch(/Grapple|On the ground/);
+    expect(goButton(container).disabled).toBe(true);
+    expect(container.querySelector('#go-why')?.textContent).toBe('Nobody grabbed.');
+    await pickMore('Get up');
+    expect(container.querySelector('#go-why')?.textContent).toBe('Standing.');
   });
 });
 
@@ -257,7 +271,7 @@ describe('an attack', () => {
   });
 
   it('a hit typed in goes to the body in the way, never to a person', async () => {
-    const support = () => render(createElement(SupportActionsPanel, { campaignId: CAMPAIGN, characterName: 'V', status, setLastResult: logged, refreshFight: async () => undefined }));
+    const support = () => render(createElement(CarePanel, { campaignId: CAMPAIGN, characterName: 'V', status, setLastResult: logged, refreshFight: async () => undefined }));
     act(() => { useCombatStore.setState({ encounter: view([{ ...YOU, shield: BODY }]) }); });
     await support();
     expect(container.textContent).toContain('Interpose body (Corpse shield, HP 3/5)');

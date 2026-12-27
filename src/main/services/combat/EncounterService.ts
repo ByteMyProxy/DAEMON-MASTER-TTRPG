@@ -27,7 +27,7 @@ import { stripInvisible, capCodePoints } from '../../../shared/utils/displayText
 import {
   COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, INITIATIVE_LIMITS, TURN_ERRORS, cleanCombatantSkills, cleanCombatantStats,
 } from '../../../shared/combat/combatants.js';
-import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
+import { AID_ERRORS, initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { MOVE_ERRORS, readTurnLog, turnOver, withFaced, withHit, withUsed, type SpecialMoveId, type TurnLog } from '../../../shared/combat/specialMoves.js';
@@ -935,6 +935,15 @@ export class EncounterService {
     this.assertAwake(row);
     this.useHeld(campaignId, row, at);
     this.useAction(campaignId, row);
+  }
+
+  /** #786: first aid by somebody in the fight is their Action (Core PDF p.127). Synchronous, inside the caller's transaction. */
+  takeAidAction(campaignId: string, id: string): CombatantView {
+    const row = this.requireCombatantRow(campaignId, id);
+    if (typeof row.defense_spot === 'string') throw new ConflictError(AID_ERRORS.DEFENSE);
+    if (row.defeated === 1) throw new ConflictError(AID_ERRORS.DEFEATED);
+    this.useAction(campaignId, row);
+    return this.getCombatant(campaignId, row.encounter_id, id);
   }
 
   /** Whether whoever took something still has it: standing, awake and in this fight. */

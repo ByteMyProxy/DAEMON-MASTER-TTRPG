@@ -1,0 +1,330 @@
+// @vitest-environment jsdom
+// #786: every action besides an attack as a card of "Your Action". Invented [EXAMPLE] data; network calls are stubs.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() } };
+});
+
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { ApiError, apiClient } from '@/lib/api';
+import { inFight, logText, resetBoard } from '@/pages/__fixtures__/board';
+import { goButton, openChoices, pickOption } from '@/pages/__fixtures__/pickOption';
+import { useCatalogStore } from '@/state/catalogStore';
+import { useCombatStore } from '@/state/combatStore';
+import { useNetrunningStore } from '@/state/netrunningStore';
+import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
+import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
+import { ATTACK_ERRORS } from '@shared/combat/attackAction';
+import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
+import type { CombatStatus, CombatantView, EncounterView } from '@shared/types/combat';
+import type { DefenseView } from '@shared/types/netrun';
+import type { CyberpunkCharacter } from '@shared/types/character';
+import { YourAction } from './YourAction';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
+const api = apiClient as unknown as Record<'get' | 'post' | 'patch', ReturnType<typeof vi.fn>>;
+const row = (id: string, extra: object = {}) => ({
+  id, kind: 'npc', name: `[EXAMPLE] ${id}`, npc_id: null, sort: 1, hp: { current: 20, max: 20 }, armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } },
+  stats: { REF: 6, DEX: 5, BODY: 5 }, skills: {}, critical_injuries: [], death_save_penalty: 0, armor_penalty: 0, timed_penalties: [], shield: null, turn_action: null,
+  weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } }, must_take_cover: false, defeated: false, can_dodge: false,
+  defense_spot: null, initiative: null, initiative_roll: null, grapple: null, prone: false, unconscious: false, burning: null, can_move: true, ...extra,
+}) as unknown as CombatantView;
+const YOU = row('you', { kind: 'player', weapons: null });
+const NPC = row('npc');
+const USED = { round: 2, attacks: 0, more: false };
+const gun = (id: string, more: object = {}) => ({ inventory_id: id, name: `[EXAMPLE] ${id}`, range_names: ['Pistol'], rof: 2, quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged', jammed: false, equipped: true, quantity: 1, ...more });
+const SHIELD = { inventory_id: 's', name: '[EXAMPLE] Shield', current: 8, max: 10, equipped: false };
+const status = (more: object = {}) => ({
+  inventory_character_id: 'c', hp: { current: 40, max: 40 }, wound_state: 'full', armor_penalty: 0, effective_stats: { REF: 7, DEX: 6, MOVE: 5, EMP: 5, BODY: 6 }, weapons: [], shields: [], on_fire: false, speedware: null, ...more,
+}) as unknown as CombatStatus;
+const AT = `/api/game/encounter/${CAMPAIGN}`;
+
+let container: HTMLElement;
+let root: Root;
+const text = () => container.textContent!;
+const why = () => container.querySelector('#go-why')?.textContent;
+const click = (el: HTMLElement) => act(async () => { el.click(); });
+const go = () => click(goButton(container));
+const more = (card: string) => pickOption(container, 'more-action-label', card);
+const choose = (what: string, option: string) => pickOption(container, `more-${what}-label`, option);
+const cardsNow = () => [...container.querySelectorAll('[aria-labelledby="more-action-label"] button')].map((b) => b.querySelector('span')!.textContent);
+const marked = () => [...container.querySelectorAll('[aria-labelledby$="action-label"] [aria-pressed="true"]')].map((b) => b.querySelector('span')!.textContent);
+const type = (id: string, value: string) => act(async () => {
+  const el = container.querySelector<HTMLInputElement>(`#${id}`)!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+const done = vi.fn(async () => undefined);
+const show = (s: CombatStatus, combatants: CombatantView[], round: number | null = null) => act(async () => {
+  const encounter = { id: 'e', campaign_id: CAMPAIGN, round, active_combatant_id: null, turn_version: 0, order: [], combatants, blast: null, ambush: null } as unknown as EncounterView;
+  root.render(inFight(createElement(YourAction, { campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter, setLastResult: () => undefined, onAttacked: done, status: s })));
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.get.mockResolvedValue({ character: { name: 'V', skills: [{ name: 'First Aid', level: 3, stat: 'TECH' }, { name: 'Paramedic', level: 5, stat: 'TECH' }] }, encounter: null, state: null });
+  api.post.mockResolvedValue({});
+  api.patch.mockResolvedValue({ equipped: { id: 's' }, unequipped: [], warnings: [] });
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  act(() => {
+    setCatalogSnapshot({ weapons: [{ ...SYN_WEAPON_PISTOL, name: 'Spray Gun', alt_fire: { suppressive_fire: true } }], 'range-table': SYN_RANGE_TABLE } as never);
+    useCatalogStore.setState({ snapshotVersion: `t-${Math.random()}`, status: 'ready' } as never);
+    useNetrunningStore.setState({ state: null, defenses: [] });
+  });
+});
+afterEach(() => {
+  resetBoard();
+  act(() => { root.unmount(); });
+  container.remove();
+  setCatalogSnapshot({});
+  useCatalogStore.setState({ snapshotVersion: null });
+});
+
+describe('the cards', () => {
+  it('one is marked, its choices stand in the place of those of the attack, and the attack comes back', async () => {
+    await show(status({ weapons: [gun('a')] }), [YOU, NPC]);
+    expect(text()).toContain('Aim at');
+    expect(marked()).toEqual(['[EXAMPLE] a']);
+    const card = [...container.querySelectorAll<HTMLButtonElement>('[aria-labelledby="more-action-label"] button')].find((b) => b.textContent?.startsWith('Get up'))!;
+    card.focus();
+    await click(card);
+    expect(document.activeElement).toBe(card); // not drawn anew
+    expect(marked()).toEqual(['Get up']);
+    expect(text()).not.toContain('Aim at');
+    expect(container.querySelector('[data-odds]')).toBeNull();
+    expect(container.querySelector('[aria-labelledby="attack-target-label"]')).toBeNull();
+    await pickOption(container, 'attack-action-label', '[EXAMPLE] a');
+    expect(text()).toContain('Aim at');
+  });
+
+  it('another one who acts starts with their attack', async () => {
+    await show(status(), [YOU, NPC]);
+    await more('Get up');
+    await act(async () => { useCombatStore.getState().setActor('npc'); });
+    expect(marked()).toEqual(['Ranged']);
+    expect(goButton(container).textContent).toContain('Shoot');
+  });
+
+  it('nothing is done with an Action that is used, by somebody Unconscious, or while the GM plays the character', async () => {
+    const down = { ...YOU, prone: true };
+    await show(status(), [{ ...down, turn_action: USED } as CombatantView, NPC], 2);
+    await more('Get up');
+    expect(why()).toBe(`${ATTACK_ERRORS.USED}.`);
+    await show(status(), [{ ...down, unconscious: true } as CombatantView, NPC], 2);
+    expect(why()).toContain('Unconscious');
+    await show(status({ gm_controlled: true }), [down, NPC], 2);
+    expect(why()).toBe(`${CONTROL_ERRORS.GM}.`);
+    await show(status(), [down, NPC], 2);
+    await go();
+    expect(api.post).toHaveBeenCalledWith(`${AT}/combatants/you/get-up`);
+    expect(logText()).toContain('[EXAMPLE] you gets up');
+    expect(done).toHaveBeenCalled();
+  });
+
+  it('a refusal is shown and nothing is logged', async () => {
+    api.post.mockRejectedValue(new ApiError(409, 'Stub'));
+    await show(status(), [{ ...YOU, prone: true } as CombatantView, NPC]);
+    await more('Get up');
+    await go();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Stub');
+    expect(logText()).toBe('');
+    expect(done).toHaveBeenCalled(); // what is on screen may be old
+  });
+});
+
+describe('a shield', () => {
+  const send = () => api.patch.mock.calls.at(-1);
+  it('is taken in hand and dropped with an Action, and a hand too few is said', async () => {
+    api.patch.mockResolvedValue({ equipped: { id: 's' }, unequipped: [], warnings: ['two_handed_weapon'] });
+    await show(status({ shields: [SHIELD] }), [YOU, NPC], 2);
+    await more('Shield');
+    expect(goButton(container).textContent).toBe('Take in hand (Action)');
+    await go();
+    expect(send()).toEqual(['/api/inventory/c/items/s', { equipped: true }]);
+    expect(logText()).toMatch(/Take in hand, \[EXAMPLE\] Shield\. Not enough free hands/);
+    await show(status({ shields: [{ ...SHIELD, equipped: true }] }), [{ ...YOU, turn_action: USED } as CombatantView, NPC], 2);
+    expect([goButton(container).textContent, why()]).toEqual(['Drop (Action)', `${ATTACK_ERRORS.USED}.`]);
+  });
+
+  it('a popup shield comes out without one; one that is broken or taken does not', async () => {
+    const popup = { ...SHIELD, held_in: 'Arm', usable: true };
+    const used = [{ ...YOU, turn_action: USED } as CombatantView, NPC];
+    await show(status({ shields: [popup] }), used, 2);
+    await more('Shield');
+    expect([goButton(container).textContent, goButton(container).disabled]).toEqual(['Bring out', false]);
+    await show(status({ shields: [{ ...popup, current: 0, usable: false }] }), used, 2);
+    expect(goButton(container).disabled).toBe(true);
+    await show(status({ shields: [{ ...SHIELD, dropped: true, taken_by: 'npc' }] }), [YOU, NPC], 2);
+    expect(why()).toBe('[EXAMPLE] npc took it: it takes a Grab to get it back.');
+  });
+
+  it('an NPC has its own', async () => {
+    useCombatStore.setState({ actorId: 'npc' });
+    await show(status(), [YOU, { ...NPC, shield: { name: 'Shield', current: 5, max: 5, in_hand: false } } as CombatantView]);
+    await more('Shield');
+    await go();
+    expect(api.post).toHaveBeenCalledWith(`${AT}/combatants/npc/shield`, { in_hand: true });
+  });
+});
+
+describe('ammunition', () => {
+  const loads = [{ item_id: 'x', name: 'Plain', rounds: 20 }, { item_id: 'y', name: 'Hot', rounds: 5 }];
+  it('goes into the weapon that needs it, the kind that was in it first, or comes out', async () => {
+    await show(status({ weapons: [gun('full', { rounds: { count: 8, size: 8 }, loaded: 'Plain', loads }), gun('low', { rounds: { count: 1, size: 8 }, loaded: 'Hot', loads })] }), [YOU, NPC]);
+    await more('Reload');
+    expect(goButton(container).textContent).toBe('Reload [EXAMPLE] low (Action)');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith('/api/inventory/c/weapons/low/reload', { item_id: 'y' });
+    expect(logText()).toContain('[EXAMPLE] you reloads [EXAMPLE] low with Hot');
+    await choose('gun', '[EXAMPLE] full');
+    expect(why()).toBe('It is fully loaded.');
+    await choose('ammo', 'Hot');
+    expect(goButton(container).disabled).toBe(false);
+    await choose('ammo', 'Nothing');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith('/api/inventory/c/weapons/full/reload', { item_id: null });
+  });
+
+  it('several kinds for a magazine nobody loaded yet: the player says which', async () => {
+    await show(status({ weapons: [gun('new', { rounds: { count: 0, size: 8 }, empty: true, loads })] }), [YOU, NPC]);
+    await more('Reload');
+    expect(why()).toBe('Choose the ammunition.');
+  });
+
+  it('a built-in gun takes one round', async () => {
+    const single = loads.map(({ item_id, name }) => ({ item_id, name })); // what the server says for such a gun
+    await show(status({ weapons: [gun('arm', { empty: true, loads: single })] }), [YOU, NPC]);
+    await more('Reload');
+    expect(text()).not.toContain('undefined');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith('/api/inventory/c/cyberware/arm/hold', { item_id: 'x' });
+    await show(status({ weapons: [gun('arm')] }), [YOU, NPC]); // loaded: the card is gone, and the attack is back
+    expect(cardsNow()).not.toContain('Reload');
+    expect(marked()).toEqual(['[EXAMPLE] arm']);
+    expect(goButton(container)).not.toBeNull();
+  });
+});
+
+describe('ways to fire', () => {
+  it('Suppressive Fire sets the attack up for a weapon that can', async () => {
+    await show(status({ weapons: [gun('a'), gun('auto', { skill: 'Shoulder Arms', suppressive: true, untracked: true })] }), [YOU, NPC]);
+    await more('Suppressive Fire');
+    expect(marked()).toEqual(['[EXAMPLE] auto', 'Suppressive Fire']);
+    expect(goButton(container).textContent).toBe('Suppressive Fire');
+    expect(text()).toContain('at everybody in the area');
+    expect(cardsNow()).not.toContain('Shotgun shell');
+    await pickOption(container, 'attack-fire-label', 'Single');
+    expect(marked()).toEqual(['[EXAMPLE] auto']);
+  });
+
+  it('also for an NPC with a catalog weapon; one with too few rounds says so and can still be chosen', async () => {
+    useCombatStore.setState({ actorId: 'npc' });
+    await show(status(), [YOU, NPC]);
+    expect(cardsNow()).not.toContain('Suppressive Fire');
+    await pickOption(container, 'attack-npc-weapon-label', 'Spray Gun');
+    await more('Suppressive Fire');
+    expect(goButton(container).textContent).toBe('Suppressive Fire');
+    await act(async () => { useCombatStore.getState().setActor('you'); });
+    await show(status({ weapons: [gun('auto', { suppressive: true, rounds: { count: 3, size: 25 } })] }), [YOU, NPC]);
+    await more('Suppressive Fire');
+    expect(goButton(container).disabled).toBe(true);
+    expect(text()).toContain('Magazine: 3 of 25');
+  });
+});
+
+describe('first aid', () => {
+  const hurt = status({ hp: { current: 10, max: 40 }, wound_state: 'serious' });
+  const result = { success: true, roll: 16, dv: 13, hp_before: 10, hp_after: 10 };
+
+  it('of the character goes by the better skill of the sheet, also while the GM plays them', async () => {
+    api.post.mockResolvedValue(result);
+    await show({ ...hurt, gm_controlled: true } as CombatStatus, [YOU, NPC]);
+    await more('First aid');
+    expect(text()).toContain('Has to beat DV 13');
+    expect(container.querySelector('#more-aid-tech')).toBeNull();
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/stabilize', { campaign_id: CAMPAIGN, combatant_id: 'you', skill: 'Paramedic', skill_level: 5 });
+    expect(logText()).toContain('[EXAMPLE] you: Stabilize (Paramedic): SUCCESS (roll 16 vs DV 13)');
+  });
+
+  it('of an NPC goes by its row, and asks for a TECH nobody entered', async () => {
+    api.post.mockResolvedValue(result);
+    useCombatStore.setState({ actorId: 'npc' });
+    await show(hurt, [YOU, { ...NPC, skills: { 'First Aid': 2 } } as CombatantView]);
+    await more('First aid');
+    expect(why()).toBe('Their TECH is not known: type it, 1 to 20.');
+    await type('more-aid-tech', '7');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/stabilize', { campaign_id: CAMPAIGN, combatant_id: 'npc', skill: 'First Aid', skill_level: 2, actor_tech: 7 });
+    await type('more-aid-level', '11');
+    expect(goButton(container).disabled).toBe(true);
+  });
+});
+
+describe('what is on the ground, jammed or on fire', () => {
+  it('is picked up unless somebody has it', async () => {
+    await show(status({ weapons: [gun('lost', { equipped: false, dropped: true }), gun('gone', { equipped: false, dropped: true, taken_by: 'npc' })] }), [YOU, NPC]);
+    await more('Pick up');
+    await go();
+    expect(api.patch).toHaveBeenLastCalledWith('/api/inventory/c/items/lost', { equipped: true });
+    await choose('item', '[EXAMPLE] gone');
+    expect(why()).toContain('it takes a Grab');
+  });
+
+  it('of an NPC too', async () => {
+    useCombatStore.setState({ actorId: 'npc' });
+    await show(status(), [YOU, { ...NPC, burning: 2, weapons: { ranged: { quality: 'poor', jammed: true }, melee: { quality: 'standard', jammed: false, dropped: true } } } as CombatantView]);
+    await more('Pick up');
+    await go();
+    await more('Clear jam');
+    await go();
+    await more('Put out fire');
+    await go();
+    expect(api.post.mock.calls).toEqual([
+      [`${AT}/combatants/npc/pick-up`, { attack_kind: 'melee' }], [`${AT}/combatants/npc/clear-jam`, { attack_kind: 'ranged' }], [`${AT}/combatants/npc/put-out`],
+    ]);
+  });
+
+  it('a jam of the character, and a burning cyberdeck, also while the GM plays them', async () => {
+    await show(status({ weapons: [gun('a', { jammed: true })], on_fire: true }), [YOU, NPC]);
+    await more('Clear jam');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/clear-jam', { campaign_id: CAMPAIGN, inventory_id: 'a' });
+    await show(status({ on_fire: true, gm_controlled: true }), [YOU, NPC]);
+    await more('Put out fire');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/put-out`);
+  });
+});
+
+it('Speedware is switched on, and says when that comes too late for Initiative', async () => {
+  const speedware = { name: '[EXAMPLE] Coil', kind: 'activated', bonus: 3, active: false, cooldown_hours: 0 };
+  await show(status({ speedware }), [{ ...YOU, initiative: 12 } as CombatantView, NPC], 2);
+  await more('Speedware');
+  expect(text()).toContain('yours is already rolled');
+  await go();
+  expect(api.post).toHaveBeenLastCalledWith('/api/game/speedware', { campaign_id: CAMPAIGN });
+});
+
+it('Defenses are used with their own buttons', async () => {
+  act(() => { useNetrunningStore.setState({ defenses: [{ id: 'd', name: '[EXAMPLE] Gate', architecture: 'x', kind: 'active', controller: 'agent', can_counter: false }] as unknown as DefenseView[] }); });
+  await show(status(), [YOU, NPC]);
+  await more('Defenses');
+  expect(container.querySelector('section[aria-label="Defenses"]')).not.toBeNull();
+  expect(goButton(container)).toBeNull();
+  expect(openChoices(container, 'more-action-label')).toContain('Defenses');
+});
+
+it('an ambush of a character the GM plays is refused, unless they are the victim', async () => {
+  await show(status({ gm_controlled: true }), [YOU, NPC]);
+  await more('Ambush');
+  expect(why()).toBe(`${CONTROL_ERRORS.GM}.`);
+  await click(container.querySelector<HTMLElement>('[aria-label="[EXAMPLE] npc: Lie in ambush"]')!);
+  await click(container.querySelector<HTMLElement>('[aria-label="[EXAMPLE] you: Are ambushed"]')!);
+  expect(goButton(container).disabled).toBe(false);
+});

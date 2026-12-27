@@ -13,7 +13,8 @@ import type { Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCombatStore } from '@/state/combatStore';
-import { CombatPage, SupportActionsPanel } from './CombatPage';
+import { CarePanel } from '@/components/combat/CarePanel';
+import { CombatPage } from './CombatPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -80,7 +81,7 @@ describe('CombatPage status refresh (#495)', () => {
   });
 
   it('reads the encounter again after a stabilization: it can leave the character Unconscious (#526)', async () => {
-    await act(async () => { root.render(createElement(SupportActionsPanel, {
+    await act(async () => { root.render(createElement(CarePanel, {
       campaignId: A, characterName: 'V', status: { ...STATUS, hp: { current: 0, max: 40 } } as never, setLastResult: () => undefined, refreshFight: useCombatStore.getState().refreshFight,
     })); });
     const stabilize = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((b) => b.textContent === 'Stabilize')!;

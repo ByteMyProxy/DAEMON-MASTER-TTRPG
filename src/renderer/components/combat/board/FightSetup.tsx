@@ -1,16 +1,16 @@
 import { useMemo } from 'react';
-import { AmbushPanel } from '@/components/combat/AmbushPanel';
 import { ShortedLine } from '@/components/combat/ShortedLine';
-import { SpeedwareLine } from '@/components/combat/SpeedwareLine';
+import { speedwareText } from '@/components/combat/SpeedwareLine';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { Button } from '@/components/ui/button';
+import { ambushLine } from '@/lib/ambush';
 import { luckToSpend, useLuckPoints, useLuckPool } from '@/lib/luckPool';
 import { rollInitiativeBlocker } from '@/pages/combatHelpers';
 import { queueRows, useCombatStore } from '@/state/combatStore';
 import { formatModifiers } from '@shared/dice/modifiers';
 import type { EncounterView } from '@shared/types/combat';
 
-/** What comes before the first Turn (Initiative, an ambush), and the lines about cyberware that count for it. Empty once there is nothing to say. */
+/** What comes before the first Turn: Initiative, what an ambush asks for, and the cyberware that counts for it. Empty once there is nothing to say. */
 export function FightSetup({ campaignId, name, encounter }: { campaignId: string; name: string; encounter: EncounterView | null }) {
   const { rollInitiative, addLogEntry } = useCombatStore.getState();
   const rows = useMemo(() => queueRows(encounter), [encounter]);
@@ -21,6 +21,9 @@ export function FightSetup({ campaignId, name, encounter }: { campaignId: string
   const pool = useLuckPool(campaignId);
   const luckPool = player && player.initiative === null && blocker === null ? pool : null;
   const unrolled = encounter !== null && rows.some((r) => r.initiative === null && !r.defense);
+
+  const ambush = encounter ? ambushLine(encounter) : '';
+  const speedware = useCombatStore((s) => (s.statusFor === campaignId ? s.status?.speedware : null));
 
   const roll = async () => {
     await rollInitiative(campaignId, undefined, luckToSpend(luck, luckPool));
@@ -41,9 +44,9 @@ export function FightSetup({ campaignId, name, encounter }: { campaignId: string
           {blocker && <span className="text-xs text-warning" role="status">{blocker}</span>}
         </div>
       )}
-      {encounter && <AmbushPanel key={encounter.id} campaignId={campaignId} encounter={encounter} />}
+      {ambush && <p className="border border-warning/50 p-2 text-sm" role="status">{ambush}</p>}
       <ShortedLine campaignId={campaignId} />
-      <SpeedwareLine key={campaignId} campaignId={campaignId} rolled={player != null && player.initiative !== null} />
+      {speedware && player?.initiative === null && <p className="text-xs text-muted-foreground">{speedwareText(speedware)}</p>}
     </div>
   );
 }

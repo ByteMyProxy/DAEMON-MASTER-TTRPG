@@ -19,6 +19,16 @@ export const ACTION_STAT_ERRORS = {
 
 /** Stabilization is TECH + First Aid or Paramedic + 1d10 (Cybertech cannot stabilize). */
 export type StabilizeSkill = 'First Aid' | 'Paramedic';
+/** #786: refusals of a Stabilize by somebody in the fight. */
+export const AID_ERRORS = {
+  /** 400s */
+  OWN_TECH: 'The character uses their own TECH',
+  THEIR_TECH: 'Say the TECH of whoever gives first aid',
+  /** 409s */
+  DEFENSE: 'A Defense gives no first aid',
+  DEFEATED: 'That combatant is defeated',
+} as const;
+
 export const STABILIZE_SKILLS: readonly StabilizeSkill[] = ['First Aid', 'Paramedic'];
 
 export type TreatmentKind = 'quick_fix' | 'treatment';
