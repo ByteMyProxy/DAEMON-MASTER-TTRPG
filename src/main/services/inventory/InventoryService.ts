@@ -97,6 +97,7 @@ import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+import type { EconomyRow } from '../../../shared/types/gamedata.js';
 import type {
   ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary, ShieldView, ShortedView,
 } from '../../../shared/types/combat.js';
@@ -376,6 +377,11 @@ export class InventoryService {
   guidedTemplates(): (role: unknown) => GuidedTemplates {
     const rows = this.gameDataService.getRoleTemplates();
     return (role) => guidedTemplates(rows, role);
+  }
+
+  /** #616: the Lifestyle and housing rows of the player's own rulebook. */
+  economy(): EconomyRow[] {
+    return this.gameDataService.getEconomy();
   }
 
   // ── Balance ────────────────────────────────────────────────────────────────

@@ -299,6 +299,8 @@ const CORRECTION_FIELD_ALLOWLIST: Partial<Record<CatalogCategory, string[]>> = {
   lifepath:             ['table_label', 'result', 'detail'],
   // #468: `value` is coerced by applyFieldPatch and bounded by the guard (integer -10..10, else a fixed 400)
   'situational-modifiers': ['name', 'value', 'description'],
+  // #616: a price the book prints wrongly is corrected here; never kind or name (the start rows refer to it)
+  economy:              ['description', 'cost', 'rent', 'price'],
 };
 
 /** Case-insensitive match on the correction key (`location:name` for critical injuries, else `name`). */

@@ -12,6 +12,7 @@ import { inventoryBodyEffects } from '@shared/data/bodyEffects';
 import { derivedVitals } from '@shared/rules/derived';
 import { complianceCyberwareLookup } from '../create/compliance';
 import { LifepathPanel } from './LifepathPanel';
+import { LivingPanel } from './LivingPanel';
 import { SheetNotes } from './SheetNotes';
 import { chipGear } from '@shared/data/chipGear';
 import { WoundTracker } from './WoundTracker';
@@ -216,6 +217,8 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
       </div>
 
       <LifepathPanel character={character} characterId={characterId} onSaved={onSheetSaved} />
+
+      <LivingPanel character={character} characterId={characterId} onSaved={onSheetSaved} />
 
       {/* Addictions, housing, Lifestyle, rent and the maximum-HP override (#487) */}
       <SheetNotes character={character} characterId={characterId} onSaved={onSheetSaved} />

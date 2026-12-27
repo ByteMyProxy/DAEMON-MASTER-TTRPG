@@ -1,3 +1,4 @@
+import { LIVING_NAME_MAX, MONTH_PATTERN, TENURES } from '../rules/living.js';
 import Ajv from 'ajv';
 import { CLEAN_HOURS, RECOVERY_LIMITS } from '../rules/therapy.js';
 import { BRANCH_SCHEMA } from '../data/lifepathBranches.js';
@@ -285,10 +286,30 @@ export const LibraryCharacterSchema = {
       }
     },
     // #557: server-owned, a client value is ignored
-    gm_controlled: { type: 'boolean' as const }
+    gm_controlled: { type: 'boolean' as const },
+    // #616: likewise
+    living: {
+      type: 'object' as const, additionalProperties: false,
+      properties: {
+        lifestyle: {
+          type: 'object' as const, required: ['name'] as const, additionalProperties: false,
+          properties: {
+            name: { type: 'string' as const, maxLength: LIVING_NAME_MAX }, next: { type: 'string' as const, maxLength: LIVING_NAME_MAX },
+            paid_through: { type: 'string' as const, pattern: MONTH_PATTERN },
+          },
+        },
+        home: {
+          type: 'object' as const, required: ['name', 'tenure'] as const, additionalProperties: false,
+          properties: {
+            name: { type: 'string' as const, maxLength: LIVING_NAME_MAX }, tenure: { type: 'string' as const, enum: [...TENURES] },
+            paid_through: { type: 'string' as const, pattern: MONTH_PATTERN },
+          },
+        },
+      },
+    }
   },
   additionalProperties: false,
-  maxProperties: 40
+  maxProperties: 50
 };
 
 /** Body of `PATCH /api/characters/:id/sheet` (#487): at least one sheet field; null clears it. */

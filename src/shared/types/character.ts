@@ -1,3 +1,4 @@
+import type { Living } from '../rules/living.js';
 import type { AddictionRecovery } from '../rules/therapy.js';
 import type { CulturalOrigin } from '../data/culturalOrigin.js';
 import type { TimedPenalty } from '../combat/timedPenalties.js';
@@ -137,6 +138,8 @@ export interface CyberpunkCharacter extends SheetFields {
   timed_penalties?: TimedPenalty[];
   /** A year clean after an addiction therapy, per drug (#556); server-owned. */
   addiction_recovery?: AddictionRecovery[];
+  /** #616: the paid Lifestyle and the home; server-owned, read it with `readLiving`. */
+  living?: Living;
   /** The GM plays the character (#557, `isGmControlled`); server-owned, always stored with `humanity`. */
   gm_controlled?: boolean;
   /** What is left of the LUCK STAT this game session (#488); absent = full. Set on the server: read it with `currentLuck`. */

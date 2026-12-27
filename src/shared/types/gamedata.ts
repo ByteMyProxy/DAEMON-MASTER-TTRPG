@@ -476,6 +476,8 @@ export const CATALOG_CATEGORIES = [
   'range-table',
   // #527: what the Martial Arts Special Moves need and do (Core PDF p.179-181); not purchasable
   'special-moves',
+  // #616: Lifestyles, housing and what a new character starts with (Core PDF p.106, p.378-379); not purchasable
+  'economy',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -530,6 +532,17 @@ export interface SpecialMoveRow {
 }
 export interface RangeTableRow { name: string; mode: RangeMode; weapon: string; bands: RangeBand[]; source?: string }
 
+/** #616: the economy tables (Core Rulebook PDF p.106, p.378-379), by `kind`. */
+export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start'] as const;
+export type EconomyKind = typeof ECONOMY_KINDS[number];
+/** `cost` per month. */
+export interface LifestyleRow { name: string; kind: 'lifestyle'; description: string; cost: number; source?: string }
+/** `rent` per month and `price` to buy: null = not offered; no `price` = printed, but not readable. `corporate`: a Corporation gives it. */
+export interface HousingRow { name: string; kind: 'housing'; rent: number | null; price?: number | null; corporate?: true; source?: string }
+/** The home and Lifestyle of a new character, by the names of their rows. */
+export interface StartingLivingRow { name: string; kind: 'start'; who: 'exec' | 'everyone'; housing: string; lifestyle: string; source?: string }
+export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow;
+
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow;
 
 export interface CatalogItemMap {
@@ -552,6 +565,7 @@ export interface CatalogItemMap {
   'medical-services': MedicalServiceRow;
   'range-table': RangeTableRow;
   'special-moves': SpecialMoveRow;
+  economy: EconomyRow;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -564,7 +578,7 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy'] as const satisfies readonly CatalogCategory[];
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -664,6 +678,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
   }
   if (category === 'item-repair') return typeof item.category === 'string' ? item.category : undefined;
+  if (category === 'economy') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.who === 'string' ? item.who : meaningNameKey(item.name)}` : undefined;
   if (category === 'special-moves') return typeof item.move === 'string' ? item.move : undefined;
   if (category === 'range-table') return typeof item.mode === 'string' && typeof item.weapon === 'string' ? `${item.mode}|${meaningNameKey(item.weapon)}` : undefined;
   if (category === 'medical-services') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.therapy === 'string' ? item.therapy : meaningNameKey(item.name)}` : undefined;

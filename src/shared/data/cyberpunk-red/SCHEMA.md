@@ -473,6 +473,24 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **Precedence**: `move`, first source wins.
 - **Existing installs**: `UPGRADE_VERSION` 21 re-extracts this category for the Core Rulebook when its file has no `special-moves` metadata entry (no LLM call).
 
+## Economy (`economy`, extracted, #616)
+
+**No rows ship.** Lifestyles, housing and what a new character starts with are read at import from the player's own Core Rulebook (PDF p.106, p.378-379); there is no base file or template. Not purchasable. Read by `getEconomy()` in `GameDataService` (server) and `GameDataLoader` (renderer). A row has the fields of its `kind` only.
+
+| Kind | Fields | Notes |
+|------|--------|-------|
+| `lifestyle` | `cost` (1-100,000,000), `description` | Cost per month, and what it covers |
+| `housing` | `rent`, `price`, `corporate` | Rent per month and price to buy, `null` = not offered; no `price` = printed but not readable, so buying is refused until a correction adds it; `corporate: true` = a Corporation gives it (`rent` is `null`) |
+| `start` | `who` (`exec` \| `everyone`), `housing`, `lifestyle` | Names of the rows a new character starts with |
+
+```json
+{ "name": "[EXAMPLE] Shed", "kind": "housing", "rent": 660, "price": 9100 }
+```
+
+- **No LLM**: `parseEconomyTables` (`src/main/services/economyTables.ts`) takes a table by its header and leaves it out when a row is unclear; the starting ones come from the sentences of p.106 that name exactly one home and one Lifestyle.
+- **Precedence**: `kind|name` (`start|who`), first source wins.
+- **Existing installs**: `UPGRADE_VERSION` 23 re-extracts this category for the Core Rulebook when its file has no `economy` metadata entry (no LLM call).
+
 ---
 
 ## Usage in Production
@@ -492,7 +510,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table` and `special-moves`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table`, `special-moves` and `economy`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

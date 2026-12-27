@@ -20,7 +20,8 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { creationQty } from '@shared/data/creationPurchases';
 import { patronText } from '@shared/data/patron';
 import { STAT_NAMES } from './wizardState';
-import { getArmor } from '@shared/data/GameDataLoader';
+import { getArmor, getEconomy } from '@shared/data/GameDataLoader';
+import { startingLiving } from '@shared/rules/living';
 import { originText } from '@shared/data/culturalOrigin';
 import { CREATION_METHODS, DEFAULT_CREATION_METHOD } from '@shared/data/creationMethods';
 import type { StepProps } from './WizardShell';
@@ -56,6 +57,9 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
   const stats = state.character.stats ?? {};
   const derived = useMemo(() => getDerivedValues(stats, creationBodyEffects(state)), [state]); // eslint-disable-line react-hooks/exhaustive-deps
   const budget = useMemo(() => computeEquipmentBudget(wizard), [wizard, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // #616: what the server gives the new character
+  const start = useMemo(() => (wizard.editing ? undefined : startingLiving(wizard.character.role ?? '', getEconomy())), [wizard, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const skills = state.character.skills ?? [];
   const weapons = (state.character.weapons ?? []).filter(
@@ -147,6 +151,13 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
               {CREATION_METHODS.find((m) => m.id === (state.character.creation_method ?? DEFAULT_CREATION_METHOD))?.label}
             </span>
           </div>
+          {start && (
+            <div className="col-span-2 md:col-span-3">
+              <span className="text-text-muted">Starts in:</span>{' '}
+              <span className="text-text font-medium">{start.home?.name}, Lifestyle {start.lifestyle?.name}</span>
+              <span className="text-text-muted"> (first month paid)</span>
+            </div>
+          )}
           {originText(state.character.cultural_origin) && (
             <div>
               <span className="text-text-muted">Origin:</span>{' '}

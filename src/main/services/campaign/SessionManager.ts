@@ -27,13 +27,13 @@ import { overlayAuthoritativeCharacterFields, restoreVitals } from '../../utils/
  * the restored world-state character is a non-null, non-array object; a valid value is set. Anything else removes
  * the key (absent = EMP x 10) only for `snapshot_version >= 4` envelopes; older snapshots leave the
  * stored Humanity untouched (#294). HP, Death Save and the sheet areas follow (#487, `restoreVitals`); only version 5
- * envelopes know the sheet areas, so an older one never clears them. Unreadable `characters.data` is left unchanged.
+ * envelopes and later know the sheet areas, and 6 the home and Lifestyle (#616), so an older one never clears them. Unreadable `characters.data` is left unchanged.
  */
 function restoreCharacterSheet(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, wsCharacter: object, version: number): void {
   const record = parseJsonObject(owner.data);
   if (!record) return;
   if (!copyHumanity(wsCharacter, record) && version >= 4) clearHumanity(record); // #557: with the flag that goes with it
-  restoreVitals(wsCharacter, record, version >= 5);
+  restoreVitals(wsCharacter, record, version >= 5, version >= 6);
   clampHp(wsCharacter);
   const json = JSON.stringify(record);
   if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
@@ -349,7 +349,7 @@ export class SessionManager {
 
     const capturedAt = new Date().toISOString();
     const envelope: SnapshotEnvelope = {
-      snapshot_version: 5,
+      snapshot_version: 6,
       captured_at: capturedAt,
       world_state: worldState,
       session: sessionRow ?? null,
