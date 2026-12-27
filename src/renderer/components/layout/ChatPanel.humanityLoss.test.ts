@@ -123,3 +123,19 @@ describe('the Humanity Loss button', () => {
     expect(container.textContent).toContain(CONTROL_ERRORS.GM);
   });
 });
+
+describe('a Turn that was undone (#789)', () => {
+  it('stays readable without its buttons, and the message before it is the newest again', async () => {
+    await open(
+      says(GM, `One. ${FENCE}`),
+      { ...says('p', 'I shoot', 'player'), metadata: { undone: true } } as never,
+      { ...says(GM2, `Two. ${FENCE} <!--ROLL_REQUEST\n{"label":"[EXAMPLE] Check","stat":"REF","dice":"1d10"}\nROLL_REQUEST-->`), metadata: { undone: true } } as never,
+      { ...says('n', 'The Turn of [EXAMPLE] V was taken back.'), metadata: { undo: true } } as never,
+    );
+    expect(container.textContent).toContain('Two.');
+    expect(container.textContent!.match(/Turn undone/g)).toHaveLength(2);
+    expect(container.textContent).toContain('was taken back.');
+    expect(container.textContent).not.toContain('Roll Now');
+    expect(rollButton()).toHaveLength(1);
+  });
+});

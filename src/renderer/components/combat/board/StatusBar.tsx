@@ -12,6 +12,7 @@ import { injuryEffectActive } from '@shared/combat/rules';
 import type { CombatStatus, EncounterView } from '@shared/types/combat';
 import { DetailsButton } from './CombatantDetails';
 import { HpBar } from './Panel';
+import { UndoTurn } from './UndoTurn';
 
 /** What is left of the character's Action in this Round. */
 export function actionLeft(encounter: EncounterView | null): string {
@@ -38,7 +39,8 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
     ? [conditionLine(own, (id) => encounter.combatants.find((c) => c.id === id)?.name ?? '?'), own.must_take_cover && !own.defeated && 'Has to get to cover'].filter(Boolean).join(' · ') : '';
   const blast = !!encounter?.blast;
   const waiting = isWaiting(encounter);
-  const thinking = useEnemyTurnStore((s) => s.busy !== null && s.of === turnKey(encounter));
+  const key = turnKey(encounter);
+  const thinking = useEnemyTurnStore((s) => s.busy !== null && s.of === key);
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-surface-raised px-3 py-2 text-sm">
       <h2 className="font-display text-xl font-bold tracking-widest text-primary">COMBAT BOARD</h2>
@@ -59,6 +61,7 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
       <span className="ml-auto flex items-center gap-2">
         {(own || status) && <DetailsButton campaignId={campaignId} encounter={own ? encounter : null} id={own?.id ?? ''} title={name} status={status} variant="outline" aria-label={`Details of ${name} (you)`}>You</DetailsButton>}
         {children}
+        {encounter && key && <UndoTurn key={key} campaignId={campaignId} encounter={encounter} busy={thinking} />}
         {encounter && (
           <Button variant="outline" data-end-turn="true" className="border-primary text-neon-cyan" onClick={() => { void nextTurn(campaignId); }} disabled={round === null || blast || waiting || thinking}>End Turn</Button>
         )}

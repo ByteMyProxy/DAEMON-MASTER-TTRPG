@@ -69,6 +69,7 @@ import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
 import { ENEMY_TURN_ERRORS, type EnemyTurn, type EnemyTurnView } from '../../../shared/combat/enemyTurn.js';
 import { GM_REPLY_SQL } from '../chat/gmReply.js';
+import { asOpponent, diceStream } from '../../utils/turnDice.js';
 import type { NpcHitUpdate, TurnKey } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll, type ModifierContext } from '../rolls/modifierPipeline.js';
 import type { SkillRollResult } from '../rolls/modifierPipeline.js';
@@ -1103,6 +1104,7 @@ export class CombatService {
     const plan = planAttack(attacker, defender, req, buildAppliedModifiers); // #785: the window shows its odds by the same plan
     if ('problem' in plan) throw CombatService.noRoll(plan.problem);
     const { mode, attack: own } = plan;
+    if (!plan.defense) CombatService.noDefense(defender, rng);
     const defense: DefenseResolution = plan.defense ? CombatService.rollDefense(defender, mode, plan.defense, rng) : mode === 'dv' ? { mode, dv: plan.dv } : { mode };
     const threshold = defense.total ?? plan.dv ?? 0;
     const modifier = sumModifiers(own.terms);
@@ -1132,9 +1134,14 @@ export class CombatService {
     return problem === 'stat_missing' ? new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING) : new ValidationError('dv is required for ranged attacks');
   }
 
+  /** #789: whoever does not defend uses up the die they would have rolled, so after an undo nobody saves a good one for the next attack. */
+  private static noDefense(defender: DefenderSide, rng?: RngFn): undefined {
+    if (!rng && diceStream()) asOpponent(defender.view.id, () => rollPool(0, 0, 0));
+  }
+
   /** The defender's own roll (`defensePlan`) + 1d10. */
   private static rollDefense(defender: DefenderSide, mode: DefenseMode, { stat, skill, terms }: Pool, rng?: RngFn): DefenseResolution {
-    const d = rollPool(stat, skill, sumModifiers(terms), rng);
+    const d = asOpponent(defender.view.id, () => rollPool(stat, skill, sumModifiers(terms), rng));
     return {
       mode, total: d.total, d10Roll: d.d10Roll, explodingD10: d.explodingD10, penaltyD10: d.penaltyD10,
       stat, skill, applied_modifiers: terms,
@@ -1557,7 +1564,7 @@ export class CombatService {
     const name = (this.gameDataService.getAll().skills as Skill[]).find((s) => s.name.toLowerCase() === skill.toLowerCase())?.stat;
     const pool = this.ownPool(campaignId, state, target, { stat: CPR_STATS.find((s) => s === name), skill });
     if (pool === null) return null;
-    const { total, applied_modifiers } = CombatService.rollOwn(pool, rng);
+    const { total, applied_modifiers } = asOpponent(target.id, () => CombatService.rollOwn(pool, rng));
     return { total, passed: checkAgainstDV(total, dv), ...(pool.terms.length > 0 ? { applied_modifiers } : {}) };
   }
 
@@ -2051,7 +2058,7 @@ export class CombatService {
    * the attack unit.
    */
   private landArea(campaignId: string, state: WorldState, mode: AreaMode, targets: readonly InArea[], { total, attackKind, dice, effect }: Blast, rng?: RngFn): Pick<AreaAttackResult, 'damage_rolls' | 'targets'> {
-    const dodges = targets.map(({ defender, evades }) => (evades === null ? undefined : CombatService.rollDefense(defender, 'dodge', evades, rng)));
+    const dodges = targets.map(({ defender, evades }) => (evades === null ? CombatService.noDefense(defender, rng) : CombatService.rollDefense(defender, 'dodge', evades, rng)));
     const { sides } = dice;
     const rolls = effect.noDamage || targets.length === 0 ? [] : rollDamage(dice.count, sides, rng).rolls;
     const damage = sum(rolls);
@@ -2121,7 +2128,7 @@ export class CombatService {
       result.ammo = this.firedRound(own.characterId, { ...own, ammo: {} }); // nobody is hit, so what the round does is no matter
     }
     result.targets = targets.map(({ view, pool }) => {
-      const roll = pool === null ? undefined : CombatService.rollOwn(pool, rng);
+      const roll = pool === null ? undefined : asOpponent(view.id, () => CombatService.rollOwn(pool, rng));
       const lost = roll !== undefined && playerWinsOpposed('attacker', suppression.total, roll.total);
       if (lost) this.encounters.setCover(campaignId, view.id, true);
       return { target_id: view.id, name: view.name, must_take_cover: lost, ...(roll ? { roll } : { open: true as const }) };
@@ -3272,7 +3279,7 @@ export class CombatService {
     ))();
     if (!opts.opposed || !against) return roll;
     const side = opposedSide(opts.opposed.player_skill, opts.opposed.skill, opts.opposed.side);
-    const opponent: OpponentRoll = { ...against.info, ...resolveSkillRoll(against.stat, against.level, against.terms, undefined, rng) };
+    const opponent: OpponentRoll = { ...against.info, ...asOpponent('npc', () => resolveSkillRoll(against.stat, against.level, against.terms, undefined, rng)) };
     return { ...roll, success: playerWinsOpposed(side, roll.total, opponent.total), opposed: { side, opponent } };
   }
 
@@ -3312,8 +3319,8 @@ export class CombatService {
     };
   }
 
-  /** The player's own part of `characterRoll`: reads and refuses first, and gives back the roll itself, which takes the Luck terms. */
-  private async ownRoll(campaignId: string, opts: PlayerCheck, rng?: RngFn): Promise<(luck: readonly RollModifier[]) => SkillRollResponse> {
+  /** The player's own part of `characterRoll`: reads and refuses first, and gives back the roll itself, which takes the Luck terms. For a roll inside a write of the caller. */
+  async ownRoll(campaignId: string, opts: PlayerCheck, rng?: RngFn): Promise<(luck: readonly RollModifier[]) => SkillRollResponse> {
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
     if (opts.roleAbility) {
       // #564: the Rezzed Boosters of the active run on that Interface Ability (Core PDF p.204)
@@ -3424,7 +3431,7 @@ export class CombatService {
       this.encounters.takeAction(campaignId, attackerId, goal === 'break' ? undefined : [targetId], req.turn);
       const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'skill_check');
       const roll = CombatService.rollOwn({ ...mine, terms: [...mine.terms, ...luck] }, rng);
-      const opponent = theirs && CombatService.rollOwn(theirs, rng);
+      const opponent = theirs && asOpponent(targetId, () => CombatService.rollOwn(theirs, rng));
       const won = opponent === undefined || playerWinsOpposed('attacker', roll.total, opponent.total);
       const result: GrabResult = { attacker_id: attackerId, target_id: targetId, goal, won, roll, ...(opponent ? { opponent } : {}) };
       if (won && goal === 'hold') this.encounters.startGrapple(campaignId, attackerId, targetId);

@@ -211,6 +211,9 @@ export class DatabaseService {
     if (currentVersion < 57) {
       this.migrateToV57();
     }
+    if (currentVersion < 58) {
+      this.migrateToV58();
+    }
   }
 
   private migrateToV14(): void {
@@ -1705,6 +1708,44 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'enemy_turn')) this.db.exec('ALTER TABLE encounters ADD COLUMN enemy_turn TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(57);
+    })();
+  }
+
+  /**
+   * #789: what undoing a Turn needs, all of it gone with the next Turn (`TurnUndoService`). `turn_undo`: the world state and the rows as they
+   * were when the Turn began. `turn_files`: Architecture files as they were before something in the Turn changed them. `turn_dice`: its dice in
+   * order; `used = 0` after an undo, so they come again.
+   */
+  private migrateToV58(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS turn_undo (
+          campaign_id TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE,
+          id TEXT NOT NULL,
+          turn TEXT NOT NULL,
+          schema INTEGER NOT NULL,
+          world TEXT NOT NULL,
+          rows TEXT NOT NULL,
+          restoring INTEGER NOT NULL DEFAULT 0 CHECK(restoring IN (0,1))
+        );
+        CREATE TABLE IF NOT EXISTS turn_files (
+          campaign_id TEXT NOT NULL REFERENCES turn_undo(campaign_id) ON DELETE CASCADE,
+          path TEXT NOT NULL,
+          content TEXT,
+          PRIMARY KEY (campaign_id, path)
+        );
+        CREATE TABLE IF NOT EXISTS turn_dice (
+          n INTEGER PRIMARY KEY AUTOINCREMENT,
+          campaign_id TEXT NOT NULL REFERENCES turn_undo(campaign_id) ON DELETE CASCADE,
+          stream TEXT NOT NULL,
+          lo INTEGER NOT NULL,
+          hi INTEGER NOT NULL,
+          value INTEGER NOT NULL,
+          used INTEGER NOT NULL DEFAULT 1 CHECK(used IN (0,1))
+        );
+        CREATE INDEX IF NOT EXISTS idx_turn_dice_next ON turn_dice(campaign_id, stream, lo, hi, used, n);
+      `);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(58);
     })();
   }
 

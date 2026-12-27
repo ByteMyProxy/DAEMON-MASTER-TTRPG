@@ -474,6 +474,7 @@ export class EncounterService {
       blast: blast && blastView(blast),
       ambush: this.ambushOf(state.id),
       enemy_turn: this.enemyTurnOf(state),
+      undo: state.active !== null && this.db.prepare('SELECT 1 FROM turn_undo WHERE campaign_id = ? AND turn = ? AND restoring = 0').get(campaignId, `${state.id}/${state.round}/${state.active}`) !== undefined,
     };
   }
 

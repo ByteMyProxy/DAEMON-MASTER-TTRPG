@@ -140,7 +140,7 @@ describe('a frame that is shorted out (FAQ p.6)', () => {
     const s = await scene(FRAME);
     await s.emp(s.items[0]);
     await startFight(s.id);
-    expect(flag(s.items[0])).toEqual({});
+    expect(flag(s.items[0])).toEqual({ until: { encounter: expect.any(String) } });
     await rollInitiative(s.id);
     expect((await status(s.id)).shorted).toEqual([{ id: s.items[0], name: FRAME, last_round: ROUNDS_PER_MINUTE }]);
   });
@@ -182,7 +182,7 @@ describe('a frame that is shorted out (FAQ p.6)', () => {
     await s.emp(s.items[0]);
     await startFight(s.id);
     expect((await rest(s.id)).status).toBe(409);
-    expect(flag(s.items[0])).toEqual({});
+    expect(flag(s.items[0])).toEqual({ until: { encounter: expect.any(String) } });
     expect((await request(app).post(`/api/game/encounter/${s.id}/end`).send({})).status).toBe(200);
     expect((await rest(s.id)).body).toMatchObject({ healed: 12, hp_after: 32 });
     expect(await vitals(s)).toEqual(WHOLE);

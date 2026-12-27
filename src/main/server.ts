@@ -24,6 +24,9 @@ import { RerankService } from './services/rag/RerankService.js';
 import { CombatService } from './services/combat/CombatService.js';
 import { EncounterService } from './services/combat/EncounterService.js';
 import { EnemyTurnService } from './services/combat/EnemyTurnService.js';
+import { TurnUndoService } from './services/combat/TurnUndoService.js';
+import { setDiceSource } from '../shared/dice/index.js';
+import { oneOperation, turnDice } from './utils/turnDice.js';
 import { ReputationService } from './services/reputation/ReputationService.js';
 import { CognitiveRenderingService } from './services/rendering/CognitiveRenderingService.js';
 import { ConsequenceService } from './services/consequences/ConsequenceService.js';
@@ -105,6 +108,7 @@ export interface ServiceRequest extends Request {
     combatService: CombatService;
     encounterService: EncounterService;
     enemyTurnService: EnemyTurnService;
+    turnUndoService: TurnUndoService;
     reputationService: ReputationService;
     renderingService: CognitiveRenderingService;
     consequenceService: ConsequenceService;
@@ -357,6 +361,10 @@ const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
 const netrunningService = new NetrunningService(db, campaignManager, llmClient, gameDataService, getDataDir(), combatService, encounterService);
 // #787: the player waits for these answers, so one try and a short timeout; whoever gets none plays the Turn by hand
 const enemyTurnService = new EnemyTurnService(db, combatService, encounterService, gameDataService, chatService, netrunningService, new LLMClient({ maxRetries: 0, cliTimeout: 60_000, rateLimitMaxRequests: 20 }));
+// #789: an undo that a crash cut off is done before anything else reads the campaign
+const turnUndoService = new TurnUndoService(db, getDataDir());
+turnUndoService.resume();
+setDiceSource(turnUndoService.roll);
 const npcService = new NpcService(db, llmClient);
 const intelService = new IntelService(db);
 // Merged catalog (base + expansions + corrections) on every spend, so IP costs follow corrections.
@@ -672,9 +680,9 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 };
 
 // Attach services to request (I-4: properly typed middleware)
-const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService });
+const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService });
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService };
   next();
 });
 
@@ -783,20 +791,21 @@ app.post('/api/campaigns/*/beats', writeRateLimit);
 app.get('/api/campaigns/*/beats', readRateLimit);
 
 // Routes
+app.use('/api', oneOperation); // #789
 app.use('/api/campaigns', campaignRoutes);
 app.use('/api/sessions', beatChartRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/rag', ragRoutes);
-app.use('/api/game', gameRoutes);
+app.use('/api/game', turnDice('game'), gameRoutes);
 app.use('/api/rendering', renderingRoutes);
 app.use('/api/consequences', consequenceRoutes);
-app.use('/api/netrunning', createNetrunningRouter(netrunningService));
+app.use('/api/netrunning', turnDice('netrunning'), createNetrunningRouter(netrunningService));
 app.use('/api/missions', missionRoutes);
 app.use('/api/characters', characterRoutes);
 app.use('/api/sourcebooks', sourcebookRoutes);
 app.use('/api/maps', mapRoutes);
 app.use('/api/admin', adminRoutes);
-app.use('/api/inventory', inventoryRoutes);
+app.use('/api/inventory', turnDice('inventory'), inventoryRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/campaigns', npcRoutes);
@@ -956,5 +965,5 @@ if (!isTestRun) {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, encounterService, enemyTurnService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService };
+export { app, db, campaignManager, sessionManager, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService };
 export default app;

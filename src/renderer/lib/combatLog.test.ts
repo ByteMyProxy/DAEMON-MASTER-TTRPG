@@ -37,7 +37,7 @@ describe('the log of a fight', () => {
     store().applyEncounter(fight('e'));
     for (let i = 0; i < LOG_MAX + 5; i++) store().addLogEntry(`line ${i}`);
     expect(store().combatLog).toHaveLength(LOG_MAX);
-    expect(store().combatLog[0]).toEqual({ text: `line ${LOG_MAX + 4}`, round: 1 });
+    expect(store().combatLog[0]).toEqual({ text: `line ${LOG_MAX + 4}`, round: 1, turn: 'e/1/a' });
   });
 
   it('is there again after a reload, one per fight, and gone when the fight is ended', async () => {
@@ -45,7 +45,7 @@ describe('the log of a fight', () => {
     store().addLogEntry('kept', undefined, '-7 HP');
     useCombatStore.setState({ encounter: null, combatLog: [], logFor: null }); // the page loads again
     store().applyEncounter(fight('e'));
-    expect(store().combatLog).toEqual([{ text: 'kept', round: 1, tag: '-7 HP' }]);
+    expect(store().combatLog).toEqual([{ text: 'kept', round: 1, tag: '-7 HP', turn: 'e/1/a' }]);
     store().applyEncounter(fight('other'));
     expect(store().combatLog).toEqual([]);
     store().applyEncounter(fight('e'));

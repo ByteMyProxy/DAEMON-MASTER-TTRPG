@@ -75,6 +75,7 @@ export class CampaignManager {
    */
   private freshRow(campaignId: string, state: WorldState): void {
     const db = this.db.getDatabase();
+    db.prepare('DELETE FROM turn_undo WHERE campaign_id = ?').run(campaignId); // #789: that Turn was somebody else's
     const players = db.prepare("SELECT c.id FROM encounter_combatants c JOIN encounters e ON e.id = c.encounter_id WHERE e.campaign_id = ? AND e.status = 'active' AND c.kind = 'player'").all(campaignId) as { id: string }[];
     for (const { id } of players) leaveDefenses(state, id);
     db.prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0, conditions = NULL, turn_log = NULL, defeated = 0 WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);

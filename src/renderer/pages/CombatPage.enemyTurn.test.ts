@@ -85,6 +85,7 @@ const server = async (url: string, body: { reaction?: 'none' | 'dodge' | 'shield
     return answer();
   }
   if (url.endsWith('/story')) { set({ ...turn, step: 'told', story: 'It hurts.' }); return answer(message(`${LINE}\n\nIt hurts.`)); }
+  if (url.endsWith('/undo')) { view = { ...view, enemy_turn: null, turn_version: view.turn_version + 1 }; return answer(); }
   if (url.endsWith('/stop')) { set(null); return answer(); }
   throw new Error(`[EXAMPLE] ${url}`);
 };
@@ -425,5 +426,54 @@ describe('late answers', () => {
     useSessionStore.setState({ currentSession: { id: 'other' } } as never);
     useChatStore.getState().receiveMessage(A, { id: 'x', campaign_id: A, session_id: SESSION, role: 'assistant', content: 'x', created_at: '' });
     expect(useChatStore.getState().messages).toEqual([]);
+  });
+});
+
+describe('undo (#789)', () => {
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const inDialog = (text: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent === text)!;
+
+  it('asks first, then takes the lines of the Turn and the result away; the enemy waits for the button', async () => {
+    view = { ...view, undo: true } as EncounterView;
+    await open();
+    act(() => { useCombatStore.getState().addLogEntry('mine', A); });
+    await click(endTurn());
+    expect(button('Undo Turn')!.disabled).toBe(false); // also while the reaction waits
+    await click(reaction('none'));
+    act(() => { useChatStore.setState({ messages: [{ id: 'm', session_id: 'older' }] as never }); });
+    const loadHistory = vi.spyOn(useChatStore.getState(), 'loadHistory').mockResolvedValue(undefined);
+    useChatStore.setState({ loadHistory });
+    await click(button('Undo Turn'));
+    expect(dialog()!.textContent).toContain('Take back the Turn of [EXAMPLE] ganger?');
+    expect(dialog()!.textContent).toContain('The same dice come again');
+    expect(asked('/undo')).toHaveLength(0);
+    await click(inDialog('Undo Turn'));
+    expect(asked('/undo')[0][1]).toEqual({ expected_active_id: 'ganger', expected_version: 1, session_id: SESSION });
+    expect(dialog()).toBeNull();
+    expect(logText().split('\n')).toEqual(['The Turn of [EXAMPLE] ganger was taken back.', 'mine']);
+    expect(useCombatStore.getState().last).toBeNull();
+    expect(loadHistory).toHaveBeenCalledWith(A, 'older');
+    expect([stage(), asked('/enemy-turn').length]).toEqual(['idle', 1]);
+  });
+
+  it('says why not in the dialog, and is off without a Turn to undo or while the GM thinks or writes', async () => {
+    view = { ...view, undo: true } as EncounterView;
+    gm = [waitsForever];
+    await open();
+    await click(button('Undo Turn'));
+    api.post.mockRejectedValueOnce(new ApiError(409, 'Nothing has happened'));
+    await click(inDialog('Undo Turn'));
+    expect(dialog()!.querySelector('[role="alert"]')!.textContent).toBe('Nothing has happened');
+    await click(inDialog('Keep it'));
+    expect(dialog()).toBeNull();
+    act(() => { useChatStore.setState({ isStreaming: true }); });
+    expect(button('Undo Turn')!.disabled).toBe(true);
+    act(() => { useChatStore.setState({ isStreaming: false }); });
+    await click(endTurn());
+    expect([stage(), button('Undo Turn')!.disabled]).toEqual(['thinking', true]);
+    act(() => { useCombatStore.getState().applyEncounter({ ...view, active_combatant_id: 'you', undo: false } as EncounterView); });
+    expect(button('Undo Turn')!.disabled).toBe(true);
+    act(() => { useCombatStore.getState().applyEncounter({ ...view, round: null } as EncounterView); });
+    expect(button('Undo Turn')).toBeUndefined();
   });
 });

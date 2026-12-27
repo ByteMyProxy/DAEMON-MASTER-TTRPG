@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { ValidationError } from '../../shared/errors.js';
@@ -87,15 +88,56 @@ export async function updateJson<T>(
 
 /**
  * Replaces a file that `updateJson` also writes, in the same queue, so an update already running cannot write its older
- * copy over it. The old content is not read (it may be damaged).
+ * copy over it. The old content is not read (it may be damaged). `before` runs holding it.
  */
-export async function replaceJson<T>(filePath: string, data: T, allowedDir: string = getDataDir()): Promise<void> {
-  await enqueue(filePath, allowedDir, () => writeJsonAtomic(filePath, data, allowedDir));
+export async function replaceJson<T>(filePath: string, data: T, allowedDir: string = getDataDir(), before?: () => void): Promise<void> {
+  await enqueue(filePath, allowedDir, () => { before?.(); return writeJsonAtomic(filePath, data, allowedDir); });
 }
 
-/** Deletes a file that `updateJson` also writes, in the same queue, so an update already running cannot bring it back. */
-export async function removeJson(filePath: string, allowedDir: string = getDataDir()): Promise<void> {
-  await enqueue(filePath, allowedDir, () => fs.unlink(filePath));
+/** Deletes a file that `updateJson` also writes, in the same queue, so an update already running cannot bring it back. `before` runs holding it. */
+export async function removeJson(filePath: string, allowedDir: string = getDataDir(), before?: () => void): Promise<void> {
+  await enqueue(filePath, allowedDir, async () => { before?.(); await fs.unlink(filePath); });
+}
+
+/** `task` alone in the queues of several files, taken in the order given (#789). Nobody may wait for one of them while holding another. */
+export async function holdFiles(paths: readonly string[], task: () => Promise<void>, allowedDir: string = getDataDir()): Promise<void> {
+  const [first, ...rest] = paths;
+  await (first === undefined ? task() : enqueue(first, allowedDir, () => holdFiles(rest, task, allowedDir)));
+}
+
+export interface FileContent { path: string; /** Null: there is no such file. */ content: string | null }
+
+/**
+ * Replaces several files at once, synchronously, so it can be the last step of a SQLite transaction (#789). All new contents are on disk before the
+ * first file changes; when one cannot be put in place, those before it get their old content back. Answers the old contents. Hold the files (`holdFiles`).
+ */
+export function swapFiles(files: readonly FileContent[], allowedDir: string = getDataDir()): FileContent[] {
+  for (const f of files) validatePath(f.path, allowedDir);
+  const old = files.map(({ path: file }): FileContent => {
+    try { return { path: file, content: readFileSync(file, 'utf8') }; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { path: file, content: null };
+      throw error;
+    }
+  });
+  const staged = files.map((f) => ({ ...f, tmp: `${f.path}.tmp.${process.pid}.${randomUUID()}` }));
+  let done = 0;
+  try {
+    for (const { path: file, content, tmp } of staged) {
+      if (content === null) continue;
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(tmp, content, 'utf8');
+    }
+    for (const { path: file, content, tmp } of staged) {
+      if (content === null) rmSync(file, { force: true });
+      else renameSync(tmp, file);
+      done += 1;
+    }
+  } catch (error) {
+    for (const { tmp } of staged) rmSync(tmp, { force: true });
+    if (done > 0) swapFiles(old.slice(0, done), allowedDir);
+    throw error;
+  }
+  return old;
 }
 
 async function enqueue(filePath: string, allowedDir: string, task: () => Promise<void>): Promise<void> {

@@ -415,6 +415,9 @@ export class SessionManager {
     }
 
     const campaignDir = path.join(this.dataDir, 'campaigns', snapshot.campaign_id); // nosemgrep: path-join-resolve-traversal
+    // #789: nothing older comes back over it; again with the file, since a Turn can have begun meanwhile
+    const dropUndo = () => { this.db.getDatabase().prepare('DELETE FROM turn_undo WHERE campaign_id = ?').run(campaignId); };
+    dropUndo();
 
     // Detect v2 envelope vs v1 raw WorldState
     if ('snapshot_version' in (rawData as object)) {
@@ -609,7 +612,7 @@ export class SessionManager {
       await replaceJson(
         path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
         this.withoutEndedMinutes(snapshot.campaign_id, envelope.world_state),
-        this.dataDir
+        this.dataDir, dropUndo
       );
     } else {
       // V1 path — backward compat: validate as raw WorldState and write file only
@@ -628,7 +631,7 @@ export class SessionManager {
       await replaceJson(
         path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
         this.withoutEndedMinutes(snapshot.campaign_id, worldState),
-        this.dataDir
+        this.dataDir, dropUndo
       );
     }
   }

@@ -19,6 +19,11 @@ export interface DamageResult {
   total: number;
 }
 
+/** #789: where dice come from instead, given the bounds and a fresh roll; the server lets the dice of a Turn come back after an undo. */
+export type DiceSource = (min: number, max: number, fresh: () => number) => number;
+let source: DiceSource | null = null;
+export function setDiceSource(next: DiceSource | null): void { source = next; }
+
 /**
  * Default RNG: uniform integer in [min, max] from the platform CSPRNG (Node >= 19 and browsers expose
  * `globalThis.crypto`). Rejection sampling avoids modulo bias. Tests inject a seeded RngFn instead.
@@ -28,6 +33,10 @@ export function defaultRng(min: number, max: number): number {
   if (!Number.isInteger(min) || !Number.isInteger(max) || range < 1 || range > 0x100000000) {
     throw new RangeError('defaultRng: min and max must be integers with 1 <= max - min + 1 <= 2^32');
   }
+  return source ? source(min, max, () => fresh(min, range)) : fresh(min, range);
+}
+
+function fresh(min: number, range: number): number {
   const limit = Math.floor(0x100000000 / range) * range;
   const buf = new Uint32Array(1);
   let x: number;

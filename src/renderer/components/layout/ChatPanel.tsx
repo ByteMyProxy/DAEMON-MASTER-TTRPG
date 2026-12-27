@@ -173,7 +173,8 @@ function MessageBubble({
   const rawMechanics = !isPlayer ? mechanicsDispatcher.parseFence(fullContent) : null;
   const mechanics = isValidMechanicsBlock(rawMechanics) ? rawMechanics : null; // the model's block can have any shape
   const playerRollBlock = isPlayer ? parsePlayerRollFence(fullContent) : null;
-  const rollRequest = !isPlayer ? parseRollRequestFence(fullContent) : null;
+  const undone = message.metadata?.undone === true; // #789: still to be read, nothing in it can be used
+  const rollRequest = !isPlayer && !undone ? parseRollRequestFence(fullContent) : null;
   const [luck, setLuck] = useState(0);
   const [claimed, setClaimed] = useState<string[]>([]);
   const bonuses = rollRequest?.dice === '1d10' && rollRequest.skill ? bonusesFor(skillBonuses, rollRequest.skill) : [];
@@ -194,8 +195,8 @@ function MessageBubble({
   if (!isPlayer) displayText = stripIpMomentFences(displayText);
   if (!isPlayer) displayText = stripSessionOutcomeFence(displayText);
   if (!isPlayer) displayText = stripSessionBeatFences(displayText);
-  const humanityEvent = isPlayer ? null : readHumanityLossFence(fullContent);
-  const harvest = isPlayer ? null : readHarvestFence(fullContent);
+  const humanityEvent = isPlayer || undone ? null : readHumanityLossFence(fullContent);
+  const harvest = isPlayer || undone ? null : readHarvestFence(fullContent);
   if (!isPlayer) displayText = stripOfferFences(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
@@ -215,8 +216,9 @@ function MessageBubble({
     .slice(0, 3) ?? [];
 
   return (
-    <div className={`flex ${isPlayer ? 'justify-end' : 'justify-start'} mb-3`}>
+    <div className={`flex ${isPlayer ? 'justify-end' : 'justify-start'} mb-3 ${undone ? 'opacity-60' : ''}`}>
       <div className={`${isPlayer ? 'max-w-[85%] items-end' : 'w-full items-start'} flex flex-col`}>
+        {undone && <span className="mb-1 text-xs text-text-muted">Turn undone: this did not happen</span>}
         {/* Render text bubble: always for player; for GM only when there's visible text.
             When the GM emits only fence blocks (mechanics/roll-request) and no narrative,
             displayText is empty — skip the bubble so it doesn't render as a ghost box.
@@ -309,7 +311,7 @@ function MessageBubble({
           </div>
         )}
 
-        {!isPlayer && (
+        {!isPlayer && !undone && (
           <div className="flex gap-1 mt-1 opacity-0 hover:opacity-100 transition-opacity group-hover:opacity-100">
             <button
               onClick={() => onFeedback(message.id, 'up')}
@@ -1097,7 +1099,9 @@ export function ChatPanel() {
           </div>
         ) : (
           <>
-            {messages.map((msg, i) => (
+            {messages.map((msg, i) => (msg.metadata?.undo ? (
+              <p key={msg.id} className="mb-3 border-y border-warning/40 py-2 text-center text-sm text-text-secondary">{msg.content}</p>
+            ) : (
               <MessageBubble
                 key={msg.id}
                 message={msg}
@@ -1108,9 +1112,9 @@ export function ChatPanel() {
                 luck={luckPool}
                 rollDisabled={rollNowBusy}
                 combatOutcomes={combatOutcomes.get(msg.id)}
-                newest={!isBrowsing && !isStreaming && !messages.slice(i + 1).some((m) => m.metadata?.enemy_turn !== true)}
+                newest={!isBrowsing && !isStreaming && !messages.slice(i + 1).some((m) => !m.metadata?.enemy_turn && !m.metadata?.undone && !m.metadata?.undo)}
               />
-            ))}
+            )))}
             {isStreaming && <StreamingBubble content={streamingContent} />}
           </>
         )}
