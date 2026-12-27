@@ -136,6 +136,9 @@ export function speedwareView(piece: { id: string; name: string; speedware: Spee
   };
 }
 
+/** Whether it can be switched on now. */
+export const speedwareReady = (view: SpeedwareView): boolean => view.kind === 'activated' && !view.active && view.cooldown_hours === 0;
+
 /** The term of an Initiative roll made now, or undefined. */
 export function speedwareTerm(view: SpeedwareView | null): RollModifier | undefined {
   return view?.active && view.bonus !== undefined ? { source: 'cyberware', label: view.name, value: view.bonus } : undefined;

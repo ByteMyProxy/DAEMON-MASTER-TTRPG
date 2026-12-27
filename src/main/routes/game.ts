@@ -9,7 +9,7 @@ import { validateRequestModifiers, resolveSituational, ModifierError, MODIFIER_E
 import type { RollModifier, ValidateRequestOptions } from '../../shared/dice/modifiers.js';
 import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
-import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS, usesRange } from '../../shared/combat/rules.js';
+import { AID_ERRORS, ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS, usesRange } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
 import { AREA_MODES, FIRE_ERRORS, type AreaMode } from '../../shared/combat/fireModes.js';
 import { COVER_HP_MAX } from '../../shared/combat/blast.js';
@@ -124,11 +124,11 @@ function validateLevel(value: unknown, name: string): number {
   return value;
 }
 
-/** Optional integer TECH 1-10 of the person performing the action. */
-function validateOptionalTech(value: unknown): number | undefined {
+/** Optional integer TECH of the person performing the action: 1-10, somebody in the tracker 1-20. */
+function validateOptionalTech(value: unknown, max = 10): number | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 10) {
-    throw new ValidationError('actor_tech must be an integer between 1 and 10');
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) {
+    throw new ValidationError(`actor_tech must be an integer between 1 and ${max}`);
   }
   return value;
 }
@@ -887,25 +887,26 @@ router.post('/harvest', async (req: Request, res: Response, next: NextFunction) 
   }
 });
 
-// 5c. POST /stabilize - TECH + First Aid or Paramedic + 1d10 vs the Wound State DV
+// 5c. POST /stabilize - TECH + First Aid or Paramedic + 1d10 vs the Wound State DV. `combatant_id` (#786): who in the fight does it,
+// their Action; an NPC with `actor_tech`, the character without.
 router.post('/stabilize', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, skill, skill_level, actor_tech } = req.body as Record<string, unknown>;
+    const { campaign_id, skill, skill_level, actor_tech, combatant_id } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validSkill: StabilizeSkill = validateOneOf(skill, STABILIZE_SKILLS, 'skill must be "First Aid" or "Paramedic"');
     const validLevel = validateLevel(skill_level, 'skill_level');
-    const validTech = validateOptionalTech(actor_tech);
+    const validTech = validateOptionalTech(actor_tech, combatant_id === undefined ? 10 : 20);
+    const playerId = svc.encounterService.getActive(validCampaignId)?.combatants.find((c) => c.kind === 'player')?.id;
+    // Nobody named and no TECH: the character, whose Action it is in a fight too
+    const combatantId = combatant_id !== undefined ? validateUuidField(combatant_id, 'combatant_id') : validTech === undefined ? playerId : undefined;
 
     if (validTech === undefined) svc.combatService.assertPlayerAwake(validCampaignId); // #526
-    const result = await svc.combatService.stabilize(validCampaignId, {
-      skill: validSkill,
-      skillLevel: validLevel,
-      actorTech: validTech,
-    });
-
-    res.json(result);
+    const own = combatantId === undefined ? validTech === undefined : combatantId === playerId; // in a run too it is the Meat Action of the Turn
+    if (combatantId !== undefined && own !== (validTech === undefined)) throw new ValidationError(own ? AID_ERRORS.OWN_TECH : AID_ERRORS.THEIR_TECH);
+    const aid = () => svc.combatService.stabilize(validCampaignId, { skill: validSkill, skillLevel: validLevel, actorTech: validTech, combatantId });
+    res.json(await (own ? svc.netrunningService.meatAction(validCampaignId, aid) : aid()));
   } catch (error) {
     next(error);
   }

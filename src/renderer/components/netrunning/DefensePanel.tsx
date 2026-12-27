@@ -12,19 +12,26 @@ import { RollFeedback } from './RollFeedback'
 
 const BUTTON = 'shrink-0 rounded-sm border border-[#00BFFF]/40 px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.1em] text-[#00BFFF] uppercase hover:bg-[#00BFFF]/10 disabled:opacity-50'
 
+/** Reads them again whenever the run or the fight changed: both decide who controls a Defense and whether it stands. */
+export function useFetchDefenses(campaignId: string | undefined, on = true): void {
+  const fetchDefenses = useNetrunningStore((s) => s.fetchDefenses)
+  const run = useNetrunningStore((s) => s.state)
+  const encounter = useCombatStore((s) => s.encounter)
+  useEffect(() => {
+    if (on && campaignId) void fetchDefenses(campaignId)
+  }, [on, campaignId, run, encounter, fetchDefenses])
+}
+
 /** The Defenses of NET Architectures in play (Core PDF p.213-217): who runs each, and what a character can do in Meatspace. */
-export function DefensePanel({ campaignId }: { campaignId: string }) {
-  const { defenses, fetchDefenses, defenseAction, loading } = useNetrunningStore()
+export function DefensePanel({ campaignId, fetches = true }: { campaignId: string; /** False where somebody else reads them. */ fetches?: boolean }) {
+  const { defenses, defenseAction, loading } = useNetrunningStore()
   const run = useNetrunningStore((s) => s.state)
   const encounter = useCombatStore((s) => s.encounter)
   const gmControlled = useGmControlled(campaignId)
   const [roll, setRoll] = useState<PlayerRollBlock | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // The run and the fight both change who controls a Defense and whether it stands
-  useEffect(() => {
-    if (campaignId) void fetchDefenses(campaignId)
-  }, [campaignId, run, encounter, fetchDefenses])
+  useFetchDefenses(campaignId, fetches)
 
   if (defenses.length === 0) return null
   const noTime = gmControlled ? CONTROL_ERRORS.GM : run?.active ? 'Not during a run' : encounter ? 'Not during a fight' : undefined

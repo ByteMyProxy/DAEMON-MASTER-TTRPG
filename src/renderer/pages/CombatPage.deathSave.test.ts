@@ -11,7 +11,7 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { SupportActionsPanel } from './CombatPage';
+import { DeathSave } from '@/components/combat/DeathSave';
 import type { CombatStatus } from '@shared/types/combat';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,10 +39,7 @@ describe('Death Save refusal (#650)', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     act(() => {
-      root.render(createElement(SupportActionsPanel, {
-        campaignId: '11111111-1111-4111-8111-111111111111', characterName: 'V', status: DYING,
-        setLastResult: () => undefined, refreshFight: async () => undefined,
-      }));
+      root.render(createElement(DeathSave, { campaignId: '11111111-1111-4111-8111-111111111111', status: DYING, onDone: async () => undefined }));
     });
   });
   afterEach(() => {

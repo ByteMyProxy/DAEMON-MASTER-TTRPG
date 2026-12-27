@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { YourAction } from '@/components/combat/board/YourAction';
 import { PlaceBlast } from '@/components/combat/PlaceBlast';
-import { AmbushPanel } from '@/components/combat/AmbushPanel';
+import { FightSetup } from '@/components/combat/board/FightSetup';
 import { ambushLine, ambushStops, canTakePart, isUnseen } from '@/lib/ambush';
 import { inFight, logText, resetBoard } from './__fixtures__/board';
 import { goButton, pickOption } from './__fixtures__/pickOption';
@@ -49,13 +49,17 @@ let container: HTMLElement;
 let root: Root;
 const logged = vi.fn();
 const click = (el: HTMLElement) => act(async () => { el.click(); });
-const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button:not([role="combobox"])')].find((b) => b.textContent?.startsWith(text));
 const box = (label: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
 const render = (el: ReactElement) => act(async () => { root.render(el); });
-const panel = (e: EncounterView) => render(inFight(createElement(AmbushPanel, { campaignId: CAMPAIGN, encounter: e })));
-const form = (e: EncounterView) => render(createElement(YourAction, {
+const setup = (e: EncounterView) => render(createElement(FightSetup, { campaignId: CAMPAIGN, name: 'V', encounter: e }));
+const form = (e: EncounterView) => render(inFight(createElement(YourAction, {
   campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status,
-}));
+})));
+/** The Ambush card, chosen. */
+const panel = async (e: EncounterView) => {
+  await form(e);
+  await pickOption(container, 'more-action-label', 'Ambush');
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -78,41 +82,42 @@ afterEach(() => {
   resetBoard();
 });
 
-describe('the panel in the tracker', () => {
+describe('the Ambush card', () => {
   it('puts everybody on one side, sends the ids and tells every roll', async () => {
     await panel(view(null));
-    await click(button('Ambush…')!);
     expect(box('[EXAMPLE] you: Lie in ambush')!.getAttribute('aria-checked')).toBe('true');
     expect(box('[EXAMPLE] thug: Are ambushed')!.getAttribute('aria-checked')).toBe('true');
     await click(box('[EXAMPLE] thug: Lie in ambush')!);
     expect(box('[EXAMPLE] thug: Are ambushed')!.getAttribute('aria-checked')).toBe('false'); // never on both
     const roll = (id: string, side: string, total: number) => ({ id, name: `[EXAMPLE] ${id}`, side, stat: 5, skill: 2, d10Roll: total - 7, total, applied_modifiers: [] });
     api.post.mockResolvedValue({ alarm: true, noticed_by: ['guard'], rolls: [roll('you', 'ambusher', 12), roll('guard', 'victim', 13)] });
-    await click(button('Roll the ambush')!);
+    await click(goButton(container));
     expect(api.post.mock.calls[0]).toEqual([`/api/game/encounter/${CAMPAIGN}/ambush`, { ambushers: ['you', 'thug'], victims: ['guard'] }]);
     expect(logText()).toMatch(/noticed by \[EXAMPLE\] guard \(\[EXAMPLE\] you Stealth .*; \[EXAMPLE\] guard Perception /);
   });
 
   it('needs both sides, and offers Luck only when the player rolls', async () => {
     await panel(view(null));
-    await click(button('Ambush…')!);
     expect(container.textContent).toContain('go into your own roll');
     await click(box('[EXAMPLE] you: Lie in ambush')!);
-    expect(button('Roll the ambush')!.disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
     expect(container.textContent).not.toContain('go into your own roll');
     await click(box('[EXAMPLE] thug: Lie in ambush')!);
-    expect(button('Roll the ambush')!.disabled).toBe(false);
-    await click(button('Roll the ambush')!);
+    expect(goButton(container).disabled).toBe(false);
+    await click(goButton(container));
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Stub');
   });
 
-  it('is gone once Initiative is rolled, and says what comes next until then', async () => {
+  it('is off once Initiative is rolled, and says what comes next until then', async () => {
     await panel(view(null, 1));
-    expect(container.textContent).toBe('');
-    await panel(view(HIDDEN));
+    expect(goButton(container).disabled).toBe(true);
+    expect(container.textContent).toContain('Before Initiative only.');
+    await form(view(HIDDEN));
+    expect(container.textContent).toContain('Rolled already.');
+    await setup(view(HIDDEN));
     expect(container.textContent).toContain('which [EXAMPLE] guard cannot dodge or block: [EXAMPLE] you, [EXAMPLE] thug');
-    await panel(view(HIDDEN, 1));
-    expect(container.textContent).toBe('');
+    await setup(view(HIDDEN, 1));
+    expect(container.textContent).not.toContain('ambush');
   });
 });
 

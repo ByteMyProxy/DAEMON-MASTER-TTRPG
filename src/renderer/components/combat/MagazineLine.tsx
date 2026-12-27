@@ -14,6 +14,13 @@ type MagazineLineProps = {
 
 /** #785: what each weapon was last loaded with: an empty one does not say it any more. */
 const lastLoaded = new Map<string, string>();
+export const rememberLoaded = (weaponId: string, loaded: string | undefined): void => { if (loaded !== undefined) lastLoaded.set(weaponId, loaded); };
+
+/** What a Reload puts in: what was in it is loaded again (`wanted`); another kind only when the player says so. */
+export function loadChoice({ inventory_id, loaded, loads = [] }: Pick<InventoryWeaponStatus, 'inventory_id' | 'loaded' | 'loads'>, picked: string) {
+  const wanted = loaded ?? lastLoaded.get(inventory_id);
+  return { wanted, choice: loads.find((l) => l.name === picked) ?? loads.find((l) => l.name === wanted) ?? (wanted === undefined && loads.length === 1 ? loads[0] : undefined) };
+}
 
 /** #522: the magazine of an owned weapon and its Reload Action (Core PDF p.170-171), in the Attack form and on the Gear tab. The server decides. */
 export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = [], disabled = false }: MagazineLineProps) {
@@ -21,10 +28,8 @@ export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = []
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (loaded !== undefined) lastLoaded.set(weaponId, loaded); }, [weaponId, loaded]);
-  // What was in it is loaded again; another kind only when the player says so
-  const wanted = loaded ?? lastLoaded.get(weaponId);
-  const choice = loads.find((l) => l.name === picked) ?? loads.find((l) => l.name === wanted) ?? (wanted === undefined && loads.length === 1 ? loads[0] : undefined);
+  useEffect(() => { rememberLoaded(weaponId, loaded); }, [weaponId, loaded]);
+  const { wanted, choice } = loadChoice({ inventory_id: weaponId, loaded, loads }, picked);
   const nothingToDo = !choice || (rounds.count >= (rounds.size ?? 0) && choice.name === loaded);
 
   const change = async (itemId: string | null) => {

@@ -1,0 +1,89 @@
+/** #786: everything somebody can do besides an attack or a Grab, as cards. Pure; the server decides. */
+import type { ActionCard } from '@/components/combat/board/Chips';
+import { grappleActs } from '@/lib/grapple';
+import { speedwareReady } from '@shared/data/speedware';
+import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
+
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'defense';
+
+export interface MoreFacts {
+  encounter: EncounterView;
+  status: CombatStatus | null;
+  /** The character's weapons in hand; empty for anybody else. */
+  weapons: readonly InventoryWeaponStatus[];
+  /** The Special Moves the actor knows. */
+  moves: number;
+  /** A weapon in hand that can fire so, and why it cannot now; absent: none can. */
+  fire: Partial<Record<'suppressive' | 'shell', { name: string; problem?: string }>>;
+  /** Defenses of NET Architectures in play; `due`: one waits for its attack or still hurts somebody. */
+  defenses: { count: number; due: boolean };
+}
+
+/** Something on the ground, or in the hands of whoever took it. */
+export interface Fallen { key: string; name: string; takenBy?: string }
+
+const NPC_WEAPONS: readonly NpcWeaponKind[] = ['ranged', 'melee'];
+const npcWeaponName = (kind: NpcWeaponKind) => `${kind === 'ranged' ? 'Ranged' : 'Melee'} weapon`;
+
+/** What the actor lost hold of. `takenBy`: the name of whoever holds it now; it takes a Grab to get it back. */
+export function fallenItems(actor: CombatantView, { encounter, status }: Pick<MoreFacts, 'encounter' | 'status'>): Fallen[] {
+  const holder = (id: string | undefined) => encounter.combatants.find((c) => c.id === id && !c.defeated && !c.unconscious)?.name;
+  const rows = actor.kind === 'player'
+    ? (status?.inventory_character_id ? [...(status.weapons ?? []), ...(status.shields ?? [])] : []).filter((i) => i.dropped).map((i) => ({ key: i.inventory_id, name: i.name, taken_by: i.taken_by }))
+    : NPC_WEAPONS.filter((k) => actor.weapons?.[k].dropped).map((k) => ({ key: k, name: npcWeaponName(k), taken_by: actor.weapons![k].taken_by }));
+  return rows.map(({ key, name, taken_by }) => ({ key, name, takenBy: holder(taken_by) }));
+}
+
+/** The weapons in hand that are jammed. */
+export const jammedWeapons = (actor: CombatantView, weapons: readonly InventoryWeaponStatus[]): { key: string; name: string }[] => (actor.kind === 'player'
+  ? weapons.filter((w) => w.jammed).map((w) => ({ key: w.inventory_id, name: w.name }))
+  : NPC_WEAPONS.filter((k) => actor.weapons?.[k].jammed && !actor.weapons[k].dropped).map((k) => ({ key: k, name: npcWeaponName(k) })));
+
+/** The weapons that take a Reload: with a magazine, or a built-in gun that is empty. */
+export const reloadable = (weapons: readonly InventoryWeaponStatus[]): InventoryWeaponStatus[] =>
+  weapons.filter((w) => (w.rounds ? w.rounds.size !== null : w.empty === true));
+const canTake = (w: InventoryWeaponStatus) => (w.loads?.length ?? 0) > 0;
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The cards for this actor, always in the same order. One that never matters to them is left out; one that is not possible now says why. */
+export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] {
+  const { encounter, status, weapons } = facts;
+  const player = actor.kind === 'player';
+  const defense = actor.defense_spot !== null;
+  const rolled = encounter.round !== null;
+  const cards: ActionCard[] = [];
+  const add = (key: MoreKey, name: string, info: string, problem?: string) => { cards.push({ key, name, info, problem }); };
+
+  if (player ? (status?.shields?.length ?? 0) > 0 : actor.shield && !actor.shield.kind) {
+    const up = player ? status!.shields.find((s) => s.equipped) : actor.shield!.in_hand ? actor.shield! : undefined;
+    add('shield', 'Shield', up ? `In hand, HP ${up.current}/${up.max}` : 'Not in hand');
+  }
+  const guns = reloadable(weapons);
+  if (guns.length > 0) {
+    const [first] = guns;
+    const full = guns.every((w) => w.rounds && w.rounds.count >= (w.rounds.size ?? 0));
+    add('reload', 'Reload', guns.length > 1 ? count(guns.length, 'weapon', 'weapons') : first.rounds ? `${first.rounds.count}/${first.rounds.size} rounds` : 'Empty',
+      guns.some(canTake) ? (full ? 'Fully loaded' : undefined) : 'No ammunition for it');
+  }
+  if (facts.fire.suppressive) add('suppressive', 'Suppressive Fire', facts.fire.suppressive.name, facts.fire.suppressive.problem);
+  if (facts.fire.shell) add('shell', 'Shotgun shell', facts.fire.shell.name, facts.fire.shell.problem);
+  const hp = status?.hp;
+  const wounded = hp !== undefined && hp.current < hp.max;
+  if (!defense) add('first_aid', 'First aid', 'Stabilize', wounded ? undefined : player ? 'You are not wounded' : 'The player is not wounded');
+  const acts = grappleActs(actor).length;
+  if (!defense) add('grapple', 'Grapple', count(acts, 'choice', 'choices'), acts > 0 ? undefined : actor.grapple ? 'Held: Grab to break free' : 'Nobody grabbed');
+  if (facts.moves > 0) add('moves', 'Special Moves', count(facts.moves, 'move', 'moves'));
+  if (!defense) add('get_up', 'Get up', 'Prone', actor.prone ? undefined : 'Standing');
+  const fallen = fallenItems(actor, facts);
+  if (!defense) add('pick_up', 'Pick up', count(fallen.length, 'item', 'items'), fallen.length === 0 ? 'Nothing on the ground' : fallen.every((i) => i.takenBy) ? 'Taken: Grab it back' : undefined);
+  const jammed = jammedWeapons(actor, weapons);
+  if (!defense) add('jam', 'Clear jam', jammed.map((w) => w.name).join(', '), jammed.length > 0 ? undefined : 'Nothing jammed');
+  const burning = player ? status?.on_fire === true || actor.burning !== null : actor.burning !== null;
+  if (!defense) add('fire', 'Put out fire', actor.burning !== null ? `${actor.burning} HP each Turn` : 'Your cyberdeck', burning ? undefined : 'Not on fire');
+  const speed = player ? status?.speedware : null;
+  if (speed && speed.kind === 'activated') add('speedware', 'Speedware', `${speed.name}, +${speed.bonus}`, speedwareReady(speed) ? undefined : speed.active ? 'Active' : `Cooling down: ${speed.cooldown_hours} h`);
+  if (!defense) add('ambush', 'Ambush', 'Stealth against Perception', rolled ? 'Before Initiative only' : encounter.ambush ? 'Rolled already' : undefined);
+  if (facts.defenses.count > 0) add('defense', 'Defenses', `${facts.defenses.count} in play${facts.defenses.due ? ': see to them' : ''}`);
+  return cards;
+}

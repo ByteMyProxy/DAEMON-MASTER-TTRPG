@@ -4,7 +4,7 @@ import { apiClient } from '@/lib/api';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { useGmControlled } from '@/components/character/GmControl';
-import type { SpeedwareView } from '@shared/data/speedware';
+import { speedwareReady, type SpeedwareView } from '@shared/data/speedware';
 
 const hours = (n: number) => `${n} hour${n === 1 ? '' : 's'}`;
 
@@ -17,14 +17,14 @@ export function speedwareText(s: SpeedwareView): string {
   return s.cooldown_hours > 0 ? `${bonus}, cooling down for ${hours(s.cooldown_hours)}` : `${bonus} once activated`;
 }
 
-/** #548: the character's Speedware next to Roll Initiative. `rolled`: their Initiative of this fight is rolled already. */
-export function SpeedwareLine({ campaignId, rolled }: { campaignId: string; rolled: boolean }) {
+/** #548: the character's Speedware between fights; during one it is a card of "Your Action" (#786). */
+export function SpeedwareLine({ campaignId }: { campaignId: string }) {
   const speedware = useCombatStore((s) => (s.statusFor === campaignId ? s.status?.speedware : null));
   const gmControlled = useGmControlled(campaignId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!speedware) return null;
-  const ready = speedware.kind === 'activated' && !speedware.active && speedware.cooldown_hours === 0;
+  const ready = speedwareReady(speedware);
   const activate = async () => {
     setBusy(true);
     setError(null);
@@ -42,7 +42,6 @@ export function SpeedwareLine({ campaignId, rolled }: { campaignId: string; roll
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span>{speedwareText(speedware)}</span>
       {ready && <Button size="sm" variant="outline" disabled={busy || gmControlled} onClick={() => { void activate(); }}>Activate (Action)</Button>}
-      {ready && rolled && <span>It counts for Initiative rolls only, and yours is already rolled.</span>}
       {error && <span role="alert" className="text-danger">{error}</span>}
     </div>
   );

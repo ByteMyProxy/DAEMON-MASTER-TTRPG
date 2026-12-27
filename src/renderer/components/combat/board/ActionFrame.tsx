@@ -39,9 +39,9 @@ export const ActionBar = ({ children }: { children: ReactNode }) => <InSlot of="
 
 const who = (c: CombatantView) => `${c.name}${c.kind === 'player' ? ' (you)' : ''}`;
 
-/** Who acts, and at whom; `wide`: at everybody in an area instead. */
-export function PairFields({ live, attacker, targets, target, wide, setActor, setTarget }: {
-  live: readonly CombatantView[]; attacker?: CombatantView; targets: readonly CombatantView[]; target?: CombatantView; wide?: boolean;
+/** Who acts, and at whom; `instead`: what stands there when it is not one target ('' = nothing). */
+export function PairFields({ live, attacker, targets, target, instead, setActor, setTarget }: {
+  live: readonly CombatantView[]; attacker?: CombatantView; targets: readonly CombatantView[]; target?: CombatantView; instead?: string;
   setActor: (id: string) => void; setTarget: (id: string) => void;
 }) {
   return (
@@ -51,7 +51,7 @@ export function PairFields({ live, attacker, targets, target, wide, setActor, se
         <SelectTrigger aria-labelledby="attack-attacker-label" className="h-7 w-44 text-left"><SelectValue placeholder="Choose the attacker" /></SelectTrigger>
         <SelectContent>{live.map((c) => <SelectItem key={c.id} value={c.id}>{who(c)}</SelectItem>)}</SelectContent>
       </Select>
-      {wide ? <span>at everybody in the area</span> : (
+      {instead !== undefined ? <span>{instead}</span> : (
         <>
           <span id="attack-target-label">at</span>
           <Select value={target?.id ?? ''} onValueChange={setTarget}>

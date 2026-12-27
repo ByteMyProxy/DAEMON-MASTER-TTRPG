@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { conditionLine } from '@/lib/grapple';
 import { getWoundBadge } from '@/pages/combatHelpers';
@@ -21,7 +22,9 @@ const Fact = ({ label, value }: { label: string; value: string | number }) => (
 );
 
 /** #784: the line that is always in sight. */
-export function StatusBar({ campaignId, name, status, encounter }: { campaignId: string; name: string; status: CombatStatus | null; encounter: EncounterView | null }) {
+export function StatusBar({ campaignId, name, status, encounter, children }: {
+  campaignId: string; name: string; status: CombatStatus | null; encounter: EncounterView | null; /** More buttons, before End Turn. */ children?: ReactNode;
+}) {
   const nextTurn = useCombatStore((s) => s.nextTurn);
   const round = encounter?.round ?? null;
   const active = encounter?.combatants.find((c) => c.id === encounter.active_combatant_id);
@@ -50,6 +53,7 @@ export function StatusBar({ campaignId, name, status, encounter }: { campaignId:
       {injuries > 0 && <b className="text-danger">{injuries} Critical {injuries === 1 ? 'Injury' : 'Injuries'}</b>}
       <span className="ml-auto flex items-center gap-2">
         {(own || status) && <DetailsButton campaignId={campaignId} encounter={own ? encounter : null} id={own?.id ?? ''} title={name} status={status} variant="outline" aria-label={`Details of ${name} (you)`}>You</DetailsButton>}
+        {children}
         {encounter && (
           <Button variant="outline" className="border-primary text-neon-cyan" onClick={() => { void nextTurn(campaignId); }} disabled={round === null || blast}>End Turn</Button>
         )}

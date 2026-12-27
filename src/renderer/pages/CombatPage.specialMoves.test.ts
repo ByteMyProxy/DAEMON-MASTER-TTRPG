@@ -10,11 +10,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { SpecialMoves } from '@/components/combat/SpecialMoves';
+import { YourAction } from '@/components/combat/board/YourAction';
 import { formLevel, moveResultText, moveText } from '@/lib/specialMoves';
 import { LastResult } from '@/components/combat/board/LastResult';
 import { inFight, logText, resetBoard } from './__fixtures__/board';
-import { pickOption } from './__fixtures__/pickOption';
+import { goButton, pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
@@ -22,6 +22,7 @@ import { SYN_INJURIES_BODY, SYN_SPECIAL_MOVES } from '@shared/data/__fixtures__/
 import { ATTACK_ERRORS } from '@shared/combat/attackAction';
 import { GRAPPLE_ERRORS } from '@shared/combat/grapple';
 import { MOVE_ERRORS, type TurnLog } from '@shared/combat/specialMoves';
+import type { CyberpunkCharacter } from '@shared/types/character';
 import type { CombatResult, CombatantView, CombatStatus, EncounterView, SpecialMoveResult } from '@shared/types/combat';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,14 +47,19 @@ let container: HTMLElement;
 let root: Root;
 const onDone = vi.fn(async () => undefined);
 const click = (el: HTMLElement) => act(async () => { el.click(); });
-const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button:not([role="combobox"])')].find((b) => b.textContent?.startsWith(text));
 const box = (text: string) => [...container.querySelectorAll('label')].find((l) => l.textContent?.includes(text))?.querySelector('button') as HTMLButtonElement | undefined;
-const problem = () => container.querySelector('p[role="status"]')?.textContent;
+const problem = () => container.querySelector('#go-why')?.textContent;
+const moves = () => [...container.querySelectorAll('[aria-labelledby="more-action-label"] button')].find((b) => b.textContent?.startsWith('Special Moves'));
 const sheet = (skills: Record<string, number>, will = 6) =>
   api.get.mockResolvedValue({ character: { name: 'V', stats: { WILL: will }, skills: Object.entries(skills).map(([name, level]) => ({ name, level, stat: 'DEX' })) } });
 const panel = async (combatants: CombatantView[], round: number | null = null, s: CombatStatus = status) => {
   const encounter = { id: 'e', campaign_id: CAMPAIGN, round, active_combatant_id: null, turn_version: 0, order: [], combatants, blast: null } as unknown as EncounterView;
-  await act(async () => { root.render(inFight(createElement(SpecialMoves, { campaignId: CAMPAIGN, encounter, status: s, onDone }))); });
+  await act(async () => {
+    root.render(inFight(createElement(YourAction, {
+      campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter, setLastResult: () => undefined, onAttacked: onDone, status: s,
+    })));
+  });
+  if (moves()?.getAttribute('aria-pressed') === 'false') await pickOption(container, 'more-action-label', 'Special Moves');
 };
 
 beforeEach(() => {
@@ -76,22 +82,23 @@ afterEach(() => {
   resetBoard();
 });
 
-describe('the panel', () => {
-  it('shows nothing when nobody has one of the forms; Aikido has no move here', async () => {
+describe('the Special Moves card', () => {
+  it('is not there when nobody has one of the forms; Aikido has no move here', async () => {
     sheet({ 'Martial Arts (Aikido)': 5, Brawling: 6 });
     await panel([YOU, GUARD]);
-    expect(container.textContent).toBe('');
+    expect(moves()).toBeUndefined();
   });
 
   it('strikes at the head with the injury of the head', async () => {
     await panel([YOU, GUARD]);
-    await pickOption(container, 'move-move-label', 'Bone Breaking Strike');
+    await pickOption(container, 'more-move-label', 'Bone Breaking Strike');
     expect(container.textContent).toContain(row('bone_breaking').injury!);
     await click(box('At the head')!);
     expect(container.textContent).toContain('Cracked Skull');
     const strike = { attack: { hit: true, rollResult: 15, dv: 13, d10Roll: 5, stat: 6, skill: 4 }, aimed_injury: { name: 'Cracked Skull' }, special_move: 'bone_breaking' } as unknown as CombatResult;
     api.post.mockResolvedValue({ move: 'bone_breaking', attacker_id: 'you', target_id: 'guard', strike });
-    await click(button('Bone Breaking Strike (Action)')!);
+    expect(goButton(container).textContent).toBe('Bone Breaking Strike (Action)');
+    await click(goButton(container));
     expect(api.post.mock.calls[0]).toEqual(['/api/game/special-move', { campaign_id: CAMPAIGN, attacker_id: 'you', target_id: 'guard', move: 'bone_breaking', in_reach: true, head: true }]);
     expect(logText()).toContain('Critical Injury: Cracked Skull');
     expect(onDone).toHaveBeenCalled();
@@ -104,7 +111,7 @@ describe('the panel', () => {
   it('says what is missing: Initiative, the two hits, a second try, the STAT, the Action', async () => {
     await panel([YOU, GUARD]);
     expect(problem()).toBe(`${MOVE_ERRORS.NO_TURNS}.`);
-    expect(button('Armor Breaking')!.disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
     await panel([{ ...YOU, turn_log: log({ hits: [{ target: 'guard', kind: 'melee' }] }) }, GUARD], 1);
     expect(problem()).toBe(`${MOVE_ERRORS.COMBO}.`);
     const hits: TurnLog['hits'] = [{ target: 'guard', kind: 'melee' }, { target: 'guard', kind: 'martial_arts' }];
@@ -113,7 +120,7 @@ describe('the panel', () => {
     const spent = { round: 1, count: 1, more: false } as never;
     await panel([{ ...YOU, turn_log: log({ hits }), turn_action: spent }, GUARD], 1);
     expect(problem()).toBeUndefined(); // no Action
-    await pickOption(container, 'move-move-label', 'Bone Breaking Strike');
+    await pickOption(container, 'more-move-label', 'Bone Breaking Strike');
     expect(problem()).toBe(`${ATTACK_ERRORS.USED}.`);
   });
 
@@ -121,37 +128,38 @@ describe('the panel', () => {
     sheet({ 'Martial Arts (Taekwondo)': 3 }, 2);
     await panel([YOU, GUARD]);
     expect(problem()).toBe(`${MOVE_ERRORS.STAT}.`); // WILL 2
-    await pickOption(container, 'move-move-label', 'Flying Kick');
+    await pickOption(container, 'more-move-label', 'Flying Kick');
     expect(problem()).toBe(`${MOVE_ERRORS.NOT_MOVED}.`);
     await click(box('Moved at least')!);
     expect(problem()).toBeUndefined();
     await click(box('within reach')!);
-    expect(button('Flying Kick')!.disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
   });
 
   it('an NPC goes by its own row; the GM plays the player, an Unconscious one does nothing', async () => {
     sheet({});
+    useCombatStore.setState({ actorId: 'judoka' });
     const judoka = combatant('judoka', { skills: { 'Martial Arts (Judo)': 5 }, turn_log: log({ faced: { hit: false, dodged: ['you'] } }) });
     await panel([YOU, judoka], 1);
     expect(problem()).toBeUndefined();
-    expect(button('Counter Throw (Action)')!.disabled).toBe(false);
-    await click(button('Counter Throw')!);
+    expect(goButton(container).disabled).toBe(false);
+    await click(goButton(container));
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Stub');
     await panel([YOU, { ...judoka, unconscious: true }], 1);
-    expect(problem()).toBe(`${GRAPPLE_ERRORS.UNCONSCIOUS}.`);
+    expect(problem()).toBe(`${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.`);
   });
 
   it('holds the player back while the GM plays them', async () => {
     await panel([{ ...YOU, turn_log: log({ hits: [{ target: 'guard', kind: 'melee' }, { target: 'guard', kind: 'martial_arts' }] }) }, GUARD], 1, { ...status, gm_controlled: true } as CombatStatus);
-    expect(button('Armor Breaking')!.disabled).toBe(true);
+    expect(goButton(container).disabled).toBe(true);
   });
 
   it('a shield can go in the way of a strike only', async () => {
     await panel([YOU, { ...GUARD, shield: { name: '[EXAMPLE] Shield', current: 5, max: 5, in_hand: true } as never }]);
     expect(box('in the way')).toBeUndefined();
-    await pickOption(container, 'move-move-label', 'Bone Breaking Strike');
+    await pickOption(container, 'more-move-label', 'Bone Breaking Strike');
     await click(box('in the way')!);
-    await click(button('Bone Breaking Strike')!);
+    await click(goButton(container));
     expect(api.post.mock.calls[0][1]).toMatchObject({ interpose: true });
   });
 
@@ -159,7 +167,7 @@ describe('the panel', () => {
     act(() => { setCatalogSnapshot({}); useCatalogStore.setState({ snapshotVersion: 'none' } as never); });
     await panel([YOU, GUARD]);
     expect(container.textContent).toContain('Special Moves');
-    expect(button('Armor Breaking')).toBeUndefined();
+    expect(goButton(container).disabled).toBe(true);
     expect(container.textContent).not.toContain('within reach');
   });
 });

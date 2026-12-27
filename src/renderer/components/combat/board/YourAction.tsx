@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { leftOf, legacyCards, weaponCards, weaponKey } from '@/lib/actionCards';
+import { leftOf, legacyCards, weaponCards, weaponKey, weaponProblem } from '@/lib/actionCards';
 import { ambushStops, isUnseen } from '@/lib/ambush';
 import { apiClient } from '@/lib/api';
 import { areaOdds, attackOdds, statProblem, type Odds, type OwnFacts } from '@/lib/attackOdds';
@@ -26,6 +26,8 @@ import {
 import { humanShieldText } from '@/lib/grapple';
 import { luckChanged, luckToSpend, useLuckPoints, useLuckPoolOf } from '@/lib/luckPool';
 import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib/modifierForm';
+import { moreCards, type MoreKey } from '@/lib/moreActions';
+import { knownMoves } from '@/lib/specialMoves';
 import {
   AREA_LABELS, ATTACK_KIND_LABELS, againstText, aimEffect, aimText, aimedText, ammoText, attackBody, attackBonusLine, attackStatName, blastBody,
   bodyDamageDice, currentPair, defenseLogText, effectiveStatLine, heldItems, legacyWeaponFacts, npcAttackLine, npcWeaponFor, poolBreakdown, resistText,
@@ -35,6 +37,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
+import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
 import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { CLOSE_ERRORS, canHold, isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
@@ -56,6 +59,7 @@ import { ActionCards, Chips, type ActionCard } from './Chips';
 import { ActionBar, ActionFrame, ActionPair, ChanceLine, GoButton, LuckStepper, PairFields } from './ActionFrame';
 import { DistancePicker } from './DistancePicker';
 import { GrabAction, grabStops, type RollExtras } from './GrabAction';
+import { MoreAction, type MoreProps } from './MoreAction';
 
 // CyberpunkCharacter.weapons is (string | CharacterWeapon)[]
 const isCharacterWeapon = (w: string | CharacterWeapon): w is CharacterWeapon => typeof w === 'object' && w !== null && 'name' in w;
@@ -83,7 +87,7 @@ export interface YourActionProps {
   more?: ReactNode;
 }
 
-/** #785: the attack or Grab that is set up now, with its chance and the button that does it. The server rolls and decides. */
+/** #785, #786: the attack, Grab or other action that is set up now, with its chance and the button that does it. The server rolls and decides. */
 export function YourAction({ before, more, ...form }: YourActionProps) {
   const { campaignId, character, encounter } = form;
   return (
@@ -140,6 +144,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const [avoidOf, setAvoidOf] = useState<string | undefined>();
   const [droneArm, setDroneArm] = useState('');
   const [kind, setKind] = useState<AttackKind | 'grab' | ''>('');
+  /** #786: anything but an attack or a Grab; '' = one of those. */
+  const [more, setMore] = useState<MoreKey | ''>('');
   // Chosen ranged weapon skill: the player's when the weapon's skill is unknown (never guessed), an NPC's always
   const [chosenSkill, setChosenSkill] = useState('');
   const [damageText, setDamageText] = useState('');
@@ -154,11 +160,13 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const pickUpNpcWeapon = useCombatStore((s) => s.pickUpNpcWeapon);
   const setEquipped = useInventoryStore((s) => s.setEquipped);
   const defenses = useNetrunningStore((s) => s.defenses);
+  const showResult = useCombatStore((s) => s.setLastResult);
 
   const { live, attacker, targets, target } = currentPair(encounter, actorId, targetId, defenses);
   if (chosenFor !== attacker?.id) { // another attacker, maybe picked in another part of the board: their usual attack
     setChosenFor(attacker?.id);
     setKind('');
+    setMore('');
     setChosenSkill('');
     setDroneArm('');
     setAvoid(null);
@@ -305,7 +313,9 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
 
-  const stops = gmControlled ? `${CONTROL_ERRORS.GM}.` : !attacker ? 'Nobody can act.' : attacker.unconscious ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : '';
+  const gmPlays = gmControlled ? `${CONTROL_ERRORS.GM}.` : '';
+  const out = !attacker ? 'Nobody can act.' : attacker.unconscious ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : '';
+  const stops = gmPlays || out;
   const ambushed = ambushStops(encounter, attacker?.id, blast ? null : wide ? [...areaPick.hit] : target ? [target.id] : null); // #528
   /** The first reason why the button is off. */
   const why = stops || [
@@ -328,24 +338,27 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   ].find((r): r is string => typeof r === 'string' && r !== '') || '';
 
   // #468: the attacker's named terms (the server adds Aimed Shot itself and resolves condition values)
+  const ownRoll = isPlayerAttacker || more === 'ambush'; // in an ambush the character rolls too, whoever was chosen
   const extras: RollExtras = useMemo(() => {
     const built = buildRequestTerms(picker.selected, picker.manual);
-    const spend = isPlayerAttacker ? luckToSpend(luck, pool) : 0;
+    const spend = ownRoll ? luckToSpend(luck, pool) : 0;
     if (!built.ok) return { terms: [], resolved: [], spend, error: built.error };
     try {
       return { terms: built.terms, resolved: [...resolveSituational(built.terms, conditions), ...luckTerms(spend)], spend, error: '' };
     } catch { // the catalog changed under the form; the server says so
       return { terms: built.terms, resolved: luckTerms(spend), spend, error: '' };
     }
-  }, [picker, conditions, isPlayerAttacker, luck, pool]);
+  }, [picker, conditions, ownRoll, luck, pool]);
 
   // #582, #583: a drone or a fixed weapon attacks with its own weapons only
   const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.weapons !== undefined);
   const arm = drone && droneWeapon(drone, droneArm);
-  const grabbing = kind === 'grab' && attacker !== undefined;
+  const grabbing = more === '' && kind === 'grab' && attacker !== undefined;
+  const attacking = more === '' && !grabbing;
+  const everybody = drone ? arm?.area !== undefined : wide && !grabbing;
   const pairFields = (
     <ActionPair>
-      <PairFields live={live} attacker={attacker} targets={targets} target={target} wide={drone ? arm?.area !== undefined : wide && !grabbing} setActor={setActor} setTarget={setTarget} />
+      <PairFields live={live} attacker={attacker} targets={targets} target={target} instead={more !== '' ? (more === 'moves' ? undefined : '') : everybody ? 'at everybody in the area' : undefined} setActor={setActor} setTarget={setTarget} />
     </ActionPair>
   );
   if (drone && attacker) {
@@ -381,14 +394,49 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const onWeapon = isPlayerAttacker && hasWeapon && !(usesBody && !ways.includes(activeKind));
   const chooseCard = (key: string) => {
     setError(null);
+    setMore('');
     const weapon = weaponKeys.find((k) => weaponKey(k) === key);
     if (weapon === undefined) return setKind(key as AttackKind | 'grab');
     setKind('');
     if (weapon !== selectedKey) setChosenSkill('');
     setSelectedWeapon(weapon);
   };
-  const cardGroup = <ActionCards cards={cards} value={kind === 'grab' ? 'grab' : onWeapon ? weaponKey(selectedKey) : activeKind} onChange={chooseCard} />;
-  const luckStepper = isPlayerAttacker ? <LuckStepper pool={pool} points={luck} onChange={setLuck} disabled={loading} /> : null;
+  // #786: a weapon in hand that can fire so: the chosen one, else one that can do it now
+  const firing = (m: 'suppressive' | 'shell'): { key: string; name: string; problem?: string } | undefined => {
+    const named = namedWeapons(catalogWeapons, 'ranged').find((w) => w.name === npcWeapons.get(`${attacker?.id ?? ''}/ranged`));
+    const guns: { key: string; name: string; facts: Parameters<typeof fireModes>[0]; problem?: string }[] = !isPlayerAttacker
+      ? (named ? [{ key: named.name, name: named.name, facts: named.facts, problem: npcWeaponFor(attacker, 'ranged')?.jammed ? 'Jammed' : npcWeaponFor(attacker, 'ranged')?.dropped ? 'Not in the hand' : undefined }] : [])
+      : invChoices === null ? legacyChoices.map((w) => ({ key: w.name, name: w.name, facts: w.facts, problem: w.facts.damage_missing ? 'No damage' : undefined }))
+        : invChoices.map((w) => ({ key: w.inventory_id, name: w.name, facts: w, problem: weaponProblem(w) ?? ((m === 'suppressive' && burstProblem(w)) || undefined) }));
+    const able = guns.filter((w) => fireModes(w.facts).includes(m));
+    return able.find((w) => w.key === selectedKey && !w.problem) ?? able.find((w) => !w.problem) ?? able[0];
+  };
+  const [suppressor, shotgun] = [firing('suppressive'), firing('shell')];
+  const sheet = { character: own?.character ?? character, chips: own?.skillChips ?? [], status };
+  const inHand = isPlayerAttacker ? invChoices ?? [] : [];
+  const others: ActionCard[] = attacker ? moreCards(attacker, {
+    encounter, status, weapons: inHand, moves: knownMoves(attacker, sheet).length, fire: { suppressive: suppressor, shell: shotgun }, defenses: { count: defenses.length, due: defenses.some((d) => d.ready || d.on) },
+  }) : [];
+  if (more !== '' && !others.some((c) => c.key === more)) setMore(''); // done with it, e.g. the one gun it was for is loaded
+  const chooseMore = (key: string) => {
+    setError(null);
+    const gun = key === 'suppressive' ? suppressor : key === 'shell' ? shotgun : undefined;
+    if (!gun || !attacker) return setMore(key as MoreKey);
+    // Ways to fire that weapon: the attack is set up for it
+    setMore('');
+    setKind('ranged');
+    if (isPlayerAttacker && gun.key !== selectedKey) setChosenSkill('');
+    if (isPlayerAttacker) setSelectedWeapon(gun.key);
+    setFire({ of: `${attacker.id}/ranged/${gun.key}`, mode: key as FireMode });
+  };
+  const moreNow = more !== '' ? more : grabbing ? '' : suppress ? 'suppressive' : shells ? 'shell' : '';
+  const cardGroup = (
+    <div className="space-y-2">
+      <ActionCards cards={cards} value={more !== '' ? '' : kind === 'grab' ? 'grab' : onWeapon ? weaponKey(selectedKey) : activeKind} onChange={chooseCard} />
+      <ActionCards id="more-action-label" label="More actions" compact cards={others} value={moreNow} onChange={chooseMore} />
+    </div>
+  );
+  const luckStepper = ownRoll ? <LuckStepper pool={pool} points={luck} onChange={setLuck} disabled={loading} /> : null;
   const terms = picker.selected.length + (picker.manual.label.trim() !== '' || picker.manual.value.trim() !== '' ? 1 : 0);
   const modifierField = (
     <details className="text-xs">
@@ -401,6 +449,23 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     if (spend === 0) return;
     setLuck(0);
     luckChanged(campaignId);
+  };
+
+  const runMore: MoreProps['run'] = async (work, spend = 0) => {
+    setError(null);
+    setLoading(true);
+    try {
+      const { text, result } = await work();
+      showResult(result ?? null, text, campaignId, encounter.id);
+      if (more === 'moves' || more === 'ambush') setPicker(EMPTY_PICKER); // conditions belong to one roll
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed');
+    } finally {
+      const dive = useNetrunningStore.getState();
+      await Promise.all([onAttacked(), dive.state?.active ? dive.fetchState(campaignId) : undefined]).catch(() => undefined);
+      setLoading(false);
+      luckAsked(spend);
+    }
   };
 
   // #521: on the ground, for whatever is set up
@@ -553,14 +618,22 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   return (
     <>
       {pairFields}
-      {!grabbing && (
+      {attacking && (
         <ActionBar>
           <ChanceLine odds={odds} other={suppress ? { need: 'Each of them rolls', numbers: 'REF + Autofire against WILL + Concentration' } : undefined} />
           {luckStepper}
           <GoButton label={goLabel} why={stop} busy={loading} onClick={() => void handleAttack()} />
         </ActionBar>
       )}
-      <div className="grid items-start gap-3 @3xl:grid-cols-2">
+      {more !== '' && attacker ? (
+        <div data-more={more} className="min-h-28 space-y-3">
+          <MoreAction
+            key={more} which={more} campaignId={campaignId} encounter={encounter} status={status} sheet={sheet} actor={attacker} target={target} weapons={inHand} weaponId={selectedKey}
+            card={others.find((c) => c.key === more)} out={out} gm={gmPlays} used={actionNow(attacker.turn_action, encounter.round) !== null ? `${ATTACK_ERRORS.USED}.` : ''}
+            extras={extras} luck={luckStepper} busy={loading} run={runMore}
+          />
+        </div>
+      ) : <div className="grid items-start gap-3 @3xl:grid-cols-2">
         {grabbing ? reachField('The one to grab is within reach (2 m/yds)') : ranged && rows.length > 0 ? (
           <DistancePicker
             rows={rows} view={shot} choice={rangeChoice} lost={said && !reaches && shot.row !== undefined}
@@ -576,8 +649,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
             chips={ATTACK_AREAS.map((a) => ({ value: a, label: AREA_LABELS[a], sub: isAimed(a) ? '-8' : 'not aimed', off: aimOff(a) }))}
           />
         )}
-      </div>
-      {wide && !grabbing && (
+      </div>}
+      {wide && attacking && (
         <AreaTargets
           cover={blast} shield={!suppress}
           label={blast ? `In the blast: within the ${BLAST_AREA} by ${BLAST_AREA} m/yds around the aimed-at square` : suppress ? SUPPRESSION_LABEL : `In front, within ${SHELL.range} m/yds and in sight (DV ${SHELL.dv})`} targets={inArea} canDodge={canLeave} value={areaPick}
@@ -586,7 +659,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
         />
       )}
       {cardGroup}
-      {grabbing ? (
+      {more !== '' ? null : grabbing ? (
         <GrabAction
           campaignId={campaignId} encounter={encounter} status={status} facts={facts} attacker={attacker} target={target} stops={stops} inReach={inReach} extras={extras}
           luck={luckStepper} busy={loading} setBusy={setLoading} setError={setError} onDone={onAttacked} onRefused={luckAsked}
@@ -704,11 +777,11 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           )}
         </>
       )}
-      {groundRows}
-      {modifierField}
+      {more !== 'pick_up' && groundRows}
+      {(more === '' || more === 'moves' || more === 'ambush') && modifierField}
       {error && <p className="text-sm text-danger" role="alert">{error}</p>}
 
-      {!grabbing && (
+      {attacking && (
         <div className="space-y-1 text-xs text-muted-foreground">
           <p>
             Roll: {statName} {statValue ?? '—'} + {skillName || '—'} lv {level}{chip ? ` + ${chip.value} (Skill Chip)` : ''}. Damage: {shownDamage}

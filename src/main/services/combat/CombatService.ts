@@ -2779,10 +2779,11 @@ export class CombatService {
    * Stabilization (an Action): TECH + First Aid or Paramedic + 1d10 vs DV10/13/15 by Wound State. Success
    * marks the patient stabilized; from Mortally Wounded it heals to 1 HP (Unconscious for 1 minute,
    * stored while a fight is on, #526) and resets the running Death Save Penalty to Base (the injury penalties).
+   * `combatantId`: who does it, when they are in the fight (#786): it uses up their Action, and an NPC's own wounds and Grapple count.
    */
   async stabilize(
     campaignId: string,
-    opts: { skill: StabilizeSkill; skillLevel: number; actorTech?: number },
+    opts: { skill: StabilizeSkill; skillLevel: number; actorTech?: number; combatantId?: string },
     rng?: RngFn,
   ): Promise<StabilizeResult> {
     if (!STABILIZE_SKILLS.includes(opts.skill)) throw new ValidationError('Stabilization uses First Aid or Paramedic');
@@ -2804,7 +2805,9 @@ export class CombatService {
 
         const tech = this.actionTech(state, opts.actorTech);
         // #470: self-stabilization (no treater TECH) takes the patient's wound term
-        const terms = opts.actorTech === undefined ? buildAppliedModifiers('skill_check', { wound: ws, grappled: this.grappled(campaignId), ...this.ownGear(campaignId, opts.skill, opts.skillLevel) }, []) : [];
+        const aider = opts.combatantId === undefined ? undefined : this.encounters.takeAidAction(campaignId, opts.combatantId);
+        const terms = opts.actorTech === undefined ? buildAppliedModifiers('skill_check', { wound: ws, grappled: this.grappled(campaignId), ...this.ownGear(campaignId, opts.skill, opts.skillLevel) }, [])
+          : aider ? buildAppliedModifiers('skill_check', { combatant: aider, wound: viewWound(aider) }, []) : [];
         const modifier = sumModifiers(terms);
         const poolResult = rollPool(tech, opts.skillLevel, modifier, rng);
         const success = checkAgainstDV(poolResult.total, dv);

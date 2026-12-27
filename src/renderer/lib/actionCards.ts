@@ -19,7 +19,8 @@ export function roundsText(w: Pick<InventoryWeaponStatus, 'rounds' | 'arrows' | 
   return w.loaded !== undefined ? '1 round' : '';
 }
 
-const weaponProblem = (w: InventoryWeaponStatus): string | undefined =>
+/** Why this weapon cannot attack now. */
+export const weaponProblem = (w: InventoryWeaponStatus): string | undefined =>
   (w.damage_missing ? 'No damage' : w.jammed ? 'Jammed' : w.empty ? 'Empty' : w.arrows?.length === 0 ? 'No arrows' : w.hands_problem);
 
 type Actor = Pick<CombatantView, 'turn_action'>;

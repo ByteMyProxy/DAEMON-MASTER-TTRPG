@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #548: the Speedware line next to Roll Initiative, and its term in the tracker. Invented [EXAMPLE] data only.
+// #548: the Speedware line between fights and next to Roll Initiative, and its term in the tracker. Invented [EXAMPLE] data only.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -37,9 +37,9 @@ describe('speedwareText', () => {
 describe('SpeedwareLine', () => {
   let container: HTMLElement;
   let root: Root;
-  const show = (speedware: SpeedwareView | null, rolled = false) => act(async () => {
+  const show = (speedware: SpeedwareView | null) => act(async () => {
     useCombatStore.setState({ status: { speedware } as never, statusFor: 'c' });
-    root.render(createElement(SpeedwareLine, { campaignId: 'c', rolled }));
+    root.render(createElement(SpeedwareLine, { campaignId: 'c' }));
   });
   const button = () => container.querySelector('button');
   beforeEach(() => {
@@ -63,9 +63,6 @@ describe('SpeedwareLine', () => {
     expect(button()).toBeNull();
     await show(ready);
     expect(button()).not.toBeNull();
-    expect(container.textContent).not.toContain('already rolled');
-    await show(ready, true);
-    expect(container.textContent).toContain('already rolled');
     await act(async () => { useCombatStore.setState({ statusFor: 'other' }); });
     expect(container.textContent).toBe('');
   });
