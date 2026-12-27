@@ -11,7 +11,7 @@ import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { FireNotice } from './FireNotice';
-import { InitiativeTracker } from '@/pages/CombatPage';
+import { allDetails } from '@/pages/__fixtures__/board';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -67,10 +67,10 @@ describe('FireNotice', () => {
   });
 });
 
-describe('the tracker', () => {
+describe('the details of a combatant', () => {
   const show = (encounter: EncounterView) => act(async () => {
     useCombatStore.setState({ encounter });
-    root.render(createElement(InitiativeTracker, { ...useCombatStore.getState(), campaignId: CAMPAIGN, character: null, encounter }));
+    root.render(allDetails(CAMPAIGN, encounter));
   });
 
   it('has the Action for whoever burns, and shows a refusal', async () => {

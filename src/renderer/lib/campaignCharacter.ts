@@ -34,8 +34,22 @@ export async function timePassed(campaignId: string): Promise<void> {
   await refreshInventoryOf(useCombatStore.getState().status?.inventory_character_id);
 }
 
-/** Reads the character of one campaign; nothing on screen changes. */
-export async function readCampaignCharacter(campaignId: string): Promise<CampaignCharacter> {
+const asked = new Map<string, Promise<CampaignCharacter>>();
+
+/**
+ * Reads the character of one campaign; nothing on screen changes. Every form of the board asks after every change, all in
+ * the same moment: they share one request. A later call never joins an earlier request, which may be older than the change.
+ */
+export function readCampaignCharacter(campaignId: string): Promise<CampaignCharacter> {
+  const shared = asked.get(campaignId);
+  if (shared) return shared;
+  const answer = readNow(campaignId);
+  asked.set(campaignId, answer);
+  queueMicrotask(() => { asked.delete(campaignId); });
+  return answer;
+}
+
+async function readNow(campaignId: string): Promise<CampaignCharacter> {
   const a = await apiClient.get<{ character?: CyberpunkCharacter | null; campaign_character_id?: string | null; source_character_id?: string | null; skill_bonuses?: SkillBonusView[]; skill_chips?: SkillChipView[]; attack_bonuses?: AttackBonusView[] } | undefined>(
     `/api/game/character/${encodeURIComponent(campaignId)}`,
   );

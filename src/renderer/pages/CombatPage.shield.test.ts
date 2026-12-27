@@ -10,12 +10,13 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm, InitiativeTracker } from './CombatPage';
+import { AttackForm } from './CombatPage';
 import { ammoText, heldItems, shieldText } from './combatHelpers';
 import { AreaTargets } from '@/components/combat/AreaTargets';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { DefenseAttack } from '@/components/combat/DefenseAttack';
 import { areaTargetText, areaTargets, coverProblem, NOBODY, type AreaPick } from '@/lib/fireModes';
+import { allDetails, resetBoard, withResult } from './__fixtures__/board';
 import { pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
@@ -51,15 +52,15 @@ const attack = { hit: true, rollResult: 15, dv: 13, d10Roll: 7, stat: 6, skill: 
 
 let container: HTMLElement;
 let root: Root;
-const logged = vi.fn();
+const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
 const click = (el: HTMLElement) => act(async () => { el.click(); });
 const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith(text))!;
 /** The checkbox of the label that says this, or undefined. */
 const box = (text: string) => [...container.querySelectorAll('label')].find((l) => l.textContent?.includes(text))?.querySelector('button') as HTMLButtonElement | undefined;
 const render = (el: ReactElement) => act(async () => { root.render(el); });
-const form = (e: EncounterView) => render(createElement(AttackForm, {
+const form = (e: EncounterView) => render(withResult(CAMPAIGN, createElement(AttackForm, {
   campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status,
-}));
+})));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -74,11 +75,11 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  resetBoard();
   act(() => { root.unmount(); });
   container.remove();
   setCatalogSnapshot({});
   useCatalogStore.setState({ snapshotVersion: null });
-  useCombatStore.setState({ encounter: null });
 });
 
 const WAY = 'The target puts the shield in the way';
@@ -186,21 +187,18 @@ describe('a Defense', () => {
   });
 });
 
-describe('the tracker', () => {
-  const tracker = (...rows: CombatantView[]) => render(createElement(InitiativeTracker, {
-    campaignId: CAMPAIGN, character: null, encounter: view(...rows), rollInitiative: vi.fn(), addNpc: vi.fn(), removeNpc: vi.fn(), damageNpc: vi.fn(), healNpc: vi.fn(),
-    patchCombatant: vi.fn(), addLogEntry: vi.fn(), nextTurn: vi.fn(), startCombat: vi.fn(), endCombat: vi.fn(),
-  }));
+describe('the details of a combatant', () => {
+  const details = (...rows: CombatantView[]) => render(allDetails(CAMPAIGN, view(...rows)));
 
   it('shows who is behind a shield, and an NPC drops it or takes it up; a refusal is shown', async () => {
-    await tracker({ ...YOU, shield: held({ name: '[EXAMPLE] Lid' }) }, GUARD);
+    await details({ ...YOU, shield: held({ name: '[EXAMPLE] Lid' }) }, GUARD);
     expect(container.textContent).toContain('[EXAMPLE] Lid HP 8/10 in hand: in cover');
     expect(container.querySelectorAll('[aria-label$="the shield"]')).toHaveLength(1); // the player's is an item
     api.get.mockResolvedValue({ encounter: null });
     await click(button('Drop (Action)'));
     expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/guard/shield`, { in_hand: false });
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Stub');
-    await tracker(YOU, { ...GUARD, shield: held({ in_hand: false }) });
+    await details(YOU, { ...GUARD, shield: held({ in_hand: false }) });
     expect(button('Take in hand (Action)')).toBeDefined();
   });
 });

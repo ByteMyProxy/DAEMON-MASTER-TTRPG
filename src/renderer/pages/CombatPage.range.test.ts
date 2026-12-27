@@ -12,8 +12,10 @@ import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { AttackForm } from './CombatPage';
+import { resetBoard, withResult } from './__fixtures__/board';
 import { pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
+import { useCombatStore } from '@/state/combatStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL, atDv } from '@shared/data/__fixtures__/syntheticCatalog';
 import { ATTACK_ERRORS } from '@shared/combat/attackAction';
@@ -45,14 +47,14 @@ const status = (over: object = {}) => ({
 describe('AttackForm and the range table (#519)', () => {
   let container: HTMLElement;
   let root: Root;
-  const logged = vi.fn();
+  const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
   const attack = () => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Attack ('))!;
   const click = () => act(async () => { attack().click(); });
   const pick = (label: string, option: string) => pickOption(container, `attack-${label}-label`, option);
   const show = (e: EncounterView, s: CombatStatus | null = status()) => act(async () => {
-    root.render(createElement(AttackForm, {
+    root.render(withResult(CAMPAIGN, createElement(AttackForm, {
       campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status: s,
-    }));
+    })));
   });
   const catalog = (rows: object) => act(() => {
     setCatalogSnapshot(rows as never);
@@ -68,6 +70,7 @@ describe('AttackForm and the range table (#519)', () => {
     catalog({ weapons: [{ ...SYN_WEAPON_PISTOL }], 'range-table': SYN_RANGE_TABLE });
   });
   afterEach(() => {
+    resetBoard();
     act(() => { root.unmount(); });
     container.remove();
     setCatalogSnapshot({});

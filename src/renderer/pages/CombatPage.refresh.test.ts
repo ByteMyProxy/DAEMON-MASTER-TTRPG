@@ -103,8 +103,8 @@ describe('CombatPage status refresh (#495)', () => {
       useCombatStore.getState().addLogEntry('late line', A);
       useCombatStore.getState().setLastResult({} as never, 'late result', A);
     });
-    expect(useCombatStore.getState()).toMatchObject({ combatLog: [], lastResult: null });
+    expect(useCombatStore.getState()).toMatchObject({ combatLog: [], last: null });
     act(() => { useCombatStore.getState().addLogEntry('own line', B); });
-    expect(useCombatStore.getState().combatLog).toEqual(['own line']);
+    expect(useCombatStore.getState().combatLog.map((l) => l.text)).toEqual(['own line']);
   });
 });

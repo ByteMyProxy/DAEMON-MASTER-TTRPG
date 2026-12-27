@@ -16,6 +16,7 @@ import { shieldUp } from '@shared/combat/shield';
 import { shieldProblem } from '@shared/combat/grapple';
 import { ambushStops } from '@/lib/ambush';
 import { areaLogText, areaTargets, coverProblem, NOBODY, type AreaPick } from '@/lib/fireModes';
+import { hitDamageText } from '@/lib/combatLog';
 import { humanShieldText } from '@/lib/grapple';
 import { InTheWay } from './InTheWay';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
@@ -23,29 +24,27 @@ import type { AreaAttackResult, CombatResult, CombatantView } from '@shared/type
 import type { DefenseView, DefenseWeaponView } from '@shared/types/netrun';
 import { useGmControlled } from '@/components/character/GmControl';
 import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
-import { AreaAttackOutcome } from './AreaAttackOutcome';
 import { AreaTargets } from './AreaTargets';
-import { AttackOutcome } from './AttackOutcome';
 
 const weaponLabel = (w: DefenseWeaponView): string => (w.problem ? `${w.name} (${w.problem})` : w.ammo === undefined ? w.name : `${w.name} (${w.ammo} left)`);
 
 /** The Attack form of a drone or a fixed weapon (#582, #583, Core PDF p.214-215): its own weapons, and only while an attack is due. The server rolls with the Combat Number or the character's Skills. */
 export function DefenseAttack({ campaignId, drone, attacker, targets, attackerField, setLastResult, onAttacked }: {
   campaignId: string; drone: DefenseView; attacker: CombatantView; targets: CombatantView[]; attackerField: ReactNode;
-  setLastResult: (result: CombatResult | AreaAttackResult, logEntry: string, campaignId: string) => void; onAttacked: () => Promise<void>;
+  setLastResult: (result: CombatResult | AreaAttackResult, logEntry: string, campaignId: string, fight?: string) => void; onAttacked: () => Promise<void>;
 }) {
   const defenses = useNetrunningStore((s) => s.defenses);
   const attack = useNetrunningStore((s) => s.defenseAttack);
   const encounter = useCombatStore((s) => s.encounter);
   const [weaponName, setWeaponName] = useState('');
-  const [targetId, setTargetId] = useState('');
+  const targetId = useCombatStore((s) => s.targetId);
+  const setTarget = useCombatStore((s) => s.setTarget);
   const [dv, setDv] = useState('');
   const [avoid, setAvoid] = useState<{ of?: string; how: 'dodge' | 'shield' } | null>(null); // #525: one or the other, and only of the target it was chosen for
   const [aimedAt, setLocation] = useState<'head' | 'body'>('body');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<CombatResult | AreaAttackResult | null>(null);
   const [area, setArea] = useState<{ of?: string; pick: AreaPick }>({ pick: NOBODY });
 
   const weapons = drone.weapons ?? [];
@@ -87,17 +86,16 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
         combatant_id: attacker.id, ...(areaAttack ? { targets: hit } : { target_id: target!.id }), weapon: weapon.name, location, ...(needsDv ? { dv: n } : {}),
         ...(canDodge ? { dodge } : {}), ...(interpose ? { interpose } : {}), ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
       });
-      setResult(done);
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
       setLocation('body');
       if ('area' in done) {
         setArea({ pick: NOBODY });
-        setLastResult(done, areaLogText(attacker.name, weapon.name, done), campaignId);
+        setLastResult(done, areaLogText(attacker.name, weapon.name, done), campaignId, encounter?.id);
         await onAttacked();
         return;
       }
-      const also = [defenseLogText(done), shieldText(done.shield), humanShieldText(done.human_shield), resistText(done), aimedText(done)].filter(Boolean).join('; ');
-      setLastResult(done, `${attacker.name.slice(0, 100)} → ${target!.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} vs ${done.attack.dv})${also ? `; ${also}` : ''}`, campaignId);
+      const also = [defenseLogText(done), hitDamageText(done), shieldText(done.shield), humanShieldText(done.human_shield), resistText(done), aimedText(done)].filter(Boolean).join('; ');
+      setLastResult(done, `${attacker.name.slice(0, 100)} → ${target!.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} vs ${done.attack.dv})${also ? `; ${also}` : ''}`, campaignId, encounter?.id);
       await onAttacked();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Attack failed');
@@ -115,7 +113,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
           {attackerField}
           {!areaAttack && <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="drone-target-label">Target</label>
-            <Select value={target?.id ?? ''} onValueChange={(v) => { setTargetId(v); setAvoid(null); }}>
+            <Select value={target?.id ?? ''} onValueChange={(v) => { setTarget(v); setAvoid(null); }}>
               <SelectTrigger aria-labelledby="drone-target-label"><SelectValue placeholder="No target" /></SelectTrigger>
               <SelectContent>
                 {targets.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}{c.kind === 'player' ? ' (you)' : ''}</SelectItem>)}
@@ -173,7 +171,6 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
         {(why ?? areaProblem) && <p className="text-xs text-warning" role="status">{why ?? areaProblem}</p>}
         {error && <p className="text-danger text-sm" role="alert">{error}</p>}
         <Button onClick={() => void strike()} disabled={busy || why !== null || areaProblem !== null || (!areaAttack && !target)} className="w-full">{busy ? 'Rolling…' : 'Attack'}</Button>
-        {result && ('area' in result ? <AreaAttackOutcome result={result} /> : <AttackOutcome result={result} />)}
       </CardContent>
     </Card>
   );

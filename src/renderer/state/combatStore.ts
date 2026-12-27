@@ -6,6 +6,7 @@ import type {
   TreatInjuryResult, RestResult, StabilizeResult, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
 import { conditionLine } from '@/lib/grapple';
+import { KEY as LOG_KEY, LOG_MAX, readLog, resultTag, writeLog, type LogLine } from '@/lib/combatLog';
 import { initiativeRef } from '@shared/combat/rules';
 import { timedPenaltyLines } from '@shared/combat/timedPenalties';
 import { TURN_ERRORS } from '@shared/combat/combatants';
@@ -148,12 +149,20 @@ const combatantPath = (campaignId: string, id: string) =>
   `${encounterPath(campaignId)}/combatants/${encodeURIComponent(id)}`;
 const errorText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
+export interface LastResult { result: CombatActionResult | null; text: string; old: boolean }
+
 interface CombatState {
   status: CombatStatus | null;
   /** The campaign `status` was read for: another campaign's status is never kept on screen. */
   statusFor: string | null;
-  lastResult: CombatActionResult | null;
-  combatLog: string[]; // capped at 5
+  /** #784: the last thing somebody did. `result` is null when its text says it all; `old`: the next one is being set up, or the Turn moved on. */
+  last: LastResult | null;
+  /** #784: the whole fight, newest first, at most LOG_MAX lines; kept in the browser for `logFor`. */
+  combatLog: LogLine[];
+  logFor: string | null;
+  /** #784: who acts and at whom, for every panel of the board; '' = the usual one (`currentPair`). */
+  actorId: string;
+  targetId: string;
   /** The campaign's active server encounter (#272), or null. */
   encounter: EncounterView | null;
   combatants: NpcCombatant[]; // NPC rows of `encounter` only
@@ -164,8 +173,12 @@ interface CombatState {
   /** Reads what a check or a change can have moved: the character's combat status and the encounter. */
   refreshFight: (campaignId: string) => Promise<void>;
   /** With the campaign it belongs to, a result or a line that comes after the player left that campaign is dropped. */
-  setLastResult: (result: CombatActionResult, logEntry: string, campaignId?: string) => void;
-  addLogEntry: (entry: string, campaignId?: string) => void;
+  setLastResult: (result: CombatActionResult | null, logEntry: string, campaignId?: string, fight?: string) => void;
+  /** `fight`: the encounter it happened in; an answer that comes after the next one began is dropped. */
+  addLogEntry: (entry: string, campaignId?: string, tag?: string, fight?: string | null) => void;
+  markLastOld: () => void;
+  setActor: (id: string) => void;
+  setTarget: (id: string) => void;
   /** Replace the encounter view (the turn state is the server's, #469). */
   applyEncounter: (view: EncounterView | null) => void;
   fetchEncounter: (campaignId: string) => Promise<void>;
@@ -176,8 +189,9 @@ interface CombatState {
   addNpc: (campaignId: string, input: NewNpcInput) => Promise<boolean>;
   /** Roll Initiative on the server for every unrolled row; `modifiers` apply to the player's roll only. */
   rollInitiative: (campaignId: string, modifiers?: RequestTerm[], luck?: number) => Promise<void>;
-  patchCombatant: (campaignId: string, id: string, patch: CombatantPatch) => Promise<void>;
-  removeNpc: (campaignId: string, id: string) => Promise<void>;
+  /** False when it was refused (`error` says why). */
+  patchCombatant: (campaignId: string, id: string, patch: CombatantPatch) => Promise<boolean>;
+  removeNpc: (campaignId: string, id: string) => Promise<boolean>;
   /** #649: clear the jam of an NPC's weapon, then re-read the encounter. Rejects on a refusal (the caller shows it). */
   clearNpcJam: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
   pickUpNpcWeapon: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
@@ -195,7 +209,7 @@ interface CombatState {
    */
   damageNpc: (campaignId: string, id: string, hit: NpcDamageInput) => Promise<CombatResult>;
   /** PATCH `hp_current` up by `amount`, clamped to max. */
-  healNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
+  healNpc: (campaignId: string, id: string, amount: number) => Promise<boolean>;
   /**
    * End the active turn: compare-and-swap on the stored view's active id and version. A 409 TURN_CHANGED (another
    * tab or the GM moved on) re-fetches silently; any other error sets `error`.
@@ -222,11 +236,24 @@ export const useCombatStore = create<CombatState>((set, get) => {
     if (!isOtherCampaign(campaignId)) set({ error: errorText(err, fallback) });
   };
 
+  /** The answer belongs to a campaign or a fight that is no longer on the board. */
+  const gone = (campaignId?: string, fight?: string | null) => (
+    (campaignId !== undefined && isOtherCampaign(campaignId)) || (!!fight && get().logFor !== fight));
+
+  const clearLog = () => {
+    const { logFor } = get();
+    if (logFor !== null) writeLog(logFor, []);
+    set({ combatLog: [], logFor: null, last: null });
+  };
+
   return {
   status: null,
   statusFor: null,
-  lastResult: null,
+  last: null,
   combatLog: [],
+  logFor: null,
+  actorId: '',
+  targetId: '',
   encounter: null,
   combatants: [],
   loading: false,
@@ -254,17 +281,33 @@ export const useCombatStore = create<CombatState>((set, get) => {
     await Promise.all([get().fetchStatus(campaignId), get().fetchEncounter(campaignId)]);
   },
 
-  setLastResult: (result, logEntry, campaignId) => {
-    if (campaignId !== undefined && isOtherCampaign(campaignId)) return;
-    set((s) => ({ lastResult: result, combatLog: [logEntry, ...s.combatLog].slice(0, 5) }));
+  setLastResult: (result, logEntry, campaignId, fight) => {
+    if (gone(campaignId, fight)) return;
+    set({ last: { result, text: logEntry, old: false } });
+    get().addLogEntry(logEntry, campaignId, resultTag(result), fight);
   },
 
-  addLogEntry: (entry, campaignId) => {
-    if (campaignId !== undefined && isOtherCampaign(campaignId)) return;
-    set((s) => ({ combatLog: [entry, ...s.combatLog].slice(0, 5) }));
+  addLogEntry: (text, campaignId, tag, fight) => {
+    if (gone(campaignId, fight)) return;
+    const { combatLog, encounter, logFor } = get();
+    const lines = [{ text, round: encounter?.round ?? null, ...(tag ? { tag } : {}) }, ...combatLog].slice(0, LOG_MAX);
+    set({ combatLog: lines });
+    if (logFor !== null) writeLog(logFor, lines);
   },
 
-  applyEncounter: (view) => set({ encounter: view, combatants: npcCombatantsFromView(view) }),
+  markLastOld: () => { if (get().last?.old === false) set((s) => ({ last: s.last && { ...s.last, old: true } })); },
+  setActor: (id) => { get().markLastOld(); set({ actorId: id, targetId: '' }); },
+  setTarget: (id) => { get().markLastOld(); set({ targetId: id }); },
+
+  applyEncounter: (view) => {
+    const { encounter: before, logFor, combatLog } = get();
+    if (before && (view?.id !== before.id || view.round !== before.round || view.active_combatant_id !== before.active_combatant_id)) get().markLastOld();
+    set({ encounter: view, combatants: npcCombatantsFromView(view) });
+    if (view && view.id !== logFor) {
+      // Another fight has another log; lines from just before this one was read stay on top of what is kept of it
+      set({ logFor: view.id, combatLog: [...(logFor === null ? combatLog : []), ...readLog(view.id)].slice(0, LOG_MAX), actorId: '', targetId: '' });
+    }
+  },
 
   fetchEncounter: async (campaignId) => {
     try {
@@ -327,21 +370,27 @@ export const useCombatStore = create<CombatState>((set, get) => {
   },
 
   patchCombatant: async (campaignId, id, patch) => {
+    let done = true;
     try {
       await apiClient.patch(combatantPath(campaignId, id), patch);
     } catch (err) {
       fail(campaignId, err, 'Failed to update the combatant');
+      done = false;
     }
     await get().fetchEncounter(campaignId);
+    return done;
   },
 
   removeNpc: async (campaignId, id) => {
+    let done = true;
     try {
       await apiClient.delete(combatantPath(campaignId, id));
     } catch (err) {
       fail(campaignId, err, 'Failed to remove the NPC');
+      done = false;
     }
     await get().fetchEncounter(campaignId);
+    return done;
   },
 
   clearNpcJam: async (campaignId, id, kind) => {
@@ -404,8 +453,8 @@ export const useCombatStore = create<CombatState>((set, get) => {
 
   healNpc: async (campaignId, id, amount) => {
     const c = get().combatants.find((n) => n.id === id);
-    if (!c) return;
-    await get().patchCombatant(campaignId, id, { hp_current: Math.max(0, Math.min(c.hp.max, c.hp.current + amount)) });
+    if (!c) return false;
+    return get().patchCombatant(campaignId, id, { hp_current: Math.max(0, Math.min(c.hp.max, c.hp.current + amount)) });
   },
 
   nextTurn: async (campaignId) => {
@@ -433,13 +482,13 @@ export const useCombatStore = create<CombatState>((set, get) => {
       // the end failed (`error` set): keep the current encounter; or the player left: touch nothing of the other campaign
       if (get().encounter || isOtherCampaign(campaignId)) return;
     }
-    set({ combatLog: [] });
+    clearLog();
     await get().startEncounter(campaignId);
   },
   endCombat: async (campaignId) => {
     await get().endEncounter(campaignId);
     if (get().encounter || isOtherCampaign(campaignId)) return;
-    set({ combatLog: [] });
+    clearLog();
   },
   clearError: () => set({ error: null }),
   };
@@ -450,8 +499,16 @@ export function runnerWaits({ encounter: e }: { encounter: EncounterView | null 
   return !!e && e.round !== null && e.combatants.find((c) => c.id === e.active_combatant_id)?.kind !== 'player';
 }
 
+// Another tab wrote a line of the same fight: take it over, or this one's next line would write over it
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    const { logFor } = useCombatStore.getState();
+    if (e.key === LOG_KEY && logFor !== null) useCombatStore.setState({ combatLog: readLog(logFor) });
+  });
+}
+
 onCampaignChange(() => {
   useCombatStore.setState({
-    status: null, statusFor: null, lastResult: null, combatLog: [], encounter: null, combatants: [], loading: false, error: null,
+    status: null, statusFor: null, last: null, combatLog: [], logFor: null, actorId: '', targetId: '', encounter: null, combatants: [], loading: false, error: null,
   });
 });

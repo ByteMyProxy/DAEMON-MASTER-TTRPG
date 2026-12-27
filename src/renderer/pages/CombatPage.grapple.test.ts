@@ -10,12 +10,13 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm, InitiativeTracker, SupportActionsPanel } from './CombatPage';
+import { AttackForm, SupportActionsPanel } from './CombatPage';
 import { ammoText, heldItems } from './combatHelpers';
 import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { GrapplePanel } from '@/components/combat/GrapplePanel';
 import { areaTargetText } from '@/lib/fireModes';
 import { actText, conditionLine, grabGoals, grabItems, grabText, humanShieldText } from '@/lib/grapple';
+import { allDetails, logText, resetBoard, withResult } from './__fixtures__/board';
 import { pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
@@ -57,17 +58,17 @@ const took: HumanShieldHit = { id: 'thug', name: '[EXAMPLE] thug', hp_before: 20
 
 let container: HTMLElement;
 let root: Root;
-const logged = vi.fn();
+const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
 const onDone = vi.fn(async () => undefined);
 const click = (el: HTMLElement) => act(async () => { el.click(); });
 const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith(text))!;
 const box = (text: string) => [...container.querySelectorAll('label')].find((l) => l.textContent?.includes(text))?.querySelector('button') as HTMLButtonElement | undefined;
 const render = (el: ReactElement) => act(async () => { root.render(el); });
 const panel = (combatants: CombatantView[], more: Partial<EncounterView> = {}, s: CombatStatus = status) =>
-  render(createElement(GrapplePanel, { campaignId: CAMPAIGN, encounter: view(combatants, more), status: s, onDone }));
-const form = (...combatants: CombatantView[]) => render(createElement(AttackForm, {
+  render(withResult(CAMPAIGN, createElement(GrapplePanel, { campaignId: CAMPAIGN, encounter: view(combatants, more), status: s, onDone })));
+const form = (...combatants: CombatantView[]) => render(withResult(CAMPAIGN, createElement(AttackForm, {
   campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: view(combatants), setLastResult: logged, onAttacked: async () => undefined, status: { ...status, inventory_character_id: 'c' },
-}));
+})));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -83,11 +84,11 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  resetBoard();
   act(() => { root.unmount(); });
   container.remove();
   setCatalogSnapshot({});
   useCatalogStore.setState({ snapshotVersion: null });
-  useCombatStore.setState({ encounter: null });
 });
 
 describe('the panel', () => {
@@ -97,7 +98,7 @@ describe('the panel', () => {
     await click(button('Grab (Action)'));
     expect(api.post.mock.calls[0]).toEqual(['/api/game/grab', { campaign_id: CAMPAIGN, attacker_id: 'you', target_id: 'guard', goal: 'hold', in_reach: true }]);
     expect(container.textContent).toContain('[EXAMPLE] you holds [EXAMPLE] guard (1d10(5) + 6 + 4 = 15 vs 1d10(5) + 6 + 4 = 12)');
-    expect(useCombatStore.getState().combatLog[0]).toContain('Grab, [EXAMPLE] you');
+    expect(logText()).toContain('Grab, [EXAMPLE] you');
     expect(onDone).toHaveBeenCalled();
   });
 
@@ -177,12 +178,9 @@ describe('what a Grab can be for', () => {
   });
 });
 
-describe('the tracker', () => {
+describe('the details of a combatant', () => {
   it('shows who holds whom, and the GM sets Prone and Unconscious', async () => {
-    await render(createElement(InitiativeTracker, {
-      campaignId: CAMPAIGN, character: null, encounter: view([{ ...YOU, shield: PERSON, grapple: holding('thug', true) }, { ...THUG, prone: true, grapple: heldBy('you', true), can_move: false }]),
-      rollInitiative: vi.fn(), addNpc: vi.fn(), removeNpc: vi.fn(), damageNpc: vi.fn(), healNpc: vi.fn(), patchCombatant: vi.fn(), addLogEntry: vi.fn(), nextTurn: vi.fn(), startCombat: vi.fn(), endCombat: vi.fn(),
-    }));
+    await render(allDetails(CAMPAIGN, view([{ ...YOU, shield: PERSON, grapple: holding('thug', true) }, { ...THUG, prone: true, grapple: heldBy('you', true), can_move: false }])));
     expect(container.textContent).toContain('Holds as a Human Shield: [EXAMPLE] thug');
     expect(container.textContent).toContain('Human Shield of [EXAMPLE] you · Prone · cannot move');
     expect(container.textContent).not.toContain('HP 0/0'); // no shield with HP

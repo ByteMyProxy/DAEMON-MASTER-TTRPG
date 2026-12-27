@@ -535,7 +535,7 @@ useCombatStore.subscribe((now, before) => {
   // #579: the HP of an enemy Netrunner, and whether they are defeated, are their combatant's
   const linked = new Set(useNetrunningStore.getState().state?.netrunners?.flatMap((r) => r.combatant?.id ?? []));
   const enemies = (s: typeof now) => (linked.size === 0 ? '' : JSON.stringify([s.encounter?.id, s.encounter?.combatants.filter((c) => linked.has(c.id)).map((c) => [c.id, c.hp?.current, c.defeated])]));
-  if (!turnMoved && now.lastResult === before.lastResult && (now.encounter === before.encounter || enemies(now) === enemies(before))) return;
+  if (!turnMoved && now.last?.result === before.last?.result && (now.encounter === before.encounter || enemies(now) === enemies(before))) return;
   void useNetrunningStore.getState().fetchState(campaignId);
   if (turnMoved) refreshPlayerHp(campaignId);
 });

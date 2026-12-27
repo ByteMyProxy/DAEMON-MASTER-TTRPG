@@ -19,4 +19,16 @@ describe('theme colors', () => {
     expect(used.size).toBeGreaterThan(20);
     expect([...used].filter(([name]) => !defined.has(name))).toEqual([]);
   });
+
+  // #784: `--color-x: var(--color-y)` is worked out where it is defined, so a part of the app with its own colors has to name the alias too
+  it('the board names every color whose base it changes, and no unknown one', () => {
+    const css = readFileSync(path.join(ROOT, 'index.css'), 'utf8');
+    const block = /^\.combat-board \{([^}]*)\}/m.exec(css)![1];
+    const own = new Set([...block.matchAll(/--color-([a-z-]+):/g)].map((m) => m[1]));
+    const theme = css.replace(block, '');
+    const themed = new Set([...theme.matchAll(/--color-([a-z-]+):/g)].map((m) => m[1]));
+    expect([...own].filter((name) => !themed.has(name))).toEqual([]);
+    const aliases = [...theme.matchAll(/--color-([a-z-]+):\s*var\(--color-([a-z-]+)\)/g)];
+    expect(aliases.filter(([, name, base]) => own.has(base) && !own.has(name)).map(([, name]) => name)).toEqual([]);
+  });
 });

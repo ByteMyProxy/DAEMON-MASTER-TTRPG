@@ -1,10 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useCombatStore, queueRows } from '@/state/combatStore';
-import type { CombatActionResult, CombatantPatch, NewNpcInput, NpcDamageInput } from '@/state/combatStore';
+import { useEffect, useMemo, useState, type SyntheticEvent } from 'react';
+import { useCombatStore } from '@/state/combatStore';
+import type { CombatActionResult } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
-import { iceQueue, unrolledRunners } from '@shared/netrunning/rules';
-import { isRunnerId } from '@shared/types/netrun';
-import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { timePassed, useCampaignCharacter } from '@/lib/campaignCharacter';
 import { repairDoneText } from '@/lib/repairText';
@@ -13,16 +10,11 @@ import { MagazineLine } from '@/components/combat/MagazineLine';
 import { LoadGun } from '@/components/combat/LoadGun';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle,
-  DialogTrigger, DialogFooter,
-} from '@/components/ui/dialog';
 import { getCriticalInjuries, getRangeTables, getWeapons } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
@@ -30,16 +22,11 @@ import { GmControlNotice, useGmControlled } from '@/components/character/GmContr
 import { FireNotice } from '@/components/netrunning/FireNotice';
 import { RangePicker } from '@/components/combat/RangePicker';
 import { AreaTargets } from '@/components/combat/AreaTargets';
-import { AreaAttackOutcome } from '@/components/combat/AreaAttackOutcome';
 import { PlaceBlast } from '@/components/combat/PlaceBlast';
-import { SuppressionOutcome } from '@/components/combat/SuppressionOutcome';
-import { COVER_TEXT, FIRE_LABELS, NOBODY, SUPPRESSION_LABEL, areaLogText, areaTargets, burstProblem, burstText, coverProblem, fireModes, suppressionLogText, willNote, type AreaPick, type FireMode } from '@/lib/fireModes';
+import { FIRE_LABELS, NOBODY, SUPPRESSION_LABEL, areaLogText, areaTargets, burstProblem, burstText, coverProblem, fireModes, suppressionLogText, willNote, type AreaPick, type FireMode } from '@/lib/fireModes';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
 import { NO_RANGE, actionLine, namedWeapons, rangeDistance, rangeText, rangeView, type RangeChoice } from '@/lib/attackRange';
-import { AttackOutcome } from '@/components/combat/AttackOutcome';
 import { DefenseAttack } from '@/components/combat/DefenseAttack';
-import { SpeedwareLine } from '@/components/combat/SpeedwareLine';
-import { ShortedLine } from '@/components/combat/ShortedLine';
 import { RepairPanel } from '@/components/combat/RepairPanel';
 import { ReplacementPicker } from '@/components/combat/ReplacementPicker';
 import { DefensePanel } from '@/components/netrunning/DefensePanel';
@@ -48,31 +35,38 @@ import { catalogAvailability, withoutTemplates } from '@/components/catalog/cata
 import { findCatalogByName } from '@/components/character/create/compliance';
 import { apiClient } from '@/lib/api';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
+import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
+import { CombatLog } from '@/components/combat/board/CombatLog';
+import { ContactCards } from '@/components/combat/board/ContactCards';
+import { FightSetup } from '@/components/combat/board/FightSetup';
+import { LastResult } from '@/components/combat/board/LastResult';
+import { StatusBar } from '@/components/combat/board/StatusBar';
+import { TurnOrder } from '@/components/combat/board/TurnOrder';
+import { ThemeScope } from '@/components/ui/theme-scope';
+import { hitDamageText } from '@/lib/combatLog';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
-import { luckChanged, luckToSpend, useLuckPoints, useLuckPool, useLuckPoolOf } from '@/lib/luckPool';
+import { luckChanged, luckToSpend, useLuckPoints, useLuckPoolOf } from '@/lib/luckPool';
 import { attackChipTerm } from '@shared/data/skillChip';
 import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
-import { formatModifiers } from '@shared/dice/modifiers';
 import type { RequestTerm } from '@shared/dice/modifiers';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { CLOSE_ERRORS, canHold, isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
-import { ATTACK_KINDS, STABILIZE_SKILLS, npcWeaponKind, usesRange } from '@shared/combat/rules';
+import { STABILIZE_SKILLS, npcWeaponKind, usesRange } from '@shared/combat/rules';
 import { throwRow } from '@shared/combat/rangeTable';
-import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
-import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '@shared/combat/derivedStats';
+import { RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
+import { effectiveStat } from '@shared/combat/derivedStats';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
 import type {
   AreaAttackResult, SuppressionResult, CombatResult, CombatStatus, CombatantView, EncounterView, HealResult, DeathSaveResult, TreatInjuryResult, RestResult,
   StabilizeResult, ClearJamResult,
 } from '@shared/types/combat';
 import type { PartReplacement } from '@shared/data/cyberwareCondition';
-import { NPC_SHIELD_HP, SHIELD_ERRORS, shieldUp } from '@shared/combat/shield';
+import { SHIELD_ERRORS, shieldUp } from '@shared/combat/shield';
 import { GRAPPLE_ERRORS, GRAPPLE_PENALTY, shieldProblem } from '@shared/combat/grapple';
 import { humanShieldText } from '@/lib/grapple';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
-import { AmbushPanel } from '@/components/combat/AmbushPanel';
 import { ambushStops, isUnseen } from '@/lib/ambush';
 import { GrapplePanel } from '@/components/combat/GrapplePanel';
 import { SpecialMoves } from '@/components/combat/SpecialMoves';
@@ -80,50 +74,19 @@ import { InTheWay } from '@/components/combat/InTheWay';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
-  ATTACK_KIND_LABELS, INCLUDED_CLONE, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackBonusLine, attackKindOptions,
-  ammoText, attackStatName, blastBody, bodyDamageDice, defaultTarget, targetDodges, defenseLogText, resistText, shieldText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
-  AREA_LABELS, aimEffect, aimText, aimedText, getWoundBadge, heldItems, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, poolBreakdown,
-  npcAttackLine, npcWeaponFor, replacedText, replacementBody, rollInitiativeBlocker,
+  ATTACK_KIND_LABELS, INCLUDED_CLONE, attackBody, attackBonusLine, attackKindOptions,
+  ammoText, attackStatName, blastBody, bodyDamageDice, targetDodges, defenseLogText, resistText, shieldText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
+  AREA_LABELS, aimEffect, aimText, currentPair, aimedText, heldItems, legacyWeaponFacts, legacyWeaponLabel, poolBreakdown,
+  npcAttackLine, npcWeaponFor, replacedText, replacementBody,
   stabilizeDvFor, treatableChoices, treatableInjury, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
-import type { NpcDialogFields } from './combatHelpers';
+
 import { DAMAGE_AMOUNT_ERROR, damageRequestBody, damageResultText, parseDamageAmount } from '@/lib/damageText';
 import type { DamageTarget } from '@/lib/damageText';
 
 // CyberpunkCharacter.weapons is (string | CharacterWeapon)[] — type guard required
 function isCharacterWeapon(w: string | CharacterWeapon): w is CharacterWeapon {
   return typeof w === 'object' && w !== null && 'name' in w;
-}
-
-/** Location choice of a typed damage amount (Damage tab, NPC tracker). */
-function DamageTargetSelect({ value, onChange, label, disabled }: {
-  value: DamageTarget; onChange: (v: DamageTarget) => void; label: string; disabled?: boolean;
-}) {
-  return (
-    <Select value={value} onValueChange={(v) => onChange(v as DamageTarget)} disabled={disabled}>
-      <SelectTrigger className="w-44" aria-label={label}><SelectValue /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value="body">Body</SelectItem>
-        <SelectItem value="head">Head (aimed, x2 after SP)</SelectItem>
-        <SelectItem value="direct">Direct (ignores armor)</SelectItem>
-      </SelectContent>
-    </Select>
-  );
-}
-
-function AttackKindSelect({ value, onChange, label, disabled }: {
-  value: AttackKind; onChange: (v: AttackKind) => void; label: string; disabled?: boolean;
-}) {
-  return (
-    <Select value={value} onValueChange={(v) => onChange(v as AttackKind)} disabled={disabled}>
-      <SelectTrigger className="w-32" aria-label={label}><SelectValue /></SelectTrigger>
-      <SelectContent>
-        {ATTACK_KINDS.map((k) => (
-          <SelectItem key={k} value={k}>{ATTACK_KIND_LABELS[k]}</SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
 }
 
 /** Integer in [min, max] parsed from a text input, or null. */
@@ -137,17 +100,6 @@ function parseIntIn(value: string, min: number, max: number): number | null {
 const KIND_LABELS: Readonly<Record<TreatmentKind, string>> = { quick_fix: 'Quick Fix', treatment: 'Treatment' };
 
 // ──────────────────────────────────────────────────────────────────────────────
-// HP / Wound helpers
-// ──────────────────────────────────────────────────────────────────────────────
-
-function getHpColor(current: number, max: number) {
-  const pct = max > 0 ? current / max : 1;
-  if (pct > 0.5) return 'bg-neon-green';
-  if (pct > 0.25) return 'bg-warning';
-  return 'bg-danger';
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
 // Phase 3: Attack Resolution Form
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -156,7 +108,7 @@ interface AttackFormProps {
   character: CyberpunkCharacter;
   /** The campaign's active encounter (#272); null shows the "start a combat" text. */
   encounter: EncounterView | null;
-  setLastResult: (result: CombatResult | AreaAttackResult | SuppressionResult, logEntry: string, campaignId: string) => void;
+  setLastResult: (result: CombatResult | AreaAttackResult | SuppressionResult, logEntry: string, campaignId: string, fight?: string) => void;
   /** Re-reads the encounter and the player status after an attack. */
   onAttacked: () => Promise<void>;
   /** #470: inventory weapons, jam state and the effective STATs come from the combat status. */
@@ -194,8 +146,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     ? legacyChoices.map((w) => ({ key: w.name, label: legacyWeaponLabel(w.name, w.facts) }))
     : invChoices.map((w) => ({ key: w.inventory_id, label: weaponChoiceLabel(w) }));
   const [selectedWeapon, setSelectedWeapon] = useState('');
-  const [attackerId, setAttackerId] = useState('');
-  const [targetId, setTargetId] = useState('');
+  const actorId = useCombatStore((s) => s.actorId);
+  const targetId = useCombatStore((s) => s.targetId);
+  const setActor = useCombatStore((s) => s.setActor);
+  const setTarget = useCombatStore((s) => s.setTarget);
   const [avoid, setAvoid] = useState<{ of?: string; how: 'dodge' | 'shield' } | null>(null); // #525: one or the other, and only of the target it was chosen for
   // #519: belongs to the pair and the weapon it was chosen for; the target also changes by itself (a defeated one)
   const [range, setRange] = useState<{ of: string; choice: RangeChoice }>({ of: '', choice: NO_RANGE });
@@ -208,13 +162,13 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const [luck, setLuck] = useLuckPoints(campaignId);
   const own = useCampaignCharacter(campaignId);
   const pool = useLuckPoolOf(own);
+  const [chosenFor, setChosenFor] = useState<string | undefined>();
   const [kind, setKind] = useState<AttackKind | ''>('');
   // Chosen ranged weapon skill: the player's when the weapon's skill is unknown (never guessed), an NPC's always
   const [chosenSkill, setChosenSkill] = useState('');
   const [damageText, setDamageText] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [lastResult, setLocalResult] = useState<CombatResult | AreaAttackResult | SuppressionResult | null>(null);
   // #271: how the weapon fires, and who stands in front of a shotgun; both belong to the attacker and the weapon
   const [fire, setFire] = useState<{ of: string; mode: FireMode }>({ of: '', mode: 'single' });
   const [area, setArea] = useState<{ of: string; pick: AreaPick }>({ of: '', pick: NOBODY });
@@ -225,12 +179,13 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const setEquipped = useInventoryStore((s) => s.setEquipped);
   const defenses = useNetrunningStore((s) => s.defenses);
 
-  // Attacker and target: non-defeated encounter rows; the attacker defaults to the player, the target per defaultTarget
-  const live = (encounter?.combatants ?? []).filter((c) => !c.defeated);
-  const attacker = live.find((c) => c.id === attackerId) ?? live.find((c) => c.kind === 'player') ?? live[0];
-  const targets = live.filter((c) => c.id !== attacker?.id);
-  const target = targets.find((c) => c.id === targetId)
-    ?? (attacker ? defaultTarget(encounter, attacker.id) : null) ?? targets[0];
+  const { live, attacker, targets, target } = currentPair(encounter, actorId, targetId, defenses);
+  if (chosenFor !== attacker?.id) { // another attacker, maybe picked in another part of the board: their usual attack
+    setChosenFor(attacker?.id);
+    setKind('');
+    setChosenSkill('');
+    setAvoid(null);
+  }
   const isPlayerAttacker = attacker?.kind === 'player';
   const gmControlled = isPlayerAttacker && status?.gm_controlled === true; // #557
   const pair = `${attacker?.id ?? ''}/${target?.id ?? ''}`;
@@ -389,7 +344,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const attackerField = (
     <div className="space-y-1">
       <label className="text-xs text-muted-foreground" id="attack-attacker-label">Attacker</label>
-      <Select value={attacker?.id ?? ''} onValueChange={(v) => { setAttackerId(v); setTargetId(''); setKind(''); setChosenSkill(''); setAvoid(null); }}>
+      <Select value={attacker?.id ?? ''} onValueChange={setActor}>
         <SelectTrigger aria-labelledby="attack-attacker-label">
           <SelectValue placeholder="Choose the attacker" />
         </SelectTrigger>
@@ -458,10 +413,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       ...(invWeapon ? { weapon_inventory_id: invWeapon.inventory_id } : { weapon_name: weaponName }),
       ...(modifiers.length > 0 ? { modifiers } : {}), ...(spend > 0 ? { luck_spent: spend } : {}),
     });
-    setLocalResult(result);
     setPicker(EMPTY_PICKER);
     setArea({ of: '', pick: NOBODY });
-    setLastResult(result, 'suppression' in result ? suppressionLogText(attacker.name, attackLabel, result) : areaLogText(attacker.name, attackLabel, result), campaignId);
+    setLastResult(result, 'suppression' in result ? suppressionLogText(attacker.name, attackLabel, result) : areaLogText(attacker.name, attackLabel, result), campaignId, encounter.id);
     await onAttacked();
     if ('thrown' in result) setKind(''); // the next weapon in the list is not thrown unless somebody says so
     if (result.ammo) await refreshInventoryOf(status?.inventory_character_id);
@@ -501,7 +455,6 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         modifiers: built.terms, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
         arrowId: arrow?.item_id, autofire: burst,
       }));
-      setLocalResult(result);
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
       setLocation('body');
       if (result.thrown) setKind(''); // #497: the next weapon in the list is not thrown unless somebody says so
@@ -512,8 +465,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
       const table = rangeText(result);
       setLastResult(
         result,
-        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${result.shield ? `; ${shieldText(result.shield)}` : ''}${result.human_shield ? `; ${humanShieldText(result.human_shield)}` : ''}${result.autofire ? `; ${burstText(result)}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.death_save_failed ? '; the Death Save fails at once' : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
-        campaignId,
+        `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${attackLabel}${result.damage_dice ? ` (${result.damage_dice})` : ''}${aimText(location)}: ${atk.hit ? 'HIT' : 'MISS'} (${poolBreakdown(atk, atk.rollResult)} vs ${atk.dv})${table ? `; ${table}` : ''}${defense ? `; ${defense}` : ''}${hitDamageText(result) ? `; ${hitDamageText(result)}` : ''}${result.shield ? `; ${shieldText(result.shield)}` : ''}${result.human_shield ? `; ${humanShieldText(result.human_shield)}` : ''}${result.autofire ? `; ${burstText(result)}` : ''}${resisted ? `; ${resisted}` : ''}${ammo ? `; ${ammo}` : ''}${aimedText(result) ? `; ${aimedText(result)}` : ''}${result.death_save_failed ? '; the Death Save fails at once' : ''}${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        campaignId, encounter.id,
       );
       await onAttacked();
       if (result.ammo || result.thrown || result.dropped) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
@@ -543,7 +496,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           {attackerField}
           {!wide && <div className="space-y-1">
             <label className="text-xs text-muted-foreground" id="attack-target-label">Target</label>
-            <Select value={target?.id ?? ''} onValueChange={(v) => { setTargetId(v); setAvoid(null); }}>
+            <Select value={target?.id ?? ''} onValueChange={(v) => { setTarget(v); setAvoid(null); }}>
               <SelectTrigger aria-labelledby="attack-target-label">
                 <SelectValue placeholder="No target" />
               </SelectTrigger>
@@ -802,8 +755,6 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
         <Button onClick={handleAttack} disabled={loading || gmControlled || !attacker || nobody || stopped || action.blocked || (ranged && !shot.band) || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : suppress ? 'Suppressive Fire' : `Attack (${shownDamage || '—'})`}
         </Button>
-
-        {lastResult && ('suppression' in lastResult ? <SuppressionOutcome campaignId={campaignId} result={lastResult} /> : 'area' in lastResult ? <AreaAttackOutcome result={lastResult} /> : <AttackOutcome result={lastResult} />)}
       </CardContent>
     </Card>
   );
@@ -817,12 +768,15 @@ interface SupportActionsPanelProps {
   campaignId: string;
   characterName: string;
   status: CombatStatus | null;
-  setLastResult: (result: CombatActionResult, logEntry: string, campaignId: string) => void;
+  setLastResult: (result: CombatActionResult, logEntry: string, campaignId: string, fight?: string) => void;
   /** Reads the combat status and the encounter again. */
   refreshFight: (campaignId: string) => Promise<void>;
 }
 
-export function SupportActionsPanel({ campaignId, characterName, status, setLastResult, refreshFight }: SupportActionsPanelProps) {
+export function SupportActionsPanel({ campaignId, characterName, status, setLastResult: show, refreshFight }: SupportActionsPanelProps) {
+  // With the fight as it was at the click; without one these work too
+  const fight = useCombatStore((s) => s.encounter?.id);
+  const setLastResult: typeof show = (result, text, campaign) => show(result, text, campaign, fight);
   const [damageAmt, setDamageAmt] = useState('');
   const [damageLocation, setDamageLocation] = useState<DamageTarget>('body');
   const [damageKind, setDamageKind] = useState<AttackKind>('ranged');
@@ -1369,473 +1323,10 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// Phase 5: Initiative Tracker + NPC Combatant Cards
-// ──────────────────────────────────────────────────────────────────────────────
-
-interface InitiativeTrackerProps {
-  campaignId: string | null;
-  character: CyberpunkCharacter | null;
-  encounter: EncounterView | null;
-  rollInitiative: (campaignId: string, modifiers?: RequestTerm[], luck?: number) => Promise<void>;
-  addNpc: (campaignId: string, input: NewNpcInput) => Promise<boolean>;
-  removeNpc: (campaignId: string, id: string) => Promise<void>;
-  damageNpc: (campaignId: string, id: string, hit: NpcDamageInput) => Promise<CombatResult>;
-  healNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
-  patchCombatant: (campaignId: string, id: string, patch: CombatantPatch) => Promise<void>;
-  addLogEntry: (entry: string, campaignId?: string) => void;
-  nextTurn: (campaignId: string) => Promise<void>;
-  startCombat: (campaignId: string) => Promise<void>;
-  endCombat: (campaignId: string) => Promise<void>;
-}
-
-const EMPTY_NPC_DIALOG: NpcDialogFields = {
-  name: '', hp: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '', will: '', move: '', concentration: '', autofire: '',
-  weaponSkill: '', weaponSkillLevel: '', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '',
-};
-
-const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; label: string; placeholder: string }> = [
-  { key: 'hp', label: `Max HP (${COMBATANT_LIMITS.hpMax[0]}–${COMBATANT_LIMITS.hpMax[1]})`, placeholder: '20' },
-  { key: 'headSp', label: `Head SP (${COMBATANT_LIMITS.sp[0]}–${COMBATANT_LIMITS.sp[1]})`, placeholder: '0' },
-  { key: 'bodySp', label: `Body SP (${COMBATANT_LIMITS.sp[0]}–${COMBATANT_LIMITS.sp[1]})`, placeholder: '11' },
-  { key: 'ref', label: 'REF (1–20, needed for Initiative)', placeholder: '6' },
-  { key: 'dex', label: 'DEX (1–20, blank = unknown)', placeholder: '6' },
-  { key: 'body', label: 'BODY (1–20, blank = unknown)', placeholder: '6' },
-  { key: 'evasion', label: 'Evasion (0–10, blank = none)', placeholder: '4' },
-  { key: 'will', label: 'WILL (1–20, blank = unknown)', placeholder: '4' },
-  { key: 'move', label: 'MOVE (1–20, blank = unknown)', placeholder: '5' },
-  { key: 'concentration', label: 'Concentration (0–10, blank = none)', placeholder: '2' },
-  { key: 'autofire', label: 'Autofire (0–10, blank = none)', placeholder: '4' },
-  {
-    key: 'armorPenalty',
-    label: `Armor penalty (${ARMOR_PENALTY_RANGE[0]} to ${ARMOR_PENALTY_RANGE[1]}; only if REF/DEX above are not already lowered)`,
-    placeholder: '0',
-  },
-  { key: 'shieldHp', label: `Shield HP (${NPC_SHIELD_HP[0]}–${NPC_SHIELD_HP[1]}, blank = no shield)`, placeholder: '10' },
-];
-
-const NPC_DIALOG_QUALITY_FIELDS: ReadonlyArray<{ key: 'rangedQuality' | 'meleeQuality'; label: string }> = [
-  { key: 'rangedQuality', label: 'Ranged weapon quality' },
-  { key: 'meleeQuality', label: 'Melee weapon quality' },
-];
-
-/** #655: the open NPC damage form (one at a time). */
-interface NpcDamageForm {
-  id: string;
-  name: string;
-  amount: string;
-  target: DamageTarget;
-  attackKind: AttackKind;
-  error: string | null;
-}
-
-/** Exported for its component test. */
-export function InitiativeTracker({
-  campaignId, character, encounter, rollInitiative, addNpc, removeNpc, damageNpc, healNpc,
-  patchCombatant, addLogEntry, nextTurn, startCombat, endCombat,
-}: InitiativeTrackerProps) {
-  const openWindow = useWindowManagerStore((s) => s.openWindow)
-  const setCover = useCombatStore((s) => s.setCover);
-  const setNpcShield = useCombatStore((s) => s.setNpcShield);
-  const putOut = useCombatStore((s) => s.putOut);
-  const setCondition = useCombatStore((s) => s.setCondition);
-  const [shieldProblem, setShieldProblem] = useState<{ id: string; text: string } | null>(null);
-  const holdShield = async (id: string, inHand: boolean) => {
-    if (!campaignId) return;
-    setShieldProblem(null);
-    try {
-      await setNpcShield(campaignId, id, inHand);
-    } catch (err) {
-      setShieldProblem({ id, text: err instanceof Error ? err.message : 'Failed' });
-    }
-  };
-  const [fireProblem, setFireProblem] = useState<{ id: string; text: string } | null>(null);
-  const putOutFire = async (id: string) => {
-    if (!campaignId) return;
-    setFireProblem(null);
-    try {
-      await putOut(campaignId, id);
-      void useNetrunningStore.getState().fetchState(campaignId); // the player's own can be the fire of a deck too
-    } catch (err) {
-      setFireProblem({ id, text: err instanceof Error ? err.message : 'Failed' });
-    }
-  };
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [fields, setFields] = useState<NpcDialogFields>(EMPTY_NPC_DIALOG);
-  const [dialogError, setDialogError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  // #655: `hitRequest` numbers the requests, so an answer from before a campaign switch changes nothing here
-  const [damageForm, setDamageForm] = useState<NpcDamageForm | null>(null);
-  const [damagePending, setDamagePending] = useState(false);
-  const hitRequest = useRef(0);
-  useEffect(() => () => {
-    hitRequest.current += 1;
-    setDamageForm(null);
-    setDamagePending(false);
-  }, [campaignId]);
-  const setField = (key: keyof NpcDialogFields, value: string) => setFields((f) => ({ ...f, [key]: value }));
-
-  // #469: the server owns the queue, the round and the active turn; rows are derived here, never in a selector
-  const rows = useMemo(() => queueRows(encounter), [encounter]);
-  const round = encounter?.round ?? null;
-  // #562, #576: Black ICE the runner has met and Demons act first each Round
-  const dive = useNetrunningStore((s) => s.state);
-  const ice = useMemo(() => {
-    if (!encounter || !dive?.active) return [];
-    const rolled = rows.flatMap((r) => r.initiative ?? []);
-    return iceQueue(dive, rolled.length > 0 ? Math.max(...rolled) : null, unrolledRunners(dive.netrunners, encounter.combatants));
-  }, [encounter, dive, rows]);
-  const rollBlocker = rollInitiativeBlocker(encounter !== null, rows);
-  const player = rows.find((r) => r.kind === 'player');
-  // #494: Luck goes into the player's own roll, so only while that row has not rolled
-  const [luck, setLuck] = useLuckPoints(campaignId);
-  const pool = useLuckPool(campaignId);
-  const luckPool = player && player.initiative === null && rollBlocker === null ? pool : null;
-
-  const handleRollInitiative = async () => {
-    if (!campaignId) return;
-    await rollInitiative(campaignId, undefined, luckToSpend(luck, luckPool));
-    setLuck(0);
-    const rolled = useCombatStore.getState().encounter?.combatants.find((c) => c.kind === 'player');
-    if (rolled && rolled.initiative !== null) {
-      const terms = formatModifiers(rolled.initiative_roll?.applied_modifiers ?? []);
-      addLogEntry(`Initiative: ${(character?.name ?? rolled.name).slice(0, 100)} rolled ${rolled.initiative}${terms ? ` (${terms})` : ''}`);
-    }
-  };
-
-  // #655: the typed hit goes through the server's hit function (SP, ablation, injuries), never a client HP write
-  const handleNpcDamage = async () => {
-    if (!campaignId || !damageForm || damagePending) return;
-    const { id, name, target, attackKind } = damageForm;
-    const amount = parseDamageAmount(damageForm.amount);
-    if (amount === null) { setDamageForm({ ...damageForm, error: DAMAGE_AMOUNT_ERROR }); return; }
-    const request = ++hitRequest.current;
-    setDamageForm({ ...damageForm, error: null });
-    setDamagePending(true);
-    let line: string | null = null;
-    let refusal = '';
-    try {
-      line = damageResultText(await damageNpc(campaignId, id, { amount, target, attackKind }), name);
-    } catch (err) {
-      refusal = err instanceof Error ? err.message : 'Damage failed';
-    }
-    if (request !== hitRequest.current) return;
-    setDamagePending(false);
-    if (line !== null) {
-      addLogEntry(line, campaignId);
-      setDamageForm(null);
-      return;
-    }
-    const rowLeft = useCombatStore.getState().encounter?.combatants.some((c) => c.id === id) === true;
-    if (!rowLeft) addLogEntry(`${name.slice(0, 100)}: ${refusal}`, campaignId);
-    setDamageForm((f) => (rowLeft && f ? { ...f, error: refusal } : null));
-  };
-
-  // Max SP per NPC row
-  const armorMax = new Map((encounter?.combatants ?? []).map((c) => [c.id, c.armor]));
-
-  const resetDialog = () => { setFields(EMPTY_NPC_DIALOG); setDialogError(null); };
-
-  const handleAddNpc = async () => {
-    if (!campaignId) return;
-    const parsed = parseNpcDialog(fields);
-    if (!parsed.ok) { setDialogError(parsed.error); return; }
-    setDialogError(null);
-    setAdding(true);
-    const ok = await addNpc(campaignId, parsed.input);
-    setAdding(false);
-    if (!ok) { setDialogError('The NPC was not added'); return; }
-    resetDialog();
-    setDialogOpen(false);
-  };
-
-  return (
-    <Card>
-      <CardContent className="p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-semibold">{round !== null ? `Initiative — Round ${round}` : 'Initiative not rolled'}</h3>
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" disabled={!campaignId} onClick={() => { if (campaignId) void startCombat(campaignId); }}>New Combat</Button>
-            <Button size="sm" variant="outline" disabled={!campaignId || !encounter} onClick={() => { if (campaignId) void endCombat(campaignId); }}>End Combat</Button>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Your initiative:</span>
-          <span className="font-mono font-semibold">{player?.initiative ?? '—'}</span>
-          <span title={rollBlocker ?? undefined}>
-            <Button
-              size="sm" variant="outline"
-              disabled={!campaignId || rollBlocker !== null}
-              onClick={() => { void handleRollInitiative(); }}
-            >Roll Initiative</Button>
-          </span>
-          <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} />
-          {rollBlocker && <span className="text-xs text-muted-foreground">{rollBlocker}</span>}
-        </div>
-        {campaignId && encounter && <AmbushPanel key={encounter.id} campaignId={campaignId} encounter={encounter} />}
-        {campaignId && <ShortedLine campaignId={campaignId} />}
-        {campaignId && <SpeedwareLine key={campaignId} campaignId={campaignId} rolled={player != null && player.initiative !== null} />}
-
-        <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) resetDialog(); setDialogOpen(open); }}>
-          <DialogTrigger asChild>
-            <Button size="sm" variant="outline" disabled={!campaignId}>+ Add NPC</Button>
-          </DialogTrigger>
-          <DialogContent className="max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Add NPC Combatant</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-3">
-              <div>
-                <label className="text-sm text-muted-foreground" htmlFor="npc-name">Name *</label>
-                <Input
-                  id="npc-name"
-                  value={fields.name}
-                  onChange={(e) => setField('name', e.target.value)}
-                  maxLength={COMBATANT_LIMITS.name}
-                  placeholder="NPC name"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {NPC_DIALOG_NUMBER_FIELDS.map(({ key, label, placeholder }) => (
-                  <div key={key}>
-                    <label className="text-sm text-muted-foreground" htmlFor={`npc-${key}`}>{label}</label>
-                    <Input id={`npc-${key}`} value={fields[key]} onChange={(e) => setField(key, e.target.value)} placeholder={placeholder} />
-                  </div>
-                ))}
-                <div>
-                  <label className="text-sm text-muted-foreground" id="npc-weapon-skill-label">Weapon skill</label>
-                  <Select value={fields.weaponSkill || 'none'} onValueChange={(v) => setField('weaponSkill', v === 'none' ? '' : v)}>
-                    <SelectTrigger aria-labelledby="npc-weapon-skill-label">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None</SelectItem>
-                      {NPC_DIALOG_SKILLS.map((name) => (
-                        <SelectItem key={name} value={name}>{name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <label className="text-sm text-muted-foreground" htmlFor="npc-weapon-skill-level">Skill level (0–10)</label>
-                  <Input
-                    id="npc-weapon-skill-level"
-                    value={fields.weaponSkillLevel}
-                    onChange={(e) => setField('weaponSkillLevel', e.target.value)}
-                    disabled={fields.weaponSkill === ''}
-                    placeholder="4"
-                  />
-                </div>
-                {NPC_DIALOG_QUALITY_FIELDS.map(({ key, label }) => (
-                  <div key={key}>
-                    <label className="text-sm text-muted-foreground" id={`npc-${key}-label`}>{label}</label>
-                    <Select value={fields[key] || 'standard'} onValueChange={(v) => setField(key, v)}>
-                      <SelectTrigger aria-labelledby={`npc-${key}-label`}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {WEAPON_QUALITIES.map((q) => (
-                          <SelectItem key={q} value={q}>{QUALITY_LABELS[q]}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                ))}
-              </div>
-              {dialogError && <p className="text-danger text-sm" role="alert">{dialogError}</p>}
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => { resetDialog(); setDialogOpen(false); }}>Cancel</Button>
-              <Button onClick={() => { void handleAddNpc(); }} disabled={adding}>Add NPC</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <div className="space-y-2">
-          {ice.map((i) => (
-            <div key={i.id} data-testid="ice-row" className={`rounded border p-2 text-sm flex items-center gap-3 ${i.own ? 'border-[#00FF94]/50' : 'border-danger/50'}`}>
-              <span className="w-8 text-xs text-muted-foreground font-mono shrink-0">{i.initiative ?? '—'}</span>
-              <span className="flex-1 font-medium truncate">{i.name}</span>
-              <Badge variant="outline" className={`text-xs ${i.own ? 'border-[#00FF94] text-[#00FF94]' : 'border-danger text-danger'}`}>{i.own ? 'Your Black ICE' : i.id.startsWith('demon-') ? 'Demon' : isRunnerId(i.id) ? 'Netrunner' : 'Black ICE'}</Badge>
-            </div>
-          ))}
-          {rows.map((c) => {
-            const isPlayer = c.kind === 'player';
-            const isActive = c.isActive;
-            const sp = isPlayer ? undefined : armorMax.get(c.id);
-            return (
-              <div
-                key={c.id}
-                className={`rounded border p-2 text-sm space-y-2 ${
-                  c.defeated ? 'opacity-50' : ''
-                } ${isActive ? 'border-neon-green ring-1 ring-neon-green' : 'border-border'}`}
-              >
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span
-                  className="w-8 text-xs text-muted-foreground font-mono shrink-0"
-                  title={c.tie_breaks.length > 0 ? `Tie-break rolls: ${c.tie_breaks.join(', ')}` : undefined}
-                >
-                  {c.initiative ?? '—'}
-                </span>
-                <span
-                  className={`flex-1 min-w-36 font-medium break-words ${c.defeated ? 'line-through' : (!isPlayer ? 'cursor-pointer hover:text-neon-cyan' : '')}`}
-                  onClick={!isPlayer && !c.defeated ? () => openWindow('world', { npcName: c.name }) : undefined}
-                >
-                  {c.name}
-                  {isPlayer && <span className="ml-1 text-xs text-muted-foreground">(you)</span>}
-                  {c.defense && <Badge variant="outline" className="ml-2 text-xs">Defense</Badge>}
-                  {round === null && encounter?.ambush?.held.includes(c.id) && <Badge variant="outline" className="ml-2 text-xs border-warning text-warning">Attack from the ambush</Badge>}
-                  {c.refMissing && (
-                    <Badge variant="outline" className="ml-2 text-xs">REF needed</Badge>
-                  )}
-                  {c.defeated && (
-                    <Badge variant="outline" className="ml-2 text-xs border-danger text-danger">
-                      DEFEATED
-                    </Badge>
-                  )}
-                </span>
-                {sp && (
-                  <span className="font-mono text-xs shrink-0 text-muted-foreground">
-                    SP H {sp.head.current}/{sp.head.max} B {sp.body.current}/{sp.body.max}
-                  </span>
-                )}
-                <span className="font-mono text-xs shrink-0">
-                  {c.hp.current}/{c.hp.max} HP
-                </span>
-                {campaignId && (
-                  <div className="flex gap-1 shrink-0">
-                    {!isPlayer && <>
-                      <Button
-                        size="sm" variant="ghost"
-                        className="h-6 w-6 p-0 text-danger hover:bg-danger/10 hover:text-danger"
-                        onClick={() => setDamageForm(damageForm?.id === c.id
-                          ? null
-                          : { id: c.id, name: c.name, amount: '', target: 'body', attackKind: 'ranged', error: null })}
-                        disabled={damagePending}
-                        aria-expanded={damageForm?.id === c.id}
-                        aria-label={`Damage ${c.name}`}
-                      >−</Button>
-                      <Button
-                        size="sm" variant="ghost"
-                        className="h-6 w-6 p-0 text-neon-green hover:text-neon-green"
-                        onClick={() => { void healNpc(campaignId, c.id, 1); addLogEntry(`${c.name.slice(0, 100)} healed 1 HP (HP ${c.hp.current} → ${Math.min(c.hp.max, c.hp.current + 1)})`); }}
-                        disabled={damagePending && damageForm?.id === c.id}
-                        aria-label={`Heal ${c.name}`}
-                      >+</Button>
-                    </>}
-                    <Button
-                      size="sm" variant="ghost"
-                      className="h-6 px-1 text-xs text-muted-foreground"
-                      onClick={() => { void patchCombatant(campaignId, c.id, { defeated: !c.defeated }); }}
-                      aria-pressed={c.defeated}
-                      aria-label={c.defeated ? `Mark ${c.name} not defeated` : `Mark ${c.name} defeated`}
-                    >{c.defeated ? 'Revive' : 'Defeated'}</Button>
-                    {!isPlayer && (
-                      <Button
-                        size="sm" variant="ghost"
-                        className="h-6 w-6 p-0 text-muted-foreground"
-                        onClick={() => { void removeNpc(campaignId, c.id); }}
-                        aria-label={`Remove ${c.name}`}
-                      >✕</Button>
-                    )}
-                  </div>
-                )}
-              </div>
-              {c.applied_modifiers.length > 0 && <p className="text-xs text-muted-foreground">Initiative: {formatModifiers(c.applied_modifiers)}</p>}
-              {c.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {c.lowered.join(', ')}</p>}
-              {c.defense && c.burning && <p className="text-xs text-warning" role="status">{c.condition}</p>}
-              {!c.defeated && !c.defense && campaignId && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-warning" role="status">{c.condition}</span>
-                  <span className="flex gap-1">
-                    {c.burning && <Button size="sm" variant="outline" className="h-6 px-1 text-xs" onClick={() => void putOutFire(c.id)} aria-label={`${c.name} puts out the fire`}>Put out (Action)</Button>}
-                    {(['prone', 'unconscious'] as const).map((k) => (
-                      <Button
-                        key={k} size="sm" variant="ghost" className={`h-6 px-1 text-xs ${c[k] ? 'text-warning' : 'text-muted-foreground'}`} aria-pressed={c[k]}
-                        onClick={() => { setCondition(campaignId, c.id, { [k]: !c[k] }).catch(() => undefined); }}
-                        aria-label={`${c.name}: ${c[k] ? `no longer ${k}` : k}`}
-                      >{k === 'prone' ? 'Prone' : 'Unconscious'}</Button>
-                    ))}
-                  </span>
-                  {fireProblem?.id === c.id && c.burning && <span className="w-full text-danger" role="alert">{fireProblem.text}</span>}
-                </div>
-              )}
-              {c.shield && !c.shield.kind && campaignId && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-muted-foreground">
-                    {c.shield.name} <span className="font-mono">HP {c.shield.current}/{c.shield.max}</span>
-                    {c.shield.current === 0 ? ' destroyed' : c.shield.in_hand ? ' in hand: in cover' : ' not in hand'}
-                  </span>
-                  {!isPlayer && !c.defeated && (
-                    <Button size="sm" variant="outline" onClick={() => void holdShield(c.id, !c.shield?.in_hand)} aria-label={`${c.name} ${c.shield.in_hand ? 'drops the shield' : 'takes the shield'}`}>
-                      {c.shield.in_hand ? 'Drop (Action)' : 'Take in hand (Action)'}
-                    </Button>
-                  )}
-                  {shieldProblem?.id === c.id && <span className="w-full text-danger" role="alert">{shieldProblem.text}</span>}
-                </div>
-              )}
-              {c.mustTakeCover && campaignId && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-warning" role="status">{COVER_TEXT}.</span>
-                  <Button size="sm" variant="outline" onClick={() => { setCover(campaignId, c.id, false).catch(() => undefined); }} aria-label={`${c.name} is in cover`}>In cover</Button>
-                </div>
-              )}
-              {!isPlayer && campaignId && damageForm?.id === c.id && (
-                <form
-                  className="space-y-1"
-                  aria-label={`Damage to ${c.name}`}
-                  onSubmit={(e) => { e.preventDefault(); void handleNpcDamage(); }}
-                >
-                  <div className="flex flex-wrap gap-2">
-                    <Input
-                      value={damageForm.amount}
-                      onChange={(e) => { const amount = e.target.value; setDamageForm((f) => (f ? { ...f, amount } : f)); }}
-                      placeholder="Amount"
-                      aria-label="NPC damage amount"
-                      className="w-24"
-                      disabled={damagePending}
-                      autoFocus
-                    />
-                    <DamageTargetSelect
-                      value={damageForm.target} label="NPC damage location" disabled={damagePending}
-                      onChange={(target) => setDamageForm((f) => (f ? { ...f, target } : f))}
-                    />
-                    {damageForm.target !== 'direct' && (
-                      <AttackKindSelect
-                        value={damageForm.attackKind} label="NPC damage attack kind" disabled={damagePending}
-                        onChange={(attackKind) => setDamageForm((f) => (f ? { ...f, attackKind } : f))}
-                      />
-                    )}
-                    <Button type="submit" variant="destructive" disabled={damagePending}>{damagePending ? '…' : 'Apply'}</Button>
-                    <Button type="button" variant="outline" disabled={damagePending} onClick={() => setDamageForm(null)}>Cancel</Button>
-                  </div>
-                  {damageForm.error && <p className="text-danger text-sm" role="alert">{damageForm.error}</p>}
-                </form>
-              )}
-              </div>
-            );
-          })}
-          {rows.length <= 1 && (
-            <p className="text-sm text-muted-foreground italic">Add NPCs to track initiative.</p>
-          )}
-        </div>
-
-        <Button
-          onClick={() => { if (campaignId) void nextTurn(campaignId); }}
-          disabled={!campaignId || round === null || !!encounter?.blast}
-          className="w-full" variant="outline"
-        >
-          Next Turn →
-        </Button>
-        {encounter?.blast && <p className="text-xs text-warning" role="status">{FIRE_ERRORS.BLAST_WAITS}.</p>}
-      </CardContent>
-    </Card>
-  );
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
 // Main CombatPage (Phase 2 skeleton + Phase 6 log)
 // ──────────────────────────────────────────────────────────────────────────────
+
+const CONTROLS = 'button, input, select, textarea, label, [role="option"]';
 
 export function CombatPage() {
   const status = useCombatStore((s) => s.status);
@@ -1846,18 +1337,8 @@ export function CombatPage() {
   const refreshFight = useCombatStore((s) => s.refreshFight);
   const clearError = useCombatStore((s) => s.clearError);
   const setLastResult = useCombatStore((s) => s.setLastResult);
-  const addLogEntry = useCombatStore((s) => s.addLogEntry);
-  const combatLog = useCombatStore((s) => s.combatLog);
+  const markLastOld = useCombatStore((s) => s.markLastOld);
   const encounter = useCombatStore((s) => s.encounter);
-  const addNpc = useCombatStore((s) => s.addNpc);
-  const removeNpc = useCombatStore((s) => s.removeNpc);
-  const damageNpc = useCombatStore((s) => s.damageNpc);
-  const healNpc = useCombatStore((s) => s.healNpc);
-  const patchCombatant = useCombatStore((s) => s.patchCombatant);
-  const nextTurn = useCombatStore((s) => s.nextTurn);
-  const startCombat = useCombatStore((s) => s.startCombat);
-  const endCombat = useCombatStore((s) => s.endCombat);
-  const rollInitiative = useCombatStore((s) => s.rollInitiative);
   const { activeCampaign, fetchActiveCampaign } = useCampaignStore();
   const gmPlays = useGmControlled(activeCampaign?.id);
   const activeCharacter = useCampaignCharacter(activeCampaign?.id)?.character ?? null;
@@ -1913,207 +1394,67 @@ export function CombatPage() {
   // Only the first load: a refresh must not unmount the open tab, the typed fields and the result of the last action
   if (loading && !status) return <div className="p-6 text-muted-foreground">Loading combat status…</div>;
 
-  const woundBadge = status ? getWoundBadge(status.hp.current, status.hp.max) : null;
-  const hpPct = status ? Math.min(100, (status.hp.current / status.hp.max) * 100) : 0;
+  if (!activeCampaign) return null;
+  const campaignId = activeCampaign.id;
+  const name = activeCharacter?.name ?? 'Player';
+  const again = () => refreshFight(campaignId);
+  const fight = `${campaignId}/${encounter?.id ?? ''}`;
+  /** Whoever touches a control sets up the next Action; moving the focus does not. */
+  const settingUp = (e: SyntheticEvent) => { if ((e.target as Element).closest?.(CONTROLS)) markLastOld(); };
 
   return (
-    <div className="p-6 space-y-6 h-full overflow-y-auto">
-      <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, catalogRows.weapons)} label="weapons" />
-      <CatalogNotice
-        availability={catalogAvailability(catalogStatus, catalogVersion, catalogRows.injuries)}
-        label="critical injuries"
-        detail="Critical Injuries from combat are not recorded until the table is in the catalog."
-      />
-      {error && (
-        <div
-          className="rounded-md border border-danger/50 bg-danger/10 p-3 text-danger text-sm flex items-center justify-between cursor-pointer"
-          onClick={clearError}
-        >
-          <span>{error}</span>
-          <span className="ml-4 text-xs opacity-70">✕ dismiss</span>
-        </div>
-      )}
-
-      <GmControlNotice controlled={gmPlays} />
-      {activeCampaign && <FireNotice campaignId={activeCampaign.id} />}
-      {activeCampaign && <TimedPenaltyNotice campaignId={activeCampaign.id} />}
-      {activeCampaign && <DefensePanel key={activeCampaign.id} campaignId={activeCampaign.id} />}
-
-      {/* Player Status Panel */}
-      <Card>
-        <CardContent className="p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">{activeCharacter?.name ?? 'Player'}</h2>
-            {woundBadge && (
-              <Badge variant="outline" className={woundBadge.cls}>
-                {woundBadge.label}
-              </Badge>
-            )}
-          </div>
-
-          {/* HP Bar */}
-          <div>
-            <div className="flex justify-between text-sm mb-1">
-              <span>HP</span>
-              <span>
-                {status?.hp.current ?? '—'} / {status?.hp.max ?? '—'}
-              </span>
-            </div>
-            <div className="h-3 w-full rounded bg-surface border border-border">
+    <ThemeScope.Provider value="combat-board">
+      <div className="combat-board @container h-full overflow-y-auto">
+        <div className="flex h-full min-h-[44rem] flex-col @max-4xl:h-auto">
+          <StatusBar campaignId={campaignId} name={name} status={status} encounter={encounter} />
+          {error && (
+            <button type="button" className="flex shrink-0 items-center justify-between border-b border-danger/50 bg-danger/10 px-3 py-2 text-left text-sm text-danger" onClick={clearError}>
+              <span role="alert">{error}</span>
+              <span className="ml-4 text-xs">✕ dismiss</span>
+            </button>
+          )}
+          {encounter && <TurnOrder encounter={encounter} />}
+          <FightSetup key={campaignId} campaignId={campaignId} name={name} encounter={encounter} />
+          <div className="grid min-h-0 flex-1 gap-3 p-3 @4xl:grid-cols-[minmax(0,1fr)_20rem] @7xl:grid-cols-[minmax(0,1fr)_26rem]">
+            <div className="flex min-h-0 min-w-0 flex-col gap-3">
+              <ContactCards campaignId={campaignId} encounter={encounter} />
               <div
-                className={`h-full rounded transition-all ${getHpColor(
-                  status?.hp.current ?? 1,
-                  status?.hp.max ?? 1,
-                )}`}
-                style={{ width: `${hpPct}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Armor SP: effective SP per location and the source that sets it (#270) */}
-          <div className="grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <span className="text-muted-foreground">Head SP</span>
-              <span className="ml-2 font-mono">
-                {status?.armor.head_sp.current ?? '—'} / {status?.armor.head_sp.max ?? '—'}
-              </span>
-              {status && armorSourceLabel(status.armor.head_sp, status.armor.head_source, status.armor.sources) && (
-                <span className="ml-2 text-xs text-muted-foreground">
-                  {armorSourceLabel(status.armor.head_sp, status.armor.head_source, status.armor.sources)}
-                </span>
-              )}
-            </div>
-            <div>
-              <span className="text-muted-foreground">Body SP</span>
-              <span className="ml-2 font-mono">
-                {status?.armor.body_sp.current ?? '—'} / {status?.armor.body_sp.max ?? '—'}
-              </span>
-              {status && armorSourceLabel(status.armor.body_sp, status.armor.body_source, status.armor.sources) && (
-                <span className="ml-2 text-xs text-muted-foreground">
-                  {armorSourceLabel(status.armor.body_sp, status.armor.body_source, status.armor.sources)}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Critical Injuries — TIER 1: explicit null guard */}
-          {status && status.critical_injuries.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-xs text-muted-foreground uppercase tracking-wider">
-                Critical Injuries
-              </p>
-              {status.critical_injuries.map((inj, index) => {
-                const injStatus = injuryStatus(inj);
-                return (
-                  <div key={`${injuryKey(inj)}:${index}`} className="text-sm space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className={injStatus === 'active' ? 'text-danger' : 'text-muted-foreground line-through'}>
-                        {inj.name}
-                      </span>
-                      <span className="text-xs text-muted-foreground">({inj.body_part})</span>
-                      {inj.until && <span className="text-xs text-warning">for a minute (until Round {inj.until.round})</span>}
-                      <Badge
-                        variant="outline"
-                        className={`text-xs ${injStatus === 'active' ? 'border-danger text-danger' : injStatus === 'quick-fixed' ? 'border-warning text-warning' : 'border-neon-green text-neon-green'}`}
-                      >
-                        {injStatus}
-                      </Badge>
-                      {inj.replaced_by && <span className="text-xs text-muted-foreground">{replacedText(inj).slice(2)}</span>}
-                      {typeof inj.death_save_penalty === 'number' && inj.death_save_penalty > 0 && injStatus === 'active' && (
-                        <span className="text-xs text-danger">+{inj.death_save_penalty} Death Save</span>
-                      )}
-                    </div>
-                    <div className="text-xs text-muted-foreground">{inj.effect}</div>
-                    {(inj.quick_fix || inj.treatment) && (
-                      <div className="text-xs text-muted-foreground">
-                        {inj.quick_fix && <span>Quick Fix: {inj.quick_fix}</span>}
-                        {inj.quick_fix && inj.treatment && <span> · </span>}
-                        {inj.treatment && <span>Treatment: {inj.treatment}</span>}
-                      </div>
-                    )}
+                className="min-h-0 flex-1 space-y-3 @4xl:overflow-y-auto"
+                onClickCapture={settingUp} onChangeCapture={settingUp}
+              >
+                <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, catalogRows.weapons)} label="weapons" />
+                <CatalogNotice
+                  availability={catalogAvailability(catalogStatus, catalogVersion, catalogRows.injuries)}
+                  label="critical injuries"
+                  detail="Critical Injuries from combat are not recorded until the table is in the catalog."
+                />
+                <GmControlNotice controlled={gmPlays} />
+                <FireNotice campaignId={campaignId} />
+                <TimedPenaltyNotice campaignId={campaignId} />
+                <PlaceBlast key={`blast/${fight}`} campaignId={campaignId} encounter={encounter} onPlaced={again} />
+                <div className="grid items-start gap-3 @6xl:grid-cols-2">
+                  {activeCharacter && (
+                    <AttackForm
+                      key={`attack/${fight}`} campaignId={campaignId} character={activeCharacter} encounter={encounter}
+                      setLastResult={setLastResult} status={status} onAttacked={again}
+                    />
+                  )}
+                  <div className="space-y-3">
+                    <DefensePanel key={campaignId} campaignId={campaignId} />
+                    <GrapplePanel key={`grapple/${fight}`} campaignId={campaignId} encounter={encounter} status={status} onDone={again} />
+                    <SpecialMoves key={`moves/${fight}`} campaignId={campaignId} encounter={encounter} status={status} onDone={again} />
+                    <SupportActionsPanel campaignId={campaignId} characterName={name} status={status} setLastResult={setLastResult} refreshFight={refreshFight} />
                   </div>
-                );
-              })}
+                </div>
+              </div>
             </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {activeCampaign && (
-        <PlaceBlast
-          key={activeCampaign.id} campaignId={activeCampaign.id} encounter={encounter}
-          onPlaced={() => refreshFight(activeCampaign.id)}
-        />
-      )}
-
-      {/* Phase 3: Attack Form — guard on character + campaign (advisory 3.4) */}
-      {activeCharacter && activeCampaign && (
-        <AttackForm
-          key={`attack/${activeCampaign.id}/${encounter?.id ?? ''}`}
-          campaignId={activeCampaign.id}
-          character={activeCharacter}
-          encounter={encounter}
-          setLastResult={setLastResult}
-          status={status}
-          onAttacked={() => refreshFight(activeCampaign.id)}
-        />
-      )}
-
-      {activeCampaign && (
-        <GrapplePanel
-          key={`grapple/${activeCampaign.id}/${encounter?.id ?? ''}`} campaignId={activeCampaign.id} encounter={encounter} status={status}
-          onDone={() => refreshFight(activeCampaign.id)}
-        />
-      )}
-
-      {activeCampaign && (
-        <SpecialMoves
-          key={`moves/${activeCampaign.id}/${encounter?.id ?? ''}`} campaignId={activeCampaign.id} encounter={encounter} status={status}
-          onDone={() => refreshFight(activeCampaign.id)}
-        />
-      )}
-
-      {/* Phase 4: Support Actions */}
-      {activeCampaign && (
-        <SupportActionsPanel
-          campaignId={activeCampaign.id}
-          characterName={activeCharacter?.name ?? 'Player'}
-          status={status}
-          setLastResult={setLastResult}
-          refreshFight={refreshFight}
-        />
-      )}
-
-      {/* Phase 5: Initiative Tracker */}
-      <InitiativeTracker
-        campaignId={activeCampaign?.id ?? null}
-        character={activeCharacter}
-        encounter={encounter}
-        rollInitiative={rollInitiative}
-        addNpc={addNpc}
-        removeNpc={removeNpc}
-        damageNpc={damageNpc}
-        healNpc={healNpc}
-        patchCombatant={patchCombatant}
-        addLogEntry={addLogEntry}
-        nextTurn={nextTurn}
-        startCombat={startCombat}
-        endCombat={endCombat}
-      />
-
-      {/* Phase 6: Combat Log */}
-      <Card>
-        <CardContent className="p-4 space-y-1">
-          <p className="text-xs text-muted-foreground uppercase tracking-wider">Combat Log</p>
-          {combatLog.length === 0 ? (
-            <p className="text-sm text-muted-foreground italic">No actions yet.</p>
-          ) : (
-            combatLog.map((entry, i) => (
-              <p key={i} className="text-sm font-mono">{entry}</p>
-            ))
-          )}
-        </CardContent>
-      </Card>
-    </div>
+            <aside aria-label="What happened" className="flex min-h-0 flex-col gap-3 @max-4xl:max-h-[40rem]">
+              <LastResult campaignId={campaignId} />
+              <CombatLog />
+            </aside>
+          </div>
+        </div>
+      </div>
+    </ThemeScope.Provider>
   );
 }

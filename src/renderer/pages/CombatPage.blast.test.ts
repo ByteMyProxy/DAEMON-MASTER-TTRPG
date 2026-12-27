@@ -10,10 +10,12 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
-import { AttackForm, InitiativeTracker } from './CombatPage';
+import { AttackForm } from './CombatPage';
 import { PlaceBlast } from '@/components/combat/PlaceBlast';
 import { areaLogText, areaTargetText, coverProblem, NOBODY } from '@/lib/fireModes';
+import { Board, resetBoard, withResult } from './__fixtures__/board';
 import { pickOption } from './__fixtures__/pickOption';
+import { LastResult } from '@/components/combat/board/LastResult';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
@@ -47,7 +49,7 @@ const roll = { hit: true, rollResult: 15, dv: 13, d10Roll: 7, stat: 6, skill: 2 
 describe('explosives in the Combat window', () => {
   let container: HTMLElement;
   let root: Root;
-  const logged = vi.fn();
+  const logged = vi.fn((...args: Parameters<ReturnType<typeof useCombatStore.getState>['setLastResult']>) => useCombatStore.getState().setLastResult(...args));
   const field = (label: string) => container.querySelector(`[aria-labelledby="attack-${label}-label"]`);
   const pick = (label: string, option: string) => pickOption(container, `attack-${label}-label`, option);
   const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith(text))!;
@@ -59,9 +61,9 @@ describe('explosives in the Combat window', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const render = (el: ReactElement) => act(async () => { root.render(el); });
-  const show = (s: CombatStatus | null, e: EncounterView = view([YOU, GANGER])) => render(createElement(AttackForm, {
+  const show = (s: CombatStatus | null, e: EncounterView = view([YOU, GANGER])) => render(withResult(CAMPAIGN, createElement(AttackForm, {
     campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter: e, setLastResult: logged, onAttacked: async () => undefined, status: s,
-  }));
+  })));
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -78,11 +80,11 @@ describe('explosives in the Combat window', () => {
     });
   });
   afterEach(() => {
+    resetBoard();
     act(() => { root.unmount(); });
     container.remove();
     setCatalogSnapshot({});
     useCatalogStore.setState({ snapshotVersion: null });
-    useCombatStore.setState({ encounter: null });
   });
 
   it('a launcher asks for the range and for everybody in the blast with their cover, not for a target', async () => {
@@ -133,8 +135,8 @@ describe('explosives in the Combat window', () => {
     await pick('range', '0–9');
     expect(container.textContent).toContain(FIRE_ERRORS.BLAST_WAITS);
     expect(button('Attack (').disabled).toBe(true);
-    await render(createElement(InitiativeTracker, { ...useCombatStore.getState(), campaignId: CAMPAIGN, character: null, encounter: waits }));
-    expect(button('Next Turn').disabled).toBe(true);
+    await render(createElement(Board, { campaignId: CAMPAIGN, encounter: waits }));
+    expect(button('End Turn').disabled).toBe(true);
     expect(container.textContent).toContain(FIRE_ERRORS.BLAST_WAITS);
   });
 
@@ -143,7 +145,9 @@ describe('explosives in the Combat window', () => {
     const panel = (e: EncounterView | null) => render(createElement(PlaceBlast, { campaignId: CAMPAIGN, encounter: e, onPlaced }));
     await panel(view([YOU, GANGER]));
     expect(container.textContent).toBe('');
-    await panel(view([YOU, GANGER, combatant('down', { sort: 3, defeated: true })], { ...BLAST, gm_rule: '[EXAMPLE] Odd Round' }));
+    const waiting = view([YOU, GANGER, combatant('down', { sort: 3, defeated: true })], { ...BLAST, gm_rule: '[EXAMPLE] Odd Round' });
+    act(() => { useCombatStore.getState().applyEncounter(waiting); });
+    await panel(waiting);
     expect(container.textContent).toContain('[EXAMPLE] you missed with [EXAMPLE] Tube (12)');
     expect(container.textContent).toContain('[EXAMPLE] Odd Round has a rule of its own');
     expect(container.textContent).not.toContain('[EXAMPLE] down');
@@ -156,11 +160,15 @@ describe('explosives in the Combat window', () => {
       [`/api/game/encounter/${CAMPAIGN}/blast`, { blast_id: 'b', targets: [] }], [`/api/game/encounter/${CAMPAIGN}/blast`, { blast_id: 'b', targets: [{ id: 'ganger', dodge: false }] }],
     ]);
     expect(onPlaced).toHaveBeenCalledTimes(2);
+    // Settled in another tab: the form goes, and the refusal is on the board, where it can be dismissed
+    onPlaced.mockImplementationOnce(async () => { useCombatStore.getState().applyEncounter(view([YOU, GANGER])); return undefined; });
+    await click(button('It goes off here'));
+    expect(useCombatStore.getState().error).toBe('Stub');
     await panel(view([YOU, GANGER]));
-    expect(container.textContent).toContain('Where the blast went off');
-    expect(container.textContent).toContain('the GM says whether it reaches them');
-    await panel({ ...view([YOU, GANGER]), id: 'another fight' });
     expect(container.textContent).toBe('');
+    // #784: the MISS on the board is replaced by what the blast did
+    await render(createElement(LastResult, { campaignId: CAMPAIGN }));
+    expect(container.textContent).toContain('the GM says whether it reaches them');
   });
 });
 

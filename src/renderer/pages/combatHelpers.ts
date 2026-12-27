@@ -278,6 +278,21 @@ export function defaultTarget(view: EncounterView | null, attackerId: string): C
   return view.combatants.find((c) => c.kind === wanted && !c.defeated && c.id !== attackerId) ?? null;
 }
 
+/**
+ * Who acts and at whom (#784): the board's choice while both still stand, else the player, and whoever they are in a
+ * Grapple with or `defaultTarget` names. A Defense the player's side runs (`defenses`) goes for the others.
+ */
+export function currentPair(view: EncounterView | null, actorId: string, targetId: string, defenses: readonly Pick<DefenseView, 'combatant_id' | 'controller'>[] = []) {
+  const live = (view?.combatants ?? []).filter((c) => !c.defeated);
+  const attacker = live.find((c) => c.id === actorId) ?? live.find((c) => c.kind === 'player') ?? live[0];
+  const targets = live.filter((c) => c.id !== attacker?.id);
+  const run = defenses.find((d) => d.combatant_id !== undefined && d.combatant_id === attacker?.id);
+  const own = run !== undefined && run.controller !== 'demon' && run.controller !== 'nobody';
+  const target = targets.find((c) => c.id === targetId) ?? targets.find((c) => c.id === attacker?.grapple?.other)
+    ?? (own ? targets.find((c) => c.kind === 'npc') : attacker ? defaultTarget(view, attacker.id) : null) ?? targets[0];
+  return { live, attacker, targets, target } as { live: CombatantView[]; attacker?: CombatantView; targets: CombatantView[]; target?: CombatantView };
+}
+
 export interface AttackRequestInput {
   campaignId: string;
   encounterId: string;
