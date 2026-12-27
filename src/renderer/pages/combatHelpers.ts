@@ -76,11 +76,6 @@ export function weaponAttackSkill(kind: AttackKind, catalogSkill: string | undef
   return kind === 'melee' ? 'Melee Weapon' : null;
 }
 
-/** Each RAW ranged weapon skill with the character's level; 0 when the character lacks it (RAW: STAT + 1d10). */
-export function rangedSkillChoices(character: CyberpunkCharacter): { name: string; level: number }[] {
-  return RANGED_WEAPON_SKILLS.map((name) => ({ name, level: skillLevel(character, name) ?? 0 }));
-}
-
 export const WEAPON_SKILL_UNKNOWN_TEXT =
   'This weapon is not in the current catalog, so its skill is unknown. Choose the skill to attack with.';
 export const WEAPON_SKILL_UNLISTED_TEXT = "This weapon's catalog entry lists no skill. Choose the skill to attack with.";
@@ -97,17 +92,6 @@ export function skillLevel(character: CyberpunkCharacter, name: string): number 
     (s) => typeof s?.name === 'string' && s.name.trim().toLowerCase() === wanted,
   );
   return typeof found?.level === 'number' ? found.level : undefined;
-}
-
-/** Highest level among `Martial Arts` and `Martial Arts (<form>)` skills; 0 when none. */
-export function martialArtsLevel(character: CyberpunkCharacter): number {
-  let best = 0;
-  for (const s of character.skills ?? []) {
-    if (typeof s?.name !== 'string' || typeof s.level !== 'number') continue;
-    const n = s.name.trim().toLowerCase();
-    if ((n === 'martial arts' || n.startsWith('martial arts (')) && s.level > best) best = s.level;
-  }
-  return best;
 }
 
 /**
@@ -333,7 +317,7 @@ export interface AttackRequestInput {
 
 /**
  * `POST /api/game/attack` body. The server reads the attacker's STAT/skill and the defender's values itself, so none
- * are sent; `weapon_skill`, `distance`, `weapon_type` and `dodge` are sent for ranged attacks only.
+ * are sent; `weapon_skill`, `distance`, `weapon_type` and `dodge` are sent for ranged attacks and throws only (`weapon_skill` for ranged ones alone).
  */
 export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   const body: Record<string, unknown> = {

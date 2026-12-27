@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -11,6 +12,7 @@ import { defenseLogText, poolBreakdown, resistText, shieldText, targetDodges } f
 import { AIM_ERRORS, isAreaWeapon } from '@shared/combat/aimedShot';
 import { shieldUp } from '@shared/combat/shield';
 import { shieldProblem } from '@shared/combat/grapple';
+import { ambushStops } from '@/lib/ambush';
 import { humanShieldText } from '@/lib/grapple';
 import { InTheWay } from './InTheWay';
 import { DEFENSE_ERRORS } from '@shared/netrunning/defenses';
@@ -25,10 +27,11 @@ const weaponLabel = (w: DefenseWeaponView): string => (w.problem ? `${w.name} ($
 /** The Attack form of a drone or a fixed weapon (#582, #583, Core PDF p.214-215): its own weapons, and only while an attack is due. The server rolls with the Combat Number or the character's Skills. */
 export function DefenseAttack({ campaignId, drone, attacker, targets, attackerField, setLastResult, onAttacked }: {
   campaignId: string; drone: DefenseView; attacker: CombatantView; targets: CombatantView[]; attackerField: ReactNode;
-  setLastResult: (result: CombatResult, logEntry: string) => void; onAttacked: () => Promise<void>;
+  setLastResult: (result: CombatResult, logEntry: string, campaignId: string) => void; onAttacked: () => Promise<void>;
 }) {
   const defenses = useNetrunningStore((s) => s.defenses);
   const attack = useNetrunningStore((s) => s.defenseAttack);
+  const encounter = useCombatStore((s) => s.encounter);
   const [weaponName, setWeaponName] = useState('');
   const [targetId, setTargetId] = useState('');
   const [dv, setDv] = useState('');
@@ -55,7 +58,8 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
   const shield = !target?.unconscious && shieldUp(target?.shield) ? target.shield : null;
   const cannot = shield && weapon ? shieldProblem(shield, { kind: weapon.kind ?? 'melee', head: location === 'head', blast: areaAttack, attackerId: attacker.id }) : null;
   const interpose = shield !== null && cannot === null && avoids === 'shield';
-  const why = gmControlled ? CONTROL_ERRORS.GM : drone.problem ?? (weapon ? (drone.ready ? null : DEFENSE_ERRORS.NOT_READY) : DEFENSE_ERRORS.NO_WEAPON);
+  const ambushed = encounter ? ambushStops(encounter, attacker.id, null) : ''; // #528: no Defense attacks from an ambush
+  const why = gmControlled ? CONTROL_ERRORS.GM : ambushed !== '' ? ambushed : drone.problem ?? (weapon ? (drone.ready ? null : DEFENSE_ERRORS.NOT_READY) : DEFENSE_ERRORS.NO_WEAPON);
 
   const strike = async () => {
     if (!weapon || !target || why) return;
@@ -74,7 +78,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, attackerFi
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
       setLocation('body');
       const also = [defenseLogText(done), shieldText(done.shield), humanShieldText(done.human_shield), resistText(done)].filter(Boolean).join('; ');
-      setLastResult(done, `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} vs ${done.attack.dv})${also ? `; ${also}` : ''}`);
+      setLastResult(done, `${attacker.name.slice(0, 100)} → ${target.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} vs ${done.attack.dv})${also ? `; ${also}` : ''}`, campaignId);
       await onAttacked();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Attack failed');

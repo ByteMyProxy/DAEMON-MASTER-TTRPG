@@ -54,7 +54,7 @@ export function handsFree(states: readonly Arm[], shield: boolean, injuries: rea
 }
 
 /** From this BODY on a two-handed Melee Weapon needs one hand only (p.177); there is no such rule for ranged ones. */
-export const ONE_HAND_BODY = 8;
+const ONE_HAND_BODY = 8;
 
 /** Whether the free hands are enough. `kind` is the weapon's own; a weapon that says no number of hands takes one. */
 export function canHold(weapon: Pick<WeaponRowFacts, 'hands' | 'kind'>, free: number, body: number | null): boolean {

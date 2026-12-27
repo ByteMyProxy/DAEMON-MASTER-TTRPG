@@ -17,7 +17,7 @@ import type { CombatStatus, PassTimeResult, RepairResult } from '@shared/types/c
 interface RepairPanelProps {
   campaignId: string;
   status: CombatStatus | null;
-  setLastResult: (result: RepairResult, logEntry: string) => void;
+  setLastResult: (result: RepairResult, logEntry: string, campaignId: string) => void;
 }
 
 const intIn = (text: string, min: number, max: number): number | null => {
@@ -70,7 +70,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
           ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
         }, spend));
         const text = repairStartText(result);
-        setLastResult(result, text);
+        setLastResult(result, text, campaignId);
         setPicker(EMPTY_PICKER);
         return text;
       } finally {

@@ -50,7 +50,7 @@ const cut = (name: string) => name.slice(0, 100);
 export function grabText(r: GrabResult, attacker: string, target: string): string {
   const [a, t] = [cut(attacker), cut(target)];
   const done = !r.won ? `${t} gets away` : r.goal === 'hold' ? `${a} holds ${t}` : r.goal === 'break' ? 'the Grapple is broken' : `${a} takes: ${r.item ?? 'the item'}`;
-  const against = r.opponent ? poolBreakdown(r.opponent, r.opponent.total) : 'Unconscious, no resistance';
+  const against = r.opponent ? poolBreakdown(r.opponent, r.opponent.total) : 'no resistance';
   return `Grab, ${a} → ${t}: ${done} (${poolBreakdown(r.roll, r.roll.total)} vs ${against})`;
 }
 

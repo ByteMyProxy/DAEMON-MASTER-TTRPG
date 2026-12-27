@@ -354,7 +354,7 @@ router.post('/:characterId/cyberware/:inventoryId/shorted', async (req: Request,
 });
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/medical-grade — 50eb medical-grade replacement (#293, Core p.893)
-router.post('/:characterId/cyberware/:inventoryId/medical-grade', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/medical-grade', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');

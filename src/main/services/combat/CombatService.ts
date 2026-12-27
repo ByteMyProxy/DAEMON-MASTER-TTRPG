@@ -1,5 +1,5 @@
 import { OTHER_ACTION, actionNow, attackRof, type Rof } from '../../../shared/combat/attackAction.js';
-import { AMBUSH_ERRORS, isSilent, notices } from '../../../shared/combat/ambush.js';
+import { AMBUSH_ERRORS, isSilent, notices, notYet } from '../../../shared/combat/ambush.js';
 import { RANGE_ERRORS, bandAt, rangeNamesOf, rangeRowByLabel, rangeRowFor, throwRow } from '../../../shared/combat/rangeTable.js';
 import { actionTaken } from '../../../shared/netrunning/rules.js';
 import { THERAPY_HOURS, therapyForGM, type TherapyOrder } from '../../../shared/rules/therapy.js';
@@ -200,7 +200,6 @@ interface InArea { view: CombatantView; defender: DefenderSide; evades: number |
 /** STAT, Skill level and named terms of one roll, before the die. */
 interface OwnPool { stat: number; skill: number; terms: RollModifier[] }
 
-/** #526: `item` (goal `take`): `ranged`, `melee` or `shield` of an NPC, or a row of the player's inventory; what the target took from an NPC attacker is `own:<kind>`. */
 /** #527. `head` and `interpose` are for a strike only, `moved` for a Flying Kick. */
 export interface SpecialMoveRequest extends Pick<AttackRequest, 'attackerId' | 'targetId' | 'interpose' | 'modifiers' | 'luck'> {
   move: SpecialMoveId;
@@ -210,6 +209,7 @@ export interface SpecialMoveRequest extends Pick<AttackRequest, 'attackerId' | '
 /** #528: ids of both sides, without repeats. */
 export interface AmbushRequest { ambushers: readonly string[]; victims: readonly string[]; modifiers?: readonly RollModifier[]; luck?: number }
 
+/** #526: `item` (goal `take`): `ranged`, `melee` or `shield` of an NPC, or a row of the player's inventory; what the target took from an NPC attacker is `own:<kind>`. */
 export interface GrabRequest { attackerId: string; targetId: string; goal: GrabGoal; item?: string; modifiers?: RollModifier[]; luck?: number }
 
 /** What an attack is to somebody who may put a shield in its way (#525, #526). */
@@ -370,9 +370,6 @@ export interface HitTarget {
  * One hit (#472). `attack` is a Melee or Ranged Attack hit: location SP, ablation, head x2, crits and the Mortally
  * Wounded rule. `direct` (damage that ignores armor) and `brain` (netrunning brain damage) lower HP only.
  */
-/** #527: a Critical Injury this hit gives whatever armor stops, unless the target has it untreated (Core PDF p.180-181). */
-type NamedInjury = ActiveCriticalInjury;
-
 export type HitInput =
   | {
     kind: 'attack';
@@ -388,9 +385,10 @@ export type HitInput =
     spares?: true;
     /** #521: aimed at a leg, so damage through SP breaks it. */
     aim?: 'leg';
-    named?: NamedInjury;
+    /** #527: a Critical Injury this hit gives whatever armor stops, unless the target has it untreated (Core PDF p.180-181). */
+    named?: ActiveCriticalInjury;
   }
-  | { kind: 'direct' | 'brain'; damage: { amount: number }; named?: NamedInjury; /** #526: a Choke leaves somebody at 1 HP instead of below 0. */ chokes?: true };
+  | { kind: 'direct' | 'brain'; damage: { amount: number }; named?: ActiveCriticalInjury; /** #526: a Choke leaves somebody at 1 HP instead of below 0. */ chokes?: true };
 
 export interface HitOutcome {
   /** `armor_source` is the covering source's name; `ablated` is left to the caller. */
@@ -841,9 +839,9 @@ export class CombatService {
    * #526: nobody in a Grapple uses a weapon that needs two hands. For one without an inventory row (that one is checked with its row), known by
    * its catalog name or the type somebody typed; what the catalog does not know stays unchecked.
    */
-  private checkGrappled(campaignId: string, state: WorldState, view: CombatantView, { weaponName, weaponType, attackKind }: Pick<AttackRequest, 'weaponName' | 'weaponType' | 'attackKind'>): void {
+  private checkGrappled(campaignId: string, state: WorldState, view: CombatantView, { weaponName, weaponType }: Pick<AttackRequest, 'weaponName' | 'weaponType'>): void {
     const name = weaponName ?? weaponType;
-    if (view.grapple === null || name === undefined || attackKind === 'thrown') return;
+    if (view.grapple === null || name === undefined) return;
     const found = namedWeapon(this.gameDataService.getAll().weapons as Weapon[], name);
     const body = view.kind === 'player' ? this.playerBody(campaignId, state) : view.stats.BODY ?? null;
     if (found && !canHold(weaponRowFacts(null, found as unknown as Record<string, unknown>), 1, body)) throw new ConflictError(GRAPPLE_ERRORS.TWO_HANDED);
@@ -1082,7 +1080,7 @@ export class CombatService {
     const pool = defensePool(state, view.id);
     if (pool === null || (view.stats.DEX !== undefined && !(pool.by === 'nobody' && pool.still))) return npcSide(view);
     const none: DefenderSide = { view, ref: null, dex: null, skills: skillLookupFromMap({}), wound: null };
-    if (pool.by === 'nobody') return { ...none, helpless: true };
+    if (pool.by === 'nobody' || (pool.by === 'character' && this.playerRow(campaignId)?.unconscious)) return { ...none, helpless: true }; // #526
     if (pool.by === 'character') return state.character ? this.characterSide(campaignId, state, view) : none;
     return { ...none, combatNumber: pool.combat_number };
   }
@@ -1186,7 +1184,8 @@ export class CombatService {
     if (view.id === target.id) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
     CombatService.liveOrThrow(view);
     CombatService.liveOrThrow(target);
-    if (this.encounters.openAmbush(campaignId)) throw new ConflictError(AMBUSH_ERRORS.NOT_YET); // #528: a Defense is on no side of an ambush
+    const ambush = this.encounters.openAmbush(campaignId);
+    if (ambush) throw new ConflictError(notYet(ambush)); // #528: a Defense is on no side of an ambush
     if (target.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     if (target.kind === 'npc' && target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
     const blast = isAreaWeapon(arm.kind, arm.name);
@@ -2021,6 +2020,7 @@ export class CombatService {
       const view = this.encounters.getCombatant(campaignId, req.encounterId, id);
       CombatService.liveOrThrow(view);
       if (view.defense_spot !== null) throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
+      if (view.unconscious) throw new ConflictError(FIRE_ERRORS.UNCONSCIOUS); // #526
       if (view.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
       if (this.canInterpose(campaignId, state, view)) throw new ConflictError(SHIELD_ERRORS.BEHIND);
       return { view, pool: this.ownPool(campaignId, state, view, { stat: 'WILL', skill: SUPPRESSION.skill }) };
@@ -2063,7 +2063,7 @@ export class CombatService {
     const own = characterId === null ? undefined
       : { characterId, ...this.checkedWeaponRow(characterId, { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) }, asked) };
     const { weapon, rangeNames } = own ?? this.areaWeapon(req, asked);
-    if (!own) this.checkGrappled(campaignId, state, view, { ...req, attackKind });
+    if (!own) this.checkGrappled(campaignId, state, view, req);
     if (attackKind === 'ranged' && !(RANGED_WEAPON_SKILLS as readonly string[]).includes(weapon.skill ?? '')) throw new ValidationError(RANGED_SKILL_ERROR);
     const range = blast ? this.rangeOf({ attackKind, fireMode: req.mode, weaponType: req.weaponType, distance: req.distance }, rangeNames) : undefined;
     const statName = attackStatName(attackKind);
@@ -2728,8 +2728,8 @@ export class CombatService {
 
   /**
    * Stabilization (an Action): TECH + First Aid or Paramedic + 1d10 vs DV10/13/15 by Wound State. Success
-   * marks the patient stabilized; from Mortally Wounded it heals to 1 HP (Unconscious for 1 minute, not
-   * persisted) and resets the running Death Save Penalty to Base (the injury penalties).
+   * marks the patient stabilized; from Mortally Wounded it heals to 1 HP (Unconscious for 1 minute,
+   * stored while a fight is on, #526) and resets the running Death Save Penalty to Base (the injury penalties).
    */
   async stabilize(
     campaignId: string,
@@ -3185,7 +3185,7 @@ export class CombatService {
   }
 
   /**
-   * Who the player rolls against (#493): an NPC of the active encounter (by id, else by name, the ones still standing first), then
+   * Who the player rolls against (#493): an NPC of the active encounter (by id, else by name, the ones still standing and awake first), then
    * the campaign's NPC record. Their stored STAT and Skill count before the GM's numbers; without a STAT the roll is refused
    * (409, #252), without the Skill it is level 0 (Core PDF p.130). An NPC in a fight rolls with its own wounds, armor
    * and lowered STATs, as in `ownCheck`. Synchronous, no dice.
@@ -3195,7 +3195,9 @@ export class CombatService {
     const isThem = (id: string, name: string): boolean => (req.opponent_id !== undefined ? id === req.opponent_id : key !== undefined && dedupNameKey(name) === key);
     const fighters = (this.encounters.getActive(campaignId)?.combatants ?? []).filter((c) => c.kind === 'npc'
       && (isThem(c.id, c.name) || (c.npc_id !== null && c.npc_id === req.opponent_id)));
-    const fighter = fighters.find((c) => !c.defeated) ?? fighters[0];
+    const standing = fighters.filter((c) => !c.defeated);
+    const fighter = standing.find((c) => !c.unconscious) ?? standing[0] ?? fighters[0];
+    if (fighter?.unconscious) throw new ConflictError(OPPOSED_ERRORS.UNCONSCIOUS); // #526
     const records = this.db.getDatabase().prepare('SELECT id, name, stats, skills FROM npcs WHERE campaign_id = ? ORDER BY name, id')
       .all(campaignId) as Array<{ id: string; name: string; stats: string | null; skills: string | null }>;
     const record = records.find((n) => (fighter?.npc_id ? n.id === fighter.npc_id : isThem(n.id, n.name)));
@@ -3324,7 +3326,8 @@ export class CombatService {
       const take = goal === 'take' ? this.grabItem(campaignId, attacker, target, req.item) : null;
       const brawl = { stat: 'DEX', skill: 'Brawling' } as const;
       const mine = this.ownPool(campaignId, state, attacker, brawl, req.modifiers);
-      const theirs = target.unconscious ? undefined : this.ownPool(campaignId, state, target, brawl);
+      // #528: nor can who does not sense it
+      const theirs = target.unconscious || this.encounters.unseen(campaignId).includes(targetId) ? undefined : this.ownPool(campaignId, state, target, brawl);
       if (mine === null || theirs === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
 
       this.encounters.takeAction(campaignId, attackerId, goal === 'break' ? undefined : [targetId]);

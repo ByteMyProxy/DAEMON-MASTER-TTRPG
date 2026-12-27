@@ -13,7 +13,7 @@ import type { Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCombatStore } from '@/state/combatStore';
-import { CombatPage } from './CombatPage';
+import { CombatPage, SupportActionsPanel } from './CombatPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -77,5 +77,34 @@ describe('CombatPage status refresh (#495)', () => {
     // A late refresh for the old campaign changes nothing
     await act(async () => { void useCombatStore.getState().fetchStatus(A); });
     expect(useCombatStore.getState().status).not.toBeNull();
+  });
+
+  it('reads the encounter again after a stabilization: it can leave the character Unconscious (#526)', async () => {
+    await act(async () => { root.render(createElement(SupportActionsPanel, {
+      campaignId: A, characterName: 'V', status: { ...STATUS, hp: { current: 0, max: 40 } } as never, setLastResult: () => undefined, refreshFight: useCombatStore.getState().refreshFight,
+    })); });
+    const stabilize = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((b) => b.textContent === 'Stabilize')!;
+    await act(async () => { stabilize.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
+    const level = container.querySelector<HTMLInputElement>('[aria-label="Stabilization skill level"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(level, '4');
+      level.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    api.get.mockClear();
+    api.post.mockResolvedValue({ success: true, roll: 20, dv: 15, hp_before: 0, hp_after: 1, unconscious: true });
+    await act(async () => { [...container.querySelectorAll('button')].filter((b) => b.textContent?.startsWith('Stabilize') && b.getAttribute('role') !== 'tab')[0].click(); });
+    expect(api.post).toHaveBeenCalledWith('/api/game/stabilize', expect.anything());
+    expect(api.get.mock.calls.map(([url]) => url)).toContain(`/api/game/encounter/${A}`);
+  });
+
+  it('a result that comes after the player left the campaign is in nobody else\'s log', async () => {
+    await activate(B);
+    act(() => {
+      useCombatStore.getState().addLogEntry('late line', A);
+      useCombatStore.getState().setLastResult({} as never, 'late result', A);
+    });
+    expect(useCombatStore.getState()).toMatchObject({ combatLog: [], lastResult: null });
+    act(() => { useCombatStore.getState().addLogEntry('own line', B); });
+    expect(useCombatStore.getState().combatLog).toEqual(['own line']);
   });
 });

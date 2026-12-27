@@ -158,8 +158,11 @@ interface CombatState {
   error: string | null;
 
   fetchStatus: (campaignId: string) => Promise<void>;
-  setLastResult: (result: CombatActionResult, logEntry: string) => void;
-  addLogEntry: (entry: string) => void;
+  /** Reads what a check or a change can have moved: the character's combat status and the encounter. */
+  refreshFight: (campaignId: string) => Promise<void>;
+  /** With the campaign it belongs to, a result or a line that comes after the player left that campaign is dropped. */
+  setLastResult: (result: CombatActionResult, logEntry: string, campaignId?: string) => void;
+  addLogEntry: (entry: string, campaignId?: string) => void;
   /** Replace the encounter view (the turn state is the server's, #469). */
   applyEncounter: (view: EncounterView | null) => void;
   fetchEncounter: (campaignId: string) => Promise<void>;
@@ -231,8 +234,8 @@ export const useCombatStore = create<CombatState>((set, get) => {
       const status = await apiClient.get<CombatStatus>(`/api/game/combat-status/${encodeURIComponent(campaignId)}`);
       const { status: before, statusFor } = get();
       set(isOtherCampaign(campaignId) ? { loading: false } : { status, statusFor: campaignId, loading: false });
-      // #555, #525: an outage ended, or a shield took a hit: the rows say it too, so an open sheet reads them again
-      const inRows = (s: CombatStatus) => JSON.stringify([s.shorted, s.shields]);
+      // #555, #525: an outage ended, or armor or a shield took a hit: the rows say it too, so an open sheet reads them again
+      const inRows = (s: CombatStatus) => JSON.stringify([s.shorted, s.shields, s.armor?.sources]);
       if (get().status === status && before && statusFor === campaignId && inRows(before) !== inRows(status)) {
         void refreshInventoryOf(status.inventory_character_id);
       }
@@ -242,11 +245,19 @@ export const useCombatStore = create<CombatState>((set, get) => {
     }
   },
 
-  setLastResult: (result, logEntry) =>
-    set((s) => ({ lastResult: result, combatLog: [logEntry, ...s.combatLog].slice(0, 5) })),
+  refreshFight: async (campaignId) => {
+    await Promise.all([get().fetchStatus(campaignId), get().fetchEncounter(campaignId)]);
+  },
 
-  addLogEntry: (entry) =>
-    set((s) => ({ combatLog: [entry, ...s.combatLog].slice(0, 5) })),
+  setLastResult: (result, logEntry, campaignId) => {
+    if (campaignId !== undefined && isOtherCampaign(campaignId)) return;
+    set((s) => ({ lastResult: result, combatLog: [logEntry, ...s.combatLog].slice(0, 5) }));
+  },
+
+  addLogEntry: (entry, campaignId) => {
+    if (campaignId !== undefined && isOtherCampaign(campaignId)) return;
+    set((s) => ({ combatLog: [entry, ...s.combatLog].slice(0, 5) }));
+  },
 
   applyEncounter: (view) => set({ encounter: view, combatants: npcCombatantsFromView(view) }),
 

@@ -94,7 +94,7 @@ export function SpecialMoves({ campaignId, encounter, status, onDone }: SpecialM
       });
       const text = moveResultText(result, said.head, actor.name, target.name);
       setDone({ text, result });
-      addLogEntry(text);
+      addLogEntry(text, campaignId);
       setPicker(EMPTY_PICKER);
       setSaid(NOTHING_SAID);
       if (target.kind === 'player') await refreshInventoryOf(status?.inventory_character_id); // their armor may have lost SP

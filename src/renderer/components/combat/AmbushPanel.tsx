@@ -62,7 +62,7 @@ export function AmbushPanel({ campaignId, encounter }: { campaignId: string; enc
       });
       const text = ambushText(result);
       setDone({ of: encounter.id, text });
-      addLogEntry(text);
+      addLogEntry(text, campaignId);
       setPicker(EMPTY_PICKER);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed');

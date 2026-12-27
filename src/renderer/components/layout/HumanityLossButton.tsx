@@ -29,7 +29,7 @@ export function HumanityLossButton({ campaignId, messageId, event, newest }: { c
     setError(null);
     try {
       setDone(traumaLine(await apiClient.post<TraumaResult>('/api/game/humanity-loss', { campaign_id: campaignId, message_id: messageId })));
-      await Promise.all([characterChanged(campaignId), useCombatStore.getState().fetchStatus(campaignId)]).catch(() => undefined);
+      await Promise.all([characterChanged(campaignId), useCombatStore.getState().refreshFight(campaignId)]).catch(() => undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Roll failed');
     } finally {

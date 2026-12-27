@@ -4,7 +4,7 @@
 // instead of the weapon's skill for Autofire. "When You Don't Have A Skill": STAT + 1d10, i.e. level 0.
 import { describe, it, expect } from 'vitest';
 import {
-  weaponAttackKinds, attackKindOptions, attackStatName, weaponAttackSkill, rangedSkillChoices, RANGED_WEAPON_SKILLS,
+  weaponAttackKinds, attackKindOptions, attackStatName, weaponAttackSkill, RANGED_WEAPON_SKILLS,
   weaponSkillNotice, weaponAttackKind, npcWeaponFor, ammoText, attackBody,
 } from './combatHelpers';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -72,19 +72,9 @@ describe('weaponAttackSkill', () => {
   });
 });
 
-describe('rangedSkillChoices / RANGED_WEAPON_SKILLS', () => {
+describe('RANGED_WEAPON_SKILLS', () => {
   it('RANGED_WEAPON_SKILLS', () => {
     expect([...RANGED_WEAPON_SKILLS]).toEqual(['Archery', 'Handgun', 'Heavy Weapons', 'Shoulder Arms']);
-  });
-  it('character with Handgun 4 and Autofire 3 (Autofire not listed)', () => {
-    expect(rangedSkillChoices(withSkills([{ name: 'Handgun', level: 4 }, { name: 'Autofire', level: 3 }]))).toEqual([
-      { name: 'Archery', level: 0 }, { name: 'Handgun', level: 4 }, { name: 'Heavy Weapons', level: 0 }, { name: 'Shoulder Arms', level: 0 },
-    ]);
-  });
-  it('character with no skills', () => {
-    expect(rangedSkillChoices(withSkills([]))).toEqual([
-      { name: 'Archery', level: 0 }, { name: 'Handgun', level: 0 }, { name: 'Heavy Weapons', level: 0 }, { name: 'Shoulder Arms', level: 0 },
-    ]);
   });
 });
 

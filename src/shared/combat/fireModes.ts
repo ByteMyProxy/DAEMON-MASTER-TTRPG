@@ -39,6 +39,7 @@ export const FIRE_ERRORS = {
   TOO_FEW: `This takes ${BURST_ROUNDS} rounds in the magazine: reload first`,
   NO_SUPPRESSIVE: 'This weapon has no Suppressive Fire',
   NOT_ON_FOOT: 'A Defense does not take cover from Suppressive Fire',
+  UNCONSCIOUS: 'Somebody Unconscious cannot get to cover from Suppressive Fire',
   NO_SHELLS: 'This weapon does not fire shotgun shells',
   SHELL_LOADED: 'A shotgun shell is loaded: it hits everybody in front, not one target',
   BLAST_WAITS: 'A blast that missed is waiting: say who it hits first',

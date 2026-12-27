@@ -25,11 +25,11 @@ export interface AreaPick { hit: ReadonlySet<string>; dodge: ReadonlySet<string>
 export const NOBODY: AreaPick = { hit: new Set(), dodge: new Set(), shield: new Set(), cover: new Map() };
 
 /** Why these cover HP cannot be sent; '' when they can. An empty field is no cover, and who is no longer there, or behind a shield, has none. */
-export const coverProblem = (pick: AreaPick, there: readonly Pick<CombatantView, 'id' | 'shield'>[]): string =>
+export const coverProblem = (pick: AreaPick, there: readonly Pick<CombatantView, 'id' | 'shield' | 'unconscious'>[]): string =>
   ([...pick.cover].some(([id, hp]) => pick.hit.has(id) && there.some((c) => c.id === id && !behindShield(pick, c)) && hp !== '' && !(/^\d+$/.test(hp) && Number(hp) >= 1 && Number(hp) <= COVER_HP_MAX)) ? `Cover has 1 to ${COVER_HP_MAX} HP; leave it empty for no cover` : '');
 
-/** #525: whoever puts a shield in the way neither dodges nor is behind other cover; one that is gone is in nobody's way. */
-export const behindShield = (pick: AreaPick, c: Pick<CombatantView, 'id' | 'shield'>): boolean => pick.shield.has(c.id) && shieldUp(c.shield);
+/** #525: whoever puts a shield in the way neither dodges nor is behind other cover; one that is gone is in nobody's way, and nobody Unconscious holds one up. */
+export const behindShield = (pick: AreaPick, c: Pick<CombatantView, 'id' | 'shield' | 'unconscious'>): boolean => pick.shield.has(c.id) && !c.unconscious && shieldUp(c.shield);
 
 /** The `targets` of an area attack: only who is still there, a dodge only of who can, and cover where it was asked for. */
 export const areaTargets = (pick: AreaPick, there: readonly CombatantView[], canDodge: (c: CombatantView) => boolean): { id: string; dodge: boolean; cover_hp?: number; interpose?: true }[] =>

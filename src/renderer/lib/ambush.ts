@@ -1,6 +1,6 @@
 /** #528: how the Combat window shows an ambush. Pure; the server rolls and decides. */
 import { poolBreakdown } from '@/pages/combatHelpers';
-import { AMBUSH_ERRORS, unseenOf } from '@shared/combat/ambush';
+import { AMBUSH_ERRORS, notYet, unseenOf } from '@shared/combat/ambush';
 import type { AmbushResult, CombatantView, EncounterView } from '@shared/types/combat';
 
 type Fight = Pick<EncounterView, 'ambush' | 'round' | 'combatants'>;
@@ -26,7 +26,7 @@ export function ambushLine({ ambush, round, combatants }: Fight): string {
 /** Why this combatant cannot attack now, in the server's words; '' when nothing of an ambush is in the way. The server decides. */
 export function ambushStops({ ambush, round }: Pick<EncounterView, 'ambush' | 'round'>, attacker: string | undefined, targets: readonly string[] | null): string {
   if (!ambush || round !== null || attacker === undefined) return '';
-  if (!ambush.held.includes(attacker)) return ambush.held.length > 0 ? AMBUSH_ERRORS.NOT_YET : AMBUSH_ERRORS.ROLL_INITIATIVE;
+  if (!ambush.held.includes(attacker)) return notYet(ambush);
   return targets && targets.length > 0 && !targets.some((id) => ambush.victims.includes(id)) ? AMBUSH_ERRORS.NOT_A_VICTIM : '';
 }
 

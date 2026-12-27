@@ -3,8 +3,9 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, campaignManager, combatService, encounterService, gameDataService, inventoryService } from '../server.js';
+import { app, campaignManager, combatService, db, encounterService, gameDataService, inventoryService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { updateJson } from '../utils/json.js';
 import { SYNTHETIC_CORE, SYN_RANGE_TABLE, SYN_SKILL_BODY, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { AIM_ERRORS } from '../../shared/combat/aimedShot.js';
 import { ATTACK_ERRORS } from '../../shared/combat/attackAction.js';
@@ -12,6 +13,8 @@ import { CLOSE_ERRORS } from '../../shared/combat/closeCombat.js';
 import { ENCOUNTER_ERRORS } from '../../shared/combat/combatants.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 import { GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
+import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
+import { OPPOSED_ERRORS } from '../../shared/dice/opposed.js';
 import { SHIELD_ERRORS } from '../../shared/combat/shield.js';
 import { NETRUN_ERRORS } from '../../shared/netrunning/rules.js';
 import { CONTROL_ERRORS } from '../../shared/rules/cyberpsychosis.js';
@@ -142,7 +145,7 @@ describe('a Grab', () => {
     expect(back).toMatchObject({ equipped: true });
     expect(back).not.toHaveProperty('taken_by');
     await s.grab(s.thug, s.player, [9, 2], { goal: 'take', item: rifle });
-    expect(await said(post(`/api/inventory/${s.c}/sell`, { inventoryId: rifle }))).toEqual([400, AIM_ERRORS.SALE]);
+    expect(await said(post(`/api/inventory/${s.c}/sell`, { inventoryId: rifle }))).toEqual([409, GRAPPLE_ERRORS.HELD]);
     ok(await s.patch(s.thug, { defeated: true }));
     ok(await s.equip(rifle));
   });
@@ -540,5 +543,70 @@ describe('around it', () => {
     expect(terms()).toEqual([]);
     await s.hold(s.thug, s.player);
     expect(terms()).toEqual([expect.objectContaining({ source: 'grapple', value: -2 })]);
+  });
+});
+
+describe('a jam on a weapon that is not in the hand', () => {
+  it("is not cleared while somebody else holds the character's weapon, nor on the ground", async () => {
+    const s = await scene();
+    const rifle = s.armed('Plain Rifle');
+    const row = db.getDatabase().prepare('SELECT item_data FROM character_inventory WHERE id = ?').get(rifle) as { item_data: string };
+    db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(row.item_data), jammed: true }), rifle);
+    await s.grab(s.guard, s.player, [9, 2], { goal: 'take', item: rifle });
+    const clear = () => said(post('/api/game/clear-jam', { campaign_id: s.id, inventory_id: rifle }));
+    expect((await clear())[0]).toBe(409);
+    ok(await s.patch(s.guard, { defeated: true }));
+    expect(await clear()).toEqual([409, MAGAZINE_ERRORS.ON_THE_GROUND]);
+    ok(await s.equip(rifle));
+    expect((await clear())[0]).toBe(200);
+  });
+
+  it("nor on an NPC's weapon that somebody took", async () => {
+    const s = await scene();
+    ok(await s.patch(s.guard, { weapon_quality: { ranged: 'poor' } }));
+    db.getDatabase().prepare('UPDATE encounter_combatants SET weapons = ? WHERE id = ?')
+      .run(JSON.stringify({ ranged: { quality: 'poor', jammed: true, dropped: true, taken_by: s.player }, melee: { quality: 'standard', jammed: false } }), s.guard);
+    expect(await said(s.on(s.guard, 'clear-jam', { attack_kind: 'ranged' }))).toEqual([409, MAGAZINE_ERRORS.ON_THE_GROUND]);
+  });
+});
+
+describe('Unconscious', () => {
+  /** A drone the character runs as an Agent. */
+  const drone = async (s: Scene) => {
+    const id = await s.add('Drone', { stats: {}, skills: {}, hp_max: 20 });
+    encounterService.setDefenseSpot(s.id, id, '');
+    await updateJson(path.join(getDataDir(), 'campaigns', s.id, 'world-state.json'), (w: object) => ({
+      ...w, defenses: [{ id: 'def-0-1', name: '[EXAMPLE] Drone', kind: 'active', architecture: 'lab', level: '1', countered: true, combatant: { encounter: s.e.id, id } }],
+    }), {} as object, getDataDir());
+    return id;
+  };
+  it('whoever runs a drone does not defend for it: a Melee Attack lands and nothing is dodged', async () => {
+    const s = await scene();
+    const target = await drone(s);
+    expect((await s.shot(s.thug, target, [5, 5, 1, 1, 1], { dodge: true })).defense).toMatchObject({ mode: 'dodge' });
+    encounterService.setUnconscious(s.id, s.player, true);
+    await expect(s.shot(s.thug, target, [], { dodge: true })).rejects.toMatchObject({ statusCode: 409 });
+    const blow = await dice((rng) => combatService.resolveAttack(s.id, {
+      encounterId: s.e.id, attackerId: s.thug, targetId: target, attackKind: 'brawling', location: 'body', dodge: false, modifiers: [],
+    } as AttackRequest, rng), 2, 3, 1);
+    expect(blow).toMatchObject({ attack: { hit: true }, defense: { mode: 'none' } });
+  });
+
+  it('nobody Unconscious opposes a check', async () => {
+    const s = await scene();
+    encounterService.setUnconscious(s.id, s.guard, true);
+    expect(await said(post('/api/game/roll', { campaign_id: s.id, stat_name: 'DEX', skill: 4, opposed: { player_skill: 'Stealth', opponent_id: s.guard, skill: 'Perception' } })))
+      .toEqual([409, OPPOSED_ERRORS.UNCONSCIOUS]);
+    const name = (await s.row(s.guard)).name;
+    encounterService.addNpc(s.id, { name, stats: { INT: 3 }, hp_max: 10 }); // another one of that name is awake
+    const r = ok(await post('/api/game/roll', { campaign_id: s.id, stat_name: 'DEX', skill: 2, opposed: { player_skill: 'Stealth', opponent: name, skill: 'Perception', stat: 'INT' } }));
+    expect(r.body.opposed.opponent).toMatchObject({ name, stat: 3 });
+  });
+
+  it('a row that becomes a Defense keeps no condition of a person', async () => {
+    const s = await scene();
+    encounterService.setUnconscious(s.id, s.guard, true);
+    encounterService.setDefenseSpot(s.id, s.guard, '');
+    expect((await s.row(s.guard)).unconscious).toBe(false);
   });
 });

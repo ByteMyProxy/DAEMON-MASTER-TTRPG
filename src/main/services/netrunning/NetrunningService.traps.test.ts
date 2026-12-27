@@ -31,6 +31,7 @@ let encounters: EncounterService;
 let gds: GameDataService;
 let service: NetrunningService;
 let combat: CombatService;
+let campaigns: CampaignManager;
 const complete = vi.fn();
 let id: string;
 const wsPath = () => path.join(dir, 'campaigns', id, 'world-state.json'); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture ids
@@ -67,7 +68,7 @@ const hp = async () => (await world()).character!.hp!.current;
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'net-defenses-'));
   db = new DatabaseService(path.join(dir, 'test.sqlite'));
-  const campaigns = new CampaignManager(db, dir);
+  campaigns = new CampaignManager(db, dir);
   encounters = new EncounterService(db);
   writeSyntheticCore(path.join(dir, 'expansions'), {
     programs: [...SYNTHETIC_CORE.programs, GREMLIN] as never, 'net-architecture': [...SYNTHETIC_CORE['net-architecture'], ...TRAPS] as never,
@@ -132,6 +133,14 @@ describe('a trap hits whom the GM names', () => {
     expect([await hp(), await sp(), await injuries()]).toEqual([30, 10, []]);
     expect(await seen(RODS.name)).toMatchObject({ said: 'V: 21 damage, 10 to HP' });
     expect(await seen(RODS.name)).not.toHaveProperty('triggered');
+  });
+
+  it('goes off in an open ambush too: a trap is no attack (#528)', async () => {
+    const you = encounters.start(id, 'V').encounter.combatants[0].id;
+    const guard = encounters.addNpc(id, { name: 'Guard', stats: { REF: 5 }, hp_max: 20 }).id;
+    encounters.setAmbush(id, { ambushers: [guard], victims: [you], alarm: false, held: [guard], killed: [] });
+    await set(RODS, ['V'], {}, seq(1, 1, 1, 1));
+    expect(await hp()).toBe(36);
   });
 
   it('starts the fight when there is none, and gets no row of its own', async () => {
@@ -282,6 +291,26 @@ describe('a floor that goes on', () => {
     await said(FLOOR.name, { off_it: ['V'] }, seq());
     expect(await seen(FLOOR.name)).not.toHaveProperty('triggered');
     expect((await seen(FLOOR.name)).said).toBe('V: 3 damage, 3 to HP');
+  });
+
+  it('the next character of the campaign does not stand on it', async () => {
+    await fight();
+    await set(FLOOR, ['V', 'Guard'], {}, seq(1, 1, 1, 1, 1, 1));
+    const next1 = { ...(await world()).character!, name: 'W', hp: { current: 40, max: 40 } };
+    await campaigns.unassignCharacter(id);
+    await campaigns.assignCharacter(id, next1 as never);
+    expect((await world()).defenses!.find((d) => d.name === FLOOR.name)!.on).toHaveLength(1);
+    await next(seq()); // the new character's Turn ends
+    await next(seq(1, 1, 2)); // Guard's
+    await next(seq());
+    expect(await hp()).toBe(40);
+    await set(FLOOR, undefined, { off: true }, seq());
+    await set(FLOOR, undefined, { off: false }, seq());
+    await set(FLOOR, [encounters.getActive(id)!.combatants.find((c) => c.kind === 'player')!.id], {}, seq(1, 1, 1));
+    await campaigns.unassignCharacter(id);
+    const left = (await world()).defenses!.find((d) => d.name === FLOOR.name)!;
+    expect(left).not.toHaveProperty('on');
+    expect(left).not.toHaveProperty('triggered');
   });
 
   it('two of the same name have to be told apart, also by who got off', async () => {

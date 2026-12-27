@@ -28,9 +28,9 @@ export async function characterChanged(campaignId: string): Promise<void> {
   await useCharacterStore.getState().refreshShown(campaignId);
 }
 
-/** After hours passed (a rest, an hour, a repair): reads the combat status, then the inventory of the character it names. */
+/** After hours passed (a rest, an hour, a repair): reads the combat status and the encounter, then the inventory of the character it names. */
 export async function timePassed(campaignId: string): Promise<void> {
-  await useCombatStore.getState().fetchStatus(campaignId);
+  await useCombatStore.getState().refreshFight(campaignId);
   await refreshInventoryOf(useCombatStore.getState().status?.inventory_character_id);
 }
 

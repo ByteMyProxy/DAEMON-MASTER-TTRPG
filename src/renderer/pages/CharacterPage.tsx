@@ -151,12 +151,12 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
     return () => { unregisterContext('character'); };
   }, [activeCharacter, forGM, characterIdForInventory, inventoryItems, registerContext, unregisterContext]);
 
-  // #292: install and therapy change Humanity on the server; refetch the character shown, and the combat status (#317:
+  // #292: install and therapy change Humanity on the server; refetch the character shown, and the fight (#317:
   // an open Attack form follows a Cyberarm or a BODY implant that came or went).
   const refreshCampaignCharacter = useCallback(async () => {
     if (!selectedCampaignId) return;
     await fetchCharacter(selectedCampaignId);
-    if (useCampaignStore.getState().activeCampaign?.id === selectedCampaignId) await useCombatStore.getState().fetchStatus(selectedCampaignId);
+    if (useCampaignStore.getState().activeCampaign?.id === selectedCampaignId) await useCombatStore.getState().refreshFight(selectedCampaignId);
   }, [selectedCampaignId, fetchCharacter]);
   useFollowCombatStatus(selectedCampaignId);
   const refreshLibraryCharacter = useCallback(async () => {

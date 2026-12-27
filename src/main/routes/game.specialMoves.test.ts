@@ -325,3 +325,19 @@ describe('refusals', () => {
     spy.mockRestore();
   });
 });
+
+it('what a character did and faced in the Turn does not pass to the next one', async () => {
+  const s = await scene();
+  await s.roll();
+  await s.hit(s.guard, s.player, 'melee', [9, 2]); // dodged: the player could throw them
+  await s.hit(s.player, s.guard, 'melee', [2, 9, 1]);
+  await s.patch(s.player, { defeated: true });
+  expect((await s.row(s.guard)).turn_log?.faced).not.toEqual([]);
+  await campaignManager.assignCharacter(s.id, {
+    name: '[EXAMPLE] W', role: 'Solo', role_ability_rank: 4, stats: { INT: 5, REF: 8, DEX: 6, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 6, EMP: 5 },
+    hp: { current: 40, max: 40 }, armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 } },
+    skills: [{ name: 'Martial Arts (Judo)', level: 4 }], death_save: 6, critical_injuries: [],
+  } as never);
+  expect(await s.row(s.player)).toMatchObject({ defeated: false, turn_action: null });
+  expect(JSON.stringify([(await s.row(s.player)).turn_log, (await s.row(s.guard)).turn_log])).not.toMatch(new RegExp(`${s.guard}|${s.player}`));
+});
