@@ -16,6 +16,33 @@
   --color-text-muted: #6b8fa3;
   --color-border: #252b35;
   --color-amber: #d97706;
+
+  /* Names the shared components (components/ui) ask for. A name that is not
+     defined here has no CSS at all: a button without a fill, an unmarked tab
+     (themeColors.test.ts). */
+  --color-background: var(--color-void);
+  --color-foreground: var(--color-text-primary);
+  --color-primary: var(--color-neon-cyan);
+  --color-primary-foreground: var(--color-void);
+  --color-secondary: var(--color-border);
+  --color-secondary-foreground: var(--color-text-primary);
+  --color-muted: var(--color-surface-raised);
+  --color-muted-foreground: var(--color-text-muted);
+  --color-accent: #143039;
+  --color-accent-foreground: #ffffff;
+  --color-destructive: var(--color-danger);
+  --color-destructive-foreground: var(--color-void);
+  --color-card: var(--color-surface);
+  --color-card-foreground: var(--color-text-primary);
+  --color-popover: var(--color-surface-raised);
+  --color-popover-foreground: var(--color-text-primary);
+  --color-input: #3b4656;
+  --color-ring: var(--color-neon-cyan);
+  --color-text: var(--color-text-primary);
+  --color-text-secondary: var(--color-text-primary);
+  --color-surface-elevated: var(--color-surface-raised);
+  --color-neon-red: var(--color-danger);
+  --color-neon-yellow: var(--color-warning);
   --font-terminal: 'JetBrains Mono', 'Fira Code', monospace;
   --font-display: 'Rajdhani', 'Orbitron', sans-serif;
 }

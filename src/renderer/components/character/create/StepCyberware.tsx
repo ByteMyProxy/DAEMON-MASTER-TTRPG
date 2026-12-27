@@ -395,7 +395,7 @@ function FoundationBlock({
               variant="ghost"
               size="sm"
               onClick={onRemoveFoundation}
-              className="h-6 px-2 text-xs text-danger hover:text-danger"
+              className="h-6 px-2 text-xs text-danger hover:bg-danger/10 hover:text-danger"
             >
               Remove
             </Button>
@@ -936,7 +936,7 @@ function CategoryPanel({
                       variant="ghost"
                       size="sm"
                       onClick={() => onRemove(item)}
-                      className="h-6 w-6 p-0 text-danger hover:text-danger"
+                      className="h-6 w-6 p-0 text-danger hover:bg-danger/10 hover:text-danger"
                     >
                       <X className="w-3 h-3" />
                     </Button>
@@ -1020,7 +1020,7 @@ function CategoryPanel({
                     variant="ghost"
                     size="sm"
                     onClick={() => onRemove(item)}
-                    className="h-6 w-6 p-0 text-danger hover:text-danger"
+                    className="h-6 w-6 p-0 text-danger hover:bg-danger/10 hover:text-danger"
                   >
                     <X className="w-3 h-3" />
                   </Button>

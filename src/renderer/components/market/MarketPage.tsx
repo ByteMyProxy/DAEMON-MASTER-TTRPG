@@ -64,7 +64,7 @@ export function MarketPage({ characterId, initialCategory, initialSearch, initia
                 <TabsTrigger
                   key={tab}
                   value={tab}
-                  className="rounded-none text-[10px] font-semibold tracking-[0.18em] uppercase px-4 py-2 text-[#3a6a80] data-[state=active]:bg-[#00f0ff]/8 data-[state=active]:text-[#00f0ff] data-[state=active]:shadow-none border-r border-[#1a2a3a] last:border-r-0"
+                  className="rounded-none text-[10px] font-semibold tracking-[0.18em] uppercase px-4 py-2 text-[#3a6a80] data-[state=active]:bg-[#00f0ff]/8 data-[state=active]:text-[#00f0ff] data-[state=active]:border-[#1a2a3a] data-[state=active]:shadow-none border-r border-[#1a2a3a] last:border-r-0"
                   style={{ fontFamily: "'Rajdhani', sans-serif" }}
                 >
                   {tab === 'wishlist' && wishlist.length > 0

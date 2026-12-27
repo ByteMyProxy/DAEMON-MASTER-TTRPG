@@ -297,7 +297,7 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
             variant="outline"
             size="sm"
             onClick={handleDelete}
-            className="text-xs h-7 text-danger hover:text-danger gap-1"
+            className="text-xs h-7 text-danger hover:bg-danger/10 hover:text-danger gap-1"
           >
             <Trash2 className="w-3 h-3" />
             Delete

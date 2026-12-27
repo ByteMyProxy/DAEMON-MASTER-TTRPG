@@ -284,7 +284,7 @@ export function CommandPalette({ open, onClose }: Props) {
               {!hasInstantResults && !hasRagResults && !ragLoading && (
                 <CommandEmpty>
                   <p className="text-sm text-muted-foreground">No results — try a different query</p>
-                  <p className="text-xs text-muted-foreground/50 mt-1">Tip: type a dice expression like <kbd>2d6</kbd> to roll</p>
+                  <p className="text-xs text-muted-foreground mt-1">Tip: type a dice expression like <kbd>2d6</kbd> to roll</p>
                 </CommandEmpty>
               )}
 
@@ -304,7 +304,7 @@ export function CommandPalette({ open, onClose }: Props) {
                       >
                         {Icon && <Icon className="w-3.5 h-3.5 text-muted-foreground shrink-0" />}
                         <span className="flex-1 text-sm">{result.label}</span>
-                        <span className="text-[10px] text-muted-foreground/50 border border-border/40 px-1 rounded shrink-0">
+                        <span className="text-[10px] text-muted-foreground border border-border/40 px-1 rounded shrink-0">
                           {TYPE_BADGE[result.type] ?? result.group}
                         </span>
                       </CommandItem>
@@ -330,7 +330,7 @@ export function CommandPalette({ open, onClose }: Props) {
                       >
                         <Icon className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                         <span className="flex-1 text-sm">{result.label}</span>
-                        <span className="text-[10px] text-muted-foreground/50 border border-border/40 px-1 rounded shrink-0">
+                        <span className="text-[10px] text-muted-foreground border border-border/40 px-1 rounded shrink-0">
                           {TYPE_BADGE[result.type]}
                         </span>
                         {result.shortcut && <CommandShortcut>{result.shortcut}</CommandShortcut>}
@@ -352,7 +352,7 @@ export function CommandPalette({ open, onClose }: Props) {
                     >
                       <LayoutGrid className="w-3.5 h-3.5 text-muted-foreground/50 shrink-0" />
                       <span className="flex-1 text-sm text-muted-foreground">{result.label}</span>
-                      <span className="text-[10px] text-muted-foreground/40 border border-border/30 px-1 rounded shrink-0">
+                      <span className="text-[10px] text-muted-foreground border border-border/30 px-1 rounded shrink-0">
                         Admin
                       </span>
                     </CommandItem>
@@ -389,11 +389,11 @@ export function CommandPalette({ open, onClose }: Props) {
                       >
                         <BookMarked className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                         <span className="flex-1 text-sm">{result.label}</span>
-                        <span className="text-[10px] text-muted-foreground/50 border border-border/40 px-1 rounded shrink-0">
+                        <span className="text-[10px] text-muted-foreground border border-border/40 px-1 rounded shrink-0">
                           {TYPE_BADGE.rag}
                         </span>
                         {result.pageStart != null && (
-                          <span className="text-xs text-muted-foreground/60 shrink-0">
+                          <span className="text-xs text-muted-foreground shrink-0">
                             p.{result.pageStart}{result.pageEnd != null && result.pageEnd !== result.pageStart ? `–${result.pageEnd}` : ''}
                           </span>
                         )}
@@ -420,10 +420,10 @@ export function CommandPalette({ open, onClose }: Props) {
                   <p className="text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed">
                     {hoveredRag.content}
                   </p>
-                  <p className="mt-2 text-xs text-muted-foreground/50 italic">{hoveredRag.source}</p>
+                  <p className="mt-2 text-xs text-muted-foreground italic">{hoveredRag.source}</p>
                 </>
               ) : (
-                <p className="text-sm text-muted-foreground/50 italic">Hover a result to preview</p>
+                <p className="text-sm text-muted-foreground italic">Hover a result to preview</p>
               )}
             </div>
           )}
