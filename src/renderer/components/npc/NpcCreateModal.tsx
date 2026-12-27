@@ -5,6 +5,8 @@ import { useNpcStore } from '@/state/npcStore';
 import { createNpc } from '@/lib/api';
 import { NpcAICreateFlow } from './NpcAICreateFlow';
 import { RoleInput } from './RoleInput';
+import { NpcRoleAbilityInput } from './NpcRoleAbilityInput';
+import type { NpcRole } from '@shared/data/npcRole';
 import { NPC_ARCHETYPES } from '@/data/npcArchetypes';
 import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
@@ -33,6 +35,7 @@ function ManualForm({
   );
   const [org, setOrg] = useState(prefill?.organization ?? '');
   const [position, setPosition] = useState(prefill?.position ?? '');
+  const [role, setRole] = useState<NpcRole>({ role: prefill?.role ?? null, role_ability_rank: prefill?.role_ability_rank ?? null });
   const [backstory, setBackstory] = useState(prefill?.backstory ?? '');
   const [notes, setNotes] = useState(prefill?.notes ?? '');
   const [saving, setSaving] = useState(false);
@@ -50,6 +53,7 @@ function ManualForm({
         attitude_score: 0,
         organization: org.trim() || null,
         position: position.trim() || null,
+        ...role,
         first_met: today,
         last_interaction: null,
         backstory: backstory.trim() || null,
@@ -110,6 +114,7 @@ function ManualForm({
           />
         </div>
         <RoleInput value={position} onChange={(v) => setPosition(v ?? '')} />
+        <NpcRoleAbilityInput value={role} onChange={setRole} />
         <textarea
           className="w-full bg-muted border border-border px-3 py-2 text-xs text-text-muted focus:outline-none focus:border-neon-cyan/40 rounded-sm resize-none"
           placeholder="Backstory (optional)"
@@ -271,6 +276,8 @@ export function NpcCreateMentionModal({
     name: mention.name,
     relationship: mention.relationship ?? 'neutral',
     position: mention.role ?? null,
+    role: mention.cpr_role ?? null,
+    role_ability_rank: mention.role_ability_rank ?? null,
     organization: mention.organization ?? null,
   };
   return <NpcCreateModal prefill={prefill} onClose={onClose} />;

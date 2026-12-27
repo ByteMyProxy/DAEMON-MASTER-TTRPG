@@ -1,4 +1,6 @@
 import Ajv from 'ajv';
+import { CYBERPUNK_ROLES } from '../../../shared/types/character.js';
+import { NPC_RANK_MAX, NPC_RANK_MIN } from '../../../shared/data/npcRole.js';
 
 export const npcCreateSchema = {
   type: 'object',
@@ -10,6 +12,8 @@ export const npcCreateSchema = {
     attitude_score:     { type: 'integer', minimum: -10, maximum: 10 },
     organization:       { type: ['string', 'null'], maxLength: 100 },
     position:           { type: ['string', 'null'], maxLength: 100 },
+    role:               { type: ['string', 'null'], enum: [...CYBERPUNK_ROLES, null] },
+    role_ability_rank:  { type: ['integer', 'null'], minimum: NPC_RANK_MIN, maximum: NPC_RANK_MAX },
     first_met:          { type: 'string', minLength: 1, maxLength: 100 },
     last_interaction:   { type: ['string', 'null'] },
     backstory:          { type: ['string', 'null'], maxLength: 2000 },

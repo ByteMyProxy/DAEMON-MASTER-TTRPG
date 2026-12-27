@@ -1,3 +1,4 @@
+import { readNpcRole } from '../../../shared/data/npcRole.js';
 import { v4 as uuidv4 } from 'uuid';
 import { isSide } from '../../../shared/data/cyberwareMounts.js';
 import path from 'path';
@@ -323,7 +324,7 @@ export class SessionManager {
     const npcRows = db.prepare(
       'SELECT id, campaign_id, name, relationship, attitude_score, organization, position, ' +
       'first_met, last_interaction, backstory, personality_traits, plot_hooks, favors_owed, ' +
-      'notes, stats, skills, created_by, ai_generated_at, tags, pinned, created_at, updated_at ' +
+      'notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, created_at, updated_at ' +
       'FROM npcs WHERE campaign_id = ?'
     ).all(campaignId) as Record<string, unknown>[];
     const npcRelations = db.prepare(
@@ -467,20 +468,25 @@ export class SessionManager {
           db.prepare('DELETE FROM campaign_intel WHERE campaign_id = ?').run(snapshot.campaign_id);
           db.prepare('DELETE FROM npc_interactions WHERE campaign_id = ?').run(snapshot.campaign_id);
           db.prepare('DELETE FROM npc_relations WHERE campaign_id = ?').run(snapshot.campaign_id);
+          // #615: a snapshot from before v59 does not know Roles: an NPC that is still here keeps theirs
+          const roles = new Map((db.prepare('SELECT id, role, role_ability_rank FROM npcs WHERE campaign_id = ?')
+            .all(snapshot.campaign_id) as Array<{ id: unknown; role: unknown; role_ability_rank: unknown }>).map((n) => [n.id, n]));
           db.prepare('DELETE FROM npcs WHERE campaign_id = ?').run(snapshot.campaign_id);
 
           const insertNpc = db.prepare(
             'INSERT INTO npcs (id, campaign_id, name, relationship, attitude_score, organization, position, ' +
             'first_met, last_interaction, backstory, personality_traits, plot_hooks, favors_owed, ' +
-            'notes, stats, skills, created_by, ai_generated_at, tags, pinned, created_at, updated_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, created_at, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
           );
           // The campaign comes from the snapshot row, never from the file, as for the session below
           for (const n of envelope.npc_state.npcs) {
+            const from = Object.hasOwn(n, 'role') ? n : roles.get(n.id);
+            const { role, role_ability_rank } = readNpcRole(from?.role, from?.role_ability_rank);
             insertNpc.run(n.id, snapshot.campaign_id, n.name, n.relationship, n.attitude_score, n.organization,
               n.position, n.first_met, n.last_interaction, n.backstory, n.personality_traits, n.plot_hooks,
               n.favors_owed, n.notes, n.stats, n.skills, n.created_by, n.ai_generated_at, n.tags,
-              n.pinned, n.created_at, n.updated_at);
+              n.pinned, role, role_ability_rank, n.created_at, n.updated_at);
           }
 
           const insertRel = db.prepare(

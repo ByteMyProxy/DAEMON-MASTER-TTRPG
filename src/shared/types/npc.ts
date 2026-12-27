@@ -1,4 +1,6 @@
-export interface NpcRow {
+import type { NpcRole } from '../data/npcRole.js';
+
+export interface NpcRow extends NpcRole {
   id: string;
   campaign_id: string;
   name: string;
@@ -63,7 +65,7 @@ export interface IntelRow {
 }
 
 export type NpcCreatePayload = Omit<NpcRow,
-  'id' | 'campaign_id' | 'created_at' | 'updated_at' | 'ai_generated_at'>;
+  'id' | 'campaign_id' | 'created_at' | 'updated_at' | 'ai_generated_at' | keyof NpcRole> & Partial<NpcRole>;
 
 export type IntelCreatePayload = Pick<IntelRow, 'description' | 'acquired_at'> &
   Partial<Pick<IntelRow, 'source' | 'source_ref' | 'estimated_value' | 'loot_type' | 'hot'>>;

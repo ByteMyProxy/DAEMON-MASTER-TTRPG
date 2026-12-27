@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Sparkles, RotateCcw } from 'lucide-react';
 import { aiPreviewNpc, createNpc } from '@/lib/api';
 import { RoleInput } from './RoleInput';
+import { NpcRoleAbilityInput } from './NpcRoleAbilityInput';
+import type { NpcRole } from '@shared/data/npcRole';
 import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
 
 type Preview = Partial<NpcCreatePayload>;
@@ -30,6 +32,7 @@ export function NpcAICreateFlow({
   const [notes, setNotes] = useState('');
   const [org, setOrg] = useState('');
   const [position, setPosition] = useState('');
+  const [role, setRole] = useState<NpcRole>({ role: null, role_ability_rank: null });
 
   function applyPreview(p: Preview) {
     setPreview(p);
@@ -40,6 +43,7 @@ export function NpcAICreateFlow({
     setNotes(p.notes ?? '');
     setOrg(p.organization ?? '');
     setPosition(p.position ?? '');
+    setRole({ role: p.role ?? null, role_ability_rank: p.role_ability_rank ?? null });
   }
 
   async function handleGenerate() {
@@ -69,6 +73,7 @@ export function NpcAICreateFlow({
         notes: notes.trim() || null,
         organization: org.trim() || null,
         position: position.trim() || null,
+        ...role,
         created_by: 'ai',
         first_met: preview.first_met ?? new Date().toISOString().slice(0, 10),
         attitude_score: preview.attitude_score ?? 0,
@@ -134,6 +139,7 @@ export function NpcAICreateFlow({
             />
           </div>
           <RoleInput value={position} onChange={(v) => setPosition(v ?? '')} />
+          <NpcRoleAbilityInput value={role} onChange={setRole} />
           <textarea
             className="w-full bg-muted border border-border px-3 py-2 text-xs text-text-muted focus:outline-none focus:border-neon-cyan/40 rounded-sm"
             style={{ height: 140, resize: 'vertical' }}

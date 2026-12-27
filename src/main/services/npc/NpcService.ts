@@ -3,8 +3,10 @@ import type { DatabaseService } from '../database/sqlite.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import { ValidationError, NotFoundError, ServiceUnavailableError } from '../../../shared/errors.js';
 import { validateNpcCreate, validateNpcUpdate, validateNpcRelation, validateNpcRelationUpdate, formatNpcValidationErrors } from './npc-schema.js';
+import { CYBERPUNK_ROLES } from '../../../shared/types/character.js';
+import { NPC_ROLE_ERRORS, npcRoleForGM, readNpcRole, type NpcRole } from '../../../shared/data/npcRole.js';
 
-export interface NpcRow {
+export interface NpcRow extends NpcRole {
   id: string;
   campaign_id: string;
   name: string;
@@ -53,7 +55,9 @@ export interface NpcInteractionRow {
 
 export interface NpcGMSummary {
   name: string;
+  /** The job in words (`position`). */
   role: string | null;
+  role_ability?: ReturnType<typeof npcRoleForGM>;
   relationship: string;
   organization: string | null;
   notes: string | null;
@@ -142,6 +146,7 @@ export class NpcService {
     if (!validateNpcCreate(data)) {
       throw new ValidationError(formatNpcValidationErrors(validateNpcCreate.errors));
     }
+    if (data.role_ability_rank != null && data.role == null) throw new ValidationError(NPC_ROLE_ERRORS.NO_ROLE);
     const id = randomUUID();
     const now = new Date().toISOString();
     // Strip HTML from all user-supplied text fields before persisting (defense against stored XSS)
@@ -158,8 +163,8 @@ export class NpcService {
       INSERT INTO npcs (
         id, campaign_id, name, relationship, attitude_score, organization, position,
         first_met, last_interaction, backstory, personality_traits, plot_hooks,
-        favors_owed, notes, stats, skills, created_by, ai_generated_at, tags, pinned, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        favors_owed, notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, campaignId,
       data.name,
@@ -180,6 +185,8 @@ export class NpcService {
       data.created_by === 'ai' ? now : null,
       JSON.stringify(data.tags ?? []),
       data.pinned ? 1 : 0,
+      data.role ?? null,
+      data.role_ability_rank ?? null,
       now,
       now,
     );
@@ -187,10 +194,14 @@ export class NpcService {
   }
 
   update(campaignId: string, npcId: string, data: Record<string, unknown>): NpcRow {
-    this.get(campaignId, npcId); // throws NotFoundError if not found
+    const stored = this.get(campaignId, npcId); // throws NotFoundError if not found
     if (!validateNpcUpdate(data)) {
       throw new ValidationError(formatNpcValidationErrors(validateNpcUpdate.errors));
     }
+    // #615: a rank belongs to its Role: another Role (or none) starts without one unless the same request brings it
+    const role = data.role === undefined ? stored.role : data.role;
+    if (role === null && data.role_ability_rank != null) throw new ValidationError(NPC_ROLE_ERRORS.NO_ROLE);
+    if (role !== stored.role && data.role_ability_rank === undefined) data = { ...data, role_ability_rank: null };
     const sets: string[] = [];
     const params: unknown[] = [];
     // S1: allowlist defense-in-depth — Ajv schema is the primary guard, this prevents
@@ -199,6 +210,7 @@ export class NpcService {
       'name', 'relationship', 'attitude_score', 'organization', 'position',
       'first_met', 'last_interaction', 'backstory', 'personality_traits',
       'plot_hooks', 'favors_owed', 'notes', 'stats', 'skills', 'tags', 'pinned',
+      'role', 'role_ability_rank',
     ]);
     const jsonFields = new Set(['personality_traits', 'plot_hooks', 'tags', 'stats', 'skills']);
     for (const [key, val] of Object.entries(data)) {
@@ -384,7 +396,9 @@ export class NpcService {
     const rows = this.db.getDatabase().prepare(`
       SELECT
         n.name,
-        n.position AS role,
+        n.position AS job,
+        n.role,
+        n.role_ability_rank,
         n.relationship,
         n.organization,
         SUBSTR(n.notes, 1, 200) AS notes,
@@ -396,22 +410,26 @@ export class NpcService {
       GROUP BY n.id
       ORDER BY n.pinned DESC, n.last_interaction DESC NULLS LAST
       LIMIT 25
-    `).all(campaignId) as Array<{
-      name: string; role: string | null; relationship: string;
-      organization: string | null; notes: string | null;
-      favors_owed: number; pending_pipeline_count: number;
-    }>;
-    return rows;
+    `).all(campaignId) as Array<Omit<NpcGMSummary, 'role' | 'role_ability'> & NpcRole & { job: string | null }>;
+    return rows.map(({ job, role, role_ability_rank, ...row }) => {
+      const ability = npcRoleForGM({ role, role_ability_rank });
+      return { ...row, role: job, ...(ability ? { role_ability: ability } : {}) };
+    });
   }
 
   async aiCreate(campaignId: string, prompt: string): Promise<NpcRow> {
+    return this.create(campaignId, await this.aiPreview(prompt));
+  }
+
+  async aiPreview(prompt: string): Promise<Record<string, unknown>> {
     if (!this.llmClient) {
       throw new ServiceUnavailableError('LLM client not available');
     }
     const systemPrompt = [
       'You are a Cyberpunk Red GM generating an NPC.',
       'Return ONLY valid JSON with these fields:',
-      '{ name, relationship, organization, position, backstory, personality_traits[], notes, stats? }',
+      '{ name, relationship, organization, position, backstory, personality_traits[], notes, stats?, role?, role_ability_rank? }',
+      `position is their job in words. role only when they have one of the ten Roles: ${CYBERPUNK_ROLES.join(', ')}; role_ability_rank is then their rank, 1 to 10. Leave both out for everybody else.`,
       'relationship must be one of: friendly, neutral, hostile, allied, enemy.',
       'personality_traits: max 3 items, each under 50 characters (short phrases only).',
       'No prose. No markdown. No code fences.',
@@ -425,13 +443,10 @@ export class NpcService {
     }
     let parsed: unknown;
     try {
-      // 1. Strip code fences if present
       let cleaned = raw.replace(/```(?:json)?\s*([\s\S]*?)\s*```/g, '$1').trim();
-      // 2. Try direct parse first
       try {
         parsed = JSON.parse(cleaned);
       } catch {
-        // 3. Fallback: extract the first {...} block from the text
         const start = cleaned.indexOf('{');
         const end = cleaned.lastIndexOf('}');
         if (start !== -1 && end > start) {
@@ -443,16 +458,16 @@ export class NpcService {
     } catch {
       throw new ValidationError('AI returned invalid JSON');
     }
-    // CRITICAL: Validate LLM output against same schema as manual create
+    const answer = parsed as Record<string, unknown> | null;
     const dataWithDefaults = {
       first_met: new Date().toISOString().split('T')[0],
       relationship: 'neutral',
-      ...(parsed as Record<string, unknown>),
+      ...answer,
+      ...readNpcRole(answer?.['role'], answer?.['role_ability_rank']),
       created_by: 'ai',
     } as Record<string, unknown>;
 
-    // Coerce AI output to fit schema limits before validation.
-    // LLMs routinely generate trait strings longer than the 50-char limit.
+    // LLMs routinely write longer trait strings than the schema takes, nest skills in stats, or use other values than numbers.
     if (Array.isArray(dataWithDefaults['personality_traits'])) {
       dataWithDefaults['personality_traits'] = (dataWithDefaults['personality_traits'] as unknown[])
         .filter((t) => typeof t === 'string')
@@ -469,92 +484,6 @@ export class NpcService {
       dataWithDefaults['tags'] = (dataWithDefaults['tags'] as unknown[])
         .filter((t) => typeof t === 'string')
         .map((t) => (t as string).slice(0, 50))
-        .slice(0, 20);
-    }
-    // LLMs sometimes nest skills inside stats or use non-number values — keep only numeric entries.
-    for (const field of ['stats', 'skills'] as const) {
-      const obj = dataWithDefaults[field];
-      if (obj !== null && typeof obj === 'object' && !Array.isArray(obj)) {
-        const filtered: Record<string, number> = {};
-        for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-          if (typeof v === 'number' && Number.isFinite(v)) filtered[k] = v;
-        }
-        dataWithDefaults[field] = Object.keys(filtered).length > 0 ? filtered : null;
-      } else if (obj !== undefined && obj !== null) {
-        dataWithDefaults[field] = null;
-      }
-    }
-
-    if (!validateNpcCreate(dataWithDefaults)) {
-      throw new ValidationError('AI response failed validation: ' + formatNpcValidationErrors(validateNpcCreate.errors));
-    }
-    // S3: strip HTML tags from text fields before persisting (defense against stored XSS in LLM output)
-    const TEXT_FIELDS = ['name', 'backstory', 'notes', 'organization', 'position'] as const;
-    const sanitizeTarget = dataWithDefaults as unknown as Record<string, unknown>;
-    for (const field of TEXT_FIELDS) {
-      if (typeof sanitizeTarget[field] === 'string') {
-        sanitizeTarget[field] = NpcService.stripHtml(sanitizeTarget[field] as string);
-      }
-    }
-    if (Array.isArray(sanitizeTarget['personality_traits'])) {
-      sanitizeTarget['personality_traits'] = NpcService.stripHtmlArray(sanitizeTarget['personality_traits'] as string[]);
-    }
-    return this.create(campaignId, dataWithDefaults as unknown as Record<string, unknown>);
-  }
-
-  async aiPreview(prompt: string): Promise<Record<string, unknown>> {
-    if (!this.llmClient) {
-      throw new ServiceUnavailableError('LLM client not available');
-    }
-    const systemPrompt = [
-      'You are a Cyberpunk Red GM generating an NPC.',
-      'Return ONLY valid JSON with these fields:',
-      '{ name, relationship, organization, position, backstory, personality_traits[], notes, stats? }',
-      'relationship must be one of: friendly, neutral, hostile, allied, enemy.',
-      'personality_traits: max 3 items, each under 50 characters (short phrases only).',
-      'No prose. No markdown. No code fences.',
-    ].join(' ');
-    let raw: string;
-    try {
-      const response = await this.llmClient.complete(systemPrompt, prompt);
-      raw = response.text;
-    } catch (err) {
-      throw new ValidationError('LLM request failed: ' + (err instanceof Error ? err.message : String(err)));
-    }
-    let parsed: unknown;
-    try {
-      let cleaned = raw.replace(/```(?:json)?\s*([\s\S]*?)\s*```/g, '$1').trim();
-      try {
-        parsed = JSON.parse(cleaned);
-      } catch {
-        const start = cleaned.indexOf('{');
-        const end = cleaned.lastIndexOf('}');
-        if (start !== -1 && end > start) {
-          parsed = JSON.parse(cleaned.slice(start, end + 1));
-        } else {
-          throw new Error('no JSON object found');
-        }
-      }
-    } catch {
-      throw new ValidationError('AI returned invalid JSON');
-    }
-    const dataWithDefaults = {
-      first_met: new Date().toISOString().split('T')[0],
-      relationship: 'neutral',
-      ...(parsed as Record<string, unknown>),
-      created_by: 'ai',
-    } as Record<string, unknown>;
-
-    if (Array.isArray(dataWithDefaults['personality_traits'])) {
-      dataWithDefaults['personality_traits'] = (dataWithDefaults['personality_traits'] as unknown[])
-        .filter((t) => typeof t === 'string')
-        .map((t) => (t as string).slice(0, 50))
-        .slice(0, 10);
-    }
-    if (Array.isArray(dataWithDefaults['plot_hooks'])) {
-      dataWithDefaults['plot_hooks'] = (dataWithDefaults['plot_hooks'] as unknown[])
-        .filter((t) => typeof t === 'string')
-        .map((t) => (t as string).slice(0, 200))
         .slice(0, 20);
     }
     for (const field of ['stats', 'skills'] as const) {

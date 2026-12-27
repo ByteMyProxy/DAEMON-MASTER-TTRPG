@@ -43,7 +43,8 @@ export function RoleInput({
         value={base}
         onChange={(e) => handleBaseChange(e.target.value)}
       >
-        <option value="">Role…</option>
+        <option value="">Job…</option>
+        {base && !(NPC_ROLES as readonly string[]).includes(base) && <option value={base}>{base}</option>}
         {NPC_ROLES.map((r) => (
           <option key={r} value={r}>{r}</option>
         ))}
