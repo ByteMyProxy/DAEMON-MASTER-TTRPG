@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { apiClient, ApiError } from '@/lib/api';
 import type { CyberpunkCharacter, CharacterSummary, LibraryCharacter } from '@shared/types/character';
+import { isOtherCampaign } from './activeCampaign';
 import { useCharacterLibraryStore } from './characterLibraryStore';
+import { useCombatStore } from './combatStore';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -28,6 +30,13 @@ interface CharacterState {
 /** Goes up whenever a campaign's character may have changed on the server: every reader outside the open sheet reads it again (#742). */
 export const useCharacterChanges = create<{ version: number }>(() => ({ version: 0 }));
 export const signalCharacterChange = (): void => useCharacterChanges.setState((s) => ({ version: s.version + 1 }));
+/** Another character on a campaign: its fight is read again too, since HP, armor and fears (#626) belong to the character. */
+function characterReplaced(campaignId: string, removed = false): void {
+  signalCharacterChange();
+  if (isOtherCampaign(campaignId)) return;
+  if (removed) useCombatStore.setState({ status: null, statusFor: null }); // the server has none without a character, and a failed read keeps the old one
+  void useCombatStore.getState().refreshFight(campaignId);
+}
 
 /** The newest `fetchCharacter`: a later read, a change that settled or another campaign makes older answers stale. */
 let latestFetch = 0;
@@ -101,7 +110,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
     set({ error: null, loading: true });
     try {
       await apiClient.post(`/api/characters/${encodeURIComponent(characterId)}/assign/${encodeURIComponent(campaignId)}`, {});
-      signalCharacterChange();
+      characterReplaced(campaignId);
 
       // Rehydrate character state after assignment
       // This fetches the updated world-state.json to show assigned character
@@ -138,7 +147,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
     set({ error: null, loading: true });
     try {
       await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/unassign-character`, {});
-      signalCharacterChange();
+      characterReplaced(campaignId, true);
       if (mine !== latestChange) return;
       latestFetch++;
       set({

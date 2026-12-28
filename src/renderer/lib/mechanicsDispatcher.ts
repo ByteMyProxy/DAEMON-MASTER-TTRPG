@@ -66,8 +66,8 @@ export function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
       if (hasDangerousKeys(m)) return false;
       const mut = m as Record<string, unknown>;
       if (typeof mut.field !== 'string') return false;
-      // #498: the server refuses a bad item by itself, so it does not cost the message its other changes
-      if (mut.field === 'inventory.add' || mut.field === 'reputation.award') continue;
+      // #498: a bad item, award or Facedown is refused by itself, so it does not cost the message its other changes
+      if (mut.field === 'inventory.add' || mut.field === 'reputation.award' || mut.field.toLowerCase().startsWith('facedown.')) continue;
       if (mut.delta !== undefined && (typeof mut.delta !== 'number' || !Number.isFinite(mut.delta as number))) return false;
       if (mut.value !== undefined && !['string', 'number', 'boolean'].includes(typeof mut.value) && mut.value !== null) return false;
     }

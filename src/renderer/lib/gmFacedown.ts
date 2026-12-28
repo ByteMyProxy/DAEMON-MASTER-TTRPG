@@ -10,6 +10,9 @@ export const MAX_GM_FACEDOWNS = 3;
 export const isGmFacedown = (m: StateMutation): boolean => m.field.toLowerCase().startsWith('facedown.');
 export const hasGmFacedown = (block: MechanicsBlock): boolean => (block.state_mutations ?? []).some(isGmFacedown);
 
+/** What the card shows for the mutation itself, the opponent's name; stored model text can have any shape. */
+export const facedownLabel = (m: StateMutation): string => (typeof m.value === 'string' ? m.value : '?');
+
 interface Step { path: string; body: Record<string, unknown>; text: string }
 
 /** Null: not one of the four. Each names the opponent. */

@@ -331,7 +331,9 @@ describe('the chat window', () => {
 it('a snapshot restore reads the combat status and the restored character\'s inventory again, never another one\'s', async () => {
   const fetchStatus = vi.fn(async () => undefined);
   const fetchInventory = vi.fn(async () => undefined);
-  const old = { combat: useCombatStore.getState().fetchStatus, inventory: useInventoryStore.getState().fetchInventory };
+  const fetchReputation = vi.fn(async () => undefined);
+  const old = { combat: useCombatStore.getState().fetchStatus, inventory: useInventoryStore.getState().fetchInventory, reputation: useReputationStore.getState().fetch };
+  useReputationStore.setState({ fetch: fetchReputation } as never);
   useCombatStore.setState({ fetchStatus } as never);
   useInventoryStore.setState({ characterId: `char-${A}`, fetchInventory } as never);
   useSessionStore.setState({ snapshots: [{ id: SESSION, name: '[EXAMPLE] Save', created_at: '2026-01-01T00:00:00Z' }] as never, fetchSnapshots: vi.fn(async () => undefined) as never });
@@ -344,10 +346,12 @@ it('a snapshot restore reads the combat status and the restored character\'s inv
   };
   await restore();
   expect(fetchStatus).toHaveBeenCalledWith(A);
+  expect(fetchReputation).toHaveBeenCalledWith(A);
   expect(fetchInventory.mock.calls).toEqual([[`char-${A}`]]);
   await act(async () => { useInventoryStore.setState({ characterId: 'somebody else' }); });
   await restore();
   expect(fetchInventory).toHaveBeenCalledTimes(1);
   useCombatStore.setState({ fetchStatus: old.combat });
   useInventoryStore.setState({ fetchInventory: old.inventory });
+  useReputationStore.setState({ fetch: old.reputation });
 });

@@ -8,6 +8,7 @@ import { useSessionStore } from '@/state/sessionStore';
 import { useChatStore } from '@/state/chatStore';
 import { refreshInventoryOf } from '@/state/inventoryStore';
 import { useCombatStore } from '@/state/combatStore';
+import { useReputationStore } from '@/state/reputationStore';
 import { useCampaignCharacter } from '@/lib/campaignCharacter';
 
 function validateSnapshotName(value: string): string | null {
@@ -72,6 +73,7 @@ export function SnapshotManager() {
       if (freshCampaign) {
         await fetchActiveSession(freshCampaign.id);
         void useCombatStore.getState().refreshFight(freshCampaign.id); // HP, armor and open repairs are the snapshot's now
+        void useReputationStore.getState().fetch(freshCampaign.id); // and so is the Reputation
         const freshSession = useSessionStore.getState().currentSession;
         if (freshSession) {
           await loadHistory(freshCampaign.id, freshSession.id);

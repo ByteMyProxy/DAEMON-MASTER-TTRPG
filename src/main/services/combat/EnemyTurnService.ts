@@ -288,7 +288,9 @@ export class EnemyTurnService {
     };
     const history = sessionId === undefined ? [] : this.chat.getHistory(campaignId, sessionId, HISTORY.messages)
       .map((m) => `${m.role === 'player' ? 'Player' : 'GM'}: ${stripProtocolFences(m.content).replace(/[<>]/g, '').slice(-HISTORY.chars)}`);
-    const note = [me.hp ? `${me.hp.current} of ${me.hp.max} HP` : '', me.prone ? 'prone' : '', me.grapple ? (me.grapple.role === 'attacker' ? 'holds somebody' : 'is held by somebody') : '', me.burning !== null ? 'on fire' : '', me.must_take_cover ? 'must take cover with the next Move Action' : ''].filter(Boolean).join(', ');
+    const fear = this.encounters.facedowns.read(campaignId).fears.find((f) => f.by === 'npc' && f.row === me.id);
+    const note = [me.hp ? `${me.hp.current} of ${me.hp.max} HP` : '', me.prone ? 'prone' : '', me.grapple ? (me.grapple.role === 'attacker' ? 'holds somebody' : 'is held by somebody') : '', me.burning !== null ? 'on fire' : '', me.must_take_cover ? 'must take cover with the next Move Action' : '',
+      fear ? `lost a Facedown to the player's character${fear.backed_down ? ' and backed down' : ''}` : ''].filter(Boolean).join(', ');
     return [
       history.length > 0 ? `<chat>\n${history.join('\n')}\n</chat>` : '',
       `The NPC whose Turn it is: ${clean(me.name)} (${note}).`,

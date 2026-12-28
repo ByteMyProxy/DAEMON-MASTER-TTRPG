@@ -3,7 +3,7 @@
  * higher. A shameful deed can also replace a good Reputation of a higher level when the GM says so, and then counts against the character.
  * Pure, server and UI. What a level means is the book's table, which the GM looks up.
  */
-import type { ReputationEvent, ReputationStatus } from '../types/reputation.js';
+import { REPUTATION_EVENTS_MAX, type ReputationEvent, type ReputationStatus } from '../types/reputation.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { ownValue } from '../utils/rawObject.js';
 
@@ -62,10 +62,22 @@ export function setReputation(stored: object, next: Reputation): void {
   if (next.negative) o.negative = true; else delete o.negative;
 }
 
-/** Puts the Reputation of a world state right in place, before the schema checks it. Anything that is no world state is left alone. */
+function isEvent(raw: unknown): boolean {
+  if (typeof raw !== 'object' || raw === null) return false;
+  const level = ownValue(raw, 'level');
+  return typeof ownValue(raw, 'at') === 'string' && typeof ownValue(raw, 'reason') === 'string'
+    && (level === undefined || (Number.isInteger(level) && (level as number) >= 0 && (level as number) <= REPUTATION_MAX));
+}
+
+/** Puts the Reputation of a world state right in place, before the schema checks it: level, deed and history. Anything that is no world state is left alone. */
 export function settleReputation(state: unknown): void {
   const stored = typeof state === 'object' && state !== null ? ownValue(state, 'reputation') : undefined;
-  if (typeof stored === 'object' && stored !== null && !Array.isArray(stored)) setReputation(stored, readReputation(stored));
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return;
+  setReputation(stored, readReputation(stored));
+  // A damaged history would otherwise break every reader of it, the GM's prompt first
+  const history = stored as { events?: unknown };
+  if (Array.isArray(history.events)) history.events = history.events.filter(isEvent).slice(-REPUTATION_EVENTS_MAX);
+  else delete history.events;
 }
 
 const AWARD_KEYS: ReadonlySet<string> = new Set(['level', 'deed', 'negative', 'replace', 'correction']);
