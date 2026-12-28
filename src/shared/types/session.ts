@@ -113,7 +113,12 @@ export interface WorldStateFact {
 }
 
 export interface ReputationState {
+  /** The Reputation Level, 0-10 (#625); read through `readReputation`. */
   base: number;
+  /** What it is for; absent above 0: nobody wrote it down. */
+  deed?: string;
+  /** Won by a shameful deed: it counts against the character. */
+  negative?: true;
   faction_modifiers?: Record<string, number>;
   /** What changed the character's Reputation (#487), oldest first, the newest `REPUTATION_EVENTS_MAX` kept. */
   events?: ReputationEvent[];

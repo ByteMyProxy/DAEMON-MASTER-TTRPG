@@ -2,12 +2,21 @@
 export const REPUTATION_EVENTS_MAX = 50;
 export const REPUTATION_REASON_MAX = 200;
 
-/** One change of Reputation, or of one faction's view of the character when `faction` is set (#487). */
+/**
+ * One award of Reputation (#625: `level`, and `reason` is the deed), or a change of one faction's view of the character when `faction` is set (#487).
+ * An event with an `amount` and no faction is from before #625, when Reputation was added up.
+ */
 export interface ReputationEvent {
   at: string;
-  amount: number;
+  amount?: number;
   reason: string;
   faction?: string;
+  level?: number;
+  negative?: true;
+  /** Whether the award took the place of the Reputation there was. */
+  replaced?: boolean;
+  /** Set by hand on the Reputation page. */
+  correction?: true;
 }
 
 export interface ReputationModifyResult {
@@ -26,7 +35,10 @@ export interface HeatModifyResult {
 export type HeatConsequenceTier = 'none' | 'surveillance' | 'active_pursuit' | 'kill_squad';
 
 export interface ReputationStatus {
+  /** The Reputation Level, 0-10. */
   base: number;
+  deed?: string;
+  negative?: true;
   faction_modifiers: Record<string, number>;
   /** Oldest first. */
   events: ReputationEvent[];

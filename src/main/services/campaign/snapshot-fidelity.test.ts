@@ -159,6 +159,17 @@ describe('Snapshot fidelity', () => {
     ]);
   });
 
+  it.each([['v2', 12.5, 10], ['v2', -2, 0], ['v1', 12.5, 10]])('#625: a %s snapshot with an old Reputation counter of %s still comes back, as level %s', async (kind, base, level) => {
+    const snapshot = await sessionManager.saveSnapshot(campaignId, 'old');
+    const file = path.join(TEST_DIR, snapshot.data_path);
+    const envelope = JSON.parse(await fsp.readFile(file, 'utf8'));
+    envelope.world_state.reputation = { base };
+    await fsp.writeFile(file, JSON.stringify(kind === 'v1' ? envelope.world_state : envelope));
+    await sessionManager.restoreSnapshot(snapshot.id, campaignId);
+    const world = JSON.parse(await fsp.readFile(path.join(TEST_DIR, 'campaigns', campaignId, 'world-state.json'), 'utf8'));
+    expect(world.reputation).toEqual({ base: level });
+  });
+
   // Test 2: Session clobber — sessions started after the snapshot are deleted on restore
   it('session clobber: removes sessions that started after captured_at', async () => {
     const session1 = await sessionManager.startSession(campaignId);

@@ -32,6 +32,7 @@ import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
 import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
 import { formatInventoryValidationErrors, validateHarvest, validateMarketEntry } from '../../shared/schemas/inventory.js';
+import { readAward } from '../../shared/rules/reputation.js';
 import { HOSPITAL_ERRORS, SERVICE_ERRORS, SERVICE_QUANTITY_MAX } from '../../shared/rules/services.js';
 import { CLOCK_ERRORS, dateOf, isGameDate } from '../../shared/rules/calendar.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
@@ -1258,21 +1259,14 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
   } catch (error) { next(error); }
 });
 
-// 9. POST /reputation - Modify reputation
+// 9. POST /reputation - Award a Reputation Level for a deed, or correct it (#625)
 router.post('/reputation', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const svc = (req as ServiceRequest).services;
-    const { campaign_id, amount, reason } = req.body as Record<string, unknown>;
-
-    const validCampaignId = validateCampaignId(campaign_id);
-    if (typeof amount !== 'number' || !Number.isFinite(amount)) {
-      throw new ValidationError('amount must be a finite number');
-    }
-    const validReason = validateString(reason, 'reason', MAX_REASON_LENGTH);
-
-    const result = await svc.reputationService.modifyReputation(validCampaignId, amount, validReason);
-
-    res.json(result);
+    const { campaign_id, ...body } = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(campaign_id);
+    const award = readAward(body);
+    if (typeof award === 'string') throw new ValidationError(award);
+    res.json(await (req as ServiceRequest).services.reputationService.award(campaignId, award));
   } catch (error) {
     next(error);
   }

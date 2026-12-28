@@ -243,11 +243,11 @@ describe('sheet Status (#487)', () => {
       useReputationStore.setState({
         status: {
           base: 3, faction_modifiers: {}, corpo_heat: { level: 0, decay: 0, sources: [], consequence_tier: 'none' },
-          events: [event('2026-12-01T10:00:00.000Z', 3, '[EXAMPLE] Deed'), event('2026-12-02T10:00:00.000Z', -1, '[EXAMPLE] Slip', '[EXAMPLE] Crew')],
+          events: [event('2026-12-01T10:00:00.000Z', 3, '[EXAMPLE] Deed'), event('2026-12-02T10:00:00.000Z', -1, '[EXAMPLE] Slip', '[EXAMPLE] Crew'), { at: '2026-12-03T10:00:00.000Z', reason: '[EXAMPLE] Fled', level: 4, negative: true, replaced: true }],
         },
       });
     });
     const lines = [...container.querySelectorAll('li')].map((l) => l.textContent);
-    expect(lines).toEqual(['2026-12-02 -1 [EXAMPLE] Crew: [EXAMPLE] Slip', '2026-12-01 +3 [EXAMPLE] Deed']);
+    expect(lines).toEqual(['2026-12-03 Level 4 (negative) [EXAMPLE] Fled', '2026-12-02 -1 [EXAMPLE] Crew: [EXAMPLE] Slip', '2026-12-01 +3 [EXAMPLE] Deed']);
   });
 });

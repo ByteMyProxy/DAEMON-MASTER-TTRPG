@@ -4,6 +4,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { apiClient } from '@/lib/api';
 import type { HeatConsequenceTier } from '@shared/types/reputation';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
+import { ReputationCard } from '@/components/reputation/ReputationCard';
 import { Button } from '@/components/ui/button';
 
 const TIER_ORDER: HeatConsequenceTier[] = ['none', 'surveillance', 'active_pursuit', 'kill_squad'];
@@ -92,7 +93,7 @@ export function ReputationPage() {
     }
   }
 
-  if (isLoading) {
+  if (isLoading && !status) { // a new read keeps the page, and with it what is being typed
     return (
       <div className="p-4 space-y-4">
         {[1, 2, 3].map((i) => (
@@ -118,7 +119,7 @@ export function ReputationPage() {
     );
   }
 
-  const { base, faction_modifiers, corpo_heat } = status;
+  const { faction_modifiers, corpo_heat } = status;
   const { level, decay, sources, consequence_tier } = corpo_heat;
   const factionEntries = Object.entries(faction_modifiers);
   const heatPct = Math.min(100, (level / 10) * 100);
@@ -143,28 +144,7 @@ export function ReputationPage() {
         {/* ── Left Column ── */}
         <div className="space-y-4">
 
-          {/* Base Reputation */}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs uppercase tracking-wider text-text-muted">
-                Base Reputation
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="font-mono text-5xl text-neon-cyan font-bold">{base}</div>
-              <div className="relative h-2 w-full bg-surface border border-border overflow-hidden">
-                <div
-                  className="h-full bg-neon-cyan transition-all"
-                  style={{ width: `${Math.min(100, (base / 10) * 100)}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-xs text-text-muted font-mono">
-                <span>0</span>
-                <span>5</span>
-                <span>10+</span>
-              </div>
-            </CardContent>
-          </Card>
+          <ReputationCard campaignId={campaignId} status={status} />
 
           {/* Faction Standings */}
           <Card>

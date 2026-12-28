@@ -8,6 +8,7 @@ import { BARTER_LIMITS, DECISIONS } from '../rules/barter.js';
 import { AMMO_TYPES } from '../data/catalogGuards.js';
 import { ECONOMY_LIMITS } from '../data/catalogGuards.js';
 import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
+import { REPUTATION_DEED_MAX, REPUTATION_MAX } from '../rules/reputation.js';
 import { THERAPY_BY } from '../rules/therapy.js';
 import { DANGER_TIERS, SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
 import { SPEEDWARE_LIMITS } from '../data/speedware.js';
@@ -172,7 +173,9 @@ export const WorldStateSchema = {
       type: 'object' as const,
       required: ['base'] as const,
       properties: {
-        base: { type: 'number' as const },
+        base: { type: 'integer' as const, minimum: 0, maximum: REPUTATION_MAX },
+        deed: { type: 'string' as const, maxLength: REPUTATION_DEED_MAX },
+        negative: { type: 'boolean' as const },
         faction_modifiers: {
           type: 'object' as const,
           additionalProperties: { type: 'number' as const },
@@ -183,12 +186,16 @@ export const WorldStateSchema = {
           maxItems: REPUTATION_EVENTS_MAX,
           items: {
             type: 'object' as const,
-            required: ['at', 'amount', 'reason'] as const,
+            required: ['at', 'reason'] as const,
             properties: {
               at: { type: 'string' as const, maxLength: 40 },
               amount: { type: 'number' as const },
               reason: { type: 'string' as const, maxLength: REPUTATION_REASON_MAX },
-              faction: { type: 'string' as const, maxLength: 100 }
+              faction: { type: 'string' as const, maxLength: 100 },
+              level: { type: 'integer' as const, minimum: 0, maximum: REPUTATION_MAX },
+              negative: { type: 'boolean' as const },
+              replaced: { type: 'boolean' as const },
+              correction: { type: 'boolean' as const }
             },
             additionalProperties: false
           }

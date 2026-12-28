@@ -37,7 +37,7 @@ function answer(url: string): unknown {
   const id = url.includes(B) || url.includes('char-b') ? B : A;
   const w = world[id];
   if (url.startsWith('/api/game/character/')) {
-    return { character: w.character, reputation: { base: 4 }, corpo_heat: { level: 2.5, decay: 0.1 }, source_character_id: null, campaign_character_id: id === A ? 'char-a' : 'char-b' };
+    return { character: w.character, reputation: { base: 4, deed: 'x', negative: true }, corpo_heat: { level: 2.5, decay: 0.1 }, source_character_id: null, campaign_character_id: id === A ? 'char-a' : 'char-b' };
   }
   if (url.startsWith('/api/game/combat-status/')) {
     return {
@@ -182,7 +182,7 @@ describe('sections by focused window', () => {
     await render();
     await focusWindow('dashboard');
     expect(text()).toContain('Session[EXAMPLE] Night one');
-    expect(text()).toContain('Reputation4');
+    expect(text()).toContain('Reputation4 (negative)');
     expect(text()).toContain('Corpo heat2.5');
   });
 });

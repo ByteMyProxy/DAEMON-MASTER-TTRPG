@@ -32,6 +32,7 @@ const CHAR_B = '55555555-5555-4555-8555-555555555555';
 let runNo = 0;
 let OLD_GM = '';
 let NEW_GM = '';
+let shown = ''; // what the last run left on screen
 
 const fence = (body: unknown) => `<!--MECHANICS\n${JSON.stringify(body)}\nMECHANICS-->`;
 const damageAndMoney = `[EXAMPLE] reply.\n${fence({ state_mutations: [{ field: 'combat.hp', delta: -7 }, { field: 'character.money', delta: 123 }] })}`;
@@ -95,6 +96,7 @@ function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, st
     }
     if (url.includes('/balance')) return json({ balance: 1000 });
     if (url.includes('/api/game/damage')) return json({});
+    if (url.endsWith('/api/game/reputation')) return json({ replaced: false, previous: { base: 5 }, current: { base: 5, deed: '[EXAMPLE] old' } });
     if (url.includes('/api/game/grant-items')) return json({ character_id: CHAR_A, results: [{ status: 'granted', name: '[EXAMPLE] Card', category: 'gear', quantity: 1, in_catalog: false }] }, 201);
     return json({}, 404);
   });
@@ -150,6 +152,7 @@ async function run(s: Scenario): Promise<string[]> {
   if (s.reloadAfter) {
     await act(async () => { await useChatStore.getState().loadHistory(A, S_NOW); await tick(80); });
   }
+  shown = el.textContent ?? '';
   await act(async () => { root.unmount(); });
   el.remove();
   return stub.writes;
@@ -206,6 +209,18 @@ describe('ChatPanel GM items (#498)', () => {
     expect(writes).toEqual(['POST /api/game/grant-items']);
     expect(fetchInventory.mock.calls).toEqual(Array(times).fill([CHAR_A]));
     expect(fetchStatus).toHaveBeenCalledWith(A);
+  });
+});
+
+describe('ChatPanel GM Reputation (#625)', () => {
+  it.each([
+    [{ field: 'reputation.award', level: 4, deed: '[EXAMPLE] Ran', negative: true }, ['POST /api/game/reputation'], ['reputation.award: Level 4 (negative) [EXAMPLE] Ran', 'Reputation stays 5']],
+    [{ field: 'reputation.base', delta: 2 }, [], ['Refused: Reputation is awarded for a deed, not added up']],
+  ])('%j sends its request, and the card never says that it applied', async (mutation, requests, lines) => {
+    const writes = await run({ mode: 'success', gmText: `[EXAMPLE] Word spreads.\n${fence({ state_mutations: [mutation] })}`, browse: false, characters: { [A]: CHAR_A }, storeHolds: A });
+    expect(writes).toEqual(requests);
+    for (const line of lines) expect(shown).toContain(line);
+    expect(shown).not.toContain('Applied');
   });
 });
 

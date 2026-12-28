@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { ValidationError } from '../../shared/errors.js';
+import { settleReputation } from '../../shared/rules/reputation.js';
 import { getDataDir } from './dataDir.js';
 
 export function validatePath(filePath: string, allowedDir: string): void {
@@ -55,7 +56,10 @@ export async function readJson<T>(
 
   try {
     const content = await fs.readFile(filePath, 'utf8');
-    return JSON.parse(content) as T;
+    const data = JSON.parse(content) as T;
+    // #625: here, since every service checks the whole file against the schema before it writes any part of it
+    if (path.basename(filePath) === 'world-state.json') settleReputation(data);
+    return data;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return structuredClone(defaultValue); // callers change what they get; the default is shared

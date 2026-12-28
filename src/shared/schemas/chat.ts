@@ -47,6 +47,10 @@ export const mechanicsBlockSchema = {
           delta: { type: 'number' },
           category: { type: ['string', 'null'] },    // #498: inventory.add only
           ammo_type: { type: ['string', 'null'] },
+          level: { type: ['number', 'null'] },       // #625: reputation.award only
+          deed: { type: ['string', 'null'] },
+          negative: { type: ['boolean', 'null'] },
+          replace: { type: ['boolean', 'null'] },
         },
         required: ['field'],
       },

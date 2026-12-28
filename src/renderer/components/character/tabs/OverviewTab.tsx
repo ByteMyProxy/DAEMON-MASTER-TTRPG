@@ -5,6 +5,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 import { getSkills } from '@shared/data/GameDataLoader';
+import { deedText } from '@shared/rules/reputation';
 import { buildSkillCatalogMap, roleIpCostOrNull } from '@shared/rules/improvement';
 import { skillUpgradeOptions } from './skillRows';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -292,6 +293,8 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
             >
               {repStatus?.base ?? '—'}
             </span>
+            {repStatus?.negative && <span className="ml-2 text-xs font-mono text-danger">NEGATIVE</span>}
+            {repStatus && <p className="text-xs text-[#5a8a9a] break-words">{deedText(repStatus)}</p>}
           </div>
         </ScanPanel>
 

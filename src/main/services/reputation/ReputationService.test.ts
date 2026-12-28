@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { ReputationService } from './ReputationService.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
+import { CombatService } from '../combat/CombatService.js';
+import type { ReputationAward } from '../../../shared/rules/reputation.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -26,75 +28,60 @@ afterEach(() => {
 });
 
 describe('ReputationService', () => {
-  describe('modifyReputation', () => {
-    it('increases base reputation', async () => {
-      const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
-      const result = await service.modifyReputation(campaign.id, 5, 'Saved a nomad');
-      expect(result.previous_base).toBe(0);
-      expect(result.new_base).toBe(5);
-      expect(result.reason).toBe('Saved a nomad');
+  // #625, Core PDF p.194
+  describe('award', () => {
+    const award = (level: number, deed: string, over: Partial<ReputationAward> = {}): ReputationAward => ({ level, deed, negative: false, replace: false, correction: false, ...over });
+    const file = (id: string) => `${TEST_DIR}/campaigns/${id}/world-state.json`;
+    const edit = (id: string, change: (state: { reputation: Record<string, unknown> }) => void) => {
+      const state = JSON.parse(fs.readFileSync(file(id), 'utf8'));
+      change(state);
+      fs.writeFileSync(file(id), JSON.stringify(state));
+    };
+
+    it('a lesser deed changes nothing, a greater one replaces, a shameful one can too', async () => {
+      const { id } = await campaignManager.create({ name: 'Test', tone: 'gritty' });
+      expect(await service.award(id, award(5, 'Saved a nomad'))).toEqual({ replaced: true, previous: { base: 0 }, current: { base: 5, deed: 'Saved a nomad' } });
+      expect(await service.award(id, award(3, 'Bought a round'))).toMatchObject({ replaced: false, current: { base: 5, deed: 'Saved a nomad' } });
+      expect(await service.award(id, award(6, 'Won a duel'))).toMatchObject({ replaced: true });
+      expect(await service.award(id, award(2, 'Ran away', { negative: true }))).toMatchObject({ replaced: false });
+      expect(await service.award(id, award(2, 'Ran away', { negative: true, replace: true }))).toMatchObject({ replaced: true });
+      const status = await service.getReputation(id);
+      expect(status).toMatchObject({ base: 2, deed: 'Ran away', negative: true });
+      expect(status.events.map((e) => [e.level, e.reason, e.negative, e.replaced])).toEqual([
+        [5, 'Saved a nomad', undefined, true], [3, 'Bought a round', undefined, false], [6, 'Won a duel', undefined, true], [2, 'Ran away', true, false], [2, 'Ran away', true, true],
+      ]);
+      expect(Date.parse(status.events[0].at)).not.toBeNaN();
     });
 
-    it('decreases base reputation', async () => {
-      const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
-      await service.modifyReputation(campaign.id, 5, 'Good deed');
-      const result = await service.modifyReputation(campaign.id, -3, 'Bad deed');
-      expect(result.new_base).toBe(2);
+    it('keeps the newest 50 events, faction changes included', async () => {
+      const { id } = await campaignManager.create({ name: 'Test', tone: 'gritty' });
+      await service.modifyFactionRep(id, 'Tygers', -1, `Bad\u202e\ndeal ${'x'.repeat(400)}`);
+      const [first] = (await service.getReputation(id)).events;
+      expect(first).toMatchObject({ amount: -1, faction: 'Tygers' });
+      expect(first.reason).toMatch(/^Bad deal x+$/);
+      expect([...first.reason]).toHaveLength(200);
+      await service.modifyFactionRep(id, 'Tygers', 0, 'Nothing');
+      for (let i = 0; i < 52; i += 1) await service.award(id, award(1, `Deed ${i}`));
+      const { events } = await service.getReputation(id);
+      expect(events).toHaveLength(50);
+      expect(events.at(-1)!.reason).toBe('Deed 51');
     });
 
-    it('records events, oldest first, cleaned and capped (#487)', async () => {
-      const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
-      await service.modifyReputation(campaign.id, 2, `Saved\u202e a\nnomad ${'x'.repeat(400)}`);
-      await service.modifyFactionRep(campaign.id, 'Tygers', -1, 'Bad deal');
-      await service.modifyReputation(campaign.id, 0, 'Nothing');
-      const { events } = await service.getReputation(campaign.id);
-      expect(events).toHaveLength(2);
-      expect(events[0]).toMatchObject({ amount: 2 });
-      expect(events[0].reason).toMatch(/^Saved a nomad x+$/);
-      expect([...events[0].reason]).toHaveLength(200);
-      expect(events[1]).toMatchObject({ amount: -1, reason: 'Bad deal', faction: 'Tygers' });
-      for (let i = 0; i < 52; i += 1) await service.modifyReputation(campaign.id, 1, `Deed ${i}`);
-      const later = (await service.getReputation(campaign.id)).events;
-      expect(later).toHaveLength(50);
-      expect(later.at(-1)!.reason).toBe('Deed 51');
+    it('an old counter is read as a level, and no other service refuses its file', async () => {
+      const { id } = await campaignManager.create({ name: 'Test', tone: 'gritty' });
+      edit(id, (s) => { s.reputation = { base: 12.5, events: [{ at: '2026-01-01', amount: 12.5, reason: 'old' }] }; });
+      expect(await service.getReputation(id)).toMatchObject({ base: 10 });
+      const combat = new CombatService(db, campaignManager, TEST_DIR);
+      await expect(combat.applyDamage(id, 1)).rejects.toThrow(/character/i); // past the schema: only the character is missing
+      await service.addCorpoHeat(id, 1, 'x');
+      expect(JSON.parse(fs.readFileSync(file(id), 'utf8')).reputation).toEqual({ base: 10, events: [{ at: '2026-01-01', amount: 12.5, reason: 'old' }] });
+      edit(id, (s) => { s.reputation.base = -3; });
+      expect((await service.getReputation(id)).base).toBe(0);
     });
 
-    it('persists to world-state.json', async () => {
-      const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
-      await service.modifyReputation(campaign.id, 7, 'Fame');
-      const status = await service.getReputation(campaign.id);
-      expect(status.base).toBe(7);
-    });
-
-    it('guards against NaN', async () => {
-      const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
-      const result = await service.modifyReputation(campaign.id, NaN, 'NaN test');
-      expect(Number.isFinite(result.new_base)).toBe(true);
-    });
-
-    it('guards against Infinity', async () => {
-      const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
-      const result = await service.modifyReputation(campaign.id, Infinity, 'Infinity test');
-      expect(Number.isFinite(result.new_base)).toBe(true);
-    });
-
-    it('throws NotFoundError for nonexistent campaign', async () => {
-      await expect(
-        service.modifyReputation('00000000-0000-0000-0000-000000000000', 5, 'test')
-      ).rejects.toThrow('not found');
-    });
-
-    it('throws ValidationError for malformed campaign ID', async () => {
-      await expect(
-        service.modifyReputation('nonexistent', 5, 'test')
-      ).rejects.toThrow('Invalid campaign ID format');
-    });
-
-    it('rejects reason over 500 characters', async () => {
-      const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
-      await expect(
-        service.modifyReputation(campaign.id, 5, 'x'.repeat(501))
-      ).rejects.toThrow('at most 500');
+    it('refuses an unknown campaign and a malformed id', async () => {
+      await expect(service.award('00000000-0000-0000-0000-000000000000', award(5, 'x'))).rejects.toThrow('not found');
+      await expect(service.award('nonexistent', award(5, 'x'))).rejects.toThrow('Invalid campaign ID format');
     });
   });
 
@@ -232,7 +219,7 @@ describe('ReputationService', () => {
   describe('campaign validation', () => {
     it('throws NotFoundError for all methods', async () => {
       const badId = '00000000-0000-0000-0000-000000000000';
-      await expect(service.modifyReputation(badId, 1, 'test')).rejects.toThrow('not found');
+      await expect(service.award(badId, { level: 1, deed: 'test', negative: false, replace: false, correction: false })).rejects.toThrow('not found');
       await expect(service.modifyFactionRep(badId, 'Corp', 1, 'test')).rejects.toThrow('not found');
       await expect(service.addCorpoHeat(badId, 1, 'test')).rejects.toThrow('not found');
       await expect(service.applyHeatDecay(badId)).rejects.toThrow('not found');
@@ -242,7 +229,7 @@ describe('ReputationService', () => {
 
     it('throws ValidationError for malformed UUID in all methods', async () => {
       const malformedId = 'not-a-uuid';
-      await expect(service.modifyReputation(malformedId, 1, 'test')).rejects.toThrow('Invalid campaign ID format');
+      await expect(service.award(malformedId, { level: 1, deed: 'test', negative: false, replace: false, correction: false })).rejects.toThrow('Invalid campaign ID format');
       await expect(service.modifyFactionRep(malformedId, 'Corp', 1, 'test')).rejects.toThrow('Invalid campaign ID format');
       await expect(service.addCorpoHeat(malformedId, 1, 'test')).rejects.toThrow('Invalid campaign ID format');
       await expect(service.applyHeatDecay(malformedId)).rejects.toThrow('Invalid campaign ID format');

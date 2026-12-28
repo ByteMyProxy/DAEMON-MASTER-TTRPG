@@ -15,6 +15,8 @@ import { apiClient } from '@/lib/api';
 import { OverviewTab } from './OverviewTab';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
+import { useCampaignStore } from '@/state/campaignStore';
+import { useReputationStore } from '@/state/reputationStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -69,6 +71,17 @@ describe('Overview STAT grid (#653)', () => {
       { stat: 'INT', value: 3, source: 'net/ice-0-0', label: '[EXAMPLE] Liche' }, { stat: 'MOVE', value: 6, source: 'net/ice-0-1', label: '[EXAMPLE] Scorpion' },
     ] }));
     expect([cell('INT'), cell('MOVE'), cell('REF')]).toEqual(['4(base 7)', '1(base 5)', '8']);
+  });
+
+  it('shows the Reputation with its deed and says that it is negative (#625)', async () => {
+    const status = { faction_modifiers: {}, events: [], corpo_heat: { level: 0, decay: 0.1, sources: [], consequence_tier: 'none' as const } };
+    await act(async () => { useCampaignStore.setState({ activeCampaign: { id: 'camp' } as never }); }); // the store holds the active campaign only
+    useReputationStore.setState({ status: { ...status, base: 4, deed: '[EXAMPLE] Ran away', negative: true } });
+    await act(async () => { root.render(createElement(OverviewTab, { character: sheet(), campaignId: 'camp' })); });
+    expect(container.textContent).toContain('4NEGATIVE[EXAMPLE] Ran away');
+    await act(async () => { useReputationStore.setState({ status: { ...status, base: 3 } }); });
+    expect(container.textContent).toContain('3Deed unknown');
+    await act(async () => { useCampaignStore.setState({ activeCampaign: null }); });
   });
 
   it('names the patron who paid for the cyberware (#483), and nothing without one', async () => {

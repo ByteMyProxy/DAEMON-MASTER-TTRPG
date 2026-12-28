@@ -9,6 +9,7 @@ import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ReputationEvent } from '@shared/types/reputation';
 import { deathSavePenalty } from '@shared/combat/rules';
 import { inventoryBodyEffects } from '@shared/data/bodyEffects';
+import { eventText } from '@shared/rules/reputation';
 import { derivedVitals } from '@shared/rules/derived';
 import { complianceCyberwareLookup } from '../create/compliance';
 import { LifepathPanel } from './LifepathPanel';
@@ -279,8 +280,8 @@ function ReputationEvents({ events }: { events: readonly ReputationEvent[] | und
       {[...events].reverse().map((e, i) => (
         <li key={`${e.at}-${i}`}>
           <span className="tabular-nums text-[#5a8a9a]">{e.at.slice(0, 10)}</span>{' '}
-          <span className="tabular-nums font-bold">{e.amount > 0 ? `+${e.amount}` : e.amount}</span>{' '}
-          {e.faction ? `${e.faction}: ` : ''}{e.reason}
+          <span className="tabular-nums font-bold">{eventText(e)}</span>{' '}
+          {e.faction ? `${e.faction}: ` : ''}{e.reason || 'Deed unknown'}
         </li>
       ))}
     </ul>
