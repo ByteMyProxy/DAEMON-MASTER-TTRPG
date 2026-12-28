@@ -11,7 +11,8 @@ import { writeJsonAtomic, validatePath, readJson, updateJson } from '../../utils
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { readGameTime } from '../../../shared/rules/calendar.js';
 import { withoutMonths } from '../../../shared/rules/settlement.js';
-import type { Campaign, CreateCampaignInput, CampaignMetadata } from '../../../shared/types/campaign.js';
+import { TABLE_ERRORS, isCampaignTone, readEntries, storedEntries } from '../../../shared/rules/tableRules.js';
+import type { Campaign, CreateCampaignInput, CampaignMetadata, UpdateCampaignInput } from '../../../shared/types/campaign.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import DOMPurify from 'isomorphic-dompurify';
@@ -56,7 +57,6 @@ export class CampaignManager {
   private db: DatabaseService;
   private dataDir: string;
   private inventoryService?: InventoryService;
-  private static readonly VALID_TONES: readonly string[] = ['gritty', 'heroic', 'neon-noir', 'survival'];
   private static readonly DEFAULT_WORLD_STATE: WorldState = {
     character: null,
     npcs: [],
@@ -122,6 +122,13 @@ export class CampaignManager {
     }
   }
 
+  /** #643 */
+  private entries(raw: unknown): string[] {
+    const list = readEntries(raw);
+    if (!list) throw new ValidationError(TABLE_ERRORS.ENTRIES);
+    return list;
+  }
+
   async create(input: CreateCampaignInput): Promise<Campaign> {
     this.validateCampaignName(input.name);
 
@@ -129,7 +136,7 @@ export class CampaignManager {
       this.validateCampaignName(input.character_name);
     }
 
-    if (!CampaignManager.VALID_TONES.includes(input.tone)) {
+    if (!isCampaignTone(input.tone)) {
       throw new ValidationError('Invalid tone value');
     }
 
@@ -142,14 +149,16 @@ export class CampaignManager {
       character_name: input.character_name || null,
       tone: input.tone,
       corpo_heat_decay: 0.1,
-      reputation_base: 0
+      reputation_base: 0,
+      lines: this.entries(input.lines ?? []),
+      veils: this.entries(input.veils ?? []),
     };
 
     const stmt = this.db.getDatabase().prepare(`
       INSERT INTO campaigns (
         id, name, created_at, last_played, session_count,
-        character_name, tone, corpo_heat_decay, reputation_base
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        character_name, tone, corpo_heat_decay, reputation_base, lines, veils
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
@@ -161,7 +170,9 @@ export class CampaignManager {
       campaign.character_name,
       campaign.tone,
       campaign.corpo_heat_decay,
-      campaign.reputation_base
+      campaign.reputation_base,
+      JSON.stringify(campaign.lines),
+      JSON.stringify(campaign.veils)
     );
 
     // Create campaign directory structure
@@ -207,7 +218,18 @@ export class CampaignManager {
     const stmt = this.db.getDatabase().prepare(
       'SELECT * FROM campaigns WHERE id = ?'
     );
-    return (stmt.get(id) as Campaign) || null;
+    const row = stmt.get(id) as (Omit<Campaign, 'lines' | 'veils'> & { lines: string; veils: string }) | undefined;
+    return row ? { ...row, lines: storedEntries(row.lines) ?? [], veils: storedEntries(row.veils) ?? [] } : null;
+  }
+
+  /** The player changes their lines and veils (#643); a list that is not given stays. */
+  async update(id: string, input: UpdateCampaignInput): Promise<Campaign> {
+    const lines = input.lines === undefined ? null : JSON.stringify(this.entries(input.lines));
+    const veils = input.veils === undefined ? null : JSON.stringify(this.entries(input.veils));
+    this.db.getDatabase().prepare('UPDATE campaigns SET lines = COALESCE(?, lines), veils = COALESCE(?, veils) WHERE id = ?').run(lines, veils, id);
+    const campaign = await this.get(id);
+    if (!campaign) throw new NotFoundError('Campaign');
+    return campaign;
   }
 
   async delete(id: string): Promise<void> {

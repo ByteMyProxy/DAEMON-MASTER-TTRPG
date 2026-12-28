@@ -13,6 +13,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { ChatService } from '../services/chat/ChatService.js';
 import { GM_REPLY_SQL } from '../services/chat/gmReply.js';
+import { tableRules } from '../services/campaign/tableRules.js';
 import { gmWrites } from '../services/combat/TurnUndoService.js';
 import { untilAnswered } from '../utils/turnDice.js';
 import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
@@ -625,6 +626,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       gmContextSlice,
       ragContext,
       worldStateJson,
+      tableRules(svc.db, campaignId), // #643
     );
   } catch (error) {
     return next(error);
@@ -679,7 +681,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const msgCount = svc.chatService.getHistory(campaignId, sessionId).length;
     if (msgCount === 2) {
       void svc.llmClient.complete(
-        'Generate a brief, evocative title (3-7 words) for this Cyberpunk Red TTRPG session. Return only the title, no explanations.',
+        `Generate a brief, evocative title (3-7 words) for this Cyberpunk Red TTRPG session. Return only the title, no explanations.\n${tableRules(svc.db, campaignId)}`,
         `First exchange:\n\nPlayer: ${content}\n\nGM: ${fullContent}\n\nGenerate only the title.`
       ).then(({ text }) => svc.sessionManager.autoNameSession(sessionId, text.trim().slice(0, 100)))
         .catch(() => { /* non-critical */ });

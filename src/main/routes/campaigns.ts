@@ -4,7 +4,8 @@ import { authorizeCampaignAccess } from '../middleware/auth.js';
 import { exportRateLimiter } from '../middleware/rateLimiter.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
-import type { CampaignTone } from '../../shared/types/campaign.js';
+import type { UpdateCampaignInput } from '../../shared/types/campaign.js';
+import { TABLE_ERRORS, isCampaignTone } from '../../shared/rules/tableRules.js';
 import { effectiveBody } from '../../shared/rules/derived.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
 
@@ -14,7 +15,7 @@ const router = Router();
 router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { name, tone, character_name } = req.body as Record<string, unknown>;
+    const { name, tone, character_name, lines, veils } = req.body as Record<string, unknown>;
 
     // TIER 1 Fix #4: Type + length validation before enum check
     if (typeof name !== 'string' || name.trim().length === 0) {
@@ -24,8 +25,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
       throw new ValidationError('Invalid tone');
     }
 
-    const validTones = ['gritty', 'heroic', 'neon-noir', 'survival'];
-    if (!validTones.includes(tone)) {
+    if (!isCampaignTone(tone)) {
       throw new ValidationError('Invalid tone value');
     }
 
@@ -35,8 +35,10 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
 
     const campaign = await svc.campaignManager.create({
       name,
-      tone: tone as CampaignTone,
-      character_name: character_name as string | undefined
+      tone,
+      character_name: character_name as string | undefined,
+      lines: lines as string[] | undefined, // #643: checked by the manager
+      veils: veils as string[] | undefined,
     });
 
     res.status(201).json(campaign);
@@ -88,6 +90,24 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
     }
 
     res.json(campaign);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// PATCH /api/campaigns/:id - Change the lines and veils (#643); the manager checks the lists
+router.patch('/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.id)) {
+      throw new ValidationError('Invalid campaign ID format');
+    }
+    const body: unknown = req.body;
+    const keys = typeof body === 'object' && body !== null && !Array.isArray(body) ? Object.keys(body) : [];
+    if (keys.length === 0 || keys.some((k) => k !== 'lines' && k !== 'veils')) {
+      throw new ValidationError(TABLE_ERRORS.UPDATE);
+    }
+    res.json(await svc.campaignManager.update(req.params.id, body as UpdateCampaignInput));
   } catch (error) {
     next(error);
   }

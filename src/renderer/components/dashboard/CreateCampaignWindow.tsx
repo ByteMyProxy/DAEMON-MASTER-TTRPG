@@ -7,14 +7,10 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { ApiError } from '@/lib/api';
+import { CAMPAIGN_TONES, TABLE_ERRORS } from '@shared/rules/tableRules';
 import type { CampaignTone } from '@shared/types/campaign';
-
-const TONES: { value: CampaignTone; label: string }[] = [
-  { value: 'gritty', label: 'Gritty' },
-  { value: 'heroic', label: 'Heroic' },
-  { value: 'neon-noir', label: 'Neon Noir' },
-  { value: 'survival', label: 'Survival' },
-];
+import { TableLimitsFields, limitsDraft, limitsOf } from './TableLimitsFields';
 
 function validateName(value: string): string | null {
   const trimmed = value.trim();
@@ -41,6 +37,8 @@ export function CreateCampaignWindow() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [charNameError, setCharNameError] = useState<string | null>(null);
   const [toneError, setToneError] = useState<string | null>(null);
+  const [limits, setLimits] = useState(limitsDraft());
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const createCampaign = useCampaignStore((s) => s.createCampaign);
   const libraryCharacters = useCharacterLibraryStore((s) => s.libraryCharacters);
@@ -60,11 +58,13 @@ export function CreateCampaignWindow() {
     if (nameErr || tErr || charErr) return;
 
     setSubmitting(true);
+    setSubmitError(null);
     try {
       const newCampaign = await createCampaign({
         name: name.trim(),
         tone: tone as CampaignTone,
         ...(characterName.trim() ? { character_name: characterName.trim() } : {}),
+        ...limitsOf(limits),
       });
 
       if (assignCharacter && selectedCharacterId) {
@@ -72,8 +72,8 @@ export function CreateCampaignWindow() {
       }
 
       closeSelf();
-    } catch {
-      // Error is set in the store
+    } catch (err) {
+      setSubmitError(err instanceof ApiError && err.message === TABLE_ERRORS.ENTRIES ? TABLE_ERRORS.ENTRIES : 'Something went wrong. Check the campaign list before you try again.');
     } finally {
       setSubmitting(false);
     }
@@ -105,7 +105,7 @@ export function CreateCampaignWindow() {
               <SelectValue placeholder="Select tone" />
             </SelectTrigger>
             <SelectContent>
-              {TONES.map((t) => (
+              {CAMPAIGN_TONES.map((t) => (
                 <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
               ))}
             </SelectContent>
@@ -158,6 +158,8 @@ export function CreateCampaignWindow() {
             </div>
           )}
         </div>
+        <TableLimitsFields draft={limits} onChange={setLimits} disabled={submitting} />
+        {submitError && <p role="alert" className="text-xs text-danger">{submitError}</p>}
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="ghost" onClick={closeSelf}>
             Cancel

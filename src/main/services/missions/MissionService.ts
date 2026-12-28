@@ -2,6 +2,7 @@ import path from 'path';
 import crypto from 'crypto';
 import Ajv from 'ajv';
 import { CampaignManager } from '../campaign/CampaignManager.js';
+import { tableRules } from '../campaign/tableRules.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { RAGSearchService } from '../rag/RAGSearchService.js';
@@ -196,6 +197,7 @@ export class MissionService {
     // SEC-2: Sanitize context if provided
     const sanitizedContext = context ? this.sanitizeContext(context) : '';
 
+    const table = tableRules(this.db, campaignId); // #643: read here, since a failure below ends in the template
     const systemPrompt = `You are a Cyberpunk Red mission generator. Generate a JSON object for a ${type} mission.
 
 The mission must have:
@@ -212,7 +214,9 @@ The mission must have:
 
 This is a ${DANGER_LABELS[danger].toLowerCase()}: ${DANGER_TEXT[danger]} It pays ${pay} eurobucks per person, which is fixed: never name another amount.
 
-Return ONLY the JSON object, no markdown fences.`;
+Return ONLY the JSON object, no markdown fences.
+
+${table}`;
 
     let userPrompt = `Generate a ${type} mission for Cyberpunk Red.`;
     if (sanitizedContext) {
@@ -330,7 +334,9 @@ Rules:
 3. Middle beats MUST alternate "development" and "cliffhanger"
 4. Total beats: ${beatCount}
 
-Return ONLY the JSON array, no markdown fences.${ragContext ? `\n\n<rulebook_context>${ragContext}</rulebook_context>` : ''}`;
+Return ONLY the JSON array, no markdown fences.${ragContext ? `\n\n<rulebook_context>${ragContext}</rulebook_context>` : ''}
+
+${tableRules(this.db, campaignId)}`;
 
         const missionSummary = `Mission: ${mission.name} (${mission.type})\nObjectives: ${mission.objectives.map((o) => o.description).join('; ')}`;
         const beatResponse = await this.llmClient.complete(beatSystemPrompt, missionSummary);

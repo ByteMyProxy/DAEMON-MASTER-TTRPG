@@ -58,6 +58,6 @@ describe('NPC Role and rank', () => {
     const base = { name: '[EXAMPLE] Made', backstory: 'x', tags: ['a', 1] };
     expect(await service({ ...base, role: 'fixer', role_ability_rank: 7 }).aiCreate(id, 'p')).toMatchObject({ role: 'Fixer', role_ability_rank: 7, created_by: 'ai', tags: ['a'] });
     expect(await service({ ...base, role: 'Ripperdoc', role_ability_rank: 7 }).aiCreate(id, 'p')).toMatchObject({ role: null, role_ability_rank: null });
-    expect(await service({ ...base, role: 'Tech', role_ability_rank: 40 }).aiPreview('p')).toMatchObject({ role: 'Tech', role_ability_rank: null });
+    expect(await service({ ...base, role: 'Tech', role_ability_rank: 40 }).aiPreview(id, 'p')).toMatchObject({ role: 'Tech', role_ability_rank: null });
   });
 });

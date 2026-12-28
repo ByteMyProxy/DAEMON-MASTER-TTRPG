@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs';
 import path from 'path';
 import { app, db, gameDataService, campaignManager, nightMarketService, barterService, encounterService, chatService, llmClient, inventoryService } from '../server.js';
+import { tableRules } from '../services/campaign/tableRules.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYN_ECONOMY } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
@@ -79,6 +80,15 @@ describe('a trade the host accepts', () => {
     const question = ask.mock.calls[0][1] as string;
     for (const part of ['Host: [EXAMPLE] Rook', '1. Star Map, 300 eb', '2. Rope, 40 eb', '- 2× Lamp, 400 eb', 'Listed value of the offer: 400 eb, against 300 eb.']) expect(question).toContain(part);
     expect(s.items()).toHaveLength(2);
+  });
+
+  it('the host keeps to the limits of the table (#643)', async () => {
+    const s = await scene();
+    await campaignManager.update(s.campaignId, { veils: ['[EXAMPLE] surgery'] });
+    const ask = host({ decision: 'decline', line: '[EXAMPLE] No.' });
+    await s.offer(s.own());
+    expect(ask.mock.calls[0][0]).toContain(tableRules(db, s.campaignId));
+    expect(ask.mock.calls[0][0]).toContain('[EXAMPLE] surgery');
   });
 
   it('the GM hears of it, and never of the ids', async () => {

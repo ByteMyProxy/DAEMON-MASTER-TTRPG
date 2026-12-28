@@ -6,6 +6,7 @@ import { readFileSync, statSync } from 'fs';
 import fs from 'fs/promises';
 import Ajv from 'ajv';
 import { DatabaseService } from '../database/sqlite.js';
+import { tableRules } from './tableRules.js';
 import { CampaignManager } from './CampaignManager.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { untilDone } from '../../utils/untilDone.js';
@@ -328,10 +329,11 @@ export class SessionManager {
     // Fire non-blocking final auto-name on session end using summary
     if (summary && this.llmClient) {
       const llmClient = this.llmClient;
-      void llmClient.complete(
-        'Generate a brief, evocative title (3-7 words) for this Cyberpunk Red TTRPG session. Return only the title, no explanations.',
+      // In a then: a failure here must not look like one of the end of the session
+      void Promise.resolve().then(() => llmClient.complete(
+        `Generate a brief, evocative title (3-7 words) for this Cyberpunk Red TTRPG session. Return only the title, no explanations.\n${tableRules(this.db, session.campaign_id)}`,
         `Session summary:\n\n${summary}\n\nGenerate only the title.`
-      ).then(({ text }) => this.autoNameSession(sessionId, text.trim().slice(0, 100)))
+      )).then(({ text }) => this.autoNameSession(sessionId, text.trim().slice(0, 100)))
         .catch(() => { /* non-critical */ });
     }
   }

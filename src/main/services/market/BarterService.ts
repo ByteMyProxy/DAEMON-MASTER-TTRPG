@@ -42,6 +42,8 @@ export class BarterService {
     private readonly living: Pick<LivingService, 'bartered'>,
     private readonly npcs: Pick<NpcService, 'list'>,
     private readonly llm: Pick<LLMClient, 'complete' | 'parseJSON'>,
+    /** #643: the campaign's tone, lines and veils (`tableRules`). */
+    private readonly table: (campaignId: string) => string,
   ) {}
 
   /** The host hears an offer. What they accept is traded at once, a counter-offer waits for the player. */
@@ -59,7 +61,7 @@ export class BarterService {
       });
       if (asked.before) return { trade: asked.before };
       const shown = this.shown(asked.market, asked.want);
-      const answer = readHostAnswer(await this.ask(this.question(campaignId, asked, shown)), shown, asked.want);
+      const answer = readHostAnswer(await this.ask(`${SYSTEM}\n${this.table(campaignId)}`, this.question(campaignId, asked, shown)), shown, asked.want);
       if (!answer) throw new ConflictError(BARTER_ERRORS.UNCLEAR);
       const written = underWay(campaignId.toLowerCase()); // #789
       return await this.combat.atMarket(campaignId, (state, characterId, date) => {
@@ -115,11 +117,11 @@ export class BarterService {
     return [...all.filter((g) => sameGood(g, want)), ...all.filter((g) => !sameGood(g, want))].slice(0, BARTER_LIMITS.shown);
   }
 
-  private async ask(question: string): Promise<unknown> {
+  private async ask(system: string, question: string): Promise<unknown> {
     const done = gmActivityBegin(); // the background queue leaves the CLI alone meanwhile
     let answer: string;
     try {
-      answer = (await this.llm.complete(SYSTEM, question)).text;
+      answer = (await this.llm.complete(system, question)).text;
     } catch {
       console.warn('[barter] the host did not answer');
       throw new ServiceUnavailableError(BARTER_ERRORS.NO_ANSWER);

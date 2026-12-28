@@ -6,6 +6,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import Ajv from 'ajv';
 import { CampaignManager } from '../campaign/CampaignManager.js';
+import { tableRules } from '../campaign/tableRules.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { updateJson, readJson, removeJson, validatePath } from '../../utils/json.js';
@@ -860,7 +861,7 @@ export class NetrunningService {
     if (name && (await this.loadArchitectureFile(campaignId, name))?.owned) throw new ConflictError(SHOP_ERRORS.OWNED);
 
     const rolled = rollFloors(tables, rollShape(rng, floor_count), rng);
-    const dressed = await this.dress(rolled, sanitizedContext);
+    const dressed = await this.dress(rolled, sanitizedContext, tableRules(this.db, campaignId));
     const floors = this.normalizeFloors(rolled.map(({ level, floor_type, dv, ice }) => ({
       ...dressed.get(level), level, floor_type, dv, ice: (ice ?? []).map((type) => ({ type })),
     })));
@@ -876,7 +877,7 @@ export class NetrunningService {
    * Asks the model to fit the rolled floors to the place (Core PDF p.211, step 3). Of its answer only the names
    * of Files, devices and Defenses are read, by floor label, so it cannot change what was rolled. Empty when it fails.
    */
-  private async dress(rolled: readonly RolledFloor[], context: string): Promise<Map<string, Record<string, unknown>>> {
+  private async dress(rolled: readonly RolledFloor[], context: string, table: string): Promise<Map<string, Record<string, unknown>>> {
     const open = rolled.filter((f) => f.floor_type === 'file' || f.floor_type === 'control_node');
     if (open.length === 0) return new Map();
     const known = this.gameDataService.getNetArchitecture().filter(isDefenseRow).slice(0, 60).map(({ name, kind }) => ({ name: plainText(name, 100), kind }));
@@ -890,7 +891,9 @@ Return ONLY a JSON array, no markdown fences, with one object per floor you were
 - controls: on a floor that holds a Control Node only: array of the things in the building attached to it (cameras, doors, sprinklers, machines); usually one${known.length === 0 ? '' : `
 - defenses: on a floor that holds a Control Node only, and only when the place would pay for armed protection: at most ${DRESSED_DEFENSES} names, copied exactly, of ${known.map((d) => d.name).join(', ')}`}
 
-Every File and Control Node needs a reason to exist in this place.`;
+Every File and Control Node needs a reason to exist in this place.
+
+${table}`;
 
     // No DV here: what a File holds is shown to the player
     let userPrompt = `The floors, from the top down:\n${JSON.stringify(open.map((f) => ({ level: f.level, holds: f.floor_type === 'file' ? 'File' : 'Control Node' })))}`;
