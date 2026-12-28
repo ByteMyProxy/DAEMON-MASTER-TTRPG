@@ -6,7 +6,7 @@ import {
   type HomeAct, type Living, type Resident,
 } from '../../../shared/rules/living.js';
 import { CLOCK_ERRORS, dateOf, daysBegun, monthOf, readGameTime } from '../../../shared/rules/calendar.js';
-import type { BillKind, LivingEvent } from '../../../shared/rules/livingEvents.js';
+import { LIVING_EVENTS_MAX, type BillKind, type LivingEvent } from '../../../shared/rules/livingEvents.js';
 import { BILL_ERRORS, dueBills, firstStop, payLate, settleDays, undated, type Bill, type DeathSaveRoll } from '../../../shared/rules/settlement.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
@@ -79,6 +79,14 @@ export class LivingService {
     for (const { bill, eb, date } of charges) this.charge(characterId, bill, eb, date);
     this.change(characterId, () => living);
     return { changed: true, events };
+  }
+
+  /** #622: a week of hustling: what it brought is paid and written down. Inside the caller's transaction. */
+  hustled(characterId: string, date: string, roll: number, text: string, eb: number): LivingEvent {
+    if (eb > 0) this.inventoryService.adjustBalance(characterId, eb, `Hustle: ${text}`, 'income');
+    const event: LivingEvent = { date, kind: 'hustle', name: text, eb, roll, at: new Date().toISOString() };
+    this.change(characterId, (living) => ({ ...living, events: [...(living?.events ?? []), event].slice(-LIVING_EVENTS_MAX) }));
+    return event;
   }
 
   /** #618: the first day in these hours the player has to do something about. */

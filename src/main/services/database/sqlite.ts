@@ -220,6 +220,9 @@ export class DatabaseService {
     if (currentVersion < 60) {
       this.migrateToV60();
     }
+    if (currentVersion < 61) {
+      this.migrateToV61();
+    }
   }
 
   private migrateToV14(): void {
@@ -1773,6 +1776,30 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'game_time')) this.db.exec('ALTER TABLE campaigns ADD COLUMN game_time TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(60);
+    })();
+  }
+
+  /** #622: ledger entries for what the character earns (`income`); `barter` is for #122. A CHECK can only change with its table. */
+  private migrateToV61(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE character_transactions_v61 (
+          id TEXT PRIMARY KEY,
+          character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+          type TEXT NOT NULL CHECK(type IN ('purchase','sell','adjustment','seed','income','barter')),
+          amount INTEGER NOT NULL,
+          balance_after INTEGER NOT NULL,
+          description TEXT NOT NULL,
+          item_ids TEXT,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO character_transactions_v61 (id, character_id, type, amount, balance_after, description, item_ids, created_at)
+          SELECT id, character_id, type, amount, balance_after, description, item_ids, created_at FROM character_transactions ORDER BY rowid;
+        DROP TABLE character_transactions;
+        ALTER TABLE character_transactions_v61 RENAME TO character_transactions;
+        CREATE INDEX idx_transactions_character ON character_transactions(character_id);
+      `);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(61);
     })();
   }
 

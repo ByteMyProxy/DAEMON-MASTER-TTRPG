@@ -8,9 +8,14 @@ import { RAGSearchService } from '../rag/RAGSearchService.js';
 import { CognitiveRenderingService } from '../rendering/CognitiveRenderingService.js';
 import { ConsequenceService } from '../consequences/ConsequenceService.js';
 import { updateJson, readJson, writeJsonAtomic } from '../../utils/json.js';
-import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { ConflictError, ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { DANGER_LABELS, JOB_ERRORS, jobPay, jobView, plainText, type JobView } from '../../../shared/rules/jobs.js';
+import type { DangerTier } from '../../../shared/types/gamedata.js';
+import type { GameDataService } from '../GameDataService.js';
+import type { InventoryService } from '../inventory/InventoryService.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState, BeatChart, BeatType } from '../../../shared/types/session.js';
+import { COMPLETED_MISSIONS_MAX } from '../../../shared/types/mission.js';
 import type {
   Mission,
   MissionType,
@@ -44,6 +49,13 @@ function htmlEncode(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** What each danger means, in our own words (Core PDF p.382). */
+const DANGER_TEXT: Readonly<Record<DangerTier, string>> = {
+  easy: 'nobody is expected to fight back with weapons.',
+  typical: 'armed people are in the way, and the characters can prepare for them.',
+  dangerous: 'far more armed people than the characters can take on without a very good plan.',
+};
+
 export class MissionService {
   private db: DatabaseService;
   private campaignManager: CampaignManager;
@@ -51,6 +63,8 @@ export class MissionService {
   private ragSearch: RAGSearchService;
   private renderingService: CognitiveRenderingService;
   private consequenceService: ConsequenceService;
+  private gameData: Pick<GameDataService, 'getEconomy'>;
+  private inventoryService: Pick<InventoryService, 'adjustBalance'>;
   private dataDir: string;
 
   constructor(
@@ -60,6 +74,8 @@ export class MissionService {
     ragSearch: RAGSearchService,
     renderingService: CognitiveRenderingService,
     consequenceService: ConsequenceService,
+    gameData: Pick<GameDataService, 'getEconomy'>,
+    inventoryService: Pick<InventoryService, 'adjustBalance'>,
     dataDir: string = getDataDir()
   ) {
     this.db = db;
@@ -68,6 +84,8 @@ export class MissionService {
     this.ragSearch = ragSearch;
     this.renderingService = renderingService;
     this.consequenceService = consequenceService;
+    this.gameData = gameData;
+    this.inventoryService = inventoryService;
     this.dataDir = dataDir;
   }
 
@@ -98,7 +116,7 @@ export class MissionService {
     return sanitized;
   }
 
-  private generateTemplateMission(type: MissionType): Mission {
+  private generateTemplateMission(type: MissionType, danger: DangerTier, pay: number): Mission {
     const templates: Record<MissionType, Partial<Mission>> = {
       datasteal: {
         name: 'Data Extraction Job',
@@ -152,26 +170,26 @@ export class MissionService {
           triggered: false,
         },
       ],
-      rewards: [
-        {
-          type: 'eurodollars',
-          amount: 1000,
-          description: 'Payment on completion',
-        },
-      ],
+      rewards: [],
       revealed_info: [],
       created_at: new Date().toISOString(),
+      danger,
+      pay,
     };
   }
 
   async generateMission(
     campaignId: string,
     type: MissionType,
+    danger: DangerTier,
     context?: string,
     sessionId?: string,
     sessionLengthHours: number = 4
   ): Promise<Mission> {
     await this.validateCampaign(campaignId);
+    // #622: what the job pays comes from the rulebook's table, never from the model (Core PDF p.382)
+    const pay = jobPay(this.gameData.getEconomy(), danger);
+    if (pay === undefined) throw new ConflictError(JOB_ERRORS.NO_PAY);
 
     let mission: Mission;
 
@@ -181,7 +199,6 @@ export class MissionService {
     const systemPrompt = `You are a Cyberpunk Red mission generator. Generate a JSON object for a ${type} mission.
 
 The mission must have:
-- id: string (UUID)
 - name: string (max 200 chars)
 - type: "${type}"
 - status: "available"
@@ -189,9 +206,11 @@ The mission must have:
 - objectives: array of {id: UUID, description: string, status: "pending", revealed: boolean}
 - npcs: array of {name: string, role: string, known_info: string[], hidden_info: string[]}
 - complications: array of {description: string, probability: number (0-1), triggered: false}
-- rewards: array of {type: string, amount: number, description: string}
+- rewards: array of {type: "item", amount: number, description: string}: things the characters can get on top of their pay; usually empty, never money
 - revealed_info: array of strings (initially empty)
 - created_at: ISO timestamp
+
+This is a ${DANGER_LABELS[danger].toLowerCase()}: ${DANGER_TEXT[danger]} It pays ${pay} eurobucks per person, which is fixed: never name another amount.
 
 Return ONLY the JSON object, no markdown fences.`;
 
@@ -212,8 +231,8 @@ Return ONLY the JSON object, no markdown fences.`;
 
       // SEC-3: HTML-encode all string fields
       const sanitized: Mission = {
-        ...parsed,
-        id: parsed.id || crypto.randomUUID(),
+        type,
+        id: crypto.randomUUID(),
         name: htmlEncode(parsed.name),
         fixer: htmlEncode(parsed.fixer || 'Unknown Fixer'),
         status: 'available',
@@ -233,13 +252,15 @@ Return ONLY the JSON object, no markdown fences.`;
           probability: comp.probability,
           triggered: false,
         })),
-        rewards: (parsed.rewards || []).map((reward) => ({
+        rewards: (parsed.rewards || []).filter((reward) => reward?.type === 'item').map((reward) => ({
           type: htmlEncode(reward.type),
           amount: reward.amount,
           description: htmlEncode(reward.description),
         })),
         revealed_info: (parsed.revealed_info || []).map(htmlEncode),
-        created_at: parsed.created_at || new Date().toISOString(),
+        created_at: new Date().toISOString(),
+        danger,
+        pay,
       };
 
       // Save to world-state
@@ -264,7 +285,7 @@ Return ONLY the JSON object, no markdown fences.`;
     } catch (error) {
       // Fallback to template generation
       console.warn('LLM generation failed, using template fallback:', error instanceof Error ? error.message : 'Unknown error');
-      const fallback = this.generateTemplateMission(type);
+      const fallback = this.generateTemplateMission(type, danger, pay);
 
       // Save fallback to world-state
       const wsPath = this.getWorldStatePath(campaignId);
@@ -538,11 +559,18 @@ Return ONLY the JSON array, no markdown fences.${ragContext ? `\n\n<rulebook_con
     return updatedMission;
   }
 
+  /** #622: the jobs under way, without what is still hidden. */
+  async getActiveJobs(campaignId: string): Promise<JobView[]> {
+    return (await this.getMissionStatus(campaignId)).active_missions.map(jobView);
+  }
+
+  /** `pay`: what the GM enters for a job that was not a success, or that has no danger tier (#622). */
   async completeMission(
     campaignId: string,
     missionId: string,
-    outcome: 'success' | 'failure' | 'partial'
-  ): Promise<{ mission: Mission; consequences: any[] }> {
+    outcome: 'success' | 'failure' | 'partial',
+    pay?: number
+  ): Promise<{ mission: Mission; consequences: any[]; paid: number }> {
     await this.validateCampaign(campaignId);
 
     const wsPath = this.getWorldStatePath(campaignId);
@@ -572,14 +600,20 @@ Return ONLY the JSON array, no markdown fences.${ragContext ? `\n\n<rulebook_con
           mission.status = 'failed';
         }
 
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        const due = this.dueFor(mission, outcome, pay);
+        mission.paid = characterId ? due : 0;
         completedMission = mission;
 
         // Move from active_missions to completed
         missionState.active_missions.splice(missionIndex, 1);
-        missionState.completed.push(mission);
+        missionState.completed = [...missionState.completed, mission].slice(-COMPLETED_MISSIONS_MAX);
 
         const updated = { ...state, mission_state: missionState };
-        return this.validateAndWrite(updated);
+        return this.db.getDatabase().transaction(() => {
+          if (characterId && due > 0) this.inventoryService.adjustBalance(characterId, due, `Job ${outcome === 'success' ? 'done' : outcome === 'partial' ? 'partly done' : 'failed'}: ${plainText(mission.name)}`, 'income');
+          return this.validateAndWrite(updated);
+        })();
       },
       DEFAULT_WORLD_STATE,
       this.dataDir
@@ -591,17 +625,25 @@ Return ONLY the JSON array, no markdown fences.${ragContext ? `\n\n<rulebook_con
 
     // Schedule consequence for failure
     if (outcome === 'failure') {
+      // The job is settled and paid by now: a consequence that cannot be written must not look like a failed request
       const consequence = await this.consequenceService.scheduleConsequence(campaignId, {
         name: 'Mission Failure Consequence',
         description: `Failed mission: ${completedMission.name}. Corporate heat increased.`,
         trigger_type: 'reactive',
         effects: ['Increase corpo_heat by 1'],
         reactive_conditions: [{ field: 'mission_state.completed', operator: 'changed' as const, value: completedMission.id }],
-      });
-      consequences.push(consequence);
+      }).catch(() => { console.error('[missions] consequence of a failed job not scheduled'); return undefined; });
+      if (consequence) consequences.push(consequence);
     }
 
-    return { mission: completedMission, consequences };
+    return { mission: completedMission, consequences, paid: completedMission.paid ?? 0 };
+  }
+
+  private dueFor(mission: Mission, outcome: 'success' | 'failure' | 'partial', entered: number | undefined): number {
+    if (outcome !== 'success') return entered ?? 0;
+    if (mission.pay === undefined && entered === undefined) throw new ValidationError(JOB_ERRORS.PAY_NEEDED);
+    if (mission.pay !== undefined && entered !== undefined) throw new ValidationError(JOB_ERRORS.PAY_FIXED);
+    return mission.pay ?? entered!;
   }
 
   async getMissionStatus(campaignId: string): Promise<MissionState> {

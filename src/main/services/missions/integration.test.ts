@@ -1,3 +1,4 @@
+import { SYN_ECONOMY } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execSync } from 'child_process';
 import fs from 'fs';
@@ -81,6 +82,8 @@ describe.skipIf(!RUN_LIVE)('MissionService Integration', () => {
       ragSearch,
       renderingService,
       consequenceService,
+      { getEconomy: () => [...SYN_ECONOMY] },
+      { adjustBalance: () => 0 },
       TEST_DIR
     );
   });
@@ -98,7 +101,7 @@ describe.skipIf(!RUN_LIVE)('MissionService Integration', () => {
 
       // Generate a datasteal mission
       console.log('Generating datasteal mission with LLM...');
-      const mission = await service.generateMission(campaign.id, 'datasteal');
+      const mission = await service.generateMission(campaign.id, 'datasteal', 'typical');
 
       expect(mission).toBeDefined();
       expect(mission.type).toBe('datasteal');

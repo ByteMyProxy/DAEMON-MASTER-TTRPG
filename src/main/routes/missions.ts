@@ -3,6 +3,7 @@ import { ValidationError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import type { MissionType } from '../../shared/types/mission.js';
+import { JOB_ERRORS, JOB_PAY_MAX, isDanger } from '../../shared/rules/jobs.js';
 
 const router = Router();
 
@@ -17,12 +18,15 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
       throw new ValidationError('Invalid campaign_id format');
     }
 
-    const body = req.body as { type?: MissionType; context?: string; characterId?: string; sessionLengthHours?: number };
+    const body = req.body as { type?: MissionType; danger?: unknown; context?: string; characterId?: string; sessionLengthHours?: number };
 
     // Validate type
     if (!body.type || !['datasteal', 'extraction', 'sabotage'].includes(body.type)) {
       throw new ValidationError('type must be one of: datasteal, extraction, sabotage');
     }
+
+    // #622: the danger sets the pay
+    if (!isDanger(body.danger)) throw new ValidationError(JOB_ERRORS.DANGER);
 
     // Validate context (optional)
     if (body.context !== undefined) {
@@ -72,6 +76,7 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
     const mission = await svc.missionService.generateMission(
       req.params.campaignId,
       body.type,
+      body.danger,
       effectiveContext || undefined,
       activeSession?.id,
       body.sessionLengthHours ?? 4
@@ -95,6 +100,16 @@ router.get('/available/:campaignId', async (req: Request, res: Response, next: N
     const missions = await svc.missionService.getAvailableGigs(req.params.campaignId);
 
     res.json(missions);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /active/:campaignId - The jobs under way with danger and pay (#622), nothing hidden
+router.get('/active/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.campaignId)) throw new ValidationError('Invalid campaign_id format');
+    res.json(await (req as ServiceRequest).services.missionService.getActiveJobs(req.params.campaignId));
   } catch (error) {
     next(error);
   }
@@ -245,7 +260,7 @@ router.post(
   }
 );
 
-// POST /complete/:campaignId/:missionId - Complete mission
+// POST /complete/:campaignId/:missionId - Complete mission; pays the character (#622): `pay` only when the outcome or the job sets none
 router.post(
   '/complete/:campaignId/:missionId',
   async (req: Request, res: Response, next: NextFunction) => {
@@ -260,17 +275,20 @@ router.post(
         throw new ValidationError('Invalid mission_id format');
       }
 
-      const body = req.body as { outcome?: 'success' | 'failure' | 'partial' };
+      const body = req.body as { outcome?: 'success' | 'failure' | 'partial'; pay?: unknown };
 
       // Validate outcome
       if (!body.outcome || !['success', 'failure', 'partial'].includes(body.outcome)) {
         throw new ValidationError('outcome must be one of: success, failure, partial');
       }
+      const { pay } = body;
+      if (pay !== undefined && !(typeof pay === 'number' && Number.isInteger(pay) && pay >= 0 && pay <= JOB_PAY_MAX)) throw new ValidationError(JOB_ERRORS.PAY);
 
       const result = await svc.missionService.completeMission(
         req.params.campaignId,
         req.params.missionId,
-        body.outcome
+        body.outcome,
+        pay as number | undefined
       );
 
       res.json(result);

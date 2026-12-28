@@ -5,7 +5,7 @@ import { isGameDate } from './calendar.js';
 
 export const BILLS = ['lifestyle', 'rent'] as const;
 export type BillKind = typeof BILLS[number];
-export const LIVING_EVENT_KINDS = ['paid', 'unpaid', 'unknown', 'evicted', 'death_save'] as const;
+export const LIVING_EVENT_KINDS = ['paid', 'unpaid', 'unknown', 'evicted', 'death_save', 'hustle'] as const;
 
 /** `unknown`: the catalog does not say what it costs: nothing was charged, and the month counts as settled (#252). */
 export interface LivingEvent {
@@ -14,7 +14,7 @@ export interface LivingEvent {
   what?: BillKind;
   name?: string;
   eb?: number;
-  /** A Death Save: absent when nobody knows the BODY. The roll with its penalty has to stay under BODY: `target` is what is left of it. */
+  /** A Death Save, or the d6 of a hustle (#622; `name` is what it brought): absent when nobody knows the BODY. The roll with its penalty has to stay under BODY: `target` is what is left of it. */
   roll?: number;
   target?: number;
   survived?: boolean;
@@ -40,7 +40,8 @@ export function readLivingEvents(raw: unknown): LivingEvent[] {
     const label = typeof name === 'string' ? capCodePoints(stripInvisible(name).trim(), EVENT_NAME_MAX) : '';
     return [{
       date, kind, ...(what ? { what } : {}), ...(label !== '' ? { name: label } : {}), ...(eb !== undefined ? { eb } : {}),
-      ...(roll !== undefined && target !== undefined && typeof survived === 'boolean' ? { roll, target, survived } : {}), at,
+      ...(kind === 'hustle' && roll !== undefined && roll <= 6 ? { roll } : {}),
+      ...(kind !== 'hustle' && roll !== undefined && target !== undefined && typeof survived === 'boolean' ? { roll, target, survived } : {}), at,
     }];
   });
 }
@@ -56,6 +57,7 @@ export function livingEventText(e: LivingEvent): string {
     case 'unpaid': return `${bill} not paid: there was not enough money for${eb}.`;
     case 'unknown': return `${bill}: the catalog does not say what it costs, so nothing was charged. Settle it at the table.`;
     case 'evicted': return `Evicted from ${e.name ?? 'the home'}: the rent was not paid.`;
+    case 'hustle': return `Hustled for a week${e.roll === undefined ? '' : `, rolled ${e.roll}`}: ${e.name ?? ''} Earned:${eb}.`;
     case 'death_save':
       if (e.roll === undefined || e.target === undefined) return 'Starving: a Death Save is due, but the sheet has no BODY. Settle it at the table.';
       return `Starving: Death Save, rolled ${e.roll}, under ${e.target} needed: ${e.survived ? 'survived' : 'failed, the character dies'}.`;

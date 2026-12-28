@@ -261,6 +261,7 @@ export class CognitiveRenderingService {
       status: mission.status,
       fixer: mission.fixer,
       created_at: mission.created_at,
+      ...(mission.danger ? { danger: mission.danger, pay: mission.pay } : {}),
     };
 
     // Filter objectives based on revealed status

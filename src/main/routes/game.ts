@@ -892,6 +892,18 @@ router.post('/pass-time', async (req: Request, res: Response, next: NextFunction
   }
 });
 
+// POST /hustle - The character works a free week (#622): the server rolls on the table of their Role and pays
+router.post('/hustle', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, from } = req.body as Record<string, unknown>;
+    const validCampaignId = validateCampaignId(campaign_id);
+    if (from !== undefined && !isGameDate(from)) throw new ValidationError(CLOCK_ERRORS.DATE);
+    res.json(await (req as ServiceRequest).services.combatService.hustle(validCampaignId, from));
+  } catch (error) {
+    next(error);
+  }
+});
+
 // PUT /date - Says what day it is in the game (#618); no time passes
 router.put('/date', async (req: Request, res: Response, next: NextFunction) => {
   try {

@@ -4,6 +4,7 @@ import { characterChanged, timePassed, useCampaignCharacter } from '@/lib/campai
 import { passedText } from '@/lib/livingText';
 import { useCampaignStore } from '@/state/campaignStore';
 import { refreshInventoryOf } from '@/state/inventoryStore';
+import { useGmControlled } from '@/components/character/GmControl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
@@ -15,6 +16,7 @@ export function GameDatePanel({ campaignId, onChanged }: { campaignId: string; o
   const theirs = useCampaignCharacter(campaignId);
   const date = theirs?.gameDate ?? null;
   const active = useCampaignStore((s) => s.activeCampaign?.id) === campaignId;
+  const gmPlays = useGmControlled(campaignId);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
@@ -35,6 +37,7 @@ export function GameDatePanel({ campaignId, onChanged }: { campaignId: string; o
     }
   }
   const pass = (days: number) => run(async () => passedText(await apiClient.post<PassTimeResult>('/api/game/pass-time', { campaign_id: campaignId, hours: days * 24, from: date })));
+  const hustle = () => run(async () => passedText(await apiClient.post<PassTimeResult>('/api/game/hustle', { campaign_id: campaignId, from: date })));
   const save = () => run(async () => {
     const { date: now } = await apiClient.put<{ date: string }>('/api/game/date', { campaign_id: campaignId, date: typed });
     setTyped(null);
@@ -51,6 +54,7 @@ export function GameDatePanel({ campaignId, onChanged }: { campaignId: string; o
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void pass(1)} className="h-7 px-3 text-xs rounded-none">1 day passes</Button>
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void pass(7)} className="h-7 px-3 text-xs rounded-none">1 week passes</Button>
+              {theirs?.characterId && <Button size="sm" variant="outline" disabled={busy || gmPlays} onClick={() => void hustle()} className="h-7 px-3 text-xs rounded-none">Hustle for a week</Button>}
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setTyped(date)} className="h-7 px-3 text-xs rounded-none">Set the date</Button>
             </div>
           )
@@ -62,7 +66,7 @@ export function GameDatePanel({ campaignId, onChanged }: { campaignId: string; o
               <p className="w-full text-xs text-[#5a8a9a]">No time passes, and what is paid stays paid.</p>
             </div>
           ))}
-        <p className="text-xs text-[#5a8a9a]">Rent and Lifestyle are due on the 1st. Passing time alone does not heal; a rest does, and moves the date by a day.</p>
+        <p className="text-xs text-[#5a8a9a]">Rent and Lifestyle are due on the 1st. Passing time alone does not heal; a rest does, and moves the date by a day. A week of hustling pays by a d6 on the table of the Role, and leaves no time for repairs.</p>
         {note && <p role={note.failed ? 'alert' : 'status'} className={`text-xs ${note.failed ? 'text-danger' : 'text-[#a8c4d4]'}`}>{note.text}</p>}
       </div>
     </ScanPanel>

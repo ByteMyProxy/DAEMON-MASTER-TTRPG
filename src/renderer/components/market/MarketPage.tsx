@@ -255,6 +255,7 @@ const TYPE_COLOR: Record<string, string> = {
   sell:     'text-[#00f0ff] border-[#00f0ff]/30 bg-[#00f0ff]/8',
   adjustment: 'text-[#ffb627] border-[#ffb627]/30 bg-[#ffb627]/8',
   seed:     'text-[#5ba4d8] border-[#5ba4d8]/30 bg-[#5ba4d8]/8',
+  income:   'text-[#00f0ff] border-[#00f0ff]/30 bg-[#00f0ff]/8',
 };
 
 const TYPE_LABELS: Record<string, string> = {
@@ -262,6 +263,7 @@ const TYPE_LABELS: Record<string, string> = {
   sell: 'Sell',
   adjustment: 'Adj',
   seed: 'Seed',
+  income: 'Pay',
 };
 
 interface LedgerPanelProps {

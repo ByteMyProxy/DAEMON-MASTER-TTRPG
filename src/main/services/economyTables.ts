@@ -1,11 +1,12 @@
 /**
  * #616: deterministic parser of the Core Rulebook's economy tables: Lifestyles and housing (PDF p.378-379) and what a new
- * character starts with (p.106, in running text), and what else #617 to #620 read. No LLM and no book data here: a table with an unclear row gives no rows (#252).
+ * character starts with (p.106, in running text), and what else #617 to #620 and #622 read. No LLM and no book data here: a table with an unclear row gives no rows (#252).
  */
 import { CATALOG_VALIDATORS, ECONOMY_LIMITS } from '../../shared/data/catalogGuards.js';
-import { PRICE_CATEGORIES } from '../../shared/types/gamedata.js';
+import { DANGER_TIERS, PRICE_CATEGORIES } from '../../shared/types/gamedata.js';
+import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type {
-  CorporateHomeRow, EconomyRow, HousingRow, LifestyleRow, MarketStockEntry, MarketStockRow, MarketTypeRow, OperatorRow, StartingLivingRow,
+  CorporateHomeRow, EconomyRow, HousingRow, HustleRow, JobPayRow, LifestyleRow, MarketStockEntry, MarketStockRow, MarketTypeRow, OperatorRow, StartingLivingRow,
 } from '../../shared/types/gamedata.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
@@ -60,8 +61,8 @@ const PAGE_LINE_RE = /^## Page \d{1,5}$/;
 /** #620: the Night Market has six kinds of goods, each with its d6 row and its d100 table. */
 const GOODS_COUNT = 6;
 
-/** What a whole Core Rulebook gives: both tables, both starts, the corporate homes, the Operator ranks and the Night Market. */
-export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT + OPERATOR_COUNT + 2 * GOODS_COUNT);
+/** What a whole Core Rulebook gives: both tables, both starts, the corporate homes, the Operator ranks, the Night Market, what jobs pay and a hustle table per Role. */
+export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT + OPERATOR_COUNT + 2 * GOODS_COUNT + DANGER_TIERS.length + CYBERPUNK_ROLES.length);
 
 const MAX_TABLE_LINES = 16;
 
@@ -243,21 +244,66 @@ function marketRows(tables: readonly (readonly string[])[]): (MarketTypeRow | Ma
   return stock.every((r) => CATALOG_VALIDATORS.economy(r)) ? [...types, ...stock] : types;
 }
 
+const cellsOf = (table: readonly string[]): string[][] => table.map((l) => splitCells(l).map((c) => c.replace(/\s+/g, ' ').trim()));
+const isWhole = (table: readonly string[], rows: number): boolean => table.length === rows + 2 && table.every((l) => l.length <= MAX_EVIDENCE_LINE_CHARS) && SEPARATOR_ROW_RE.test(table[1].trim());
+
+/** #622: what a job pays by its danger (PDF p.382), all three or none. */
+const JOB_HEADER = 'jobtype|explanationexample|payforjobperperson';
+function jobRows(tables: readonly (readonly string[])[]): JobPayRow[] {
+  for (const table of tables) {
+    if (!isWhole(table, DANGER_TIERS.length)) continue;
+    const [header, , ...body] = cellsOf(table);
+    if (header.map(letters).join('|') !== JOB_HEADER) continue;
+    const rows = body.map(([name, description, pay]) => ({ name, kind: 'job-pay', danger: DANGER_TIERS.find((t) => words(name).startsWith(` ${t} `)), description, pay: price(pay ?? '') }));
+    if (rows.every((r): r is JobPayRow => CATALOG_VALIDATORS.economy(r)) && new Set(rows.map((r) => r.danger)).size === DANGER_TIERS.length) return rows;
+  }
+  return [];
+}
+
+/** #622: the hustle tables of the Roles (PDF p.383-386), each under the heading that names its Role; one with an unclear cell is left out. */
+const HUSTLE_HEADER_RE = /^roll\|whatyoudidtomakebankthatweek\|/;
+const BAND_RE = /^roleabilityrank(\d{1,2})to(\d{1,2})$/;
+function hustleRow(role: HustleRow['role'], table: readonly string[]): HustleRow | undefined {
+  if (!isWhole(table, 6)) return undefined;
+  const [header, , ...body] = cellsOf(table);
+  if (!HUSTLE_HEADER_RE.test(header.map(letters).join('|')) || body.some((cells, i) => cells.length !== header.length || cells[0] !== String(i + 1))) return undefined;
+  const bands = header.slice(2).map((h) => BAND_RE.exec(letters(h))).map((m) => ({ from: Number(m?.[1]), to: Number(m?.[2]) }));
+  const row = { name: `Hustle (${role})`, kind: 'hustle', role, bands, results: body.map(([, text, ...pay]) => ({ text, pay: pay.map(price) })) };
+  return CATALOG_VALIDATORS.economy(row) ? row as HustleRow : undefined;
+}
+function hustleRows(tables: readonly (readonly string[])[], headings: readonly string[]): HustleRow[] {
+  const found = new Map<HustleRow['role'], HustleRow>();
+  tables.forEach((table, i) => {
+    const title = headings[i].length <= 200 && headings[i].startsWith('#') ? letters(headings[i]) : '';
+    const role = title.endsWith('hustle') ? CYBERPUNK_ROLES.find((r) => title === `${r.toLowerCase()}hustle`) : undefined;
+    const row = role && !found.has(role) ? hustleRow(role, table) : undefined;
+    if (row) found.set(row.role, row);
+  });
+  return CYBERPUNK_ROLES.flatMap((r) => found.get(r) ?? []);
+}
+
 /** The rows of each table from the first copy that was read completely, then the starts that name rows of both. */
 export function parseEconomyTables(markdown: string): EconomyRow[] {
   const lines = markdown.split('\n');
   const found = new Map<TableRow['kind'], TableRow[]>();
   const tables: string[][] = [];
+  const headings: string[] = []; // the line before each table
+  let before = '';
   for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].trimStart().startsWith('|')) continue;
+    if (!lines[i].trimStart().startsWith('|')) {
+      if (lines[i].trim() !== '' && !PAGE_LINE_RE.test(lines[i])) before = lines[i];
+      continue;
+    }
     let end = i + 1;
     while (end < lines.length && lines[end].trimStart().startsWith('|')) end++;
     const table = lines.slice(i, end);
     tables.push(table);
+    headings.push(before);
+    before = '';
     const rows = tableRows(table);
     i = end - 1;
     if (rows.length > 0 && !found.has(rows[0].kind)) found.set(rows[0].kind, rows);
   }
   const rows = [...TABLES.values()].flatMap((t) => found.get(t.kind) ?? []);
-  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows), ...operatorRows(lines), ...marketRows(tables)];
+  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows), ...operatorRows(lines), ...marketRows(tables), ...jobRows(tables), ...hustleRows(tables, headings)];
 }

@@ -1,3 +1,4 @@
+import type { TransactionType } from '@shared/types/ledger';
 import type { Side } from '@shared/data/cyberwareMounts';
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
@@ -32,7 +33,7 @@ export interface WishlistItem {
 export interface Transaction {
   id: string;
   character_id: string;
-  type: 'purchase' | 'sell' | 'adjustment' | 'seed';
+  type: TransactionType;
   amount: number;
   balance_after: number;
   description: string;

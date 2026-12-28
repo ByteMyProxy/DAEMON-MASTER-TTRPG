@@ -65,7 +65,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `range-table` (Core Rulebook only) when the metadata has no own entry for it (#519, UPGRADE_VERSION 20). No LLM call.
  * - `special-moves` (Core Rulebook only) when the metadata has no own entry for it (#527, UPGRADE_VERSION 21). No LLM call.
  * - `economy` (Core Rulebook only) when the metadata has no own entry for it (#616, UPGRADE_VERSION 23), or when it has rows but
- *   none of kind `corporate-home` (#617, 24) `operator` (#619, 25) or `market-stock` (#620, 26). No LLM call.
+ *   none of kind `corporate-home` (#617, 24) `operator` (#619, 25), `market-stock` (#620, 26), `job-pay` or `hustle` (#622, 27). No LLM call.
  * - `skills` (Core Rulebook only) when fewer than half of its rows say what each Base level can do (#499, UPGRADE_VERSION
  *   16: descriptions came from the book's short list).
  * - `cyberware` (Core Rulebook only) when it has a Skill Chip row and neither a second one for (x2) Skills nor a text to
@@ -122,7 +122,7 @@ export function upgradeCategories(
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'special-moves')) needs.add('special-moves');
   const economy = rows('economy');
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'economy')
-    || (economy.length > 0 && !['corporate-home', 'operator', 'market-stock'].every(kind => economy.some(r => isRecord(r) && own(r, 'kind') === kind))))) {
+    || (economy.length > 0 && !['corporate-home', 'operator', 'market-stock', 'job-pay', 'hustle'].every(kind => economy.some(r => isRecord(r) && own(r, 'kind') === kind))))) {
     needs.add('economy');
   }
   const skills = rows('skills').filter(isRecord);

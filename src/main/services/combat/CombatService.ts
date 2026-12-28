@@ -51,12 +51,14 @@ import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSou
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import { LivingService } from '../inventory/LivingService.js';
+import { readLiving } from '../../../shared/rules/living.js';
 import { marketAfterHours } from '../../../shared/rules/nightMarket.js';
 import { triggerByDate } from '../consequences/ConsequenceService.js';
 import { addHours, CLOCK_ERRORS, dateOf, hoursUntil } from '../../../shared/rules/calendar.js';
 import type { DeathSaveRoll } from '../../../shared/rules/settlement.js';
 import type { LivingEvent } from '../../../shared/rules/livingEvents.js';
-import { rollPool, rollDamage, rollDice, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
+import { HUSTLE_HOURS, JOB_ERRORS, hustleFor, hustleResult } from '../../../shared/rules/jobs.js';
+import { rollPool, rollDamage, rollDice, rollD6, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import {
   COMBATANT_LIMITS, CPR_STATS, DODGE_MIN_REF, ENCOUNTER_ERRORS, TURN_ERRORS, RANGED_WEAPON_SKILLS, WEAPON_ERRORS, attackSkillLevel, attackStatName,
   cleanCombatantSkills, cleanCombatantStats, npcArmorSources, skillLookupFromList, skillLookupFromMap,
@@ -2699,6 +2701,40 @@ export class CombatService {
   }
 
   /**
+   * #622: a free week in which the character hustles (Core PDF p.382): a d6 on the table of their Role, paid by their rank at the end of it.
+   * What falls due in the week is settled first. One write; a refusal lets no time pass. `from`: as in `passTime`.
+   */
+  async hustle(campaignId: string, from?: string): Promise<PassTimeResult> {
+    await this.validateCampaign(campaignId);
+    let result: PassTimeResult | undefined;
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        if (!characterId) throw new ConflictError(JOB_ERRORS.NO_CHARACTER);
+        this.assertPlayerControls(characterId);
+        this.assertTimeCanPass(campaignId, state);
+        if (from !== undefined && from !== dateOf(this.campaignManager.gameTime(campaignId))) throw new ConflictError(CLOCK_ERRORS.MOVED);
+        const found = hustleFor(this.characterData(characterId) ?? {}, this.inventoryService.economy());
+        if (typeof found === 'string') throw new ConflictError(found);
+        this.settleShorted(campaignId, state, true);
+        const { next, ...passed } = this.hoursPass(campaignId, state, HUSTLE_HOURS, { busy: true });
+        if (!readLiving(this.characterData(characterId)?.living)?.hunger?.failed) { // who starved during the week earns nothing
+          const roll = rollD6();
+          const { text, eb } = hustleResult(found, roll);
+          passed.living = [...passed.living, this.livingService.hustled(characterId, passed.date, roll, text, eb)];
+        }
+        this.mirrorRow(characterId, next);
+        result = { hours: HUSTLE_HOURS, ...passed };
+        return next;
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+    return result!;
+  }
+
+  /**
    * #556: therapy in a campaign (Core PDF p.230-231). A week passes in which the character does nothing else; the Medtech rolls
    * at its end. One write: a refusal leaves the money, the hours and everybody's work alone.
    */
@@ -2727,10 +2763,14 @@ export class CombatService {
     return result!;
   }
 
+  private characterData(characterId: string): Record<string, unknown> | null {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+    return parseJsonObject(row?.data);
+  }
+
   /** The stored Humanity, HP and what goes with them onto the world state (mutated), inside the write that changed the row. */
   private mirrorRow(characterId: string, state: WorldState): void {
-    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
-    const data = parseJsonObject(row?.data);
+    const data = this.characterData(characterId);
     if (!data || !state.character) return;
     mirrorHumanity(data, state.character);
     mirrorVitals(data, state.character);

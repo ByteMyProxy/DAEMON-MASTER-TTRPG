@@ -1,4 +1,5 @@
 import { SIDES } from '../data/cyberwareMounts.js';
+import { TRANSACTION_TYPES } from '../types/ledger.js';
 
 export const SnapshotEnvelopeSchema = {
   type: 'object',
@@ -59,7 +60,7 @@ export const SnapshotEnvelopeSchema = {
             properties: {
               id: { type: 'string' },
               character_id: { type: 'string' },
-              type: { type: 'string', enum: ['purchase', 'sell', 'adjustment', 'seed'] },
+              type: { type: 'string', enum: [...TRANSACTION_TYPES] },
               amount: { type: 'integer' },
               balance_after: { type: 'integer' },
               description: { type: 'string' },

@@ -533,7 +533,7 @@ export interface SpecialMoveRow {
 export interface RangeTableRow { name: string; mode: RangeMode; weapon: string; bands: RangeBand[]; source?: string }
 
 /** #616: the economy tables (Core Rulebook PDF p.106, p.378-379), by `kind`. */
-export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator', 'market-type', 'market-stock'] as const;
+export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator', 'market-type', 'market-stock', 'job-pay', 'hustle'] as const;
 export type EconomyKind = typeof ECONOMY_KINDS[number];
 /** `cost` per month. */
 export interface LifestyleRow { name: string; kind: 'lifestyle'; description: string; cost: number; source?: string }
@@ -553,7 +553,14 @@ export interface MarketTypeRow { name: string; kind: 'market-type'; roll: number
 export interface MarketStockEntry { from: number; to: number; text: string }
 /** What a shelf of these goods can have, by the d100; `text` as printed, read at use time (`src/shared/rules/nightMarket.ts`). */
 export interface MarketStockRow { name: string; kind: 'market-stock'; goods: string; entries: MarketStockEntry[]; source?: string }
-export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow;
+/** #622: how dangerous a job is, and what it pays each person for it (PDF p.382). */
+export const DANGER_TIERS = ['easy', 'typical', 'dangerous'] as const;
+export type DangerTier = typeof DANGER_TIERS[number];
+export interface JobPayRow { name: string; kind: 'job-pay'; danger: DangerTier; description: string; pay: number; source?: string }
+export interface HustleResult { text: string; pay: number[] }
+/** #622: what a week of hustling brings a Role (PDF p.383-386): `results` by the d6, each with its pay per band of the Role Ability rank. */
+export interface HustleRow { name: string; kind: 'hustle'; role: CyberpunkRole; bands: { from: number; to: number }[]; results: HustleResult[]; source?: string }
+export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow | JobPayRow | HustleRow;
 
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow;
 
