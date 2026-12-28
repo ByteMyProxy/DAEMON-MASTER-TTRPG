@@ -3,13 +3,13 @@
 // spends under that stored name; every other stored skill (variants, legacy bare names, custom skills)
 // is its own row; costs come from the shared IP rules and catalog multipliers.
 import {
+  SKILL_PRICE_UNKNOWN,
   buildSkillCatalogMap,
   characterSkillName,
   isSpecialisationBase,
   normSkillName,
   resolveCatalogSkill,
   skillIpCostOrNull,
-  skillMultiplier,
 } from '@shared/rules/improvement';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
 
@@ -22,14 +22,17 @@ export interface SkillRow {
   spendName: string;
   stat: string;
   level: number;
-  mult: 1 | 2;
+  /** Absent when the catalog does not have the skill. */
+  mult?: 1 | 2;
   /** IP cost of the next level, or null at the maximum / for an invalid stored level. */
   cost: number | null;
-  /** False for a bare specialisation base, held or not (the PDF requires choosing one). */
+  /** False for a bare specialisation base, held or not (the PDF requires choosing one), and for a skill without a price. */
   buyable: boolean;
   hint?: string;
   /** A held bare specialisation base: it has to be named before it can be raised (#496). */
   unnamed?: true;
+  /** Below the maximum, but not in the catalog: what the next level costs is unknown (#629). */
+  unpriced?: true;
 }
 
 export const SPECIALISE_HINT = 'choose a specialisation: Add specialised skill';
@@ -51,15 +54,16 @@ function storedSkills(characterSkills: unknown): StoredSkill[] {
 
 function heldRow(key: string, name: string, stat: string, level: number, map: SkillCatalogMap): SkillRow {
   const row = makeRow(key, name, stat, level, map);
-  return row.buyable ? row : { ...row, hint: NAME_HINT, unnamed: true };
+  return !isSpecialisationBase(name) ? row : { ...row, hint: NAME_HINT, unnamed: true };
 }
 
 function makeRow(key: string, spendName: string, stat: string, level: number, map: SkillCatalogMap): SkillRow {
-  const mult = skillMultiplier(map, spendName);
+  const mult = resolveCatalogSkill(map, spendName)?.mult;
   const bare = isSpecialisationBase(spendName);
+  const unpriced = !bare && mult === undefined && skillIpCostOrNull(level + 1, 1) !== null;
   return {
-    key, name: spendName, spendName, stat, level, mult, cost: skillIpCostOrNull(level + 1, mult), buyable: !bare,
-    ...(bare ? { hint: SPECIALISE_HINT } : {}),
+    key, name: spendName, spendName, stat, level, mult, cost: skillIpCostOrNull(level + 1, mult), buyable: !bare && !unpriced,
+    ...(bare ? { hint: SPECIALISE_HINT } : unpriced ? { hint: SKILL_PRICE_UNKNOWN, unpriced } : {}),
   };
 }
 
@@ -112,12 +116,12 @@ export function spendPayload(row: SkillRow): SpendBody | null {
   };
 }
 
-/** OverviewTab "next upgrade" options over the stored skills: null costs (max level) dropped, cheapest first. */
+/** OverviewTab "next upgrade" options over the stored skills: null costs (max level, not in the catalog) dropped, cheapest first. */
 export function skillUpgradeOptions(characterSkills: unknown, map: SkillCatalogMap): { label: string; cost: number }[] {
   const options: { label: string; cost: number }[] = [];
   for (const s of storedSkills(characterSkills)) {
     if (isSpecialisationBase(s.name)) continue; // has to be named first
-    const cost = skillIpCostOrNull(s.level + 1, skillMultiplier(map, s.name));
+    const cost = skillIpCostOrNull(s.level + 1, resolveCatalogSkill(map, s.name)?.mult);
     if (cost !== null) options.push({ label: `${s.name} (${s.level}→${s.level + 1})`, cost });
   }
   return options.sort((a, b) => a.cost - b.cost);

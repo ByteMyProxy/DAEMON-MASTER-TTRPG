@@ -106,7 +106,7 @@ export function getSkills(): Skill[] {
   return read('skills');
 }
 
-/** Creation/IP cost multiplier from the catalog (`cost_multiplier: 2` => 2, incl. specialisation variants); 1 when unresolved or empty. */
+/** Creation cost multiplier from the catalog (`cost_multiplier: 2` => 2, incl. specialisation variants); 1 when unresolved or empty. */
 export function getSkillCostMultiplier(name: string): 1 | 2 {
   if (!skillCatalogMap) skillCatalogMap = buildSkillCatalogMap(snapshot.skills);
   return skillMultiplier(skillCatalogMap, name);

@@ -2,7 +2,7 @@
 // Costs: Typical 20 x next level (printed p.411), (x2) 40 x next level (md :15708).
 import { describe, it, expect } from 'vitest';
 import { buildSkillRows, spendPayload, skillUpgradeOptions } from './skillRows';
-import { buildSkillCatalogMap, buildSpecialisedName } from '@shared/rules/improvement';
+import { SKILL_PRICE_UNKNOWN, buildSkillCatalogMap, buildSpecialisedName } from '@shared/rules/improvement';
 
 const CATALOG = [
   { name: 'Brawling', stat: 'DEX', category: 'fighting', description: 'x' },
@@ -86,6 +86,26 @@ describe('buildSkillRows', () => {
     expect(spendPayload(row)).toBeNull();
   });
 
+  it('a held skill the catalog does not list has no price and cannot be raised (#629)', () => {
+    const rows = buildSkillRows(CATALOG.filter((s) => s.name !== 'Martial Arts' && s.name !== 'Science'), [
+      { name: '[EXAMPLE] Homebrew', level: 4, stat: 'INT' },
+      { name: 'Martial Arts (Karate)', level: 2, stat: 'DEX' },
+      { name: 'Science', level: 3, stat: 'INT' },
+      { name: '[EXAMPLE] Mastered', level: 10, stat: 'INT' },
+    ]);
+    const row = (name: string) => rows.find((r) => r.spendName === name)!;
+    for (const name of ['[EXAMPLE] Homebrew', 'Martial Arts (Karate)']) {
+      expect(row(name)).toMatchObject({ cost: null, buyable: false, unpriced: true, hint: SKILL_PRICE_UNKNOWN });
+      expect(row(name).unnamed).toBeUndefined();
+      expect(spendPayload(row(name))).toBeNull();
+    }
+    expect(row('Science')).toMatchObject({ unnamed: true, buyable: false, hint: 'name this skill first' });
+    expect(row('Science').unpriced).toBeUndefined();
+    expect(row('[EXAMPLE] Mastered').cost).toBeNull();
+    expect(row('[EXAMPLE] Mastered').unpriced).toBeUndefined();
+    expect(row('Brawling').unpriced).toBeUndefined();
+  });
+
   it('skips null entries and non-string names; matches case-insensitively and keeps the stored name', () => {
     const rows = buildSkillRows(CATALOG, [null, { name: 5, level: 2 }, { name: 'brawling', level: 4, stat: 'DEX' }]);
     const brawl = rows.filter(r => r.spendName.toLowerCase() === 'brawling');
@@ -103,6 +123,7 @@ describe('skillUpgradeOptions (OverviewTab)', () => {
       { name: 'Brawling', level: 10, stat: 'DEX' },
       { name: 'Martial Arts (Karate)', level: 2, stat: 'DEX' },
       { name: 'Science', level: 1, stat: 'INT' },
+      { name: '[EXAMPLE] Homebrew', level: 1, stat: 'INT' }, // not in the catalog: no price (#629)
       { name: 'Language (Streetslang)', level: 4, stat: 'INT' },
       null,
     ], map);

@@ -1,15 +1,25 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import { randomUUID } from 'crypto';
 import { readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import request from 'supertest';
-import { app, campaignManager, db } from '../server.js';
+import { app, campaignManager, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { IP_AWARD_ERRORS } from '../../shared/rules/ipAward.js';
+import { SKILL_PRICE_UNKNOWN } from '../../shared/rules/improvement.js';
+import { writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 process.env.NODE_ENV = 'test';
 
 const INVALID_UUID = 'not-a-uuid';
+
+// #629: a skill is raised only at a price the catalog gives.
+beforeAll(() => {
+  writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
+    skills: [{ name: 'Brawling', stat: 'DEX', category: 'fighting', description: '[EXAMPLE]' }],
+  });
+  gameDataService.reloadGameData();
+});
 
 async function createCampaign(): Promise<string> {
   const res = await request(app)
@@ -247,6 +257,20 @@ describe('IP API - POST /spend', () => {
       .post(`/api/campaigns/${campaignId}/ip/spend`)
       .send({ role_ability_rank_to: 1, cost: 60 });
     expect(res.status).toBe(404);
+  });
+
+  it('refuses a stored skill the catalog does not list and charges nothing (#629)', async () => {
+    const id = await createCampaign();
+    insertCharacter(id, 500);
+    const stored = () => JSON.parse((db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(id) as { data: string }).data);
+    const data = { ...stored(), skills: [{ name: '[EXAMPLE] Homebrew', level: 4, stat: 'INT' }] };
+    db.getDatabase().prepare('UPDATE characters SET data = ? WHERE campaign_id = ?').run(JSON.stringify(data), id);
+
+    const res = await request(app).post(`/api/campaigns/${id}/ip/spend`)
+      .send({ cost: 100, skill_name: '[EXAMPLE] Homebrew', skill_level_from: 4, skill_level_to: 5 });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe(SKILL_PRICE_UNKNOWN);
+    expect(stored()).toEqual(data);
   });
 
   it('returns 400 when cost 60 is sent for Brawling 4 -> 5 (rule cost 100)', async () => {

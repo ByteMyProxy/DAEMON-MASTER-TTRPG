@@ -10,7 +10,7 @@ import { followRank, readLiving } from '../../shared/rules/living.js';
 import { updateJson } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
-  MAX_IMPROVEMENT_LEVEL, normSkillName, buildSpecialisedName, parseSpecialised, isSpecialisationBase, skillIpCost, roleIpCost,
+  MAX_IMPROVEMENT_LEVEL, SKILL_PRICE_UNKNOWN, normSkillName, buildSpecialisedName, parseSpecialised, isSpecialisationBase, skillIpCost, roleIpCost,
 } from '../../shared/rules/improvement.js';
 import type { CatalogSkillEntry } from '../../shared/rules/improvement.js';
 
@@ -155,7 +155,7 @@ export class IpService {
       const row = this.db.getDatabase()
         .prepare('SELECT data FROM characters WHERE campaign_id = ?')
         .get(campaignId) as { data: string } | undefined;
-      if (!row) throw new NotFoundError('No character for campaign');
+      if (!row) throw new NotFoundError('Campaign character');
 
       const paid = this.db.getDatabase()
         .prepare("SELECT 1 FROM ip_history WHERE campaign_id = ? AND session_id = ? AND type = 'earn'").get(campaignId, sessionId);
@@ -204,7 +204,7 @@ export class IpService {
       const row = this.db.getDatabase()
         .prepare('SELECT data FROM characters WHERE campaign_id = ?')
         .get(campaignId) as { data: string } | undefined;
-      if (!row) throw new NotFoundError('No character for campaign');
+      if (!row) throw new NotFoundError('Campaign character');
 
       const charData = JSON.parse(row.data) as CyberpunkCharacter;
       const currentIp = charData.ip ?? 0;
@@ -232,8 +232,9 @@ export class IpService {
         if (data.skill_level_from !== from || data.skill_level_to !== from + 1) {
           throw new ValidationError('Skill level must rise from the stored level to the next level');
         }
-        const mult = this.resolveSkill(canonical)?.mult ?? 1;
-        expected = skillIpCost(from + 1, mult);
+        const priced = this.resolveSkill(canonical);
+        if (!priced) throw new ConflictError(SKILL_PRICE_UNKNOWN);
+        expected = skillIpCost(from + 1, priced.mult);
         levelFrom = from;
         levelTo = from + 1;
         skillUpdate = {
@@ -314,7 +315,7 @@ export class IpService {
     const conn = this.db.getDatabase();
     conn.transaction(() => {
       const row = conn.prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string } | undefined;
-      if (!row) throw new NotFoundError('No character for campaign');
+      if (!row) throw new NotFoundError('Campaign character');
       const charData = JSON.parse(row.data) as CyberpunkCharacter;
       const skills: unknown[] = Array.isArray(charData.skills) ? charData.skills : [];
       const stored = findSkill(skills, skillName);
