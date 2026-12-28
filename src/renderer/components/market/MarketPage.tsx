@@ -8,8 +8,12 @@ import { useCartStore } from '@/state/cartStore';
 import { CatalogBrowser } from './CatalogBrowser';
 import { CartPanel } from './CartPanel';
 import { wishlistCartLine } from './marketCatalog';
+import { MarketAccessContext, fixerText, useMarketAccess } from './marketAccess';
+import type { CyberpunkCharacter } from '@shared/types/character';
 
 interface MarketPageProps {
+  character: CyberpunkCharacter;
+  campaignId?: string;
   characterId: string;
   initialCategory?: string;
   initialSearch?: string;
@@ -17,9 +21,11 @@ interface MarketPageProps {
   initialFoundation?: string;
 }
 
-export function MarketPage({ characterId, initialCategory, initialSearch, initialFoundation }: MarketPageProps) {
+export function MarketPage({ character, campaignId, characterId, initialCategory, initialSearch, initialFoundation }: MarketPageProps) {
   const { balance, wishlist, transactions, fetchInventory, fetchTransactions, removeFromWishlist } = useInventoryStore();
   const [tab, setTab] = useState<'shop' | 'wishlist' | 'ledger'>('shop');
+
+  const { fixers, fixer, access, choose } = useMarketAccess(character, campaignId);
 
   useEffect(() => {
     fetchInventory(characterId);
@@ -30,6 +36,7 @@ export function MarketPage({ characterId, initialCategory, initialSearch, initia
   }
 
   return (
+    <MarketAccessContext.Provider value={access}>
     <div className="pt-4 space-y-4">
       {/* Balance banner */}
       <div className="flex items-center justify-between px-1">
@@ -37,7 +44,7 @@ export function MarketPage({ characterId, initialCategory, initialSearch, initia
           className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#00f0ff]"
           style={{ fontFamily: "'Rajdhani', sans-serif" }}
         >
-          Night Market
+          Street Market
         </span>
         {balance !== null && (
           <span
@@ -53,6 +60,24 @@ export function MarketPage({ characterId, initialCategory, initialSearch, initia
             </span>
           </span>
         )}
+      </div>
+
+      {/* #619: without a Fixer the street has items up to Premium only (Core PDF p.386) */}
+      <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-text-muted">
+        {fixers.length > 0 && (
+          <label className="flex items-center gap-2">
+            Buying through
+            <select
+              value={fixer?.id ?? ''}
+              onChange={(e) => choose(e.target.value)}
+              className="h-9 w-auto bg-surface border border-border px-2 py-1 pr-8 text-xs text-text"
+            >
+              <option value="">{character.role === 'Fixer' ? 'Your own contacts' : 'Nobody'}</option>
+              {fixers.map((n) => <option key={n.id} value={n.id}>{fixerText(n)}</option>)}
+            </select>
+          </label>
+        )}
+        <span>Items up to {access.limit.replace('_', ' ')}. {access.limit !== 'super_luxury' && `${access.beyond}.`}</span>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -90,10 +115,11 @@ export function MarketPage({ characterId, initialCategory, initialSearch, initia
 
         {/* Right: Cart */}
         <div className="lg:col-span-1">
-          <CartPanel characterId={characterId} />
+          <CartPanel characterId={characterId} npcId={fixer?.id} />
         </div>
       </div>
     </div>
+    </MarketAccessContext.Provider>
   );
 }
 

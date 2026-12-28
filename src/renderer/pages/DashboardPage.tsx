@@ -164,7 +164,7 @@ export function DashboardPage() {
                 variant="outline"
                 onClick={() => openWindow('character', { defaultTab: 'market', campaignId: activeCampaign.id })}
               >
-                Night Market
+                Street Market
               </Button>
             </div>
           )}

@@ -68,6 +68,8 @@ import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimed
 import { GRAPPLE_ERRORS, handsBusy } from '../../../shared/combat/grapple.js';
 import type { CombatantView } from '../../../shared/types/combat.js';
 import { EncounterService } from '../combat/EncounterService.js';
+import { MARKET_ERRORS, canBuy, marketAccess, type MarketAccess } from '../../../shared/rules/market.js';
+import type { NpcRole } from '../../../shared/data/npcRole.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, handsFree, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
@@ -384,6 +386,13 @@ export class InventoryService {
     return this.gameDataService.getEconomy();
   }
 
+  /** #619: what the character can buy on the street, by themselves or through this Fixer. */
+  marketAccess(characterId: string, fixer?: NpcRole): MarketAccess {
+    if (fixer && fixer.role !== 'Fixer') throw new ValidationError(MARKET_ERRORS.NOT_A_FIXER);
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+    return marketAccess(fixer ?? parseJsonObject(row?.data) ?? {}, this.economy());
+  }
+
   // ── Balance ────────────────────────────────────────────────────────────────
 
   getBalance(characterId: string): number {
@@ -429,8 +438,9 @@ export class InventoryService {
    * Atomic cart checkout. All items added and EB deducted in a single transaction.
    * Server derives prices from GameDataService — client-submitted prices are NEVER trusted.
    * TOCTOU-safe: balance read and deduction happen inside the same transaction.
+   * `access` (#619): what this buyer can get; null only where nobody is at a market (fixtures).
    */
-  checkout(characterId: string, items: CheckoutRequestItem[], source: 'street' | 'night_market'): { items: InventoryItem[]; newBalance: number } {
+  checkout(characterId: string, items: CheckoutRequestItem[], source: 'street' | 'night_market', access: MarketAccess | null): { items: InventoryItem[]; newBalance: number } {
     let newBalance: number;
     const insertedItems: InventoryItem[] = [];
 
@@ -449,6 +459,7 @@ export class InventoryService {
         if (line.price === null) {
           throw new ValidationError('Invalid item price');
         }
+        if (access && !canBuy(result.item, access)) throw new ValidationError(access.beyond);
         total += line.price * req.quantity;
         resolved.push(line);
       }

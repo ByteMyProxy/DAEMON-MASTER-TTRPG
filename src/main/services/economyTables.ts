@@ -3,7 +3,8 @@
  * character starts with (p.106, in running text). No LLM and no book data here: a table with an unclear row gives no rows (#252).
  */
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
-import type { CorporateHomeRow, EconomyRow, HousingRow, LifestyleRow, StartingLivingRow } from '../../shared/types/gamedata.js';
+import { PRICE_CATEGORIES } from '../../shared/types/gamedata.js';
+import type { CorporateHomeRow, EconomyRow, HousingRow, LifestyleRow, OperatorRow, StartingLivingRow } from '../../shared/types/gamedata.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
 const letters = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -48,8 +49,14 @@ const START_LINES = [
 const TEAMWORK_RE = /^[^a-z0-9]{0,8}At Teamwork Rank[ \t*]{1,8}(\d{1,2})\b/i;
 const CORPORATE_HOME_COUNT = 3;
 
-/** What a whole Core Rulebook gives: both tables, both starts and the corporate homes. */
-export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT);
+/** #619: the six headings of the Operator ranks (PDF p.161-162). */
+const OPERATOR_RE = /^operatorranks?(\d{1,2})(?:and(\d{1,2}))?$/;
+const OPERATOR_COUNT = 6;
+const MAX_OPERATOR_LINES = 40;
+const PAGE_LINE_RE = /^## Page \d{1,5}$/;
+
+/** What a whole Core Rulebook gives: both tables, both starts, the corporate homes and the Operator ranks. */
+export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT + OPERATOR_COUNT);
 
 const MAX_TABLE_LINES = 16;
 
@@ -118,6 +125,63 @@ function corporateRows(lines: readonly string[], rows: readonly TableRow[]): Cor
   return [...found.values()].sort((a, b) => a.rank - b.rank);
 }
 
+/** The text after "<label> :" up to the next of these labels. */
+function labelled(text: string, label: string, ends: readonly string[]): string {
+  const places = (t: string, l: string): number[] => [`${l} :`, `${l}:`].map((s) => t.indexOf(s)).filter((i) => i >= 0);
+  const starts = places(text, label);
+  if (starts.length === 0) return '';
+  const rest = text.slice(text.indexOf(':', Math.min(...starts)) + 1);
+  const cuts = ends.flatMap((e) => places(rest, e));
+  return rest.slice(0, cuts.length > 0 ? Math.min(...cuts) : undefined);
+}
+
+/** The highest price category a sentence names. */
+function highestCategory(text: string): OperatorRow['reach'] {
+  let rest = words(text);
+  const found = [...PRICE_CATEGORIES].sort((a, b) => b.length - a.length).filter((c) => {
+    const name = words(c);
+    if (!rest.includes(name)) return false;
+    rest = rest.replaceAll(name, ' | ');
+    return true;
+  });
+  return [...PRICE_CATEGORIES].reverse().find((c) => found.includes(c));
+}
+
+function operatorRow(from: number, to: number, text: string): OperatorRow | undefined {
+  const sentences = labelled(text, 'Reach', ['Haggle', 'Grease']).split('. ');
+  const pieces = sentences.filter((s) => letters(s).includes('piecebypiece'));
+  const reach = pieces.length === 1 ? highestCategory(pieces[0]) : undefined;
+  // Without a reach of its own a rank speaks of its Night Market only; anything else was not read
+  if (reach === undefined && (pieces.length > 0 || !sentences.every((s) => s.trim() === '' || words(s).includes(' night market ')))) return undefined;
+  const market = sentences.some((s) => words(s).includes(' set up a night market '));
+  const percent = /\b(\d{1,2})% more or less than market price\b/.exec(labelled(text, 'Haggle', ['Grease']))?.[1];
+  const row: OperatorRow = {
+    name: `Operator Rank ${from === to ? from : `${from}-${to}`}`, kind: 'operator', from, to,
+    ...(reach ? { reach } : {}), ...(market ? { night_market: true as const } : {}), ...(percent ? { haggle_percent: Number(percent) } : {}),
+  };
+  return CATALOG_VALIDATORS.economy(row) ? row : undefined;
+}
+
+/** All ten ranks, each once and in order, or none: a rank that is missing would quietly count as the one below. */
+function operatorRows(lines: readonly string[]): OperatorRow[] {
+  const rows: OperatorRow[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('#') || lines[i].length > 200) continue;
+    const ranks = OPERATOR_RE.exec(letters(lines[i]));
+    if (!ranks) continue;
+    const body: string[] = [];
+    while (i + 1 < lines.length && body.length < MAX_OPERATOR_LINES && (!lines[i + 1].startsWith('#') || PAGE_LINE_RE.test(lines[i + 1]))) {
+      const line = lines[++i];
+      if (!line.startsWith('#')) body.push(line.slice(0, MAX_EVIDENCE_LINE_CHARS));
+    }
+    const from = Number(ranks[1]);
+    const row = operatorRow(from, Number(ranks[2] ?? from), body.join(' ').replace(/\s+/g, ' '));
+    if (!row || row.from !== (rows.at(-1)?.to ?? 0) + 1) return [];
+    rows.push(row);
+  }
+  return rows.at(-1)?.to === 10 ? rows : [];
+}
+
 /** The rows of each table from the first copy that was read completely, then the starts that name rows of both. */
 export function parseEconomyTables(markdown: string): EconomyRow[] {
   const lines = markdown.split('\n');
@@ -131,5 +195,5 @@ export function parseEconomyTables(markdown: string): EconomyRow[] {
     if (rows.length > 0 && !found.has(rows[0].kind)) found.set(rows[0].kind, rows);
   }
   const rows = [...TABLES.values()].flatMap((t) => found.get(t.kind) ?? []);
-  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows)];
+  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows), ...operatorRows(lines)];
 }

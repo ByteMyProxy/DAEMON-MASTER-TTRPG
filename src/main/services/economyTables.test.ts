@@ -34,13 +34,36 @@ const TEAM = [
   "[EXAMPLE] At Teamwork Rank 4, the Exec is given a suit.", "At Teamwork Rank 3, [EXAMPLE] one of the Firm Flats.",
   'At Teamwork Rank 6, [EXAMPLE] a Firm House.', 'At Teamwork Rank 7, [EXAMPLE] some insurance.', 'At Teamwork Rank 9, [EXAMPLE] a Firm Villa or a Roof Suite.',
 ];
+const OPERATOR = [
+  '## ▶ Operator RAnk 1', '',
+  'Contacts : a baker. Reach : [EXAMPLE] Finds Cheap and Costly things on a piece-bypiece basis.', '', 'Haggle : If won, [EXAMPLE] 7% more or less than market price.', '', 'Grease : [EXAMPLE] 3% more or less than market price.',
+  '## Operator RAnks 2 AnD 3', 'Reach : [EXAMPLE] Now and then you set up a Night Market. That Night Market has up to Luxury things. Haggle: 13% more thanks.',
+  '## Operator RAnks 4 AnD 6', 'Reach : [EXAMPLE] Finds up to Premium things piece by piece. Haggle : [EXAMPLE] A free hat.',
+  '## Operator Ranks', '## Page 9',
+  '## Operator RAnk 7', 'Reach : [EXAMPLE] Finds up to Very Expensive things piece by piece. When you set up a Night Market, more.', '', '## Page 10', '', 'Haggle : [EXAMPLE] 31% more or less than market price.',
+  '## Operator RAnks 8 AnD 9', 'Reach : [EXAMPLE] Finds up to Very Expensive things piece by piece.',
+  '## Operator RAnk 10', 'Reach : [EXAMPLE] Finds up to Super Luxury things piece by piece.', '## Moto',
+];
 const md = (...parts: string[][]) => parts.map((t) => t.join('\n')).join('\n\n');
 const swap = (t: string[], i: number, line: string) => t.map((l, k) => (k === i ? line : l));
 const kinds = (text: string) => parseEconomyTables(text).map((r) => r.kind);
 
 describe('parseEconomyTables', () => {
+  it('reads what the Operator ranks give, all ten or none (#619)', () => {
+    const at = (lines: string[]) => parseEconomyTables(lines.join('\n')).map((r) => r.kind === 'operator' && [r.from, r.to, r.reach, r.night_market, r.haggle_percent]);
+    expect(at(OPERATOR)).toEqual([
+      [1, 1, 'costly', undefined, 7], [2, 3, undefined, true, undefined], [4, 6, 'premium', undefined, undefined],
+      [7, 7, 'very_expensive', true, 31], [8, 9, 'very_expensive', undefined, undefined], [10, 10, 'super_luxury', undefined, undefined],
+    ]);
+    const without = (from: string, to: string) => at(OPERATOR.map((l) => l.replace(from, to)));
+    expect(at(OPERATOR.filter((l) => !l.includes('RAnk 7')))).toEqual([]);
+    expect(without('up to Premium things', 'nice things')).toEqual([]);
+    expect(without('Reach :', 'Range :')).toEqual([]);
+    expect(without('Very Expensive things piece by piece. When', 'Very Expensive things piece. When')).toEqual([]);
+  });
+
   it('reads both tables and both starts, which stand before them', () => {
-    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, HOMES, LIFE));
+    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE));
     expect(rows).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(rows.every(CATALOG_VALIDATORS.economy)).toBe(true);
     expect(rows[3]).toEqual({ name: 'Bistro', kind: 'lifestyle', description: '[EXAMPLE] Hotels.', cost: 1310 });
@@ -49,7 +72,7 @@ describe('parseEconomyTables', () => {
       ['Loft', 1400, 21_000, undefined], ['Big Loft', 2300, 33_000, undefined], ['Firm Flat', null, null, true], ['Tower Flat', 7100, 81_000, undefined],
       ['Roof Suite', 14_000, undefined, undefined], ['Firm House', null, 190_000, true], ['Firm Villa', null, 480_000, true],
     ]);
-    expect(rows.slice(17).map((r) => r.kind === 'corporate-home' && [r.rank, r.homes])).toEqual([[3, ['Firm Flat']], [6, ['Firm House']], [9, ['Firm Villa', 'Roof Suite']]]);
+    expect(rows.slice(17, 20).map((r) => r.kind === 'corporate-home' && [r.rank, r.homes])).toEqual([[3, ['Firm Flat']], [6, ['Firm House']], [9, ['Firm Villa', 'Roof Suite']]]);
     expect(rows.slice(15, 17).map((r) => r.kind === 'start' && [r.who, r.housing, r.lifestyle])).toEqual([['everyone', 'Shed', 'Rations'], ['exec', 'Firm Flat', 'Fine Canteen']]);
   });
 
@@ -148,7 +171,7 @@ describe('economy extraction', () => {
   it('no LLM call; the Core without a whole set is suspicious with fixed public texts, another book is not', async () => {
     for (const table of [LIFE, HOMES]) expect(chunkHasEvidence('economy', table[0])).toBe(true);
     expect(chunkHasEvidence('economy', '| Lifestyle | Notes |')).toBe(false);
-    const out = await extract('cyberpunk-red', md(START, TEAM, LIFE, HOMES));
+    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES));
     expect(out.economy).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(out.extraction_metadata.economy).toMatchObject({ status: 'success', count: CORE_ECONOMY_ROW_COUNT });
     const part = await extract('cyberpunk-red', md(LIFE));

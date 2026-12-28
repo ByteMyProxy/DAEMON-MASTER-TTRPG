@@ -7,14 +7,17 @@ import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { hostsOf } from '@shared/data/cyberwareInstall';
 import { pairedHint } from './pairedHint';
+import { useCannotBuy } from './marketAccess';
 import { checkoutLines } from './marketCatalog';
 import { useGmControlledSheet } from '@/components/character/GmControl';
 
 interface CartPanelProps {
   characterId: string;
+  /** #619: the Fixer it is bought through. */
+  npcId?: string;
 }
 
-export function CartPanel({ characterId }: CartPanelProps) {
+export function CartPanel({ characterId, npcId }: CartPanelProps) {
   const { items, total, updateQuantity, removeItem, clear } = useCartStore();
   const lookup = useCyberwareLookup();
   const { balance, checkout } = useInventoryStore();
@@ -26,7 +29,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
     setError(null);
     setChecking(true);
     try {
-      await checkout(characterId, checkoutLines(items));
+      await checkout(characterId, checkoutLines(items), npcId);
       clear();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Checkout failed');
@@ -36,6 +39,8 @@ export function CartPanel({ characterId }: CartPanelProps) {
   }
 
   const gmControlled = useGmControlledSheet(); // #557
+  const cannotBuy = useCannotBuy();
+  const refused = items.map(cannotBuy).find((r) => r !== undefined);
   const canAfford = balance !== null && balance >= total;
 
   return (
@@ -59,6 +64,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
                     <p className="text-text-muted">{item.ammoType} · {item.unitText}</p>
                   )}
                   <p className="text-text-muted font-mono">{item.cost}eb {item.ammoType !== undefined ? 'per purchase' : 'each'}</p>
+                  {cannotBuy(item) && <p className="text-warning">Not to be had right now</p>}
                   {item.paired && (
                     <p className="text-text-muted">
                       {pairedHint(hostsOf(lookup, item.name)[0])}
@@ -112,6 +118,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
           )}
         </div>
 
+        {refused && <p className="text-xs text-warning">{refused}.</p>}
         {error && (
           <p className="text-xs text-danger">{error}</p>
         )}
@@ -119,7 +126,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
         <Button
           size="sm"
           className="w-full"
-          disabled={items.length === 0 || !canAfford || checking || gmControlled}
+          disabled={items.length === 0 || !canAfford || checking || gmControlled || refused !== undefined}
           onClick={handleCheckout}
         >
           {checking ? 'Processing...' : `Buy (${total}eb)`}

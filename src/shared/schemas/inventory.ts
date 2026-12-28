@@ -49,6 +49,8 @@ export const CheckoutSchema = {
       items: CheckoutItemSchema,
     },
     source: { type: 'string' as const, enum: ['street', 'night_market'] as const },
+    // #619: the Fixer it is bought through
+    npc_id: { type: 'string' as const, pattern: UUID_PATTERN },
   },
   additionalProperties: false,
 };

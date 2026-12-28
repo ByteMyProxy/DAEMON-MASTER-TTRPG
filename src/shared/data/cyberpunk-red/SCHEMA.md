@@ -475,7 +475,7 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 
 ## Economy (`economy`, extracted, #616)
 
-**No rows ship.** Lifestyles, housing and what a new character starts with are read at import from the player's own Core Rulebook (PDF p.106, p.154, p.378-379); there is no base file or template. Not purchasable. Read by `getEconomy()` in `GameDataService` (server) and `GameDataLoader` (renderer). A row has the fields of its `kind` only.
+**No rows ship.** Lifestyles, housing and what a new character starts with are read at import from the player's own Core Rulebook (PDF p.106, p.154, p.161-162, p.378-379); there is no base file or template. Not purchasable. Read by `getEconomy()` in `GameDataService` (server) and `GameDataLoader` (renderer). A row has the fields of its `kind` only.
 
 | Kind | Fields | Notes |
 |------|--------|-------|
@@ -483,14 +483,15 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 | `housing` | `rent`, `price`, `corporate` | Rent per month and price to buy, `null` = not offered; no `price` = printed but not readable, so buying is refused until a correction adds it; `corporate: true` = a Corporation gives it (`rent` is `null`) |
 | `start` | `who` (`exec` \| `everyone`), `housing`, `lifestyle` | Names of the rows a new character starts with |
 | `corporate-home` | `rank` (1-10), `homes` (1-3) | #617, PDF p.154: from this Teamwork rank on the Exec's Corporation gives one of these homes, by the names of their rows |
+| `operator` | `from`, `to` (1-10), `reach`, `night_market`, `haggle_percent` (1-90) | #619, PDF p.161-162: what a Fixer of these Operator ranks sources piece by piece (a price category), whether they can set up a Night Market and how far a won Haggle moves a price; ranks reached add up |
 
 ```json
 { "name": "[EXAMPLE] Shed", "kind": "housing", "rent": 660, "price": 9100 }
 ```
 
-- **No LLM**: `parseEconomyTables` (`src/main/services/economyTables.ts`) takes a table by its header and leaves it out when a row is unclear; the starting ones come from the sentences of p.106 that name exactly one home and one Lifestyle.
+- **No LLM**: `parseEconomyTables` (`src/main/services/economyTables.ts`) takes a table by its header and leaves it out when a row is unclear; the starting ones come from the sentences of p.106 that name exactly one home and one Lifestyle. The Operator ranks are read from their own headings, all ten ranks or none.
 - **Precedence**: `kind|name` (`start|who`), first source wins.
-- **Existing installs**: `UPGRADE_VERSION` 23 re-extracts this category for the Core Rulebook when its file has no `economy` metadata entry (no LLM call).
+- **Existing installs**: `UPGRADE_VERSION` 23 re-extracts this category for the Core Rulebook when its file has no `economy` metadata entry, 24 when it has rows but no `corporate-home`, 25 when it has no `operator` (no LLM call).
 
 ---
 

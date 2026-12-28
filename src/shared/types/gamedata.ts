@@ -533,7 +533,7 @@ export interface SpecialMoveRow {
 export interface RangeTableRow { name: string; mode: RangeMode; weapon: string; bands: RangeBand[]; source?: string }
 
 /** #616: the economy tables (Core Rulebook PDF p.106, p.378-379), by `kind`. */
-export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home'] as const;
+export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator'] as const;
 export type EconomyKind = typeof ECONOMY_KINDS[number];
 /** `cost` per month. */
 export interface LifestyleRow { name: string; kind: 'lifestyle'; description: string; cost: number; source?: string }
@@ -543,7 +543,12 @@ export interface HousingRow { name: string; kind: 'housing'; rent: number | null
 export interface StartingLivingRow { name: string; kind: 'start'; who: 'exec' | 'everyone'; housing: string; lifestyle: string; source?: string }
 /** #617: the homes a Corporation gives an Exec from this Teamwork rank on (PDF p.154), by the names of their rows; several = the Exec picks one. */
 export interface CorporateHomeRow { name: string; kind: 'corporate-home'; rank: number; homes: string[]; source?: string }
-export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow;
+/**
+ * #619: what the Operator ranks `from`-`to` give a Fixer (PDF p.161-162). `reach`: the highest price category they source piece by
+ * piece; `night_market`: they can set one up; `haggle_percent`: how far a won Haggle moves the price of a purchase or sale.
+ */
+export interface OperatorRow { name: string; kind: 'operator'; from: number; to: number; reach?: PriceCategory; night_market?: true; haggle_percent?: number; source?: string }
+export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow;
 
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow;
 
@@ -680,7 +685,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     return typeof item.kind === 'string' ? `${item.kind}|${part(item.rating)}|${part(item.roll)}` : undefined;
   }
   if (category === 'item-repair') return typeof item.category === 'string' ? item.category : undefined;
-  if (category === 'economy') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.who === 'string' ? item.who : typeof item.rank === 'number' ? item.rank : meaningNameKey(item.name)}` : undefined;
+  if (category === 'economy') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.who === 'string' ? item.who : typeof item.rank === 'number' ? item.rank : typeof item.from === 'number' ? item.from : meaningNameKey(item.name)}` : undefined;
   if (category === 'special-moves') return typeof item.move === 'string' ? item.move : undefined;
   if (category === 'range-table') return typeof item.mode === 'string' && typeof item.weapon === 'string' ? `${item.mode}|${meaningNameKey(item.weapon)}` : undefined;
   if (category === 'medical-services') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.therapy === 'string' ? item.therapy : meaningNameKey(item.name)}` : undefined;

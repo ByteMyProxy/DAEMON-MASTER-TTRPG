@@ -101,7 +101,7 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'Kind', field: 'kind', tone: 'text' },
     { header: 'Per month', field: 'cost', tone: 'cost', text: rec => { const v = rec.cost ?? rec.rent; return typeof v === 'number' ? `${v}eb` : rec.corporate === true ? 'From a Corporation' : ''; } },
     { header: 'To buy', field: 'price', tone: 'cost', text: rec => (typeof rec.price === 'number' ? `${rec.price}eb` : '') },
-    { header: 'Notes', field: 'description', tone: 'text', text: rec => (rec.kind === 'start' ? `${rec.housing}, ${rec.lifestyle}` : Array.isArray(rec.homes) ? rec.homes.join(' or ') : typeof rec.description === 'string' ? rec.description : '') },
+    { header: 'Notes', field: 'description', tone: 'text', text: rec => (rec.kind === 'start' ? `${rec.housing}, ${rec.lifestyle}` : Array.isArray(rec.homes) ? rec.homes.join(' or ') : rec.kind === 'operator' ? [typeof rec.reach === 'string' && `Sources up to ${rec.reach.replace('_', ' ')}`, rec.night_market === true && 'Night Market', typeof rec.haggle_percent === 'number' && `Haggle ${rec.haggle_percent}%`].filter(Boolean).join(', ') : typeof rec.description === 'string' ? rec.description : '') },
   ]],
 ]);
 

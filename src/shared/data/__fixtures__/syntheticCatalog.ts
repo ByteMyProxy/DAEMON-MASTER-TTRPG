@@ -392,6 +392,10 @@ export const SYN_ECONOMY: readonly EconomyRow[] = [
   { name: '[EXAMPLE] an Exec starts', kind: 'start', who: 'exec', housing: '[EXAMPLE] Company Flat', lifestyle: '[EXAMPLE] Bistro' },
   { name: '[EXAMPLE] corporate home, rank 3', kind: 'corporate-home', rank: 3, homes: ['[EXAMPLE] Company Flat'] },
   { name: '[EXAMPLE] corporate home, rank 6', kind: 'corporate-home', rank: 6, homes: ['[EXAMPLE] Company House', '[EXAMPLE] Loft'] },
+  { name: '[EXAMPLE] Operator 1-3', kind: 'operator', from: 1, to: 3, reach: 'costly', haggle_percent: 7 },
+  { name: '[EXAMPLE] Operator 4-5', kind: 'operator', from: 4, to: 5, reach: 'expensive' },
+  { name: '[EXAMPLE] Operator 6-8', kind: 'operator', from: 6, to: 8, night_market: true },
+  { name: '[EXAMPLE] Operator 9-10', kind: 'operator', from: 9, to: 10, reach: 'super_luxury', haggle_percent: 23 },
 ];
 /** A distance at which every synthetic weapon type has this DV. */
 export function atDv(dv: number): number {
