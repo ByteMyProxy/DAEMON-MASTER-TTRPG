@@ -475,7 +475,7 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 
 ## Economy (`economy`, extracted, #616)
 
-**No rows ship.** Lifestyles, housing and what a new character starts with are read at import from the player's own Core Rulebook (PDF p.106, p.154, p.161-162, p.339-340, p.378-379); there is no base file or template. Not purchasable. Read by `getEconomy()` in `GameDataService` (server) and `GameDataLoader` (renderer). A row has the fields of its `kind` only.
+**No rows ship.** Lifestyles, housing and what a new character starts with are read at import from the player's own Core Rulebook (PDF p.106, p.154, p.161-162, p.339-340, p.378-379, p.382-386); there is no base file or template. Not purchasable. Read by `getEconomy()` in `GameDataService` (server) and `GameDataLoader` (renderer). A row has the fields of its `kind` only.
 
 | Kind | Fields | Notes |
 |------|--------|-------|
@@ -486,14 +486,16 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 | `operator` | `from`, `to` (1-10), `reach`, `night_market`, `haggle_percent` (1-90) | #619, PDF p.161-162: what a Fixer of these Operator ranks sources piece by piece (a price category), whether they can set up a Night Market and how far a won Haggle moves a price; ranks reached add up |
 | `market-type` | `roll` (1-6), `description` | #620, PDF p.339: a kind of goods a Night Market can have, by the d6, and what the book says about it |
 | `market-stock` | `goods`, `entries` (`from`, `to`, `text`; d100 without a gap) | #620, PDF p.339-340: what a shelf of these goods can have, as printed; read at use time by `src/shared/rules/nightMarket.ts` |
+| `job-pay` | `danger` (`easy` \| `typical` \| `dangerous`), `description`, `pay` | #622, PDF p.382: what a job of this danger pays each person |
+| `hustle` | `role`, `bands` (`from`, `to`; ranks 1-10 without a gap), `results` (6: `text`, `pay` per band) | #622, PDF p.383-386: what a free week of work brings this Role, by the d6 and the Role Ability rank |
 
 ```json
 { "name": "[EXAMPLE] Shed", "kind": "housing", "rent": 660, "price": 9100 }
 ```
 
-- **No LLM**: `parseEconomyTables` (`src/main/services/economyTables.ts`) takes a table by its header and leaves it out when a row is unclear; the starting ones come from the sentences of p.106 that name exactly one home and one Lifestyle. The Operator ranks are read from their own headings, all ten ranks or none. A row of the Night Market tables whose cells the conversion shifted is put together again by its prices and price categories, or no shelf is read at all.
+- **No LLM**: `parseEconomyTables` (`src/main/services/economyTables.ts`) takes a table by its header and leaves it out when a row is unclear; the starting ones come from the sentences of p.106 that name exactly one home and one Lifestyle. The Operator ranks are read from their own headings, all ten ranks or none. A row of the Night Market tables whose cells the conversion shifted is put together again by its prices and price categories, or no shelf is read at all. A hustle table belongs to the Role its own heading names; each is read or left out by itself.
 - **Precedence**: `kind|name` (`start|who`), first source wins.
-- **Existing installs**: `UPGRADE_VERSION` 23 re-extracts this category for the Core Rulebook when its file has no `economy` metadata entry, 24 when it has rows but no `corporate-home`, 25 when it has no `operator`, 26 when it has no `market-stock` (no LLM call).
+- **Existing installs**: `UPGRADE_VERSION` 23 re-extracts this category for the Core Rulebook when its file has no `economy` metadata entry, 24 when it has rows but no `corporate-home`, 25 when it has no `operator`, 26 when it has no `market-stock`, 27 when it has no `job-pay` or no `hustle` (no LLM call).
 
 ---
 

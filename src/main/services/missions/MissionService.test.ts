@@ -1,3 +1,6 @@
+import { SYN_ECONOMY } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { JOB_ERRORS } from '../../../shared/rules/jobs.js';
+import type { EconomyRow } from '../../../shared/types/gamedata.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { MissionService } from './MissionService.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
@@ -76,12 +79,16 @@ async function createCampaign() {
   return campaign;
 }
 
+let economy: readonly EconomyRow[] = SYN_ECONOMY;
+const mockInventory = { adjustBalance: vi.fn(() => 0) };
+
 beforeEach(() => {
   if (fs.existsSync(TEST_DIR)) {
     fs.rmSync(TEST_DIR, { recursive: true, force: true });
   }
   fs.mkdirSync(TEST_DIR, { recursive: true });
 
+  economy = SYN_ECONOMY;
   db = new DatabaseService(TEST_DB);
   campaignManager = new CampaignManager(db, TEST_DIR);
   service = new MissionService(
@@ -91,6 +98,8 @@ beforeEach(() => {
     mockRAGSearchService,
     mockCognitiveRenderingService,
     mockConsequenceService,
+    { getEconomy: () => [...economy] },
+    mockInventory,
     TEST_DIR
   );
 });
@@ -144,11 +153,8 @@ describe('MissionService', () => {
           },
         ],
         rewards: [
-          {
-            type: 'eurodollars',
-            amount: 5000,
-            description: 'Payment on delivery of data',
-          },
+          { type: 'eurodollars', amount: 5000, description: 'Payment on delivery of data' },
+          { type: 'item', amount: 1, description: 'A key card' },
         ],
         revealed_info: [],
         created_at: new Date().toISOString(),
@@ -159,7 +165,7 @@ describe('MissionService', () => {
         provider: 'cli',
       });
 
-      const mission = await service.generateMission(campaign.id, 'datasteal');
+      const mission = await service.generateMission(campaign.id, 'datasteal', 'typical');
 
       expect(mission).toBeDefined();
       expect(mission.type).toBe('datasteal');
@@ -168,7 +174,10 @@ describe('MissionService', () => {
       expect(mission.objectives.length).toBeGreaterThan(0);
       expect(mission.npcs.length).toBeGreaterThan(0);
       expect(mission.complications.length).toBeGreaterThan(0);
-      expect(mission.rewards.length).toBeGreaterThan(0);
+      // #622: the pay is the table's; money the model wrote is dropped
+      expect([mission.danger, mission.pay, mission.rewards]).toEqual(['typical', 620, [{ type: 'item', amount: 1, description: 'A key card' }]]);
+      expect(mission.id).not.toBe('test-mission-1');
+      expect((mockLLMClient.complete as ReturnType<typeof vi.fn>).mock.calls[0][0]).toContain('pays 620 eurobucks per person');
     });
 
     it('should fall back to template on LLM failure', async () => {
@@ -178,7 +187,7 @@ describe('MissionService', () => {
         new Error('LLM timeout')
       );
 
-      const mission = await service.generateMission(campaign.id, 'extraction');
+      const mission = await service.generateMission(campaign.id, 'extraction', 'typical');
 
       expect(mission).toBeDefined();
       expect(mission.type).toBe('extraction');
@@ -188,7 +197,14 @@ describe('MissionService', () => {
       expect(mission.objectives.length).toBe(2);
       expect(mission.npcs.length).toBe(1);
       expect(mission.complications.length).toBe(1);
-      expect(mission.rewards.length).toBe(1);
+      expect([mission.danger, mission.pay, mission.rewards]).toEqual(['typical', 620, []]);
+    });
+
+    it('refuses a danger the catalog has no pay for, before any model call (#622)', async () => {
+      const campaign = await createCampaign();
+      economy = SYN_ECONOMY.filter((r) => r.kind !== 'job-pay');
+      await expect(service.generateMission(campaign.id, 'datasteal', 'easy')).rejects.toThrow(JOB_ERRORS.NO_PAY);
+      expect(mockLLMClient.complete).not.toHaveBeenCalled();
     });
 
     it('should sanitize context parameter (SEC-2)', async () => {
@@ -214,7 +230,7 @@ describe('MissionService', () => {
       });
 
       const contextWithControlChars = 'Corp\x00database\x1fwith\x07hidden\x7fdata';
-      await service.generateMission(campaign.id, 'sabotage', contextWithControlChars);
+      await service.generateMission(campaign.id, 'sabotage', 'typical', contextWithControlChars);
 
       expect(mockLLMClient.complete).toHaveBeenCalled();
       const callArgs = (mockLLMClient.complete as ReturnType<typeof vi.fn>).mock.calls[0];
@@ -232,7 +248,7 @@ describe('MissionService', () => {
       const longContext = 'a'.repeat(1001);
 
       await expect(
-        service.generateMission(campaign.id, 'datasteal', longContext)
+        service.generateMission(campaign.id, 'datasteal', 'typical', longContext)
       ).rejects.toThrow('Context must be 1000 characters or less');
     });
 
@@ -270,7 +286,7 @@ describe('MissionService', () => {
         ],
         rewards: [
           {
-            type: 'eurodollars <link>',
+            type: 'item',
             amount: 1000,
             description: 'Reward <iframe>',
           },
@@ -284,7 +300,7 @@ describe('MissionService', () => {
         provider: 'cli',
       });
 
-      const mission = await service.generateMission(campaign.id, 'datasteal');
+      const mission = await service.generateMission(campaign.id, 'datasteal', 'typical');
 
       expect(mission.name).not.toContain('<script>');
       expect(mission.name).toContain('&lt;script&gt;');
@@ -335,7 +351,7 @@ describe('MissionService', () => {
         .mockResolvedValueOnce({ text: JSON.stringify(baseMissionResponse) })
         .mockResolvedValueOnce({ text: JSON.stringify(makeBeats(8)) });
 
-      const mission = await service.generateMission(campaign.id, 'extraction', undefined, sessionId, 4);
+      const mission = await service.generateMission(campaign.id, 'extraction', 'typical', undefined, sessionId, 4);
 
       expect(mission.beat_chart_generated).toBe(true);
 
@@ -353,7 +369,7 @@ describe('MissionService', () => {
       (mockLLMClient.complete as ReturnType<typeof vi.fn>)
         .mockResolvedValueOnce({ text: JSON.stringify(baseMissionResponse) });
 
-      const mission = await service.generateMission(campaign.id, 'extraction');
+      const mission = await service.generateMission(campaign.id, 'extraction', 'typical');
 
       expect(mission.beat_chart_generated).toBeFalsy();
       expect((mockLLMClient.complete as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
@@ -371,7 +387,7 @@ describe('MissionService', () => {
         .mockResolvedValueOnce({ text: JSON.stringify(baseMissionResponse) })
         .mockRejectedValueOnce(new Error('LLM timeout'));
 
-      const mission = await service.generateMission(campaign.id, 'extraction', undefined, sessionId, 4);
+      const mission = await service.generateMission(campaign.id, 'extraction', 'typical', undefined, sessionId, 4);
 
       expect(mission).toBeDefined();
       expect(mission.name).toBe('Arasaka Extraction');
@@ -391,7 +407,7 @@ describe('MissionService', () => {
         .mockResolvedValueOnce({ text: JSON.stringify(baseMissionResponse) })
         .mockResolvedValueOnce({ text: JSON.stringify(makeBeats(4)) });
 
-      const mission = await service.generateMission(campaign.id, 'extraction', undefined, sessionId, 2);
+      const mission = await service.generateMission(campaign.id, 'extraction', 'typical', undefined, sessionId, 2);
 
       expect(mission.beat_chart_generated).toBe(true);
       const row = db.getDatabase().prepare('SELECT beat_chart FROM sessions WHERE id = ?').get(sessionId) as { beat_chart: string };
@@ -408,8 +424,8 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      await service.generateMission(campaign.id, 'datasteal');
-      await service.generateMission(campaign.id, 'extraction');
+      await service.generateMission(campaign.id, 'datasteal', 'typical');
+      await service.generateMission(campaign.id, 'extraction', 'typical');
 
       const gigs = await service.getAvailableGigs(campaign.id);
 
@@ -435,7 +451,7 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       const accepted = await service.acceptMission(campaign.id, generated.id);
 
       expect(accepted.id).toBe(generated.id);
@@ -466,7 +482,7 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       await service.acceptMission(campaign.id, generated.id);
 
       const npcName = generated.npcs[0].name;
@@ -484,7 +500,7 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       await service.acceptMission(campaign.id, generated.id);
 
       await expect(
@@ -501,7 +517,7 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       await service.acceptMission(campaign.id, generated.id);
 
       const objectiveId = generated.objectives[0].id;
@@ -523,7 +539,7 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       await service.acceptMission(campaign.id, generated.id);
 
       await expect(
@@ -540,7 +556,7 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       await service.acceptMission(campaign.id, generated.id);
 
       const result = await service.completeMission(campaign.id, generated.id, 'success');
@@ -561,7 +577,7 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       await service.acceptMission(campaign.id, generated.id);
 
       const result = await service.completeMission(campaign.id, generated.id, 'failure');
@@ -583,7 +599,7 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       await service.acceptMission(campaign.id, generated.id);
 
       const result = await service.completeMission(campaign.id, generated.id, 'partial');
@@ -601,7 +617,7 @@ describe('MissionService', () => {
       );
 
       // Generate
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       expect(generated.status).toBe('available');
 
       // Accept
@@ -635,7 +651,7 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      const generated = await service.generateMission(campaign.id, 'datasteal');
+      const generated = await service.generateMission(campaign.id, 'datasteal', 'typical');
       await service.acceptMission(campaign.id, generated.id);
 
       const filtered = await service.getVisibleMissionInfo(campaign.id, generated.id);
@@ -654,8 +670,8 @@ describe('MissionService', () => {
         new Error('LLM unavailable')
       );
 
-      await service.generateMission(campaign.id, 'datasteal');
-      const generated2 = await service.generateMission(campaign.id, 'extraction');
+      await service.generateMission(campaign.id, 'datasteal', 'typical');
+      const generated2 = await service.generateMission(campaign.id, 'extraction', 'typical');
       await service.acceptMission(campaign.id, generated2.id);
 
       const status = await service.getMissionStatus(campaign.id);

@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES } from '../../types/gamedata.js';
-import type { CatalogCategory, EconomyRow, MedicalServiceRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
+import type { CatalogCategory, EconomyRow, HustleRow, MedicalServiceRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { NET_RATINGS } from '../../types/netrun.js';
@@ -377,6 +377,11 @@ export const SYN_SPECIAL_MOVES: readonly SpecialMoveRow[] = [
   { name: 'Pressure Point Strike', move: 'pressure_point', form: 'Taekwondo', requires: { stat: 'WILL', min: 5 }, injury: SYN_INJURIES_BODY[2].name, head_injury: SYN_INJURIES_HEAD[0].name },
   { name: 'Flying Kick', move: 'flying_kick', form: 'Taekwondo', requires: { stat: 'MOVE', min: 4 }, moved: 3, reach: 2 },
 ];
+/** #622: the only Role with a hustle table here. */
+export const SYN_HUSTLE_SOLO: HustleRow = {
+  name: 'Hustle (Solo)', kind: 'hustle', role: 'Solo', bands: [{ from: 1, to: 3 }, { from: 4, to: 8 }, { from: 9, to: 10 }],
+  results: Array.from({ length: 6 }, (_, i) => ({ text: `[EXAMPLE] Guarded ${i + 1} crates.`, pay: i === 1 ? [0, 0, 9] : [6 * i + 6, 6 * i + 36, 6 * i + 66] })),
+};
 /** #616: invented tiers, homes and prices. */
 export const SYN_ECONOMY: readonly EconomyRow[] = [
   { name: '[EXAMPLE] Dry Rations', kind: 'lifestyle', description: '[EXAMPLE] One film a month.', cost: 70 },
@@ -401,6 +406,10 @@ export const SYN_ECONOMY: readonly EconomyRow[] = [
     { name: `[EXAMPLE] ${goods}`, kind: 'market-type', roll: i + 1, description: `[EXAMPLE] About ${goods.toLowerCase()}.` },
     { name: `[EXAMPLE] shelf: ${goods}`, kind: 'market-stock', goods: `[EXAMPLE] ${goods}`, entries: Array.from({ length: 20 }, (_, k) => ({ from: 5 * k + 1, to: 5 * k + 5, text: `[EXAMPLE] ${goods} ${k + 1} 35eb (Costly)` })) },
   ]),
+  { name: '[EXAMPLE] Easy crates', kind: 'job-pay', danger: 'easy', description: '[EXAMPLE] A dog.', pay: 310 },
+  { name: '[EXAMPLE] Typical crates', kind: 'job-pay', danger: 'typical', description: '[EXAMPLE] Two dogs.', pay: 620 },
+  { name: '[EXAMPLE] Dangerous crates', kind: 'job-pay', danger: 'dangerous', description: '[EXAMPLE] Ten dogs.', pay: 1430 },
+  SYN_HUSTLE_SOLO,
 ];
 /** A distance at which every synthetic weapon type has this DV. */
 export function atDv(dv: number): number {

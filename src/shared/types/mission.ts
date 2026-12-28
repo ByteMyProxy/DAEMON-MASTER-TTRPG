@@ -1,3 +1,5 @@
+import type { DangerTier } from './gamedata.js';
+
 export type MissionType = 'datasteal' | 'extraction' | 'sabotage';
 
 export type MissionStatus = 'available' | 'active' | 'completed' | 'failed';
@@ -41,7 +43,15 @@ export interface Mission {
   revealed_info: string[];
   created_at: string;
   beat_chart_generated?: boolean;
+  /** #622: how dangerous the job is and what it pays per person, from the catalog when it was generated; absent on older missions. */
+  danger?: DangerTier;
+  pay?: number;
+  /** What the character got when it ended. */
+  paid?: number;
 }
+
+/** How many finished missions are kept, the newest ones (invented). */
+export const COMPLETED_MISSIONS_MAX = 200;
 
 export interface MissionState {
   active_missions: Mission[];

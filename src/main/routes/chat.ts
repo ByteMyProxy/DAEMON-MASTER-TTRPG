@@ -27,6 +27,7 @@ import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
 import { dateOf, dateText } from '../../shared/rules/calendar.js';
 import { unpaidForGM } from '../../shared/rules/settlement.js';
 import { livingForGM } from '../../shared/rules/living.js';
+import { jobsForGM } from '../../shared/rules/jobs.js';
 import { nightMarketForGM } from '../../shared/rules/nightMarket.js';
 import { patronForGM } from '../../shared/data/patron.js';
 import { accessRangeM } from '../../shared/netrunning/hardware.js';
@@ -436,6 +437,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ? await svc.netrunningService.endedSince(campaignId, netrunState, lastSpoke).catch(() => null)
       : null;
     const repairs = svc.combatService.repairsForGM(campaignId); // #495
+    const { jobs, ended: jobsEnded } = await svc.missionService.getMissionStatus(campaignId).then(jobsForGM).catch(() => ({ jobs: [], ended: [] })); // #622
     const nightMarket = await svc.nightMarketService.get(campaignId).catch(() => null); // #620
     const { therapy, trauma, bodysculpting, harvest } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
       .catch(() => ({ therapy: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined }));
@@ -597,6 +599,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(trauma                        ? { trauma }                         : {}),
       ...(bodysculpting                 ? { bodysculpting }                  : {}),
       ...(harvest                       ? { harvest }                        : {}),
+      ...(jobs.length > 0               ? { jobs }                           : {}),
+      ...(jobsEnded.length > 0          ? { jobs_ended: jobsEnded }          : {}),
       ...(nightMarket                   ? { night_market: nightMarketForGM(nightMarket) } : {}),
       ...(humanityEvents                ? { humanity_events: humanityEvents } : {}),
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),

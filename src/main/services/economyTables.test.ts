@@ -10,8 +10,9 @@ import { getDataDir } from '../utils/dataDir.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import { projectStatusMetadata } from '../utils/expansionMetadata.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
-import { SYN_ECONOMY } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_ECONOMY, SYN_HUSTLE_SOLO } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { precedenceKey } from '../../shared/types/gamedata.js';
+import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 
 const sep = (n: number) => `|${'---|'.repeat(n)}`;
 const LIFE = [
@@ -52,6 +53,11 @@ SHELF[0] = '| 0-4 Tin 35eb | Lamp (Costly) Pea Soup 1,060eb (Very Expensive) | 7
 const SHELVES = [`| Roll d100 | ${GOODS.join(' | ')} |`, sep(7), ...SHELF.slice(0, 5)];
 const SHELVES2 = [`| Roll% | ${GOODS.join(' | ')} |`, sep(7), ...SHELF.slice(5)];
 const NIGHT = [TYPES, SHELVES, SHELVES2];
+/** #622: jobs, and a hustle table per Role under its heading, as oddly capitalised as the book's. */
+const JOBS = ['| Job Type | Explanation &Example | Pay for Job (Per Person) |', sep(3), '| Easy Errand | [EXAMPLE] A dog. | 310eb |', '| Typical Errand | [EXAMPLE] Two dogs. | 620eb |', '| Dangerous Errand | [EXAMPLE] Ten dogs. | 1,430eb |'];
+const HUSTLE_HEAD = '| Roll | What you did to make bank that week | Role Ability Rank 1 to 3 | Role Ability Rank 4 to 8 | Role Ability Rank 9 to 10 |';
+const hustle = (role: string, line = (i: number) => `| ${i} | [EXAMPLE] ${role} ${i}. | ${i === 2 ? 0 : 10 * i}eb | ${10 * i + 5}eb | 1,0${i}0eb |`) => [`## ▶ ${role[0].toLowerCase()}${role.slice(1, -1)}${role.at(-1)!.toUpperCase()} hustle`, '', HUSTLE_HEAD, sep(5), ...[1, 2, 3, 4, 5, 6].map(line)];
+const HUSTLES = CYBERPUNK_ROLES.map((r) => hustle(r));
 const md = (...parts: string[][]) => parts.map((t) => t.join('\n')).join('\n\n');
 const swap = (t: string[], i: number, line: string) => t.map((l, k) => (k === i ? line : l));
 const kinds = (text: string) => parseEconomyTables(text).map((r) => r.kind);
@@ -71,7 +77,7 @@ describe('parseEconomyTables', () => {
   });
 
   it('reads both tables and both starts, which stand before them', () => {
-    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE, ...NIGHT));
+    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE, ...NIGHT, JOBS, ...HUSTLES));
     expect(rows).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(rows.every(CATALOG_VALIDATORS.economy)).toBe(true);
     expect(rows[3]).toEqual({ name: 'Bistro', kind: 'lifestyle', description: '[EXAMPLE] Hotels.', cost: 1310 });
@@ -95,6 +101,31 @@ describe('parseEconomyTables', () => {
       ['Hats', 25, { from: 1, to: 4, text: 'Hats 0' }], ['Tents', 25, { from: 1, to: 4, text: 'Tents of exactly 90eb' }],
     ]);
     expect(stock[5].entries[24]).toEqual({ from: 97, to: 100, text: 'Tents of 171eb or less' });
+  });
+
+  it('reads what jobs pay and the hustle table of every Role (#622)', () => {
+    const rows = parseEconomyTables(md(JOBS, ...HUSTLES));
+    expect(rows.slice(0, 3).map((r) => r.kind === 'job-pay' && [r.name, r.danger, r.pay])).toEqual([['Easy Errand', 'easy', 310], ['Typical Errand', 'typical', 620], ['Dangerous Errand', 'dangerous', 1430]]);
+    expect(rows.slice(3).map((r) => r.kind === 'hustle' && r.role)).toEqual([...CYBERPUNK_ROLES]);
+    expect(rows[3]).toMatchObject({ name: 'Hustle (Solo)', bands: [{ from: 1, to: 3 }, { from: 4, to: 8 }, { from: 9, to: 10 }] });
+    expect(rows[3].kind === 'hustle' && rows[3].results[1]).toEqual({ text: '[EXAMPLE] Solo 2.', pay: [0, 25, 1020] });
+  });
+
+  it.each([
+    ['two jobs', swap(JOBS, 4, '')], ['a danger nobody knows', swap(JOBS, 4, '| Odd Errand | [EXAMPLE] | 9eb |')], ['a danger twice', swap(JOBS, 4, JOBS[3])],
+    ['a job without a pay', swap(JOBS, 4, '| Dangerous Errand | [EXAMPLE] | lots |')],
+  ])('%s: no job pay (#622)', (_what, table) => {
+    expect(kinds(md(table, HUSTLES[0]))).toEqual(['hustle']);
+  });
+
+  it('a hustle table with an unclear cell, a gap or without its heading is left out, the others stay (#622)', () => {
+    const at = (table: string[]) => parseEconomyTables(md(table, hustle('Media'))).map((r) => r.kind === 'hustle' && r.role);
+    const solo = hustle('Solo');
+    for (const bad of [
+      swap(solo, 6, '| 3 | [EXAMPLE] | some | 5eb | 6eb |'), swap(solo, 6, solo[5]), swap(solo, 6, '| 3 | [EXAMPLE] | 5eb | 6eb |'), solo.slice(0, 9),
+      swap(solo, 2, HUSTLE_HEAD.replace('4 to 8', '5 to 8')), swap(solo, 2, HUSTLE_HEAD.replace('9 to 10', '9 to 9')), swap(solo, 0, '## The Hustle'), swap(solo, 0, 'Solo hustle'),
+    ]) expect(at(bad)).toEqual(['Media']);
+    expect(at([solo[0], '', '## Page 7', ...solo.slice(1)])).toEqual(['Solo', 'Media']);
   });
 
   it('reads the first whole copy of the Night Market tables, and no book can make it collect without end (#620)', () => {
@@ -174,6 +205,18 @@ describe('economy guard', () => {
     for (const bad of [{ ...type, roll: 7 }, { ...type, description: undefined }, { ...stock, goods: '' }, ...[[], [{ ...all, from: 2 }], [{ ...all, to: 99 }], [{ ...all, x: 1 }], [{ ...all, text: '' }], [all, all], 'x'].map((entries) => ({ ...stock, entries }))]) expect(ok(bad)).toBe(false);
   });
 
+  it("takes a job's pay and a whole hustle table only (#622)", () => {
+    const ok = CATALOG_VALIDATORS.economy;
+    const job = SYN_ECONOMY.find((r) => r.kind === 'job-pay')!;
+    for (const bad of [{ ...job, pay: 0 }, { ...job, danger: 'lethal' }, { ...job, cost: 5 }]) expect(ok(bad)).toBe(false);
+    const h = SYN_HUSTLE_SOLO;
+    expect(ok(h)).toBe(true);
+    for (const bad of [
+      { ...h, role: 'Baker' }, { ...h, bands: h.bands.slice(1) }, { ...h, bands: h.bands.slice(0, 2) }, { ...h, bands: 'x' }, { ...h, results: h.results.slice(1) },
+      { ...h, results: h.results.map((r) => ({ ...r, pay: r.pay.slice(1) })) }, { ...h, results: h.results.map((r) => ({ ...r, pay: r.pay.map(() => -1) })) }, { ...h, results: h.results.map((r) => ({ ...r, text: '' })) },
+    ]) expect(ok(bad)).toBe(false);
+  });
+
   it('a correction can add a price that is not there, as a number', () => {
     const loft = SYN_ECONOMY[6] as unknown as Record<string, unknown>;
     const fixed = applyFieldPatch(loft, 'price', '61000');
@@ -216,7 +259,7 @@ describe('economy extraction', () => {
   it('no LLM call; the Core without a whole set is suspicious with fixed public texts, another book is not', async () => {
     for (const table of [LIFE, HOMES]) expect(chunkHasEvidence('economy', table[0])).toBe(true);
     expect(chunkHasEvidence('economy', '| Lifestyle | Notes |')).toBe(false);
-    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES, ...NIGHT));
+    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES, ...NIGHT, JOBS, ...HUSTLES));
     expect(out.economy).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(out.extraction_metadata.economy).toMatchObject({ status: 'success', count: CORE_ECONOMY_ROW_COUNT });
     const part = await extract('cyberpunk-red', md(LIFE));
@@ -242,8 +285,8 @@ describe('economy extraction', () => {
     const entry = { ...meta, economy: {}, upgrade_version: 23 };
     expect(upgradeCategories({ economy: SYN_ECONOMY.slice(0, 11), extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual(['economy']); // #617
     expect(upgradeCategories({ economy: SYN_ECONOMY, extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual([]);
-    for (const kind of ['operator', 'market-stock']) { // #619, #620
-      expect(upgradeCategories({ economy: SYN_ECONOMY.filter((r) => r.kind !== kind), extraction_metadata: { ...entry, upgrade_version: 24 } }, 26, 'cyberpunk-red')).toEqual(['economy']);
+    for (const kind of ['operator', 'market-stock', 'job-pay', 'hustle']) { // #619, #620, #622
+      expect(upgradeCategories({ economy: SYN_ECONOMY.filter((r) => r.kind !== kind), extraction_metadata: { ...entry, upgrade_version: 24 } }, 27, 'cyberpunk-red')).toEqual(['economy']);
     }
   });
 });

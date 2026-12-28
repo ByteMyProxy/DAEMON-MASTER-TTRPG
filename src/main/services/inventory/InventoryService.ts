@@ -1,3 +1,4 @@
+import { TRANSACTION_TYPES, type TransactionType } from '../../../shared/types/ledger.js';
 import { readSenseGuard } from '../../../shared/combat/ammoEffects.js';
 import { readRof } from '../../../shared/combat/attackAction.js';
 import { rangeNamesOf } from '../../../shared/combat/rangeTable.js';
@@ -331,7 +332,7 @@ export interface ArmorSpChange {
 export interface Transaction {
   id: string;
   character_id: string;
-  type: 'purchase' | 'sell' | 'adjustment' | 'seed';
+  type: TransactionType;
   amount: number;
   balance_after: number;
   description: string;
@@ -2986,7 +2987,7 @@ export class InventoryService {
 
       // Copy transactions — normalize any type not in the CHECK constraint to 'adjustment'
       // (e.g. 'gm_grant' written by the ChatPanel mechanics dispatcher)
-      const VALID_TXN_TYPES = new Set(['purchase', 'sell', 'adjustment', 'seed']);
+      const VALID_TXN_TYPES = new Set<string>(TRANSACTION_TYPES);
       const txns = this.db.getDatabase()
         .prepare('SELECT type, amount, balance_after, description, item_ids, created_at FROM character_transactions WHERE character_id = ? ORDER BY created_at ASC, rowid ASC')
         .all(fromId) as Array<{ type: string; amount: number; balance_after: number; description: string | null; item_ids: string | null; created_at: string }>;

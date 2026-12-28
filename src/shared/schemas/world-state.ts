@@ -1,11 +1,12 @@
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
+import { COMPLETED_MISSIONS_MAX } from '../types/mission.js';
 import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
 import { MARKET_ENTRY_ITEMS_MAX, MARKET_GOODS, MARKET_OFFER_LIMITS } from '../rules/nightMarket.js';
 import { ECONOMY_LIMITS } from '../data/catalogGuards.js';
 import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
 import { THERAPY_BY } from '../rules/therapy.js';
-import { SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
+import { DANGER_TIERS, SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
 import { SPEEDWARE_LIMITS } from '../data/speedware.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
 import { DEFENSE_ID_RE, DEFENSE_SAID_MAX, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, MAX_DEFENSE_WEAPONS } from '../netrunning/defenses.js';
@@ -104,6 +105,13 @@ const VIRUS_CHANGES = {
     },
     additionalProperties: false
   }
+};
+
+/** #622: on every list of missions. */
+const MISSION_PAY = {
+  danger: { type: 'string' as const, enum: [...DANGER_TIERS] },
+  pay: { type: 'integer' as const, minimum: 0, maximum: ECONOMY_LIMITS.costMax },
+  paid: { type: 'integer' as const, minimum: 0, maximum: ECONOMY_LIMITS.costMax },
 };
 
 export const WorldStateSchema = {
@@ -760,7 +768,8 @@ export const WorldStateSchema = {
                 items: { type: 'string' as const, maxLength: 500 },
                 maxItems: 100
               },
-              created_at: { type: 'string' as const, maxLength: 50 }
+              created_at: { type: 'string' as const, maxLength: 50 },
+              ...MISSION_PAY
             },
             additionalProperties: false
           }
@@ -848,14 +857,15 @@ export const WorldStateSchema = {
                 items: { type: 'string' as const, maxLength: 500 },
                 maxItems: 100
               },
-              created_at: { type: 'string' as const, maxLength: 50 }
+              created_at: { type: 'string' as const, maxLength: 50 },
+              ...MISSION_PAY
             },
             additionalProperties: false
           }
         },
         completed: {
           type: 'array' as const,
-          maxItems: 200,
+          maxItems: COMPLETED_MISSIONS_MAX,
           items: {
             type: 'object' as const,
             required: ['id', 'name', 'type', 'status', 'fixer', 'objectives', 'npcs', 'complications', 'rewards', 'revealed_info', 'created_at'] as const,
@@ -936,7 +946,8 @@ export const WorldStateSchema = {
                 items: { type: 'string' as const, maxLength: 500 },
                 maxItems: 100
               },
-              created_at: { type: 'string' as const, maxLength: 50 }
+              created_at: { type: 'string' as const, maxLength: 50 },
+              ...MISSION_PAY
             },
             additionalProperties: false
           }

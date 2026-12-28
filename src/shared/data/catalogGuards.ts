@@ -8,7 +8,7 @@
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind } from '../types/gamedata.js';
-import { INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { DANGER_TIERS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -588,6 +588,8 @@ const ECONOMY_KEYS: { readonly [K in EconomyKind]: ReadonlySet<string> } = {
   operator: new Set(['name', 'kind', 'source', 'from', 'to', 'reach', 'night_market', 'haggle_percent']),
   'market-type': new Set(['name', 'kind', 'source', 'roll', 'description']),
   'market-stock': new Set(['name', 'kind', 'source', 'goods', 'entries']),
+  'job-pay': new Set(['name', 'kind', 'source', 'danger', 'description', 'pay']),
+  hustle: new Set(['name', 'kind', 'source', 'role', 'bands', 'results']),
 };
 
 /** #620: every d100 result has its one entry. */
@@ -601,6 +603,18 @@ function isStock(entries: unknown): boolean {
   return next === 101;
 }
 
+/** #622: every rank from 1 to 10 has its one band, and every d6 result a pay for each band. */
+function isHustle(bands: unknown, results: unknown): boolean {
+  if (!Array.isArray(bands) || !Array.isArray(results) || results.length !== 6) return false;
+  let next = 1;
+  for (const b of bands) {
+    if (!isRec(b) || Object.keys(b).length !== 2 || b.from !== next || !intIn(b.to, next, 10)) return false;
+    next = (b.to as number) + 1;
+  }
+  return next === 11 && results.every((r) => isRec(r) && Object.keys(r).length === 2 && keyStr(r.text, ECONOMY_LIMITS.entryMax)
+    && Array.isArray(r.pay) && r.pay.length === bands.length && r.pay.every((p) => intIn(p, 0, ECONOMY_LIMITS.costMax)));
+}
+
 /** One kind's fields only. A home a Corporation gives has no rent. */
 function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
   if (!isRec(i) || !keyStr(i.name, 200) || (i.source !== undefined && typeof i.source !== 'string')) return false;
@@ -611,6 +625,8 @@ function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
   if (kind === 'start') return (i.who === 'exec' || i.who === 'everyone') && keyStr(i.housing, 200) && keyStr(i.lifestyle, 200);
   if (kind === 'market-type') return intIn(i.roll, 1, 6) && keyStr(i.description, ECONOMY_LIMITS.textMax);
   if (kind === 'market-stock') return keyStr(i.goods, 200) && isStock(i.entries);
+  if (kind === 'job-pay') return DANGER_TIERS.some((t) => t === i.danger) && eb(i.pay) && keyStr(i.description, ECONOMY_LIMITS.textMax);
+  if (kind === 'hustle') return CYBERPUNK_ROLES.some((r) => r === i.role) && isHustle(i.bands, i.results);
   if (kind === 'corporate-home') {
     return intIn(i.rank, 1, 10) && Array.isArray(i.homes) && i.homes.length >= 1 && i.homes.length <= ECONOMY_LIMITS.homesMax && i.homes.every((h) => keyStr(h, 200));
   }
