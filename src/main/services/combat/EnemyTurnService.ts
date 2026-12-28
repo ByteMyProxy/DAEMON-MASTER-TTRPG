@@ -14,6 +14,7 @@ import type { GameDataService } from '../GameDataService.js';
 import type { NetrunningService } from '../netrunning/NetrunningService.js';
 import type { CombatService } from './CombatService.js';
 import type { EncounterService } from './EncounterService.js';
+import { tableRules } from '../campaign/tableRules.js';
 import { AppError, ConflictError, NotFoundError, ServiceUnavailableError } from '../../../shared/errors.js';
 import { TURN_ERRORS } from '../../../shared/combat/combatants.js';
 import { npcHands } from '../../../shared/combat/grapple.js';
@@ -82,7 +83,7 @@ export class EnemyTurnService {
       const asked = this.options(before.view, before.me);
       const letters = new Map(asked.targets.map((t, i) => [letterOf(i), t.id]));
       if (gone?.aborted) throw new ConflictError(ENEMY_TURN_ERRORS.TAKEN);
-      const answer = await this.ask(SYSTEM, this.question(before.me, asked, campaignId, sessionId));
+      const answer = await this.ask(this.withTable(SYSTEM, campaignId), this.question(before.me, asked, campaignId, sessionId));
       let raw: unknown;
       try { raw = this.llm.parseJSON(answer); } catch { throw new ConflictError(ENEMY_TURN_ERRORS.UNCLEAR); }
       // The fight can have changed while the model was thinking
@@ -144,7 +145,7 @@ export class EnemyTurnService {
       const names = new Map(this.encounters.getActive(campaignId)?.combatants.map((c) => [c.id, clean(c.name)]));
       const facts = turnFacts(turn, names.get(turn.by) ?? 'The NPC', names.get(turn.intent.target ?? '') ?? 'the target');
       const target = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === turn.intent.target);
-      const told = await this.ask(STORY_SYSTEM, [
+      const told = await this.ask(this.withTable(STORY_SYSTEM, campaignId), [
         `The player has read: ${turn.intent.line}`, `The result: ${plainLine(facts, FACTS_MAX)}`, target?.kind === 'player' ? `${clean(target.name)} is the player's character.` : '', 'Tell it now.',
       ].filter(Boolean).join('\n')).then((text) => plainLine(stripProtocolFences(text), ENEMY_STORY_MAX)).catch(() => '');
       const story = told || plainLine(facts, ENEMY_STORY_MAX);
@@ -268,6 +269,11 @@ export class EnemyTurnService {
   }
 
   // ── The model ────────────────────────────────────────────────────────────
+
+  /** #643 */
+  private withTable(system: string, campaignId: string): string {
+    return `${system}\n${tableRules(this.db, campaignId)}`;
+  }
 
   private async ask(system: string, question: string): Promise<string> {
     const done = gmActivityBegin(); // the background queue leaves the CLI alone meanwhile

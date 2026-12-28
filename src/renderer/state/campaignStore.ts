@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { apiClient, ApiError } from '@/lib/api';
-import type { Campaign, CampaignMetadata, CreateCampaignInput } from '@shared/types/campaign';
+import type { Campaign, CampaignMetadata, CreateCampaignInput, UpdateCampaignInput } from '@shared/types/campaign';
 
 // Deduplication: Shell, DashboardPage, and ChatPanel all call fetchActiveCampaign on mount.
 // Share a single in-flight Promise so only one GET hits the server.
@@ -14,6 +14,8 @@ interface CampaignState {
   fetchCampaigns: () => Promise<void>;
   fetchActiveCampaign: () => Promise<void>;
   createCampaign: (input: CreateCampaignInput) => Promise<Campaign>;
+  /** #643: lines and veils. Rejects when they were not saved; the caller says so. */
+  updateCampaign: (id: string, input: UpdateCampaignInput) => Promise<void>;
   deleteCampaign: (id: string) => Promise<void>;
   activateCampaign: (id: string) => Promise<void>;
   deactivateCampaign: () => void;
@@ -68,6 +70,12 @@ export const useCampaignStore = create<CampaignState>((set, get) => ({
       set({ error: err instanceof Error ? err.message : 'Failed to create campaign' });
       throw err;
     }
+  },
+
+  updateCampaign: async (id: string, input: UpdateCampaignInput) => {
+    const campaign = await apiClient.patch<Campaign>(`/api/campaigns/${encodeURIComponent(id)}`, input);
+    // The player may have changed the campaign meanwhile
+    set((s) => (s.activeCampaign?.id === id ? { activeCampaign: campaign } : {}));
   },
 
   deleteCampaign: async (id: string) => {

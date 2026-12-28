@@ -11,6 +11,7 @@ import { DatabaseService } from './services/database/sqlite.js';
 import { CampaignManager } from './services/campaign/CampaignManager.js';
 import { CharacterManager } from './services/character/CharacterManager.js';
 import { afterRestore } from './services/campaign/afterRestore.js';
+import { tableRules } from './services/campaign/tableRules.js';
 import { SessionManager } from './services/campaign/SessionManager.js';
 import { ChromaDBService } from './services/rag/chromadb.js';
 import { PDFExtractor } from './services/pdf/PDFExtractor.js';
@@ -379,7 +380,7 @@ setDiceSource(turnUndoService.roll);
 const npcService = new NpcService(db, llmClient);
 const nightMarketService = new NightMarketService(db, campaignManager, gameDataService, inventoryService, npcService);
 // #122: the host's answer is waited for, like an enemy's Turn
-const barterService = new BarterService(combatService, inventoryService, livingService, npcService, new LLMClient({ maxRetries: 0, cliTimeout: 60_000, rateLimitMaxRequests: 20 }));
+const barterService = new BarterService(combatService, inventoryService, livingService, npcService, new LLMClient({ maxRetries: 0, cliTimeout: 60_000, rateLimitMaxRequests: 20 }), (id) => tableRules(db, id));
 sessionManager.onGameOver = (campaignId) => nightMarketService.sessionOver(campaignId); // #121
 const intelService = new IntelService(db);
 // Merged catalog (base + expansions + corrections) on every spend, so IP costs follow corrections.
@@ -704,6 +705,7 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 
 // Apply write rate limit to mutation routes
 app.post('/api/campaigns', writeRateLimit);
+app.patch('/api/campaigns/:id', writeRateLimit);
 app.delete('/api/campaigns/:id', writeRateLimit);
 app.post('/api/campaigns/:id/activate', writeRateLimit);
 app.post('/api/sessions/*', writeRateLimit);

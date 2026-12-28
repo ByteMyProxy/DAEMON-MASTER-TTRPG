@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import type { DatabaseService } from '../database/sqlite.js';
 import type { LLMClient } from '../llm/LLMClient.js';
+import { tableRules } from '../campaign/tableRules.js';
 import { ValidationError, NotFoundError, ServiceUnavailableError } from '../../../shared/errors.js';
 import { validateNpcCreate, validateNpcUpdate, validateNpcRelation, validateNpcRelationUpdate, formatNpcValidationErrors } from './npc-schema.js';
 import { CYBERPUNK_ROLES } from '../../../shared/types/character.js';
@@ -418,10 +419,10 @@ export class NpcService {
   }
 
   async aiCreate(campaignId: string, prompt: string): Promise<NpcRow> {
-    return this.create(campaignId, await this.aiPreview(prompt));
+    return this.create(campaignId, await this.aiPreview(campaignId, prompt));
   }
 
-  async aiPreview(prompt: string): Promise<Record<string, unknown>> {
+  async aiPreview(campaignId: string, prompt: string): Promise<Record<string, unknown>> {
     if (!this.llmClient) {
       throw new ServiceUnavailableError('LLM client not available');
     }
@@ -433,13 +434,14 @@ export class NpcService {
       'relationship must be one of: friendly, neutral, hostile, allied, enemy.',
       'personality_traits: max 3 items, each under 50 characters (short phrases only).',
       'No prose. No markdown. No code fences.',
+      tableRules(this.db, campaignId), // #643
     ].join(' ');
     let raw: string;
     try {
       const response = await this.llmClient.complete(systemPrompt, prompt);
       raw = response.text;
-    } catch (err) {
-      throw new ValidationError('LLM request failed: ' + (err instanceof Error ? err.message : String(err)));
+    } catch {
+      throw new ValidationError('LLM request failed'); // fixed: the error can hold what the CLI printed
     }
     let parsed: unknown;
     try {

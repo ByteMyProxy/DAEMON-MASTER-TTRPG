@@ -7,7 +7,7 @@ A self-hosted, privacy-first companion for running single-player Cyberpunk Red c
 ## Features
 
 **Play**
-- **AI Game Master**: streaming, in-character chat with a configurable campaign tone. Each reply is grounded in retrieved sourcebook rules, world state, session history, and the NPCs in play.
+- **AI Game Master**: streaming, in-character chat with a configurable campaign tone and your own lines and veils (subjects that never come up, or are never described). Each reply is grounded in retrieved sourcebook rules, world state, session history, and the NPCs in play.
 - **Narrative pacing**: session beat charts (hook, development, cliffhanger, climax, resolution) generated with each mission and used for GM guidance.
 - **Missions**: AI-generated datasteal, extraction, and sabotage missions with objectives, NPCs, complications, and rewards.
 - **Characters**: a guided creation wizard with the three creation methods of the rulebook (Streetrat and Edgerunner roll the STATs on your role's template use its skill list and get its starting kit plus 500eb, the Complete Package buys everything: 62 stat points for a starting character or the points of another rank you pick, 86 skill points, 2550eb equipment and 800eb fashion budgets, and an optional patron who pays for cyberware in return for service), a standalone character library, and campaign-bound characters. Character creation and sheets unlock once your Core Rulebook is imported.

@@ -29,7 +29,7 @@ router.post('/:id/npcs/preview', async (req: Request, res: Response, next: NextF
     if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid campaign ID format');
     const { prompt } = req.body as { prompt?: string };
     if (!prompt || typeof prompt !== 'string') throw new ValidationError('prompt is required');
-    const data = await svc.npcService.aiPreview(prompt);
+    const data = await svc.npcService.aiPreview(req.params.id, prompt);
     res.json(data);
   } catch (error) { next(error); }
 });

@@ -6,6 +6,7 @@ import type { AddressInfo } from 'net';
 import path from 'path';
 import { app, campaignManager, chatService, combatService, db, encounterService, enemyTurnService, gameDataService, inventoryService, netrunningService } from '../server.js';
 import { EnemyTurnService } from '../services/combat/EnemyTurnService.js';
+import { tableRules } from '../services/campaign/tableRules.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_SHIELD, SYN_WEAPON_PISTOL, atDv, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { ENEMY_TURN_ERRORS } from '../../shared/combat/enemyTurn.js';
@@ -89,6 +90,19 @@ describe('a shot', () => {
 
     ok(await s.next(await s.view()));
     expect((await s.view()).enemy_turn).toBeNull();
+  });
+
+  it('hears the tone and the limits of the table, for the line and for the story (#643)', async () => {
+    const s = await scene();
+    ok(await request(app).patch(`/api/campaigns/${s.id}`).send({ lines: ['[EXAMPLE] spiders'] }));
+    aims('V');
+    ok(await s.begin());
+    ok(await s.react('none'));
+    says('[EXAMPLE] Told.');
+    ok(await s.step('story'));
+    expect(complete).toHaveBeenCalledTimes(2);
+    for (const [system] of complete.mock.calls) expect(system).toContain(tableRules(db, s.id));
+    expect(tableRules(db, s.id)).toContain('[EXAMPLE] spiders');
   });
 
   it('tells the model names, letters and choices, never a DV or an id', async () => {

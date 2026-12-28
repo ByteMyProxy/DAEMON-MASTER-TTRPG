@@ -232,6 +232,9 @@ export class DatabaseService {
     if (currentVersion < 64) {
       this.migrateToV64();
     }
+    if (currentVersion < 65) {
+      this.migrateToV65();
+    }
   }
 
   private migrateToV14(): void {
@@ -1785,6 +1788,16 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'game_time')) this.db.exec('ALTER TABLE campaigns ADD COLUMN game_time TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(60);
+    })();
+  }
+
+  /** #643: the player's lines and veils (`shared/rules/tableRules.ts`), each a JSON list of strings. */
+  private migrateToV65(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'lines')) this.db.exec("ALTER TABLE campaigns ADD COLUMN lines TEXT NOT NULL DEFAULT '[]'");
+      if (!columns.some((c) => c.name === 'veils')) this.db.exec("ALTER TABLE campaigns ADD COLUMN veils TEXT NOT NULL DEFAULT '[]'");
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(65);
     })();
   }
 

@@ -8,6 +8,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
+import { TableLimitsCard } from '@/components/dashboard/TableLimitsCard';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
 import { useCampaignCharacter } from '@/lib/campaignCharacter';
@@ -149,6 +150,7 @@ export function DashboardPage() {
       {activeCampaign && (
         <div className="space-y-4">
           <ActiveCampaignHero />
+          <TableLimitsCard key={activeCampaign.id} campaign={activeCampaign} />
           {shown?.character && (
             <CharacterSnapshot
               character={shown.character}
