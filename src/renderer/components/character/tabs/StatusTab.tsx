@@ -12,6 +12,8 @@ import { inventoryBodyEffects } from '@shared/data/bodyEffects';
 import { derivedVitals } from '@shared/rules/derived';
 import { complianceCyberwareLookup } from '../create/compliance';
 import { LifepathPanel } from './LifepathPanel';
+import { useCampaignCharacter } from '@/lib/campaignCharacter';
+import { GameDatePanel } from './GameDatePanel';
 import { LivingPanel } from './LivingPanel';
 import { SheetNotes } from './SheetNotes';
 import { chipGear } from '@shared/data/chipGear';
@@ -29,6 +31,7 @@ interface StatusTabProps {
 const ID_TEXT = 'text-[10px] tracking-[0.14em] uppercase text-[#2a4a5a]';
 
 export function StatusTab({ character, characterId, campaignId, onSheetSaved }: StatusTabProps) {
+  const gameDate = useCampaignCharacter(campaignId)?.gameDate ?? null; // #618
   const balance = useBalance(characterId);
   const openWindow = useWindowManagerStore((s) => s.openWindow);
   const injuries = character.critical_injuries;
@@ -218,7 +221,8 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
 
       <LifepathPanel character={character} characterId={characterId} onSaved={onSheetSaved} />
 
-      <LivingPanel character={character} characterId={characterId} onSaved={onSheetSaved} />
+      {campaignId && <GameDatePanel campaignId={campaignId} onChanged={onSheetSaved} />}
+      <LivingPanel character={character} characterId={characterId} gameDate={gameDate} onSaved={onSheetSaved} />
 
       {/* Addictions, housing, Lifestyle, rent and the maximum-HP override (#487) */}
       <SheetNotes character={character} characterId={characterId} onSaved={onSheetSaved} />

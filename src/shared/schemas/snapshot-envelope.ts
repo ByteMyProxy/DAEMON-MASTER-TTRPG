@@ -89,6 +89,7 @@ export const SnapshotEnvelopeSchema = {
       required: ['character_id', 'balance', 'items', 'transactions', 'wishlist'],
       additionalProperties: false
     },
+    game_time: { type: 'string', maxLength: 20 },
     netrun_state: {
       type: ['object', 'null'],
       properties: {

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { passedText } from '@/lib/livingText';
 import { apiClient } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -86,8 +87,9 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
     const done = await apiClient.post<PassTimeResult>('/api/game/pass-time', { campaign_id: campaignId, hours });
     const ended = done.reverted.length;
     return [
-      `${hoursText(hours)} passed.`, ...done.repairs.map(repairDoneText),
+      `${hoursText(done.hours)} passed.`, ...done.repairs.map(repairDoneText),
       ...(ended > 0 ? [`${ended} Quick Fix${ended === 1 ? '' : 'es'} ended: the injury is back.`] : []),
+      ...(done.stopped || done.living?.length ? [passedText(done)] : []), // #618
     ].join(' ');
   });
 

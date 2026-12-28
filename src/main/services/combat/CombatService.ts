@@ -50,6 +50,11 @@ import type {
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
 import { safeNumber } from '../../../shared/utils/math.js';
+import { LivingService } from '../inventory/LivingService.js';
+import { triggerByDate } from '../consequences/ConsequenceService.js';
+import { addHours, CLOCK_ERRORS, dateOf, hoursUntil } from '../../../shared/rules/calendar.js';
+import type { DeathSaveRoll } from '../../../shared/rules/settlement.js';
+import type { LivingEvent } from '../../../shared/rules/livingEvents.js';
 import { rollPool, rollDamage, rollDice, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import {
   COMBATANT_LIMITS, CPR_STATS, DODGE_MIN_REF, ENCOUNTER_ERRORS, TURN_ERRORS, RANGED_WEAPON_SKILLS, WEAPON_ERRORS, attackSkillLevel, attackStatName,
@@ -461,6 +466,7 @@ export class CombatService {
   private gameDataService: GameDataService;
   private dataDir: string;
   private inventoryService: InventoryService;
+  private livingService: LivingService;
   /** The encounter store (#272); `server.ts` passes the instance the routes use. */
   readonly encounters: EncounterService;
   private beforeUnit?: (targetKind: 'player' | 'npc') => void;
@@ -479,6 +485,7 @@ export class CombatService {
     this.gameDataService = gameDataService;
     this.dataDir = dataDir;
     this.inventoryService = inventoryService;
+    this.livingService = new LivingService(db, inventoryService);
     this.encounters = encounterService;
     this.beforeUnit = options.beforeUnit;
   }
@@ -2536,8 +2543,8 @@ export class CombatService {
           if (hpAfter >= hp.max && carriedDamage(character.hp) === 0) delete character.stabilized;
         }
 
-        const { next, reverted, repairs } = this.hoursPass(campaignId, state, HOURS_PER_DAY); // a day is over, pushed or not
-        result = { reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [], repairs };
+        const { next, reverted, repairs, living } = this.hoursPass(campaignId, state, HOURS_PER_DAY); // a day is over, pushed or not
+        result = { living, reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [], repairs };
         // Installed cyberware armor recovers 1 SP per day of rest (Core p.409); a pushed rest recovers none
         if (!pushed) {
           const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
@@ -2610,40 +2617,83 @@ export class CombatService {
     if (state.character) delete state.character.timed_penalties;
     if (state.speedware !== undefined) state.speedware = speedwareAfterHours(state.speedware, hours); // #548
     this.expireInjuries(campaignId, state); // no fight is on: every minute is over (#584)
+    const before = this.campaignManager.gameTime(campaignId);
+    const time = addHours(before, hours); // #618
+    triggerByDate(state, dateOf(time));
     const next = this.validateAndWrite(state);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-    if (!characterId) return { next, reverted, deck_jobs: [], repairs: [] };
     return this.db.getDatabase().transaction(() => {
+      this.campaignManager.setGameTime(campaignId, time);
+      const date = dateOf(time);
+      if (!characterId) return { next, reverted, date, living: [], deck_jobs: [], repairs: [] };
       this.inventoryService.endCoats(characterId);
       this.inventoryService.gatherArrows(characterId);
       const deck_jobs = busy ? [] : this.inventoryService.passDeckHours(characterId, hours);
       const repairs = this.inventoryService.passRepairHours(characterId, busy ? 0 : hours - deck_jobs.length, hours);
       const recovering = this.inventoryService.passRecovery(characterId, hours); // #556
+      const living = this.livingService.passDays(characterId, before, time, (rolls) => this.rollHungerSave(campaignId, next, rolls)); // #618
       // A repaired implant can move the maximum HP and the Death Save (#487)
       const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
       const data = parseJsonObject(row?.data);
-      if ((repairs.length > 0 || recovering) && data && next.character) mirrorVitals(data, next.character);
-      return { next, reverted, deck_jobs, repairs };
+      if ((repairs.length > 0 || recovering || living.changed) && data && next.character) mirrorVitals(data, next.character);
+      return { next, reverted, date, living: living.events, deck_jobs, repairs };
     })();
   }
 
-  /** #567: the player says that hours pass (the app has no clock). Not while jacked in or in combat. */
-  async passTime(campaignId: string, hours: number): Promise<PassTimeResult> {
+  /** #618: a Death Save for hunger (Core PDF p.378, p.187) after `rolls` others; null when nobody knows the BODY. */
+  private rollHungerSave(campaignId: string, state: WorldState, rolls: number): DeathSaveRoll | null {
+    const threshold = this.deathSaveThreshold(campaignId, state);
+    if (threshold === null) return null;
+    const target = threshold - this.getDeathSavePenalty(state) - rolls;
+    const roll = rollD10();
+    return { roll, target, survived: roll !== 10 && roll < target };
+  }
+
+  /** #618: says what day it is. No time passes and what is paid stays paid; refused while something is due, in a run and in a fight (which can be undone). */
+  async setDate(campaignId: string, date: string): Promise<{ date: string }> {
     await this.validateCampaign(campaignId);
-    let result: PassTimeResult = { hours, deck_jobs: [], repairs: [], reverted: [] };
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
         this.assertTimeCanPass(campaignId, state);
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        if (characterId) this.livingService.redate(characterId, dateOf(this.campaignManager.gameTime(campaignId)));
+        this.campaignManager.setGameTime(campaignId, `${date}T08`);
+        triggerByDate(state, date);
+        if (characterId) this.mirrorRow(characterId, state);
+        return this.validateAndWrite(state);
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+    return { date };
+  }
+
+  /**
+   * #567: the player or the GM says that hours pass. Not while jacked in or in combat. Time stops on the first day something cannot be
+   * paid, and on every day of a Death Save for hunger (#618). `from`: the date the caller saw, so that the same day never passes twice.
+   */
+  async passTime(campaignId: string, asked: number, from?: string): Promise<PassTimeResult> {
+    await this.validateCampaign(campaignId);
+    let result: PassTimeResult | undefined;
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        this.assertTimeCanPass(campaignId, state);
+        const now = this.campaignManager.gameTime(campaignId);
+        if (from !== undefined && from !== dateOf(now)) throw new ConflictError(CLOCK_ERRORS.MOVED);
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        const short = characterId ? this.livingService.firstStop(characterId, now, addHours(now, asked)) : undefined;
+        const hours = short === undefined ? asked : Math.min(asked, hoursUntil(now, short));
         this.settleShorted(campaignId, state, true); // #555
         const { next, ...passed } = this.hoursPass(campaignId, state, hours);
-        result = { hours, ...passed };
+        result = { hours, ...(hours < asked ? { stopped: true as const } : {}), ...passed };
         return next;
       })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
-    return result;
+    return result!;
   }
 
   /**
@@ -2660,8 +2710,11 @@ export class CombatService {
         this.assertTimeCanPass(campaignId, state);
         this.settleShorted(campaignId, state, true);
         const finish = this.inventoryService.prepareTherapy(characterId, order);
-        const { next } = this.hoursPass(campaignId, state, THERAPY_HOURS, { busy: true });
-        result = { ...finish(), hours: THERAPY_HOURS };
+        // Paid before the week, whose first of a month may take the rent (#618)
+        let week: ReturnType<CombatService['hoursPass']> | undefined;
+        const done = finish(() => { week = this.hoursPass(campaignId, state, THERAPY_HOURS, { busy: true }); });
+        const { next, living } = week!;
+        result = { ...done, hours: THERAPY_HOURS, ...(living.length > 0 ? { living } : {}) };
         next.therapy_done = { kind: order.kind, by: order.by, success: result.success, at: new Date().toISOString() };
         this.mirrorRow(characterId, next);
         return next;
@@ -2685,11 +2738,11 @@ export class CombatService {
    * An operation in a campaign (Core PDF p.227-228): `act` pays, rolls and changes the rows, then the hours it says pass, in which the
    * character does nothing else, and `record` notes it. One write; a refusal leaves everything as it was.
    */
-  private async operate<T>(
+  private async operate<T extends object>(
     campaignId: string, characterId: string, act: (state: WorldState) => { result: T; hours: number }, record?: (next: WorldState, result: T) => void,
-  ): Promise<T> {
+  ): Promise<T & { living?: LivingEvent[] }> {
     await this.validateCampaign(campaignId);
-    let done: { result: T } | undefined;
+    let done: T & { living?: LivingEvent[] } | undefined;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
@@ -2698,8 +2751,8 @@ export class CombatService {
         this.assertTimeCanPass(campaignId, state);
         this.settleShorted(campaignId, state, true);
         const { result, hours } = act(state);
-        done = { result };
-        const { next } = this.hoursPass(campaignId, state, hours, { busy: true });
+        const { next, living } = this.hoursPass(campaignId, state, hours, { busy: true });
+        done = { ...result, ...(living.length > 0 ? { living } : {}) };
         record?.(next, result);
         this.mirrorRow(characterId, next);
         return record ? this.validateAndWrite(next) : next;
@@ -2707,7 +2760,7 @@ export class CombatService {
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
-    return done!.result;
+    return done!;
   }
 
   /** #557: Bodysculpting in a campaign; fewer hours when the Medtech's check fails. */
@@ -2954,6 +3007,12 @@ export class CombatService {
       ? [{ item: name, skill, hours_left: job.hours, by: job.by === 'self' ? 'the character' : 'somebody else', ...(job.failed ? { failed: true as const } : {}) }] : []));
   }
 
+  private deathSaveThreshold(campaignId: string, state: WorldState): number | null {
+    const stored = state.character?.death_save;
+    return (state.character ? this.playerBody(campaignId, state) : null)
+      ?? (isIntIn(stored, COMBATANT_LIMITS.stat[0], COMBATANT_LIMITS.stat[1]) ? stored : null);
+  }
+
   async deathSave(campaignId: string, rng?: RngFn): Promise<DeathSaveResult> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -2972,9 +3031,7 @@ export class CombatService {
 
         // d10 + penalty must be under BODY; a natural 10 always fails; every save adds +1 to the running penalty
         // #650: BODY, else a stored death_save (a legacy value can exceed BODY); neither -> 409, never an automatic failure
-        const stored = state.character.death_save;
-        const threshold = this.playerBody(campaignId, state)
-          ?? (isIntIn(stored, COMBATANT_LIMITS.stat[0], COMBATANT_LIMITS.stat[1]) ? stored : null);
+        const threshold = this.deathSaveThreshold(campaignId, state);
         if (threshold === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING);
         const penalty = this.getDeathSavePenalty(state);
         const roll = rollD10(rng);
@@ -3197,6 +3254,7 @@ export class CombatService {
     };
 
     return {
+      game_date: dateOf(this.campaignManager.gameTime(campaignId)),
       hp: { current: hp.current, max: hp.max },
       on_fire: isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number', // #773
       armor: {

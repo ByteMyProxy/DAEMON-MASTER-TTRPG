@@ -1,3 +1,4 @@
+import { BILLS } from '../rules/livingEvents.js';
 import { HOME_ACTS, LIVING_NAME_MAX } from '../rules/living.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
 import { SURGERY_METHODS } from '../rules/surgery.js';
@@ -218,6 +219,10 @@ export const validateHome = ajv.compile({
 /** #617: whether the Exec has a Corporation. */
 export const validateCorporation = ajv.compile({
   type: 'object', required: ['member'], additionalProperties: false, properties: { member: { type: 'boolean' } },
+});
+/** #618: which of the two monthly bills. */
+export const validateBill = ajv.compile({
+  type: 'object', required: ['what'], additionalProperties: false, properties: { what: { type: 'string', enum: [...BILLS] } },
 });
 /** #555: shorted out, or working again. */
 export const validateShorted = validateCoat;

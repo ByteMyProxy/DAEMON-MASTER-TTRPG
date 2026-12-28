@@ -1,5 +1,6 @@
 import type { SculptBy } from '../rules/bodysculpt.js';
 import type { SurgeryMethod } from '../rules/surgery.js';
+import type { LivingEvent } from '../rules/livingEvents.js';
 import type { TherapyBy } from '../rules/therapy.js';
 import type { SkillRollResponse } from './combat.js';
 import type { SculptType, TherapyKind } from './gamedata.js';
@@ -45,6 +46,8 @@ export interface InstallResult {
   surgery: SurgeryResult | null;
   /** Hours that passed in the campaign; 0 without one, or for an Action. */
   hours: number;
+  /** What the days in between brought (#618). */
+  living?: LivingEvent[];
 }
 
 /** `POST /api/game/harvest` answer (#558). */
@@ -55,6 +58,8 @@ export interface HarvestResult {
   /** False: it was destroyed on the way out. */
   success: boolean;
   hours: number;
+  /** What the days in between brought (#618). */
+  living?: LivingEvent[];
 }
 
 /** What an event (#557) or a surgery took: `dice` as rolled, `after` never below the minimum. */
@@ -85,6 +90,8 @@ export interface SculptResult {
   success: boolean;
   /** Hours that passed in the campaign; 0 without one. */
   hours: number;
+  /** What the days in between brought (#618). */
+  living?: LivingEvent[];
   change: string;
   /** What an Exotic one that is not therapeutic took. */
   humanity?: HumanityLoss;
@@ -102,6 +109,8 @@ export interface TherapyResult {
   success: boolean;
   /** Hours that passed in the campaign; 0 without one. */
   hours: number;
+  /** What the days in between brought (#618). */
+  living?: LivingEvent[];
   /** What a successful Humanity therapy gave back. */
   humanity?: { dice: number[]; rolled: number; restored: number; before: number; after: number; max: number };
   /** The addiction a successful therapy ended. */

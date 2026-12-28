@@ -19,8 +19,18 @@ import { shieldRowHp } from '../../../shared/data/shields.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 import { clearHumanity, copyHumanity } from '../../../shared/rules/cyberpsychosis.js';
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { readLiving } from '../../../shared/rules/living.js';
+import { undated } from '../../../shared/rules/settlement.js';
+import { readGameTime } from '../../../shared/rules/calendar.js';
 import { fillLuck, SAME_GAME_SESSION_MS } from '../../../shared/rules/luck.js';
 import { overlayAuthoritativeCharacterFields, restoreVitals } from '../../utils/characterOverlay.js';
+
+/** #618: a snapshot from before the character came brings back an earlier date: what is paid now stays paid then. */
+function redateLiving(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }): void {
+  const record = parseJsonObject(owner.data);
+  const living = readLiving(record?.living);
+  if (record && living) db.prepare('UPDATE characters SET data = ? WHERE id = ?').run(JSON.stringify({ ...record, living: undated(living) }), owner.id);
+}
 
 /**
  * #292: write the restored Humanity to the DB-verified owner row (inside the caller's transaction). Only called when
@@ -357,6 +367,7 @@ export class SessionManager {
       inventory,
       netrun_state: worldState.netrun_state ?? null,
       npc_state: npcState,
+      game_time: this.campaignTime(campaignId), // #618
     };
 
     const timestamp = capturedAt.replace(/:/g, '-');
@@ -442,6 +453,8 @@ export class SessionManager {
 
       const db = this.db.getDatabase();
       const restoreTxn = db.transaction(() => {
+        // #618: a snapshot from before the calendar leaves the date alone
+        if (envelope.game_time !== undefined) db.prepare('UPDATE campaigns SET game_time = ? WHERE id = ?').run(readGameTime(envelope.game_time), snapshot.campaign_id);
         // Clobber sessions created after the snapshot (cascade deletes their messages)
         db.prepare(
           'DELETE FROM sessions WHERE campaign_id = ? AND started_at > ?'
@@ -611,6 +624,8 @@ export class SessionManager {
         // #292: Humanity is authoritative in characters.data; restore it with the world state (pending rolls untouched).
         if (owner && isCharacterObject(envelope.world_state.character)) {
           restoreCharacterSheet(db, owner, envelope.world_state.character, envelope.snapshot_version);
+        } else if (owner && envelope.game_time !== undefined) {
+          redateLiving(db, owner);
         }
       });
       restoreTxn();
@@ -640,6 +655,11 @@ export class SessionManager {
         this.dataDir, dropUndo
       );
     }
+  }
+
+  private campaignTime(campaignId: string): string {
+    const row = this.db.getDatabase().prepare('SELECT game_time FROM campaigns WHERE id = ?').get(campaignId) as { game_time: string | null } | undefined;
+    return readGameTime(row?.game_time);
   }
 
   /** #584: a Critical Injury for a minute counts in the fight it was dealt in; restored after that fight it is over. */

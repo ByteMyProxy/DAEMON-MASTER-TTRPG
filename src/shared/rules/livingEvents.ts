@@ -1,0 +1,63 @@
+/** What the months brought (#618): one short record per bill, eviction and Death Save, for the sheet and the GM. Pure. */
+import { capCodePoints, stripInvisible } from '../utils/displayText.js';
+import { asObject, ownValue } from '../utils/rawObject.js';
+import { isGameDate } from './calendar.js';
+
+export const BILLS = ['lifestyle', 'rent'] as const;
+export type BillKind = typeof BILLS[number];
+export const LIVING_EVENT_KINDS = ['paid', 'unpaid', 'unknown', 'evicted', 'death_save'] as const;
+
+/** `unknown`: the catalog does not say what it costs: nothing was charged, and the month counts as settled (#252). */
+export interface LivingEvent {
+  date: string;
+  kind: typeof LIVING_EVENT_KINDS[number];
+  what?: BillKind;
+  name?: string;
+  eb?: number;
+  /** A Death Save: absent when nobody knows the BODY. The roll with its penalty has to stay under BODY: `target` is what is left of it. */
+  roll?: number;
+  target?: number;
+  survived?: boolean;
+  /** When it was written down (ISO): the GM hears of it once. */
+  at: string;
+}
+/** Invented caps. */
+export const LIVING_EVENTS_MAX = 20;
+export const EVENT_NAME_MAX = 200;
+
+const int = (v: unknown, min: number, max: number): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : undefined);
+
+/** Stored events (untrusted), the newest last; whatever is not one is left out. */
+export function readLivingEvents(raw: unknown): LivingEvent[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(-LIVING_EVENTS_MAX).flatMap((e): LivingEvent[] => {
+    const o = asObject(e);
+    const [date, at, name, survived] = ['date', 'at', 'name', 'survived'].map((k) => ownValue(o, k));
+    const kind = LIVING_EVENT_KINDS.find((k) => k === ownValue(o, 'kind'));
+    if (!kind || !isGameDate(date) || typeof at !== 'string' || at.length > 40 || Number.isNaN(Date.parse(at))) return [];
+    const what = BILLS.find((b) => b === ownValue(o, 'what'));
+    const [eb, roll, target] = [int(ownValue(o, 'eb'), 0, 1_000_000_000), int(ownValue(o, 'roll'), 1, 10), int(ownValue(o, 'target'), -1000, 100)];
+    const label = typeof name === 'string' ? capCodePoints(stripInvisible(name).trim(), EVENT_NAME_MAX) : '';
+    return [{
+      date, kind, ...(what ? { what } : {}), ...(label !== '' ? { name: label } : {}), ...(eb !== undefined ? { eb } : {}),
+      ...(roll !== undefined && target !== undefined && typeof survived === 'boolean' ? { roll, target, survived } : {}), at,
+    }];
+  });
+}
+
+const BILL_TEXT: Readonly<Record<BillKind, string>> = { lifestyle: 'Lifestyle', rent: 'Rent' };
+
+/** One sentence for the sheet and the GM. */
+export function livingEventText(e: LivingEvent): string {
+  const bill = `${e.what ? BILL_TEXT[e.what] : 'Bill'}${e.name ? ` (${e.name})` : ''}`;
+  const eb = e.eb === undefined ? '' : ` ${e.eb.toLocaleString('en-US')} eb`;
+  switch (e.kind) {
+    case 'paid': return `${bill} paid:${eb}.`;
+    case 'unpaid': return `${bill} not paid: there was not enough money for${eb}.`;
+    case 'unknown': return `${bill}: the catalog does not say what it costs, so nothing was charged. Settle it at the table.`;
+    case 'evicted': return `Evicted from ${e.name ?? 'the home'}: the rent was not paid.`;
+    case 'death_save':
+      if (e.roll === undefined || e.target === undefined) return 'Starving: a Death Save is due, but the sheet has no BODY. Settle it at the table.';
+      return `Starving: Death Save, rolled ${e.roll}, under ${e.target} needed: ${e.survived ? 'survived' : 'failed, the character dies'}.`;
+  }
+}

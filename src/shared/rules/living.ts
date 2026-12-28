@@ -5,12 +5,13 @@
 import type { CorporateHomeRow, EconomyRow, HousingRow, LifestyleRow } from '../types/gamedata.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { livingEventText, readLivingEvents, type LivingEvent } from './livingEvents.js';
 
 /** `none`: a home that costs nothing, such as the street or a vehicle. */
 export const TENURES = ['rented', 'owned', 'corporate', 'none'] as const;
 export type Tenure = typeof TENURES[number];
 
-/** `paid_through`: the last month paid for (`YYYY-MM`); absent = the month the character starts in. */
+/** `paid_through`: the last month paid for (`YYYY-MM`); absent = the month under way (#618). */
 export interface CharacterLifestyle {
   name: string;
   paid_through?: string;
@@ -30,10 +31,17 @@ export interface Living {
   owned?: string[];
   /** #617: the Exec has no Corporation at the moment, so none gives them a home. */
   left_corporation?: true;
+  /** #618: what is paid first when the money does not cover both; absent = the Lifestyle, as the book advises. */
+  pay_first?: 'rent';
+  /** #618: Death Saves rolled because the Lifestyle is not paid; `failed`: one of them was the last. */
+  hunger?: { saves: number; failed?: true };
+  /** #618: what the months brought, the newest last. */
+  events?: LivingEvent[];
 }
 
 export const LIVING_ERRORS = Object.freeze({
   INVALID: 'Invalid Lifestyle',
+  PAY_FIRST: 'Invalid choice of what to pay first',
   NO_TABLE: 'The Lifestyle table is not in the catalog. Import the Core Rulebook first.',
   UNKNOWN: 'That Lifestyle is not in the catalog',
   HOME_INVALID: 'Invalid home request',
@@ -52,7 +60,8 @@ export const LIVING_ERRORS = Object.freeze({
 export const LIVING_NAME_MAX = 200;
 /** Invented cap. */
 export const OWNED_HOMES_MAX = 20;
-export const MONTH_PATTERN = '^[0-9]{4}-(?:0[1-9]|1[0-2])$';
+export const HUNGER_SAVES_MAX = 100_000;
+export const MONTH_PATTERN = '^2[0-9]{3}-(?:0[1-9]|1[0-2])$';
 const MONTH_RE = new RegExp(MONTH_PATTERN);
 
 const readName = (v: unknown): string | undefined =>
@@ -67,11 +76,17 @@ export function readLiving(raw: unknown): Living | undefined {
   const tenure = TENURES.find((t) => t === ownValue(home, 'tenure'));
   const stored = ownValue(o, 'owned');
   const owned = Array.isArray(stored) ? stored.slice(0, OWNED_HOMES_MAX).flatMap((n) => readName(n) ?? []) : [];
+  const [hunger, events] = [asObject(ownValue(o, 'hunger')), readLivingEvents(ownValue(o, 'events'))];
+  const saves = ownValue(hunger, 'saves');
   const out: Living = {
     ...(lifeName ? { lifestyle: { name: lifeName, ...readMonth(ownValue(life, 'paid_through')), ...(next && next !== lifeName ? { next } : {}) } } : {}),
     ...(homeName && tenure ? { home: { name: homeName, tenure, ...readMonth(ownValue(home, 'paid_through')) } } : {}),
     ...(owned.length > 0 ? { owned } : {}),
     ...(ownValue(o, 'left_corporation') === true ? { left_corporation: true as const } : {}),
+    ...(ownValue(o, 'pay_first') === 'rent' ? { pay_first: 'rent' as const } : {}),
+    ...(typeof saves === 'number' && Number.isInteger(saves) && saves > 0 && saves <= HUNGER_SAVES_MAX
+      ? { hunger: { saves, ...(ownValue(hunger, 'failed') === true ? { failed: true as const } : {}) } } : {}),
+    ...(events.length > 0 ? { events } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -176,10 +191,11 @@ export function monthlyRent(home: CharacterHome, rows: readonly EconomyRow[]): n
 }
 
 /** As the GM reads it: the tier that is paid for now, with what it covers, and the home. */
-export function livingForGM(raw: unknown, rows: readonly EconomyRow[]): Record<string, unknown> | undefined {
+export function livingForGM(raw: unknown, rows: readonly EconomyRow[], since?: string): Record<string, unknown> | undefined {
   const living = readLiving(raw);
   if (!living) return undefined;
-  const { lifestyle, home, owned, left_corporation } = living;
+  const { lifestyle, home, owned, left_corporation, hunger } = living;
+  const events = (living.events ?? []).filter((e) => since === undefined || Date.parse(e.at) > Date.parse(since));
   const row = lifestyle && lifestyleRow(rows, lifestyle.name);
   const rent = home && monthlyRent(home, rows);
   return {
@@ -187,5 +203,7 @@ export function livingForGM(raw: unknown, rows: readonly EconomyRow[]): Record<s
     ...(home ? { home: { name: home.name, tenure: home.tenure, ...(typeof rent === 'number' ? { monthly_rent: rent } : {}) } } : {}),
     ...(owned ? { owns_but_does_not_live_in: owned } : {}),
     ...(left_corporation ? { without_corporation: true } : {}),
+    ...(hunger ? { starving: hunger.failed ? 'died of it' : true } : {}),
+    ...(events.length > 0 ? { just_happened: events.map((e) => ({ date: e.date, what: livingEventText(e) })) } : {}),
   };
 }

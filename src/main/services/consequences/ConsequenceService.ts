@@ -13,7 +13,28 @@ import type {
   ConsequenceStatus,
   ConsequenceState,
 } from '../../../shared/types/consequence.js';
+import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
+import { dateOf, isGameDate } from '../../../shared/rules/calendar.js';
 import { getDataDir } from '../../utils/dataDir.js';
+
+/** #618: whether the in-game day of a consequence has come. */
+export function dayHasCome(c: Consequence, date: string): boolean {
+  const t = c.trigger_type === 'time_based' ? c.time_trigger : undefined;
+  return t?.type === 'in_game_time' && isGameDate(t.trigger_time) && t.trigger_time <= date;
+}
+
+/** The schema's limit: the oldest make room, so that a full history never stops time. */
+const HISTORY_MAX = 500;
+
+/** #618: moves every consequence whose in-game day has come to the triggered ones; `state` is mutated. */
+export function triggerByDate(state: WorldState, date: string): void {
+  const all = state.consequence_state;
+  const due = all?.active.filter((c) => dayHasCome(c, date)) ?? [];
+  if (!all || due.length === 0) return;
+  const at = new Date().toISOString();
+  all.active = all.active.filter((c) => !due.includes(c));
+  all.triggered_history = [...all.triggered_history, ...due.map((c) => ({ ...c, status: 'triggered' as const, triggered_at: at }))].slice(-HISTORY_MAX);
+}
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -161,6 +182,9 @@ export class ConsequenceService {
       }
     }
 
+    const when = consequence.time_trigger;
+    if (when?.type === 'in_game_time' && !isGameDate(when.trigger_time)) throw new ValidationError('trigger_time must be an in-game day (YYYY-MM-DD)'); // #618
+
     const wsPath = this.getWorldStatePath(campaignId);
 
     let scheduled: Consequence | undefined;
@@ -304,6 +328,15 @@ export class ConsequenceService {
     return firedConsequence!;
   }
 
+  /** #618: what came due by date since the GM last spoke (undefined: nothing), the newest 10. */
+  async triggeredForGM(campaignId: string, since: string | undefined): Promise<{ name: string; description: string; effects: string[] }[] | undefined> {
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    const text = (s: string, max: number): string => capCodePoints(stripInvisible(s), max);
+    const now = (state.consequence_state?.triggered_history ?? []).filter((c) => c.status === 'triggered' && c.time_trigger?.type === 'in_game_time'
+      && c.triggered_at !== undefined && (since === undefined || Date.parse(c.triggered_at) > Date.parse(since)));
+    return now.length > 0 ? now.slice(-10).map((c) => ({ name: text(c.name, 200), description: text(c.description, 1000), effects: c.effects.slice(0, 10).map((e) => text(String(e), 200)) })) : undefined;
+  }
+
   async getActiveConsequences(campaignId: string): Promise<Consequence[]> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -355,6 +388,8 @@ export class ConsequenceService {
     await this.validateCampaign(campaignId);
 
     const fired: Consequence[] = [];
+
+    fired.push(...(await this.getActiveConsequences(campaignId)).filter((c) => dayHasCome(c, dateOf(this.campaignManager.gameTime(campaignId))))); // #618
 
     // Evaluate time-based triggers if session provided
     if (currentSession !== undefined) {

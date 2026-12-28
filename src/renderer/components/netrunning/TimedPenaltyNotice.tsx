@@ -4,7 +4,7 @@ import { useCombatStore } from '@/state/combatStore'
 import { timePassed } from '@/lib/campaignCharacter'
 import { timedPenaltyLines } from '@shared/combat/timedPenalties'
 
-/** STATs a Liche or a Scorpion lowered (#570): what and by whom, and the way to end it. The app has no clock. */
+/** STATs a Liche or a Scorpion lowered (#570): what and by whom, and the way to end it. It ends with the next hour that passes. */
 export function TimedPenaltyNotice({ campaignId }: { campaignId: string }) {
   const penalties = useCombatStore((s) => s.status?.timed_penalties)
   const [busy, setBusy] = useState(false)

@@ -217,6 +217,9 @@ export class DatabaseService {
     if (currentVersion < 59) {
       this.migrateToV59();
     }
+    if (currentVersion < 60) {
+      this.migrateToV60();
+    }
   }
 
   private migrateToV14(): void {
@@ -1761,6 +1764,15 @@ export class DatabaseService {
         this.db.exec('ALTER TABLE npcs ADD COLUMN role_ability_rank INTEGER CHECK(role_ability_rank IS NULL OR role_ability_rank BETWEEN 1 AND 10)');
       }
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(59);
+    })();
+  }
+
+  /** #618: the in-game moment of a campaign (`YYYY-MM-DDTHH`, `shared/rules/calendar.ts`); NULL = the start of the game. */
+  private migrateToV60(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'game_time')) this.db.exec('ALTER TABLE campaigns ADD COLUMN game_time TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(60);
     })();
   }
 

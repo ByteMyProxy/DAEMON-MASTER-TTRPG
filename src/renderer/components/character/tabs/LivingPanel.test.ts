@@ -84,4 +84,22 @@ describe('LivingPanel', () => {
     await press('Left the Corporation');
     expect(put).toHaveBeenCalledWith('/api/inventory/c1/corporation', { member: false });
   });
+
+  it('says what is due and what comes of it, pays it, and lets the player choose what is paid first (#618)', async () => {
+    const post = apiClient.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockResolvedValue({ balance: 5 });
+    const living = { lifestyle: { name: RATIONS, paid_through: '2045-01' }, home: { name: '[EXAMPLE] Shed', tenure: 'rented', paid_through: '2045-01' }, events: [{ date: '2045-02-01', kind: 'unpaid', what: 'rent', name: '[EXAMPLE] Shed', eb: 660, at: '2026-01-01T00:00:00Z' }] };
+    await render({ character: sheet(living), characterId: 'c1', gameDate: '2045-02-01', onSaved: saved });
+    const alert = box.querySelector('[role=alert]')!;
+    expect(alert.textContent).toContain('Unpaid rent means eviction tomorrow. After a week');
+    expect([...alert.querySelectorAll('button')].map((b) => b.textContent)).toEqual([`Pay ${RATIONS}, 70 eb`, 'Pay the rent, 660 eb']);
+    await act(async () => { alert.querySelectorAll('button')[1].click(); });
+    expect(post).toHaveBeenCalledWith('/api/inventory/c1/pay-bill', { what: 'rent' });
+    expect(box.textContent).toContain('Lifestyle for this month');
+    expect(box.querySelector('ul')!.textContent).toContain('Rent ([EXAMPLE] Shed) not paid');
+    await act(async () => { const s = box.querySelectorAll('select')[1]; s.value = 'rent'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(put).toHaveBeenCalledWith('/api/inventory/c1/pay-first', { what: 'rent' });
+    await render({ character: sheet(living), characterId: 'c1', onSaved: saved }); // a library character
+    expect([box.querySelector('[role=alert]'), box.textContent!.includes('pay first')]).toEqual([null, false]);
+  });
 });

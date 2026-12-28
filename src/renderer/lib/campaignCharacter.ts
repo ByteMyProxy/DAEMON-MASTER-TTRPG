@@ -20,6 +20,8 @@ export interface CampaignCharacter {
   skillChips: SkillChipView[];
   /** What their working cyberoptics add to attacks (#551). */
   attackBonuses: AttackBonusView[];
+  /** The in-game day of the campaign (#618), `YYYY-MM-DD`. */
+  gameDate: string | null;
 }
 
 /** After a change of the campaign's character that did not go through its open sheet; an open sheet of it is read again too. */
@@ -50,13 +52,13 @@ export function readCampaignCharacter(campaignId: string): Promise<CampaignChara
 }
 
 async function readNow(campaignId: string): Promise<CampaignCharacter> {
-  const a = await apiClient.get<{ character?: CyberpunkCharacter | null; campaign_character_id?: string | null; source_character_id?: string | null; skill_bonuses?: SkillBonusView[]; skill_chips?: SkillChipView[]; attack_bonuses?: AttackBonusView[] } | undefined>(
+  const a = await apiClient.get<{ character?: CyberpunkCharacter | null; campaign_character_id?: string | null; source_character_id?: string | null; skill_bonuses?: SkillBonusView[]; skill_chips?: SkillChipView[]; attack_bonuses?: AttackBonusView[]; game_date?: string } | undefined>(
     `/api/game/character/${encodeURIComponent(campaignId)}`,
   );
   const campaignCharacterId = a?.campaign_character_id ?? null;
   return {
     character: a?.character ?? null, campaignCharacterId, characterId: campaignCharacterId ?? a?.source_character_id ?? null,
-    skillBonuses: a?.skill_bonuses ?? [], skillChips: a?.skill_chips ?? [], attackBonuses: a?.attack_bonuses ?? [],
+    skillBonuses: a?.skill_bonuses ?? [], skillChips: a?.skill_chips ?? [], attackBonuses: a?.attack_bonuses ?? [], gameDate: a?.game_date ?? null,
   };
 }
 
