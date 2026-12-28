@@ -12,6 +12,8 @@ import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
 import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
+import type { BillKind } from '../../shared/rules/livingEvents.js';
+import { BILL_ERRORS } from '../../shared/rules/settlement.js';
 import { LIVING_ERRORS, type HomeAct } from '../../shared/rules/living.js';
 import {
   validateCheckout,
@@ -29,7 +31,7 @@ import {
   validateHeldItem, validateReload,
   validateBodysculpt,
   validateHumanityTherapy,
-  validateLifestyle, validateHome, validateCorporation,
+  validateLifestyle, validateHome, validateBill, validateCorporation,
   validateCyberwareDestroy,
   validateCyberwareMedicalGrade,
   formatInventoryValidationErrors,
@@ -115,6 +117,30 @@ router.put('/:characterId/corporation', async (req: Request, res: Response, next
     const living = svc.livingService.setCorporation(req.params.characterId, (req.body as { member: boolean }).member);
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
     res.json({ living });
+  } catch (error) { next(error); }
+});
+
+// PUT /api/inventory/:characterId/pay-first - which monthly bill is paid first when the money does not cover both (#618, Core PDF p.378)
+router.put('/:characterId/pay-first', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateBill(req.body)) throw new ValidationError(LIVING_ERRORS.PAY_FIRST);
+    const svc = (req as ServiceRequest).services;
+    const living = svc.livingService.setPayFirst(req.params.characterId, (req.body as { what: BillKind }).what);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json({ living });
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/pay-bill - pays the rent or the Lifestyle of this month late (#618)
+router.post('/:characterId/pay-bill', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateBill(req.body)) throw new ValidationError(BILL_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const done = svc.livingService.payLate(req.params.characterId, (req.body as { what: BillKind }).what);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json(done);
   } catch (error) { next(error); }
 });
 

@@ -5,6 +5,9 @@ import {
   LIVING_ERRORS, housingRow, housingRows, lifestyleRow, lifestyleRows, moveHome, readLiving, withCorporation, withLifestyle,
   type HomeAct, type Living, type Resident,
 } from '../../../shared/rules/living.js';
+import { CLOCK_ERRORS, dateOf, daysBegun, monthOf, readGameTime } from '../../../shared/rules/calendar.js';
+import type { BillKind, LivingEvent } from '../../../shared/rules/livingEvents.js';
+import { BILL_ERRORS, dueBills, firstStop, payLate, settleDays, undated, type Bill, type DeathSaveRoll } from '../../../shared/rules/settlement.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 
@@ -42,6 +45,63 @@ export class LivingService {
       if (who.role !== 'Exec') throw new ConflictError(LIVING_ERRORS.NOT_EXEC);
       return withCorporation(living, member);
     });
+  }
+
+  /** #618: what a player whose money does not cover both bills wants paid first. */
+  setPayFirst(characterId: string, first: BillKind): Living {
+    return this.change(characterId, (living) => {
+      const { pay_first: _was, ...rest } = living ?? {};
+      return first === 'rent' ? { ...rest, pay_first: 'rent' } : rest;
+    });
+  }
+
+  /** #618: pays the month under way late. */
+  payLate(characterId: string, what: BillKind): { living: Living; balance: number } {
+    const db = this.db.getDatabase();
+    return db.transaction(() => {
+      const row = db.prepare('SELECT g.game_time FROM characters c JOIN campaigns g ON g.id = c.campaign_id WHERE c.id = ?').get(characterId) as { game_time: string | null } | undefined;
+      if (!row) throw new ConflictError(BILL_ERRORS.NO_CAMPAIGN);
+      const living = this.change(characterId, (now) => {
+        const done = payLate(now, what, dateOf(readGameTime(row.game_time)), this.inventoryService.economy(), new Date().toISOString());
+        if (typeof done === 'string') throw new ConflictError(done);
+        this.charge(characterId, done.bill, done.eb, dateOf(readGameTime(row.game_time)));
+        return done.living;
+      });
+      return { living, balance: this.inventoryService.getBalance(characterId) };
+    })();
+  }
+
+  /** #618: the days that begin between two moments: bills, evictions, Death Saves. Inside the caller's transaction. */
+  passDays(characterId: string, from: string, to: string, save: (rolls: number) => DeathSaveRoll | null): { changed: boolean; events: LivingEvent[] } {
+    const start = this.read(characterId);
+    if (!start || daysBegun(from, to).length === 0) return { changed: false, events: [] };
+    const { living, charges, events } = settleDays(start, from, to, this.inventoryService.getBalance(characterId), this.inventoryService.economy(), save, new Date().toISOString());
+    for (const { bill, eb, date } of charges) this.charge(characterId, bill, eb, date);
+    this.change(characterId, () => living);
+    return { changed: true, events };
+  }
+
+  /** #618: the first day in these hours the player has to do something about. */
+  firstStop(characterId: string, from: string, to: string): string | undefined {
+    const living = this.read(characterId);
+    return living && firstStop(living, from, to, this.inventoryService.getBalance(characterId), this.inventoryService.economy());
+  }
+
+  /** #618: the date is about to be corrected: what is paid stays paid. */
+  redate(characterId: string, date: string): void {
+    const living = this.read(characterId);
+    if (!living) return;
+    if (dueBills(living, monthOf(date), this.inventoryService.economy()).some((b) => b.eb !== null)) throw new ConflictError(CLOCK_ERRORS.UNPAID);
+    this.change(characterId, () => undated(living));
+  }
+
+  private charge(characterId: string, bill: Bill, eb: number, date: string): void {
+    this.inventoryService.adjustBalance(characterId, -eb, `${bill.what === 'rent' ? 'Rent' : 'Lifestyle'} for ${monthOf(date)}: ${bill.name}`, 'purchase');
+  }
+
+  private read(characterId: string): Living | undefined {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+    return readLiving(parseJsonObject(row?.data)?.living);
   }
 
   /** One transaction: `act` reads the stored record and gives the new one; what it throws leaves everything as it was. */

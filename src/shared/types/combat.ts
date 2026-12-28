@@ -1,3 +1,4 @@
+import type { LivingEvent } from '../rules/livingEvents.js';
 import type { Rof, TurnAction } from '../combat/attackAction.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
@@ -505,11 +506,18 @@ export interface RestResult {
   armor_recovered?: ArmorSpChange[];
   /** Repairs that got done during the day (#495). */
   repairs?: RepairDone[];
+  /** #618: what the new days brought. */
+  living?: LivingEvent[];
 }
 
 /** `POST /api/game/pass-time` (#567). */
 export interface PassTimeResult {
+  /** Fewer than asked for when time stopped on the day a bill could not be paid (#618, `stopped`). */
   hours: number;
+  stopped?: true;
+  /** The in-game date now, and what the new days brought (#618). */
+  date: string;
+  living: LivingEvent[];
   /** Programs and hardware whose install or removal got done. */
   deck_jobs: { name: string; kind: 'install' | 'uninstall' }[];
   repairs: RepairDone[];
@@ -554,6 +562,8 @@ export interface RepairDone {
 }
 
 export interface CombatStatus {
+  /** #618: the in-game date. */
+  game_date: string;
   hp: { current: number; max: number };
   /** #569: a burning cyberdeck hurts at the end of each Turn, jacked in or not, until a Meat Action puts it out. */
   on_fire: boolean;

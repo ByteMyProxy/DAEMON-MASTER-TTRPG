@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ApiError, apiClient } from '@/lib/api';
-import { homeChoices, livingLines } from '@/lib/livingText';
+import { dueNow, eventLines, homeChoices, livingLines } from '@/lib/livingText';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { Button } from '@/components/ui/button';
@@ -8,17 +8,20 @@ import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { useGmControlledSheet } from '../GmControl';
 import { getEconomy } from '@shared/data/GameDataLoader';
 import { lifestyleRow, lifestyleRows, readLiving, type HomeAct } from '@shared/rules/living';
+import type { BillKind } from '@shared/rules/livingEvents';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 interface LivingPanelProps {
   character: CyberpunkCharacter;
   characterId?: string;
+  /** #618: the in-game day; null outside a campaign, where nothing falls due. */
+  gameDate?: string | null;
   /** Absent = read-only. */
   onSaved?: () => void | Promise<void>;
 }
 
 /** The home and the Lifestyle with what they cost each month (#616), and moving (#617, Core PDF p.154, p.378-381). */
-export function LivingPanel({ character, characterId, onSaved }: LivingPanelProps) {
+export function LivingPanel({ character, characterId, gameDate = null, onSaved }: LivingPanelProps) {
   const snapshot = useCatalogStore((s) => s.snapshotVersion);
   const rows = useMemo(() => getEconomy(), [snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
   const gmControlled = useGmControlledSheet(); // #557
@@ -32,6 +35,8 @@ export function LivingPanel({ character, characterId, onSaved }: LivingPanelProp
   const [picked, setPicked] = useState('');
   const home = homes.find((h) => h.name === picked);
   const off = busy || gmControlled;
+  const due = dueNow(living, gameDate, rows);
+  const events = eventLines(living?.events ?? []).reverse().slice(0, 5);
 
   async function send(request: (id: string) => Promise<unknown>, failed: string) {
     if (!characterId) return;
@@ -53,6 +58,11 @@ export function LivingPanel({ character, characterId, onSaved }: LivingPanelProp
     if (characterId) useInventoryStore.getState().noteBalance(characterId, balance);
     setPicked('');
   }, 'Could not move');
+  const pay = (what: BillKind) => send(async (id) => {
+    const { balance } = await apiClient.post<{ balance: number }>(`/api/inventory/${id}/pay-bill`, { what });
+    if (characterId) useInventoryStore.getState().noteBalance(characterId, balance);
+  }, 'Could not pay');
+  const payFirst = (what: BillKind) => send((id) => apiClient.put(`/api/inventory/${id}/pay-first`, { what }), 'Could not change what is paid first');
   const setMember = (member: boolean) => send((id) => apiClient.put(`/api/inventory/${id}/corporation`, { member }), 'Could not change the Corporation');
 
   return (
@@ -68,11 +78,25 @@ export function LivingPanel({ character, characterId, onSaved }: LivingPanelProp
             </div>
           ))}
         </dl>
+        {due && (
+          <div role="alert" className="border border-danger/50 px-2 py-2 space-y-2">
+            <p className="text-xs text-danger">{due.text}</p>
+            {characterId && onSaved && due.bills.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {due.bills.map((b) => (
+                  <Button key={b.what} size="sm" variant="outline" disabled={busy || b.eb === null} onClick={() => void pay(b.what)} className="h-7 px-3 text-xs rounded-none">
+                    {`Pay ${b.what === 'rent' ? 'the rent' : b.name}${b.eb === null ? ' (cost not in catalog)' : `, ${b.eb.toLocaleString()} eb`}`}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {characterId && onSaved && (tiers.length === 0
           ? <p className="text-xs text-[#5a8a9a]">The Lifestyle table is not in the catalog. Import the Core Rulebook to choose one.</p>
           : (
             <label className="block text-xs text-[#5a8a9a] space-y-1">
-              <span>{living?.lifestyle ? 'Lifestyle from next month' : 'Lifestyle'}</span>
+              <span>{due?.bills.some((b) => b.what === 'lifestyle') ? 'Lifestyle for this month' : living?.lifestyle ? 'Lifestyle from next month' : 'Lifestyle'}</span>
               <select
                 className="w-full border border-border bg-surface px-3 py-2 text-sm text-text"
                 value={listed?.name ?? ''}
@@ -84,6 +108,20 @@ export function LivingPanel({ character, characterId, onSaved }: LivingPanelProp
               </select>
             </label>
           ))}
+        {characterId && onSaved && gameDate !== null && living?.home?.tenure === 'rented' && (
+          <label className="block text-xs text-[#5a8a9a] space-y-1">
+            <span>If the money does not cover both on the 1st, pay first</span>
+            <select
+              className="w-full border border-border bg-surface px-3 py-2 text-sm text-text"
+              value={living.pay_first ?? 'lifestyle'}
+              disabled={busy}
+              onChange={(e) => void payFirst(e.target.value as BillKind)}
+            >
+              <option value="lifestyle">The Lifestyle (better evicted than starved)</option>
+              <option value="rent">The rent</option>
+            </select>
+          </label>
+        )}
         {characterId && onSaved && homes.length > 0 && (
           <div className="space-y-2">
             <label className="block text-xs text-[#5a8a9a] space-y-1">
@@ -112,6 +150,11 @@ export function LivingPanel({ character, characterId, onSaved }: LivingPanelProp
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void setMember(living?.left_corporation === true)} className="h-7 px-3 text-xs rounded-none">
             {living?.left_corporation ? 'Joined a Corporation' : 'Left the Corporation'}
           </Button>
+        )}
+        {events.length > 0 && (
+          <ul aria-label="What the months brought" className="text-xs text-[#5a8a9a] space-y-0.5">
+            {events.map((line, i) => <li key={`${i}-${line}`} className="break-words">{line}</li>)}
+          </ul>
         )}
         {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       </div>

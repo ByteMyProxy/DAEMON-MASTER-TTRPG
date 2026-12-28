@@ -24,6 +24,8 @@ import { npcRoleForGM } from '../../shared/data/npcRole.js';
 import { roleAbilityName } from '../../shared/types/character.js';
 import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
+import { dateOf, dateText } from '../../shared/rules/calendar.js';
+import { unpaidForGM } from '../../shared/rules/settlement.js';
 import { livingForGM } from '../../shared/rules/living.js';
 import { patronForGM } from '../../shared/data/patron.js';
 import { accessRangeM } from '../../shared/netrunning/hardware.js';
@@ -538,6 +540,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
+      date: dateText(dateOf(svc.campaignManager.gameTime(campaignId))), // #618
+      consequences_now: await svc.consequenceService.triggeredForGM(campaignId, lastSpoke).catch(() => undefined),
       // #479: role_ability_name is always set last, so a stored value never reaches the GM (undefined: no key)
       character: character && {
         ...character,
@@ -563,7 +567,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         // #557: how far the cyberpsychosis has gone, and who plays the character (undefined: no key)
         gm_controlled: undefined,
         // #616: the paid Lifestyle and the home, with what the catalog says about them (undefined: no key)
-        living: livingForGM(character.living, svc.gameDataService.getEconomy()),
+        living: livingForGM(character.living, svc.gameDataService.getEconomy(), lastSpoke),
+        unpaid_this_month: unpaidForGM(character.living, dateOf(svc.campaignManager.gameTime(campaignId)), svc.gameDataService.getEconomy()), // #618
         cyberpsychosis: cyberpsychosisForGM(character, inventoryCharId !== null),
         // #548: what the character's Speedware does now (undefined: no key)
         speedware: speedware ?? undefined,

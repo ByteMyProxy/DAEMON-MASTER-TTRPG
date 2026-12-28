@@ -1,5 +1,9 @@
 /** Texts of the home and the Lifestyle (#616). Pure. */
 import { corporateHomes, housingRows, lifestyleRow, monthlyRent, moveHome, LIVING_ERRORS, type HomeAct, type Living, type Resident } from '@shared/rules/living';
+import { dateText, monthOf } from '@shared/rules/calendar';
+import { livingEventText, type LivingEvent } from '@shared/rules/livingEvents';
+import { dueBills, type Bill } from '@shared/rules/settlement';
+import type { PassTimeResult } from '@shared/types/combat';
 import type { EconomyRow } from '@shared/types/gamedata';
 
 export interface LivingLine { label: string; value: string; detail?: string }
@@ -34,4 +38,25 @@ export function homeChoices(living: Living | undefined, who: Resident, rows: rea
         : row.corporate && corporateHomes(living, who, rows).length === 0 ? 'Only a Corporation gives this home' : 'Not offered at this rank';
     return { name: row.name, choices, ...(why ? { why } : {}) };
   });
+}
+
+/** #618: what new days brought, a sentence each; repeats of the same day keep their date. */
+export const eventLines = (events: readonly LivingEvent[]): string[] => events.map((e) => `${dateText(e.date)}: ${livingEventText(e)}`);
+
+/** #618: the answer of `pass-time`. */
+export function passedText(done: Pick<PassTimeResult, 'date' | 'living' | 'stopped'>): string {
+  return [`It is ${dateText(done.date)}.`, ...(done.living ?? []).map(livingEventText), ...(done.stopped ? ['Time stopped here, so that you can do something about it.'] : [])].join(' ');
+}
+
+/** #618: what is due and what comes of it, null when nothing is. */
+export function dueNow(living: Living | undefined, date: string | null, rows: readonly EconomyRow[]): { bills: Bill[]; text: string } | null {
+  if (living?.hunger?.failed) return { bills: [], text: 'The character starved to death.' };
+  const bills = date === null ? [] : dueBills(living, monthOf(date), rows);
+  if (bills.length === 0) return null;
+  const text = ['Not paid this month.',
+    ...(bills.some((b) => b.what === 'rent') ? ['Unpaid rent means eviction tomorrow.'] : []),
+    ...(bills.some((b) => b.what === 'lifestyle')
+      ? [living?.hunger ? 'Every day begins with a Death Save until the Lifestyle is paid.' : 'After a week without a paid Lifestyle every day begins with a Death Save. A cheaper one can be chosen below.'] : []),
+  ].join(' ');
+  return { bills, text };
 }

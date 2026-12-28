@@ -1632,9 +1632,9 @@ export class InventoryService {
   /**
    * Therapy (#556, Core PDF p.230-231). Every refusal is thrown here; the returned function pays, lets a Medtech roll, and gives
    * back Humanity or ends the addiction. A failed check keeps the money: the materials are gone. Synchronous: call it in the
-   * same tick; what happens in the week between goes there (`CombatService.therapy`).
+   * same tick; `week` is what happens between paying and the roll (`CombatService.therapy`).
    */
-  prepareTherapy(characterId: string, order: TherapyOrder): () => TherapyResult {
+  prepareTherapy(characterId: string, order: TherapyOrder): (week?: () => void) => TherapyResult {
     const row = therapyRow(this.gameDataService.getMedicalServices(), order.kind);
     if (!row) throw new ConflictError(THERAPY_ERRORS.NO_TABLE);
     const problem = therapyOrderProblem(order);
@@ -1654,8 +1654,10 @@ export class InventoryService {
     const price = therapyPrice(row, order.by);
     if (this.getBalanceForUpdate(characterId) < price) throw new ValidationError(THERAPY_ERRORS.FUNDS);
 
-    return () => this.db.getDatabase().transaction((): TherapyResult => {
-      const balance = this.adjustBalance(characterId, -price, `Therapy (${THERAPY_LABELS[order.kind]})`);
+    return (week) => this.db.getDatabase().transaction((): TherapyResult => {
+      this.adjustBalance(characterId, -price, `Therapy (${THERAPY_LABELS[order.kind]})`);
+      week?.();
+      const balance = this.getBalanceForUpdate(characterId);
       const check = order.by === 'clinic' ? null : { ...resolveSkillRoll(order.tech!, order.skill_level!, [], row.dv, this.rng), stat_name: 'TECH' as const, dv: row.dv };
       const success = check === null || check.success === true;
       const result: TherapyResult = { kind: order.kind, by: order.by, price, balance, check, success, hours: 0 };

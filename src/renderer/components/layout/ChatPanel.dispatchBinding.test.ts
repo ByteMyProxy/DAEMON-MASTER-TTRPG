@@ -209,6 +209,20 @@ describe('ChatPanel GM items (#498)', () => {
   });
 });
 
+describe('ChatPanel GM days (#618)', () => {
+  it.each([[3, 1], [0, 0], [32, 0], [1.5, 0]])('time.days %s passes time %i times, however often it is written', async (delta, times) => {
+    const day = { field: 'time.days', delta };
+    const writes = await run({ mode: 'success', gmText: `[EXAMPLE] Later.\n${fence({ state_mutations: [day, day] })}`, browse: false, characters: { [A]: CHAR_A }, storeHolds: A });
+    expect(writes).toEqual(Array(times).fill('POST /api/game/pass-time'));
+  });
+
+  it('the money of the same message is taken first, wherever it stands', async () => {
+    const gmText = `[EXAMPLE] Payday.\n${fence({ state_mutations: [{ field: 'time.days', delta: 3 }, { field: 'character.money', delta: 50 }, { field: 'inventory.balance', delta: 7 }] })}`;
+    const writes = await run({ mode: 'success', gmText, browse: false, characters: { [A]: CHAR_A }, storeHolds: A });
+    expect(writes).toEqual([`PATCH /api/inventory/${CHAR_A}/balance`, `PATCH /api/inventory/${CHAR_A}/balance`, 'POST /api/game/pass-time']);
+  });
+});
+
 describe('ChatPanel GM NPC mentions (epic #675 final review)', () => {
   it('an NPC named in one campaign is still created when another campaign names it, and once per campaign', async () => {
     const gmText = `[EXAMPLE] A fixer waves.\n<!--NPC_MENTION\n${JSON.stringify({ name: '[EXAMPLE] Rook' })}\nNPC_MENTION-->`;

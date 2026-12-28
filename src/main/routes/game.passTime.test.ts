@@ -50,7 +50,7 @@ describe('installing and passing hours', () => {
     const res = await s.call('install', { deckId: s.deck });
     expect(res.status).toBe(200);
     expect(job(res.body.items, s.wall)).toBe('install');
-    expect((await pass(s.id, 1)).body).toEqual({ hours: 1, deck_jobs: [{ name: SYN_PROGRAM_DEFENDER.name, kind: 'install' }], repairs: [], reverted: [] });
+    expect((await pass(s.id, 1)).body).toMatchObject({ hours: 1, deck_jobs: [{ name: SYN_PROGRAM_DEFENDER.name, kind: 'install' }], repairs: [], reverted: [] });
     expect(job((await s.call('uninstall')).body.items, s.wall)).toBe('uninstall');
     expect((await pass(s.id, 24)).body.deck_jobs).toEqual([{ name: SYN_PROGRAM_DEFENDER.name, kind: 'uninstall' }]);
   });

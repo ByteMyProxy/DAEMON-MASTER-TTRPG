@@ -14,6 +14,7 @@ import { readLifepath, withoutRoleTables } from '../../../shared/data/lifepath.j
 import { nativeLanguageSkill } from '../../../shared/data/culturalOrigin.js';
 import { copyRecovery } from '../../../shared/rules/therapy.js';
 import { copyLiving, followRank, readLiving, startingLiving } from '../../../shared/rules/living.js';
+import { withoutMonths } from '../../../shared/rules/settlement.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
@@ -108,6 +109,8 @@ export class CharacterManager {
     if (seedMoney === 'catalog') input.data.living = startingLiving(input.data.role, this.inventoryService.economy());
     if (!input.data.living) delete input.data.living;
     copyLiving(input.data, input.data, false);
+    input.data.living = withoutMonths(input.data).living; // #618: a library character has no calendar
+    if (!input.data.living) delete input.data.living;
     fillLuck(input.data); // #488: a new character, or an exported copy, starts with full Luck
 
     const origin = input.origin || null;

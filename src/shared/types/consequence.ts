@@ -9,6 +9,7 @@ export interface TriggerCondition {
 export interface TimeTrigger {
   type: 'sessions_delay' | 'in_game_time';
   delay_sessions?: number;
+  /** `in_game_time` (#618): the in-game day, `YYYY-MM-DD`. */
   trigger_time?: string;
 }
 

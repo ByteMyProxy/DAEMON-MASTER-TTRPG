@@ -19,6 +19,7 @@ import { THERAPY_ERRORS, THERAPY_LABELS, therapyPrice, type TherapyBy } from '@s
 import { SCULPT_LABELS, sculptPrice, type SculptBy } from '@shared/rules/bodysculpt';
 import { SURGERY_HOURS, type SurgeryMethod } from '@shared/rules/surgery';
 import type { InstallServiceRow, SculptServiceRow, TherapyServiceRow } from '@shared/types/gamedata';
+import { livingEventText, type LivingEvent } from '@shared/rules/livingEvents';
 import type { HarvestResult, HlInstallSummary, HlRollResult, InstallResult, SculptResult, TherapyResult } from '@shared/types/humanity';
 import { ownValue, parseJsonObject } from '@shared/utils/rawObject';
 
@@ -157,6 +158,8 @@ export function surgeryOfferLine(row: InstallServiceRow, method: SurgeryMethod, 
   return `${how}${inCampaign ? `. ${SURGERY_HOURS} hours pass` : ''}.`;
 }
 
+/** #618: a bill, an eviction or a Death Save in those hours. */
+const broughtText = (events: readonly LivingEvent[] | undefined): string[] => (events ?? []).map(livingEventText);
 const hoursText = (hours: number): string[] => (hours > 0 ? [`${hours} hours passed.`] : []);
 
 /** An install with its surgery, if it took one (#558). */
@@ -165,14 +168,14 @@ export function installAnswerLine(name: string, r: InstallResult): string {
   if (r.surgery?.check) parts.push(`The surgeon rolled ${r.surgery.check.total} against DV${r.surgery.check.dv}.`);
   if (r.surgery && r.surgery.price > 0) parts.push(`Paid ${eb(r.surgery.price)}.`);
   parts.push(r.humanity ? installResultLine(r.humanity) : `The surgery failed: ${name} is destroyed and not installed. No Humanity Loss.`);
-  return [...parts, ...hoursText(r.hours)].join(' ');
+  return [...parts, ...hoursText(r.hours), ...broughtText(r.living)].join(' ');
 }
 
 export function harvestResultLine(r: HarvestResult): string {
   return [
     ...(r.check ? [`The surgeon rolled ${r.check.total} against DV${r.check.dv}.`] : []),
     r.success ? `${r.cyberware} is yours.` : `${r.cyberware} was destroyed on the way out.`,
-    ...hoursText(r.hours),
+    ...hoursText(r.hours), ...broughtText(r.living),
   ].join(' ');
 }
 
@@ -181,7 +184,7 @@ export function sculptResultLine(s: SculptResult): string {
   if (s.check) parts.push(`the Medtech rolled ${s.check.total} against DV${s.check.dv}.`);
   parts.push(s.success ? `done: ${s.change}.` : 'It failed: the materials are lost and nothing changed.');
   if (s.humanity) parts.push(`Humanity Loss ${s.humanity.dice.join(' + ')} = ${s.humanity.rolled}. Humanity ${s.humanity.before} -> ${s.humanity.after}.`);
-  if (s.hours > 0) parts.push(`${s.hours} hours passed.`);
+  parts.push(...hoursText(s.hours), ...broughtText(s.living));
   return parts.join(' ');
 }
 
@@ -200,7 +203,7 @@ export function therapyResultLine(t: TherapyResult): string {
     parts.push(`rolled ${h.dice.join(' + ')} = ${h.rolled}, restored ${h.restored}. Humanity ${h.before} -> ${h.after} (maximum ${h.max}).`);
   }
   if (t.addiction !== undefined) parts.push(`free of ${t.addiction}. For a year every roll against its Secondary Effect fails.`);
-  if (t.hours > 0) parts.push('A week passed.');
+  if (t.hours > 0) parts.push('A week passed.', ...broughtText(t.living));
   parts.push(`Balance ${eb(t.balance)}.`);
   return parts.join(' ');
 }

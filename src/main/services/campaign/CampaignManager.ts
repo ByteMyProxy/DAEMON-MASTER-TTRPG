@@ -8,6 +8,8 @@ import fs from 'fs/promises';
 import { DatabaseService } from '../database/sqlite.js';
 import { writeJsonAtomic, validatePath, readJson, updateJson } from '../../utils/json.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { readGameTime } from '../../../shared/rules/calendar.js';
+import { withoutMonths } from '../../../shared/rules/settlement.js';
 import type { Campaign, CreateCampaignInput, CampaignMetadata } from '../../../shared/types/campaign.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
@@ -271,7 +273,19 @@ export class CampaignManager {
     return row?.id ?? null;
   }
 
-  async assignCharacter(campaignId: string, character: CyberpunkCharacter, libraryCharacterId?: string): Promise<void> {
+  /** The in-game moment (#618, `shared/rules/calendar.ts`). */
+  gameTime(campaignId: string): string {
+    const row = this.db.getDatabase().prepare('SELECT game_time FROM campaigns WHERE id = ?').get(campaignId) as { game_time: string | null } | undefined;
+    return readGameTime(row?.game_time);
+  }
+
+  /** Inside the caller's transaction. */
+  setGameTime(campaignId: string, time: string): void {
+    this.db.getDatabase().prepare('UPDATE campaigns SET game_time = ? WHERE id = ?').run(time, campaignId);
+  }
+
+  async assignCharacter(campaignId: string, given: CyberpunkCharacter, libraryCharacterId?: string): Promise<void> {
+    const character = withoutMonths(given); // #618
     const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
 
     // SECURITY FIX #3: Prevent path traversal attacks

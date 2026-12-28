@@ -30,6 +30,7 @@ import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
 import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
 import { formatInventoryValidationErrors, validateHarvest } from '../../shared/schemas/inventory.js';
+import { CLOCK_ERRORS, dateOf, isGameDate } from '../../shared/rules/calendar.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 
 const router = Router();
@@ -880,10 +881,23 @@ router.post('/rest', async (req: Request, res: Response, next: NextFunction) => 
 // POST /pass-time - Hours pass outside combat and the NET (#567): cyberdeck installs and repairs (#495) get done
 router.post('/pass-time', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { campaign_id, hours } = req.body as Record<string, unknown>;
+    const { campaign_id, hours, from } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
     const validHours = validateIntIn(hours, 1, PASS_HOURS_MAX, REPAIR_ERRORS.HOURS);
-    res.json(await (req as ServiceRequest).services.combatService.passTime(validCampaignId, validHours));
+    if (from !== undefined && !isGameDate(from)) throw new ValidationError(CLOCK_ERRORS.DATE);
+    res.json(await (req as ServiceRequest).services.combatService.passTime(validCampaignId, validHours, from));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// PUT /date - Says what day it is in the game (#618); no time passes
+router.put('/date', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, date } = req.body as Record<string, unknown>;
+    const validCampaignId = validateCampaignId(campaign_id);
+    if (!isGameDate(date)) throw new ValidationError(CLOCK_ERRORS.DATE);
+    res.json(await (req as ServiceRequest).services.combatService.setDate(validCampaignId, date));
   } catch (error) {
     next(error);
   }
@@ -1117,6 +1131,7 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
       corpo_heat: data.corpo_heat,
       source_character_id: data.source_character_id,
       campaign_character_id: data.campaign_character_id,
+      game_date: dateOf(svc.campaignManager.gameTime(campaignId)), // #618
       skill_bonuses: svc.combatService.skillBonuses(campaignId), // #549: what the cyberware adds to Skills
       attack_bonuses: svc.combatService.attackGear(campaignId).bonuses, // #551: what cyberoptics add to attacks
       skill_chips: svc.combatService.chipGear(campaignId).chips, // #550: the Skills on working Skill Chips

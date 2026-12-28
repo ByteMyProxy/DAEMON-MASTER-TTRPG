@@ -64,6 +64,8 @@ export interface SnapshotEnvelope {
   inventory: SnapshotInventory | null;
   netrun_state?: NetrunState | null;
   npc_state?: SnapshotNpcState | null;
+  /** #618: the in-game moment; absent in older snapshots. */
+  game_time?: string;
 }
 
 // === WorldState Types ===

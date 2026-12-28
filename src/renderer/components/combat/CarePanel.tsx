@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { apiClient } from '@/lib/api';
 import { timePassed } from '@/lib/campaignCharacter';
 import { DAMAGE_AMOUNT_ERROR, damageRequestBody, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
+import { eventLines } from '@/lib/livingText';
 import { repairDoneText } from '@/lib/repairText';
 import {
   INCLUDED_CLONE, formatArmorRecovered, formatTreatmentOptions, replacedText, replacementBody, stabilizeDvFor, stabilizeText, treatableChoices, treatableInjury,
@@ -543,6 +544,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                     <p>Armor SP recovered: {formatArmorRecovered(restResult.armor_recovered)}</p>
                   )}
                   {restResult.repairs?.map((r, i) => <p key={i}>{repairDoneText(r)}</p>)}
+                  {restResult.living && eventLines(restResult.living).map((line, i) => <p key={`${i}-${line}`}>{line}</p>)}
                 </div>
               )}
             </TabsContent>

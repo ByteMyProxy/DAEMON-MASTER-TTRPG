@@ -42,13 +42,14 @@ import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
 import { dispatchCommittedMessage, dispatchedMessageIds, NETRUN_KEYWORDS } from '@/lib/chatDispatch';
 import { applyGmCombat, logGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
+import { GM_DAYS_MAX } from '@shared/rules/calendar';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { SkillBonusPicker } from '@/components/dice/SkillBonusPicker';
 import { bonusesFor, claimedNow } from '@shared/data/skillBonus';
 import type { SkillBonusView } from '@shared/data/skillBonus';
-import { characterChanged, readCampaignCharacter, useCampaignCharacter } from '@/lib/campaignCharacter';
+import { characterChanged, readCampaignCharacter, timePassed, useCampaignCharacter } from '@/lib/campaignCharacter';
 import { luckChanged, luckToSpend, takesLuck, useLuckPoolOf, withLuck } from '@/lib/luckPool';
 import type { LuckPool } from '@/lib/luckPool';
 import { opposedOf, planRollNow, rollNowBody, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
@@ -449,16 +450,19 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
   );
 }
 
+/** The GM's money changes under way, one after the other: days pass only when they are done (#618). */
+let gmMoney: Promise<void> = Promise.resolve();
+
 /** Apply GM money deltas to the message campaign's own character (never the open sheet's); dropped when that campaign has none. Best-effort. */
 function applyGmMoney(campaignId: string, deltas: number[]): void {
   if (deltas.length === 0) return;
-  void (async () => {
+  gmMoney = gmMoney.then(async () => {
     const { characterId } = await readCampaignCharacter(campaignId);
     if (!characterId) return;
     for (const delta of deltas) {
       await useInventoryStore.getState().adjustBalance(characterId, delta, 'GM: mechanics update', 'gm_grant');
     }
-  })().catch(() => { /* silent — GM mutations are best-effort */ });
+  }).catch(() => { /* silent — GM mutations are best-effort */ });
 }
 
 // A3: NPC_MENTION fence — auto-create new NPCs so their names become clickable chips
@@ -723,6 +727,15 @@ export function ChatPanel() {
           await characterChanged(campaignId);
         })
         .catch(() => { /* best-effort */ });
+    });
+    // time namespace (#618): the story skipped whole days
+    mechanicsDispatcher.register('time', (mutations, campaignId) => {
+      const days = mutations.find((m) => m.field === 'time.days')?.delta;
+      if (days === undefined || !Number.isInteger(days) || days < 1 || days > GM_DAYS_MAX) return;
+      // The money of the same message first, wherever it stands in it
+      void Promise.resolve().then(() => gmMoney).then(() => apiClient.post('/api/game/pass-time', { campaign_id: campaignId, hours: days * 24 }))
+        .then(async () => { if (!isOtherCampaign(campaignId)) await timePassed(campaignId); await characterChanged(campaignId); })
+        .catch(() => { /* best-effort: refused in a fight or a Netrun */ });
     });
     // reputation namespace: persists GM-awarded rep, faction, and heat changes
     mechanicsDispatcher.register('reputation', (mutations, campaignId) => {

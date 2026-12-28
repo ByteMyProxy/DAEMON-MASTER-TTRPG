@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, FileText, Moon, TrendingUp } from 'lucide-re
 import { apiClient } from '@/lib/api';
 import { useCampaignStore } from '@/state/campaignStore';
 import { timePassed } from '@/lib/campaignCharacter';
+import { livingEventText } from '@shared/rules/livingEvents';
 import { repairDoneText } from '@/lib/repairText';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
@@ -132,6 +133,7 @@ function CampaignSection({ data }: { data: QuickViewData }) {
   return (
     <Section title="Campaign">
       <dl>
+        <Row label="In-game date" value={data.combat?.game_date ?? '—'} />
         <Row label="Session" value={session ? session.name ?? 'Active' : 'None'} />
         <Row label="Reputation" value={data.reputation?.base ?? '—'} />
         <Row label="Corpo heat" value={data.heat ? data.heat.level.toFixed(1) : '—'} />
@@ -163,7 +165,7 @@ function RestDialog({ campaignId, onClose }: { campaignId: string; onClose: () =
           <DialogTitle>Rest until the end of the day?</DialogTitle>
           <DialogDescription>
             {healed
-              ? [`Healed ${healed.healed} HP (${healed.hp_before} to ${healed.hp_after}).`, ...(healed.repairs ?? []).map(repairDoneText)].join(' ')
+              ? [`Healed ${healed.healed} HP (${healed.hp_before} to ${healed.hp_after}).`, ...(healed.repairs ?? []).map(repairDoneText), ...(healed.living ?? []).map(livingEventText)].join(' ')
               : 'A full day of rest heals a stabilized character. Injuries that were only patched up act again. Luck comes back at the next game session, not from rest.'}
           </DialogDescription>
         </DialogHeader>

@@ -1,4 +1,5 @@
-import { LIVING_NAME_MAX, MONTH_PATTERN, OWNED_HOMES_MAX, TENURES } from '../rules/living.js';
+import { BILLS, EVENT_NAME_MAX, LIVING_EVENTS_MAX, LIVING_EVENT_KINDS } from '../rules/livingEvents.js';
+import { HUNGER_SAVES_MAX, LIVING_NAME_MAX, MONTH_PATTERN, OWNED_HOMES_MAX, TENURES } from '../rules/living.js';
 import Ajv from 'ajv';
 import { CLEAN_HOURS, RECOVERY_LIMITS } from '../rules/therapy.js';
 import { BRANCH_SCHEMA } from '../data/lifepathBranches.js';
@@ -307,6 +308,23 @@ export const LibraryCharacterSchema = {
         },
         owned: { type: 'array' as const, maxItems: OWNED_HOMES_MAX, items: { type: 'string' as const, maxLength: LIVING_NAME_MAX } },
         left_corporation: { type: 'boolean' as const },
+        pay_first: { type: 'string' as const, enum: ['rent'] },
+        hunger: {
+          type: 'object' as const, required: ['saves'] as const, additionalProperties: false,
+          properties: { saves: { type: 'integer' as const, minimum: 1, maximum: HUNGER_SAVES_MAX }, failed: { type: 'boolean' as const } },
+        },
+        events: {
+          type: 'array' as const, maxItems: LIVING_EVENTS_MAX,
+          items: {
+            type: 'object' as const, required: ['date', 'kind', 'at'] as const, additionalProperties: false,
+            properties: {
+              date: { type: 'string' as const, maxLength: 10 }, at: { type: 'string' as const, maxLength: 40 },
+              kind: { type: 'string' as const, enum: [...LIVING_EVENT_KINDS] }, what: { type: 'string' as const, enum: [...BILLS] },
+              name: { type: 'string' as const, maxLength: EVENT_NAME_MAX }, eb: { type: 'integer' as const, minimum: 0 },
+              roll: { type: 'integer' as const, minimum: 1, maximum: 10 }, target: { type: 'integer' as const }, survived: { type: 'boolean' as const },
+            },
+          },
+        },
       },
     }
   },
