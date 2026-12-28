@@ -2,11 +2,8 @@ import { useState } from 'react';
 import { SellDialog } from '@/components/character/SellDialog';
 import { useCampaignCharacter } from '@/lib/campaignCharacter';
 import { useInventoryRows, useInventoryVersion, type InventoryRow } from '@/lib/useInventoryRows';
-import { isDropped } from '@shared/combat/aimedShot';
-import { isLoose } from '@shared/data/magazine';
-import { isBroken, saleName, type SaleOffer } from '@shared/rules/selling';
+import { canLeave, isBroken, saleName, type SaleOffer } from '@shared/rules/selling';
 import { dedupNameKey } from '@shared/types/gamedata';
-import { parseJsonObject } from '@shared/utils/rawObject';
 
 /**
  * The rows the GM can mean, one of each kind (ammunition by its type): what is loaded, held, on the ground or installed is not sold as it is, and
@@ -14,7 +11,7 @@ import { parseJsonObject } from '@shared/utils/rawObject';
  */
 function offered(rows: InventoryRow[], { item, quantity = 1 }: SaleOffer): { id: string; name: string }[] {
   const named = rows.filter((r) => dedupNameKey(r.item_name) === dedupNameKey(item));
-  const loose = named.filter((r) => isLoose(r, rows) && !isDropped(parseJsonObject(r.item_data)) && !(r.item_category === 'cyberware' && r.equipped));
+  const loose = named.filter((r) => canLeave(r, rows));
   const nameOf = (r: InventoryRow): string => saleName({ ...r, quantity: Math.min(quantity, r.quantity) });
   const last = (r: InventoryRow): number => (isBroken(r) ? 2 : 0) + (r.equipped ? 1 : 0);
   const byName = new Map<string, string>();

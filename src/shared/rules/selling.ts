@@ -3,10 +3,12 @@
  * it is a Fixer who buys it: directly, after an opposed COOL + Trading check, or on consignment for a fee. What the Fixer takes is the
  * GM's; the app holds it to what the rows of the player's import allow. Trading gear for gear is barter (#122).
  */
+import { isDropped } from '../combat/aimedShot.js';
 import type { EconomyRow, ServiceRow } from '../types/gamedata.js';
 import { ammoHoldingText, ammoRoundsPerPurchase, isLotRounds } from '../data/ammoUnit.js';
 import { validCost } from '../data/catalogGuards.js';
 import { repairCost } from '../data/itemRepair.js';
+import { isLoose, type AmmoRow } from '../data/magazine.js';
 import { chipSkillOf } from '../data/skillChip.js';
 import { readCyberwareCondition } from '../data/cyberwareCondition.js';
 import { shieldRowHp } from '../data/shields.js';
@@ -70,6 +72,10 @@ export function isBroken(row: Pick<SaleRow, 'item_category' | 'item_data'>): boo
   if (row.item_category === 'cyberware') return readCyberwareCondition(row.item_data).destroyed;
   return shieldRowHp(row)?.destroyed ?? false;
 }
+
+/** Whether a row can leave the inventory as it is: nothing loaded, held by an implant, on the ground or installed. The server checks the rest. */
+export const canLeave = (row: AmmoRow & { equipped: number }, rows: readonly AmmoRow[]): boolean =>
+  isLoose(row, rows) && !isDropped(parseJsonObject(row.item_data)) && !(row.item_category === 'cyberware' && row.equipped === 1);
 
 /** The least and the most a Fixer of this rank takes when they win, in percent: what the Haggle rows of the ranks reached say. */
 export function cutRange(rank: number, rows: readonly EconomyRow[]): [number, number] | null {

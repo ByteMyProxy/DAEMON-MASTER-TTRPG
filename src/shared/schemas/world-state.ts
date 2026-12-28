@@ -4,6 +4,8 @@ import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
 import { HOSPITAL_LIMITS } from '../rules/services.js';
 import { MARKET_ENTRY_ITEMS_MAX, MARKET_GOODS, MARKET_OFFER_LIMITS } from '../rules/nightMarket.js';
+import { BARTER_LIMITS, DECISIONS } from '../rules/barter.js';
+import { AMMO_TYPES } from '../data/catalogGuards.js';
 import { ECONOMY_LIMITS } from '../data/catalogGuards.js';
 import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
 import { THERAPY_BY } from '../rules/therapy.js';
@@ -113,6 +115,14 @@ const MISSION_PAY = {
   danger: { type: 'string' as const, enum: [...DANGER_TIERS] },
   pay: { type: 'integer' as const, minimum: 0, maximum: ECONOMY_LIMITS.costMax },
   paid: { type: 'integer' as const, minimum: 0, maximum: ECONOMY_LIMITS.costMax },
+};
+
+/** Something from the shelves of a Night Market (#122). */
+const GOOD = {
+  type: 'object' as const,
+  required: ['key', 'name'] as const,
+  properties: { key: { type: 'string' as const, maxLength: 256 }, name: { type: 'string' as const, maxLength: 200 }, ammo_type: { type: 'string' as const, enum: [...AMMO_TYPES] } },
+  additionalProperties: false,
 };
 
 export const WorldStateSchema = {
@@ -255,6 +265,34 @@ export const WorldStateSchema = {
         host: { type: 'string' as const, maxLength: 200 },
         place: { type: 'string' as const, maxLength: 200 },
         hours_left: { type: 'integer' as const, minimum: 1, maximum: MARKET_OFFER_LIMITS.hours },
+        trades: { // #122
+          type: 'array' as const,
+          maxItems: BARTER_LIMITS.offers,
+          items: {
+            type: 'object' as const,
+            required: ['id', 'give', 'offered', 'want', 'decision', 'line'] as const,
+            properties: {
+              id: { type: 'string' as const, maxLength: 40 },
+              give: {
+                type: 'array' as const, minItems: 1, maxItems: BARTER_LIMITS.give,
+                items: {
+                  type: 'object' as const,
+                  required: ['inventoryId', 'quantity'] as const,
+                  properties: { inventoryId: { type: 'string' as const, maxLength: 40 }, quantity: { type: 'integer' as const, minimum: 1, maximum: BARTER_LIMITS.quantity } },
+                  additionalProperties: false,
+                },
+              },
+              // One code point can be two characters
+              offered: { type: 'array' as const, minItems: 1, maxItems: BARTER_LIMITS.give, items: { type: 'string' as const, maxLength: 2 * BARTER_LIMITS.name } },
+              want: GOOD,
+              decision: { type: 'string' as const, enum: [...DECISIONS] },
+              line: { type: 'string' as const, maxLength: BARTER_LIMITS.line },
+              goods: { type: 'array' as const, minItems: 1, maxItems: BARTER_LIMITS.goods, items: GOOD },
+              done: { type: 'boolean' as const, enum: [true] },
+            },
+            additionalProperties: false,
+          },
+        },
         shelves: {
           type: 'array' as const,
           maxItems: MARKET_GOODS,

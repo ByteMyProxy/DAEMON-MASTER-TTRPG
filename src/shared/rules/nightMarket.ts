@@ -3,6 +3,7 @@
  * from the catalog's economy rows, the goods from its other rows; an entry nothing in the catalog answers to stays as printed
  * and is the GM's to sell (#252).
  */
+import type { Trade } from './barter.js';
 import type { CatalogCategory, EconomyRow, MarketStockEntry, MarketStockRow, MarketTypeRow } from '../types/gamedata.js';
 import { meaningNameKey } from '../types/gamedata.js';
 import { hostsOf, makeCyberwareLookup, type CyberwareLookup } from '../data/cyberwareInstall.js';
@@ -34,7 +35,7 @@ export interface ShelfEntry { roll: number; text: string; items: StockedItem[] }
 /** `roll` of the d6, `count` of the d10. `note` is what the book says about these goods. */
 export interface Shelf { goods: string; note: string; roll: number; count: number; entries: ShelfEntry[] }
 /** `host`, `place` and the in-game `hours_left` are what the GM said (#121). */
-export interface NightMarket { id: string; opened_at: string; host: string; place: string; hours_left: number; shelves: Shelf[] }
+export interface NightMarket { id: string; opened_at: string; host: string; place: string; hours_left: number; shelves: Shelf[]; /** #122: what the host was offered, with the answers. */ trades?: Trade[] }
 
 type Row = Record<string, unknown>;
 export type StockCatalog = Partial<Record<CatalogCategory, readonly unknown[]>>;

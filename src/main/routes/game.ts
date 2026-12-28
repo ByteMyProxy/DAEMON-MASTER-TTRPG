@@ -3,6 +3,7 @@ import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
 import { INTERFACE_ABILITIES } from '../../shared/netrunning/programEffects.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ConflictError, ValidationError, NotFoundError } from '../../shared/errors.js';
+import { BARTER_ERRORS, readTradeOffer } from '../../shared/rules/barter.js';
 import type { WayIn } from '../../shared/rules/nightMarket.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
@@ -980,6 +981,32 @@ router.post('/night-market', async (req: Request, res: Response, next: NextFunct
     const svc = (req as ServiceRequest).services;
     assertByPlayer(svc, campaignId);
     res.status(201).json({ market: await svc.nightMarketService.enter(campaignId, validateUuidField(message_id, 'message_id'), { by, id }) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /night-market/:campaignId/trade - Offers gear for something on the shelves (#122); the host accepts, declines or names something else
+router.post('/night-market/:campaignId/trade', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.params.campaignId);
+    const offer = readTradeOffer(req.body);
+    if (!offer) throw new ValidationError(BARTER_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    assertByPlayer(svc, campaignId);
+    res.json(await svc.barterService.offer(campaignId, offer));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /night-market/:campaignId/trade/:tradeId/take - Takes what the host offered instead (#122)
+router.post('/night-market/:campaignId/trade/:tradeId/take', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.params.campaignId);
+    const svc = (req as ServiceRequest).services;
+    assertByPlayer(svc, campaignId);
+    res.json(await svc.barterService.take(campaignId, validateUuidField(req.params.tradeId, 'tradeId')));
   } catch (error) {
     next(error);
   }

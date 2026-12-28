@@ -7,9 +7,10 @@ import type { Transaction } from '@/state/inventoryStore';
 import { useCartStore } from '@/state/cartStore';
 import { CatalogBrowser } from './CatalogBrowser';
 import { CartPanel } from './CartPanel';
-import { wishlistCartLine } from './marketCatalog';
-import { MarketRuleContext, atNightMarket, fixerText, onTheStreet, useMarketAccess } from './marketAccess';
+import { wishlistCartLine, type CatalogEntry } from './marketCatalog';
+import { MarketRuleContext, TradeContext, atNightMarket, fixerText, onTheStreet, useMarketAccess } from './marketAccess';
 import { NightMarketShelves } from './NightMarketShelves';
+import { TradeDialog } from './TradeDialog';
 import { useMarketDoor } from '@/lib/nightMarket';
 import { stockOf } from '@shared/rules/nightMarket';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -40,6 +41,10 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
   const stock = useMemo(() => (market ? stockOf(market) : new Set<string>()), [market]);
   const rule = useMemo(() => (night ? atNightMarket(stock) : onTheStreet(access)), [night, stock, access]);
 
+  const [trade, setTrade] = useState<{ market: string; entry: CatalogEntry } | null>(null); // #122
+  const tradeFor = night && trade?.market === market.id ? trade.entry : null;
+  const openTrade = useMemo(() => (night ? (entry: CatalogEntry) => setTrade({ market: market.id, entry }) : null), [night, market?.id]);
+
   useEffect(() => {
     fetchInventory(characterId);
   }, [characterId, fetchInventory]);
@@ -50,6 +55,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
 
   return (
     <MarketRuleContext.Provider value={rule}>
+    <TradeContext.Provider value={openTrade}>
     <div className="pt-4 space-y-4">
       {/* Balance banner */}
       <div className="flex items-center justify-between px-1">
@@ -82,6 +88,12 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
         </div>
       )}
       {night && <NightMarketShelves market={market} />}
+      {market && tradeFor && campaignId !== undefined && (
+        <TradeDialog
+          key={`${market.id}|${tradeFor.lineKey}`} want={{ key: tradeFor.itemKey, name: tradeFor.name, cost: tradeFor.cost, ...(tradeFor.ammoType === undefined ? {} : { ammo_type: tradeFor.ammoType }) }}
+          host={market.host} campaignId={campaignId} characterId={characterId} onClose={() => setTrade(null)}
+        />
+      )}
       {noMarket && (
         <div className="border border-border bg-surface p-4 space-y-2 text-sm text-text-muted">
           <p className="text-text">No Night Market tonight.</p>
@@ -146,6 +158,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
         </div>
       </div>}
     </div>
+    </TradeContext.Provider>
     </MarketRuleContext.Provider>
   );
 }
@@ -255,6 +268,7 @@ const TYPE_COLOR: Record<string, string> = {
   sell:     'text-[#00f0ff] border-[#00f0ff]/30 bg-[#00f0ff]/8',
   adjustment: 'text-[#ffb627] border-[#ffb627]/30 bg-[#ffb627]/8',
   seed:     'text-[#5ba4d8] border-[#5ba4d8]/30 bg-[#5ba4d8]/8',
+  barter:   'text-[#5ba4d8] border-[#5ba4d8]/30 bg-[#5ba4d8]/8',
   income:   'text-[#00f0ff] border-[#00f0ff]/30 bg-[#00f0ff]/8',
 };
 
@@ -264,6 +278,7 @@ const TYPE_LABELS: Record<string, string> = {
   adjustment: 'Adj',
   seed: 'Seed',
   income: 'Pay',
+  barter: 'Barter',
 };
 
 interface LedgerPanelProps {

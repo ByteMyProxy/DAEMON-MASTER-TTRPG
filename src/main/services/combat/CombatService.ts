@@ -2858,6 +2858,15 @@ export class CombatService {
     });
   }
 
+  /** #122: one write of a trade at the Night Market. Not in a fight, a netrun or on fire. */
+  async atMarket<T>(campaignId: string, act: (state: WorldState, characterId: string, date: string) => T): Promise<T> {
+    return this.spendTime(campaignId, (state, characterId) => {
+      this.assertPlayerControls(characterId); // also when that changed while the host was thinking
+      this.assertTimeCanPass(campaignId, state);
+      return { result: act(state, characterId, dateOf(this.campaignManager.gameTime(campaignId))), next: state };
+    });
+  }
+
   /**
    * #621: sells an item to a Fixer of the campaign or through one (Core PDF p.386, FAQ p.7-8). Every refusal comes before the Luck and
    * the dice; the item, the money, the Luck and the note change in one write.

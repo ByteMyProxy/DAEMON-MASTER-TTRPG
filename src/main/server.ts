@@ -38,6 +38,7 @@ import { GameDataExtractor, NORMALIZATION_VERSION, UPGRADE_VERSION } from './ser
 import { CATEGORY_ERROR, type CatalogCategory } from '../shared/types/gamedata.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
 import { LivingService } from './services/inventory/LivingService.js';
+import { BarterService } from './services/market/BarterService.js';
 import { NightMarketService } from './services/market/NightMarketService.js';
 import { waitForChromaDB } from './services/rag/chromaReady.js';
 import { reloadAndSync } from './services/rag/gameDataSync.js';
@@ -122,6 +123,7 @@ export interface ServiceRequest extends Request {
     inventoryService: InventoryService;
     livingService: LivingService;
     nightMarketService: NightMarketService;
+    barterService: BarterService;
     chatService: ChatService;
     extractionLlmClient: LLMClient;  // high-rate-limit client (60 req/min) for batch LLM operations
     netrunningService: NetrunningService;
@@ -372,6 +374,8 @@ turnUndoService.resume();
 setDiceSource(turnUndoService.roll);
 const npcService = new NpcService(db, llmClient);
 const nightMarketService = new NightMarketService(db, campaignManager, gameDataService, inventoryService, npcService);
+// #122: the host's answer is waited for, like an enemy's Turn
+const barterService = new BarterService(combatService, inventoryService, livingService, npcService, new LLMClient({ maxRetries: 0, cliTimeout: 60_000, rateLimitMaxRequests: 20 }));
 sessionManager.onGameOver = (campaignId) => nightMarketService.sessionOver(campaignId); // #121
 const intelService = new IntelService(db);
 // Merged catalog (base + expansions + corrections) on every spend, so IP costs follow corrections.
@@ -688,9 +692,9 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 };
 
 // Attach services to request (I-4: properly typed middleware)
-const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService });
+const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService });
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService };
   next();
 });
 
@@ -706,6 +710,7 @@ app.get('/api/sessions/*', readRateLimit);
 app.delete('/api/rag/entities/:id', writeRateLimit);
 app.post('/api/game/encounter/:campaignId/enemy-turn', llmRateLimit);
 app.post('/api/game/encounter/:campaignId/enemy-turn/story', llmRateLimit);
+app.post('/api/game/night-market/:campaignId/trade', llmRateLimit); // #122
 app.post('/api/game/*', writeRateLimit);
 app.get('/api/game/*', readRateLimit);
 app.patch('/api/game/*', writeRateLimit);
@@ -980,5 +985,5 @@ if (!isTestRun) {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService, nightMarketService };
+export { app, db, campaignManager, sessionManager, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService, nightMarketService, barterService };
 export default app;

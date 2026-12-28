@@ -17,7 +17,7 @@ export const AMMO_LOT_SIZE = 10;
 
 const ONE_AT_A_TIME: ReadonlySet<string> = new Set(['grenade', 'rocket']);
 
-function isAmmoType(v: unknown): v is AmmoType {
+export function isAmmoType(v: unknown): v is AmmoType {
   return typeof v === 'string' && (AMMO_TYPES as readonly string[]).includes(v);
 }
 

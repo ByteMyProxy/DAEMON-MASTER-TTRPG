@@ -7,9 +7,9 @@ import { isGameDate } from './calendar.js';
 export const MONTHLY_BILLS = ['lifestyle', 'rent'] as const;
 export const BILLS = [...MONTHLY_BILLS, 'hospital'] as const;
 export type BillKind = typeof BILLS[number];
-export const LIVING_EVENT_KINDS = ['paid', 'unpaid', 'unknown', 'evicted', 'death_save', 'hustle', 'service', 'hospital', 'sale'] as const;
+export const LIVING_EVENT_KINDS = ['paid', 'unpaid', 'unknown', 'evicted', 'death_save', 'hustle', 'service', 'hospital', 'sale', 'barter'] as const;
 
-/** `sale`: an item went to a Fixer or through one (#621). `service`: something from the services list was paid (#623); `hospital`: a visit ended, `eb` was paid and `owed` put off. `unknown`: the catalog does not say what it costs: nothing was charged, and the month counts as settled (#252). */
+/** `barter`: gear for gear at a Night Market (#122). `sale`: an item went to a Fixer or through one (#621). `service`: something from the services list was paid (#623); `hospital`: a visit ended, `eb` was paid and `owed` put off. `unknown`: the catalog does not say what it costs: nothing was charged, and the month counts as settled (#252). */
 export interface LivingEvent {
   date: string;
   kind: typeof LIVING_EVENT_KINDS[number];
@@ -63,6 +63,7 @@ export function livingEventText(e: LivingEvent): string {
     case 'evicted': return `Evicted from ${e.name ?? 'the home'}: the rent was not paid.`;
     case 'service': return `Paid for ${e.name ?? 'a service'}:${eb}.`;
     case 'sale': return `Sold ${e.name ?? 'an item'}.`;
+    case 'barter': return `Traded ${e.name ?? 'gear'}.`;
     case 'hospital': return `Left the hospital (${e.name ?? 'treatment'}). Paid:${eb}.${e.owed === undefined ? '' : ` Still owed: ${e.owed.toLocaleString('en-US')} eb, due when the next month begins.`}`;
     case 'hustle': return `Hustled for a week${e.roll === undefined ? '' : `, rolled ${e.roll}`}: ${e.name ?? ''} Earned:${eb}.`;
     case 'death_save':

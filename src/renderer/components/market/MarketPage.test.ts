@@ -95,6 +95,56 @@ describe('MarketPage', () => {
     expect(buy().disabled).toBe(false);
   });
 
+  it('gear is offered in trade for what is on the shelves; a counter-offer is taken or left (#122)', async () => {
+    const lamp = { id: 'i1', character_id: 'c1', item_key: 'gear:lamp', item_name: 'Lamp', item_category: 'gear', item_data: '{}', quantity: 3, purchase_price: null, acquired_at: '', equipped: 0, slot: null };
+    get.mockImplementation(async (url: string) => (url.includes('/night-market/') ? { market } : url.endsWith('/items') ? { items: [lamp, { ...lamp, id: 'i2', item_name: 'Charm', item_key: 'unpriced:gear:charm', quantity: 1 }] } : url.endsWith('/balance') ? { balance: 9 } : { wishlist: [], transactions: [{ id: 't', type: 'barter', amount: 0, balance_after: 9, description: 'Traded', created_at: '' }] }));
+    await act(async () => { await useInventoryStore.getState().fetchInventory('c1'); });
+    await click(row('Lamp'));
+    const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!;
+    expect(button('Offer trade…')).toBeUndefined(); // not on the street
+    market = { id: 'm1', opened_at: '', host: '[EXAMPLE] Rook', place: 'Pier', hours_left: 1, shelves: [{ goods: 'T', note: '', roll: 3, count: 1, entries: [{ roll: 7, text: 'Star Map', items: [{ key: 'gear:star map', name: 'Star Map' }] }] }] };
+    await act(async () => { nightMarketChanged(); });
+    await click([...box.querySelectorAll('[aria-label="Where to buy"] button')][1]);
+    await click(row('Star Map'));
+    await click(button('Offer trade…'));
+    const dialog = () => document.querySelector('[role="dialog"]')!;
+    expect(dialog().textContent).toContain('Worth 1,000 eb.');
+    expect(button('Offer trade').disabled).toBe(true);
+    const box2 = (name: string) => [...dialog().querySelectorAll('label')].find((l) => l.textContent!.startsWith(name))!.querySelector('[role="checkbox"]')!;
+    await click(box2('3× Lamp'));
+    const count = dialog().querySelector('input[inputmode="numeric"]') as HTMLInputElement;
+    const type = async (v: string) => { await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(count, v); count.dispatchEvent(new Event('input', { bubbles: true })); }); };
+    await type('4');
+    expect(button('Offer trade').disabled).toBe(true);
+    await type('2');
+    expect(dialog().textContent).toContain('Offered: 40 eb, for 1,000 eb');
+    await click(box2('Charm'));
+    expect(dialog().textContent).toContain('and what the host makes of the rest');
+    const trade = { id: 'x1', give: [], offered: ['2× Lamp', 'Charm'], want: {}, decision: 'counter', line: '[EXAMPLE] A lamp for you.', goods: [{ key: 'gear:lamp', name: 'Lamp' }] };
+    post.mockResolvedValueOnce({ trade });
+    await click(button('Offer trade'));
+    expect(post).toHaveBeenLastCalledWith('/api/game/night-market/k1/trade', { give: [{ inventoryId: 'i1', quantity: 2 }, { inventoryId: 'i2', quantity: 1 }], want: { key: 'gear:star map' } });
+    expect(dialog().textContent).toContain('[EXAMPLE] A lamp for you.');
+    expect(dialog().textContent).toContain('Would give: Lamp (20 eb)');
+    expect(dialog().textContent).toContain('You give: 2× Lamp, Charm');
+    post.mockRejectedValueOnce(new Error('[EXAMPLE] gone'));
+    await click(button('Take it'));
+    expect(dialog().querySelector('[role="alert"]')!.textContent).toBe('[EXAMPLE] gone');
+    post.mockResolvedValueOnce({ trade: { ...trade, done: true }, text: 'Lamp for Lamp' });
+    await click(button('Take it'));
+    expect(post).toHaveBeenLastCalledWith('/api/game/night-market/k1/trade/x1/take', {});
+    expect(dialog().textContent).toContain('TradedLamp for Lamp');
+    await click([...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Close')!);
+    expect(dialog()).toBeNull();
+    // A dialog of one market does not come back in the next
+    await click(button('Offer trade…'));
+    expect(dialog()).not.toBeNull();
+    market = { ...(market as object), id: 'm2' };
+    await act(async () => { nightMarketChanged(); });
+    await click([...box.querySelectorAll('[aria-label="Where to buy"] button')][1]);
+    expect(dialog()).toBeNull();
+  });
+
   it('a sheet of another campaign offers the Fixers of that one', async () => {
     await act(async () => { root.render(createElement(MarketPage, { character: { role: 'Solo' } as never, characterId: 'c2', campaignId: 'k2' })); });
     expect([...box.querySelector('select')!.options].map((o) => o.textContent)).toEqual(['Nobody', '[EXAMPLE] Mira (Operator 10)']);

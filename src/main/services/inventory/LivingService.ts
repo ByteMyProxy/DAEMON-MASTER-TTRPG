@@ -98,6 +98,11 @@ export class LivingService {
     return this.note(characterId, { date, kind: 'sale', name: text, eb });
   }
 
+  /** #122: gear for gear. Inside the caller's transaction. */
+  bartered(characterId: string, date: string, text: string): LivingEvent {
+    return this.note(characterId, { date, kind: 'barter', name: text });
+  }
+
   /** #623: the hospital bill: what the money does not cover is due when the next month begins (Core PDF p.226). Inside the caller's transaction. */
   payHospital(characterId: string, date: string, text: string, eb: number): LivingEvent {
     const paid = Math.max(0, Math.min(eb, this.inventoryService.getBalance(characterId)));

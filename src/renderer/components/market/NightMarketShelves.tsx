@@ -16,7 +16,7 @@ export function NightMarketShelves({ market }: { market: NightMarket }) {
   };
   return (
     <>
-    <p className="px-1 text-xs text-text-muted break-words">{market.place}. Run by {market.host}. Packs up in {market.hours_left} {market.hours_left === 1 ? 'hour' : 'hours'}, or with the end of the session.</p>
+    <p className="px-1 text-xs text-text-muted break-words">{market.place}. Run by {market.host}. Packs up in {market.hours_left} {market.hours_left === 1 ? 'hour' : 'hours'}, or with the end of the session. Buy with money, or open an item below and offer gear in trade.</p>
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
       {market.shelves.map((shelf) => (
         <section key={shelf.goods} aria-label={shelf.goods} className="border border-border bg-surface p-3 space-y-2 text-xs">

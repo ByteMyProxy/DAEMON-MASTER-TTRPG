@@ -86,10 +86,10 @@ export const turnDice = (area: string) => (req: Request, _res: Response, next: N
 };
 
 /**
- * These wait for the model: an enemy's Turn checks its Turn again in every write, the generators write when they have the answer (`underWay`
+ * These wait for the model: an enemy's Turn checks its Turn again in every write, the generators and the host of a Night Market (#122) write when they have the answer (`underWay`
  * there), and an NPC record is not undone.
  */
-const WAITS = /^(?:game encounter ID enemy-turn(?: [a-z]+)?|campaigns ID npcs (?:generate|preview)|(?:netrunning|missions) generate ID)$/;
+const WAITS = /^(?:game encounter ID enemy-turn(?: [a-z]+)?|campaigns ID npcs (?:generate|preview)|(?:netrunning|missions) generate ID|game night-market ID trade)$/;
 
 const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
