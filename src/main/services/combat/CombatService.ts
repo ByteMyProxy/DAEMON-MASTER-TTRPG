@@ -51,6 +51,7 @@ import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSou
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import { LivingService } from '../inventory/LivingService.js';
+import { marketAfterHours } from '../../../shared/rules/nightMarket.js';
 import { triggerByDate } from '../consequences/ConsequenceService.js';
 import { addHours, CLOCK_ERRORS, dateOf, hoursUntil } from '../../../shared/rules/calendar.js';
 import type { DeathSaveRoll } from '../../../shared/rules/settlement.js';
@@ -73,7 +74,7 @@ import type { CprStat, DefenseMode, SkillLookup } from '../../../shared/combat/c
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
 import { ENEMY_TURN_ERRORS, type EnemyTurn, type EnemyTurnView } from '../../../shared/combat/enemyTurn.js';
-import { GM_REPLY_SQL } from '../chat/gmReply.js';
+import { newestGmMessage } from '../chat/gmReply.js';
 import { asOpponent, diceStream } from '../../utils/turnDice.js';
 import type { NpcHitUpdate, TurnKey } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll, type ModifierContext } from '../rolls/modifierPipeline.js';
@@ -2620,6 +2621,7 @@ export class CombatService {
     const before = this.campaignManager.gameTime(campaignId);
     const time = addHours(before, hours); // #618
     triggerByDate(state, dateOf(time));
+    if (state.night_market) state.night_market = marketAfterHours(state.night_market, hours); // #121
     const next = this.validateAndWrite(state);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     return this.db.getDatabase().transaction(() => {
@@ -2843,8 +2845,7 @@ export class CombatService {
   }
 
   private newestGmMessage(campaignId: string): { id: string; content: string; created_at: string } | undefined {
-    return this.db.getDatabase().prepare(`SELECT id, content, created_at FROM messages WHERE campaign_id = ? AND role = 'assistant' AND ${GM_REPLY_SQL}
-      ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(campaignId) as { id: string; content: string; created_at: string } | undefined;
+    return newestGmMessage(this.db.getDatabase(), campaignId);
   }
 
   /**

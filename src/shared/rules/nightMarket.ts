@@ -7,12 +7,19 @@ import type { CatalogCategory, EconomyRow, MarketStockEntry, MarketStockRow, Mar
 import { meaningNameKey } from '../types/gamedata.js';
 import { hostsOf, makeCyberwareLookup, type CyberwareLookup } from '../data/cyberwareInstall.js';
 import { rollD10, rollD6, type RngFn } from '../dice/index.js';
+import { readFence, withoutFences } from '../utils/chatFence.js';
+import { stripInvisible } from '../utils/displayText.js';
+import { ownValue } from '../utils/rawObject.js';
 
 export const NIGHT_MARKET_ERRORS = Object.freeze({
   NO_TABLES: 'The Night Market tables are not in the catalog: import the Core Rulebook first',
-  OPEN: 'A Night Market is open already',
   NONE: 'No Night Market is open',
   NOT_ON_SHELVES: 'The Night Market does not have this',
+  NOT_NEWEST: 'Only the Night Market in the newest message of the GM can be entered',
+  NO_OFFER: 'This message leads to no Night Market',
+  BEEN: 'You have already been to this Night Market',
+  NO_WAY_IN: 'Nobody gets in without a friendly Fixer, an invitation or the password',
+  NO_CHARACTER: 'This campaign has no character with an inventory. Assign the character again.',
 });
 
 /** The kinds of goods a Night Market has (p.339). */
@@ -26,7 +33,8 @@ export interface StockedItem { key: string; name: string; with?: true }
 export interface ShelfEntry { roll: number; text: string; items: StockedItem[] }
 /** `roll` of the d6, `count` of the d10. `note` is what the book says about these goods. */
 export interface Shelf { goods: string; note: string; roll: number; count: number; entries: ShelfEntry[] }
-export interface NightMarket { id: string; opened_at: string; shelves: Shelf[] }
+/** `host`, `place` and the in-game `hours_left` are what the GM said (#121). */
+export interface NightMarket { id: string; opened_at: string; host: string; place: string; hours_left: number; shelves: Shelf[] }
 
 type Row = Record<string, unknown>;
 export type StockCatalog = Partial<Record<CatalogCategory, readonly unknown[]>>;
@@ -210,7 +218,7 @@ export function stockOf(market: Pick<NightMarket, 'shelves'>): ReadonlySet<strin
 
 /** What the GM reads. `gm_sells`: goods without a catalog row, theirs to describe and price as printed. */
 export function nightMarketForGM(market: NightMarket) {
-  return market.shelves.map((s) => {
+  const goods = market.shelves.map((s) => {
     const gm_sells = s.entries.filter((e) => e.items.length === 0).map((e) => e.text);
     return {
       goods: s.goods, note: s.note,
@@ -218,4 +226,48 @@ export function nightMarketForGM(market: NightMarket) {
       ...(gm_sells.length > 0 ? { gm_sells } : {}),
     };
   });
+  return { host: market.host, place: market.place, hours_left: market.hours_left, goods };
 }
+
+/** #121: how a character gets into a market nobody advertises (p.338): a Fixer who vouches, an invitation, or an access code. */
+export const WAYS_IN = ['contact', 'invitation', 'password'] as const;
+export type WayIn = typeof WAYS_IN[number];
+/** A Fixer contact or an invitation; whether the character knows the password is said in the GM's message. */
+export interface MarketWay { by: Exclude<WayIn, 'password'>; id: string; name: string }
+/** The market the GM's message leads to. */
+export interface MarketOffer { host: string; place: string; hours: number; password?: true }
+/** World state `night_market_done`: the message whose market was entered last. */
+export interface MarketDone { message_id: string; at: string }
+
+const FENCE = 'NIGHT_MARKET';
+/** "A few hours, then vanish" (p.338); the caps are invented. */
+export const MARKET_OFFER_LIMITS = { text: 100, hours: 72 } as const;
+
+function offerText(block: object, key: string): string | null {
+  const raw = ownValue(block, key);
+  if (typeof raw !== 'string' || raw.length > 500) return null;
+  const clean = stripInvisible(raw.replace(/\s/g, ' ')).replace(/ {2,}/g, ' ').trim();
+  return clean === '' || /[<>]/.test(clean) || [...clean].length > MARKET_OFFER_LIMITS.text ? null : clean;
+}
+
+/** The first valid `NIGHT_MARKET` fence of a message, null without one. Its text is untrusted. */
+export const readMarketOffer = (message: string): MarketOffer | null => readFence(message, FENCE, (block) => {
+  const [host, place, hours] = [offerText(block, 'host'), offerText(block, 'place'), ownValue(block, 'hours')];
+  if (host === null || place === null || typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > MARKET_OFFER_LIMITS.hours) return null;
+  return { host, place, hours, ...(ownValue(block, 'password') === true ? { password: true as const } : {}) };
+});
+export const withoutMarketOffers = (message: string): string => withoutFences(message, FENCE);
+
+/** A Fixer on good terms with the character. */
+export const isMarketContact = (npc: { role: string | null; relationship: string }): boolean =>
+  npc.role === 'Fixer' && (npc.relationship === 'friendly' || npc.relationship === 'allied');
+/** Not every invitation leads to a Night Market. */
+export const isInvitation = (name: string): boolean => /\bnight\s?markets?\b/i.test(name) && /\binvit(?:e|ation)s?\b/i.test(name);
+
+/** Whether this message's market is behind the character; a deleted session can make an old message the newest again. */
+export const marketPast = (done: MarketDone | undefined, message: { id: string; created_at: string }): boolean =>
+  done !== undefined && (done.message_id === message.id || Date.parse(message.created_at) <= Date.parse(done.at));
+
+/** The market after some in-game hours, undefined once it has packed up. */
+export const marketAfterHours = (market: NightMarket, hours: number): NightMarket | undefined =>
+  (market.hours_left > hours ? { ...market, hours_left: market.hours_left - hours } : undefined);

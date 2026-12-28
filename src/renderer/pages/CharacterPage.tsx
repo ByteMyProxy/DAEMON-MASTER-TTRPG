@@ -19,6 +19,7 @@ import { DeleteCharacterDialog } from '@/components/character/DeleteCharacterDia
 import { UnassignCharacterDialog } from '@/components/character/UnassignCharacterDialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { nightMarketChanged } from '@/lib/nightMarket';
 import { CharacterCreatePage } from './CharacterCreatePage';
 import { CoreGate } from '@/components/onboarding/CoreGate';
 
@@ -155,6 +156,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
   // an open Attack form follows a Cyberarm or a BODY implant that came or went).
   const refreshCampaignCharacter = useCallback(async () => {
     if (!selectedCampaignId) return;
+    nightMarketChanged(); // a therapy or an operation takes its time (#121)
     await fetchCharacter(selectedCampaignId);
     if (useCampaignStore.getState().activeCampaign?.id === selectedCampaignId) await useCombatStore.getState().refreshFight(selectedCampaignId);
   }, [selectedCampaignId, fetchCharacter]);

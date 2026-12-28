@@ -1,6 +1,7 @@
 import { BILLS } from '../rules/livingEvents.js';
 import { HOME_ACTS, LIVING_NAME_MAX } from '../rules/living.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
+import { WAYS_IN } from '../rules/nightMarket.js';
 import { SURGERY_METHODS } from '../rules/surgery.js';
 import { SCULPT_TYPES } from '../types/gamedata.js';
 import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
@@ -234,6 +235,16 @@ export const validateDeckInstall = ajv.compile({
   required: ['deckId'],
   additionalProperties: false,
   properties: { deckId: { type: 'string', maxLength: 60 } },
+});
+/** #121: `POST /api/game/night-market`; `id` names the contact or the invitation. */
+export const validateMarketEntry = ajv.compile({
+  type: 'object',
+  required: ['campaign_id', 'message_id', 'by'],
+  additionalProperties: false,
+  properties: {
+    campaign_id: { type: 'string', maxLength: 60 }, message_id: { type: 'string', maxLength: 60 }, id: { type: 'string', maxLength: 60 },
+    by: { type: 'string', enum: [...WAYS_IN] },
+  },
 });
 /** #558: `POST /api/game/harvest`; without `by` the piece comes off with an Action. */
 export const validateHarvest = ajv.compile({

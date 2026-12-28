@@ -68,7 +68,7 @@ import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimed
 import { GRAPPLE_ERRORS, handsBusy } from '../../../shared/combat/grapple.js';
 import type { CombatantView } from '../../../shared/types/combat.js';
 import { EncounterService } from '../combat/EncounterService.js';
-import { NIGHT_MARKET_ERRORS, stockKey } from '../../../shared/rules/nightMarket.js';
+import { isInvitation, NIGHT_MARKET_ERRORS, stockKey } from '../../../shared/rules/nightMarket.js';
 import { MARKET_ERRORS, canBuy, marketAccess, type MarketAccess } from '../../../shared/rules/market.js';
 import type { NpcRole } from '../../../shared/data/npcRole.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
@@ -2780,6 +2780,20 @@ export class InventoryService {
   }
 
   // ── Wishlist ───────────────────────────────────────────────────────────────
+
+  /** #121: the invitations to a Night Market the GM has given the character. */
+  marketInvitations(characterId: string): { id: string; name: string }[] {
+    const rows = this.db.getDatabase().prepare('SELECT id, item_name, item_data FROM character_inventory WHERE character_id = ? AND quantity > 0')
+      .all(characterId) as { id: string; item_name: string; item_data: string }[];
+    return rows.filter((r) => isInvitation(r.item_name) && parseJsonObject(r.item_data)?.gm_granted === true).map((r) => ({ id: r.id, name: r.item_name }));
+  }
+
+  /** One invitation is handed over at the entrance, inside the caller's transaction. */
+  useMarketInvitation(characterId: string, inventoryId: string): void {
+    const db = this.db.getDatabase();
+    const left = db.prepare('UPDATE character_inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity > 1').run(inventoryId, characterId).changes;
+    if (left === 0) db.prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(inventoryId, characterId);
+  }
 
   getWishlist(characterId: string): WishlistItem[] {
     return this.db.getDatabase()

@@ -1,6 +1,7 @@
 // #619: the availability limit of the street market, through the checkout route. Invented rows.
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import request from 'supertest';
+import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs';
 import path from 'path';
 import { app, db, gameDataService, campaignManager, nightMarketService, llmClient, chatService } from '../server.js';
@@ -86,26 +87,120 @@ describe('street market', () => {
 
 });
 
-describe('Night Market (#620)', () => {
+describe('Night Market (#620, #121)', () => {
   afterEach(() => { vi.restoreAllMocks(); });
   const at = '/api/game/night-market';
   const night = { source: 'night_market' };
+  const sql = () => db.getDatabase();
+  const FENCE = (more = '') => `[EXAMPLE] The gate. <!--NIGHT_MARKET {"host":"[EXAMPLE] Rook","place":"[EXAMPLE] Old pier","hours":30${more}} NIGHT_MARKET-->`;
+  let clock = 0;
+  const says = async (campaignId: string, content: string) => {
+    const session = await request(app).post('/api/sessions/start').send({ campaign_id: campaignId });
+    const id = uuidv4();
+    sql().prepare("INSERT INTO messages (id, campaign_id, session_id, role, content, created_at) VALUES (?, ?, ?, 'assistant', ?, ?)")
+      .run(id, campaignId, session.body.id, content, new Date(clock = Math.max(clock, Date.now()) + 1).toISOString());
+    return { id, session: session.body.id as string };
+  };
+  const enter = (campaign_id: string, message_id: string, way: object) => request(app).post(at).send({ campaign_id, message_id, ...way });
+  /** Lamps and Books, one entry each: d100 1 and 6; the first is the Star Map. */
+  const opened = async (campaignId: string) => {
+    const dice = [1, 2, 1, 1, 1, 6];
+    return nightMarketService.enter(campaignId, (await says(campaignId, FENCE(',"password":true'))).id, { by: 'password' }, () => dice.shift()!);
+  };
 
-  it('opens one market, keeps it and closes it', async () => {
-    const { campaignId } = await inCampaign();
-    expect((await request(app).get(`${at}/${campaignId}`)).body).toEqual({ market: null });
-    const res = await request(app).post(at).send({ campaign_id: campaignId });
+  it('a password, a friendly Fixer or an invitation gets the character in; one message opens one market', async () => {
+    const { campaignId, id } = await inCampaign();
+    expect((await request(app).get(`${at}/${campaignId}`)).body).toEqual({ market: null, ways: [], been: null });
+    const secret = await says(campaignId, FENCE(',"password":true'));
+    const res = await enter(campaignId, secret.id, { by: 'password' });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    const { shelves } = res.body.market as NightMarket;
-    expect(new Set(shelves.map((s) => s.goods)).size).toBe(2);
-    expect(shelves.every((s) => s.entries.length === s.count && s.note.startsWith('[EXAMPLE]'))).toBe(true);
-    expect((await request(app).get(`${at}/${campaignId}`)).body).toEqual(res.body);
-    const again = await request(app).post(at).send({ campaign_id: campaignId });
-    expect([again.status, again.body.error]).toEqual([409, NIGHT_MARKET_ERRORS.OPEN]);
+    const market = res.body.market as NightMarket;
+    expect([market.host, market.place, market.hours_left]).toEqual(['[EXAMPLE] Rook', '[EXAMPLE] Old pier', 30]);
+    expect(new Set(market.shelves.map((s) => s.goods)).size).toBe(2);
+    expect(market.shelves.every((s) => s.entries.length === s.count && s.note.startsWith('[EXAMPLE]'))).toBe(true);
+    expect((await request(app).get(`${at}/${campaignId}`)).body).toEqual({ market, ways: [], been: secret.id });
+    const again = await enter(campaignId, secret.id, { by: 'password' });
+    expect([again.status, again.body.error]).toEqual([409, NIGHT_MARKET_ERRORS.BEEN]);
+
+    const guarded = await says(campaignId, FENCE());
+    const refused = async (way: object, error: string) => { const r = await enter(campaignId, guarded.id, way); expect([r.status, r.body.error]).toEqual([409, error]); };
+    await refused({ by: 'password' }, NIGHT_MARKET_ERRORS.NO_WAY_IN);
+    for (const over of [{}, { relationship: 'hostile' }, { relationship: 'allied', role: 'Solo' }]) await refused({ by: 'contact', id: await contact(campaignId, over) }, NIGHT_MARKET_ERRORS.NO_WAY_IN);
+    await refused({ by: 'contact', id: await contact((await inCampaign()).campaignId, { relationship: 'allied' }) }, NIGHT_MARKET_ERRORS.NO_WAY_IN);
+    const friend = await contact(campaignId, { relationship: 'friendly' });
+    await refused({ by: 'invitation', id: friend }, NIGHT_MARKET_ERRORS.NO_WAY_IN);
+    expect((await request(app).get(`${at}/${campaignId}`)).body.ways).toEqual([{ by: 'contact', id: friend, name: '[EXAMPLE] Rook' }]);
+    expect((await enter(campaignId, guarded.id, { by: 'contact', id: friend })).status).toBe(201);
+
+    const third = await says(campaignId, FENCE());
+    const old = await enter(campaignId, guarded.id, { by: 'contact', id: friend });
+    expect([old.status, old.body.error]).toEqual([409, NIGHT_MARKET_ERRORS.NOT_NEWEST]);
+    const granted = await request(app).post('/api/game/grant-items').send({ campaign_id: campaignId, items: [{ field: 'inventory.add', value: 'Night Market invitation', category: 'gear', delta: 1 }, { field: 'inventory.add', value: 'Gala invitation', category: 'gear', delta: 1 }] });
+    expect(granted.status, JSON.stringify(granted.body)).toBe(201);
+    const invitation = ((await request(app).get(`${at}/${campaignId}`)).body.ways as { by: string; id: string }[]).find((w) => w.by === 'invitation')!;
+    expect((await enter(campaignId, third.id, { by: 'invitation', id: invitation.id })).status).toBe(201);
+    expect(sql().prepare('SELECT COUNT(*) AS n FROM character_inventory WHERE character_id = ? AND item_name LIKE ?').get(id, '%invitation%')).toEqual({ n: 1 }); // the other party's
+
+    const plain = await says(campaignId, '[EXAMPLE] Nothing here.');
+    const none = await enter(campaignId, plain.id, { by: 'password' });
+    expect([none.status, none.body.error]).toEqual([409, NIGHT_MARKET_ERRORS.NO_OFFER]);
+    expect((await enter(campaignId, plain.id, { by: 'charm' })).status).toBe(400);
+    expect((await enter('x', plain.id, { by: 'password' })).status).toBe(400);
+  });
+
+  it('packs up after its hours, with the game session, or by hand; a new chat leaves it open', async () => {
+    const { campaignId } = await inCampaign();
+    await opened(campaignId);
+    const pass = async (hours: number) => { const r = await request(app).post('/api/game/pass-time').send({ campaign_id: campaignId, hours }); expect(r.status, JSON.stringify(r.body)).toBe(200); };
+    await pass(29);
+    expect((await nightMarketService.get(campaignId))?.hours_left).toBe(1);
+    await pass(1);
+    expect(await nightMarketService.get(campaignId)).toBeNull();
+
+    await opened(campaignId);
+    const { session } = await says(campaignId, '[EXAMPLE] On we go.');
+    await request(app).post(`/api/sessions/${session}/end`).send({ end_reason: 'new_chat' });
+    expect(await nightMarketService.get(campaignId)).not.toBeNull();
+    expect((await request(app).post(`/api/sessions/${session}/end`).send({ end_reason: 'manual' })).status).toBe(200);
+    expect(await nightMarketService.get(campaignId)).toBeNull();
+
+    await opened(campaignId);
     expect((await request(app).post(`${at}/${campaignId}/close`).send({})).body).toEqual({ market: null });
     const closed = await request(app).post(`${at}/${campaignId}/close`).send({});
     expect([closed.status, closed.body.error]).toEqual([409, NIGHT_MARKET_ERRORS.NONE]);
-    expect((await request(app).post(at).send({ campaign_id: 'x' })).status).toBe(400);
+  });
+
+  it('is over when another game session begins, not while the same game goes on (#121)', async () => {
+    const { campaignId } = await inCampaign();
+    await opened(campaignId);
+    await says(campaignId, '[EXAMPLE] On we go.');
+    expect(await nightMarketService.get(campaignId)).not.toBeNull();
+    const long = new Date(Date.now() - 7 * 3_600_000).toISOString();
+    sql().prepare('UPDATE sessions SET started_at = ? WHERE campaign_id = ?').run(long, campaignId);
+    sql().prepare('UPDATE messages SET created_at = ? WHERE campaign_id = ?').run(long, campaignId);
+    expect((await request(app).post('/api/sessions/start').send({ campaign_id: campaignId })).status).toBeLessThan(300);
+    expect(await nightMarketService.get(campaignId)).toBeNull();
+  });
+
+  it('another character of the campaign has to find a way in again (#121)', async () => {
+    const { campaignId } = await inCampaign();
+    await opened(campaignId);
+    const lib = await library();
+    await campaignManager.assignCharacter(campaignId, lib.data as never, lib.id);
+    expect(await nightMarketService.get(campaignId)).toBeNull();
+  });
+
+  it('uses up one of several invitations, and only one the GM handed out (#121)', async () => {
+    const { campaignId, id } = await inCampaign();
+    await request(app).post('/api/game/grant-items').send({ campaign_id: campaignId, items: [{ field: 'inventory.add', value: 'Night Market invitations', category: 'gear', delta: 2 }] });
+    const row = () => sql().prepare("SELECT id, quantity FROM character_inventory WHERE character_id = ? AND item_name LIKE '%invitations'").get(id) as { id: string; quantity: number };
+    const { id: item, quantity } = row();
+    expect(quantity).toBe(2);
+    expect((await enter(campaignId, (await says(campaignId, FENCE())).id, { by: 'invitation', id: item })).status).toBe(201);
+    expect(row().quantity).toBe(1);
+    sql().prepare("UPDATE character_inventory SET item_data = '{}' WHERE id = ?").run(item);
+    const res = await enter(campaignId, (await says(campaignId, FENCE())).id, { by: 'invitation', id: item });
+    expect([res.status, res.body.error]).toEqual([409, NIGHT_MARKET_ERRORS.NO_WAY_IN]);
   });
 
   it('sells what is on its shelves, whatever it costs, and nothing else', async () => {
@@ -113,9 +208,7 @@ describe('Night Market (#620)', () => {
     const none = await buy(id, ['lamp'], night);
     expect([none.status, none.body.error]).toEqual([409, NIGHT_MARKET_ERRORS.NONE]);
     expect((await buy((await library()).id, ['lamp'], night)).status).toBe(409);
-    // d6 1 and 2, one entry each: d100 1 and 6
-    const dice = [1, 2, 1, 1, 1, 6];
-    await nightMarketService.open(campaignId, () => dice.shift()!);
+    await opened(campaignId);
     const got = await buy(id, ['star map'], night);
     expect(got.status, JSON.stringify(got.body)).toBe(201);
     const res = await buy(id, ['star map', 'lamp'], night);
@@ -128,8 +221,7 @@ describe('Night Market (#620)', () => {
 
   it('comes back with a snapshot, and the GM reads what it has', async () => {
     const { campaignId } = await inCampaign();
-    const dice = [1, 2, 1, 1, 1, 6];
-    const market = await nightMarketService.open(campaignId, () => dice.shift()!);
+    const market = await opened(campaignId);
     expect((await request(app).post('/api/sessions/snapshots').send({ campaign_id: campaignId, name: 'open' })).status).toBeLessThan(300);
     const snap = db.getDatabase().prepare('SELECT id FROM snapshots WHERE campaign_id = ?').get(campaignId) as { id: string };
     await nightMarketService.close(campaignId);
@@ -151,7 +243,7 @@ describe('Night Market (#620)', () => {
     fs.writeFileSync(coreFile, JSON.stringify({ gear: [item('Lamp', 100)] }));
     gameDataService.reloadGameData();
     try {
-      const res = await request(app).post(at).send({ campaign_id: campaignId });
+      const res = await enter(campaignId, (await says(campaignId, FENCE(',"password":true'))).id, { by: 'password' });
       expect([res.status, res.body.error]).toEqual([409, NIGHT_MARKET_ERRORS.NO_TABLES]);
       expect(await nightMarketService.get(campaignId)).toBeNull();
     } finally { fs.writeFileSync(coreFile, stored); gameDataService.reloadGameData(); }

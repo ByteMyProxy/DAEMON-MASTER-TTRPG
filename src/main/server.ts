@@ -284,7 +284,6 @@ gameDataService.init();
 const inventoryService = new InventoryService(db, gameDataService);
 const livingService = new LivingService(db, inventoryService);
 const campaignManager = new CampaignManager(db, getDataDir(), inventoryService);
-const nightMarketService = new NightMarketService(campaignManager, gameDataService, inventoryService);
 const characterManager = new CharacterManager(db, inventoryService);
 const encounterService = new EncounterService(db);
 const combatService = new CombatService(db, campaignManager, gameDataService, getDataDir(), inventoryService, encounterService);
@@ -372,6 +371,8 @@ const turnUndoService = new TurnUndoService(db, getDataDir());
 turnUndoService.resume();
 setDiceSource(turnUndoService.roll);
 const npcService = new NpcService(db, llmClient);
+const nightMarketService = new NightMarketService(db, campaignManager, gameDataService, inventoryService, npcService);
+sessionManager.onGameOver = (campaignId) => nightMarketService.sessionOver(campaignId); // #121
 const intelService = new IntelService(db);
 // Merged catalog (base + expansions + corrections) on every spend, so IP costs follow corrections.
 const ipService = new IpService(db, {

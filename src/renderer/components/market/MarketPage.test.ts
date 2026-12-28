@@ -64,13 +64,17 @@ describe('MarketPage', () => {
   });
 
   it('an open Night Market shows its shelves and sells only what is on them (#620)', async () => {
-    expect(box.querySelector('[aria-label="Where to buy"]')).toBeNull();
+    const place = (name: string) => [...box.querySelectorAll('[aria-label="Where to buy"] button')].find((b) => b.textContent === name)!;
+    await click(place('Night Market'));
+    expect(box.textContent).toContain('No Night Market tonight.');
+    expect(box.querySelectorAll('div.grid.cursor-pointer')).toHaveLength(0);
     const entry = (roll: number, text: string, items: object[]) => ({ roll, text, items });
-    market = { id: 'm1', opened_at: '', shelves: [{ goods: '[EXAMPLE] Tools', note: '[EXAMPLE] Rusty.', roll: 3, count: 2, entries: [entry(7, 'Star Map 9eb', [{ key: 'gear:star map', name: 'Star Map' }]), entry(80, 'Old Soup', [])] }] };
+    market = { id: 'm1', opened_at: '', host: '[EXAMPLE] Rook', place: '[EXAMPLE] Old pier', hours_left: 1, shelves: [{ goods: '[EXAMPLE] Tools', note: '[EXAMPLE] Rusty.', roll: 3, count: 2, entries: [entry(7, 'Star Map 9eb', [{ key: 'gear:star map', name: 'Star Map' }]), entry(80, 'Old Soup', [])] }] };
     await act(async () => { nightMarketChanged(); });
-    await click([...box.querySelectorAll('button')].find((b) => b.textContent === 'Night Market')!);
+    // Whoever waits for one is there when it opens
     const shelf = box.querySelector('section[aria-label="[EXAMPLE] Tools"]')!;
     expect(shelf.textContent).toContain('[EXAMPLE] Rusty.');
+    expect(box.textContent).toContain('[EXAMPLE] Old pier. Run by [EXAMPLE] Rook. Packs up in 1 hour,');
     expect(shelf.textContent).toContain('Not in the catalog: ask the GM');
     expect(shelf.textContent).toContain('Star Map 1,000eb'); // the catalog's price, not the printed one
     expect([...box.querySelectorAll('div.grid.cursor-pointer')].map((e) => e.textContent!.slice(0, 8))).toEqual(['Star Map']);
@@ -86,7 +90,7 @@ describe('MarketPage', () => {
     // A restored snapshot has the market of that moment
     market = null;
     await act(async () => { await useSessionStore.getState().restoreSnapshot('s1', 'k1'); });
-    expect(box.querySelector('[aria-label="Where to buy"]')).toBeNull();
+    expect(place('Street Market').getAttribute('aria-pressed')).toBe('true');
     expect(row('Star Map').textContent).toContain('Not for sale');
     expect(buy().disabled).toBe(false);
   });

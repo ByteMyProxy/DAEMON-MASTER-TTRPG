@@ -10,6 +10,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCharacterStore } from '@/state/characterStore';
+import { nightMarketChanged } from '@/lib/nightMarket';
 import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { useReputationStore } from '@/state/reputationStore';
@@ -70,9 +71,11 @@ import { CHAT_REMINDER, chatReminderVisible } from '@/components/onboarding/feat
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import { HarvestPanel } from './HarvestPanel';
+import { NightMarketDoor } from './NightMarketDoor';
 import { HumanityLossButton } from './HumanityLossButton';
 import { GmControlNotice, useGmControlled } from '@/components/character/GmControl';
 import { readHarvestFence } from '@shared/rules/harvest';
+import { readMarketOffer } from '@shared/rules/nightMarket';
 import { readHumanityLossFence } from '@shared/rules/trauma';
 import type { ChatMessage, MechanicsBlock, PlayerRollBlock, RollRequestBlock } from '@shared/types/chat';
 import { usePlayerIpStore } from '@/state/playerIpStore';
@@ -198,6 +201,7 @@ function MessageBubble({
   if (!isPlayer) displayText = stripSessionBeatFences(displayText);
   const humanityEvent = isPlayer || undone ? null : readHumanityLossFence(fullContent);
   const harvest = isPlayer || undone ? null : readHarvestFence(fullContent);
+  const marketOffer = isPlayer || undone ? null : readMarketOffer(fullContent);
   if (!isPlayer) displayText = stripOfferFences(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
@@ -246,7 +250,7 @@ function MessageBubble({
               </ReactMarkdown>
             )}
           </div>
-        ) : (!mechanics && !rollRequest && !humanityEvent && !harvest) ? (
+        ) : (!mechanics && !rollRequest && !humanityEvent && !harvest && !marketOffer) ? (
           /* Truly empty GM response — no narrative, no mechanics, no roll request.
              When the raw content was all-fence (NETRUN_ACTION only), the fence has
              already been dispatched; show a dim acknowledgement so the player knows
@@ -297,6 +301,8 @@ function MessageBubble({
         )}
 
         {harvest && <HarvestPanel campaignId={campaignId} messageId={message.id} pieces={harvest} newest={newest} />}
+
+        {marketOffer && <NightMarketDoor campaignId={campaignId} messageId={message.id} offer={marketOffer} newest={newest} />}
 
         {genArchPayload && (
           <div className="mt-2 flex items-center gap-2 px-3 py-1.5 text-xs border border-neon-cyan/50 text-neon-cyan font-mono bg-void">
@@ -792,6 +798,7 @@ export function ChatPanel() {
           // A weapon or a shield shows in the Combat window, and the quick view follows the status
           void useCombatStore.getState().refreshFight(campaignId);
           void refreshInventoryOf(characterId);
+          nightMarketChanged(); // an invitation is a way in
         }
         return outcomes;
       },
