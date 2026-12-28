@@ -18,7 +18,8 @@ import { UNDO_ERRORS, undoNotice } from '../../../shared/combat/undo.js';
 import type { ChatMessage, MessageMetadata } from '../../../shared/types/chat.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { getDataDir } from '../../utils/dataDir.js';
-import { holdFiles, readJson, swapFiles, validatePath, type FileContent } from '../../utils/json.js';
+import { holdFiles, readJson, swapFiles, validatePath, type FileContent, type Swap } from '../../utils/json.js';
+import { untilDone } from '../../utils/untilDone.js';
 import { diceStream, isUnderWay, underWay } from '../../utils/turnDice.js';
 
 type Row = Record<string, string | number | null>;
@@ -171,7 +172,7 @@ export class TurnUndoService {
       try {
         notice = this.restore(campaignId, point, sessionId);
       } catch (error) {
-        mark.run(0, campaignId);
+        untilDone(() => { mark.run(0, campaignId); });
         throw error;
       }
     }, this.dataDir);
@@ -261,9 +262,9 @@ export class TurnUndoService {
   /** All of it or nothing. Holding the files (at startup nobody else is there). */
   private restore(campaignId: string, point: Point, sessionId?: string): ChatMessage | undefined {
     const db = this.db;
-    let old: FileContent[] | undefined;
+    let swap: Swap | undefined;
     try {
-      return db.transaction(() => {
+      const notice = db.transaction(() => {
         const kept = JSON.parse(point.rows) as Kept;
         const live = db.prepare('SELECT turn_version FROM encounters WHERE id = ? AND campaign_id = ?').get(kept.encounter.id, campaignId) as { turn_version: number } | undefined;
         const { character } = this.owners(campaignId);
@@ -289,11 +290,13 @@ export class TurnUndoService {
         db.prepare('UPDATE turn_dice SET used = 0 WHERE campaign_id = ?').run(campaignId);
         // The point stays: the Turn can be begun anew more than once. The notice is no part of it
         db.prepare('UPDATE turn_undo SET restoring = 0, rows = ? WHERE campaign_id = ?').run(JSON.stringify({ ...kept, there: this.there(campaignId) }), campaignId);
-        old = swapFiles([{ path: this.worldPath(campaignId), content: point.world }, ...files], this.dataDir);
+        swap = swapFiles([{ path: this.worldPath(campaignId), content: point.world }, ...files], this.dataDir);
         return notice;
       })();
+      swap?.done();
+      return notice;
     } catch (error) {
-      if (old) swapFiles(old, this.dataDir); // the files were changed and the database was not
+      swap?.putBack(); // the files were changed and the database was not
       throw error;
     }
   }

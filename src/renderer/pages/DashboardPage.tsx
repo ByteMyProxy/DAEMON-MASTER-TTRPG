@@ -3,6 +3,7 @@ import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
@@ -30,6 +31,7 @@ function getArmorSP(armor: CharacterArmor | undefined): { head: SpPair | null; b
 function CharacterSnapshot({ character, characterId, campaignId }: { character: CyberpunkCharacter; characterId?: string; campaignId?: string }) {
   const balance = useBalance(characterId);
   const trackers = useCharacterTrackers(character, useInventoryRows(characterId));
+  const restored = useRestoreRevisionStore((s) => s.revision);
   const [combatArmor, setCombatArmor] = useState<{ head: SpPair; body: SpPair } | null>(null);
   const armor = campaignId ? combatArmor : getArmorSP(character.armor);
   const activeInjuries = character.critical_injuries?.filter(ci => !ci.treated) ?? [];
@@ -46,7 +48,7 @@ function CharacterSnapshot({ character, characterId, campaignId }: { character: 
         if (!cancelled) setCombatArmor(null);
       });
     return () => { cancelled = true; };
-  }, [campaignId]);
+  }, [campaignId, restored]);
 
   const stats: { label: string; value: string }[] = [];
   if (character.hp) {

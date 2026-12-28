@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { apiClient } from '@/lib/api'
+import { restoredSince } from '@/state/restoreRevisionStore'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import type { ArchitectureFile, DiveLogEntry, KeyAction, LootEntry } from '@shared/types/netrun'
 
@@ -339,7 +340,9 @@ export function ArchitectureDetail({ campaignId, name, archFile, onNotesChange }
     setNotes(value)
     onNotesChange(name, value)
     if (debounceRef.current) clearTimeout(debounceRef.current)
+    const restored = restoredSince()
     debounceRef.current = setTimeout(() => {
+      if (restored()) return
       setSaving(true)
       void apiClient.patch(`/api/netrunning/${campaignId}/architecture/${name}/notes`, { notes: value })
         .finally(() => setSaving(false))

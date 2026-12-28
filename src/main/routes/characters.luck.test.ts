@@ -1,5 +1,6 @@
 // #488: current Luck through the routes (supertest, per-file DATA_DIR). Invented characters.
 import { describe, it, expect } from 'vitest';
+import { makeOlder } from '../services/campaign/__fixtures__/olderSnapshot.js';
 import request from 'supertest';
 import fs from 'fs';
 import { app, db, campaignManager, characterManager } from '../server.js';
@@ -133,10 +134,7 @@ describe('snapshots', () => {
     expect((await restore(snap.id)).status).toBe(200);
     expect(await shown(c.campaignId)).toBe(3);
     const old = await save('old');
-    const file = `${getDataDir()}/${old.data_path}`;
-    const env = JSON.parse(fs.readFileSync(file, 'utf8'));
-    delete env.world_state.character.current_luck;
-    fs.writeFileSync(file, JSON.stringify(env));
+    makeOlder(getDataDir(), old.data_path, (env) => { delete (env.world_state.character as { current_luck?: number }).current_luck; });
     c.luck(1);
     await restore(old.id);
     expect(await shown(c.campaignId)).toBe(1);

@@ -8,7 +8,7 @@ import Ajv from 'ajv';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
-import { updateJson, readJson, removeJson, writeJsonAtomic, validatePath } from '../../utils/json.js';
+import { updateJson, readJson, removeJson, validatePath } from '../../utils/json.js';
 import { AppError, ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import {
   DECK_ERRORS, deckData, deckSlots, fitsSuit, installOf, loadedRows, ownedDecks, pickDeck, rowSlotCost, slotsUsed, wearsSuit, whileTheyFit, type DeckRow, type OwnedDeck,
@@ -46,7 +46,7 @@ import { carriedOption, defenseRow, isDefenseRow, loadoutOptions, readArea, read
 import { ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import { demonComplete, demonRow, readDemon } from '../../../shared/netrunning/demons.js';
 import { SHOP_ERRORS, quoteArchitecture, readShopFloors, readShopPrices, shopToFloors } from '../../../shared/netrunning/architecturePrice.js';
-import { readNetTables, rollFloors, rollShape, type RolledFloor } from '../../../shared/netrunning/architecture.js';
+import { ARCHITECTURE_NAME, readNetTables, rollFloors, rollShape, type RolledFloor } from '../../../shared/netrunning/architecture.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
 import { fearTerm, type Opponent } from '../../../shared/combat/facedown.js';
@@ -333,7 +333,6 @@ function readMeta(raw: unknown): ArchitectureMeta | undefined {
 }
 
 export class NetrunningService {
-  private static readonly ARCH_NAME_REGEX = /^[a-zA-Z0-9_-]{1,100}$/;
   private db: DatabaseService;
   private campaignManager: CampaignManager;
   private llmClient: LLMClient;
@@ -434,7 +433,7 @@ export class NetrunningService {
 
   private validateArchitectureName(name: string): string {
     const sanitized = name.trim().replace(/ /g, '_');
-    if (!NetrunningService.ARCH_NAME_REGEX.test(sanitized)) {
+    if (!ARCHITECTURE_NAME.test(sanitized)) {
       throw new ValidationError('Architecture name must be 1-100 alphanumeric characters, hyphens, or underscores');
     }
     return sanitized;
@@ -4243,7 +4242,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     const results: ArchitectureListEntry[] = [];
     for (const name of names) {
-      if (!NetrunningService.ARCH_NAME_REGEX.test(name)) continue;
+      if (!ARCHITECTURE_NAME.test(name)) continue;
       try {
         const archFile = await this.loadArchitectureFile(campaignId, name);
         const logs = archFile?.dive_logs ?? [];
@@ -4286,10 +4285,10 @@ Every File and Control Node needs a reason to exist in this place.`;
     return data ?? {};
   }
 
-  async saveJournal(campaignId: string, pages: Record<string, string>): Promise<void> {
+  /** One change of the pages, in the queue of the file: neither another page nor a restore (#812) is written over. */
+  async editJournal(campaignId: string, edit: (pages: Record<string, string>) => void): Promise<void> {
     await this.validateCampaign(campaignId);
-    const journalPath = this.getJournalPath(campaignId);
-    await writeJsonAtomic(journalPath, pages, this.dataDir);
+    await updateJson<Record<string, string>>(this.getJournalPath(campaignId), (pages) => { const now = pages ?? {}; edit(now); return now; }, {}, this.dataDir);
   }
 
   async addDiveLogEntry(campaignId: string, entry: KeyAction): Promise<NetrunState> {

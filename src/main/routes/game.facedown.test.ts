@@ -1,5 +1,7 @@
 // #626: Facedowns through the real app and SQLite (Core Rulebook PDF p.194-195). Invented [EXAMPLE] data.
 import { randomUUID } from 'crypto';
+import { makeOlder } from '../services/campaign/__fixtures__/olderSnapshot.js';
+import fs from 'fs';
 import path from 'path';
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -152,7 +154,7 @@ describe('the penalty', () => {
     expect((await s.status()).fears[0].name).toBe('[EXAMPLE] Chief');
   });
 
-  it('a snapshot restored in a later fight finds whoever stands in it', async () => {
+  it('an older snapshot restored in a later fight finds whoever stands in it; a new one ends that fight', async () => {
     const s = await scene();
     await s.lose();
     ok(await post(`${s.at}/end`));
@@ -160,8 +162,14 @@ describe('the penalty', () => {
     ok(await post('/api/game/encounter', { campaign_id: s.id }), 201);
     const [down, boss] = [await s.add('Boss'), await s.add('Boss')];
     ok(await s.patch(down, { defeated: true }));
+    const file = (db.getDatabase().prepare('SELECT data_path FROM snapshots WHERE id = ?').get(snap) as { data_path: string }).data_path;
+    const whole = fs.readFileSync(path.join(getDataDir(), file), 'utf8');
+    makeOlder(getDataDir(), file);
     ok(await post(`/api/sessions/snapshots/${s.id}/${snap}/restore`));
     expect((await s.view()).fears.map((f) => f.of)).toEqual([boss]);
+    fs.writeFileSync(path.join(getDataDir(), file), whole);
+    ok(await post(`/api/sessions/snapshots/${s.id}/${snap}/restore`));
+    expect([encounterService.getActive(s.id), (await s.status()).fears.length]).toEqual([null, 1]);
   });
 
   it('undone, it meets the same dice', async () => {

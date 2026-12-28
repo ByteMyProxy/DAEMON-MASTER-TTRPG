@@ -57,13 +57,26 @@ export interface SnapshotNpcState {
   campaign_intel: Record<string, unknown>[];  // campaign_intel rows
 }
 
-export type SnapshotIpRow = Record<string, string | number | null>;
+/** A row of a table, all its columns. */
+export type SnapshotRow = Record<string, string | number | null>;
+
+/** #812: what makes a snapshot the whole campaign (`snapshotParts.ts`); all of it is there from version 7 on. */
+export interface SnapshotWhole {
+  character: SnapshotRow | null;
+  character_name: string | null;
+  session_count: number;
+  chat: { sessions: SnapshotRow[]; messages: SnapshotRow[] };
+  fights: { encounters: SnapshotRow[]; combatants: SnapshotRow[] };
+  /** The files as they were, to the letter. */
+  files: { architectures: { name: string; content: string }[]; journal: string | null };
+}
 
 export interface SnapshotEnvelope {
-  snapshot_version: 2 | 3 | 4 | 5 | 6;
+  snapshot_version: 2 | 3 | 4 | 5 | 6 | 7;
   captured_at: string;
   world_state: WorldState;
   session: Session | null;
+  /** The chat of `session`; empty since version 7, where `whole.chat` has it. */
   messages: SnapshotMessage[];
   inventory: SnapshotInventory | null;
   netrun_state?: NetrunState | null;
@@ -71,9 +84,11 @@ export interface SnapshotEnvelope {
   /** #618: the in-game moment; absent in older snapshots. */
   game_time?: string;
   /** #628: the rows of the I.P. window; absent in older snapshots. */
-  ip_state?: Record<'ip_history' | 'ip_session_moments' | 'session_beats', SnapshotIpRow[]>;
+  ip_state?: Record<'ip_history' | 'ip_session_moments' | 'session_beats', SnapshotRow[]>;
   /** #626: `campaigns.facedown`. */
   facedown?: string | null;
+  /** #812: from version 7 on. */
+  whole?: SnapshotWhole;
 }
 
 // === WorldState Types ===

@@ -1,6 +1,7 @@
 // #522: magazines, the Reload Action and arrows through the real app and SQLite (Core Rulebook PDF p.170-171, p.175).
 // Invented [EXAMPLE] data; 'Basic' ammunition is named as the rule names it.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { makeOlder } from '../services/campaign/__fixtures__/olderSnapshot.js';
 import request from 'supertest';
 import path from 'path';
 import { app, campaignManager, combatService, db, gameDataService, inventoryService, netrunningService } from '../server.js';
@@ -311,8 +312,14 @@ describe('a bow', () => {
     await f.end();
     const after = ['Basic 1x8 @21', 'Basic 2x1 @2', 'Biting 1x9 @23'];
     expect(s.stock()).toEqual(after);
-    const snap = db.getDatabase().prepare('SELECT id FROM snapshots WHERE campaign_id = ?').get(s.id) as { id: string };
-    ok(await post(`/api/sessions/snapshots/${s.id}/${snap.id}/restore`));
+    const snap = db.getDatabase().prepare('SELECT id, data_path FROM snapshots WHERE campaign_id = ?').get(s.id) as { id: string; data_path: string };
+    const restore = async () => ok(await post(`/api/sessions/snapshots/${s.id}/${snap.id}/restore`));
+    await restore();
+    expect(s.stock()).toEqual(['Basic 1x8 @21', 'Basic 2x1 @2 fired', 'Biting 1x9 @23']); // the fight is on again
+    await f.end();
+    expect(s.stock()).toEqual(after);
+    makeOlder(getDataDir(), snap.data_path);
+    await restore();
     expect(s.stock()).toEqual(after); // the fight is not on, so nothing stays in the field
   });
 });

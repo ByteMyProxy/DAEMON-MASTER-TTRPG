@@ -1,5 +1,5 @@
 import fs from 'fs/promises';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
+import { copyFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { ValidationError } from '../../shared/errors.js';
@@ -111,37 +111,54 @@ export async function holdFiles(paths: readonly string[], task: () => Promise<vo
 
 export interface FileContent { path: string; /** Null: there is no such file. */ content: string | null }
 
+/** What `swapFiles` did, until its caller knows whether it stays. Both only rename or remove: they need no space on the disk. */
+export interface Swap { putBack(): void; done(): void }
+
 /**
- * Replaces several files at once, synchronously, so it can be the last step of a SQLite transaction (#789). All new contents are on disk before the
- * first file changes; when one cannot be put in place, those before it get their old content back. Answers the old contents. Hold the files (`holdFiles`).
+ * Replaces several files at once, synchronously, so it can be the last step of a SQLite transaction (#789). All new contents and a copy of all
+ * old ones are on disk before the first file changes; when one cannot be put in place, those before it get their old content back. After the
+ * commit call `done`, when it failed `putBack`. Hold the files (`holdFiles`).
  */
-export function swapFiles(files: readonly FileContent[], allowedDir: string = getDataDir()): FileContent[] {
+export function swapFiles(files: readonly FileContent[], allowedDir: string = getDataDir()): Swap {
   for (const f of files) validatePath(f.path, allowedDir);
-  const old = files.map(({ path: file }): FileContent => {
-    try { return { path: file, content: readFileSync(file, 'utf8') }; } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { path: file, content: null };
-      throw error;
-    }
+  const staged = files.map((f) => {
+    const tmp = () => `${f.path}.tmp.${process.pid}.${randomUUID()}`;
+    return { ...f, next: tmp(), before: tmp(), existed: true };
   });
-  const staged = files.map((f) => ({ ...f, tmp: `${f.path}.tmp.${process.pid}.${randomUUID()}` }));
-  let done = 0;
-  try {
-    for (const { path: file, content, tmp } of staged) {
-      if (content === null) continue;
-      mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(tmp, content, 'utf8');
+  let changed = 0;
+  const done = (): void => {
+    for (const { next, before } of staged) {
+      try { rmSync(next, { force: true }); rmSync(before, { force: true }); } catch { /* a copy too many does no harm */ }
     }
-    for (const { path: file, content, tmp } of staged) {
+  };
+  const putBack = (): void => {
+    for (; changed > 0; changed -= 1) {
+      const { path: file, before, existed } = staged[changed - 1];
+      if (existed) renameSync(before, file);
+      else rmSync(file, { force: true });
+    }
+    done();
+  };
+  try {
+    for (const f of staged) {
+      try { copyFileSync(f.path, f.before); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        f.existed = false;
+      }
+      if (f.content === null) continue;
+      mkdirSync(path.dirname(f.path), { recursive: true });
+      writeFileSync(f.next, f.content, 'utf8');
+    }
+    for (const { path: file, content, next } of staged) {
       if (content === null) rmSync(file, { force: true });
-      else renameSync(tmp, file);
-      done += 1;
+      else renameSync(next, file);
+      changed += 1;
     }
   } catch (error) {
-    for (const { tmp } of staged) rmSync(tmp, { force: true });
-    if (done > 0) swapFiles(old.slice(0, done), allowedDir);
+    putBack();
     throw error;
   }
-  return old;
+  return { putBack, done };
 }
 
 async function enqueue(filePath: string, allowedDir: string, task: () => Promise<void>): Promise<void> {

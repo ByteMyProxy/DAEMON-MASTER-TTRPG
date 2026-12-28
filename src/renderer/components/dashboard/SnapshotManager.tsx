@@ -5,12 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
-import { useChatStore } from '@/state/chatStore';
-import { refreshInventoryOf } from '@/state/inventoryStore';
-import { useCombatStore } from '@/state/combatStore';
-import { usePlayerIpStore } from '@/state/playerIpStore';
-import { useReputationStore } from '@/state/reputationStore';
-import { useCampaignCharacter } from '@/lib/campaignCharacter';
+import { readRestored } from '@/lib/readAgain';
 
 function validateSnapshotName(value: string): string | null {
   const trimmed = value.trim();
@@ -24,13 +19,11 @@ function validateSnapshotName(value: string): string | null {
 
 export function SnapshotManager() {
   const activeCampaign = useCampaignStore((s) => s.activeCampaign);
-  const fetchActiveCampaign = useCampaignStore((s) => s.fetchActiveCampaign);
-  const { snapshots, fetchSnapshots, saveSnapshot, restoreSnapshot, fetchActiveSession, deleteSnapshot } = useSessionStore();
-  const loadHistory = useChatStore((s) => s.loadHistory);
-  const own = useCampaignCharacter(activeCampaign?.id);
+  const { snapshots, fetchSnapshots, saveSnapshot, restoreSnapshot, deleteSnapshot } = useSessionStore();
 
   const [snapshotName, setSnapshotName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<{ id: string; name: string; created_at: string } | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -51,11 +44,12 @@ export function SnapshotManager() {
     if (err) return;
 
     setSaving(true);
+    setFailed(null);
     try {
       await saveSnapshot(activeCampaign!.id, snapshotName.trim());
       setSnapshotName('');
-    } catch {
-      // Error handled in store
+    } catch (e) {
+      setFailed(e instanceof Error ? e.message : 'The snapshot could not be saved');
     } finally {
       setSaving(false);
     }
@@ -64,29 +58,14 @@ export function SnapshotManager() {
   async function handleRestore() {
     if (!restoreTarget) return;
     setRestoring(true);
+    setFailed(null);
     try {
       await restoreSnapshot(restoreTarget.id, activeCampaign!.id);
       setRestoreTarget(null);
-
-      // Broad reload — read fresh state after each async step to avoid stale closures
-      await fetchActiveCampaign();
-      const freshCampaign = useCampaignStore.getState().activeCampaign;
-      if (freshCampaign) {
-        await fetchActiveSession(freshCampaign.id);
-        void useCombatStore.getState().refreshFight(freshCampaign.id); // HP, armor and open repairs are the snapshot's now
-        void useReputationStore.getState().fetch(freshCampaign.id); // and so is the Reputation
-        usePlayerIpStore.getState().clear();
-        void usePlayerIpStore.getState().fetchHistory(freshCampaign.id); // the I.P. history and which sessions have their award (#628)
-        const freshSession = useSessionStore.getState().currentSession;
-        if (freshSession) {
-          void usePlayerIpStore.getState().fetchMoments(freshCampaign.id, freshSession.id);
-          void usePlayerIpStore.getState().fetchBeats(freshCampaign.id, freshSession.id);
-          await loadHistory(freshCampaign.id, freshSession.id);
-        }
-      }
-      await refreshInventoryOf(own?.characterId);
-    } catch {
-      // Error handled in store
+      await readRestored(activeCampaign!.id);
+    } catch (e) {
+      setRestoreTarget(null);
+      setFailed(e instanceof Error ? e.message : 'The snapshot could not be restored');
     } finally {
       setRestoring(false);
     }
@@ -131,6 +110,8 @@ export function SnapshotManager() {
           {saving ? 'Saving...' : 'Save'}
         </Button>
       </div>
+
+      {failed && <p role="alert" className="text-xs text-danger">{failed}</p>}
 
       {/* Snapshot list */}
       {snapshots.length === 0 ? (
@@ -178,11 +159,12 @@ export function SnapshotManager() {
           <DialogHeader>
             <DialogTitle>Restore Snapshot</DialogTitle>
             <DialogDescription>
-              Restore <strong className="text-text">{restoreTarget?.name}</strong>? Sessions and messages created after{' '}
+              Restore <strong className="text-text">{restoreTarget?.name}</strong>? The whole campaign goes back to{' '}
               <strong className="text-text">
                 {restoreTarget ? new Date(restoreTarget.created_at).toLocaleString() : ''}
-              </strong>{' '}
-              will be removed. This cannot be undone.
+              </strong>
+              : character, gear, sessions and chat, fight, NET Architectures, people and journal. What happened since is
+              removed, unless another snapshot has it. An older snapshot leaves alone what it did not save.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

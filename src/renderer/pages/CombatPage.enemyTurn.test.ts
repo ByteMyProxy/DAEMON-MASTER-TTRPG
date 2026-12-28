@@ -10,6 +10,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
+import { readRestored } from '@/lib/readAgain';
 import { dispatchedMessageIds } from '@/lib/chatDispatch';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -503,4 +504,14 @@ describe('undo (#789)', () => {
     act(() => { useCombatStore.getState().applyEncounter({ ...view, round: null } as EncounterView); });
     expect(button('Undo Turn')).toBeUndefined();
   });
+});
+
+it('a restored snapshot that is in an enemy\'s Turn waits for the button; the next enemy comes by themselves again (#812)', async () => {
+  await open('you');
+  view = { ...view, active_combatant_id: 'ganger', turn_version: view.turn_version + 5 };
+  await act(async () => { await readRestored(A); });
+  expect([asked('/enemy-turn').length, stage() !== undefined]).toEqual([0, true]);
+  await click(endTurn());
+  expect(view.active_combatant_id).toBe('boss');
+  expect(asked('/enemy-turn')).toHaveLength(1);
 });

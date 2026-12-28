@@ -10,6 +10,7 @@ import rateLimit from 'express-rate-limit';
 import { DatabaseService } from './services/database/sqlite.js';
 import { CampaignManager } from './services/campaign/CampaignManager.js';
 import { CharacterManager } from './services/character/CharacterManager.js';
+import { afterRestore } from './services/campaign/afterRestore.js';
 import { SessionManager } from './services/campaign/SessionManager.js';
 import { ChromaDBService } from './services/rag/chromadb.js';
 import { PDFExtractor } from './services/pdf/PDFExtractor.js';
@@ -371,6 +372,9 @@ const enemyTurnService = new EnemyTurnService(db, combatService, encounterServic
 // #789: an undo that a crash cut off is done before anything else reads the campaign
 const turnUndoService = new TurnUndoService(db, getDataDir());
 turnUndoService.resume();
+for (const id of sessionManager.resumeRestores()) { // #812: likewise a restore
+  await afterRestore(id, { campaignManager, combatService, encounterService, inventoryService }).catch(() => { console.error('[session] the work after a finished restore failed'); });
+}
 setDiceSource(turnUndoService.roll);
 const npcService = new NpcService(db, llmClient);
 const nightMarketService = new NightMarketService(db, campaignManager, gameDataService, inventoryService, npcService);

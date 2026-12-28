@@ -7,6 +7,7 @@
 //   cost 100, install 'clinic' } (the #288 InventoryService.cyberware.test.ts harness).
 // Valid Humanity everywhere (overlay, mirror, restore) = a finite number in [-100, 100]; anything else is removed.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { makeOlder } from './__fixtures__/olderSnapshot.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -315,7 +316,7 @@ describe('snapshots and humanity (#292)', () => {
 
   it('restore leaves characters.data unchanged when the envelope has no character object', async () => {
     const snap = await sm.saveSnapshot(campaignId, 'null-char');
-    editSnapshot(snap.data_path, env => { (env.world_state as { character: unknown }).character = null; });
+    makeOlder(root, snap.data_path, env => { env.world_state.character = null; });
     setData(d => { d.humanity = 33; });
     const before = rawData();
     await sm.restoreSnapshot(snap.id, campaignId);

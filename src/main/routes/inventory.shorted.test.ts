@@ -1,6 +1,7 @@
 // #555: cyberware an EMP shorted out, through the real app and SQLite (Core PDF p.345, p.348, FAQ p.6). Invented [EXAMPLE]
 // rows and numbers.
 import { describe, it, expect, beforeAll } from 'vitest';
+import { makeOlder } from '../services/campaign/__fixtures__/olderSnapshot.js';
 import request from 'supertest';
 import fs from 'fs';
 import path from 'path';
@@ -243,7 +244,7 @@ describe('copies and snapshots', () => {
     expect(flag(s.items[0])).toEqual({}); // the character in play is unchanged
   });
 
-  it('a snapshot taken in a fight that has ended brings back a working piece; within the fight, the outage', async () => {
+  it('a snapshot taken in a fight brings back the outage with the fight; an older one a working piece once it has ended', async () => {
     const s = await scene(FRAME);
     await startFight(s.id);
     await rollInitiative(s.id);
@@ -253,7 +254,13 @@ describe('copies and snapshots', () => {
     await s.emp(s.items[0], false);
     await restore();
     expect(await vitals(s)).toEqual(WITHOUT);
-    await request(app).post(`/api/game/encounter/${s.id}/end`).send({});
+    const end = () => request(app).post(`/api/game/encounter/${s.id}/end`).send({});
+    await end();
+    expect(await vitals(s)).toEqual(WHOLE);
+    await restore();
+    expect(await vitals(s)).toEqual(WITHOUT);
+    await end();
+    makeOlder(getDataDir(), snap.data_path);
     await restore();
     expect(await vitals(s)).toEqual(WHOLE);
   });
