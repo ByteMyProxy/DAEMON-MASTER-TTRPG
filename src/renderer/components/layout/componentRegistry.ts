@@ -189,7 +189,7 @@ export function registerComponents() {
       defaultHeight: 550,
       minWidth: 400,
       minHeight: 300,
-      allowedProps: ['npcName'],
+      allowedProps: ['npcName', 'entityId', 'opened'],
     },
     reputation: {
       title: 'Reputation',

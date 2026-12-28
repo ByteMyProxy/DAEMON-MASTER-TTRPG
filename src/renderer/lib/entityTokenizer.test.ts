@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore'
 import { useCombatStore } from '@/state/combatStore'
-import { escapeRegex, getEntityCandidates, tokenizeEntities } from './entityTokenizer'
+import { escapeRegex, getEntityCandidates, getWorldCandidates, tokenizeEntities, tokenizeWithWorld } from './entityTokenizer'
+import { useWorldStore } from '@/state/worldStore'
 import type { EntityCandidate } from './entityTokenizer'
 
 // ---------------------------------------------------------------------------
@@ -195,5 +196,29 @@ describe('tokenizeEntities', () => {
 
     const entityTokens = tokens.filter((t) => typeof t !== 'string')
     expect(entityTokens).toHaveLength(3)
+  })
+})
+
+// #25: names from the books, after the campaign's own
+describe('tokenizeWithWorld', () => {
+  const links = (text: string, names: string[], own = [makeCandidate('Mara', 'character')]) => {
+    useWorldStore.setState({ entities: names.map((name, i) => ({ id: `e${i}`, name, type: 'npc' as const })) })
+    return tokenizeWithWorld(text, own, getWorldCandidates()).flatMap((t) => (typeof t === 'string' ? [] : [`${t.componentKey}:${t.matchedText}`]))
+  }
+
+  it('150 long names of the books never take a link of the campaign away', () => {
+    const names = Array.from({ length: 150 }, (_, i) => `An Exceedingly Long Example Name ${i}`)
+    expect(links(`Mara meets ${names.join(', ')}.`, names)[0]).toBe('character:Mara')
+    expect(links('Mara waits at Block 9.', [...names, 'Block 9'])).toEqual(['character:Mara', 'world:Block 9'])
+  })
+  it('a longer name of a book does not swallow the character in it', () => {
+    expect(links('Mara Example nods.', ['Mara Example'])).toEqual(['character:Mara'])
+  })
+  it('only the same capitals make a link', () => {
+    expect(links('A rogue talks to Rogue.', ['Rogue'])).toEqual(['world:Rogue'])
+  })
+  it('the command palette does not list them', () => {
+    links('', ['Rogue'])
+    expect(getEntityCandidates().map((c) => c.name)).not.toContain('Rogue')
   })
 })

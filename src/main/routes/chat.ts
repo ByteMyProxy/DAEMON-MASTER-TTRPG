@@ -1,3 +1,4 @@
+import { readWorldContext } from '../services/world/worldQueries.js';
 import { cyberpsychosisForGM } from '../../shared/rules/cyberpsychosis.js';
 import { reputationForGM } from '../../shared/rules/reputation.js';
 import { recoveryView } from '../../shared/rules/therapy.js';
@@ -179,7 +180,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     content = ChatService.validateContent(body.content);
     // Allowlisted window types — prevents unbounded map and prompt-injection via crafted keys
     const ALLOWED_CONTEXT_KEYS = new Set([
-      'combat', 'character', 'inventory', 'netrunning', 'session', 'roll', 'reputation',
+      'combat', 'character', 'inventory', 'netrunning', 'session', 'roll', 'reputation', 'world',
     ]);
 
     function isContextMap(v: unknown): v is Record<string, Record<string, unknown>> {
@@ -195,10 +196,13 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         Object.entries(body.gm_context).filter(([k]) => ALLOWED_CONTEXT_KEYS.has(k)),
       );
       // Cap total serialized size to prevent system prompt stuffing
-      const { roll, ...windows } = filtered;
+      const { roll, world, ...windows } = filtered;
       if (JSON.stringify(windows).length <= 4096) gmContextSlice = windows;
       // #493: open windows never push the roll out; without it the GM would make up the outcome
       if (roll !== undefined && JSON.stringify(roll).length <= 4096) gmContextSlice = { ...gmContextSlice, roll };
+      // #25: built from the stored entry and bounded there, so it never pushes a window out either
+      const reading = world === undefined ? null : readWorldContext(svc.db, world);
+      if (reading) gmContextSlice = { ...gmContextSlice, world: reading };
     }
 
     // Server-side roll context sanitization — player-controlled field that flows into GM system prompt.

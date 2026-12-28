@@ -92,6 +92,21 @@ export function takeDayAsk(db: Database.Database, now: number): boolean {
   })();
 }
 
+/** #25: the share of the day the world reader may use up; the rest is left to the region assist. */
+const READER_SHARE = 0.75;
+
+/** One call of the world reader (#25): `takeDayAsk`, refused once three quarters of the day's calls are taken. */
+export function takeReaderAsk(db: Database.Database, now: number): boolean {
+  if (dayAsks(db, utcDay(now)) >= assistCaps().perDay * READER_SHARE) return false;
+  return takeDayAsk(db, now);
+}
+
+/** Whether the shared off switch is set (either region-assist cap is 0). */
+export function assistOff(): boolean {
+  const { perDoc, perDay } = assistCaps();
+  return perDoc === 0 || perDay === 0;
+}
+
 // ---- #340: whole-document chunk classification (vectorizeDocument) ----
 
 /** Chunks per classification CLI call. */

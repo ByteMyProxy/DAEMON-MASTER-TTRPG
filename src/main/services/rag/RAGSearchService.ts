@@ -6,6 +6,7 @@ import type { QueryDecompositionService } from './QueryDecompositionService.js';
 import type { RerankService } from './RerankService.js';
 import type { DatabaseService } from '../database/sqlite.js';
 import { legendMarkersFor, mapsForChunks } from '../maps/mapQueries.js';
+import { entriesNamedIn } from '../world/worldQueries.js';
 import { formatMapLegend } from '../maps/legendContext.js';
 import { isValidUUID, isUuidShaped } from '../../../shared/utils/uuid.js';
 import type {
@@ -261,6 +262,10 @@ export function mmrSelect(
 
   return selected.map(i => candidates[i]);
 }
+
+/** #25: world entries in one GM context, and the share of its space they may take. */
+const GM_ENTRIES_MAX = 4;
+const GM_ENTRIES_SHARE = 0.25;
 
 export class RAGSearchService {
   private vectorService: VectorizationService;
@@ -568,15 +573,15 @@ export class RAGSearchService {
   /**
    * #50 (map search, `GET /api/maps?q=`): retrieval over the ready global sources with no LLM call: one vector query
    * per source (no `gamedata`), BM25 over ready global chunks, RRF merge. No HyDE, no decomposition, no reranker, no
-   * MMR, no parent swap, so the results are raw child chunks. `k` is clamped to 1..20.
+   * MMR, no parent swap, so the results are raw child chunks. `k` is clamped to 1..20. `documentId` keeps to one book (#25).
    */
-  async mapRetrieve(query: string, k: number): Promise<ChunkResult[]> {
+  async mapRetrieve(query: string, k: number, documentId?: string): Promise<ChunkResult[]> {
     const text = typeof query === 'string' ? query.trim().slice(0, 1000) : '';
     if (!text) return [];
     const limit = Math.min(Math.max(1, Math.floor(k) || 1), 20);
     const arrays = await Promise.all(
       this.globalSourceNames().map((sourceName) =>
-        this.vectorService.search({ scope: 'global', sourceName }, text, limit).catch((): ChunkResult[] => [])
+        this.vectorService.search({ scope: 'global', sourceName }, text, limit, documentId).catch((): ChunkResult[] => [])
       )
     );
     const seen = new Set<string>();
@@ -589,7 +594,7 @@ export class RAGSearchService {
       }
     }
     vector.sort((a, b) => b.score - a.score);
-    const bm25 = this.bm25Search({ query: text }, limit);
+    const bm25 = this.bm25Search({ query: text, document_filter: documentId }, limit);
     return rrfMerge(vector, bm25, limit);
   }
 
@@ -818,10 +823,10 @@ export class RAGSearchService {
       sql = `
         SELECT e.* FROM entities e
         JOIN documents d ON e.document_id = d.id
-        WHERE (d.campaign_id = ? OR d.scope = 'global')
+        WHERE (d.campaign_id = ? OR (d.scope = 'global' AND d.status = 'ready' AND d.enabled = 1))
         AND (e.name LIKE ? ESCAPE '\\' OR e.description LIKE ? ESCAPE '\\')
         ${entityTypeFilter}
-        ORDER BY e.name LIMIT ?
+        ORDER BY e.name LIKE ? ESCAPE '\\' DESC, e.name LIMIT ?
       `;
       params.push(query.campaign_id, likePattern, likePattern);
     } else {
@@ -829,10 +834,10 @@ export class RAGSearchService {
       sql = `
         SELECT e.* FROM entities e
         JOIN documents d ON e.document_id = d.id
-        WHERE d.scope = 'global'
+        WHERE d.scope = 'global' AND d.status = 'ready' AND d.enabled = 1
         AND (e.name LIKE ? ESCAPE '\\' OR e.description LIKE ? ESCAPE '\\')
         ${entityTypeFilter}
-        ORDER BY e.name LIMIT ?
+        ORDER BY e.name LIKE ? ESCAPE '\\' DESC, e.name LIMIT ?
       `;
       params.push(likePattern, likePattern);
     }
@@ -840,7 +845,7 @@ export class RAGSearchService {
     if (query.entity_types && query.entity_types.length > 0) {
       params.push(...query.entity_types);
     }
-    params.push(20);
+    params.push(likePattern, 20);
 
     return this.db.getDatabase().prepare(sql).all(...params) as Array<Record<string, unknown>>;
   }
@@ -1022,15 +1027,22 @@ export class RAGSearchService {
   async getGMContext(query: SearchQuery, maxLength: number = 4000, options: { mapLegends?: boolean } = {}): Promise<string> {
     const results = await this.search(query);
     const escapedQuery = escapeXml(query.query);
+    // #25: entries come in by their name in the message, never by a LIKE over the whole message ("no" is in a lot of words)
+    let named: ReturnType<typeof entriesNamedIn> = [];
+    try {
+      named = entriesNamedIn(this.db, query.query, GM_ENTRIES_MAX);
+    } catch {
+      console.warn('[RAGSearchService] getGMContext: world entry lookup failed');
+    }
 
-    if (results.total_results === 0) {
+    if (results.chunks.length === 0 && named.length === 0) {
       // escapeXml() sanitizes &, <, >, ", ' -- output is LLM XML context, not browser HTML
       // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format
       return `<world_context query="${escapedQuery}"></world_context>`;
     }
 
     // Collect all items with relevance for prioritized truncation
-    type ScoredItem = { type: 'chunk' | 'entity'; content: string; relevance: number; mapKey?: string; legendContent?: string };
+    type ScoredItem = { content: string; relevance: number; mapKey?: string; legendContent?: string };
     const items: ScoredItem[] = [];
 
     // #50 (Phase 4): the first map linked to each chunk (enabled, ready books only); a lookup failure adds no attribute.
@@ -1087,7 +1099,7 @@ export class RAGSearchService {
         ? ` map="${escapeXml(`${firstMap.title.slice(0, 200)} (${firstMap.book} p.${firstMap.page})`)}"`
         : '';
       const openTag = `    <chunk source="${escapedFilename}"${originAttr}${pagesAttr} relevance="${Number.isFinite(chunk.score) ? chunk.score.toFixed(2) : '0.00'}"${typeAttr}${tagsAttr}${mapAttr}>\n      ${escapedContent}`;
-      const item: ScoredItem = { type: 'chunk', content: `${openTag}\n    </chunk>`, relevance: chunk.score };
+      const item: ScoredItem = { content: `${openTag}\n    </chunk>`, relevance: chunk.score };
       const mapKey = firstMap ? `${firstMap.document_id}/${firstMap.region_id}` : undefined;
       const legendEntries = mapKey ? legendMarkers.get(mapKey) : undefined;
       const legendBody = legendEntries ? formatMapLegend(legendEntries, query.query) : null;
@@ -1101,25 +1113,11 @@ export class RAGSearchService {
       items.push(item);
     }
 
-    for (const entityResult of results.entities) {
-      const entity = entityResult.entity;
-      const escapedName = escapeXml(entity.name);
-      const escapedDesc = escapeXml(entity.description);
-      const tag = entity.entity_type;
-
-      // Build properties attributes
-      const props = entity.properties as Record<string, unknown>;
-      const propAttrs = Object.entries(props)
-        .map(([k, v]) => `${escapeXml(k)}="${escapeXml(String(v))}"`)
-        .join(' ');
-      const propsTag = propAttrs ? `\n        <properties ${propAttrs} />` : '';
-
-      items.push({
-        type: 'entity',
-        content: `    <${tag} name="${escapedName}" relevance="${entityResult.relevance.toFixed(2)}">\n      <description>${escapedDesc}</description>${propsTag}\n    </${tag}>`,
-        relevance: entityResult.relevance,
-      });
-    }
+    const entryItems = named.map((e) => {
+      const facts = Object.entries(e.facts).map(([k, v]) => `${escapeXml(k)}="${escapeXml(v)}"`).join(' ');
+      const pageAttr = e.page === null ? '' : ` pages="${e.page}"`;
+      return `    <${e.type} name="${escapeXml(e.name)}" source="${escapeXml(e.book)}"${pageAttr}>\n      <description>${escapeXml(e.description)}</description>${facts ? `\n        <properties ${facts} />` : ''}\n    </${e.type}>`;
+    });
 
     // Sort by relevance (highest first) for prioritized inclusion
     items.sort((a, b) => b.relevance - a.relevance);
@@ -1137,10 +1135,16 @@ export class RAGSearchService {
     let currentLength = header.length + footer.length;
 
     // Reserve space for section tags
-    const hasChunks = items.some(i => i.type === 'chunk');
-    const hasEntities = items.some(i => i.type === 'entity');
-    if (hasChunks) currentLength += rulesHeader.length + rulesFooter.length;
-    if (hasEntities) currentLength += entitiesHeader.length + entitiesFooter.length;
+    if (items.length > 0) currentLength += rulesHeader.length + rulesFooter.length;
+
+    // #25: entries take at most a quarter of the space, set aside before the chunks fill it
+    let entryLength = entitiesHeader.length + entitiesFooter.length;
+    for (const entry of entryItems) {
+      if (entryLength + entry.length + 1 > maxLength * GM_ENTRIES_SHARE) continue;
+      entryLength += entry.length + 1;
+      entities.push('\n' + entry);
+    }
+    if (entities.length > 0) currentLength += entryLength;
 
     const placedChunks: Array<{ index: number; item: ScoredItem }> = [];
     for (const item of items) {
@@ -1148,12 +1152,8 @@ export class RAGSearchService {
       if (currentLength + itemWithNewline.length > maxLength) continue;
 
       currentLength += itemWithNewline.length;
-      if (item.type === 'chunk') {
-        placedChunks.push({ index: chunks.length, item });
-        chunks.push(itemWithNewline);
-      } else {
-        entities.push(itemWithNewline);
-      }
+      placedChunks.push({ index: chunks.length, item });
+      chunks.push(itemWithNewline);
     }
 
     // #339 (A11): legends only after every plain item is placed, in relevance order, one per map, with leftover budget,

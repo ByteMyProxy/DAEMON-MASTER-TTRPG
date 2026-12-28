@@ -137,6 +137,12 @@ describe('Integration: GM context output', () => {
 
     (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue(mockChunks);
 
+    // #25: the GM is told the world reader's entries of a global book, by their name in the message
+    db.getDatabase().prepare(`INSERT INTO documents (id, scope, source_name, filename, file_hash, uploaded_at, status, enabled)
+      VALUES ('book-1', 'global', 'example-book', 'b.pdf', 'h-book', '2026-01-01', 'ready', 1)`).run();
+    db.getDatabase().prepare(`INSERT INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at, read_version)
+      VALUES ('11111111-1111-4111-8111-111111111111', 'book-1', 'Johnny Silverhand', 'npc', '[EXAMPLE] singer', '{}', '', '2026-01-01', 1)`).run();
+
     const context = await service.getGMContext({
       query: 'Johnny Silverhand',
       campaign_id: CAMPAIGN_ID,

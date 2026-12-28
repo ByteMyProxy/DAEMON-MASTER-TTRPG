@@ -265,12 +265,12 @@ function applicableDocs(database: Database.Database): string[] {
 }
 
 /** A claimed `extracting` row anywhere (S3: a stranded one, no claim, never pauses). */
-function liveExtraction(): boolean {
-  const database = cfg!.db.getDatabase();
+export function liveExtraction(db: RegionAssistConfig['db'] = cfg!.db): boolean {
+  const database = db.getDatabase();
   const rows = database.prepare(
     "SELECT id, source_name AS name FROM documents WHERE scope = 'global' AND game_data_status = 'extracting'",
   ).all() as Array<{ id: string; name: string }>;
-  return rows.some((r) => !strandedRowIdle(cfg!.db, r.id, r.name ?? '', 'extracting'));
+  return rows.some((r) => !strandedRowIdle(db, r.id, r.name ?? '', 'extracting'));
 }
 
 // ---------------------------------------------------------------------------------------------------------------

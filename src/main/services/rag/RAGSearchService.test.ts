@@ -6,6 +6,7 @@ import type { QueryDecompositionService } from './QueryDecompositionService.js';
 import type { RerankService } from './RerankService.js';
 import { DatabaseService } from '../database/sqlite.js';
 import fs from 'fs';
+import { randomUUID } from 'crypto';
 import path from 'path';
 import type { ChunkResult } from '../../../shared/types/rag.js';
 
@@ -38,6 +39,15 @@ function insertEntity(name: string, type: string, description: string, propertie
   db.getDatabase().prepare(
     'INSERT INTO entities (id, document_id, chunk_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(`entity-${name.toLowerCase().replace(/\s/g, '-')}`, 'doc-1', 'chunk-1', name, type, description, JSON.stringify(properties), 'Source text', now);
+}
+
+/** #25: an entry of the world reader, in a global book. */
+function insertWorldEntry(name: string, type: string, description: string, properties: Record<string, unknown> = {}, book: { enabled?: 0 | 1; readVersion?: number | null } = {}) {
+  const raw = db.getDatabase();
+  raw.prepare(`INSERT OR IGNORE INTO documents (id, scope, source_name, filename, file_hash, uploaded_at, status, enabled)
+    VALUES ('book-1', 'global', 'example-book', 'b.pdf', 'h-book', '2026-01-01', 'ready', ?)`).run(book.enabled ?? 1);
+  raw.prepare(`INSERT INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at, read_version)
+    VALUES (?, 'book-1', ?, ?, ?, ?, '', '2026-01-01', ?)`).run(randomUUID(), name, type, description, JSON.stringify(properties), book.readVersion === undefined ? 1 : book.readVersion);
 }
 
 beforeEach(() => {
@@ -306,20 +316,46 @@ describe('RAGSearchService - getGMContext', () => {
   });
 
   it('includes entity data in XML format', async () => {
-    insertEntity('Rogue', 'npc', 'A famous fixer', { role: 'fixer', faction: 'independent' });
+    insertWorldEntry('Rogue', 'npc', 'A famous fixer', { role: 'fixer', affiliation: 'independent', secret: 'x' });
 
     const context = await service.getGMContext({ query: 'Rogue', campaign_id: CAMPAIGN_ID });
 
     expect(context).toContain('<entities>');
     expect(context).toContain('<npc name="Rogue"');
     expect(context).toContain('<description>A famous fixer</description>');
-    expect(context).toContain('<properties role="fixer" faction="independent" />');
+    expect(context).toContain('<properties role="fixer" affiliation="independent" />');
     expect(context).toContain('</npc>');
     expect(context).toContain('</entities>');
   });
 
+  // #25: the LIKE over the whole message would put 20 entries in front of the rules for "no", and none for a sentence.
+  it('takes entries by their name in the message, a few of them, and leaves the rest of the space to the chunks', async () => {
+    insertWorldEntry('Examplecorp', 'corporation', 'Notable, known and honoured [EXAMPLE]');
+    for (let i = 0; i < 10; i++) insertWorldEntry(`Northside ${i}`, 'location', 'No one goes there. '.repeat(30));
+    const ask = (query: string) => service.getGMContext({ query, campaign_id: CAMPAIGN_ID }, 2000);
+    expect(await ask('no')).not.toContain('<entities>');
+    const one = await ask('I ask the guard about Examplecorp and go home.');
+    expect(one).toContain('<corporation name="Examplecorp" source="example-book">');
+    expect(one).not.toContain('Northside');
+    // chunks that would fill everything: the entry keeps its place, and entries stay within a quarter
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue(Array.from({ length: 12 }, (_, i) => ({
+      chunk_id: `c-${i}`, content: 'rule '.repeat(60), score: 0.9, metadata: { chunk_index: i, page_start: 1, page_end: 1, filename: 'b.pdf' },
+    })));
+    const full = await ask(`Examplecorp, ${Array.from({ length: 10 }, (_, i) => `Northside ${i}`).join(', ')}`);
+    expect(full).toContain('<relevant_rules>');
+    const part = full.slice(full.indexOf('<entities>'), full.indexOf('</entities>'));
+    expect(part).toContain('Examplecorp');
+    expect(part.length).toBeLessThanOrEqual(500);
+    expect(full.length).toBeLessThanOrEqual(2000);
+  });
+
+  it.each([['a disabled book', { enabled: 0 as const }], ['the older extract route', { readVersion: null }]])('never tells the GM an entry of %s (#25)', async (_, book) => {
+    insertWorldEntry('Examplecorp', 'corporation', 'Hidden [EXAMPLE]', {}, book);
+    expect(await service.getGMContext({ query: 'Examplecorp', campaign_id: CAMPAIGN_ID })).not.toContain('Hidden');
+  });
+
   it('escapes XML special characters in entity names', async () => {
-    insertEntity('Test<script>', 'npc', 'XSS attempt & more');
+    insertWorldEntry('Test<script>', 'npc', 'XSS attempt & more');
 
     const context = await service.getGMContext({ query: 'Test<script>', campaign_id: CAMPAIGN_ID });
 

@@ -2,12 +2,15 @@ import { useCharacterLibraryStore } from '@/state/characterLibraryStore'
 import { useCombatStore } from '@/state/combatStore'
 import { useReputationStore } from '@/state/reputationStore'
 import { useNpcStore } from '@/state/npcStore'
+import { useWorldStore } from '@/state/worldStore'
 import type { ComponentKey } from '@/components/layout/componentRegistry'
 
 export interface EntityCandidate {
   name: string
   componentKey: ComponentKey
   props: Record<string, string>
+  /** Only a match with the same capitals counts: a book name can be an ordinary word (#25). */
+  exactCase?: true
 }
 
 export type Token = string | (EntityCandidate & { matchedText: string })
@@ -83,6 +86,30 @@ export function getEntityCandidates(): EntityCandidate[] {
 }
 
 /**
+ * #25: the people, places and corporations of the player's books. Apart from `getEntityCandidates`, whose names the
+ * command palette lists as well; for `tokenizeWithWorld`.
+ */
+export function getWorldCandidates(): EntityCandidate[] {
+  return useWorldStore.getState().entities.map((e) => ({
+    name: e.name,
+    componentKey: 'world' as ComponentKey,
+    props: { entityId: e.id },
+    exactCase: true,
+  }))
+}
+
+/**
+ * The campaign's own names first, then the books' names in the text that is left, so neither thousands of book names
+ * nor a longer one of them ever takes a character's link away. Only book names that stand in the text are tried.
+ */
+export function tokenizeWithWorld(text: string, candidates: EntityCandidate[], world: EntityCandidate[]): Token[] {
+  const there = world.filter((c) => c.name.length >= 3 && text.includes(c.name)).sort((a, b) => b.name.length - a.name.length)
+  const tokens = tokenizeEntities(text, candidates)
+  if (there.length === 0) return tokens
+  return tokens.flatMap((t) => (typeof t === 'string' ? tokenizeEntities(t, there) : [t]))
+}
+
+/**
  * Tokenize plain text into an array of strings and EntityCandidate matches.
  *
  * - Case-insensitive, word-boundary matching (\b) prevents partial-word matches
@@ -118,7 +145,7 @@ export function tokenizeEntities(text: string, candidates: EntityCandidate[]): T
     const end = /\w/.test(c.name[c.name.length - 1]) ? '\\b' : '(?!\\w)'
     return `${start}${escaped}${end}`
   }).join('|')
-  const regex = new RegExp(pattern, 'gi') // nosemgrep: detect-non-literal-regexp -- pattern built solely from escapeRegex-escaped, server-validated names (charset [a-zA-Z0-9 \-'], ≤100 chars, ≤100 entries)
+  const regex = new RegExp(pattern, safe.every((c) => c.exactCase) ? 'g' : 'gi') // nosemgrep: detect-non-literal-regexp -- pattern built solely from escapeRegex-escaped names (≤100 chars, ≤100 entries), an alternation of literals
 
   const tokens: Token[] = []
   let lastIndex = 0

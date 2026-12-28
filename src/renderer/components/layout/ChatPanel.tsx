@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useCallback, KeyboardEvent } from
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { GM_MARKDOWN_COMPONENTS, PLAYER_MARKDOWN_COMPONENTS, gmTransformLinkUri } from '@/lib/markdownComponents';
-import { getEntityCandidates, tokenizeEntities } from '@/lib/entityTokenizer';
+import { getEntityCandidates, getWorldCandidates, tokenizeWithWorld } from '@/lib/entityTokenizer';
 import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft, TrendingUp } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
@@ -16,6 +16,7 @@ import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { useReputationStore } from '@/state/reputationStore';
 import { useNpcStore } from '@/state/npcStore';
+import { useWorldStore } from '@/state/worldStore';
 import { apiClient, createNpc, updateNpc, addNpcInteraction, addNpcRelation, createIntel, attributeIntel } from '@/lib/api';
 import {
   isValidMechanicsBlock,
@@ -222,9 +223,11 @@ function MessageBubble({
     () => (!isPlayer ? getEntityCandidates() : []),
     [isPlayer, npcCount]
   );
+  const worldNames = useWorldStore((s) => s.entities);
+  const world = useMemo(() => (!isPlayer ? getWorldCandidates() : []), [isPlayer, worldNames]);
   const tokens = useMemo(
-    () => (!isPlayer ? tokenizeEntities(displayText, candidates) : null),
-    [displayText, isPlayer, candidates]
+    () => (!isPlayer ? tokenizeWithWorld(displayText, candidates, world) : null),
+    [displayText, isPlayer, candidates, world]
   );
 
   // Extract RAG citations from metadata
