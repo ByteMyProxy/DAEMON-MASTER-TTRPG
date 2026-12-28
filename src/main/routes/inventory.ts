@@ -5,7 +5,7 @@ import { therapyOrderProblem, type TherapyOrder } from '../../shared/rules/thera
 import type { Side } from '../../shared/data/cyberwareMounts.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js';
-import { MARKET_ERRORS } from '../../shared/rules/market.js';
+import { NIGHT_MARKET_ERRORS, stockOf } from '../../shared/rules/nightMarket.js';
 import { SHIELD_ERRORS } from '../../shared/combat/shield.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
@@ -158,7 +158,7 @@ router.get('/:characterId/items', (req: Request, res: Response, next: NextFuncti
 });
 
 // POST /api/inventory/:characterId/checkout
-router.post('/:characterId/checkout', byPlayer, (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/checkout', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!validateCheckout(req.body)) {
@@ -167,8 +167,13 @@ router.post('/:characterId/checkout', byPlayer, (req: Request, res: Response, ne
     const { items, source, npc_id } = req.body as { items: Array<{ itemKey: string; quantity: number; ammoType?: string }>; source: 'street' | 'night_market'; npc_id?: string };
     const svc = (req as ServiceRequest).services;
     const { characterId } = req.params;
-    // #619: no Night Market can be open yet (#620, #121)
-    if (source === 'night_market') throw new ConflictError(MARKET_ERRORS.NO_MARKET);
+    if (source === 'night_market') { // #620: the campaign's open market
+      const at = svc.inventoryService.campaignOf(characterId);
+      const market = at === null ? null : await svc.nightMarketService.get(at);
+      if (!market) throw new ConflictError(NIGHT_MARKET_ERRORS.NONE);
+      res.status(201).json(svc.inventoryService.checkout(characterId, items, source, stockOf(market)));
+      return;
+    }
     const campaignId = npc_id === undefined ? null : svc.inventoryService.campaignOf(characterId);
     if (npc_id !== undefined && campaignId === null) throw new NotFoundError('NPC not found');
     const fixer = campaignId === null ? undefined : svc.npcService.get(campaignId, npc_id!);

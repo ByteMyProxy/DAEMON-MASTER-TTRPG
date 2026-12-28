@@ -1,6 +1,8 @@
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
 import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
+import { MARKET_ENTRY_ITEMS_MAX, MARKET_GOODS } from '../rules/nightMarket.js';
+import { ECONOMY_LIMITS } from '../data/catalogGuards.js';
 import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
 import { THERAPY_BY } from '../rules/therapy.js';
 import { SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
@@ -210,6 +212,53 @@ export const WorldStateSchema = {
         lost: { type: 'integer' as const, minimum: 0, maximum: 2 * HUMANITY_MAX },
         humanity: { type: 'number' as const, minimum: HUMANITY_MIN, maximum: HUMANITY_MAX },
         at: { type: 'string' as const, maxLength: 40 }
+      },
+      additionalProperties: false
+    },
+    night_market: { // #620
+      type: 'object' as const,
+      required: ['id', 'opened_at', 'shelves'] as const,
+      properties: {
+        id: { type: 'string' as const, maxLength: 40 },
+        opened_at: { type: 'string' as const, maxLength: 40 },
+        shelves: {
+          type: 'array' as const,
+          maxItems: MARKET_GOODS,
+          items: {
+            type: 'object' as const,
+            required: ['goods', 'note', 'roll', 'count', 'entries'] as const,
+            properties: {
+              goods: { type: 'string' as const, maxLength: 200 },
+              note: { type: 'string' as const, maxLength: ECONOMY_LIMITS.textMax },
+              roll: { type: 'integer' as const, minimum: 1, maximum: 6 },
+              count: { type: 'integer' as const, minimum: 1, maximum: 10 },
+              entries: {
+                type: 'array' as const,
+                maxItems: 10,
+                items: {
+                  type: 'object' as const,
+                  required: ['roll', 'text', 'items'] as const,
+                  properties: {
+                    roll: { type: 'integer' as const, minimum: 1, maximum: 100 },
+                    text: { type: 'string' as const, maxLength: ECONOMY_LIMITS.entryMax },
+                    items: {
+                      type: 'array' as const,
+                      maxItems: MARKET_ENTRY_ITEMS_MAX,
+                      items: {
+                        type: 'object' as const,
+                        required: ['key', 'name'] as const,
+                        properties: { key: { type: 'string' as const, maxLength: 256 }, name: { type: 'string' as const, maxLength: 200 }, with: { type: 'boolean' as const, enum: [true] } },
+                        additionalProperties: false
+                      }
+                    }
+                  },
+                  additionalProperties: false
+                }
+              }
+            },
+            additionalProperties: false
+          }
+        }
       },
       additionalProperties: false
     },

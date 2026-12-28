@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiClient, ApiError } from '@/lib/api';
+import { nightMarketChanged } from '@/lib/nightMarket';
 import { luckChanged } from '@/lib/luckPool';
 import { isOtherCampaign } from './activeCampaign';
 import { useCampaignStore } from './campaignStore';
@@ -132,6 +133,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       await apiClient.post(`/api/sessions/snapshots/${campaignId}/${snapshotId}/restore`, {});
       luckChanged(campaignId); // #494: the restored pool
+      nightMarketChanged(); // #620: and the market of that moment
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to restore snapshot' });
       throw err;

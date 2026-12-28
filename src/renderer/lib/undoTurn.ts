@@ -3,6 +3,7 @@ import { apiClient } from '@/lib/api';
 import { characterChanged, timePassed } from '@/lib/campaignCharacter';
 import { turnKey } from '@/lib/enemyTurn';
 import { luckChanged } from '@/lib/luckPool';
+import { nightMarketChanged } from '@/lib/nightMarket';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { useChatStore } from '@/state/chatStore';
 import { useCombatStore } from '@/state/combatStore';
@@ -39,6 +40,7 @@ export async function undoTurn(campaignId: string): Promise<string | null> {
     board.takeBack(key, `The Turn of ${view.combatants.find((c) => c.id === view.active_combatant_id)?.name ?? 'somebody'} was taken back.`);
   }
   luckChanged(campaignId);
+  nightMarketChanged();
   // The messages on screen can be those of an older session
   const { messages, loadHistory, receiveMessage } = useChatStore.getState();
   const shown = messages[0]?.session_id;

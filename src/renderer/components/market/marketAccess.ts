@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { NIGHT_MARKET_ERRORS } from '@shared/rules/nightMarket';
 import { getEconomy } from '@shared/data/GameDataLoader';
 import { roleAbilityName, type CyberpunkCharacter } from '@shared/types/character';
 import type { NpcRow } from '@shared/types/npc';
@@ -10,14 +11,16 @@ import { useNpcStore } from '@/state/npcStore';
 
 const STREET = marketAccess({}, []);
 
-/** #619: what can be bought right now; set by the market window. */
-export const MarketAccessContext = createContext<MarketAccess>(STREET);
-
 /** Why this item cannot be bought right now; undefined when it can. */
-export function useCannotBuy(): (item: { cost?: unknown; availability?: unknown }) => string | undefined {
-  const access = useContext(MarketAccessContext);
-  return (item) => (canBuy(item, access) ? undefined : access.beyond);
-}
+export type CannotBuy = (item: { itemKey: string; cost?: unknown; availability?: unknown }) => string | undefined;
+
+export const onTheStreet = (access: MarketAccess): CannotBuy => (item) => (canBuy(item, access) ? undefined : access.beyond);
+/** #620: a Night Market has its shelves and nothing else. */
+export const atNightMarket = (stock: ReadonlySet<string>): CannotBuy => (item) => (stock.has(item.itemKey) ? undefined : NIGHT_MARKET_ERRORS.NOT_ON_SHELVES);
+
+/** #619: the rule of the market the window shows. */
+export const MarketRuleContext = createContext<CannotBuy>(onTheStreet(STREET));
+export const useCannotBuy = (): CannotBuy => useContext(MarketRuleContext);
 
 /** "Vex (Operator 5)" */
 export function fixerText(npc: Pick<NpcRow, 'name' | 'role' | 'role_ability_rank'>): string {

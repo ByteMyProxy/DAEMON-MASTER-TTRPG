@@ -68,6 +68,7 @@ import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimed
 import { GRAPPLE_ERRORS, handsBusy } from '../../../shared/combat/grapple.js';
 import type { CombatantView } from '../../../shared/types/combat.js';
 import { EncounterService } from '../combat/EncounterService.js';
+import { NIGHT_MARKET_ERRORS, stockKey } from '../../../shared/rules/nightMarket.js';
 import { MARKET_ERRORS, canBuy, marketAccess, type MarketAccess } from '../../../shared/rules/market.js';
 import type { NpcRole } from '../../../shared/data/npcRole.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
@@ -440,7 +441,7 @@ export class InventoryService {
    * TOCTOU-safe: balance read and deduction happen inside the same transaction.
    * `access` (#619): what this buyer can get; null only where nobody is at a market (fixtures).
    */
-  checkout(characterId: string, items: CheckoutRequestItem[], source: 'street' | 'night_market', access: MarketAccess | null): { items: InventoryItem[]; newBalance: number } {
+  checkout(characterId: string, items: CheckoutRequestItem[], source: 'street' | 'night_market', access: MarketAccess | ReadonlySet<string> | null): { items: InventoryItem[]; newBalance: number } {
     let newBalance: number;
     const insertedItems: InventoryItem[] = [];
 
@@ -459,7 +460,9 @@ export class InventoryService {
         if (line.price === null) {
           throw new ValidationError('Invalid item price');
         }
-        if (access && !canBuy(result.item, access)) throw new ValidationError(access.beyond);
+        if (access instanceof Set) { // #620: a Night Market sells what is on its shelves, whatever it costs
+          if (!access.has(stockKey(result.catalogCategory, String(result.item.name)))) throw new ValidationError(NIGHT_MARKET_ERRORS.NOT_ON_SHELVES);
+        } else if (access && !canBuy(result.item, access as MarketAccess)) throw new ValidationError((access as MarketAccess).beyond);
         total += line.price * req.quantity;
         resolved.push(line);
       }
