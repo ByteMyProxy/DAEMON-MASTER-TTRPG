@@ -77,6 +77,10 @@ import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
 import { ENEMY_TURN_ERRORS, type EnemyTurn, type EnemyTurnView } from '../../../shared/combat/enemyTurn.js';
 import { newestGmMessage } from '../chat/gmReply.js';
+import {
+  afterCare, HOSPITAL_ERRORS, HOSPITAL_LIMITS, HOSPITAL_TREATMENT_HOURS, hospitalBill, hospitalView, priceService, readServiceOffer, servicePast, serviceText,
+  SERVICE_ERRORS, type HospitalCare, type HospitalCareResult, type HospitalCheckout, type ServiceOffer,
+} from '../../../shared/rules/services.js';
 import { asOpponent, diceStream } from '../../utils/turnDice.js';
 import type { NpcHitUpdate, TurnKey } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll, type ModifierContext } from '../rolls/modifierPipeline.js';
@@ -95,6 +99,7 @@ import type { OpposedRequest } from '../../../shared/dice/opposed.js';
 import {
   ACTION_STAT_ERRORS,
   parseTreatmentOptions,
+  type TreatmentOption,
   woundState,
   stabilizationDv,
   injuryEffectActive,
@@ -1490,6 +1495,7 @@ export class CombatService {
       therapy: therapyForGM(state.therapy_done, since),
       trauma: traumaForGM(state.trauma_done, since),
       bodysculpting: sculptForGM(state.bodysculpt_done, since),
+      hospital: hospitalView(state.hospital, this.inventoryService.economy()) ?? undefined, // #623: as long as the visit is not paid
       harvest: harvestForGM(state.harvest), // #558: as long as that body is the last one
     };
   }
@@ -2387,6 +2393,57 @@ export class CombatService {
   }
 
   /**
+   * The injury somebody treats, the skills and DVs that do it, and what to do when it works: `finish` marks it, `fit` (#316) then
+   * pays for the part and puts it in place. Refuses before anything changes. `lasting`: the injury is gone for good.
+   */
+  private injuryCare(
+    campaignId: string, state: WorldState,
+    { injuryName, bodyPart, kind, cybertech, replacement: wanted }: { injuryName: string; bodyPart: 'head' | 'body'; kind: TreatmentKind; cybertech?: boolean; replacement?: unknown },
+  ): { injury: ActiveCriticalInjury; options: TreatmentOption[]; lasting: boolean; fit: (() => unknown) | null; finish: () => void } {
+    // #521: two Broken Legs are two records: a Quick Fix goes to the one that has none yet
+    const open = this.getInjuries(state).filter((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated && !i.until);
+    const injury = (kind === 'quick_fix' ? open.find((i) => !i.quick_fixed) : undefined) ?? open[0];
+    if (!injury) throw new NotFoundError('Injury');
+
+    const row = this.catalogInjury(bodyPart, injuryName);
+    const quickFixText = typeof injury.quick_fix === 'string' ? injury.quick_fix : row?.quick_fix;
+    const treatmentText = typeof injury.treatment === 'string' ? injury.treatment : row?.treatment;
+
+    const options = parseTreatmentOptions(kind === 'quick_fix' ? quickFixText : treatmentText);
+    if (options === 'N/A') throw new ValidationError('No Quick Fix/Treatment for this injury');
+    if (options === 'permanent') {
+      if (kind === 'treatment') throw new ValidationError('A Quick Fix heals this injury permanently');
+      throw new ValidationError('Treatment text not machine-readable');
+    }
+    if (options === null) throw new ValidationError('Treatment text not machine-readable');
+    if (kind === 'quick_fix' && injury.quick_fixed) throw new ValidationError('Injury already has a Quick Fix');
+
+    // #316: a Treatment of a lost part replaces it. An injured cyberware part is not lost flesh.
+    const lost = kind === 'treatment' && cybertech !== true ? lostPartFoundation(injury.name) : undefined;
+    if (wanted !== undefined && lost === undefined) throw new ValidationError(REPLACEMENT_ERRORS.NOT_LOST);
+    const replacement = lost === undefined ? undefined : readReplacement(wanted === undefined ? { part: 'cloned' } : wanted, injury.name);
+    if (typeof replacement === 'string') throw new ValidationError(replacement);
+    let fitPart: (() => unknown) | null = null;
+    if (lost !== undefined && replacement && (replacement.part === 'medical_grade' || replacement.bought)) {
+      const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+      if (!characterId) throw new ConflictError(REPLACEMENT_ERRORS.NO_CHARACTER);
+      if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);
+      fitPart = this.inventoryService.prepareReplacementPart(
+        characterId, replacement.part === 'medical_grade' ? lost : null, replacement.side ?? null, replacement.bought);
+    }
+    const lasting = kind === 'treatment' || parseTreatmentOptions(treatmentText) === 'permanent';
+    const finish = (): void => {
+      if (!lasting) { injury.quick_fixed = true; return; }
+      injury.treated = true;
+      delete injury.quick_fixed;
+      if (!replacement) return;
+      injury.replaced_by = replacement.part;
+      if (replacement.side) injury.side = replacement.side;
+    };
+    return { injury, options, lasting, fit: fitPart, finish };
+  }
+
+  /**
    * Quick Fix (removes the Injury Effect until the end of the day; self allowed) or Treatment (removes it
    * permanently; never self-performed, so the treater's TECH is required). Skill and DV come from the
    * injury's table text (stored copy, else the catalog row); `cybertech` rolls Cybertech at the option's DV
@@ -2407,7 +2464,7 @@ export class CombatService {
     },
     rng?: RngFn,
   ): Promise<TreatInjuryResult> {
-    const { injuryName, bodyPart, kind, skill, skillLevel, actorTech, cybertech } = opts;
+    const { kind, skill, skillLevel, actorTech, cybertech } = opts;
     if (!TREATMENT_KINDS.includes(kind)) throw new ValidationError('Invalid treatment kind');
     if (!HEAL_SKILLS.includes(skill)) throw new ValidationError('Invalid treatment skill');
     if (kind === 'treatment' && actorTech === undefined) {
@@ -2424,40 +2481,9 @@ export class CombatService {
         this.encounters.assertNoReaction(campaignId); // #787
         if (!state.character) throw new ValidationError('No character in campaign');
 
-        // #521: two Broken Legs are two records: a Quick Fix goes to the one that has none yet
-        const open = this.getInjuries(state).filter((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated && !i.until);
-        const injury = (kind === 'quick_fix' ? open.find((i) => !i.quick_fixed) : undefined) ?? open[0];
-        if (!injury) throw new NotFoundError('Injury');
-
-        const row = this.catalogInjury(bodyPart, injuryName);
-        const quickFixText = typeof injury.quick_fix === 'string' ? injury.quick_fix : row?.quick_fix;
-        const treatmentText = typeof injury.treatment === 'string' ? injury.treatment : row?.treatment;
-
-        const options = parseTreatmentOptions(kind === 'quick_fix' ? quickFixText : treatmentText);
-        if (options === 'N/A') throw new ValidationError('No Quick Fix/Treatment for this injury');
-        if (options === 'permanent') {
-          if (kind === 'treatment') throw new ValidationError('A Quick Fix heals this injury permanently');
-          throw new ValidationError('Treatment text not machine-readable');
-        }
-        if (options === null) throw new ValidationError('Treatment text not machine-readable');
+        const { injury, options, fit: fitPart, finish } = this.injuryCare(campaignId, state, opts);
         const option = options.find(o => o.skill === skill);
         if (!option) throw new ValidationError('Skill is not an option for this injury');
-        if (kind === 'quick_fix' && injury.quick_fixed) throw new ValidationError('Injury already has a Quick Fix');
-
-        // #316: a Treatment of a lost part replaces it. An injured cyberware part is not lost flesh.
-        const lost = kind === 'treatment' && cybertech !== true ? lostPartFoundation(injury.name) : undefined;
-        if (opts.replacement !== undefined && lost === undefined) throw new ValidationError(REPLACEMENT_ERRORS.NOT_LOST);
-        const replacement = lost === undefined ? undefined : readReplacement(opts.replacement === undefined ? { part: 'cloned' } : opts.replacement, injury.name);
-        if (typeof replacement === 'string') throw new ValidationError(replacement);
-        let fitPart: (() => unknown) | null = null;
-        if (lost !== undefined && replacement && (replacement.part === 'medical_grade' || replacement.bought)) {
-          const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-          if (!characterId) throw new ConflictError(REPLACEMENT_ERRORS.NO_CHARACTER);
-          if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.SURGERY_IN_RUN);
-          fitPart = this.inventoryService.prepareReplacementPart(
-            characterId, replacement.part === 'medical_grade' ? lost : null, replacement.side ?? null, replacement.bought);
-        }
-
         const tech = this.actionTech(state, actorTech);
         // #470: a self-performed Quick Fix takes the patient's wound term (Treatment always has a treater)
         const hpNow = this.getCharacterHp(state);
@@ -2470,18 +2496,7 @@ export class CombatService {
         const poolResult = rollPool(tech, skillLevel, modifier, rng);
         const success = checkAgainstDV(poolResult.total, option.dv);
 
-        if (success) {
-          if (kind === 'quick_fix' && parseTreatmentOptions(treatmentText) !== 'permanent') {
-            injury.quick_fixed = true;
-          } else {
-            injury.treated = true;
-            delete injury.quick_fixed;
-            if (replacement) {
-              injury.replaced_by = replacement.part;
-              if (replacement.side) injury.side = replacement.side;
-            }
-          }
-        }
+        if (success) finish();
 
         treatResult = {
           success,
@@ -2509,7 +2524,7 @@ export class CombatService {
    * End of day: every Quick Fix wears off. A stabilized character heals BODY HP (x2 with Enhanced
    * Antibodies) up to max; `pushed` (did not rest) heals nothing and reopens the wounds (stabilization lost).
    */
-  async rest(campaignId: string, { pushed = false }: { pushed?: boolean } = {}): Promise<RestResult> {
+  async rest(campaignId: string, { pushed = false, inHospital = false }: { pushed?: boolean; inHospital?: boolean } = {}): Promise<RestResult> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
 
@@ -2546,6 +2561,10 @@ export class CombatService {
           if (hpAfter >= hp.max && carriedDamage(character.hp) === 0) delete character.stabilized;
         }
 
+        if (inHospital) { // #623: a night in a bed there, billed at the checkout
+          if (!state.hospital) throw new ConflictError(HOSPITAL_ERRORS.NOT_THERE);
+          state.hospital.nights = Math.min(HOSPITAL_LIMITS.nights, state.hospital.nights + 1);
+        }
         const { next, reverted, repairs, living } = this.hoursPass(campaignId, state, HOURS_PER_DAY); // a day is over, pushed or not
         result = { living, reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [], repairs };
         // Installed cyberware armor recovers 1 SP per day of rest (Core p.409); a pushed rest recovers none
@@ -2661,7 +2680,7 @@ export class CombatService {
       (state) => this.db.getDatabase().transaction(() => {
         this.assertTimeCanPass(campaignId, state);
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-        if (characterId) this.livingService.redate(characterId, dateOf(this.campaignManager.gameTime(campaignId)));
+        if (characterId) this.livingService.redate(characterId, dateOf(this.campaignManager.gameTime(campaignId)), date);
         this.campaignManager.setGameTime(campaignId, `${date}T08`);
         triggerByDate(state, date);
         if (characterId) this.mirrorRow(characterId, state);
@@ -2732,6 +2751,101 @@ export class CombatService {
       this.dataDir,
     );
     return result!;
+  }
+
+  /** One write in which a character of the player's with an inventory row spends money (#623); whether it can be done in a fight or a run is up to `act`. */
+  private async spendTime<T>(campaignId: string, act: (state: WorldState, characterId: string) => { result: T; next: WorldState }): Promise<T> {
+    await this.validateCampaign(campaignId);
+    let done: { result: T } | undefined;
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        if (characterId === null || !state.character) throw new ConflictError(SERVICE_ERRORS.NO_CHARACTER);
+        const { result, next } = act(state, characterId);
+        this.mirrorRow(characterId, next);
+        done = { result };
+        return this.validateAndWrite(next);
+      })(),
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+    return done!.result;
+  }
+
+  /**
+   * #623: hospital care (Core PDF p.226): it works without a roll, a Treatment takes 4 hours, and the visit is paid at the checkout by
+   * the highest DV that was needed. Of several ways to treat an injury the hospital takes the easiest.
+   */
+  async hospitalCare(campaignId: string, care: HospitalCare): Promise<HospitalCareResult> {
+    return this.spendTime(campaignId, (state, characterId) => {
+      this.assertTimeCanPass(campaignId, state);
+      const priced = hospitalBill(this.inventoryService.economy(), { dv: 1, nights: 0 });
+      if (typeof priced === 'string') throw new ConflictError(priced);
+      const admit = (what: string, dv: number): void => {
+        const visit = afterCare(state.hospital, what, dv);
+        if (typeof visit === 'string') throw new ConflictError(visit);
+        state.hospital = visit;
+      };
+      if (care.care === 'stabilize') {
+        const hp = this.getCharacterHp(state);
+        const wound = woundState(hp.current, hp.max);
+        if (wound === 'full') throw new ValidationError('Not wounded');
+        if (state.character!.stabilized) throw new ConflictError(HOSPITAL_ERRORS.STABLE);
+        admit('Stabilization', stabilizationDv[wound]);
+        this.markStabilized(campaignId, state.character!, wound === 'mortal');
+        return { result: { care: 'Stabilization', dv: stabilizationDv[wound] }, next: state };
+      }
+      this.settleShorted(campaignId, state, true);
+      const [text] = this.getInjuries(state).filter((i) => i.name === care.injury_name && i.body_part === care.body_part && !i.treated && !i.until)
+        .map((i) => (typeof i.treatment === 'string' ? i.treatment : this.catalogInjury(i.body_part, i.name)?.treatment));
+      const kind = parseTreatmentOptions(text) === 'permanent' ? 'quick_fix' : 'treatment'; // where the Quick Fix is all it takes
+      if (ownValue(care.replacement as object ?? null, 'bought') === true) throw new ValidationError(HOSPITAL_ERRORS.INCLUDED);
+      const { injury, options, fit, finish } = this.injuryCare(campaignId, state, {
+        injuryName: care.injury_name, bodyPart: care.body_part, kind, cybertech: care.cybertech, replacement: care.replacement,
+      });
+      const dv = Math.min(...options.map((o) => o.dv));
+      admit(injury.name, dv);
+      finish();
+      fit?.();
+      const { next, living } = this.hoursPass(campaignId, state, HOSPITAL_TREATMENT_HOURS, { busy: true });
+      return { result: { care: injury.name, dv, injury: { ...injury }, ...(living.length > 0 ? { living } : {}) }, next };
+    });
+  }
+
+  /** #623: the visit ends with its bill; what the money does not cover is due when the next month begins. */
+  async hospitalCheckout(campaignId: string): Promise<HospitalCheckout> {
+    return this.spendTime(campaignId, (state, characterId) => {
+      if (!state.hospital) throw new ConflictError(HOSPITAL_ERRORS.NOT_THERE);
+      const { nights, dv } = state.hospital;
+      const bill = hospitalBill(this.inventoryService.economy(), state.hospital);
+      if (typeof bill === 'string') throw new ConflictError(bill);
+      const text = `DV${dv} treatment${nights === 0 ? '' : `, ${nights} ${nights === 1 ? 'night' : 'nights'} in bed`}`;
+      const event = this.livingService.payHospital(characterId, dateOf(this.campaignManager.gameTime(campaignId)), text, bill.eb);
+      delete state.hospital;
+      return { result: { bill, event, balance: this.inventoryService.getBalance(characterId) }, next: state };
+    });
+  }
+
+  /** #623: pays something from the services list, or what the GM's newest message offers of it (read here, so a client invents nothing). */
+  async buyService(campaignId: string, order: ServiceOffer | { message_id: string }): Promise<{ event: LivingEvent; balance: number }> {
+    return this.spendTime(campaignId, (state, characterId) => {
+      this.assertPlayerControls(characterId);
+      let wanted: ServiceOffer;
+      if ('message_id' in order) {
+        const message = this.newestGmMessage(campaignId);
+        if (message?.id !== order.message_id) throw new ConflictError(SERVICE_ERRORS.NOT_NEWEST);
+        const offer = readServiceOffer(message.content);
+        if (!offer) throw new ConflictError(SERVICE_ERRORS.NO_OFFER);
+        if (servicePast(state.service_done, message)) throw new ConflictError(SERVICE_ERRORS.DONE);
+        state.service_done = { message_id: message.id, at: new Date().toISOString() };
+        wanted = offer;
+      } else wanted = order;
+      const priced = priceService(this.inventoryService.economy(), wanted);
+      if (typeof priced === 'string') throw new ConflictError(priced);
+      const event = this.livingService.payService(characterId, dateOf(this.campaignManager.gameTime(campaignId)), serviceText(priced.row.name, wanted.quantity), priced.eb);
+      return { result: { event, balance: this.inventoryService.getBalance(characterId) }, next: state };
+    });
   }
 
   /**
@@ -2919,6 +3033,17 @@ export class CombatService {
     return result!;
   }
 
+  /** `mortal`: back at 1 HP and Unconscious for a minute. */
+  private markStabilized(campaignId: string, character: NonNullable<WorldState['character']>, mortal: boolean): void {
+    character.stabilized = true;
+    if (!mortal) return;
+    if (!character.hp) character.hp = { current: 40, max: 40 };
+    character.hp.current = 1;
+    delete character.death_save_penalty;
+    const row = this.playerRow(campaignId);
+    if (row) this.encounters.setUnconscious(campaignId, row.id, true); // #526: in a fight somebody counts the minute
+  }
+
   /**
    * Stabilization (an Action): TECH + First Aid or Paramedic + 1d10 vs DV10/13/15 by Wound State. Success
    * marks the patient stabilized; from Mortally Wounded it heals to 1 HP (Unconscious for 1 minute,
@@ -2957,19 +3082,9 @@ export class CombatService {
         const poolResult = rollPool(tech, opts.skillLevel, modifier, rng);
         const success = checkAgainstDV(poolResult.total, dv);
 
-        let hpAfter = hp.current;
         const unconscious = success && ws === 'mortal';
-        if (success) {
-          character.stabilized = true;
-          if (unconscious) {
-            hpAfter = 1;
-            if (!character.hp) character.hp = { current: 40, max: 40 };
-            character.hp.current = hpAfter;
-            delete character.death_save_penalty;
-            const row = this.playerRow(campaignId);
-            if (row) this.encounters.setUnconscious(campaignId, row.id, true); // #526: in a fight somebody counts the minute
-          }
-        }
+        if (success) this.markStabilized(campaignId, character, unconscious);
+        const hpAfter = unconscious ? 1 : hp.current;
 
         result = {
           success,
@@ -3310,10 +3425,13 @@ export class CombatService {
           : [],
       },
       critical_injuries: this.getInjuries(state),
+      stabilized: state.character?.stabilized === true,
       death_save_penalty: this.getDeathSavePenalty(state),
       inventory_character_id: inventoryCharacterId,
       shields: inventoryCharacterId ? this.inventoryService.getShields(inventoryCharacterId) : [],
       in_cover: shieldUp(this.playerRow(campaignId)?.shield) || inventoryCharacterId !== null && shieldUp(this.inventoryService.shieldInHand(inventoryCharacterId, this.getInjuries(state))),
+      hospital: hospitalView(state.hospital, this.inventoryService.economy()),
+      service_done: state.service_done?.message_id ?? null,
       repairs: inventoryCharacterId ? this.inventoryService.getRepairs(inventoryCharacterId) : [],
       armor_penalty: armorPenalty,
       wound_state: wound,

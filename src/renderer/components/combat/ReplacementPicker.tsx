@@ -6,10 +6,12 @@ interface Props {
   injuryName: string;
   value: PartReplacement;
   onChange: (next: PartReplacement) => void;
+  /** The hospital's bill covers the part (#623): it cannot be bought. */
+  included?: boolean;
 }
 
 /** What replaces a lost body part at its Treatment (#316, Core PDF p.110, p.227); nothing for an injury that takes no part. */
-export function ReplacementPicker({ injuryName, value, onChange }: Props) {
+export function ReplacementPicker({ injuryName, value, onChange, included = false }: Props) {
   const foundation = lostPartFoundation(injuryName);
   if (foundation === undefined) return null;
   const sided = lostPartHasSide(foundation);
@@ -33,12 +35,12 @@ export function ReplacementPicker({ injuryName, value, onChange }: Props) {
           </Select>
         )}
       </div>
-      <div className="flex items-center gap-2">
+      {!included && <div className="flex items-center gap-2">
         <Checkbox id="replacement-bought" checked={value.bought} onCheckedChange={(v) => onChange({ ...value, bought: v === true })} />
         <label htmlFor="replacement-bought" className="text-sm">
           Part bought separately ({MEDICAL_GRADE_COST}eb, paid when the Treatment works)
         </label>
-      </div>
+      </div>}
       <p className="text-xs text-muted-foreground">
         A hospital visit includes the part. Medical-grade cyberware works like the lost part: no option slots, no Humanity Loss.
       </p>

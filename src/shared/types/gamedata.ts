@@ -533,7 +533,7 @@ export interface SpecialMoveRow {
 export interface RangeTableRow { name: string; mode: RangeMode; weapon: string; bands: RangeBand[]; source?: string }
 
 /** #616: the economy tables (Core Rulebook PDF p.106, p.378-379), by `kind`. */
-export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator', 'market-type', 'market-stock', 'job-pay', 'hustle'] as const;
+export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator', 'market-type', 'market-stock', 'job-pay', 'hustle', 'service'] as const;
 export type EconomyKind = typeof ECONOMY_KINDS[number];
 /** `cost` per month. */
 export interface LifestyleRow { name: string; kind: 'lifestyle'; description: string; cost: number; source?: string }
@@ -560,7 +560,13 @@ export interface JobPayRow { name: string; kind: 'job-pay'; danger: DangerTier; 
 export interface HustleResult { text: string; pay: number[] }
 /** #622: what a week of hustling brings a Role (PDF p.383-386): `results` by the d6, each with its pay per band of the Role Ability rank. */
 export interface HustleRow { name: string; kind: 'hustle'; role: CyberpunkRole; bands: { from: number; to: number }[]; results: HustleResult[]; source?: string }
-export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow | JobPayRow | HustleRow;
+export const SERVICE_UNITS = ['hour', 'night', 'month', 'job'] as const;
+/**
+ * #623: a price of the services list (PDF p.377). `per`: what the price is for; `treatment_dv`: a hospital treatment up to this DV
+ * (the last one: or higher); `bed`: a night in a hospital bed (p.226).
+ */
+export interface ServiceRow { name: string; kind: 'service'; cost: number; per?: typeof SERVICE_UNITS[number]; treatment_dv?: number; bed?: true; source?: string }
+export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow | JobPayRow | HustleRow | ServiceRow;
 
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow;
 

@@ -1163,11 +1163,12 @@ export class VectorizationService {
           : r.kind === 'corporate-home' ? `From Teamwork Rank ${r.rank}: ${r.homes.join(' or ')}`
           : r.kind === 'operator' ? `Operator Rank ${r.from}${r.to > r.from ? `-${r.to}` : ''}: ${[r.reach && `sources items up to ${r.reach.replace('_', ' ')}`, r.night_market && 'can set up a Night Market', r.haggle_percent && `Haggle moves a price by ${r.haggle_percent}%`].filter(Boolean).join('; ')}`
           : r.kind === 'market-type' ? `d6 ${r.roll}: ${r.name}. ${r.description}`
+          : r.kind === 'service' ? `${r.name}: ${r.cost}eb${r.treatment_dv !== undefined ? ' for the whole hospital visit, by its hardest treatment' : ''}`
           : r.kind === 'job-pay' ? `${r.name}: ${r.pay}eb per person. ${r.description}`
           : r.kind === 'hustle' ? `${r.role}, by d6: ${r.results.map((e, i) => `${i + 1} ${e.text} ${r.bands.map((b, k) => `Rank ${b.from}-${b.to} ${e.pay[k]}eb`).join(', ')}`).join('; ')}`
           : r.kind === 'market-stock' ? `${r.goods}: ${r.entries.map((e) => `${e.from}-${e.to} ${e.text}`).join('; ')}`
           : `${r.who === 'exec' ? 'An Exec' : 'Everyone else'} starts in: ${r.housing}, Lifestyle ${r.lifestyle}`);
-        const titles = { lifestyle: 'Lifestyles: monthly cost and what they cover', housing: 'Housing: monthly rent and purchase price', start: 'Starting home and Lifestyle', 'corporate-home': 'Homes a Corporation gives an Exec, by Teamwork rank', operator: 'What a Fixer can source, by Operator rank', 'market-type': 'Night Market generator: goods, by d6', 'market-stock': 'Night Market generator: what the shelves have, by d100', 'job-pay': 'What a job pays per person, by danger', hustle: 'The weekly hustle: what a free week of work pays, by Role and Role Ability rank' };
+        const titles = { lifestyle: 'Lifestyles: monthly cost and what they cover', housing: 'Housing: monthly rent and purchase price', start: 'Starting home and Lifestyle', 'corporate-home': 'Homes a Corporation gives an Exec, by Teamwork rank', operator: 'What a Fixer can source, by Operator rank', 'market-type': 'Night Market generator: goods, by d6', 'market-stock': 'Night Market generator: what the shelves have, by d100', 'job-pay': 'What a job pays per person, by danger', hustle: 'The weekly hustle: what a free week of work pays, by Role and Role Ability rank', service: 'Services and entertainment: what they cost' };
         cats.push({ name: 'economy', items: ECONOMY_KINDS.flatMap((kind) => {
           const lines = rows.filter((r) => r.kind === kind).map(line);
           return lines.length === 0 ? [] : [{ id: `gamedata:economy:${kind}`, text: [titles[kind], ...lines].join('\n'), name: titles[kind] }];

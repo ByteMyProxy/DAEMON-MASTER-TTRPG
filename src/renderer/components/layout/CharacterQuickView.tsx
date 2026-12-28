@@ -18,6 +18,7 @@ import { useQuickViewData, type QuickViewData } from '@/lib/useQuickViewData';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { coreGateState } from '@/components/onboarding/featureGate';
 import { programOfRow, toDeckRows } from '@/components/character/tabs/deckView';
+import { HospitalNight } from '@/components/combat/HospitalNight';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -26,6 +27,7 @@ import { getCyberware, getProgramByName } from '@shared/data/GameDataLoader';
 import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall';
 import { deckLabel, loadedRows, ownedDecks, pickDeck } from '@shared/netrunning/deck';
 import type { CyberpunkCharacter } from '@shared/types/character';
+import type { HospitalView } from '@shared/rules/services';
 import type { RestResult } from '@shared/types/combat';
 
 /** Which extra section the focused window asks for (#55); other windows show none. */
@@ -142,7 +144,8 @@ function CampaignSection({ data }: { data: QuickViewData }) {
   );
 }
 
-function RestDialog({ campaignId, onClose }: { campaignId: string; onClose: () => void }) {
+function RestDialog({ campaignId, visit, onClose }: { campaignId: string; visit?: HospitalView | null; onClose: () => void }) {
+  const [inBed, setInBed] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [healed, setHealed] = useState<RestResult | null>(null);
@@ -150,7 +153,7 @@ function RestDialog({ campaignId, onClose }: { campaignId: string; onClose: () =
     setBusy(true);
     setError(null);
     try {
-      setHealed(await apiClient.post<RestResult>('/api/game/rest', { campaign_id: campaignId, pushed: false }));
+      setHealed(await apiClient.post<RestResult>('/api/game/rest', { campaign_id: campaignId, pushed: false, ...(visit && inBed ? { in_hospital: true } : {}) }));
       await timePassed(campaignId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Rest failed');
@@ -169,6 +172,7 @@ function RestDialog({ campaignId, onClose }: { campaignId: string; onClose: () =
               : 'A full day of rest heals a stabilized character. Injuries that were only patched up act again. Luck comes back at the next game session, not from rest.'}
           </DialogDescription>
         </DialogHeader>
+        {!healed && <HospitalNight visit={visit} checked={inBed} onChange={setInBed} />}
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <DialogFooter>
           {healed
@@ -259,7 +263,7 @@ function Details({ data, character, version }: { data: QuickViewData; character:
         </Button>
         <Button size="sm" variant="outline" className="w-full" onClick={spendIp}><TrendingUp /> Spend IP</Button>
       </div>
-      {resting && <RestDialog campaignId={data.campaignId} onClose={() => setResting(false)} />}
+      {resting && <RestDialog campaignId={data.campaignId} visit={data.combat?.hospital} onClose={() => setResting(false)} />}
     </div>
   );
 }

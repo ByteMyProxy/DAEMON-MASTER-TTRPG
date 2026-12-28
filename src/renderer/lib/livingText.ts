@@ -19,6 +19,7 @@ export function livingLines(living: Living | undefined, rows: readonly EconomyRo
     { label: 'Home', value: home ? `${home.name}, ${TENURE_TEXT[home.tenure]}` : 'None', ...(home ? { detail: rent === 0 ? 'No rent' : cost(rent) } : {}) },
     ...(living?.owned ? [{ label: 'Also owned', value: living.owned.join(', ') }] : []),
     { label: 'Lifestyle paid for', value: lifestyle ? `${lifestyle.name}, ${cost(row?.cost)}` : 'None', ...(row ? { detail: row.description } : {}) },
+    ...(living?.hospital_debts ?? []).map((d) => ({ label: 'Owed to the hospital', value: `${d.eb.toLocaleString()} eb`, detail: `Due from ${dateText(`${d.due}-01`)}` })),
   ];
 }
 
@@ -53,10 +54,12 @@ export function dueNow(living: Living | undefined, date: string | null, rows: re
   if (living?.hunger?.failed) return { bills: [], text: 'The character starved to death.' };
   const bills = date === null ? [] : dueBills(living, monthOf(date), rows);
   if (bills.length === 0) return null;
-  const text = ['Not paid this month.',
+  const monthly = bills.some((b) => b.what !== 'hospital');
+  const text = [...(monthly ? ['Not paid this month.'] : []),
     ...(bills.some((b) => b.what === 'rent') ? ['Unpaid rent means eviction tomorrow.'] : []),
     ...(bills.some((b) => b.what === 'lifestyle')
       ? [living?.hunger ? 'Every day begins with a Death Save until the Lifestyle is paid.' : 'After a week without a paid Lifestyle every day begins with a Death Save. A cheaper one can be chosen below.'] : []),
+    ...(bills.some((b) => b.what === 'hospital') ? ['A hospital bill is overdue: the GM may send somebody to collect it.'] : []),
   ].join(' ');
   return { bills, text };
 }

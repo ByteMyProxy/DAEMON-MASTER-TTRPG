@@ -23,6 +23,7 @@ export interface CharacterHome {
   tenure: Tenure;
   paid_through?: string;
 }
+export interface HospitalDebt { eb: number; due: string }
 /** Server-owned: set at creation and by its own routes. */
 export interface Living {
   lifestyle?: CharacterLifestyle;
@@ -35,6 +36,8 @@ export interface Living {
   pay_first?: 'rent';
   /** #618: Death Saves rolled because the Lifestyle is not paid; `failed`: one of them was the last. */
   hunger?: { saves: number; failed?: true };
+  /** #623: what the character still owes a hospital, and the month it is due in. */
+  hospital_debts?: HospitalDebt[];
   /** #618: what the months brought, the newest last. */
   events?: LivingEvent[];
 }
@@ -61,12 +64,22 @@ export const LIVING_NAME_MAX = 200;
 /** Invented cap. */
 export const OWNED_HOMES_MAX = 20;
 export const HUNGER_SAVES_MAX = 100_000;
+export const HOSPITAL_DEBTS_MAX = 2;
+export const DEBT_MAX = 1_000_000_000;
 export const MONTH_PATTERN = '^2[0-9]{3}-(?:0[1-9]|1[0-2])$';
 const MONTH_RE = new RegExp(MONTH_PATTERN);
 
 const readName = (v: unknown): string | undefined =>
   (typeof v === 'string' ? capCodePoints(stripInvisible(v.slice(0, 1000).replace(/\s+/g, ' ')).trim(), LIVING_NAME_MAX) || undefined : undefined);
 const readMonth = (v: unknown): { paid_through?: string } => (typeof v === 'string' && MONTH_RE.test(v) ? { paid_through: v } : {});
+
+function readDebts(raw: unknown): HospitalDebt[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, HOSPITAL_DEBTS_MAX).flatMap((d) => {
+    const [eb, due] = [ownValue(asObject(d), 'eb'), ownValue(asObject(d), 'due')];
+    return typeof eb === 'number' && Number.isInteger(eb) && eb > 0 && eb <= DEBT_MAX && typeof due === 'string' && MONTH_RE.test(due) ? [{ eb, due }] : [];
+  });
+}
 
 /** The stored record, cleaned; undefined when nothing of it can be read. */
 export function readLiving(raw: unknown): Living | undefined {
@@ -78,6 +91,7 @@ export function readLiving(raw: unknown): Living | undefined {
   const owned = Array.isArray(stored) ? stored.slice(0, OWNED_HOMES_MAX).flatMap((n) => readName(n) ?? []) : [];
   const [hunger, events] = [asObject(ownValue(o, 'hunger')), readLivingEvents(ownValue(o, 'events'))];
   const saves = ownValue(hunger, 'saves');
+  const debts = readDebts(ownValue(o, 'hospital_debts'));
   const out: Living = {
     ...(lifeName ? { lifestyle: { name: lifeName, ...readMonth(ownValue(life, 'paid_through')), ...(next && next !== lifeName ? { next } : {}) } } : {}),
     ...(homeName && tenure ? { home: { name: homeName, tenure, ...readMonth(ownValue(home, 'paid_through')) } } : {}),
@@ -86,6 +100,7 @@ export function readLiving(raw: unknown): Living | undefined {
     ...(ownValue(o, 'pay_first') === 'rent' ? { pay_first: 'rent' as const } : {}),
     ...(typeof saves === 'number' && Number.isInteger(saves) && saves > 0 && saves <= HUNGER_SAVES_MAX
       ? { hunger: { saves, ...(ownValue(hunger, 'failed') === true ? { failed: true as const } : {}) } } : {}),
+    ...(debts.length > 0 ? { hospital_debts: debts } : {}),
     ...(events.length > 0 ? { events } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
@@ -185,6 +200,14 @@ export function withCorporation(living: Living | undefined, member: boolean): Li
   return { ...rest, left_corporation: true };
 }
 
+/** #623: a hospital bill that was put off; what is overdue is one debt, and what is not yet another. */
+export function withDebt(living: Living | undefined, eb: number, due: string): Living {
+  const debts = [...(living?.hospital_debts ?? []), { eb, due }];
+  const sum = (part: readonly HospitalDebt[]): HospitalDebt[] => (part.length === 0 ? []
+    : [{ eb: Math.min(DEBT_MAX, part.reduce((all, d) => all + d.eb, 0)), due: part.map((d) => d.due).sort()[0] }]);
+  return { ...living, hospital_debts: [...sum(debts.filter((d) => d.due < due)), ...sum(debts.filter((d) => d.due >= due))] };
+}
+
 /** What the home costs each month: 0 when owned, corporate or free, null when the catalog does not say. */
 export function monthlyRent(home: CharacterHome, rows: readonly EconomyRow[]): number | null {
   return home.tenure === 'rented' ? housingRow(rows, home.name)?.rent ?? null : 0;
@@ -194,7 +217,7 @@ export function monthlyRent(home: CharacterHome, rows: readonly EconomyRow[]): n
 export function livingForGM(raw: unknown, rows: readonly EconomyRow[], since?: string): Record<string, unknown> | undefined {
   const living = readLiving(raw);
   if (!living) return undefined;
-  const { lifestyle, home, owned, left_corporation, hunger } = living;
+  const { lifestyle, home, owned, left_corporation, hunger, hospital_debts } = living;
   const events = (living.events ?? []).filter((e) => since === undefined || Date.parse(e.at) > Date.parse(since));
   const row = lifestyle && lifestyleRow(rows, lifestyle.name);
   const rent = home && monthlyRent(home, rows);
@@ -203,6 +226,7 @@ export function livingForGM(raw: unknown, rows: readonly EconomyRow[], since?: s
     ...(home ? { home: { name: home.name, tenure: home.tenure, ...(typeof rent === 'number' ? { monthly_rent: rent } : {}) } } : {}),
     ...(owned ? { owns_but_does_not_live_in: owned } : {}),
     ...(left_corporation ? { without_corporation: true } : {}),
+    ...(hospital_debts ? { owes_the_hospital: hospital_debts.map((d) => ({ eb: d.eb, due_month: d.due })) } : {}),
     ...(hunger ? { starving: hunger.failed ? 'died of it' : true } : {}),
     ...(events.length > 0 ? { just_happened: events.map((e) => ({ date: e.date, what: livingEventText(e) })) } : {}),
   };

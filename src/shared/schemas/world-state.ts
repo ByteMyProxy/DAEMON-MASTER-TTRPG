@@ -2,6 +2,7 @@ import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
 import { COMPLETED_MISSIONS_MAX } from '../types/mission.js';
 import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
+import { HOSPITAL_LIMITS } from '../rules/services.js';
 import { MARKET_ENTRY_ITEMS_MAX, MARKET_GOODS, MARKET_OFFER_LIMITS } from '../rules/nightMarket.js';
 import { ECONOMY_LIMITS } from '../data/catalogGuards.js';
 import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
@@ -227,6 +228,22 @@ export const WorldStateSchema = {
       type: 'object' as const,
       required: ['message_id', 'at'] as const,
       properties: { message_id: { type: 'string' as const, maxLength: 40 }, at: { type: 'string' as const, maxLength: 40 } },
+      additionalProperties: false,
+    },
+    service_done: { // #623
+      type: 'object' as const,
+      required: ['message_id', 'at'] as const,
+      properties: { message_id: { type: 'string' as const, maxLength: 40 }, at: { type: 'string' as const, maxLength: 40 } },
+      additionalProperties: false,
+    },
+    hospital: { // #623
+      type: 'object' as const,
+      required: ['dv', 'treated', 'nights'] as const,
+      properties: {
+        dv: { type: 'integer' as const, minimum: 1, maximum: 30 },
+        treated: { type: 'array' as const, minItems: 1, maxItems: HOSPITAL_LIMITS.treated, items: { type: 'string' as const, maxLength: HOSPITAL_LIMITS.name } },
+        nights: { type: 'integer' as const, minimum: 0, maximum: HOSPITAL_LIMITS.nights },
+      },
       additionalProperties: false,
     },
     night_market: { // #620

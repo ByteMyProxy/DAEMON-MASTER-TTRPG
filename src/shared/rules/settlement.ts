@@ -1,12 +1,12 @@
 /**
  * What a month costs and what happens when it is not paid (#618, Core Rulebook PDF p.106, p.378), one day at a time. Rent and Lifestyle
- * are due when a month begins; unpaid rent means eviction on the next day; an unpaid Lifestyle has a week, then every day begins with a
+ * are due when a month begins, then what is owed to a hospital (#623, p.226), which stays due until it is paid; unpaid rent means eviction on the next day; an unpaid Lifestyle has a week, then every day begins with a
  * Death Save. Costs come from the `economy` rows (#252). Pure: server and UI; the caller moves the money and rolls the dice.
  */
 import type { EconomyRow } from '../types/gamedata.js';
 import { daysBegun, daysBetween, monthOf, nextMonth } from './calendar.js';
-import { housingRow, lifestyleRow, readLiving, type Living } from './living.js';
-import { LIVING_EVENTS_MAX, type BillKind, type LivingEvent } from './livingEvents.js';
+import { housingRow, lifestyleRow, readLiving, withDebt, type Living } from './living.js';
+import { BILLS, LIVING_EVENTS_MAX, type BillKind, type LivingEvent } from './livingEvents.js';
 
 /** Core Rulebook PDF p.378: a week to pay for the Lifestyle. */
 export const GRACE_DAYS = 7;
@@ -27,14 +27,21 @@ export function dueBills(living: Living | undefined, month: string, rows: readon
   const { lifestyle, home } = living ?? {};
   const due = (through: string | undefined): boolean => through !== undefined && through < month;
   const tier = lifestyle?.next ?? lifestyle?.name;
+  const owed = (living?.hospital_debts ?? []).filter((d) => d.due <= month).reduce((sum, d) => sum + d.eb, 0);
   return [
     ...(tier !== undefined && due(lifestyle?.paid_through) ? [{ what: 'lifestyle' as const, name: tier, eb: lifestyleRow(rows, tier)?.cost ?? null }] : []),
     ...(home?.tenure === 'rented' && due(home.paid_through) ? [{ what: 'rent' as const, name: home.name, eb: housingRow(rows, home.name)?.rent ?? null }] : []),
+    ...(owed > 0 ? [{ what: 'hospital' as const, name: '', eb: owed }] : []), // #623
   ];
 }
 
 function paid(living: Living, bill: Bill, month: string): Living {
   if (bill.what === 'rent') return { ...living, home: { ...living.home!, paid_through: month } };
+  if (bill.what === 'hospital') {
+    const { hospital_debts = [], ...rest } = living;
+    const later = hospital_debts.filter((d) => d.due > month);
+    return { ...rest, ...(later.length > 0 ? { hospital_debts: later } : {}) };
+  }
   const { hunger: _over, ...rest } = living;
   return { ...rest, lifestyle: { name: bill.name, paid_through: month } };
 }
@@ -80,7 +87,8 @@ export function settleDays(
       living = paid(living, bill, month);
     }
     if (date.endsWith('-01')) {
-      if (living.pay_first === 'rent') due.reverse();
+      const order: readonly BillKind[] = living.pay_first === 'rent' ? ['rent', 'lifestyle', 'hospital'] : BILLS; // food and a roof before old bills
+      due.sort((a, b) => order.indexOf(a.what) - order.indexOf(b.what));
       for (const bill of due) {
         if (bill.eb === null) continue;
         const about = { date, what: bill.what, name: bill.name, at };
@@ -114,29 +122,34 @@ export function firstStop(living: Living, from: string, to: string, balance: num
 
 /** Pays late, for the month under way (months without food are no debt), or says why not. */
 export function payLate(living: Living | undefined, what: BillKind, date: string, rows: readonly EconomyRow[], at: string): { living: Living; bill: Bill; eb: number } | string {
-  const bill = dueBills(living, monthOf(date), rows).find((b) => b.what === what);
+  const now = monthOf(date);
+  // #623: with nothing overdue a hospital debt can be paid before it is due
+  const early = what === 'hospital' && !(living?.hospital_debts ?? []).some((d) => d.due <= now);
+  const month = early ? '9999-12' : now;
+  const bill = dueBills(living, month, rows).find((b) => b.what === what);
   if (!living || !bill) return BILL_ERRORS.NOTHING_DUE;
   if (bill.eb === null) return BILL_ERRORS.UNKNOWN;
-  return { living: withEvents(paid(living, bill, monthOf(date)), [{ date, kind: 'paid', what, name: bill.name, eb: bill.eb, at }]), bill, eb: bill.eb };
+  return { living: withEvents(paid(living, bill, month), [{ date, kind: 'paid', what, name: bill.name, eb: bill.eb, at }]), bill, eb: bill.eb };
 }
 
 /** The open bills as the GM reads them (undefined: none). */
-export function unpaidForGM(raw: unknown, date: string, rows: readonly EconomyRow[]): { bill: string; name: string; eb?: number }[] | undefined {
+export function unpaidForGM(raw: unknown, date: string, rows: readonly EconomyRow[]): { bill: string; name?: string; eb?: number }[] | undefined {
   const due = dueBills(readLiving(raw), monthOf(date), rows);
-  return due.length > 0 ? due.map((b) => ({ bill: b.what, name: b.name, ...(b.eb === null ? {} : { eb: b.eb }) })) : undefined;
+  return due.length > 0 ? due.map((b) => ({ bill: b.what, ...(b.name === '' ? {} : { name: b.name }), ...(b.eb === null ? {} : { eb: b.eb }) })) : undefined;
 }
 
 /** Another campaign, another calendar: the month under way there is paid, and nothing is owed. */
 export function withoutMonths<T extends { living?: Living }>(character: T): T {
   const living = readLiving(character.living);
   if (!living) return character;
-  const { events: _events, hunger: _hunger, ...rest } = living;
+  const { events: _events, hunger: _hunger, hospital_debts: _debts, ...rest } = living;
   return { ...character, living: undated(rest) };
 }
 
-/** The same record with the month under way paid, whatever month that is; whoever died of hunger stays dead. */
-export function undated(living: Living): Living {
-  const { lifestyle, home, hunger, ...rest } = living;
+/** The same record with the month under way paid, whatever month that is; whoever died of hunger stays dead. With `month`, the new one, what a hospital is owed is due after it (#623). */
+export function undated(living: Living, month?: string): Living {
+  const { lifestyle, home, hunger, hospital_debts: debts = [], ...rest } = living;
   const without = <T extends { paid_through?: string }>({ paid_through: _month, ...rest }: T) => rest;
-  return { ...rest, ...(hunger?.failed ? { hunger } : {}), ...(lifestyle ? { lifestyle: without(lifestyle) } : {}), ...(home ? { home: without(home) } : {}) };
+  const owed = debts.reduce((sum, d) => sum + d.eb, 0);
+  return { ...(month !== undefined && owed > 0 ? withDebt(rest, owed, nextMonth(month)) : rest), ...(hunger?.failed ? { hunger } : {}), ...(lifestyle ? { lifestyle: without(lifestyle) } : {}), ...(home ? { home: without(home) } : {}) };
 }

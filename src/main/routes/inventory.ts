@@ -32,7 +32,7 @@ import {
   validateHeldItem, validateReload,
   validateBodysculpt,
   validateHumanityTherapy,
-  validateLifestyle, validateHome, validateBill, validateCorporation,
+  validateLifestyle, validateHome, validateBill, validatePayFirst, validateCorporation,
   validateCyberwareDestroy,
   validateCyberwareMedicalGrade,
   formatInventoryValidationErrors,
@@ -125,7 +125,7 @@ router.put('/:characterId/corporation', async (req: Request, res: Response, next
 router.put('/:characterId/pay-first', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
-    if (!validateBill(req.body)) throw new ValidationError(LIVING_ERRORS.PAY_FIRST);
+    if (!validatePayFirst(req.body)) throw new ValidationError(LIVING_ERRORS.PAY_FIRST);
     const svc = (req as ServiceRequest).services;
     const living = svc.livingService.setPayFirst(req.params.characterId, (req.body as { what: BillKind }).what);
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
@@ -133,7 +133,7 @@ router.put('/:characterId/pay-first', async (req: Request, res: Response, next: 
   } catch (error) { next(error); }
 });
 
-// POST /api/inventory/:characterId/pay-bill - pays the rent or the Lifestyle of this month late (#618)
+// POST /api/inventory/:characterId/pay-bill - pays the rent or the Lifestyle of this month late (#618), or the hospital (#623)
 router.post('/:characterId/pay-bill', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');

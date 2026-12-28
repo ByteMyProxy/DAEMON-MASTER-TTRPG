@@ -1,6 +1,7 @@
 import { readNpcRole } from '@shared/data/npcRole';
 import type { CyberpunkRole } from '@shared/types/character';
 import { withoutMarketOffers } from '@shared/rules/nightMarket';
+import { withoutServiceOffers } from '@shared/rules/services';
 import { withoutHarvestFences } from '@shared/rules/harvest';
 import { withoutHumanityLossFences } from '@shared/rules/trauma';
 import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock, IpMomentFencePayload } from '@shared/types/chat';
@@ -622,7 +623,7 @@ export function stripGenerateArchitectureFence(text: string): string {
 
 /** The fences a button of the player answers: what the GM's text offers is shown there, never as text. */
 export function stripOfferFences(text: string): string {
-  return withoutMarketOffers(withoutHarvestFences(withoutHumanityLossFences(text)));
+  return withoutServiceOffers(withoutMarketOffers(withoutHarvestFences(withoutHumanityLossFences(text))));
 }
 
 // -- IP_MOMENT fence -------------------------------------------------------

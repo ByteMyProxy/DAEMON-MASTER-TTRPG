@@ -21,15 +21,15 @@ import { clearHumanity, copyHumanity } from '../../../shared/rules/cyberpsychosi
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { readLiving } from '../../../shared/rules/living.js';
 import { undated } from '../../../shared/rules/settlement.js';
-import { readGameTime } from '../../../shared/rules/calendar.js';
+import { monthOf, readGameTime } from '../../../shared/rules/calendar.js';
 import { fillLuck, SAME_GAME_SESSION_MS } from '../../../shared/rules/luck.js';
 import { overlayAuthoritativeCharacterFields, restoreVitals } from '../../utils/characterOverlay.js';
 
 /** #618: a snapshot from before the character came brings back an earlier date: what is paid now stays paid then. */
-function redateLiving(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }): void {
+function redateLiving(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, time: string): void {
   const record = parseJsonObject(owner.data);
   const living = readLiving(record?.living);
-  if (record && living) db.prepare('UPDATE characters SET data = ? WHERE id = ?').run(JSON.stringify({ ...record, living: undated(living) }), owner.id);
+  if (record && living) db.prepare('UPDATE characters SET data = ? WHERE id = ?').run(JSON.stringify({ ...record, living: undated(living, monthOf(time)) }), owner.id);
 }
 
 /**
@@ -632,7 +632,7 @@ export class SessionManager {
         if (owner && isCharacterObject(envelope.world_state.character)) {
           restoreCharacterSheet(db, owner, envelope.world_state.character, envelope.snapshot_version);
         } else if (owner && envelope.game_time !== undefined) {
-          redateLiving(db, owner);
+          redateLiving(db, owner, readGameTime(envelope.game_time));
         }
       });
       restoreTxn();

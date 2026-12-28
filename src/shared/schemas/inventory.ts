@@ -1,4 +1,4 @@
-import { BILLS } from '../rules/livingEvents.js';
+import { BILLS, MONTHLY_BILLS } from '../rules/livingEvents.js';
 import { HOME_ACTS, LIVING_NAME_MAX } from '../rules/living.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
 import { WAYS_IN } from '../rules/nightMarket.js';
@@ -223,7 +223,11 @@ export const validateHome = ajv.compile({
 export const validateCorporation = ajv.compile({
   type: 'object', required: ['member'], additionalProperties: false, properties: { member: { type: 'boolean' } },
 });
-/** #618: which of the two monthly bills. */
+/** #618: which of the two monthly bills comes first. */
+export const validatePayFirst = ajv.compile({
+  type: 'object', required: ['what'], additionalProperties: false, properties: { what: { type: 'string', enum: [...MONTHLY_BILLS] } },
+});
+/** Which bill that is due (#618, #623). */
 export const validateBill = ajv.compile({
   type: 'object', required: ['what'], additionalProperties: false, properties: { what: { type: 'string', enum: [...BILLS] } },
 });
