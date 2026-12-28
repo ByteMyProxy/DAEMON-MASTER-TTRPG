@@ -1161,8 +1161,9 @@ export class VectorizationService {
         const line = (r: EconomyRow): string => (r.kind === 'lifestyle' ? `${r.name}: ${r.cost}eb per month. ${r.description}`
           : r.kind === 'housing' ? `${r.name}: rent per month ${r.corporate ? 'none, given by a Corporation' : eb(r.rent, 'none')}, to buy ${eb(r.price, 'not for sale')}`
           : r.kind === 'corporate-home' ? `From Teamwork Rank ${r.rank}: ${r.homes.join(' or ')}`
+          : r.kind === 'operator' ? `Operator Rank ${r.from}${r.to > r.from ? `-${r.to}` : ''}: ${[r.reach && `sources items up to ${r.reach.replace('_', ' ')}`, r.night_market && 'can set up a Night Market', r.haggle_percent && `Haggle moves a price by ${r.haggle_percent}%`].filter(Boolean).join('; ')}`
           : `${r.who === 'exec' ? 'An Exec' : 'Everyone else'} starts in: ${r.housing}, Lifestyle ${r.lifestyle}`);
-        const titles = { lifestyle: 'Lifestyles: monthly cost and what they cover', housing: 'Housing: monthly rent and purchase price', start: 'Starting home and Lifestyle', 'corporate-home': 'Homes a Corporation gives an Exec, by Teamwork rank' };
+        const titles = { lifestyle: 'Lifestyles: monthly cost and what they cover', housing: 'Housing: monthly rent and purchase price', start: 'Starting home and Lifestyle', 'corporate-home': 'Homes a Corporation gives an Exec, by Teamwork rank', operator: 'What a Fixer can source, by Operator rank' };
         cats.push({ name: 'economy', items: ECONOMY_KINDS.flatMap((kind) => {
           const lines = rows.filter((r) => r.kind === kind).map(line);
           return lines.length === 0 ? [] : [{ id: `gamedata:economy:${kind}`, text: [titles[kind], ...lines].join('\n'), name: titles[kind] }];

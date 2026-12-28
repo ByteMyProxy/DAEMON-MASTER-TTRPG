@@ -13,6 +13,7 @@ import { readCyberware, foundationSlotSummary, fitsFoundation, type CyberwareLoo
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { armorSections } from './armorSections';
 import { initialFoundationStep } from './initialFoundation';
+import { useCannotBuy } from './marketAccess';
 import { canAddPair } from './pairedAdd';
 import { PURCHASEABLE_CATEGORIES, buildCatalogEntries, ownedCopies, ownedLimit, snapshotCategories, type CatalogEntry } from './marketCatalog';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -158,12 +159,14 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   // A pair is two copies: never offer it when only one more copy fits under the limit.
   const pairBlocked = isPaired && !isOwned && !canAddPair(ownedCount, limit);
 
+  const beyond = useCannotBuy()(entry); // #619
   const variant = isOwned ? 'default' : affordVariant(entry.cost, remaining);
 
   function handleAddToCart(e: React.MouseEvent) {
     e.stopPropagation();
     useCartStore.getState().addItem({
       itemKey: entry.itemKey, lineKey: entry.lineKey, name: entry.name, cost: entry.cost, category: entry.category,
+      ...(entry.availability !== undefined && { availability: entry.availability }),
       ...(isPaired && { paired: true }),
       ...(entry.ammoType !== undefined && { ammoType: entry.ammoType, unitText: entry.unitText }),
     });
@@ -198,7 +201,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
         className="grid grid-cols-[1fr_4rem_5rem_8rem] gap-2 items-center px-2 py-2 cursor-pointer"
         onClick={onToggle}
       >
-        <span className={`font-medium truncate text-xs ${isExpanded ? 'text-neon-cyan' : 'text-text'}`}>{entry.name}</span>
+        <span className={`font-medium truncate text-xs ${beyond ? 'text-text-muted/60' : isExpanded ? 'text-neon-cyan' : 'text-text'}`}>{entry.name}</span>
         <span className="text-right text-danger font-mono text-[10px]">{statValue}</span>
         <span className="text-right font-mono text-neon-cyan text-[11px]">
           {entry.cost}eb
@@ -234,16 +237,16 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
             >
               INSTALLED
             </Button>
-          ) : pairBlocked ? (
+          ) : beyond || pairBlocked ? (
             // Disabled buttons ignore pointer events, so the tooltip sits on a wrapper.
-            <span title={`A pair would exceed the limit of ${limit} per character`} onClick={(e) => e.stopPropagation()}>
+            <span title={beyond ?? `A pair would exceed the limit of ${limit} per character`} onClick={(e) => e.stopPropagation()}>
               <Button
                 variant="outline"
                 size="sm"
                 disabled
                 className="h-6 px-2 text-[10px] font-mono text-text-muted border-border/40 cursor-default"
               >
-                Add pair (2)
+                {beyond ? 'Not for sale' : 'Add pair (2)'}
               </Button>
             </span>
           ) : (
@@ -297,9 +300,10 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
               <span className="text-text-muted">HL: <span className="text-danger font-mono">{entry.humanity_loss}</span></span>
             )}
             {entry.availability && (
-              <span className="text-text-muted/70">{entry.availability}</span>
+              <span className="text-text-muted/70">{entry.availability.replaceAll('_', ' ')}</span>
             )}
           </div>
+          {beyond && <p className="text-[10px] text-warning">{beyond}.</p>}
           {requiresLabel && (
             <p className="text-[10px] text-text-muted">
               Requires: <span className="text-neon-cyan">{requiresLabel}</span>

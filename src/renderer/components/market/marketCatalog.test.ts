@@ -88,7 +88,7 @@ describe('wishlistCartLine (#474 A1)', () => {
     expect(market.wishlistCartLine(row('ammunition', fx.SYN_AMMO_GRENADE))).toEqual({
       line: {
         itemKey: 'ammunition:[example] smoke shell', lineKey: 'ammunition:[example] smoke shell|grenade',
-        name: '[EXAMPLE] Smoke Shell', cost: 30, category: 'ammunition', ammoType: 'grenade', unitText: 'each',
+        name: '[EXAMPLE] Smoke Shell', cost: 30, category: 'ammunition', availability: 'costly', ammoType: 'grenade', unitText: 'each',
       },
     });
     expect(market.wishlistCartLine(row('ammunition', fx.SYN_AMMO_MIXED))).toEqual({ chooseType: true });

@@ -150,7 +150,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
         </TabsContent>
         {characterId && (
           <TabsContent value="market">
-            <MarketPage characterId={characterId} initialCategory={marketCategory} initialSearch={marketSearch} initialFoundation={marketFoundation} />
+            <MarketPage character={character} campaignId={campaignId} characterId={characterId} initialCategory={marketCategory} initialSearch={marketSearch} initialFoundation={marketFoundation} />
           </TabsContent>
         )}
       </Tabs>

@@ -12,6 +12,8 @@ export interface CartItem {
   name: string;
   cost: number;
   category: string;
+  /** The catalog's price category (#619). */
+  availability?: string;
   quantity: number;
   /** Paired cyberware (one per eye/leg) is bought as a two-copy pair; cost stays per copy. */
   paired?: boolean;

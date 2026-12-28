@@ -4,7 +4,8 @@ import type { InstallResult } from '../../shared/types/humanity.js';
 import { therapyOrderProblem, type TherapyOrder } from '../../shared/rules/therapy.js';
 import type { Side } from '../../shared/data/cyberwareMounts.js';
 import { Router, Request, Response, NextFunction } from 'express';
-import { ConflictError, ValidationError } from '../../shared/errors.js';
+import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { MARKET_ERRORS } from '../../shared/rules/market.js';
 import { SHIELD_ERRORS } from '../../shared/combat/shield.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
@@ -163,9 +164,15 @@ router.post('/:characterId/checkout', byPlayer, (req: Request, res: Response, ne
     if (!validateCheckout(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCheckout.errors));
     }
-    const { items, source } = req.body as { items: Array<{ itemKey: string; quantity: number; ammoType?: string }>; source: 'street' | 'night_market' };
+    const { items, source, npc_id } = req.body as { items: Array<{ itemKey: string; quantity: number; ammoType?: string }>; source: 'street' | 'night_market'; npc_id?: string };
     const svc = (req as ServiceRequest).services;
-    const result = svc.inventoryService.checkout(req.params.characterId, items, source);
+    const { characterId } = req.params;
+    // #619: no Night Market can be open yet (#620, #121)
+    if (source === 'night_market') throw new ConflictError(MARKET_ERRORS.NO_MARKET);
+    const campaignId = npc_id === undefined ? null : svc.inventoryService.campaignOf(characterId);
+    if (npc_id !== undefined && campaignId === null) throw new NotFoundError('NPC not found');
+    const fixer = campaignId === null ? undefined : svc.npcService.get(campaignId, npc_id!);
+    const result = svc.inventoryService.checkout(characterId, items, source, svc.inventoryService.marketAccess(characterId, fixer));
     res.status(201).json(result);
   } catch (error) { next(error); }
 });

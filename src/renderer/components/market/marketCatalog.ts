@@ -73,8 +73,7 @@ function normalizeCost(item: Record<string, unknown>): number {
 
 function normalizeAvailability(item: Record<string, unknown>): string | undefined {
   const av = item.availability;
-  if (typeof av === 'string') return av.replace(/_/g, ' ');
-  return undefined;
+  return typeof av === 'string' ? av : undefined;
 }
 
 export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
@@ -170,13 +169,14 @@ export function wishlistCartLine(item: WishlistRow): { line: CartLine } | { choo
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
   } catch { /* data stays null */ }
   const cost = data !== null && typeof data.cost === 'number' ? data.cost : 0;
+  const availability = data !== null && typeof data.availability === 'string' ? { availability: data.availability } : {};
   if (item.item_key.startsWith('ammunition:')) {
     const types = data === null ? [] : purchasableAmmoTypes(data);
     if (types.length !== 1) return { chooseType: true };
     const t = types[0];
     return {
       line: {
-        itemKey: item.item_key, lineKey: `${item.item_key}|${t}`, name: item.item_name, cost, category: 'ammunition',
+        itemKey: item.item_key, lineKey: `${item.item_key}|${t}`, name: item.item_name, cost, category: 'ammunition', ...availability,
         ammoType: t, unitText: ammoUnitText(ammoRoundsPerPurchase(data!, t)!),
       },
     };
@@ -186,7 +186,7 @@ export function wishlistCartLine(item: WishlistRow): { line: CartLine } | { choo
   else if (data !== null && typeof data.type === 'string') category = data.type;
   const paired = item.item_key.startsWith('cyberware:') && data !== null && data.paired === true;
   return {
-    line: { itemKey: item.item_key, lineKey: item.item_key, name: item.item_name, cost, category, ...(paired && { paired: true }) },
+    line: { itemKey: item.item_key, lineKey: item.item_key, name: item.item_name, cost, category, ...availability, ...(paired && { paired: true }) },
   };
 }
 
