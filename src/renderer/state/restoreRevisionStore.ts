@@ -14,7 +14,7 @@ export function useContentKey(componentKey: string): string {
   return READS_ITSELF.has(componentKey) ? `restored-${revision}` : 'content';
 }
 
-/** For text that is saved a moment after it was typed: true once a restore came between, and then it is not saved. */
+/** For what goes on after a wait (typed text that is saved a moment later, the next change of a GM message): true once a restore came between, and then it is dropped. */
 export function restoredSince(): () => boolean {
   const { revision } = useRestoreRevisionStore.getState();
   return () => useRestoreRevisionStore.getState().revision !== revision;

@@ -19,7 +19,8 @@ import { useChatStore } from '@/state/chatStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useEnemyTurnStore } from '@/state/enemyTurnStore';
 import { useNpcStore } from '@/state/npcStore';
-import { useContentKey } from '@/state/restoreRevisionStore';
+import { usePlayerIpStore } from '@/state/playerIpStore';
+import { useContentKey, useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 import { useSessionStore } from '@/state/sessionStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -130,9 +131,16 @@ it('an answer for a campaign the player has left changes nothing', async () => {
   const history = vi.fn();
   const { loadHistory } = useChatStore.getState();
   useChatStore.setState({ loadHistory: history });
+  useCampaignStore.setState({ activeCampaign: { id: OTHER } as never });
+  usePlayerIpStore.setState({ awardedSessions: ['s-other'] });
+  const clearLog = vi.spyOn(useCombatStore.getState(), 'forgetLog');
+  const revision = useRestoreRevisionStore.getState().revision;
   await act(async () => { await readRestored(K); });
   useChatStore.setState({ loadHistory });
   expect(history).not.toHaveBeenCalled();
+  expect(clearLog).not.toHaveBeenCalled();
+  expect(usePlayerIpStore.getState().awardedSessions).toEqual(['s-other']);
+  expect(useRestoreRevisionStore.getState().revision).toBe(revision);
 });
 
 it('windows that read the campaign on their own begin anew, the others keep what was typed', async () => {

@@ -6,7 +6,9 @@ import type { ChatMessage } from '@shared/types/chat';
 import { dispatchCommittedMessage, MAX_NETRUN_ACTIONS_PER_MESSAGE } from './chatDispatch';
 import type { ChatDispatchDeps } from './chatDispatch';
 import { NETRUN_ACTIONS } from './mechanicsDispatcher';
-import { GM_COMBAT_ERRORS } from './gmCombat';
+import { GM_COMBAT_ERRORS, runGmCombat } from './gmCombat';
+import { applyGmFacedowns } from './gmFacedown';
+import { useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -144,6 +146,18 @@ describe('dispatchCommittedMessage (#472)', () => {
     expect(d.netrunAction).toHaveBeenCalledTimes(3);
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+
+  it('what a message still has to change is dropped once a snapshot was restored (#812)', async () => {
+    const restore = async () => { useRestoreRevisionStore.getState().bump(); };
+    const d = deps({ netrunAction: vi.fn(restore) });
+    await dispatchCommittedMessage(message('r1', netrun(3)), d);
+    expect(d.netrunAction).toHaveBeenCalledTimes(1);
+    const post = vi.fn(restore);
+    const hit = { path: '/api/game/damage' as const, body: { amount: 1 } };
+    expect(await runGmCombat(CAMPAIGN, [hit, hit], post)).toHaveLength(1);
+    expect(await applyGmFacedowns(CAMPAIGN, { state_mutations: ['A', 'B'].map((value) => ({ field: 'facedown.stands', value })) } as never, post)).toHaveLength(1);
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it('an invalid MECHANICS block runs neither mechanics nor combat', async () => {

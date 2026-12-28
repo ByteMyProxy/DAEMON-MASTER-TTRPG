@@ -16,6 +16,7 @@ import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { hasGmGrant } from '@/lib/gmGrant';
 import { hasGmFacedown } from '@/lib/gmFacedown';
 import { hasGmReputation } from '@/lib/gmReputation';
+import { restoredSince } from '@/state/restoreRevisionStore';
 
 /** Invented cap on NETRUN_ACTION fences run from one message; the rest are dropped. */
 export const MAX_NETRUN_ACTIONS_PER_MESSAGE = 3;
@@ -103,8 +104,9 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
   const actions = netrunActions.slice(0, MAX_NETRUN_ACTIONS_PER_MESSAGE);
   if (actions.length > 0) {
     pending.push((async () => {
+      const restored = restoredSince();
       for (const action of actions) {
-        if (deps.currentCampaignId() !== campaignId) break;
+        if (deps.currentCampaignId() !== campaignId || restored()) break;
         await deps.netrunAction(campaignId, action);
       }
     })().catch(() => { /* best-effort */ }));

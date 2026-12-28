@@ -25,6 +25,7 @@ import { LUCK_ERRORS } from '@shared/rules/luck';
 import { ROLE_ABILITIES } from '@shared/types/character';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
+import { readAgain } from './readAgain';
 import { luckChanged, luckToSpend, takesLuck, withLuck } from './luckPool';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -219,7 +220,7 @@ it('a snapshot restore reads the pool again', async () => {
   await show(createElement(ChatPanel));
   left[A] = 5;
   api.post.mockResolvedValue({});
-  await act(async () => { await useSessionStore.getState().restoreSnapshot(SESSION, A); });
+  await act(async () => { await readAgain(A, SESSION); });
   expect(container.textContent).toContain('5 left');
 });
 

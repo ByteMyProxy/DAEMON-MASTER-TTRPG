@@ -3,6 +3,7 @@ import type { MechanicsBlock, StateMutation } from '@shared/types/chat';
 import { FACEDOWN_ERRORS, FACEDOWN_REFUSALS } from '@shared/combat/facedown';
 import { ApiError } from '@/lib/api';
 import { GM_COMBAT_ERRORS, type GmCombatOutcome, type GmPost } from '@/lib/gmCombat';
+import { restoredSince } from '@/state/restoreRevisionStore';
 
 /** Invented cap for one message. */
 export const MAX_GM_FACEDOWNS = 3;
@@ -31,7 +32,9 @@ function stepOf({ field, value }: StateMutation): Step | null {
 export async function applyGmFacedowns(campaignId: string, block: MechanicsBlock, post: GmPost): Promise<GmCombatOutcome[]> {
   const all = (block.state_mutations ?? []).filter(isGmFacedown);
   const out: GmCombatOutcome[] = [];
+  const restored = restoredSince();
   for (const mutation of all.slice(0, MAX_GM_FACEDOWNS)) {
+    if (restored()) return out;
     const step = stepOf(mutation);
     if (!step) { out.push({ kind: 'refused', text: FACEDOWN_ERRORS.INVALID }); continue; }
     try {

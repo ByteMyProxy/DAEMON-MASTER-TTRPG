@@ -248,7 +248,18 @@ describe('SessionManager - snapshots', () => {
     // Restore should fail validation
     await expect(
       sessionManager.restoreSnapshot(snapshot.id, campaignId)
-    ).rejects.toThrow('Invalid snapshot');
+    ).rejects.toThrow(/^Invalid snapshot$/);
+    await fsp.writeFile(snapshotPath, '{"secret');
+    await expect(sessionManager.restoreSnapshot(snapshot.id, campaignId)).rejects.toThrow('Snapshot data not found');
+  });
+
+  it('a snapshot whose row cannot be written leaves no file', async () => {
+    const saves = path.join(TEST_DIR, 'campaigns', campaignId, 'saves');
+    const before = await fsp.readdir(saves).catch(() => []);
+    db.getDatabase().exec("CREATE TRIGGER no_row BEFORE INSERT ON snapshots BEGIN SELECT RAISE(ABORT, 'no'); END");
+    await expect(sessionManager.saveSnapshot(campaignId, 'gone')).rejects.toThrow('no');
+    db.getDatabase().exec('DROP TRIGGER no_row');
+    expect(await fsp.readdir(saves)).toEqual(before);
   });
 
   it('lists snapshots for a campaign', async () => {
