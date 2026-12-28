@@ -5,7 +5,7 @@ import type { CyberpunkCharacter, CharacterSkill } from '../../shared/types/char
 import type { WorldState } from '../../shared/types/session.js';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { EconomyRow } from '../../shared/types/gamedata.js';
-import { followRank, readLiving, type Living } from '../../shared/rules/living.js';
+import { followRank, readLiving } from '../../shared/rules/living.js';
 import { updateJson } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
@@ -204,7 +204,6 @@ export class IpService {
     // Skill outcome shared with the world-state mirror (canonical stored name, new level, stat for a push).
     let skillUpdate: { name: string; level: number; stat: string } | null = null;
     let rankUpdate: number | null = null;
-    let living: Living | undefined;
 
     this.db.getDatabase().transaction(() => {
       const row = this.db.getDatabase()
@@ -263,7 +262,7 @@ export class IpService {
         expected = roleIpCost(rank + 1);
         rankUpdate = rank + 1;
         charData.role_ability_rank = rank + 1;
-        living = followRank(readLiving(charData.living), charData, this.economy());
+        const living = followRank(readLiving(charData.living), charData, this.economy());
         if (living) charData.living = living;
       }
 
@@ -304,6 +303,9 @@ export class IpService {
       }
       if (rankUpdate !== null) {
         state.character.role_ability_rank = rankUpdate;
+        // As it is now: a month may have been settled while this write waited for the file
+        const now = this.db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string } | undefined;
+        const living = now && readLiving((JSON.parse(now.data) as { living?: unknown }).living);
         if (living) state.character.living = living;
       }
       return state;

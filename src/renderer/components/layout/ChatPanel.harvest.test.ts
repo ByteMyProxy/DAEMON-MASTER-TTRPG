@@ -104,6 +104,10 @@ describe('the body in the newest message', () => {
     expect(container.textContent).toContain('[EXAMPLE] refused');
     expect(button('Take Cyberarm')[0].disabled).toBe(false);
   });
+  it('an offer of a sale alone is no action that was processed (#621)', async () => {
+    await open(says(GM, '<!--SALE\n{"item":"Skin Lamp","fixer":"Rook","route":"direct","cut":20}\nSALE-->'));
+    expect(container.textContent).not.toContain('[action processed]');
+  });
   it('an older message only says what was taken; the GM playing the character stops it', async () => {
     status = { ...status, harvest: { message_id: GM, taken: [{ index: 1, success: true }] } };
     await open(says(GM, FENCE), says(GM2, 'On we go.'));

@@ -3,6 +3,7 @@ import { apiClient } from '@/lib/api';
 import { characterChanged } from '@/lib/campaignCharacter';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
+import { refreshInventoryOf } from '@/state/inventoryStore';
 import { getEconomy } from '@shared/data/GameDataLoader';
 import { priceService, serviceText, type ServiceOffer } from '@shared/rules/services';
 import { useGmControlled } from '../character/GmControl';
@@ -28,7 +29,8 @@ export function ServiceButton({ campaignId, messageId, offer, newest }: { campai
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The service could not be paid');
     } finally {
-      await Promise.all([characterChanged(campaignId), useCombatStore.getState().refreshFight(campaignId)]).catch(() => undefined);
+      const payer = useCombatStore.getState().status?.inventory_character_id;
+      await Promise.all([characterChanged(campaignId), refreshInventoryOf(payer), useCombatStore.getState().refreshFight(campaignId)]).catch(() => undefined);
       setBusy(false);
     }
   };

@@ -10,6 +10,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
+import { characterChanged } from '@/lib/campaignCharacter';
 import { useCampaignStore } from '@/state/campaignStore';
 import { MissionsPage } from '@/pages/MissionsPage';
 
@@ -41,6 +42,15 @@ describe('jobs under way', () => {
     expect(post).toHaveBeenCalledWith('/api/missions/complete/k1/m1', { outcome: 'success' });
     expect(box.querySelector('[role=status]')!.textContent).toBe('[EXAMPLE] Tam & Co: 1,430 eb paid.');
     expect(box.textContent).toContain('Mission Board');
+  });
+
+  it('an undo or a restored snapshot brings the job back on screen', async () => {
+    jobs = [];
+    await show();
+    expect(button('Done, 1,430 eb')).toBeUndefined();
+    jobs = [JOB];
+    await act(async () => { await characterChanged('k1'); });
+    expect(button('Done, 1,430 eb')).toBeDefined();
   });
 
   it('sends what the GM gives for half a job, whole amounts only, and shows a refusal', async () => {
