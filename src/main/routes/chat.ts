@@ -1,6 +1,7 @@
 import { cyberpsychosisForGM } from '../../shared/rules/cyberpsychosis.js';
 import { reputationForGM } from '../../shared/rules/reputation.js';
 import { recoveryView } from '../../shared/rules/therapy.js';
+import { facedownForGM } from '../../shared/combat/facedown.js';
 import { humanityEventsForGM } from '../../shared/rules/trauma.js';
 import { servicesForGM } from '../../shared/rules/services.js';
 import { sellingForGM } from '../../shared/rules/selling.js';
@@ -152,7 +153,7 @@ async function validateSession(
 // ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
 
 /** Roll-term sources only the server derives; a client-sent term with one is relabelled `gm`. */
-const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware', 'grapple']);
+const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed', 'luck', 'cyberware', 'grapple', 'fear']);
 
 router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
   // #332: the background region-assist queue yields to GM chat while this request runs and for a quiet period after.
@@ -444,6 +445,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const nightMarket = await svc.nightMarketService.get(campaignId).catch(() => null); // #620
     const { therapy, trauma, bodysculpting, harvest, hospital } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
       .catch(() => ({ therapy: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined }));
+    const facedown = facedownForGM(svc.encounterService.facedowns.read(campaignId), lastSpoke); // #626
     const humanityEvents = inventoryCharId ? humanityEventsForGM(svc.gameDataService.getMedicalServices()) : undefined;
     const serviceList = inventoryCharId ? servicesForGM(svc.gameDataService.getEconomy()) : undefined; // #623
     const selling = inventoryCharId ? sellingForGM(svc.gameDataService.getEconomy()) : undefined; // #621
@@ -593,6 +595,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       inventory: inventoryCompact,
       // #625: the level with its deed and the newest awards; the whole log is for the sheet
       reputation: reputation && { ...reputationForGM(reputation), faction_modifiers: reputation.faction_modifiers, corpo_heat: reputation.corpo_heat },
+      ...(facedown                     ? { facedown }                         : {}), // #626
       ...(npcContext.length > 0        ? { npcs: npcContext }               : {}),
       ...(activeNpcContexts.length > 0 ? { active_npcs: activeNpcContexts } : {}),
       ...(architectureList.length > 0  ? { net_architectures: architectureList } : {}),

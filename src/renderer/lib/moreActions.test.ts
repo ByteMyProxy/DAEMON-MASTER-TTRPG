@@ -30,7 +30,7 @@ describe('moreCards', () => {
       { weapons: [gun], moves: 2, fire: { suppressive: { name: 'Gun' }, shell: { name: 'Gun' } }, defenses: { count: 1, due: true } },
       { hp: { current: 9, max: 40 }, shields: [{ equipped: true, current: 3, max: 10 }], weapons: [{ ...gun, inventory_id: 'x', dropped: true }], speedware: { name: 'S', kind: 'activated', bonus: 3, active: false, cooldown_hours: 0 } },
     ));
-    expect(Object.keys(all)).toEqual(['shield', 'reload', 'suppressive', 'shell', 'first_aid', 'grapple', 'moves', 'get_up', 'pick_up', 'jam', 'fire', 'speedware', 'ambush', 'defense']);
+    expect(Object.keys(all)).toEqual(['shield', 'reload', 'suppressive', 'shell', 'first_aid', 'grapple', 'moves', 'get_up', 'pick_up', 'jam', 'fire', 'speedware', 'ambush', 'facedown', 'defense']);
     expect(Object.values(all).every((p) => p === undefined)).toBe(true);
     expect(moreCards(actor, facts({ defenses: { count: 2, due: true } })).at(-1)!.info).toBe('2 in play: see to them');
   });

@@ -68,6 +68,8 @@ export interface SnapshotEnvelope {
   npc_state?: SnapshotNpcState | null;
   /** #618: the in-game moment; absent in older snapshots. */
   game_time?: string;
+  /** #626: `campaigns.facedown`. */
+  facedown?: string | null;
 }
 
 // === WorldState Types ===

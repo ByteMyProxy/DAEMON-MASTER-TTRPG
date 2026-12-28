@@ -16,6 +16,7 @@ import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { ClearJamResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, StabilizeResult } from '@shared/types/combat';
 import { ActionBar, ChanceLine, GoButton } from './ActionFrame';
 import { AmbushAction } from './AmbushAction';
+import { FacedownAction } from './FacedownAction';
 import { Chips, type ActionCard } from './Chips';
 import type { RollExtras } from './GrabAction';
 import { GrappleAction } from './GrappleAction';
@@ -62,6 +63,7 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
     case 'pick_up': return <PickUpAction {...props} />;
     case 'jam': return <ClearJamAction {...props} />;
     case 'ambush': return <AmbushAction {...props} />;
+    case 'facedown': return <FacedownAction {...props} />;
     case 'speedware': return <SpeedwareAction {...props} />;
     case 'get_up': return <GetUpAction {...props} />;
     case 'fire': return <PutOutAction {...props} />;

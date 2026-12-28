@@ -37,6 +37,7 @@ function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
     runCombat: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'HP 30 → 22' }]),
     grantItems: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Received Keycard' }]),
     awardReputation: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Reputation is now 4' }]),
+    changeFacedowns: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'The opponent stands firm' }]),
     onCombatOutcomes: vi.fn(),
     netrunAction: vi.fn().mockResolvedValue(undefined),
     post: vi.fn().mockResolvedValue({}),
@@ -77,6 +78,15 @@ describe('dispatchCommittedMessage (#472)', () => {
     expect(d.awardReputation).toHaveBeenCalledTimes(1);
     expect(d.awardReputation).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ state_mutations: [expect.objectContaining({ level: 4, negative: true })] }));
     expect(d.onCombatOutcomes).toHaveBeenCalledWith('r1', [{ kind: 'applied', text: 'Reputation is now 4' }]);
+  });
+
+  it('a change of a Facedown reaches the server once, for the message campaign (#626)', async () => {
+    const d = deps();
+    const msg = message('f1', fence('MECHANICS', { state_mutations: [{ field: 'facedown.stands', value: '[EXAMPLE] Boss' }] }));
+    for (let i = 0; i < 2; i++) await dispatchCommittedMessage(msg, d);
+    expect(d.changeFacedowns).toHaveBeenCalledTimes(1);
+    expect(d.changeFacedowns).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ state_mutations: [{ field: 'facedown.stands', value: '[EXAMPLE] Boss' }] }));
+    expect(d.onCombatOutcomes).toHaveBeenCalledWith('f1', [{ kind: 'applied', text: 'The opponent stands firm' }]);
   });
 
   it('a different message id dispatches again', async () => {

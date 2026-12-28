@@ -17,6 +17,7 @@ import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
+import { FACEDOWN_ERRORS } from '@shared/combat/facedown';
 import { ATTACK_ERRORS } from '@shared/combat/attackAction';
 import { CONTROL_ERRORS } from '@shared/rules/cyberpsychosis';
 import type { CombatStatus, CombatantView, EncounterView } from '@shared/types/combat';
@@ -309,6 +310,35 @@ it('Speedware is switched on, and says when that comes too late for Initiative',
   expect(text()).toContain('yours is already rolled');
   await go();
   expect(api.post).toHaveBeenLastCalledWith('/api/game/speedware', { campaign_id: CAMPAIGN });
+});
+
+it('a Facedown: no Action, the modifiers of the bar, and why it is not possible (#626)', async () => {
+  const side = (total: number) => ({ cool: 5, reputation: 0, modifier: 0, total, applied_modifiers: [], d10Roll: total - 5 });
+  api.post.mockResolvedValue({ id: 'f', name: '[EXAMPLE] npc', player: side(12), opponent: side(9), outcome: 'player', at: 'x' });
+  await show(status(), [{ ...YOU, turn_action: USED } as CombatantView, NPC], 2);
+  await more('Facedown');
+  await go();
+  expect(api.post).toHaveBeenCalledWith('/api/game/facedown', { campaign_id: CAMPAIGN, opponent_id: 'npc' });
+  expect(logText()).toContain('You 12 (COOL 5 + 0 Reputation, die 7) vs [EXAMPLE] npc 9');
+  await show(status({ facedown: { last: null, fears: [], done: null, decided: ['npc'] } }), [YOU, NPC], 2);
+  expect(why()).toBe(`${FACEDOWN_ERRORS.DECIDED}.`);
+  await show(status(), [YOU, { ...NPC, unconscious: true } as CombatantView], 2);
+  expect(why()).toBe('Nobody to face down.');
+});
+
+it('the chance knows whom the actor is afraid of (#626)', async () => {
+  const odds = () => container.querySelector('[data-odds]')!.textContent;
+  await show(status(), [YOU, NPC]);
+  await pickOption(container, 'attack-action-label', 'Grab');
+  await act(async () => { container.querySelector<HTMLElement>('[role="checkbox"]')?.click(); });
+  const beaten = async (fears: object[]) => {
+    await act(async () => {
+      const encounter = { id: 'e', campaign_id: CAMPAIGN, round: null, active_combatant_id: null, turn_version: 0, order: [], combatants: [YOU, NPC], blast: null, ambush: null, fears } as unknown as EncounterView;
+      root.render(inFight(createElement(YourAction, { campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter, setLastResult: () => undefined, onAttacked: done, status: status() })));
+    });
+    return odds();
+  };
+  expect([await beaten([]), await beaten([{ by: 'you', of: 'npc' }]), await beaten([{ by: 'npc', of: 'you' }])]).toEqual([expect.stringMatching(/against 1d10 \+5$/), expect.stringMatching(/against 1d10 \+7 \(5 \+ 2\)$/), expect.stringMatching(/against 1d10 \+5$/)]);
 });
 
 it('Defenses are used with their own buttons', async () => {

@@ -25,6 +25,7 @@ import { StatusBar } from '@/components/combat/board/StatusBar';
 import { TurnOrder } from '@/components/combat/board/TurnOrder';
 import { ThemeScope } from '@/components/ui/theme-scope';
 import { CarePanel } from '@/components/combat/CarePanel';
+import { FacedownChoice } from '@/components/combat/FacedownChoice';
 import { DeathSave } from '@/components/combat/DeathSave';
 import { SpeedwareLine } from '@/components/combat/SpeedwareLine';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -153,6 +154,7 @@ export function CombatPage() {
                       />
                       <GmControlNotice controlled={gmPlays} />
                       <DeathSave key={`dying/${fight}/${encounter?.turn_version ?? ''}`} campaignId={campaignId} status={status} onDone={again} />
+                      <FacedownChoice key={`facedown/${campaignId}/${status?.facedown?.last?.id ?? ''}`} campaignId={campaignId} />
                       <FireNotice campaignId={campaignId} />
                       <TimedPenaltyNotice campaignId={campaignId} />
                       <PlaceBlast key={`blast/${fight}/${encounter?.blast?.id ?? ''}`} campaignId={campaignId} encounter={encounter} onPlaced={again} />

@@ -45,6 +45,7 @@ import { applyGmCombat, logGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { GM_DAYS_MAX } from '@shared/rules/calendar';
 import { applyGmReputation, awardLabel, isAward, isGmReputation } from '@/lib/gmReputation';
+import { applyGmFacedowns, isGmFacedown } from '@/lib/gmFacedown';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
@@ -74,9 +75,11 @@ import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import { HarvestPanel } from './HarvestPanel';
 import { NightMarketDoor } from './NightMarketDoor';
 import { ServiceButton } from './ServiceButton';
+import { FacedownButton } from './FacedownButton';
 import { SaleOfferButton } from './SaleOfferButton';
 import { HumanityLossButton } from './HumanityLossButton';
 import { GmControlNotice, useGmControlled } from '@/components/character/GmControl';
+import { readFacedownCall } from '@shared/combat/facedown';
 import { readHarvestFence } from '@shared/rules/harvest';
 import { readMarketOffer } from '@shared/rules/nightMarket';
 import { readServiceOffer } from '@shared/rules/services';
@@ -96,7 +99,7 @@ const OUTCOME_PREFIX: Readonly<Record<GmCombatOutcome['kind'], string>> = { appl
 function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: GmCombatOutcome[] }) {
   // #472: combat changes show their own per-change outcome; the static badge is for non-combat mutations only
   // A message of another campaign applied nothing (#472), so it gets no Applied badge either
-  const nonCombat = (block.state_mutations ?? []).some((m) => !m.field.toLowerCase().startsWith('combat.') && !isGrant(m) && !isGmReputation(m))
+  const nonCombat = (block.state_mutations ?? []).some((m) => !m.field.toLowerCase().startsWith('combat.') && !isGrant(m) && !isGmReputation(m) && !isGmFacedown(m))
     && !(outcomes ?? []).some((o) => o.text === GM_COMBAT_ERRORS.NO_CAMPAIGN);
   return (
     <div className="mt-2 border border-neon-cyan/30 bg-void p-2 text-xs font-mono text-text-muted">
@@ -209,6 +212,7 @@ function MessageBubble({
   const marketOffer = isPlayer || undone ? null : readMarketOffer(fullContent);
   const serviceOffer = isPlayer || undone ? null : readServiceOffer(fullContent);
   const saleOffer = useMemo(() => (isPlayer || undone ? null : readSaleOffer(fullContent)), [isPlayer, undone, fullContent]);
+  const facedownCall = isPlayer || undone ? null : readFacedownCall(fullContent);
   if (!isPlayer) displayText = stripOfferFences(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
@@ -257,7 +261,7 @@ function MessageBubble({
               </ReactMarkdown>
             )}
           </div>
-        ) : (!mechanics && !rollRequest && !humanityEvent && !harvest && !marketOffer && !serviceOffer && !saleOffer) ? (
+        ) : (!mechanics && !rollRequest && !humanityEvent && !harvest && !marketOffer && !serviceOffer && !saleOffer && !facedownCall) ? (
           /* Truly empty GM response — no narrative, no mechanics, no roll request.
              When the raw content was all-fence (NETRUN_ACTION only), the fence has
              already been dispatched; show a dim acknowledgement so the player knows
@@ -314,6 +318,8 @@ function MessageBubble({
         {serviceOffer && <ServiceButton campaignId={campaignId} messageId={message.id} offer={serviceOffer} newest={newest} />}
 
         {saleOffer && <SaleOfferButton campaignId={campaignId} offer={saleOffer} newest={newest} />}
+
+        {facedownCall && <FacedownButton campaignId={campaignId} messageId={message.id} call={facedownCall} newest={newest} />}
 
         {genArchPayload && (
           <div className="mt-2 flex items-center gap-2 px-3 py-1.5 text-xs border border-neon-cyan/50 text-neon-cyan font-mono bg-void">
@@ -812,6 +818,11 @@ export function ChatPanel() {
       awardReputation: async (campaignId, block) => {
         const out = await applyGmReputation(campaignId, block, (path, body) => apiClient.post(path, body));
         void useReputationStore.getState().fetch(campaignId);
+        return out;
+      },
+      changeFacedowns: async (campaignId, block) => {
+        const out = await applyGmFacedowns(campaignId, block, (path, body) => apiClient.post(path, body));
+        void useCombatStore.getState().refreshFight(campaignId);
         return out;
       },
       onCombatOutcomes: (id, out) => {

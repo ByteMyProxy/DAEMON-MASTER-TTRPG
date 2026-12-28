@@ -2,6 +2,7 @@
  * Pure CombatPage helpers (no React), so the page logic is testable without a component harness.
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
+import { FACEDOWN_LIMITS } from '@shared/combat/facedown';
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
 import { NPC_SHIELD_HP } from '@shared/combat/shield';
 import { GRAPPLE_PENALTY } from '@shared/combat/grapple';
@@ -584,6 +585,9 @@ export interface NpcDialogFields {
   dex: string;
   body: string;
   evasion: string;
+  /** #626: for a Facedown; the Reputation is negative for cowardice, '' = none. */
+  cool: string;
+  reputation: string;
   /** #523: against Suppressive Fire, and to lay it down. */
   will: string;
   /** #527: a Flying Kick asks for it. */
@@ -611,6 +615,7 @@ export interface NpcDialogInput {
   armor_penalty?: number;
   weapon_quality?: Partial<Record<NpcWeaponKind, WeaponQuality>>;
   shield?: { current: number; max: number };
+  reputation?: number;
 }
 
 export type NpcDialogResult = { ok: true; input: NpcDialogInput } | { ok: false; error: string };
@@ -625,6 +630,14 @@ function strictInt(text: string, min: number, max: number): number | null {
 
 const rangeError = (label: string, [min, max]: readonly [number, number]) =>
   `${label} must be a whole number between ${min} and ${max}`;
+
+/** #626: what the dialogs ask for an NPC's Reputation, and how it is read; null: not one. */
+export const REPUTATION_LABEL = `Reputation (${FACEDOWN_LIMITS.reputation[0]} to ${FACEDOWN_LIMITS.reputation[1]}, negative for cowardice)`;
+export const REPUTATION_RANGE = rangeError('Reputation', FACEDOWN_LIMITS.reputation);
+export function readNpcReputation(text: string): number | null {
+  const n = /^-?\d{1,2}$/.test(text.trim()) ? Number(text) : NaN;
+  return n >= FACEDOWN_LIMITS.reputation[0] && n <= FACEDOWN_LIMITS.reputation[1] ? n || 0 : null;
+}
 
 /**
  * Add NPC dialog fields -> the combatant request body (Initiative is rolled on the server, #469). STATs and Evasion are optional
@@ -645,7 +658,7 @@ export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
   if (bodySp === null) return { ok: false, error: rangeError('Body SP', COMBATANT_LIMITS.sp) };
 
   const stats: Record<string, number> = {};
-  for (const [stat, text] of [['REF', f.ref], ['DEX', f.dex], ['BODY', f.body], ['WILL', f.will], ['MOVE', f.move]] as const) {
+  for (const [stat, text] of [['REF', f.ref], ['DEX', f.dex], ['BODY', f.body], ['WILL', f.will], ['MOVE', f.move], ['COOL', f.cool]] as const) {
     if (text.trim() === '') continue;
     const v = strictInt(text, ...COMBATANT_LIMITS.stat);
     if (v === null) return { ok: false, error: rangeError(stat, COMBATANT_LIMITS.stat) };
@@ -685,6 +698,11 @@ export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
     const quality = WEAPON_QUALITIES.find((q) => q === text);
     if (quality === undefined) return { ok: false, error: 'Choose a weapon quality from the list' };
     if (quality !== 'standard') input.weapon_quality = { ...input.weapon_quality, [kind]: quality };
+  }
+  if (f.reputation.trim() !== '') {
+    const reputation = readNpcReputation(f.reputation);
+    if (reputation === null) return { ok: false, error: REPUTATION_RANGE };
+    if (reputation !== 0) input.reputation = reputation;
   }
   if (f.shieldHp.trim() !== '') {
     const shield = strictInt(f.shieldHp, ...NPC_SHIELD_HP);

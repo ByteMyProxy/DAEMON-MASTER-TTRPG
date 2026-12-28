@@ -49,7 +49,8 @@ import { SHOP_ERRORS, quoteArchitecture, readShopFloors, readShopPrices, shopToF
 import { readNetTables, rollFloors, rollShape, type RolledFloor } from '../../../shared/netrunning/architecture.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
-import { ROUNDS_PER_MINUTE } from '../../../shared/combat/rules.js';
+import { fearTerm, type Opponent } from '../../../shared/combat/facedown.js';
+import { FEAR_PENALTY, ROUNDS_PER_MINUTE } from '../../../shared/combat/rules.js';
 import type { SpeedwareView } from '../../../shared/data/speedware.js';
 import { CombatService, type AreaOutcome, type AreaTarget, type TrapOutcome } from '../combat/CombatService.js';
 import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
@@ -1485,6 +1486,7 @@ Every File and Control Node needs a reason to exist in this place.`;
       const terms: RollModifier[] = [
         ...(program ? (atk === 0 ? [] : [{ source: 'program' as const, label: program.name, value: atk }]) : boosterTerms(run.programs, 'zap', this.program)),
         ...this.combatService.woundTerms(campaignId, state),
+        ...(enemy && this.combatService.fears(campaignId, 'player', this.asOpponentOf(enemy)) ? [fearTerm()] : []), // #626
       ];
       const modifier = sumModifiers(terms);
       const roll = rollPool(0, run.interface_rank, modifier, rng);
@@ -2183,6 +2185,15 @@ Every File and Control Node needs a reason to exist in this place.`;
     return rollPool(0, runner.interface, atk + sumModifiers(this.combatService.woundTermsFor(runner.hp)) + grapple, rng).total;
   }
 
+  private asOpponentOf(runner: EnemyRunner): Opponent {
+    return { row: runner.combatant?.id, name: runner.name };
+  }
+
+  /** #626: what a lost Facedown costs this Netrunner on an Action against the runner. Only for their attacks, never when they defend. */
+  private fearOf(campaignId: string, runner: EnemyRunner): number {
+    return this.combatService.fears(campaignId, 'npc', this.asOpponentOf(runner)) ? FEAR_PENALTY : 0;
+  }
+
   /**
    * An enemy Netrunner's Turn: every NET Action of their rank. The first starts a Defender when one is ready, then each ready
    * Attacker is run once, and what is left goes to Zaps. A burning cyberdeck (#580) hurts when the Turn ends; once it has them Seriously
@@ -2220,7 +2231,7 @@ Every File and Control Node needs a reason to exist in this place.`;
         const running = this.used({ ...defender, status: 'rezzed', rez: defender.rez && { ...defender.rez, current: defender.rez.max } });
         next = note(this.withRunner(next, id, { programs: now.programs.map((p) => (p === defender ? running : p)) }), `runs ${defender.name}`);
       } else if (attacker) next = this.runnerAttack(campaignId, state, next, now, attacker, nextTurn, rng);
-      else next = this.zapAtYou(campaignId, state, next, `NETRUNNER ZAP: ${now.name}`, () => this.runnerRoll(campaignId, now, 0, rng), rng);
+      else next = this.zapAtYou(campaignId, state, next, `NETRUNNER ZAP: ${now.name}`, () => this.runnerRoll(campaignId, now, this.fearOf(campaignId, now), rng), rng);
     }
     const burning = next.active ? me(next) : undefined;
     const fire = burning?.status_effects?.find(isFire);
@@ -2258,7 +2269,7 @@ Every File and Control Node needs a reason to exist in this place.`;
     const candidates = this.preyOf(netrun, attacker) ?? [];
     const target = candidates.length > 0 ? pick(candidates) : undefined;
     const mine = target ? this.program(target.name)!.stats!.def! + rollD10(rng) : this.interfaceRoll(campaignId, state, netrun, rng);
-    const theirs = this.runnerRoll(campaignId, me, flak ? 0 : row.stats!.atk!, rng);
+    const theirs = this.runnerRoll(campaignId, me, (flak ? 0 : row.stats!.atk!) + this.fearOf(campaignId, me), rng);
     const spent = this.withRunner(netrun, me.id, { programs: me.programs.map((p) => (p === attacker ? this.used({ ...p, status: 'spent' }) : p)) });
     const line = `NETRUNNER ATTACK: ${me.name} ${theirs} (${attacker.name}${flak ? `, ATK 0: ${flak.name}` : ''}) vs ${target ? `${target.name} DEF` : 'You'} ${mine} — `;
     if (theirs <= mine) return { ...spent, encounter_log: [...spent.encounter_log, `${line}MISS`] };

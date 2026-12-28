@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { NPC_DIALOG_SKILLS, QUALITY_LABELS, parseNpcDialog, type NpcDialogFields } from '@/pages/combatHelpers';
+import { NPC_DIALOG_SKILLS, QUALITY_LABELS, REPUTATION_LABEL, parseNpcDialog, type NpcDialogFields } from '@/pages/combatHelpers';
 import { useCombatStore } from '@/state/combatStore';
 import { COMBATANT_LIMITS } from '@shared/combat/combatants';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES } from '@shared/combat/derivedStats';
@@ -11,7 +11,7 @@ import { NPC_SHIELD_HP } from '@shared/combat/shield';
 
 const EMPTY_NPC_DIALOG: NpcDialogFields = {
   name: '', hp: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '', will: '', move: '', concentration: '', autofire: '',
-  weaponSkill: '', weaponSkillLevel: '', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '',
+  weaponSkill: '', weaponSkillLevel: '', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '', cool: '', reputation: '',
 };
 
 const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; label: string; placeholder: string }> = [
@@ -31,6 +31,8 @@ const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; labe
     label: `Armor penalty (${ARMOR_PENALTY_RANGE[0]} to ${ARMOR_PENALTY_RANGE[1]}; only if REF/DEX above are not already lowered)`,
     placeholder: '0',
   },
+  { key: 'cool', label: 'COOL (1–20, blank = unknown)', placeholder: '5' },
+  { key: 'reputation', label: REPUTATION_LABEL, placeholder: '0' },
   { key: 'shieldHp', label: `Shield HP (${NPC_SHIELD_HP[0]}–${NPC_SHIELD_HP[1]}, blank = no shield)`, placeholder: '10' },
 ];
 

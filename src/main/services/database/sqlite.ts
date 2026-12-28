@@ -223,6 +223,9 @@ export class DatabaseService {
     if (currentVersion < 61) {
       this.migrateToV61();
     }
+    if (currentVersion < 62) {
+      this.migrateToV62();
+    }
   }
 
   private migrateToV14(): void {
@@ -1776,6 +1779,18 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'game_time')) this.db.exec('ALTER TABLE campaigns ADD COLUMN game_time TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(60);
+    })();
+  }
+
+  /** #626: who lost a Facedown to whom (`shared/combat/facedown.ts`), and an NPC's Reputation in the fight (NULL = nobody entered one). */
+  private migrateToV62(): void {
+    this.db.transaction(() => {
+      const has = (table: 'campaigns' | 'encounter_combatants', name: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === name);
+      if (!has('campaigns', 'facedown')) this.db.exec('ALTER TABLE campaigns ADD COLUMN facedown TEXT');
+      if (!has('encounter_combatants', 'reputation')) {
+        this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN reputation INTEGER CHECK(reputation IS NULL OR reputation BETWEEN -10 AND 10)');
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(62);
     })();
   }
 

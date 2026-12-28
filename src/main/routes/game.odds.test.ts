@@ -2,11 +2,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, campaignManager, gameDataService, inventoryService } from '../server.js';
+import { app, campaignManager, combatService, gameDataService, inventoryService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_WEAPON_PISTOL, atDv, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { attackOdds, grabOdds, type OddsAttack, type OwnFacts } from '../../renderer/lib/attackOdds.js';
 import { attackSkillLevel, skillLookupFromMap } from '../../shared/combat/combatants.js';
+import { isAfraid } from '../../shared/combat/facedown.js';
 import { sumModifiers, type RollModifier } from '../../shared/dice/modifiers.js';
 import { luckTerms } from '../../shared/rules/luck.js';
 import type { CombatStatus, CombatantView, EncounterView } from '../../shared/types/combat.js';
@@ -75,7 +76,7 @@ async function scene() {
     const [attacker, target] = by === 'you' ? [now.you, now.npc] : [now.npc, now.you];
     const own = by === 'you' && a.attackKind === 'ranged';
     const level = attackSkillLevel(a.attackKind, a.skill, skillLookupFromMap(attacker.skills));
-    const shown = attackOdds(attacker, target, { location: 'body', dodge: false, skill: undefined, ...a, level }, now.encounter.combatants, [], now.facts);
+    const shown = attackOdds(attacker, target, { location: 'body', dodge: false, skill: undefined, afraid: isAfraid(now.encounter.fears, attacker.id, [target.id]), ...a, level }, now.encounter.combatants, [], now.facts);
     const res = ok(await post('/api/game/attack', {
       campaign_id: id, encounter_id: now.encounter.id, attacker_id: attacker.id, target_id: target.id, attack_kind: a.attackKind, location: a.location ?? 'body', dodge: a.dodge ?? false,
       ...(a.attackKind === 'ranged' ? { weapon_skill: 'Handgun', distance: a.distance } : { in_reach: true }), ...(own ? { weapon_inventory_id: pistol } : {}), ...body,
@@ -118,10 +119,15 @@ describe('the chance and the roll have the same numbers', () => {
     const first = await s.compare('npc', { attackKind: 'brawling' }, {});
     expect(first.defense.applied_modifiers!.map((t) => t.label)).toContain('Skill Chip');
     await s.compare('you', { attackKind: 'brawling' }, {});
+    // #626: the loser of a Facedown
+    const dice = [2, 9];
+    ok(await request(app).patch(`/api/game/encounter/${s.id}/combatants/${(await s.read()).npc.id}`).send({ stats: { REF: 9, DEX: 7, BODY: 6, COOL: 5 } }));
+    expect((await combatService.facedown(s.id, { opponent_id: (await s.read()).npc.id }, [], () => dice.pop()!)).outcome).toBe('player');
+    expect((await s.compare('npc', { attackKind: 'brawling' }, {})).attack.applied_modifiers!.map((t) => t.source)).toContain('fear');
     ok(await post('/api/game/damage', { campaign_id: s.id, amount: 20 }));
     for (let won = false; !won;) {
       const { encounter, facts, you, npc } = await s.read();
-      const shown = grabOdds(npc, you, { unseen: false, modifiers: [] }, facts);
+      const shown = grabOdds(npc, you, { unseen: false, afraid: isAfraid(encounter.fears, npc.id, [you.id]), modifiers: [] }, facts);
       const res = ok(await post('/api/game/grab', { campaign_id: s.id, attacker_id: npc.id, target_id: you.id, in_reach: true, goal: 'hold' })).body as { won: boolean; roll: Side; opponent: Side };
       expect(encounter.round).toBeNull();
       expect(shown).toMatchObject({ bonus: bonusOf(res.roll), against: { bonus: bonusOf(res.opponent) } });

@@ -36,6 +36,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
+import { isAfraid } from '@shared/combat/facedown';
 import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
 import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
@@ -464,7 +465,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     try {
       const { text, result } = await work();
       showResult(result ?? null, text, campaignId, encounter.id);
-      if (more === 'moves' || more === 'ambush') setPicker(EMPTY_PICKER); // conditions belong to one roll
+      if (more === 'moves' || more === 'ambush' || more === 'facedown') setPicker(EMPTY_PICKER); // conditions belong to one roll
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed');
     } finally {
@@ -588,7 +589,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
 
   // The chance, by the same plan as the server's (#785)
   const roll = {
-    attackKind: activeKind, location, dodge, interpose, unseen: surprised, modifiers: extras.resolved, skill: rolledSkill || undefined, level, noOptics: burst || shells,
+    attackKind: activeKind, location, dodge, interpose, unseen: surprised, modifiers: extras.resolved,
+    afraid: isAfraid(encounter.fears, attacker?.id, wide ? [...areaPick.hit] : target ? [target.id] : []), skill: rolledSkill || undefined, level, noOptics: burst || shells,
     quality: usesBody ? undefined : isPlayerAttacker ? invWeapon?.quality ?? (legacyWeapon?.catalogName ? legacyWeapon.facts.quality : undefined) : npcOwn?.quality,
     distance: distance?.ok ? distance.distance : undefined, dv: shot.band?.dv ?? undefined,
   };

@@ -4,6 +4,7 @@ import { attackOdds, oddsText, type Odds, type OwnFacts } from '@/lib/attackOdds
 import { hitDamageText, resultTag } from '@/lib/combatLog';
 import { grabText } from '@/lib/grapple';
 import { aimText, ATTACK_KIND_LABELS, npcWeaponFor } from '@/pages/combatHelpers';
+import { isAfraid } from '@shared/combat/facedown';
 import { hitLocation } from '@shared/combat/aimedShot';
 import { actionNow } from '@shared/combat/attackAction';
 import { isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
@@ -78,7 +79,7 @@ export function reactionOdds(view: EncounterView, turn: EnemyTurnView, reaction:
   const dv = row && intent.distance !== undefined ? bandAt(row, intent.distance)?.dv ?? undefined : undefined;
   if (usesRange(intent.kind) && dv === undefined) return { missing: 'The range table does not say it' };
   return attackOdds(me, target, {
-    attackKind: intent.kind, location: intent.area ?? 'body', dodge: reaction === 'dodge', interpose: reaction === 'shield', modifiers: [], skill,
+    attackKind: intent.kind, location: intent.area ?? 'body', dodge: reaction === 'dodge', interpose: reaction === 'shield', afraid: isAfraid(view.fears, me.id, [target.id]), modifiers: [], skill,
     level: attackSkillLevel(intent.kind, skill, skillLookupFromMap(me.skills)), quality: npcWeaponFor(me, intent.kind)?.quality,
     distance: intent.distance, noOptics: intent.burst, dv,
   }, view.combatants, defenses, facts);

@@ -52,6 +52,10 @@ export interface NewNpcInput {
 export interface CombatantPatch {
   hp_current?: number;
   defeated?: boolean;
+  /** All of them: what is left out is gone. */
+  stats?: Record<string, number>;
+  /** #626 */
+  reputation?: number | null;
 }
 
 /** One GM-entered hit on an NPC (#655); `attackKind` is not sent for direct damage. */

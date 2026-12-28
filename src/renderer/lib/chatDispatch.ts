@@ -14,6 +14,7 @@ import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
 import { GM_COMBAT_ERRORS, hasGmCombat } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { hasGmGrant } from '@/lib/gmGrant';
+import { hasGmFacedown } from '@/lib/gmFacedown';
 import { hasGmReputation } from '@/lib/gmReputation';
 
 /** Invented cap on NETRUN_ACTION fences run from one message; the rest are dropped. */
@@ -46,7 +47,9 @@ export interface ChatDispatchDeps {
   grantItems: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
   /** Reputation the GM awards for a deed (#625), for the message's own campaign; it never rejects. */
   awardReputation: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
-  /** Adds lines to the message's card; called once each for combat, items and Reputation. */
+  /** What the GM says about Facedowns (#626), for the message's own campaign; it never rejects. */
+  changeFacedowns: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
+  /** Adds lines to the message's card; called once each for combat, items, Reputation and Facedowns. */
   onCombatOutcomes: (messageId: string, outcomes: GmCombatOutcome[]) => void;
   netrunAction: (campaignId: string, action: NetrunActionFence) => Promise<void>;
   /** DIVE_LOG / LOOT_LOG writes (best-effort). */
@@ -86,6 +89,9 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
     }
     if (hasGmReputation(validBlock)) {
       pending.push(deps.awardReputation(campaignId, validBlock).then((out) => deps.onCombatOutcomes(last.id, out)));
+    }
+    if (hasGmFacedown(validBlock)) {
+      pending.push(deps.changeFacedowns(campaignId, validBlock).then((out) => deps.onCombatOutcomes(last.id, out)));
     }
   }
 

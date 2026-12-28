@@ -372,8 +372,14 @@ describe('defenseLogText', () => {
 describe('parseNpcDialog', () => {
   const fields: NpcDialogFields = {
     name: ' [EXAMPLE] Goon ', hp: '30', headSp: '7', bodySp: '11', ref: '8', dex: '', body: '6',
-    evasion: '4', will: '', move: '', concentration: '', autofire: '', weaponSkill: 'Handgun', weaponSkillLevel: '5', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '',
+    evasion: '4', will: '', move: '', concentration: '', autofire: '', weaponSkill: 'Handgun', weaponSkillLevel: '5', armorPenalty: '', rangedQuality: '', meleeQuality: '', shieldHp: '', cool: '', reputation: '',
   };
+
+  it('COOL and a Reputation for a Facedown (#626); 0 is what nobody entered anyway', () => {
+    expect(parseNpcDialog({ ...fields, cool: '6', reputation: ' -4 ' })).toMatchObject({ ok: true, input: { stats: { COOL: 6 }, reputation: -4 } });
+    for (const reputation of ['', '0', '-0']) expect(parseNpcDialog({ ...fields, reputation })).toMatchObject({ ok: true, input: expect.not.objectContaining({ reputation: expect.anything() }) });
+    for (const reputation of ['11', '-11', '1.5', 'x']) expect(parseNpcDialog({ ...fields, reputation })).toEqual({ ok: false, error: 'Reputation must be a whole number between -10 and 10' });
+  });
 
   it('a shield with its HP (#525); blank is none', () => {
     expect(parseNpcDialog({ ...fields, shieldHp: ' 10 ' })).toMatchObject({ ok: true, input: { shield: { current: 10, max: 10 } } });

@@ -359,3 +359,27 @@ describe('the route, the GM and the row', () => {
     }
   });
 });
+
+it('who lost a Facedown hides from that opponent at -2; whoever looks out for them does not (#626)', async () => {
+  const s = await scene();
+  encounterService.facedowns.write(s.id, { fears: [{ id: 'f', by: 'player', name: '[EXAMPLE] Guard', row: s.guard, at: '2026-01-01' }] });
+  const held = (r: AmbushResult) => r.rolls.map((x) => (x.applied_modifiers ?? []).filter((t) => t.source === 'fear').length);
+  expect(held(await s.ambush([s.player], [s.guard, s.thug], [5, 5, 5]))).toEqual([1, 0, 0]);
+  const other = await scene();
+  encounterService.facedowns.write(other.id, { fears: [{ id: 'f', by: 'player', name: '[EXAMPLE] Guard', row: other.guard, at: '2026-01-01' }] });
+  expect(held(await other.ambush([other.guard], [other.player], [5, 5]))).toEqual([0, 0]);
+});
+
+it('a blast that has somebody they are afraid of in it is thrown at -2 (#626)', async () => {
+  const s = await scene();
+  encounterService.facedowns.write(s.id, { fears: [{ id: 'f', by: 'npc', name: '[EXAMPLE] Thug', row: s.thug, at: '2026-01-01' }] });
+  const held = async (targets: string[]) => {
+    const r = await combatService.areaAttack(s.id, { encounterId: s.e.id, attackerId: s.thug, targets: targets.map((id) => ({ id, dodge: false })), modifiers: [], mode: 'blast', weaponName: 'Grenade Launcher', distance: 5 } as AreaAttackRequest, () => 2);
+    encounterService.patch(s.id, s.player, { defeated: false });
+    return (r as unknown as { attack: { applied_modifiers: { source: string }[] } }).attack.applied_modifiers.filter((t) => t.source === 'fear').length;
+  };
+  db.getDatabase().prepare('UPDATE encounters SET blast = NULL WHERE id = ?').run(s.e.id);
+  const first = await held([s.guard, s.player]);
+  db.getDatabase().prepare('UPDATE encounters SET blast = NULL WHERE id = ?').run(s.e.id);
+  expect([first, await held([s.guard])]).toEqual([1, 0]);
+});

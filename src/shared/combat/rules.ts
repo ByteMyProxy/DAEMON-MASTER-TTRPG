@@ -102,6 +102,9 @@ export function woundState(hp: number, max: number): WoundState {
   return 'full';
 }
 
+/** #626 (Core PDF p.195): on every Action against somebody who won a Facedown. */
+export const FEAR_PENALTY = -2;
+
 /**
  * Wound-state Action penalties (#470): Seriously Wounded -2 to all Actions (Core Rulebook PDF p.187, p.221); Mortally
  * Wounded -4 to all Actions and -6 MOVE, minimum 1 (p.221; the p.187 copy omits it). Per the official FAQ (p.2) the

@@ -6,6 +6,7 @@ import type { ActiveCriticalInjury } from './character.js';
 import type { AreaMode } from '../combat/fireModes.js';
 import type { SpecialMoveId, TurnLog } from '../combat/specialMoves.js';
 import type { EnemyTurnView } from '../combat/enemyTurn.js';
+import type { FacedownView, FearPair } from '../combat/facedown.js';
 import type { AmbushState } from '../combat/ambush.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
@@ -251,6 +252,8 @@ export interface CombatantView {
   prone: boolean;
   /** #773: on fire: what they lose straight to HP at the end of each of their Turns, until an Action puts it out; null: not. */
   burning: number | null;
+  /** #626: an NPC's, negative for cowardice; null: nobody entered one, or the player's row (theirs is in the world state). */
+  reputation: number | null;
   /** #526: out for a minute: no Action, no defense of their own. */
   unconscious: boolean;
   /** #526: false while held, Prone or Unconscious. The app counts no Move Actions: shown, and told to the GM. */
@@ -290,6 +293,8 @@ export interface EncounterView {
   blast: BlastView | null;
   /** #528: how the fight began; it binds until Initiative is rolled. */
   ambush: AmbushState | null;
+  /** #626: who lost a Facedown to whom, both in this fight. */
+  fears: FearPair[];
   /** #787: the Turn the GM plays for the active NPC, step by step; null: played by hand, or not begun. */
   enemy_turn: EnemyTurnView | null;
   /** #789: this Turn can be taken back to its beginning. */
@@ -563,6 +568,8 @@ export interface RepairDone {
 }
 
 export interface CombatStatus {
+  /** #626 */
+  facedown: FacedownView;
   /** #618: the in-game date. */
   game_date: string;
   hp: { current: number; max: number };

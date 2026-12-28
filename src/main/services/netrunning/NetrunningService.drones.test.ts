@@ -711,6 +711,15 @@ describe('during a run', () => {
     expect(await lines('DEFENSE')).toEqual([`DEFENSE: ${WALKER}: ${GUN} at Guard: 16 vs 13 — HIT: 7 damage, 7 to HP (2 left)`]);
   });
 
+  it('whoever runs it is held back by a Facedown they lost to the target (#626)', async () => {
+    await held();
+    await service.operateNode(id, '2', WALKER, 'use');
+    const guard = encounters.addNpc(id, { name: 'Guard', stats: { REF: 5 }, hp_max: 20 }).id;
+    encounters.facedowns.write(id, { fears: [{ id: 'f', by: 'player', name: 'Guard', row: guard, at: '2026-01-01' }] });
+    const { result } = await service.defenseAttack(id, { combatantId: row(WALKER)!.id, targetId: guard, weapon: GUN, dv: 13, dodge: false, location: 'body' }, seq(5));
+    expect(result.attack).toMatchObject({ rollResult: 10, applied_modifiers: [{ source: 'fear', value: -2 }] });
+  });
+
   it('an attack that is due is lost when the order can no longer stand', async () => {
     await held();
     await service.operateNode(id, '2', WALKER, 'use');

@@ -91,6 +91,7 @@ export const SnapshotEnvelopeSchema = {
       additionalProperties: false
     },
     game_time: { type: 'string', maxLength: 20 },
+    facedown: { type: 'string', nullable: true, maxLength: 65536 },
     netrun_state: {
       type: ['object', 'null'],
       properties: {

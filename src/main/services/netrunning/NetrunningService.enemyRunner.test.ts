@@ -489,6 +489,18 @@ describe('Defenders', () => {
   });
 });
 
+it.each([['player', 30, 36], ['npc', 25, 40]] as const)('a Facedown the %s lost costs them 2 on attacks in the NET, not on the defense (#626)', async (by, theirs, own) => {
+  const id = await dive();
+  await place(id);
+  encounters.facedowns.write(id, { fears: [{ id: 'f', by, name: VEX, at: '2026-01-01' }] });
+  // Zap 4 + 5 against 1 + 7: a hit by one, a miss at -2
+  await service.attackICE(id, 'zap', undefined, seq(5, 7, 5));
+  expect((await enemy(id)).hp.current).toBe(theirs);
+  // Two Zaps 1 + 9 against 4 + 5
+  await service.endTurn(id, by === 'npc' ? seq(5, 9, 5, 9) : seq(5, 9, 2, 5, 9, 2));
+  expect(await hpOf(id)).toBe(own);
+});
+
 describe('the runner strikes back', () => {
   it('a Zap takes HP from the combatant, and their Armor may take it all', async () => {
     const id = await dive();

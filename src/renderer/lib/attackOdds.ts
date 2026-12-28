@@ -102,20 +102,20 @@ export function areaOdds(attacker: CombatantView, a: OddsAttack & { dv: number }
 }
 
 /** #526: a Grab, DEX + Brawling of both. */
-export function grabOdds(attacker: CombatantView, target: CombatantView, req: { unseen: boolean; modifiers: readonly RollModifier[] }, facts: OwnFacts): Odds {
-  const pool = (view: CombatantView, modifiers: readonly RollModifier[]): Pool | null => {
+export function grabOdds(attacker: CombatantView, target: CombatantView, req: { unseen: boolean; afraid?: boolean; modifiers: readonly RollModifier[] }, facts: OwnFacts): Odds {
+  const pool = (view: CombatantView, modifiers: readonly RollModifier[], afraid = false): Pool | null => {
     const you = view.kind === 'player';
     const stat = you ? facts.status?.effective_stats?.DEX ?? null : npcStat(view, 'DEX');
     if (stat === null) return null;
     const skill = skillLookupFromMap(view.skills)('Brawling') ?? 0;
     return {
       stat, skill, terms: rollTerms('skill_check', {
-        combatant: view, wound: you ? facts.status!.wound_state : viewWound(view),
+        combatant: view, wound: you ? facts.status!.wound_state : viewWound(view), afraid,
         ...(you ? { painless: facts.status!.wound_ignored, cyberware: skillBonusTerms(facts.own?.skillBonuses ?? [], 'Brawling'), chip: chipTerm(facts.own?.skillChips ?? [], 'Brawling', skill) } : {}),
       }, modifiers),
     };
   };
-  const mine = pool(attacker, req.modifiers);
+  const mine = pool(attacker, req.modifiers, req.afraid);
   if (mine === null) return noStat(UNKNOWN.stat('DEX'), attacker, facts);
   if (target.unconscious || req.unseen) return { sure: true };
   const theirs = pool(target, []);

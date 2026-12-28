@@ -1,3 +1,4 @@
+import { FACEDOWN_ERRORS, readChoice, readFacedownRequest, readOver } from '../../shared/combat/facedown.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, SPECIAL_MOVE_IDS, isStrike } from '../../shared/combat/specialMoves.js';
 import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
 import { INTERFACE_ABILITIES } from '../../shared/netrunning/programEffects.js';
@@ -201,6 +202,37 @@ function readRolledSkill(body: Record<string, unknown>, hasStat: boolean): { ski
   }
   return { skillName, cyberware };
 }
+
+// #626: a Facedown (Core PDF p.195). The player starts one against somebody in the fight, or the GM's newest message calls it; the server rolls both sides.
+router.post('/facedown', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readFacedownRequest(req.body);
+    if (!request) throw new ValidationError(FACEDOWN_ERRORS.INVALID);
+    res.json(await svc.combatService.facedown(campaignId, request, parseModifiers(req.body, svc)));
+  } catch (error) { next(error); }
+});
+
+// What its loser does: the player for the character, the GM (`by: 'gm'`) for the opponent.
+router.post('/facedown/choice', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readChoice(req.body);
+    if (!request) throw new ValidationError(FACEDOWN_ERRORS.INVALID);
+    res.json(await (req as ServiceRequest).services.combatService.facedownChoice(campaignId, request));
+  } catch (error) { next(error); }
+});
+
+// The loser defeated that opponent outside the tracker.
+router.post('/facedown/over', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readOver(req.body);
+    if (!request) throw new ValidationError(FACEDOWN_ERRORS.INVALID);
+    res.json(await (req as ServiceRequest).services.combatService.facedownOver(campaignId, request));
+  } catch (error) { next(error); }
+});
 
 // 1. POST /roll - Dice roll. `modifiers` is a named term list (#468); the old numeric `modifier` is refused.
 // #470 (Assumption 4, validation order S5): `stat_name` and `campaign_id` go together (400 before any I/O) and

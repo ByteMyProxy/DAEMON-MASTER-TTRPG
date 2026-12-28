@@ -51,6 +51,8 @@ interface Kept {
   encounter: Row;
   character: Row | null;
   whole: Record<string, Row[]>;
+  /** #626: `campaigns.facedown`. */
+  facedown: string | null;
   /** The rows there were, by id: a rowid is given again once the newest rows are deleted. */
   there: Record<string, string[]>;
 }
@@ -229,7 +231,7 @@ export class TurnUndoService {
     const character = (this.db.prepare('SELECT * FROM characters WHERE campaign_id = ?').get(campaignId) as Row | undefined) ?? null;
     const owners = { encounter: encounter.id, character: character?.id ?? null };
     return {
-      encounter, character,
+      encounter, character, facedown: this.db.prepare('SELECT facedown FROM campaigns WHERE id = ?').pluck().get(campaignId) as string | null,
       whole: Object.fromEntries(WHOLE.map(({ table, by, owner }) => [table, this.db.prepare(`SELECT * FROM ${table} WHERE ${by} = ? ORDER BY rowid`).all(owners[owner]) as Row[]])), // nosemgrep -- names from the constant above
       there: this.there(campaignId),
     };
@@ -248,7 +250,7 @@ export class TurnUndoService {
   private untouched(campaignId: string, point: Point): boolean {
     const then = JSON.parse(point.rows) as Kept;
     const now = this.collect(campaignId);
-    const plain = (k: Kept) => JSON.stringify([Object.entries(k.encounter).filter(([c]) => !NOT_BACK.has(c)), k.character, k.whole]);
+    const plain = (k: Kept) => JSON.stringify([Object.entries(k.encounter).filter(([c]) => !NOT_BACK.has(c)), k.character, k.whole, k.facedown]);
     return plain(then) === plain(now) && this.read(this.worldPath(campaignId)) === point.world && this.files(campaignId).length === 0
       && GROWING.every(({ table, by, owner }) => !this.db.prepare(`SELECT 1 FROM ${table} WHERE ${by} = ? AND ${ADDED} LIMIT 1`) // nosemgrep -- names from the constant above
         .get(this.owners(campaignId)[owner], JSON.stringify(then.there[table])));
@@ -270,6 +272,7 @@ export class TurnUndoService {
         // Never the version of then: whatever is still under way for this Turn has to notice
         this.update('encounters', { ...kept.encounter, turn_version: live.turn_version + 1 }, ['id', 'campaign_id', 'status', 'created_at', 'updated_at']);
         if (kept.character) this.update('characters', kept.character, ['id', 'campaign_id', 'created_at']);
+        db.prepare('UPDATE campaigns SET facedown = ? WHERE id = ?').run(kept.facedown, campaignId);
         const owners = { encounter: kept.encounter.id, campaign: campaignId, character };
         for (const { table, by, owner } of WHOLE) {
           db.prepare(`DELETE FROM ${table} WHERE ${by} = ?`).run(owners[owner]); // nosemgrep -- names from the constant above
