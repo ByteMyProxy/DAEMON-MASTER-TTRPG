@@ -39,17 +39,17 @@ Activate when ANY of these conditions are true:
 - Neutral (0): standard interactions, no special treatment
 
 ### Reputation Thresholds
-- Base reputation affects how NPCs initially react
-- Higher base reputation = more respect but also more attention
-- Combined reputation (base + faction modifier) determines faction-specific interactions
+- Reputation is a level from 0 to 10 awarded for one deed (Core Rulebook PDF p.194), never a counter: do not add to it or take from it
+- Whoever has heard of the character knows them for that deed; a `negative` Reputation comes from something shameful and counts against them
+- Faction modifiers are kept apart: they say how one faction sees the character and are never added to the level
 
 ## Context
 
 You receive:
-- `ReputationStatus` — Base reputation, faction_modifiers, corpo_heat (level, decay, sources, consequence_tier)
+- `ReputationStatus` — Reputation level (`base`), its `deed` and `negative`, faction_modifiers, corpo_heat (level, decay, sources, consequence_tier)
 - `WorldState.facts` — Past events that affect reputation and heat
 - `WorldState.corpo_heat` — Current heat level, decay rate, heat sources
-- `WorldState.reputation` — Base reputation and all faction modifiers
+- `WorldState.reputation` — Reputation level, the deed it is for, and all faction modifiers
 
 ## Output
 

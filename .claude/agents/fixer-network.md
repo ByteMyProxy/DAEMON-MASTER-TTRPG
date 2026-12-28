@@ -55,7 +55,7 @@ Each contact has: name, handle, role, faction affiliation, specialty, loyalty ra
 
 You receive:
 - `WorldState.npcs` — Existing NPCs with faction, attitude, and relationship data
-- `WorldState.reputation` — Base reputation and faction_modifiers affecting deal quality
+- `WorldState.reputation` — Reputation level (0 to 10) with the deed it is for and whether it is `negative`, and faction_modifiers; both color how a Fixer deals with the character
 - `WorldState.character.role` — Player's role for tailoring gig offers
 - `WorldState.character.money` — Current funds for purchase negotiations
 

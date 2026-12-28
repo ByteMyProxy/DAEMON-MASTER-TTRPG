@@ -8,6 +8,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from './characterStore';
+import { useCombatStore } from './combatStore';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -67,7 +68,8 @@ it('a refused assign to another campaign keeps the read it overtook out; of two 
   const store = useCharacterStore.getState();
   store.clear();
   const gets: Array<(v: unknown) => void> = [];
-  vi.mocked(apiClient.get).mockImplementation(() => new Promise((r) => { gets.push(r as never); }));
+  // The fight is read again as well; only the sheets count here
+  vi.mocked(apiClient.get).mockImplementation((url: string) => new Promise((r) => { if (url.startsWith('/api/game/character/')) gets.push(r as never); }));
   const late = { character: { name: '[EXAMPLE] late' }, source_character_id: null, campaign_character_id: null };
   vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('x'));
   const read = store.fetchCharacter(B);
@@ -82,4 +84,20 @@ it('a refused assign to another campaign keeps the read it overtook out; of two 
   gets[1](late);
   await assign;
   expect(useCharacterStore.getState()).toMatchObject({ activeCharacter: null, loading: false });
+});
+
+it('another character on the campaign reads its fight again: who fears whom belongs to the character (#626)', async () => {
+  const old = useCombatStore.getState().refreshFight;
+  const refreshFight = vi.fn(async () => undefined);
+  const status = { facedown: { fears: [] } } as never;
+  useCombatStore.setState({ refreshFight, status, statusFor: A });
+  vi.mocked(apiClient.post).mockResolvedValue({} as never);
+  vi.mocked(apiClient.get).mockResolvedValue({ character: null, source_character_id: null, campaign_character_id: null } as never);
+  await useCharacterStore.getState().assignCharacter(A, A);
+  expect(useCombatStore.getState().status).toBe(status);
+  // Without a character the server has no status to answer with, so the old one has to go by itself
+  await useCharacterStore.getState().unassignCharacter(A);
+  expect(useCombatStore.getState()).toMatchObject({ status: null, statusFor: null });
+  expect(refreshFight.mock.calls).toEqual([[A], [A]]);
+  useCombatStore.setState({ refreshFight: old });
 });

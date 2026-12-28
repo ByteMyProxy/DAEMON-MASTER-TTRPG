@@ -45,7 +45,7 @@ import { applyGmCombat, logGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { GM_DAYS_MAX } from '@shared/rules/calendar';
 import { applyGmReputation, awardLabel, isAward, isGmReputation } from '@/lib/gmReputation';
-import { applyGmFacedowns, isGmFacedown } from '@/lib/gmFacedown';
+import { applyGmFacedowns, facedownLabel, isGmFacedown } from '@/lib/gmFacedown';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
@@ -133,7 +133,7 @@ function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: 
           <span className="text-text-muted">Mutations: </span>
           {block.state_mutations.map((m, i) => (
             <span key={i} className="block text-xs pl-2">
-              {m.field}: {isGrant(m) ? grantLabel(m) : isAward(m) ? awardLabel(m) : m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
+              {m.field}: {isGrant(m) ? grantLabel(m) : isAward(m) ? awardLabel(m) : isGmFacedown(m) ? facedownLabel(m) : m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
             </span>
           ))}
         </div>

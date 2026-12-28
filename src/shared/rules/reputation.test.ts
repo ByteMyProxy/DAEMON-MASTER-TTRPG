@@ -70,6 +70,11 @@ describe('what is stored', () => {
     const state = { reputation: { base: 99, deed: 5, negative: false, faction_modifiers: { X: 2 }, events: [] }, other: 1 };
     settleReputation(state);
     expect(state).toEqual({ reputation: { base: 10, faction_modifiers: { X: 2 }, events: [] }, other: 1 });
+    const damaged = (events: unknown) => { const s = { reputation: { base: 1, events } }; settleReputation(s); return s.reputation; };
+    const event = { at: 't', reason: 'r', level: 1 };
+    expect(damaged([null, event, 3, [event], 'x', { level: 2 }, { at: 1, reason: 'r' }, { ...event, level: 99 }, { ...event, level: 'x' }])).toEqual({ base: 1, events: [event] });
+    expect(damaged(Array.from({ length: 60 }, (_, i) => ({ ...event, reason: `${i}` }))).events).toHaveLength(50);
+    for (const events of [null, 'x', { 0: event }]) expect(damaged(events)).toEqual({ base: 1 });
     for (const odd of [null, undefined, 3, 'x', [], {}, { reputation: null }, { reputation: [] }, { reputation: 4 }]) {
       const copy = structuredClone(odd);
       settleReputation(odd);

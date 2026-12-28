@@ -27,6 +27,10 @@ describe('the history in the GM prompt', () => {
   });
   it('both copies of the instructions allow every mutation they ask for', async () => {
     const prompt = await build([]);
-    for (const field of ['time.days', 'living.corporation']) expect([prompt.includes(`- "${field}"`), prompt.includes(`| \`${field}\` |`)]).toEqual([true, true]);
+    // One line can name several fields: `- "a", "b" (...)` in one copy, `| \`a\`, \`b\` |` in the other
+    const listed = (field: string) => [new RegExp(`^- [^(\\n]*"${field}"`, 'm').test(prompt), new RegExp(`^\\| [^|\\n]*\`${field}\``, 'm').test(prompt)];
+    for (const field of ['time.days', 'living.corporation', 'reputation.award', 'facedown.backs_down', 'facedown.stands', 'facedown.defeated', 'facedown.defeated_by']) {
+      expect([field, ...listed(field)]).toEqual([field, true, true]);
+    }
   });
 });

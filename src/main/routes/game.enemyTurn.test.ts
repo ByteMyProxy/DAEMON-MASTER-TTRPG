@@ -1,6 +1,7 @@
 // #787: the GM plays an NPC's Turn in steps. Real app and SQLite with a stubbed model, invented [EXAMPLE] data.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { randomUUID } from 'crypto';
 import type { AddressInfo } from 'net';
 import path from 'path';
 import { app, campaignManager, chatService, combatService, db, encounterService, enemyTurnService, gameDataService, inventoryService, netrunningService } from '../server.js';
@@ -101,6 +102,18 @@ describe('a shot', () => {
     expect(question).toContain('REF 6, DEX 6, BODY 6, Handgun 4, Brawling 4');
     expect(question).not.toMatch(/\bDV\b/);
     for (const c of (await s.view()).combatants) expect(question).not.toContain(c.id);
+  });
+
+  it('tells the model whom the NPC fears after a Facedown, and whether they backed down (#626)', async () => {
+    for (const backed_down of [undefined, true] as const) {
+      const s = await scene();
+      const row = (await s.who('Ganger')).id;
+      encounterService.facedowns.write(s.id, { fears: [{ id: randomUUID(), by: 'npc', name: '[EXAMPLE] Ganger', row, at: '2026-01-01T00:00:00Z', ...(backed_down && { backed_down }) }] });
+      complete.mockClear();
+      aims('V');
+      ok(await s.begin());
+      expect(complete.mock.calls[0][1]).toContain(`lost a Facedown to the player's character${backed_down ? ' and backed down' : ''}`);
+    }
   });
 
   it('is rolled at once when the target has no choice', async () => {

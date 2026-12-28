@@ -224,6 +224,15 @@ describe('ChatPanel GM Reputation (#625)', () => {
   });
 });
 
+describe('ChatPanel GM Facedowns (#626)', () => {
+  it.each([{ value: { a: 1 } }, { value: '[EXAMPLE] Boss', delta: {} }, { delta: null }])('a malformed one (%j) costs the message none of its other changes, and the card still shows', async (odd) => {
+    const gmText = `[EXAMPLE] They stare.\n${fence({ state_mutations: [{ field: 'facedown.stands', ...odd }, { field: 'character.money', delta: 50 }] })}`;
+    const writes = await run({ mode: 'success', gmText, browse: false, characters: { [A]: CHAR_A }, storeHolds: A });
+    expect(writes).toContain(`PATCH /api/inventory/${CHAR_A}/balance`);
+    expect(shown).toContain(`facedown.stands: ${typeof odd.value === 'string' ? odd.value : '?'}`);
+  });
+});
+
 describe('ChatPanel GM days (#618)', () => {
   it.each([[3, 1], [0, 0], [32, 0], [1.5, 0]])('time.days %s passes time %i times, however often it is written', async (delta, times) => {
     const day = { field: 'time.days', delta };
