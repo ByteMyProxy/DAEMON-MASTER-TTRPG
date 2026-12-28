@@ -10,8 +10,8 @@ import { DatabaseService } from './database/sqlite.js';
 import { IpService, SPECIALTY_ERRORS } from './IpService.js';
 import type { IpSpendInput } from './IpService.js';
 import { updateJson } from '../utils/json.js';
-import { ValidationError } from '../../shared/errors.js';
-import { buildSkillCatalogMap, resolveCatalogSkill } from '../../shared/rules/improvement.js';
+import { ConflictError, ValidationError } from '../../shared/errors.js';
+import { SKILL_PRICE_UNKNOWN, buildSkillCatalogMap, resolveCatalogSkill } from '../../shared/rules/improvement.js';
 
 // Synthetic base-like catalog (names, stats and the x2 flag as in the core skill list).
 const CATALOG = [
@@ -139,6 +139,29 @@ describe('recordSpend: rule costs', () => {
     insertCharacter({ ip: 500, skills: [{ name: 'Brawling', level: 4, stat: 'DEX' }] });
     await expect400(skill('Brawling', 4, 60), 'cost does not match the rule cost');
     expect(readCharacter().ip).toBe(500);
+  });
+
+  it('a stored skill the catalog does not list is refused at any price, and nothing changes (#629)', async () => {
+    const character = { ip: 900, skills: [{ name: '[EXAMPLE] Homebrew', level: 4, stat: 'INT' }, { name: '[EXAMPLE] Mastered', level: 10, stat: 'INT' }] };
+    insertCharacter(character);
+    writeWorldState(character);
+    for (const cost of [100, 200]) {
+      const err = await skill('[EXAMPLE] Homebrew', 4, cost).then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictError);
+      expect((err as Error).message).toBe(SKILL_PRICE_UNKNOWN);
+    }
+    await expect400(skill('[EXAMPLE] Mastered', 10, 220), 'Skill is at maximum level');
+    expect(readCharacter()).toEqual(character);
+    expect(readWorldState().character).toEqual(character);
+    expect(service.getHistory(campaignId)).toEqual([]);
+  });
+
+  it('with an empty catalog no skill can be raised, while the Role Ability still can (#629)', async () => {
+    service = new IpService(db, { dataDir: root, resolveSkill: () => undefined });
+    insertCharacter({ ip: 900, role_ability_rank: 4, skills: [{ name: 'Martial Arts (Karate)', level: 2, stat: 'DEX' }] });
+    await expect(skill('Martial Arts (Karate)', 2, 60)).rejects.toThrow(SKILL_PRICE_UNKNOWN);
+    await spend({ role_ability_rank_from: 4, role_ability_rank_to: 5, cost: 300 });
+    expect(readCharacter()).toMatchObject({ ip: 600, role_ability_rank: 5, skills: [{ level: 2 }] });
   });
 
   it('10 -> 11 is 400 "Skill is at maximum level"', async () => {
@@ -411,7 +434,7 @@ describe('nameSkill (#496)', () => {
   });
 
   it('without a character is a NotFoundError', async () => {
-    await expect(name('Science', 'Biology')).rejects.toThrow('No character for campaign');
+    await expect(name('Science', 'Biology')).rejects.toThrow('Campaign character not found');
   });
 });
 

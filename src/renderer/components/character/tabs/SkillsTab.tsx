@@ -7,8 +7,8 @@ import {
   buildSkillCatalogMap,
   buildSpecialisedName,
   normSkillName,
+  resolveCatalogSkill,
   skillIpCostOrNull,
-  skillMultiplier,
   specialisationPrompt,
 } from '@shared/rules/improvement';
 import { buildSkillRows, spendPayload } from './skillRows';
@@ -22,6 +22,7 @@ import { chipTerm } from '@shared/data/skillChip';
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { ScanPanel } from '@/components/ui/scan-panel';
 
 interface SkillsTabProps {
@@ -46,12 +47,14 @@ export function SkillsTab({ character, characterId, campaignId }: SkillsTabProps
   const [specText, setSpecText] = useState('');
   const chosenBase = specialisationBases.find((b) => b === specBase) ?? specialisationBases[0] ?? '';
   const specialisedName = chosenBase ? buildSpecialisedName(chosenBase, specText, character.skills) : null;
-  const specialisedCost = specialisedName ? skillIpCostOrNull(1, skillMultiplier(catalogMap, specialisedName)) : null;
+  const specialisedCost = specialisedName ? skillIpCostOrNull(1, resolveCatalogSkill(catalogMap, specialisedName)?.mult) : null;
 
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [upgrading, setUpgrading] = useState<string | null>(null);
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const currentIp = character.ip ?? 0;
+  const openWindow = useWindowManagerStore((s) => s.openWindow);
+  const unpriced = skills.filter((s) => s.unpriced).length;
 
   // Group skills by stat before expansion init (null-prototype prevents prototype pollution)
   const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -152,6 +155,21 @@ export function SkillsTab({ character, characterId, campaignId }: SkillsTabProps
           {upgradeError}
         </p>
       )}
+      {unpriced > 0 && (
+        <div role="status" className="px-1 space-y-1 text-[10px] text-[#ffb627]" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+          <p>
+            {unpriced === 1 ? '1 skill is' : `${unpriced} skills are`} not in the loaded catalog, so the I.P. cost is unknown and the level cannot be raised.
+            If a sourcebook lists {unpriced === 1 ? 'it' : 'them'}, import or re-extract that book.
+          </p>
+          <button
+            type="button"
+            onClick={() => openWindow('sourcebooks')}
+            className="border border-[#ffb627]/60 px-2 py-0.5 hover:bg-[#ffb627]/10"
+          >
+            Open Sourcebooks
+          </button>
+        </div>
+      )}
       {chips.length > 0 && (
         <p className="text-[10px] text-[#a8c4d4] px-1" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
           On Skill Chips: {chips.map((c) => `${c.skill} ${c.level}`).join(', ')}
@@ -237,7 +255,7 @@ export function SkillsTab({ character, characterId, campaignId }: SkillsTabProps
               <div className="px-3 py-2 space-y-1">
                 {groupSkills.map((skill, skillIdx) => {
                   const upgradeCost = skill.cost;
-                  const atMax = upgradeCost === null;
+                  const atMax = skillIpCostOrNull(skill.level + 1, 1) === null; // a missing price is no maximum (#629)
                   const canAfford = upgradeCost !== null && currentIp >= upgradeCost;
                   const isDouble = skill.mult === 2;
                   const isUpgrading = upgrading === skill.key;
@@ -294,14 +312,14 @@ export function SkillsTab({ character, characterId, campaignId }: SkillsTabProps
                         className="text-[9px] text-[#a8c4d4] tabular-nums w-10 text-right"
                         style={{ fontFamily: "'JetBrains Mono', monospace" }}
                       >
-                        {atMax ? 'MAX' : !skill.buyable ? '—' : `${upgradeCost} IP`}
+                        {skill.unpriced ? '?' : atMax ? 'MAX' : !skill.buyable ? '—' : `${upgradeCost} IP`}
                       </span>
                       <button
                         disabled={atMax || !skill.buyable || !canAfford || isUpgrading || !campaignId}
                         onClick={() => void handleUpgradeSkill(skill)}
                         className="text-[9px] px-1 py-0.5 border border-[#00f0ff]/40 text-[#00f0ff] disabled:opacity-20 disabled:cursor-not-allowed hover:bg-[#00f0ff]/10 transition-colors flex-shrink-0 w-5 text-center"
                         style={{ fontFamily: "'Rajdhani', sans-serif" }}
-                        title={atMax ? 'Max level' : !skill.buyable ? skill.hint : !canAfford ? `Need ${upgradeCost} IP` : `Upgrade to ${skill.level + 1}`}
+                        title={skill.unpriced ? skill.hint : atMax ? 'Max level' : !skill.buyable ? skill.hint : !canAfford ? `Need ${upgradeCost} IP` : `Upgrade to ${skill.level + 1}`}
                       >
                         {isUpgrading ? '…' : '^'}
                       </button>

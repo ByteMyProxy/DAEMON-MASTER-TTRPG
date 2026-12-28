@@ -135,7 +135,10 @@ export function resolveCatalogSkill(map: SkillCatalogMap, name: unknown): Catalo
   return parsed ? map.get(normSkillName(parsed.base)) : undefined;
 }
 
-/** Cost multiplier from the catalog (`cost_multiplier: 2` => 2), 1 when unresolved. */
+/** #629: no catalog row, so nobody knows whether it is a Difficult skill: it cannot be raised (never a guessed rate, #252). */
+export const SKILL_PRICE_UNKNOWN = 'This skill is not in the loaded catalog, so its I.P. cost is unknown';
+
+/** For creation; spending I.P. asks `resolveCatalogSkill` and refuses. Cost multiplier from the catalog (`cost_multiplier: 2` => 2), 1 when unresolved. */
 export function skillMultiplier(map: SkillCatalogMap, name: unknown): 1 | 2 {
   return resolveCatalogSkill(map, name)?.mult ?? 1;
 }
