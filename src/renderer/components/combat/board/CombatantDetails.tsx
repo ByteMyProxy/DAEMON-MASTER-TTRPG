@@ -7,10 +7,11 @@ import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/Damage
 import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
 import { resultTag } from '@/lib/combatLog';
 import { COVER_TEXT } from '@/lib/fireModes';
-import { armorSourceLabel, injuryKey, injuryStatus, replacedText, woundLabel } from '@/pages/combatHelpers';
+import { REPUTATION_LABEL, REPUTATION_RANGE, armorSourceLabel, injuryKey, injuryStatus, readNpcReputation, replacedText, woundLabel } from '@/pages/combatHelpers';
 import { queueRows, useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { COMBATANT_LIMITS } from '@shared/combat/combatants';
 import type { AttackKind } from '@shared/combat/rules';
 import { formatModifiers } from '@shared/dice/modifiers';
 import type { ActiveCriticalInjury } from '@shared/types/character';
@@ -79,6 +80,36 @@ function NpcDamage({ campaignId, id, name, hp }: { campaignId: string; id: strin
         <Button type="button" variant="outline" disabled={pending || hp.current >= hp.max} onClick={() => void heal()} aria-label={`Heal ${name}`}>+1 HP</Button>
       </div>
       {error && <p className="text-danger text-sm" role="alert">{error}</p>}
+    </form>
+  );
+}
+
+/** #626: what a Facedown asks of an NPC. A STAT goes with the others: the server stores the whole map. */
+function NpcFacedown({ campaignId, combatant: { id, name, stats, reputation } }: { campaignId: string; combatant: CombatantView }) {
+  const patchCombatant = useCombatStore((s) => s.patchCombatant);
+  const [cool, setCool] = useState(String(stats.COOL ?? ''));
+  const [known, setKnown] = useState(String(reputation ?? ''));
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const save = async () => {
+    const level = known.trim() === '' ? null : readNpcReputation(known);
+    const stat = cool.trim() === '' ? undefined : /^\d{1,2}$/.test(cool.trim()) ? Number(cool) : NaN;
+    if (known.trim() !== '' && level === null) return setError(REPUTATION_RANGE);
+    if (stat !== undefined && !(stat >= COMBATANT_LIMITS.stat[0] && stat <= COMBATANT_LIMITS.stat[1])) return setError('COOL must be a whole number between 1 and 20');
+    setError('');
+    setPending(true);
+    const { COOL: _old, ...others } = stats;
+    if (!(await patchCombatant(campaignId, id, { stats: { ...others, ...(stat === undefined ? {} : { COOL: stat }) }, reputation: level }))) setError(storeError());
+    setPending(false);
+  };
+  return (
+    <form className="space-y-1" aria-label={`Facedown numbers of ${name}`} onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs text-muted-foreground">COOL<Input value={cool} inputMode="numeric" maxLength={2} className="w-20" onChange={(e) => setCool(e.target.value)} /></label>
+        <label className="text-xs text-muted-foreground">{REPUTATION_LABEL}<Input value={known} maxLength={3} className="w-20" onChange={(e) => setKnown(e.target.value)} /></label>
+        <Button type="submit" size="sm" variant="outline" disabled={pending}>Save</Button>
+      </div>
+      {error && <p className="text-danger" role="alert">{error}</p>}
     </form>
   );
 }
@@ -187,6 +218,11 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
       {row.lowered.length > 0 && <p className="text-xs text-muted-foreground">Lowered for an hour: {row.lowered.join(', ')}</p>}
 
       {!isPlayer && <NpcDamage campaignId={campaignId} id={id} name={name} hp={row.hp} />}
+
+      {!isPlayer && !row.defense && <NpcFacedown key={`${combatant.stats.COOL ?? ''}/${combatant.reputation ?? ''}`} campaignId={campaignId} combatant={combatant} />}
+      {encounter.fears?.filter((f) => f.by === id).map((f) => (
+        <p key={f.of} className="text-warning">Lost a Facedown: -2 on Actions against {encounter.combatants.find((c) => c.id === f.of)?.name ?? '?'}, until they have defeated them once.</p>
+      ))}
 
       {row.condition && <p className="text-warning" role="status">{row.condition}</p>}
       <div className="flex flex-wrap gap-2">

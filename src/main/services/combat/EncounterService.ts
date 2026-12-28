@@ -31,6 +31,8 @@ import { AID_ERRORS, initiativeRef, nextInQueue, queueOrder, settleInitiativeTie
 import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { MOVE_ERRORS, readTurnLog, turnOver, withFaced, withHit, withUsed, type SpecialMoveId, type TurnLog } from '../../../shared/combat/specialMoves.js';
+import { FACEDOWN_LIMITS, fearPairs } from '../../../shared/combat/facedown.js';
+import { FacedownStore } from './FacedownStore.js';
 import { AMBUSH_ERRORS, notYet, readAmbush, unseenOf, without, withoutHeld, type AmbushState } from '../../../shared/combat/ambush.js';
 import { ENEMY_TURN_ERRORS, readEnemyTurn, type EnemyTurn } from '../../../shared/combat/enemyTurn.js';
 import { MAGAZINE_ERRORS } from '../../../shared/data/magazine.js';
@@ -87,6 +89,7 @@ interface CombatantRow {
   shield: unknown;
   conditions: unknown;
   turn_log: unknown;
+  reputation: unknown;
   /** Of the encounter. */
   grapples: unknown;
   round: unknown;
@@ -322,6 +325,7 @@ function toView(row: CombatantRow): CombatantView {
     turn_action: readTurnAction(row.turn_action),
     must_take_cover: isIntIn(row.take_cover, 1, 2),
     turn_log: round === null ? null : readTurnLog(row.turn_log, round),
+    reputation: row.kind === 'npc' && isIntIn(row.reputation, ...FACEDOWN_LIMITS.reputation) ? row.reputation : null,
     grapple,
     prone,
     burning: conditions.burning ?? null,
@@ -380,7 +384,7 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
   c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties,
-  c.defense_spot, c.turn_action, c.take_cover, c.shield, c.conditions, c.turn_log, e.grapples, e.round`;
+  c.defense_spot, c.turn_action, c.take_cover, c.shield, c.conditions, c.turn_log, c.reputation, e.grapples, e.round`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -397,9 +401,12 @@ export interface InitiativeInput {
 
 export class EncounterService {
   private readonly db: Database.Database;
+  /** #626 */
+  readonly facedowns: FacedownStore;
 
   constructor(db: DatabaseService) {
     this.db = db.getDatabase();
+    this.facedowns = new FacedownStore(this.db);
   }
 
   private activeEncounterId(campaignId: string): string | null {
@@ -419,6 +426,20 @@ export class EncounterService {
     return this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c
       JOIN encounters e ON e.id = c.encounter_id AND e.campaign_id = ? AND e.status = 'active'
       WHERE c.id = ? AND c.encounter_id = ?`).get(campaignId, id, encounterId) as CombatantRow | undefined;
+  }
+
+  /** #626: a restored snapshot brings the fears of another fight, or of none: whoever stands in this one is found again. */
+  findFears(campaignId: string): void {
+    const view = this.getActive(campaignId);
+    if (!view) return;
+    const rows = new Set(view.combatants.map((c) => c.id));
+    this.db.transaction(() => {
+      for (const c of view.combatants) if (c.kind === 'npc' && !c.defeated && c.defense_spot === null) this.facedowns.comesIn(campaignId, { row: c.id, npc_id: c.npc_id, name: c.name }, rows);
+    })();
+  }
+
+  private rowIds(encounterId: string): ReadonlySet<string> {
+    return new Set(this.db.prepare('SELECT id FROM encounter_combatants WHERE encounter_id = ?').pluck().all(encounterId) as string[]);
   }
 
   private requireCombatantRow(campaignId: string, id: string): CombatantRow {
@@ -473,6 +494,7 @@ export class EncounterService {
       order: orderOf(combatants),
       blast: blast && blastView(blast),
       ambush: this.ambushOf(state.id),
+      fears: fearPairs(this.facedowns.read(campaignId).fears, combatants.find((c) => c.kind === 'player')?.id, new Set(combatants.map((c) => c.id))),
       enemy_turn: this.enemyTurnOf(state),
       undo: state.active !== null && this.db.prepare('SELECT 1 FROM turn_undo WHERE campaign_id = ? AND turn = ? AND restoring = 0').get(campaignId, `${state.id}/${state.round}/${state.active}`) !== undefined,
     };
@@ -669,6 +691,7 @@ export class EncounterService {
     const result = this.db.prepare("UPDATE encounters SET status = 'ended', updated_at = ? WHERE campaign_id = ? AND status = 'active'")
       .run(now(), campaignId);
     if (result.changes === 0) throw new NotFoundError('Encounter');
+    this.facedowns.fightOver(campaignId);
   }
 
   /**
@@ -703,11 +726,12 @@ export class EncounterService {
         .get(encId) as { n: number; top: number | null };
       if (n >= COMBATANT_LIMITS.combatants) throw new ConflictError(ENCOUNTER_ERRORS.ENCOUNTER_FULL);
       this.db.prepare(`INSERT INTO encounter_combatants (id, encounter_id, kind, name, npc_id, stats, skills, hp_current, hp_max,
-        armor, critical_injuries, death_save_penalty, defeated, sort, created_at, weapons, armor_penalty, shield)
-        VALUES (?, ?, 'npc', ?, ?, ?, ?, ?, ?, ?, '[]', 0, 0, ?, ?, ?, ?, ?)`).run(
+        armor, critical_injuries, death_save_penalty, defeated, sort, created_at, weapons, armor_penalty, shield, reputation)
+        VALUES (?, ?, 'npc', ?, ?, ?, ?, ?, ?, ?, '[]', 0, 0, ?, ?, ?, ?, ?, ?)`).run(
         id, encId, name, input.npc_id ?? null, mapJson(input.stats), mapJson(input.skills), hpCurrent, hpMax,
         JSON.stringify(armor), (top ?? 0) + 1, now(), JSON.stringify(mergeWeapons(readWeapons(null), input.weapon_quality)),
-        input.armor_penalty ?? 0, shieldJson(null, input.shield ?? null));
+        input.armor_penalty ?? 0, shieldJson(null, input.shield ?? null), input.reputation ?? null);
+      this.facedowns.comesIn(campaignId, { row: id, npc_id: input.npc_id, name }, this.rowIds(encId));
       const state = this.requireTurnState(campaignId);
       if (state.round !== null) {
         const row = this.combatantRow(campaignId, encId, id) as CombatantRow;
@@ -749,6 +773,7 @@ export class EncounterService {
         const name = cleanName(input.name);
         if (!name) throw new ValidationError(INVALID);
         set.push('name = ?'); values.push(name);
+        this.facedowns.renamed(campaignId, id, name);
       }
       if (input.stats !== undefined) { set.push('stats = ?'); values.push(mapJson(input.stats)); }
       if (input.skills !== undefined) { set.push('skills = ?'); values.push(mapJson(input.skills)); }
@@ -767,6 +792,7 @@ export class EncounterService {
         set.push('weapons = ?'); values.push(JSON.stringify(mergeWeapons(readWeapons(row.weapons), input.weapon_quality)));
       }
       if (input.armor_penalty !== undefined) { set.push('armor_penalty = ?'); values.push(input.armor_penalty); }
+      if (input.reputation !== undefined) { set.push('reputation = ?'); values.push(input.reputation); }
       if (input.shield !== undefined) {
         if (typeof row.defense_spot === 'string') throw new ConflictError(SHIELD_ERRORS.DEFENSE);
         set.push('shield = ?'); values.push(shieldJson(readShield(row.shield), input.shield, heldBody(readGrapples(row.grapples), readConditions(row.conditions), row.id) === null));
@@ -1312,6 +1338,7 @@ export class EncounterService {
     if (defeated === undefined || defeated === (row.defeated === 1)) return;
     const state = this.requireTurnState(campaignId);
     if (defeated) {
+      this.facedowns.defeated(campaignId, row.kind === 'player' ? { player: this.rowIds(state.id) } : { npc: row.id });
       this.endGrapplesOf(state, row.id, true);
       const ambush = this.ambushOf(state.id);
       if (ambush?.held.includes(row.id)) this.writeAmbush(state.id, withoutHeld(ambush, row.id));

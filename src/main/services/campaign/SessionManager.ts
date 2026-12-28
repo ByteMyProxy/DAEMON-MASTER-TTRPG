@@ -19,6 +19,7 @@ import { shieldRowHp } from '../../../shared/data/shields.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 import { clearHumanity, copyHumanity } from '../../../shared/rules/cyberpsychosis.js';
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { readFacedowns } from '../../../shared/combat/facedown.js';
 import { settleReputation } from '../../../shared/rules/reputation.js';
 import { readLiving } from '../../../shared/rules/living.js';
 import { undated } from '../../../shared/rules/settlement.js';
@@ -376,6 +377,7 @@ export class SessionManager {
       netrun_state: worldState.netrun_state ?? null,
       npc_state: npcState,
       game_time: this.campaignTime(campaignId), // #618
+      facedown: (db.prepare('SELECT facedown FROM campaigns WHERE id = ?').pluck().get(campaignId) as string | null | undefined) ?? null, // #626
     };
 
     const timestamp = capturedAt.replace(/:/g, '-');
@@ -464,6 +466,8 @@ export class SessionManager {
       const restoreTxn = db.transaction(() => {
         // #618: a snapshot from before the calendar leaves the date alone
         if (envelope.game_time !== undefined) db.prepare('UPDATE campaigns SET game_time = ? WHERE id = ?').run(readGameTime(envelope.game_time), snapshot.campaign_id);
+        // #626: one from before the Facedowns leaves them alone
+        if (envelope.facedown !== undefined) db.prepare('UPDATE campaigns SET facedown = ? WHERE id = ?').run(envelope.facedown === null ? null : JSON.stringify(readFacedowns(envelope.facedown)), snapshot.campaign_id);
         // Clobber sessions created after the snapshot (cascade deletes their messages)
         db.prepare(
           'DELETE FROM sessions WHERE campaign_id = ? AND started_at > ?'

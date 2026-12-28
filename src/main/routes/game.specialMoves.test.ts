@@ -341,3 +341,10 @@ it('what a character did and faced in the Turn does not pass to the next one', a
   expect(await s.row(s.player)).toMatchObject({ defeated: false, turn_action: null });
   expect(JSON.stringify([(await s.row(s.player)).turn_log, (await s.row(s.guard)).turn_log])).not.toMatch(new RegExp(`${s.guard}|${s.player}`));
 });
+
+it('who lost a Facedown to the target strikes at -2, and nobody else (#626)', async () => {
+  const s = await scene();
+  encounterService.facedowns.write(s.id, { fears: [{ id: 'f', by: 'player', name: '[EXAMPLE] Guard', row: s.guard, at: '2026-01-01' }] });
+  const held = async (target: string) => (await s.move(s.player, target, 'bone_breaking', [9, 2])).strike!.attack.applied_modifiers!.filter((t) => t.source === 'fear').length;
+  expect([await held(s.guard), await held(s.thug)]).toEqual([1, 0]);
+});

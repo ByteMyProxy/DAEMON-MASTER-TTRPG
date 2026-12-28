@@ -86,6 +86,11 @@ import {
   afterCare, HOSPITAL_ERRORS, HOSPITAL_LIMITS, HOSPITAL_TREATMENT_HOURS, hospitalBill, hospitalView, priceService, readServiceOffer, servicePast, serviceText,
   SERVICE_ERRORS, type HospitalCare, type HospitalCareResult, type HospitalCheckout, type ServiceOffer,
 } from '../../../shared/rules/services.js';
+import {
+  addFear, choosesNow, cleanName, FACEDOWN_ERRORS, facedownView, fears as anyFear, fearTerm, isAfraid, loserOf, outcomeOf, readFacedownCall, signedReputation,
+  type ChoiceRequest, type Facedown, type FacedownCall, type FacedownRequest, type FacedownRoll, type FacedownSide, type FacedownState, type FacedownView, type Opponent, type OverRequest,
+} from '../../../shared/combat/facedown.js';
+import { readReputation } from '../../../shared/rules/reputation.js';
 import { asOpponent, diceStream } from '../../utils/turnDice.js';
 import type { NpcHitUpdate, TurnKey } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll, type ModifierContext } from '../rolls/modifierPipeline.js';
@@ -255,7 +260,7 @@ type PlayerCheck = ({
   /** #549: the Skill, for the cyberware that adds to it, and the pieces whose condition the player says is met. */
   skillName?: string; cyberware?: readonly string[];
 } | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
-  & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number; /** #621: a Fixer adds their Operator rank to the Skill. */ operator?: number };
+  & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number; /** #621: a Fixer adds their Operator rank to the Skill. */ operator?: number; /** #626 */ afraid?: boolean };
 
 /** The weapon an attack uses after the row facts are applied (#470 Assumption 8b). */
 interface AttackWeapon {
@@ -438,6 +443,14 @@ type InjuryRow = {
   treatment?: unknown;
   death_save_penalty?: unknown;
 };
+
+/** #626: a roll of a Facedown as it is kept; the Reputation is what a Skill level is elsewhere. */
+function facedownRoll({ stat, skill, modifier, total, applied_modifiers, d10Roll, explodingD10, penaltyD10 }: SkillRollResult): FacedownRoll {
+  return {
+    cool: stat, reputation: skill, modifier, total, applied_modifiers, d10Roll,
+    ...(explodingD10 === undefined ? {} : { explodingD10 }), ...(penaltyD10 === undefined ? {} : { penaltyD10 }),
+  };
+}
 
 function isIntIn(value: unknown, lo: number, hi: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= lo && value <= hi;
@@ -1124,9 +1137,11 @@ export class CombatService {
    * The rolls of one attack, shared by every attack (#272, #582): the defender's d10, if they roll one, then the attacker's (FAQ p.13:
    * a dodge is rolled first and is the DV), both with criticals; the caller rolls the damage. Synchronous.
    */
-  private rollAttack(campaignId: string, attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number; unseen?: boolean }, rng?: RngFn): RolledAttack {
+  private rollAttack(campaignId: string, attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number; unseen?: boolean; at?: readonly string[] }, rng?: RngFn): RolledAttack {
     const { attackKind } = req;
-    const plan = planAttack(attacker, defender, req, buildAppliedModifiers); // #785: the window shows its odds by the same plan
+    const by = attacker.runBy ?? attacker.view.id; // #626: a Defense is not afraid, the character who runs it is
+    const afraid = this.afraid(campaignId, by, req.at ?? [defender.view.id]);
+    const plan = planAttack(attacker, defender, { ...req, afraid }, buildAppliedModifiers); // #785: the window shows its odds by the same plan
     if ('problem' in plan) throw CombatService.noRoll(plan.problem);
     const { mode, attack: own } = plan;
     if (!plan.defense) CombatService.noDefense(defender, rng);
@@ -1223,7 +1238,7 @@ export class CombatService {
     const stat = CombatService.statOrThrow(attackStatName(kind) === 'REF' ? own.ref : own.dex);
     const skill = attackSkillLevel(kind, arm.skill, own.skills);
     return {
-      view, stat, skill, wound: own.wound, armorPenalty: own.armorPenalty,
+      view, runBy: this.playerRow(campaignId)?.id, stat, skill, wound: own.wound, armorPenalty: own.armorPenalty,
       chip: attackChipTerm(own.chips ?? [], kind, arm.skill, skill), painless: own.painless, grappled: own.grappled,
     };
   }
@@ -1246,7 +1261,7 @@ export class CombatService {
     const targets = this.withoutHeld(campaignId, state, inArea, blast);
 
     const { attack } = this.rollAttack(campaignId, this.defenseAttacker(campaignId, state, view, strike), CombatService.square(view), {
-      attackKind: 'ranged', location: 'body', dodge: false, dv: blast ? strike.dv : SHELL.dv, modifiers: strike.modifiers,
+      attackKind: 'ranged', location: 'body', dodge: false, dv: blast ? strike.dv : SHELL.dv, modifiers: strike.modifiers, at: strike.targets.map((t) => t.id),
     }, rng);
     const result: AreaAttackResult = {
       area: mode, attacker_id: view.id, attack, targets: [],
@@ -1596,9 +1611,9 @@ export class CombatService {
 
   /**
    * What a combatant rolls with a STAT and a Skill of their own: wounds, lowered STATs and cyberware included, `terms` on top. Null when
-   * their sheet does not say the STAT (#252). No dice.
+   * their sheet does not say the STAT (#252). `at`: whom the Action goes at (#626); never given for resisting something. No dice.
    */
-  private ownPool(campaignId: string, state: WorldState, target: CombatantView, { stat, skill }: { stat: CprStat | undefined; skill: string }, terms: readonly RollModifier[] = []): OwnPool | null {
+  private ownPool(campaignId: string, state: WorldState, target: CombatantView, { stat, skill }: { stat: CprStat | undefined; skill: string }, terms: readonly RollModifier[] = [], at: readonly string[] = []): OwnPool | null {
     let own: { base: number | null | undefined; skills: SkillLookup; wound: WoundState | null; armorPenalty: number; timed: readonly TimedPenalty[] };
     if (target.kind === 'player') {
       const side = this.characterSide(campaignId, state, target);
@@ -1610,7 +1625,7 @@ export class CombatService {
     if (!stat || own.base === null || own.base === undefined) return null;
     const level = own.skills(skill) ?? 0;
     const gear = target.kind === 'player' ? this.ownGear(campaignId, skill, level) : {};
-    return { stat: effectiveStat(stat, own.base, own), skill: level, terms: buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound, ...gear }, terms) };
+    return { stat: effectiveStat(stat, own.base, own), skill: level, terms: buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound, afraid: at.length > 0 && this.afraid(campaignId, target.id, at), ...gear }, terms) };
   }
 
   private static rollOwn({ stat, skill, terms }: OwnPool, rng?: RngFn): SuppressionRoll {
@@ -2040,7 +2055,7 @@ export class CombatService {
 
     this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: attackRof(attackKind, weapon.rof), aimed: false, ...(blast ? {} : { at: req.targets.map((t) => t.id) }) });
     const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack');
-    const { attack } = this.rollAttack(campaignId, side, CombatService.square(attacker), { attackKind, location: 'body', dodge: false, dv: range?.dv ?? SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck] }, rng);
+    const { attack } = this.rollAttack(campaignId, side, CombatService.square(attacker), { attackKind, location: 'body', dodge: false, dv: range?.dv ?? SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck], at: req.targets.map((t) => t.id) }, rng);
     const result: AreaAttackResult = { area: req.mode, attacker_id: attackerId, attack, targets: [], ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}) };
     if (weapon.quality === 'poor' && attack.fumble === true && (own || attacker.kind === 'npc')) { // a weapon without a row has no jam to keep
       if (own) result.jammed_inventory_id = this.inventoryService.markJammed(own.characterId, own.row);
@@ -2132,7 +2147,7 @@ export class CombatService {
    * RNG order: shooter, then the targets as listed.
    */
   private suppress(campaignId: string, state: WorldState, attacker: CombatantView, own: (CheckedWeapon & { characterId: string }) | undefined, req: AreaAttackRequest, rng?: RngFn): SuppressionResult {
-    const shooter = this.ownPool(campaignId, state, attacker, { stat: 'REF', skill: AUTOFIRE_SKILL }, req.modifiers);
+    const shooter = this.ownPool(campaignId, state, attacker, { stat: 'REF', skill: AUTOFIRE_SKILL }, req.modifiers, req.targets.map((t) => t.id));
     if (shooter === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
     const targets = req.targets.map(({ id, dodge, interpose }) => {
       if (dodge || interpose) throw new ValidationError(FIRE_ERRORS.NO_DODGE);
@@ -2928,7 +2943,7 @@ export class CombatService {
     if (typeof mine !== 'number' || typeof operator !== 'number') throw new ConflictError(SALE_ERRORS.NO_RANK);
     const against = this.findOpponent(campaignId, { opponent_id: fixer.id, skill: HAGGLE_SKILL, stat: 'COOL', stat_value: gm.cool, skill_value: gm.trading });
     const skill = skillLookupFromList(this.playerSkillList(campaignId, state))(HAGGLE_SKILL) ?? 0;
-    const roll = this.ownRollIn(campaignId, state, { statName: 'COOL', skillName: HAGGLE_SKILL, skill, operator: mine, terms: [] }, rng);
+    const roll = this.ownRollIn(campaignId, state, { statName: 'COOL', skillName: HAGGLE_SKILL, skill, operator: mine, terms: [], afraid: this.fears(campaignId, 'player', against.who) }, rng);
     const player = roll(spendLuck(this.db.getDatabase(), campaignId, luck, 'skill_check'));
     const other = asOpponent('npc', () => resolveSkillRoll(against.stat, against.level + operator, against.terms, undefined, rng));
     const side = (name: string, r: SkillRollResult, level: number, rank: number): HaggleSide => ({ name, total: r.total, d10: r.d10Roll, stat: r.stat, skill: level, operator: rank, modifier: r.modifier });
@@ -3445,7 +3460,7 @@ export class CombatService {
       };
       const checks = { ambusher: { stat: statOf('Stealth'), skill: 'Stealth' }, victim: { stat: statOf('Perception'), skill: 'Perception' } };
       const rolling = sides.filter(({ view }) => !view.unconscious).map(({ side, view }) => {
-        const pool = this.ownPool(campaignId, state, view, checks[side], view.kind === 'player' ? req.modifiers : []);
+        const pool = this.ownPool(campaignId, state, view, checks[side], view.kind === 'player' ? req.modifiers : [], side === 'ambusher' ? req.victims : []);
         if (pool === null) throw refuse(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
         return { side, view, pool };
       });
@@ -3500,6 +3515,7 @@ export class CombatService {
     };
 
     return {
+      facedown: facedownView(this.encounters.facedowns.read(campaignId)),
       game_date: dateOf(this.campaignManager.gameTime(campaignId)),
       hp: { current: hp.current, max: hp.max },
       on_fire: isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number', // #773
@@ -3585,13 +3601,16 @@ export class CombatService {
     rng?: RngFn,
   ): Promise<SkillRollResponse> {
     await this.validateCampaign(campaignId);
+    const side = opts.opposed && opposedSide(opts.opposed.player_skill, opts.opposed.skill, opts.opposed.side);
     const against = opts.opposed && this.findOpponent(campaignId, opts.opposed);
-    const rollOwn = await this.ownRoll(campaignId, opts, rng);
+    // #626: only who acts is held back, never who defends
+    const held = (by: FacedownSide): boolean => against !== undefined && side === (by === 'player' ? 'attacker' : 'defender') && this.fears(campaignId, by, against.who);
+    const rollOwn = await this.ownRoll(campaignId, { ...opts, afraid: held('player') }, rng);
+    if (against && held('npc')) against.terms.push(fearTerm());
     const roll = this.db.getDatabase().transaction(() => rollOwn(
       spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, opts.roleAbility ? 'role_ability' : 'skill_check'),
     ))();
-    if (!opts.opposed || !against) return roll;
-    const side = opposedSide(opts.opposed.player_skill, opts.opposed.skill, opts.opposed.side);
+    if (!side || !against) return roll;
     const opponent: OpponentRoll = { ...against.info, ...asOpponent('npc', () => resolveSkillRoll(against.stat, against.level, against.terms, undefined, rng)) };
     return { ...roll, success: playerWinsOpposed(side, roll.total, opponent.total), opposed: { side, opponent } };
   }
@@ -3602,14 +3621,14 @@ export class CombatService {
    * (409, #252), without the Skill it is level 0 (Core PDF p.130). An NPC in a fight rolls with its own wounds, armor
    * and lowered STATs, as in `ownCheck`. Synchronous, no dice.
    */
-  private findOpponent(campaignId: string, req: OpposedRequest): { info: Omit<OpponentRoll, keyof SkillRollResult>; stat: number; level: number; terms: RollModifier[] } {
+  private findOpponent(campaignId: string, req: OpposedRequest, refuse: { stat: string; unconscious: string } = { stat: OPPOSED_ERRORS.NO_STAT, unconscious: OPPOSED_ERRORS.UNCONSCIOUS }): { info: Omit<OpponentRoll, keyof SkillRollResult>; stat: number; level: number; terms: RollModifier[]; who: Opponent; fighter?: CombatantView } {
     const key = req.opponent === undefined ? undefined : dedupNameKey(req.opponent);
     const isThem = (id: string, name: string): boolean => (req.opponent_id !== undefined ? id === req.opponent_id : key !== undefined && dedupNameKey(name) === key);
     const fighters = (this.encounters.getActive(campaignId)?.combatants ?? []).filter((c) => c.kind === 'npc'
       && (isThem(c.id, c.name) || (c.npc_id !== null && c.npc_id === req.opponent_id)));
     const standing = fighters.filter((c) => !c.defeated);
     const fighter = standing.find((c) => !c.unconscious) ?? standing[0] ?? fighters[0];
-    if (fighter?.unconscious) throw new ConflictError(OPPOSED_ERRORS.UNCONSCIOUS); // #526
+    if (fighter?.unconscious) throw new ConflictError(refuse.unconscious); // #526
     const records = this.db.getDatabase().prepare('SELECT id, name, stats, skills FROM npcs WHERE campaign_id = ? ORDER BY name, id')
       .all(campaignId) as Array<{ id: string; name: string; stats: string | null; skills: string | null }>;
     const record = records.find((n) => (fighter?.npc_id ? n.id === fighter.npc_id : isThem(n.id, n.name)));
@@ -3619,7 +3638,7 @@ export class CombatService {
     const statName = CPR_STATS.find((s) => s === listed) ?? req.stat;
     const recordStats = cleanCombatantStats(record ? parseJsonObject(record.stats) : null);
     const base = (statName && fighter?.stats[statName]) ?? (statName && recordStats[statName]) ?? req.stat_value;
-    if (base === undefined) throw new ConflictError(OPPOSED_ERRORS.NO_STAT);
+    if (base === undefined) throw new ConflictError(refuse.stat);
     const level = (fighter && opponentLevel(fighter.skills, req.skill))
       ?? (record && opponentLevel(cleanCombatantSkills(parseJsonObject(record.skills)), req.skill)) ?? req.skill_value ?? 0;
     const wound = fighter ? viewWound(fighter) : null;
@@ -3629,6 +3648,8 @@ export class CombatService {
         ? effectiveStat(statName, base, { armorPenalty: fighter.armor_penalty, wound, timed: fighter.timed_penalties }) : base,
       level,
       terms: buildAppliedModifiers('skill_check', { combatant: fighter, wound }, []),
+      who: { row: fighter?.id, npc_id: fighter?.npc_id ?? record?.id, name: fighter?.name ?? record?.name ?? req.opponent ?? '' },
+      fighter,
     };
   }
 
@@ -3644,13 +3665,13 @@ export class CombatService {
       const boosts = opts.interfaceAbility !== undefined && state.netrun_state?.active
         ? boosterTerms(state.netrun_state.programs, opts.interfaceAbility, (name) => this.gameDataService.getProgramByName(name))
         : [];
-      return (luck) => resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(campaignId, state), ...boosts, ...opts.terms, ...luck]), opts.dv, rng);
+      return (luck) => resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(campaignId, state), ...boosts, ...(opts.afraid ? [fearTerm()] : []), ...opts.terms, ...luck]), opts.dv, rng);
     }
     if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     const hp = this.getCharacterHp(state);
     const wound = woundState(hp.current, hp.max);
     const gear = opts.skillName === undefined ? { painless: this.chipGear(campaignId).painless } : this.ownGear(campaignId, opts.skillName, opts.skill, opts.cyberware);
-    const applied = buildAppliedModifiers('skill_check', { wound, grappled: this.grappled(campaignId), ...gear }, opts.terms);
+    const applied = buildAppliedModifiers('skill_check', { wound, grappled: this.grappled(campaignId), afraid: opts.afraid, ...gear }, opts.terms);
     const baseStat = CombatService.statOrThrow(this.playerStat(state, opts.statName));
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     const armorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;
@@ -3665,6 +3686,110 @@ export class CombatService {
       base_stat: baseStat,
       armor_penalty: armorPenalty,
     });
+  }
+
+  // ── Facedowns (#626, Core PDF p.194-195) ─────────────────────────────────
+
+  /** Whether an Action of this combatant against these takes the penalty. */
+  private afraid(campaignId: string, by: string, at: readonly string[]): boolean {
+    return isAfraid(this.encounters.getActive(campaignId)?.fears, by, at);
+  }
+
+  /** The same for somebody who may have no row in a fight: an NPC record, an enemy Netrunner. */
+  fears(campaignId: string, by: FacedownSide, who: Opponent): boolean {
+    return anyFear(this.encounters.facedowns.read(campaignId).fears, by, who);
+  }
+
+  /**
+   * One Facedown: COOL + Reputation + 1d10 on both sides, a tie changes nothing. The player starts one against somebody in the fight, once for each
+   * of them; else the GM's newest message calls it, once. It takes no Action and no Luck. Whoever loses is held back from then on, unless they back
+   * down, and until they have defeated the other. Every refusal comes before the dice.
+   */
+  async facedown(campaignId: string, req: FacedownRequest, modifiers: readonly RollModifier[] = [], rng?: RngFn): Promise<Facedown> {
+    await this.validateCampaign(campaignId);
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    return this.db.getDatabase().transaction((): Facedown => {
+      this.assertPlayerAwake(campaignId);
+      const { facedowns } = this.encounters;
+      const stored = facedowns.read(campaignId);
+      let call: FacedownCall | undefined;
+      let row: string | undefined;
+      let done = stored.done;
+      if ('message_id' in req) {
+        const message = this.newestGmMessage(campaignId);
+        if (message?.id !== req.message_id) throw new ConflictError(FACEDOWN_ERRORS.NOT_NEWEST);
+        call = readFacedownCall(message.content) ?? undefined;
+        if (!call) throw new ConflictError(FACEDOWN_ERRORS.NO_CALL);
+        if (servicePast(stored.done, message)) throw new ConflictError(FACEDOWN_ERRORS.DONE);
+        done = { message_id: message.id, at: new Date().toISOString() };
+      } else {
+        const view = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === req.opponent_id);
+        if (!view) throw new NotFoundError('Opponent');
+        if (view.kind === 'player') throw new ConflictError(FACEDOWN_ERRORS.SELF);
+        if (stored.decided?.includes(view.id)) throw new ConflictError(FACEDOWN_ERRORS.DECIDED);
+        row = view.id;
+      }
+      const against = this.findOpponent(campaignId, {
+        skill: 'Facedown', stat: 'COOL', stat_value: call?.cool, ...(row ? { opponent_id: row } : { opponent: call!.opponent }),
+      }, { stat: FACEDOWN_ERRORS.NO_COOL, unconscious: FACEDOWN_ERRORS.UNCONSCIOUS });
+      const { fighter, who } = against;
+      const own = this.playerRow(campaignId);
+      for (const c of [fighter, own]) if (c) CombatService.liveOrThrow(c);
+      if (fighter && fighter.defense_spot !== null) throw new ConflictError(FACEDOWN_ERRORS.DEFENSE);
+      const reputation = { player: signedReputation(readReputation(state.reputation)), npc: fighter?.reputation ?? call?.reputation ?? 0 };
+      const mine = this.ownRollIn(campaignId, state, { statName: 'COOL', skill: reputation.player, terms: modifiers, afraid: this.fears(campaignId, 'player', who) }, rng)([]);
+      const terms = this.fears(campaignId, 'npc', who) ? [...against.terms, fearTerm()] : against.terms;
+      const theirs = asOpponent(fighter?.id ?? 'npc', () => resolveSkillRoll(against.stat, reputation.npc, terms, undefined, rng));
+
+      const outcome = outcomeOf(mine.total, theirs.total);
+      const at = new Date().toISOString();
+      const name = cleanName(who.name) || against.info.name; // as it is written, since a fear outside a fight goes by the name
+      const last: Facedown = {
+        id: randomUUID(), name, player: facedownRoll(mine), opponent: facedownRoll(theirs), outcome, at,
+        ...('message_id' in req ? { message_id: req.message_id } : {}), ...(outcome === 'tie' ? {} : { fear_id: randomUUID() }),
+      };
+      const loser = loserOf(last);
+      facedowns.write(campaignId, {
+        ...stored, ...(done ? { done } : {}), last,
+        ...(loser ? {
+          fears: addFear(stored.fears, { id: last.fear_id!, by: loser, name, ...(who.npc_id ? { npc_id: who.npc_id } : {}), ...(who.row ? { row: who.row } : {}), at }),
+          ...(who.row ? { decided: [...new Set([...(stored.decided ?? []), who.row])] } : {}),
+        } : {}),
+      });
+      return last;
+    })();
+  }
+
+  /** What the loser of the last Facedown does. Said once; who says nothing stands firm. */
+  async facedownChoice(campaignId: string, req: ChoiceRequest): Promise<FacedownView> {
+    const { choice } = req;
+    return this.changeFacedowns(campaignId, (stored) => {
+      const { last } = stored;
+      if (!last || choosesNow(stored) !== req.by || (req.by === 'player' ? req.id !== last.id : dedupNameKey(req.name) !== dedupNameKey(last.name))) throw new ConflictError(FACEDOWN_ERRORS.NO_CHOICE);
+      return {
+        ...stored, last: { ...last, choice, chosen_at: new Date().toISOString() },
+        fears: stored.fears.map((f) => (f.id === last.fear_id && choice === 'back_down' ? { ...f, backed_down: true as const } : f)),
+      };
+    });
+  }
+
+  /** Somebody defeated the opponent who held them back: by hand, or as the GM tells it. Of several of one name the newest entry goes. */
+  async facedownOver(campaignId: string, over: OverRequest): Promise<FacedownView> {
+    return this.changeFacedowns(campaignId, (stored) => {
+      const gone = 'fear_id' in over ? stored.fears.find((f) => f.id === over.fear_id)
+        : stored.fears.filter((f) => f.by === over.winner && dedupNameKey(f.name) === dedupNameKey(over.name)).at(-1);
+      if (!gone) throw new ConflictError(FACEDOWN_ERRORS.NOT_AFRAID);
+      return { ...stored, fears: stored.fears.filter((f) => f !== gone) };
+    });
+  }
+
+  private async changeFacedowns(campaignId: string, step: (stored: FacedownState) => FacedownState): Promise<FacedownView> {
+    await this.validateCampaign(campaignId);
+    return this.db.getDatabase().transaction(() => {
+      const next = step(this.encounters.facedowns.read(campaignId));
+      this.encounters.facedowns.write(campaignId, next);
+      return facedownView(next);
+    })();
   }
 
   // ── Grab, Grapple, Choke, Throw, Human Shield (#526, Core PDF p.128-129, p.177-178, p.184-185, FAQ p.4) ──
@@ -3740,7 +3865,7 @@ export class CombatService {
       if (this.handsFor(campaignId, state, attacker) < 1) throw new ConflictError(GRAPPLE_ERRORS.NO_HAND);
       const take = goal === 'take' ? this.grabItem(campaignId, attacker, target, req.item) : null;
       const brawl = { stat: 'DEX', skill: 'Brawling' } as const;
-      const mine = this.ownPool(campaignId, state, attacker, brawl, req.modifiers);
+      const mine = this.ownPool(campaignId, state, attacker, brawl, req.modifiers, [targetId]);
       // #528: nor can who does not sense it
       const theirs = target.unconscious || this.encounters.unseen(campaignId).includes(targetId) ? undefined : this.ownPool(campaignId, state, target, brawl);
       if (mine === null || theirs === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
@@ -3898,7 +4023,7 @@ export class CombatService {
       const { row, named } = this.moveReady(campaignId, state, me, target, { id: move });
       const body = move === 'counter_throw' ? this.bodyOf(campaignId, state, me) : 0;
       if (move !== 'armor_breaking') this.hpOrThrow(state, target);
-      const pool = this.ownPool(campaignId, state, me, { stat: 'DEX', skill: formSkill(move) }, modifiers);
+      const pool = this.ownPool(campaignId, state, me, { stat: 'DEX', skill: formSkill(move) }, modifiers, [targetId]);
       if (pool === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
 
       if (SPECIAL_MOVES[move].kind === 'action') this.encounters.takeAction(campaignId, attackerId, [targetId]);

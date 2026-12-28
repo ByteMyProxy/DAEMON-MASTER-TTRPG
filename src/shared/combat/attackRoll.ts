@@ -13,7 +13,8 @@ import { rollTerms, type ModifierContext, type RollKind } from './rollTerms.js';
 import { usesRange, woundState, type AttackKind, type WoundState } from './rules.js';
 
 export interface AttackerSide {
-  view: CombatantView; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality;
+  /** `runBy`: the row of the character who runs this Defense (#626). */
+  view: CombatantView; runBy?: string; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality;
   chip?: RollModifier | null; painless?: boolean; attackGear?: readonly RollModifier[]; grappled?: ModifierContext['grappled'];
 }
 
@@ -64,6 +65,8 @@ export interface AttackRoll {
   dv?: number;
   /** #528: the target does not sense it. */
   unseen?: boolean;
+  /** #626: the attacker lost a Facedown to whom this goes at. */
+  afraid?: boolean;
   modifiers?: readonly RollModifier[];
 }
 
@@ -88,13 +91,13 @@ export function defensePlan(defender: DefenderSide, attack: { aimed: boolean; at
 }
 
 /** The attacker's own roll, whatever it has to beat. */
-export function attackPool(attacker: AttackerSide, req: Pick<AttackRoll, 'attackKind' | 'location' | 'modifiers'>, terms: Terms = rollTerms): Pool {
+export function attackPool(attacker: AttackerSide, req: Pick<AttackRoll, 'attackKind' | 'location' | 'afraid' | 'modifiers'>, terms: Terms = rollTerms): Pool {
   return {
     stat: attacker.stat, skill: attacker.skill,
     // #468/#470: what the attack takes by itself (Aimed Shot, wound, quality), then the request terms
     terms: terms('attack', {
       combatant: attacker.view, aimed: isAimed(req.location), attackKind: req.attackKind, wound: attacker.wound, weaponQuality: attacker.quality,
-      chip: attacker.chip, painless: attacker.painless, attackGear: attacker.attackGear, grappled: attacker.grappled,
+      chip: attacker.chip, painless: attacker.painless, attackGear: attacker.attackGear, grappled: attacker.grappled, afraid: req.afraid,
     }, req.modifiers ?? []),
   };
 }

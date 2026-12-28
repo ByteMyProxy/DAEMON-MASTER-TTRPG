@@ -6,6 +6,7 @@ import {
   aimedShotProvider,
   attackGearProvider,
   chipProvider,
+  fearProvider,
   grappleProvider,
   woundProvider,
   cyberwareSkillProvider,
@@ -95,9 +96,9 @@ describe('modifier pipeline (#468)', () => {
 
   it('providers are keyed by roll kind (attack, defense, skill_check, initiative) and the registry is frozen', () => {
     expect(Object.keys(MODIFIER_PROVIDERS).sort()).toEqual(['attack', 'defense', 'initiative', 'skill_check']);
-    expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider]);
+    expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider, fearProvider]);
     expect(MODIFIER_PROVIDERS.defense).toEqual([woundProvider, chipProvider, grappleProvider]);
-    expect(MODIFIER_PROVIDERS.skill_check).toEqual([woundProvider, cyberwareSkillProvider, chipProvider, grappleProvider]);
+    expect(MODIFIER_PROVIDERS.skill_check).toEqual([woundProvider, cyberwareSkillProvider, chipProvider, grappleProvider, fearProvider]);
     expect(MODIFIER_PROVIDERS.initiative).toEqual([speedwareProvider]);
     expect(Object.isFrozen(MODIFIER_PROVIDERS)).toBe(true);
     expect(Object.isFrozen(MODIFIER_PROVIDERS.attack)).toBe(true);

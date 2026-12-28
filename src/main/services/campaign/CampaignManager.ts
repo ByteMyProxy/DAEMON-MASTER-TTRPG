@@ -2,6 +2,7 @@ import { readGrapples } from '../../../shared/combat/grapple.js';
 import { readAmbush, without } from '../../../shared/combat/ambush.js';
 import { readTurnLog, withoutCombatant } from '../../../shared/combat/specialMoves.js';
 import { readBlast } from '../../../shared/combat/blast.js';
+import { FacedownStore } from '../combat/FacedownStore.js';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import fs from 'fs/promises';
@@ -79,6 +80,7 @@ export class CampaignManager {
   private freshRow(campaignId: string, state: WorldState): void {
     const db = this.db.getDatabase();
     db.prepare('DELETE FROM turn_undo WHERE campaign_id = ?').run(campaignId); // #789: that Turn was somebody else's
+    new FacedownStore(db).forgetCharacter(campaignId); // #626
     const players = db.prepare("SELECT c.id FROM encounter_combatants c JOIN encounters e ON e.id = c.encounter_id WHERE e.campaign_id = ? AND e.status = 'active' AND c.kind = 'player'").all(campaignId) as { id: string }[];
     for (const { id } of players) leaveDefenses(state, id);
     db.prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0, conditions = NULL, turn_log = NULL, defeated = 0 WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);

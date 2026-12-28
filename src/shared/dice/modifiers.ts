@@ -6,10 +6,10 @@
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { dedupNameKey } from '../types/gamedata.js';
 import type { SituationalModifier } from '../types/gamedata.js';
-import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, WOUND_ACTION_PENALTY } from '../combat/rules.js';
+import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, FEAR_PENALTY, WOUND_ACTION_PENALTY } from '../combat/rules.js';
 import { GRAPPLE_PENALTY } from '../combat/grapple.js';
 
-export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality' | 'luck' | 'cyberware' | 'grapple';
+export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality' | 'luck' | 'cyberware' | 'grapple' | 'fear';
 
 export interface RollModifier {
   source: ModifierSource;
@@ -20,10 +20,10 @@ export interface RollModifier {
 }
 
 /**
- * The fixed source set (also the chat.ts roll-context allowlist). `wound`, `quality` (#470), `luck` (#494), `cyberware` (#548) and `grapple` (#526) are server-derived:
+ * The fixed source set (also the chat.ts roll-context allowlist). `wound`, `quality` (#470), `luck` (#494), `cyberware` (#548), `grapple` (#526) and `fear` (#626) are server-derived:
  * `validateRequestModifiers` refuses them, and in a client-built chat roll context they are display-only claims.
  */
-export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck', 'cyberware', 'grapple']);
+export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality', 'luck', 'cyberware', 'grapple', 'fear']);
 
 const REQUEST_COUNT = 12;
 const REQUEST_SUM = Object.freeze([-20, 20] as const);
@@ -31,12 +31,12 @@ const REQUEST_SUM = Object.freeze([-20, 20] as const);
 /**
  * Server provider sources (#470): at most one term each per pool, added after the request terms are bounded, so a
  * server-built applied list (`applied_modifiers`, a PLAYER_ROLL fence, a chat roll context) is read under the applied
- * bounds below: the request bounds widened by these terms' extremes (aimed -8 + Mortally Wounded -4 + a Grapple -2, #526; Excellent +1,
+ * bounds below: the request bounds widened by these terms' extremes (aimed -8 + Mortally Wounded -4 + a Grapple -2, #526, + a lost Facedown -2, #626; Excellent +1,
  * a Booster stack of up to two `program` terms, #564, a Luck spend of up to two, #494,
  * up to three `cyberware` terms and a Skill Chip on a skill check, #549, #550, or on an attack, #551; one on Initiative, #548).
  */
-const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality', 'program', 'program', 'luck', 'luck', 'cyberware', 'cyberware', 'cyberware', 'cyberware', 'grapple']);
-const PROVIDER_MIN = AIMED_SHOT_MODIFIER + Math.min(WOUND_ACTION_PENALTY.serious, WOUND_ACTION_PENALTY.mortal) + GRAPPLE_PENALTY;
+const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality', 'program', 'program', 'luck', 'luck', 'cyberware', 'cyberware', 'cyberware', 'cyberware', 'grapple', 'fear']);
+const PROVIDER_MIN = AIMED_SHOT_MODIFIER + Math.min(WOUND_ACTION_PENALTY.serious, WOUND_ACTION_PENALTY.mortal) + GRAPPLE_PENALTY + FEAR_PENALTY;
 const TERM_MAX = 10;
 const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER + 8 * TERM_MAX;
 

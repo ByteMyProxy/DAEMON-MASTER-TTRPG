@@ -75,6 +75,17 @@ describe('a direct sale', () => {
     expect((await s.direct(s.own({ quantity: 2, price: 1 }))).body).toMatchObject({ base: 400, eb: 372, cut: 7, newBalance: 472, haggle: { won: false } });
   });
 
+  it('a Facedown the character lost to that Fixer costs 2 on the haggle (#626)', async () => {
+    const s = await scene();
+    const fear = (npc_id: string) => encounterService.facedowns.write(s.campaignId, { fears: [{ id: 'f', by: 'player', name: '[EXAMPLE] Marlo', npc_id, at: '2026-01-01' }] });
+    fear(s.fixer);
+    dice(9, 5);
+    expect((await s.direct(s.own())).body.haggle).toMatchObject({ player: { total: 13 } });
+    fear(uuidv4()); // somebody else of that name
+    dice(9, 5);
+    expect((await s.direct(s.own())).body.haggle).toMatchObject({ player: { total: 15 } });
+  });
+
   it('both Operator ranks count when a Fixer sells to a Fixer', async () => {
     const s = await scene({ role: 'Fixer' });
     dice(8, 2);

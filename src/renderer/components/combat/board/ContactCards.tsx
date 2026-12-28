@@ -41,11 +41,12 @@ const spText = ({ head, body }: CombatantView['armor']) => (
   head.current === body.current && head.max === body.max ? `SP ${body.current}/${body.max}` : `SP H ${head.current}/${head.max} B ${body.current}/${body.max}`);
 
 /** What stands out about somebody, the most pressing first. */
-function notes(row: QueueRow, c: CombatantView, ambush: boolean): string[] {
+function notes(row: QueueRow, c: CombatantView, ambush: boolean, fears: EncounterView['fears']): string[] {
   const { shield, critical_injuries: injuries } = c;
   const weapon = (word: string, has: (w: NonNullable<CombatantView['weapons']>['melee']) => boolean | undefined) => (['ranged', 'melee'] as const)
     .filter((k) => c.weapons && has(c.weapons[k])).map((k) => `${k} weapon ${word}`);
   return [
+    ...(fears?.some((f) => f.of === c.id) ? ['You fear them: -2'] : []), ...(fears?.some((f) => f.by === c.id) ? ['Fears you: -2'] : []), // #626
     ...(ambush ? ['Attack from the ambush'] : []), ...(row.refMissing ? ['REF needed'] : []), ...(row.condition ? [row.condition] : []), ...(row.mustTakeCover ? ['Has to get to cover'] : []),
     ...(shield && !shield.kind ? [shield.current === 0 ? `${shield.name} destroyed` : `${shield.name} HP ${shield.current}/${shield.max} ${shield.in_hand ? 'in hand' : 'not in hand'}`] : []),
     ...(injuries.length > 0 ? [`Injured: ${injuries.map((i) => i.name).join(', ')}`] : []), ...weapon('jammed', (w) => w.jammed), ...weapon('not in hand', (w) => w.dropped),
@@ -95,7 +96,7 @@ export function ContactCards({ campaignId, encounter }: { campaignId: string; en
                     </span>
                     <HpBar hp={row.hp} />
                     <span className="text-text-secondary">{row.defeated ? 'Defeated' : c.hp && woundLabel(row.hp.current, row.hp.max)}</span>
-                    {!row.defeated && notes(row, c, held.includes(row.id)).map((n) => <span key={n} className="text-warning">{n}</span>)}
+                    {!row.defeated && notes(row, c, held.includes(row.id), encounter.fears).map((n) => <span key={n} className="text-warning">{n}</span>)}
                   </span>
                 </button>
                 <DetailsButton

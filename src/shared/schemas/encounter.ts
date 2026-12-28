@@ -8,6 +8,7 @@ import Ajv from 'ajv';
 import { COMBATANT_LIMITS, CPR_STATS, PROTO_NAMES, SKILL_NAME_PATTERN } from '../combat/combatants.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES } from '../combat/derivedStats.js';
 import type { WeaponQuality } from '../combat/derivedStats.js';
+import { FACEDOWN_LIMITS } from '../combat/facedown.js';
 import { NPC_SHIELD_HP } from '../combat/shield.js';
 
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
@@ -58,6 +59,7 @@ const COMMON = {
   armor: ARMOR_SCHEMA,
   weapon_quality: WEAPON_QUALITY_SCHEMA,
   armor_penalty: int(ARMOR_PENALTY_RANGE),
+  reputation: { ...int(FACEDOWN_LIMITS.reputation), nullable: true },
   shield: {
     type: 'object' as const,
     nullable: true,
@@ -94,6 +96,8 @@ export interface CombatantInput {
   armor_penalty?: number;
   /** #525: the HP of the NPC's shield; null: none. Whether it is in hand is a matter of Actions (`setShield`). */
   shield?: { current: number; max: number } | null;
+  /** #626: signed, a Reputation for cowardice is negative; null: nobody entered one, which counts as 0. */
+  reputation?: number | null;
   npc_id?: string;
   defeated?: boolean;
 }

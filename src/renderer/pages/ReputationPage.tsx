@@ -4,6 +4,7 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { apiClient } from '@/lib/api';
 import type { HeatConsequenceTier } from '@shared/types/reputation';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
+import { FacedownCard } from '@/components/reputation/FacedownCard';
 import { ReputationCard } from '@/components/reputation/ReputationCard';
 import { Button } from '@/components/ui/button';
 
@@ -145,6 +146,7 @@ export function ReputationPage() {
         <div className="space-y-4">
 
           <ReputationCard campaignId={campaignId} status={status} />
+          {campaignId && <FacedownCard key={campaignId} campaignId={campaignId} />}
 
           {/* Faction Standings */}
           <Card>

@@ -7,6 +7,7 @@ import { GOAL_LABELS, grabGoals, grabItems, grabText } from '@/lib/grapple';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { useCombatStore } from '@/state/combatStore';
 import { refreshInventoryOf } from '@/state/inventoryStore';
+import { isAfraid } from '@shared/combat/facedown';
 import { actionNow, ATTACK_ERRORS } from '@shared/combat/attackAction';
 import { CLOSE_ERRORS } from '@shared/combat/closeCombat';
 import { GRAPPLE_ERRORS, type GrabGoal } from '@shared/combat/grapple';
@@ -42,7 +43,7 @@ export function GrabAction({ campaignId, encounter, status, facts, attacker, tar
   const goals = grabGoals(attacker, target, items.length);
   const goal = goals.find((g) => g === chosen.goal) ?? goals[0];
   const odds = !target || stops || grabStops(attacker, target, status) ? null : extras.error ? { missing: extras.error }
-    : grabOdds(attacker, target, { unseen: isUnseen(encounter, target.id), modifiers: extras.resolved }, facts);
+    : grabOdds(attacker, target, { unseen: isUnseen(encounter, target.id), afraid: isAfraid(encounter.fears, attacker.id, [target.id]), modifiers: extras.resolved }, facts);
   const why = stops || grabStops(attacker, target, status)
     || ambushStops(encounter, attacker.id, goal === 'break' || !target ? null : [target.id])
     || (actionNow(attacker.turn_action, encounter.round) !== null ? `${ATTACK_ERRORS.USED}.` : '') || (inReach ? '' : `${CLOSE_ERRORS.OUT_OF_REACH}.`)

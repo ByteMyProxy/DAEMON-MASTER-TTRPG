@@ -13,6 +13,7 @@ import { ROLL_MODIFIER_SOURCES, MODIFIER_LIMITS, cleanModifierLabel, combineTerm
 import type { RollModifier } from '../dice/modifiers.js';
 import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, WOUND_ACTION_PENALTY } from './rules.js';
 import type { AttackKind, WoundState } from './rules.js';
+import { fearTerm } from './facedown.js';
 import { GRAPPLE_PENALTY } from './grapple.js';
 import type { WeaponQuality } from './derivedStats.js';
 import type { CombatantView, GrappleView } from '../types/combat.js';
@@ -40,6 +41,8 @@ export interface ModifierContext {
   painless?: boolean;
   /** #526: the roller's side of a Grapple, where `combatant` is not their own row. */
   grappled?: GrappleView['role'];
+  /** #626: the roll is for an Action against somebody the roller lost a Facedown to. Only the caller knows whom it is against. */
+  afraid?: boolean;
 }
 
 export type ModifierProvider = (ctx: ModifierContext) => RollModifier[];
@@ -86,10 +89,13 @@ export const grappleProvider: ModifierProvider = (ctx) => {
   return role === undefined ? [] : [{ source: 'grapple', label: role === 'attacker' ? 'Grappling' : 'Grappled', value: GRAPPLE_PENALTY }];
 };
 
+/** Facedown (#626, Core Rulebook PDF p.195): the loser's own Actions against that opponent, never a defense. */
+export const fearProvider: ModifierProvider = (ctx) => (ctx.afraid ? [fearTerm()] : []);
+
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
-  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider]),
+  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider, fearProvider]),
   defense: Object.freeze([woundProvider, chipProvider, grappleProvider]),
-  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, chipProvider, grappleProvider]),
+  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, chipProvider, grappleProvider, fearProvider]),
   initiative: Object.freeze([speedwareProvider]),
 });
 

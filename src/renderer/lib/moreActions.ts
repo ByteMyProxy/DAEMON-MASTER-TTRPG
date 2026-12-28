@@ -4,7 +4,7 @@ import { grappleActs } from '@/lib/grapple';
 import { speedwareReady } from '@shared/data/speedware';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
 
-export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'defense';
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense';
 
 export interface MoreFacts {
   encounter: EncounterView;
@@ -84,6 +84,10 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   const speed = player ? status?.speedware : null;
   if (speed && speed.kind === 'activated') add('speedware', 'Speedware', `${speed.name}, +${speed.bonus}`, speedwareReady(speed) ? undefined : speed.active ? 'Active' : `Cooling down: ${speed.cooldown_hours} h`);
   if (!defense) add('ambush', 'Ambush', 'Stealth against Perception', rolled ? 'Before Initiative only' : encounter.ambush ? 'Rolled already' : undefined);
+  if (player) { // #626: no Action, and no weapon
+    const facing = encounter.combatants.some((c) => c.kind === 'npc' && c.defense_spot === null && !c.defeated && !c.unconscious);
+    add('facedown', 'Facedown', 'COOL + Reputation', facing ? undefined : 'Nobody to face down');
+  }
   if (facts.defenses.count > 0) add('defense', 'Defenses', `${facts.defenses.count} in play${facts.defenses.due ? ': see to them' : ''}`);
   return cards;
 }

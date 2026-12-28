@@ -267,3 +267,14 @@ it('is not fired at somebody Unconscious, and costs nothing then', async () => {
   encounterService.setUnconscious(s.id, s.npc, true);
   await expect(s.fire(weapon, [s.npc], [])).rejects.toThrow(FIRE_ERRORS.UNCONSCIOUS);
 });
+
+it('who lost a Facedown takes -2 when that opponent is among the targets (#626)', async () => {
+  const s = await scene();
+  const other = await s.add('Other');
+  encounterService.facedowns.write(s.id, { fears: [{ id: 'f', by: 'player', name: '[EXAMPLE] Ganger', row: s.npc, at: '2026-01-01' }] });
+  const held = async (targets: string[]) => {
+    const { suppression } = await s.fire(s.load(s.own('Cover Rifle')), targets, targets.concat('x').map(() => 5));
+    return suppression.applied_modifiers!.filter((t) => t.source === 'fear').length;
+  };
+  expect([await held([other, s.npc]), await held([other])]).toEqual([1, 0]);
+});
