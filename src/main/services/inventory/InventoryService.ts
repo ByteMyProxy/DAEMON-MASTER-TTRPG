@@ -1,3 +1,4 @@
+import { BARTER_ERRORS, tradeText, type Given, type Good } from '../../../shared/rules/barter.js';
 import { isBroken, listPrice, lotSize, saleName, SALE_ERRORS } from '../../../shared/rules/selling.js';
 import { TRANSACTION_TYPES, type TransactionType } from '../../../shared/types/ledger.js';
 import { readSenseGuard } from '../../../shared/combat/ammoEffects.js';
@@ -19,7 +20,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
-import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, isLotRounds } from '../../../shared/data/ammoUnit.js';
+import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, purchasableAmmoTypes, isLotRounds } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import {
   cashPaid, creationBudget, creationCharge, creationTotals, exceedsCreationBudget, installedHumanityLoss, kitMissing, linkArmDecks, loadDeck,
@@ -610,9 +611,25 @@ export class InventoryService {
    * decides last (#621); without one it is thrown away for nothing. With a `quantity` below the row's the rest stays, with everything linked to it.
    */
   sellItem(characterId: string, inventoryId: string, deal: (worth: Worth) => LedgerLine[] = thrownAway, quantity?: number): { sellPrice: number; newBalance: number } {
-    let sellPrice: number;
-    let newBalance: number;
+    return this.db.getDatabase().transaction(() => {
+      let lines: LedgerLine[] = [];
+      this.letGo(characterId, inventoryId, quantity, (worth) => { lines = deal(worth); });
+      let newBalance = this.getBalanceForUpdate(characterId);
+      const now = new Date().toISOString();
+      for (const { type, amount, text } of lines) {
+        newBalance += amount;
+        this.db.getDatabase().prepare(`
+          INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(uuidv4(), characterId, type, amount, newBalance, text, JSON.stringify([inventoryId]), now);
+      }
+      this.db.getDatabase().prepare('INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)').run(characterId, newBalance, now);
+      return { sellPrice: lines.reduce((sum, l) => sum + l.amount, 0), newBalance };
+    })();
+  }
 
+  /** Takes `quantity` of a row (absent: all of it) out of the inventory, with every refusal of a sale. `agree` comes after them and can still throw. */
+  private letGo(characterId: string, inventoryId: string, quantity: number | undefined, agree: (worth: Worth) => void): void {
     this.db.getDatabase().transaction(() => {
       // SEC: Filter by BOTH id AND character_id to prevent cross-character inventory theft
       const item = this.db.getDatabase()
@@ -661,23 +678,63 @@ export class InventoryService {
         }
       }
 
-      const lines = deal(worth);
-      sellPrice = lines.reduce((sum, l) => sum + l.amount, 0);
-      newBalance = this.getBalanceForUpdate(characterId);
-      const now = new Date().toISOString();
+      agree(worth);
       if (rest > 0) this.db.getDatabase().prepare('UPDATE character_inventory SET quantity = ? WHERE id = ? AND character_id = ?').run(rest, inventoryId, characterId);
       else this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(inventoryId, characterId);
-      for (const { type, amount, text } of lines) {
-        newBalance += amount;
-        this.db.getDatabase().prepare(`
-          INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(uuidv4(), characterId, type, amount, newBalance, text, JSON.stringify([inventoryId]), now);
-      }
-      this.db.getDatabase().prepare('INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)').run(characterId, newBalance, now);
     })();
+  }
 
-    return { sellPrice: sellPrice!, newBalance: newBalance! };
+  /** #122: what the market's item with this key can be traded for: ammunition once per type. Empty when it cannot be bought at all. */
+  goodsOf(key: string): (Good & { price: number })[] {
+    const hit = this.gameDataService.getItemByKey(key);
+    if (!hit) return [];
+    const types = hit.catalogCategory === 'ammunition' ? purchasableAmmoTypes(hit.item) : [undefined];
+    return types.flatMap((ammo_type) => {
+      try {
+        const { name, price } = catalogLine(key, hit, 1, ammo_type);
+        return price === null ? [] : [{ key, name, ...(ammo_type ? { ammo_type } : {}), price }];
+      } catch (err) {
+        if (err instanceof ValidationError) return [];
+        throw err;
+      }
+    });
+  }
+
+  /**
+   * #122: gear for gear (FAQ p.8). Everything given leaves and everything taken arrives in one transaction, or nothing does; no money moves.
+   * Returns what was given, and the sentence for the ledger.
+   */
+  barter(characterId: string, give: readonly Given[], goods: readonly Good[]): { gave: Worth[]; text: string } {
+    return this.db.getDatabase().transaction(() => {
+      const gave: Worth[] = [];
+      // #553: an implant goes last, or it would take along a loose shield that is offered by itself
+      const chrome = new Set(this.getInventory(characterId).filter((r) => r.item_category === 'cyberware').map((r) => r.id));
+      for (const { inventoryId, quantity } of [...give].sort((a, b) => Number(chrome.has(a.inventoryId)) - Number(chrome.has(b.inventoryId)))) {
+        this.letGo(characterId, inventoryId, quantity, (worth) => {
+          if (worth.broken) throw new ConflictError(BARTER_ERRORS.BROKEN);
+          gave.push(worth);
+        });
+      }
+      const now = new Date().toISOString();
+      const rows = this.insertLines(characterId, goods.map((g) => {
+        const hit = this.gameDataService.getItemByKey(g.key);
+        if (!hit) throw new ConflictError(BARTER_ERRORS.CHANGED);
+        return catalogLine(g.key, hit, 1, g.ammo_type);
+      }), now);
+      const text = tradeText(gave.map((w) => w.name), goods);
+      this.db.getDatabase().prepare(`
+        INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
+        VALUES (?, ?, 'barter', 0, ?, ?, ?, ?)
+      `).run(uuidv4(), characterId, this.getBalanceForUpdate(characterId), `Traded ${text}`, JSON.stringify([...give.map((g) => g.inventoryId), ...rows.map((r) => r.id)]), now);
+      return { gave, text };
+    })();
+  }
+
+  /** Makes the trade and takes it back: whatever refuses it does so before the host is asked. */
+  rehearseBarter(characterId: string, give: readonly Given[], goods: readonly Good[]): Worth[] {
+    let gave: Worth[] = [];
+    this.rehearse(() => { gave = this.barter(characterId, give, goods).gave; });
+    return gave;
   }
 
   /**

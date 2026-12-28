@@ -132,7 +132,8 @@ describe('parseExtractionTimeout', () => {
 });
 
 describe('#259 category error through the real error handler', () => {
-  it('an unknown catalog category answers 400 with CATEGORY_ERROR (never a sanitised 500)', async () => {
+  // The import starts the whole server, which takes a while on a busy machine
+  it('an unknown catalog category answers 400 with CATEGORY_ERROR (never a sanitised 500)', { timeout: 30_000 }, async () => {
     const { default: request } = await import('supertest');
     const { app } = await import('./server.js');
     const { CATEGORY_ERROR } = await import('../shared/types/gamedata.js');

@@ -6,6 +6,7 @@ import type { NpcRow } from '@shared/types/npc';
 import { canBuy, marketAccess, type MarketAccess } from '@shared/rules/market';
 import { useCatalogStore } from '@/state/catalogStore';
 import { listNpcs } from '@/lib/api';
+import type { CatalogEntry } from './marketCatalog';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useNpcStore } from '@/state/npcStore';
 
@@ -21,6 +22,9 @@ export const atNightMarket = (stock: ReadonlySet<string>): CannotBuy => (item) =
 /** #619: the rule of the market the window shows. */
 export const MarketRuleContext = createContext<CannotBuy>(onTheStreet(STREET));
 export const useCannotBuy = (): CannotBuy => useContext(MarketRuleContext);
+
+/** #122: opens the trade for an item; null away from a Night Market. */
+export const TradeContext = createContext<((entry: CatalogEntry) => void) | null>(null);
 
 /** "Vex (Operator 5)" */
 export function fixerText(npc: Pick<NpcRow, 'name' | 'role' | 'role_ability_rank'>): string {

@@ -1,5 +1,5 @@
 import { sideShort, sideSuffix } from '@shared/data/cyberwareMounts';
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useContext, useEffect, useMemo, useRef } from 'react';
 import { Heart, ExternalLink, Search, ShoppingCart } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,7 @@ import { readCyberware, foundationSlotSummary, fitsFoundation, type CyberwareLoo
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { armorSections } from './armorSections';
 import { initialFoundationStep } from './initialFoundation';
-import { useCannotBuy } from './marketAccess';
+import { TradeContext, useCannotBuy } from './marketAccess';
 import { canAddPair } from './pairedAdd';
 import { PURCHASEABLE_CATEGORIES, buildCatalogEntries, ownedCopies, ownedLimit, snapshotCategories, type CatalogEntry } from './marketCatalog';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -162,6 +162,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   const pairBlocked = isPaired && !isOwned && !canAddPair(ownedCount, limit);
 
   const beyond = useCannotBuy()(entry); // #619
+  const trade = useContext(TradeContext); // #122
   const variant = isOwned ? 'default' : affordVariant(entry.cost, remaining);
 
   function handleAddToCart(e: React.MouseEvent) {
@@ -313,6 +314,9 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
           )}
           {entry.description && (
             <p className="text-[10px] text-text-muted/80 leading-relaxed">{entry.description}</p>
+          )}
+          {trade && !beyond && !isOwned && (
+            <Button variant="outline" size="sm" className="h-7 px-2 text-[10px]" onClick={() => trade(entry)}>Offer trade…</Button>
           )}
         </div>
       )}
