@@ -110,7 +110,7 @@ it('a folded shield can be brought out from the Gear tab, but not sold (#553)', 
   await show(GearTab, POPUP, row('ss', 'armor', 'Tin Shield', 0, { hp: 6, in_cyberware: 'p' }));
   expect(container.textContent).toContain('In Popup');
   expect(container.querySelector('button[title="Equip shield"]')).not.toBeNull();
-  expect(button('10eb')).toBeUndefined();
+  expect(button('Sell')).toBeUndefined();
 });
 
 it('says what a built-in gun has in it and what it fired (#553)', () => {
@@ -131,10 +131,10 @@ it('says what a built-in gun has in it and what it fired (#553)', () => {
 it('the Gear tab says where a held item is, without Equip or Sell', async () => {
   await show(GearTab, POPUP, row('ww', 'weapons', 'Knife', 0, { in_cyberware: 'p' }));
   expect(container.textContent).toContain('In Popup');
-  expect(button('10eb')).toBeUndefined();
+  expect(button('Sell')).toBeUndefined();
   expect(container.querySelector('button[title="Equip"]')).toBeNull();
   await show(GearTab, row('ww', 'weapons', 'Knife', 0, { in_cyberware: 'gone' }));
-  expect(button('10eb')).toBeDefined();
+  expect(button('Sell')).toBeDefined();
 });
 
 it('says the poison on the weapon and on a hit without a check', () => {

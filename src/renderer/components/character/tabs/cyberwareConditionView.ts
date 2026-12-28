@@ -96,9 +96,9 @@ export function pooledDestroyedLabel(destroyed: number, total: number): string |
   return destroyed > 0 && destroyed < total ? `${destroyed} of ${total} destroyed` : null;
 }
 
-/** Destroyed cyberware has no market value (Core p.895). */
+/** Nobody buys destroyed cyberware (Core PDF p.227). */
 export function sellLabel(destroyed: boolean): string {
-  return destroyed ? 'Sell (0eb, destroyed)' : 'Sell';
+  return destroyed ? 'Throw away' : 'Sell';
 }
 
 /** Mirrors the server: only an installed, destroyed Cybereye/Cyberarm/Cyberleg can be replaced (Core p.893). */

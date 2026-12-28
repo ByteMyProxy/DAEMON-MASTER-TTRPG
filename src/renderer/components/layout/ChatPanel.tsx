@@ -73,11 +73,13 @@ import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import { HarvestPanel } from './HarvestPanel';
 import { NightMarketDoor } from './NightMarketDoor';
 import { ServiceButton } from './ServiceButton';
+import { SaleOfferButton } from './SaleOfferButton';
 import { HumanityLossButton } from './HumanityLossButton';
 import { GmControlNotice, useGmControlled } from '@/components/character/GmControl';
 import { readHarvestFence } from '@shared/rules/harvest';
 import { readMarketOffer } from '@shared/rules/nightMarket';
 import { readServiceOffer } from '@shared/rules/services';
+import { readSaleOffer } from '@shared/rules/selling';
 import { readHumanityLossFence } from '@shared/rules/trauma';
 import type { ChatMessage, MechanicsBlock, PlayerRollBlock, RollRequestBlock } from '@shared/types/chat';
 import { usePlayerIpStore } from '@/state/playerIpStore';
@@ -205,6 +207,7 @@ function MessageBubble({
   const harvest = isPlayer || undone ? null : readHarvestFence(fullContent);
   const marketOffer = isPlayer || undone ? null : readMarketOffer(fullContent);
   const serviceOffer = isPlayer || undone ? null : readServiceOffer(fullContent);
+  const saleOffer = useMemo(() => (isPlayer || undone ? null : readSaleOffer(fullContent)), [isPlayer, undone, fullContent]);
   if (!isPlayer) displayText = stripOfferFences(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
@@ -308,6 +311,8 @@ function MessageBubble({
         {marketOffer && <NightMarketDoor campaignId={campaignId} messageId={message.id} offer={marketOffer} newest={newest} />}
 
         {serviceOffer && <ServiceButton campaignId={campaignId} messageId={message.id} offer={serviceOffer} newest={newest} />}
+
+        {saleOffer && <SaleOfferButton campaignId={campaignId} offer={saleOffer} newest={newest} />}
 
         {genArchPayload && (
           <div className="mt-2 flex items-center gap-2 px-3 py-1.5 text-xs border border-neon-cyan/50 text-neon-cyan font-mono bg-void">

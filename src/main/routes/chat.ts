@@ -2,6 +2,7 @@ import { cyberpsychosisForGM } from '../../shared/rules/cyberpsychosis.js';
 import { recoveryView } from '../../shared/rules/therapy.js';
 import { humanityEventsForGM } from '../../shared/rules/trauma.js';
 import { servicesForGM } from '../../shared/rules/services.js';
+import { sellingForGM } from '../../shared/rules/selling.js';
 import { activeRunners, iceQueue, isBurning, isLocked, passwordCloses, unrolledRunners } from '../../shared/netrunning/rules.js';
 import { DEFAULT_NET_RATING, type NetrunState } from '../../shared/types/netrun.js';
 import { Router, Request, Response, NextFunction } from 'express';
@@ -444,6 +445,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       .catch(() => ({ therapy: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined }));
     const humanityEvents = inventoryCharId ? humanityEventsForGM(svc.gameDataService.getMedicalServices()) : undefined;
     const serviceList = inventoryCharId ? servicesForGM(svc.gameDataService.getEconomy()) : undefined; // #623
+    const selling = inventoryCharId ? sellingForGM(svc.gameDataService.getEconomy()) : undefined; // #621
     // NPC context injection — inject compact summaries for AI GM awareness
     let npcContext: NpcGMSummary[] = [];
     try {
@@ -603,6 +605,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(harvest                       ? { harvest }                        : {}),
       ...(hospital                      ? { hospital }                       : {}),
       ...(serviceList                   ? { services: serviceList }          : {}),
+      ...(selling                       ? { selling }                        : {}),
       ...(jobs.length > 0               ? { jobs }                           : {}),
       ...(jobsEnded.length > 0          ? { jobs_ended: jobsEnded }          : {}),
       ...(nightMarket                   ? { night_market: nightMarketForGM(nightMarket) } : {}),

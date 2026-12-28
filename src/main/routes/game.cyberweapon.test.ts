@@ -166,13 +166,13 @@ describe('a weapon in a popup option', () => {
     const second = s.buy('Popup');
     expect(await said(s.of(second, 'hold', { item_id: s.item }))).toEqual([409, CYBERWEAPON_ERRORS.HELD]);
     expect(await said(request(app).patch(`/api/inventory/${s.c}/items/${s.item}`).send({ equipped: true }))).toEqual([400, CYBERWEAPON_ERRORS.HELD]);
-    expect(await said(post(`/api/inventory/${s.c}/sell`, { inventoryId: s.item }))).toEqual([400, CYBERWEAPON_ERRORS.HELD]);
+    expect(await said(post(`/api/inventory/${s.c}/sell`, { route: 'discard', inventoryId: s.item }))).toEqual([400, CYBERWEAPON_ERRORS.HELD]);
     ok(await s.of(s.popup, 'uninstall'));
     expect((await s.weapons()).find((w) => w.inventory_id === s.item)).toMatchObject({ equipped: false });
-    expect(await said(post(`/api/inventory/${s.c}/sell`, { inventoryId: s.popup }))).toEqual([400, CYBERWEAPON_ERRORS.HOLDS]);
+    expect(await said(post(`/api/inventory/${s.c}/sell`, { route: 'discard', inventoryId: s.popup }))).toEqual([400, CYBERWEAPON_ERRORS.HOLDS]);
     ok(await s.of(s.popup, 'release', { item_id: s.item }));
-    ok(await post(`/api/inventory/${s.c}/sell`, { inventoryId: s.item }));
-    ok(await post(`/api/inventory/${s.c}/sell`, { inventoryId: s.popup }));
+    ok(await post(`/api/inventory/${s.c}/sell`, { route: 'discard', inventoryId: s.item }));
+    ok(await post(`/api/inventory/${s.c}/sell`, { route: 'discard', inventoryId: s.popup }));
   });
 
   it('refuses what does not fit, what is not there, and everything in a fight', async () => {

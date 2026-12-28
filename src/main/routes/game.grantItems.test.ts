@@ -1,4 +1,5 @@
 // #498: items the GM puts into the inventory, through the route (supertest, per-file DATA_DIR). Synthetic catalog.
+import { atListPrice } from '../services/inventory/__fixtures__/sale.js';
 import { describe, it, expect, beforeAll, vi, afterEach } from 'vitest';
 import request from 'supertest';
 import path from 'path';
@@ -54,7 +55,7 @@ describe('POST /api/game/grant-items', () => {
     expect(inventoryService.getBalance(c.character)).toBe(cash);
     const [entry] = inventoryService.getTransactions(c.character);
     expect(entry).toMatchObject({ type: 'adjustment', amount: 0, balance_after: cash, description: 'Received from the GM', item_ids: JSON.stringify([row.id]) });
-    expect(inventoryService.sellItem(c.character, row.id).sellPrice).toBe(160);
+    expect(inventoryService.sellItem(c.character, row.id, atListPrice).sellPrice).toBe(160);
   });
 
   it('a whole key works with or without a category, `weapon` is `weapons`, and a wrong category still finds the row', async () => {
@@ -75,7 +76,7 @@ describe('POST /api/game/grant-items', () => {
     const [row] = c.rows();
     expect(row).toMatchObject({ item_key: 'unpriced:gear:[EXAMPLE] Key card', purchase_price: null });
     expect(JSON.parse(row.item_data)).toEqual({ name: '[EXAMPLE] Key card', gm_granted: true });
-    expect(inventoryService.sellItem(c.character, row.id).sellPrice).toBe(0);
+    expect(inventoryService.sellItem(c.character, row.id, atListPrice).sellPrice).toBe(0);
   });
 
   it('ammunition counts lots and needs its type', async () => {

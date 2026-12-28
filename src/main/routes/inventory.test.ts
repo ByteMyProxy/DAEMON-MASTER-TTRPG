@@ -1,3 +1,4 @@
+import { SALE_ERRORS } from '../../shared/rules/selling.js';
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
 import path from 'path';
@@ -196,33 +197,24 @@ describe('Inventory API', () => {
     expect(res.status).toBe(400);
   });
 
-  it('POST /sell - sells item at full purchase price (CP:R RAW)', async () => {
-    // Buy an item first
-    await request(app)
-      .patch(`/api/inventory/${characterId}/balance`)
-      .send({ amount: 1000, description: 'Sell test seed' });
-
-    const buyRes = await request(app)
-      .post(`/api/inventory/${characterId}/checkout`)
+  it('POST /sell - without a Fixer an item can only be thrown away (#621)', async () => {
+    await request(app).patch(`/api/inventory/${characterId}/balance`).send({ amount: 1000, description: 'Sell test seed' });
+    const bought = await request(app).post(`/api/inventory/${characterId}/checkout`)
       .send({ items: [{ itemKey: KNOWN_ITEM_KEY, quantity: 1 }], source: 'street' });
-    expect(buyRes.status).toBe(201);
-
-    const inventoryId = buyRes.body.items[0].id;
-    const balanceAfterBuy = buyRes.body.newBalance;
-
-    const sellRes = await request(app)
-      .post(`/api/inventory/${characterId}/sell`)
-      .send({ inventoryId });
-    expect(sellRes.status).toBe(200);
-    // Full price returned, not half
-    expect(sellRes.body.sellPrice).toBe(KNOWN_ITEM.cost);
-    expect(sellRes.body.newBalance).toBe(balanceAfterBuy + KNOWN_ITEM.cost);
+    expect(bought.status).toBe(201);
+    const inventoryId = bought.body.items[0].id;
+    const sell = (body: object) => request(app).post(`/api/inventory/${characterId}/sell`).send({ inventoryId, ...body });
+    expect((await sell({})).body.error).toBe(SALE_ERRORS.INVALID); // no plain sale at the full price any more
+    const direct = await sell({ route: 'direct', npc_id: NONEXISTENT_UUID, cut: 10 });
+    expect([direct.status, direct.body.error]).toEqual([400, SALE_ERRORS.NO_CAMPAIGN]);
+    const gone = await sell({ route: 'discard' });
+    expect([gone.status, gone.body]).toEqual([200, expect.objectContaining({ eb: 0, newBalance: bought.body.newBalance })]);
   });
 
   it('POST /sell - returns 404 for non-existent inventory item', async () => {
     const res = await request(app)
       .post(`/api/inventory/${characterId}/sell`)
-      .send({ inventoryId: NONEXISTENT_UUID });
+      .send({ inventoryId: NONEXISTENT_UUID, route: 'discard' });
     expect(res.status).toBe(404);
   });
 

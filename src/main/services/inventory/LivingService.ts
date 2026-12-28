@@ -93,6 +93,11 @@ export class LivingService {
     return this.note(characterId, { date, kind: 'service', name: text, eb });
   }
 
+  /** #621: a sale to a Fixer or through one, for the GM and the sheet; the money is in the ledger already. Inside the caller's transaction. */
+  sold(characterId: string, date: string, text: string, eb: number): LivingEvent {
+    return this.note(characterId, { date, kind: 'sale', name: text, eb });
+  }
+
   /** #623: the hospital bill: what the money does not cover is due when the next month begins (Core PDF p.226). Inside the caller's transaction. */
   payHospital(characterId: string, date: string, text: string, eb: number): LivingEvent {
     const paid = Math.max(0, Math.min(eb, this.inventoryService.getBalance(characterId)));

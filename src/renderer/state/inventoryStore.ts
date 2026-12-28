@@ -75,7 +75,6 @@ interface InventoryState {
   fetchInventory: (characterId: string) => Promise<void>;
   /** On the street, through a Fixer (#619), or at the open Night Market (#620). */
   checkout: (characterId: string, lineItems: CheckoutLineItem[], where?: { npcId?: string; nightMarket?: boolean }) => Promise<void>;
-  sellItem: (characterId: string, inventoryId: string) => Promise<void>;
   /** Resolves to the server's warnings (e.g. 'two_handed_weapon'); [] when none. */
   setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'shield') => Promise<string[]>;
   /** Installs a program or hardware on a deck, or takes it off (#567): an hour each. */
@@ -206,22 +205,6 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
       }));
     } catch (err) {
       console.error('[inventoryStore] checkout:', err);
-      throw err;
-    }
-  },
-
-  sellItem: async (characterId: string, inventoryId: string) => {
-    try {
-      const res = await apiClient.post<{ sellPrice: number; newBalance: number }>(
-        `/api/inventory/${encodeURIComponent(characterId)}/sell`,
-        { inventoryId }
-      );
-      apply(characterId, (state) => ({
-        balance: res.newBalance,
-        items: state.items.filter((i) => i.id !== inventoryId),
-      }));
-    } catch (err) {
-      console.error('[inventoryStore] sellItem:', err);
       throw err;
     }
   },

@@ -1,3 +1,5 @@
+import { readSaleOrder, SALE_ERRORS, type SaleResult } from '../../shared/rules/selling.js';
+import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { sculptOrderProblem, type SculptOrder } from '../../shared/rules/bodysculpt.js';
 import { SURGERY_ERRORS, type SurgeryMethod, type SurgeryOrder } from '../../shared/rules/surgery.js';
 import type { InstallResult } from '../../shared/types/humanity.js';
@@ -20,7 +22,6 @@ import {
   validateCheckout,
   validateWishlist,
   validateBalancePatch,
-  validateSell,
   validateEquip,
   validateCyberwareInstall,
   validateCyberwareUninstall,
@@ -182,24 +183,45 @@ router.post('/:characterId/checkout', byPlayer, async (req: Request, res: Respon
   } catch (error) { next(error); }
 });
 
+// GET /api/inventory/:characterId/items/:inventoryId/price: what one of it is worth and how many there are, for the sale (#621)
+router.get('/:characterId/items/:inventoryId/price', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    const { inventoryService } = (req as ServiceRequest).services;
+    const { quantity } = inventoryService.worthOf(req.params.characterId, req.params.inventoryId);
+    const { name, lot, price, broken } = inventoryService.worthOf(req.params.characterId, req.params.inventoryId, 1);
+    res.json({ name, quantity, lot, price, broken });
+  } catch (error) { next(error); }
+});
+
 // POST /api/inventory/:characterId/sell
 router.post('/:characterId/sell', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
-    if (!validateSell(req.body)) {
-      throw new ValidationError(formatInventoryValidationErrors(validateSell.errors));
-    }
-    const { inventoryId } = req.body as { inventoryId: string };
+    const order = readSaleOrder(req.body);
+    if (!order) throw new ValidationError(SALE_ERRORS.INVALID);
+    const luck = readLuckSpent((req.body as { luck_spent?: unknown }).luck_spent);
+    if (luck === null) throw new ValidationError(LUCK_ERRORS.INVALID);
+    const { inventoryId, quantity } = order;
     const svc = (req as ServiceRequest).services;
     await svc.combatService.assertNotInRun(req.params.characterId, inventoryId);
     const { characterId } = req.params;
-    const sell = () => svc.inventoryService.sellItem(characterId, inventoryId);
     const campaignId = svc.inventoryService.campaignOf(characterId);
-    if (campaignId === null || !svc.inventoryService.isShieldRow(characterId, inventoryId)) return res.json(sell());
-    // #525: a sale is no way past the Action of dropping a shield; it takes none itself
+    if (order.route !== 'discard') { // #621
+      if (campaignId === null) throw new ValidationError(SALE_ERRORS.NO_CAMPAIGN);
+      return res.json(await svc.combatService.sell(campaignId, characterId, order, luck));
+    }
+    const discard = (): SaleResult => {
+      const { name } = svc.inventoryService.worthOf(characterId, inventoryId, quantity);
+      const { newBalance } = svc.inventoryService.sellItem(characterId, inventoryId, undefined, quantity);
+      return { route: 'discard', base: 0, eb: 0, newBalance, text: `${name} is gone` };
+    };
+    if (campaignId === null || !svc.inventoryService.isShieldRow(characterId, inventoryId)) return res.json(discard());
+    // #525: throwing a shield away is no way past the Action of dropping it; it takes none itself
     res.json(await svc.netrunningService.ownAction(campaignId, (actionsCount) => {
       if (actionsCount && svc.inventoryService.shieldTakesAction(characterId, inventoryId, false)) throw new ConflictError(SHIELD_ERRORS.ONE);
-      return sell();
+      return discard();
     }, '', () => false));
   } catch (error) { next(error); }
 });

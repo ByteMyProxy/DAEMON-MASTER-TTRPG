@@ -119,7 +119,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
           <SkillsTab character={character} characterId={characterId} campaignId={campaignId} />
         </TabsContent>
         <TabsContent value="gear">
-          <GearTab character={character} characterId={characterId} onNavigate={handleNavigate} />
+          <GearTab character={character} characterId={characterId} campaignId={campaignId} onNavigate={handleNavigate} />
         </TabsContent>
         <TabsContent value="cyberware">
           <CyberwareTab

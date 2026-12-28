@@ -1,5 +1,6 @@
 // #473 Phase 3: creation purchases become inventory rows priced by the server. Real SQLite + GameDataService over the
 // synthetic catalog (writeSyntheticCore, [EXAMPLE] rows only) in this file's DATA_DIR.
+import { atListPrice } from './__fixtures__/sale.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -169,17 +170,21 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
       gear: [{ ...tool('Pocket Lamp'), quantity: 10 }, { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'bullet' as const, quantity: 7 }],
       fashion: [{ name: 'Plain Weave Top', cost: 0 }, coat, coat],
     }, 2550 - 450 - 200 - 70 - 860],
-  ])('S1: selling every row of a build (%s) gives back exactly 2550', async (_label, bought, cash) => {
+  ])('S1: what was paid for every row of a build (%s) adds up to exactly 2550; it sells for the listed prices (#621)', async (_label, bought, cash) => {
     const c = await cm.create({
       data: makeChar({ cyberware: [{ name: SYN_CYBER_FOUNDATION.name, type: 'neuralware', humanity_cost: 7, active: true }], ...bought }),
     });
     expect(inv.getBalance(c.id)).toBe(cash);
-    for (const row of inv.getInventory(c.id)) {
+    const rows = inv.getInventory(c.id);
+    expect(cash + rows.reduce((sum, r) => sum + (r.purchase_price ?? 0) * r.quantity, 0)).toBe(2550);
+    const listed = rows.reduce((sum, r) => sum + (inv.worthOf(c.id, r.id).price ?? 0), 0);
+    for (const row of rows) {
       if (row.item_category === 'cyberware' && row.equipped === 1) inv.uninstallCyberware(c.id, row.id);
-      inv.sellItem(c.id, row.id);
+      inv.sellItem(c.id, row.id, atListPrice);
     }
     expect(inv.getInventory(c.id)).toEqual([]);
-    expect(inv.getBalance(c.id)).toBe(2550);
+    expect(inv.getBalance(c.id)).toBe(cash + listed);
+    expect(listed).toBeGreaterThan(2550 - cash); // the fashion money too
   });
 
   it('S4: seeded cyberware stores the catalog row, never the client humanity_cost', async () => {

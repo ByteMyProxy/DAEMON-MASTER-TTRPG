@@ -55,7 +55,7 @@ async function scene(bought?: { weapons: object[]; gear: object[] }, role = 'Sol
   const worth = () => rows().filter((r) => r.item_category === 'ammunition').reduce((sum, r) => sum + r.quantity * (r.purchase_price ?? 0), 0);
   const status = async () => ok(await request(app).get(`/api/game/combat-status/${id}`)).body as CombatStatus;
   const seen = async (item: string) => (await status()).weapons.find((w) => w.inventory_id === item);
-  const sell = (item: string) => post(`/api/inventory/${c}/sell`, { inventoryId: item });
+  const sell = (item: string) => post(`/api/inventory/${c}/sell`, { route: 'discard', inventoryId: item });
   return { id, c, own, lot, reload, rows, data, stock, worth, status, seen, sell };
 }
 type Scene = Awaited<ReturnType<typeof scene>>;

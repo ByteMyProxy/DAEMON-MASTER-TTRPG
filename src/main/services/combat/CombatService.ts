@@ -1,3 +1,8 @@
+import { MARKET_ERRORS } from '../../../shared/rules/market.js';
+import { npcAbilityRank, type NpcRole } from '../../../shared/data/npcRole.js';
+import {
+  consignmentFee, consignmentRates, cutRange, lessCut, SALE_ERRORS, saleText, type Haggle, type HaggleSide, type SaleOrder, type SaleResult,
+} from '../../../shared/rules/selling.js';
 import { OTHER_ACTION, actionNow, attackRof, type Rof } from '../../../shared/combat/attackAction.js';
 import { AMBUSH_ERRORS, isSilent, notices, notYet } from '../../../shared/combat/ambush.js';
 import { RANGE_ERRORS, bandAt, rangeNamesOf, rangeRowByLabel, rangeRowFor, throwRow } from '../../../shared/combat/rangeTable.js';
@@ -240,12 +245,17 @@ export interface GrabRequest { attackerId: string; targetId: string; goal: GrabG
 type InTheWay = Parameters<typeof shieldProblem>[1];
 
 /** What the player rolls in `characterRoll`: a named STAT, or a Role Ability without one (#652). */
+/** A Fixer to deal with (#621). */
+interface Haggler extends NpcRole { id: string; name: string }
+const HAGGLE_SKILL = 'Trading';
+const OPERATOR = 'Operator';
+
 type PlayerCheck = ({
   statName: CprStat; roleAbility?: undefined;
   /** #549: the Skill, for the cyberware that adds to it, and the pieces whose condition the player says is met. */
   skillName?: string; cyberware?: readonly string[];
 } | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
-  & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number };
+  & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number; /** #621: a Fixer adds their Operator rank to the Skill. */ operator?: number };
 
 /** The weapon an attack uses after the row facts are applied (#470 Assumption 8b). */
 interface AttackWeapon {
@@ -2849,6 +2859,77 @@ export class CombatService {
   }
 
   /**
+   * #621: sells an item to a Fixer of the campaign or through one (Core PDF p.386, FAQ p.7-8). Every refusal comes before the Luck and
+   * the dice; the item, the money, the Luck and the note change in one write.
+   */
+  async sell(campaignId: string, characterId: string, order: Exclude<SaleOrder, { route: 'discard' }>, luck = 0, rng?: RngFn): Promise<SaleResult> {
+    return this.spendTime(campaignId, (state, own) => {
+      if (own !== characterId) throw new NotFoundError('Character');
+      this.assertTimeCanPass(campaignId, state);
+      const fixer = this.db.getDatabase().prepare('SELECT id, name, role, role_ability_rank FROM npcs WHERE id = ? AND campaign_id = ?')
+        .get(order.npc_id, campaignId) as Haggler | undefined;
+      if (!fixer) throw new NotFoundError('NPC');
+      if (fixer.role !== 'Fixer') throw new ValidationError(MARKET_ERRORS.NOT_A_FIXER);
+      const rows = this.inventoryService.economy();
+      let sale: Omit<SaleResult, 'newBalance'> | undefined;
+      const { newBalance } = this.inventoryService.sellItem(characterId, order.inventoryId, ({ name, quantity, price, broken }) => {
+        if (broken) throw new ConflictError(SALE_ERRORS.BROKEN);
+        if (price !== null && order.value !== undefined) throw new ValidationError(SALE_ERRORS.PRICED);
+        if (price === null && order.value === undefined) throw new ConflictError(SALE_ERRORS.NO_PRICE);
+        const base = price ?? order.value! * quantity;
+        if (base < 1) throw new ConflictError(SALE_ERRORS.WORTHLESS);
+        if (order.route === 'consignment') {
+          const rates = consignmentRates(rows);
+          if (rates.length === 0) throw new ConflictError(SALE_ERRORS.NO_TABLE);
+          const rate = order.rate === undefined ? rates[0] : rates.find((r) => r.name === order.rate);
+          if (!rate) throw new ValidationError(SALE_ERRORS.RATE);
+          const fee = consignmentFee(rate.cost, order.hours!);
+          if (fee > base) throw new ValidationError(SALE_ERRORS.FEE);
+          const done = { route: order.route, base, eb: base - fee, fee };
+          sale = { ...done, text: saleText(name, fixer.name, done) };
+          return [
+            { type: 'sell', amount: base, text: `Sold ${name} through ${fixer.name}` },
+            { type: 'purchase', amount: -fee, text: `Fee of ${fixer.name} for selling ${name}` },
+          ];
+        }
+        const cut = order.cut!;
+        const range = fixer.role_ability_rank === null ? null : cutRange(fixer.role_ability_rank, rows);
+        if (fixer.role_ability_rank === null) throw new ConflictError(SALE_ERRORS.NO_RANK);
+        if (!range) throw new ConflictError(SALE_ERRORS.NO_TABLE);
+        if (cut < range[0] || cut > range[1]) throw new ValidationError(SALE_ERRORS.CUT);
+        const haggle = this.haggle(campaignId, state, characterId, fixer, { cool: order.cool, trading: order.trading }, luck, rng);
+        const done = { route: order.route, base, eb: haggle.won ? base : lessCut(base, cut), cut, haggle };
+        sale = { ...done, text: saleText(name, fixer.name, done) };
+        return [{ type: 'sell', amount: done.eb, text: `Sold ${name} to ${fixer.name}` }];
+      }, order.quantity);
+      this.livingService.sold(characterId, dateOf(this.campaignManager.gameTime(campaignId)), sale!.text, sale!.eb);
+      return { result: { ...sale!, newBalance }, next: state };
+    });
+  }
+
+  /**
+   * #621: COOL + Trading against a Fixer's, each side with its Operator rank (FAQ p.7-8; the owner's ruling: the character is the Attacker, so the
+   * Fixer wins a tie). For any deal with a Fixer. Inside the caller's transaction; the refusals come before the Luck and the dice.
+   */
+  private haggle(campaignId: string, state: WorldState, characterId: string, fixer: Haggler, gm: { cool?: number; trading?: number }, luck: number, rng?: RngFn): Haggle {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+    const sheet = parseJsonObject(row?.data) ?? {};
+    const mine = npcAbilityRank({ role: ownValue(sheet, 'role'), role_ability_rank: ownValue(sheet, 'role_ability_rank') } as Haggler, OPERATOR);
+    const operator = npcAbilityRank(fixer, OPERATOR);
+    if (typeof mine !== 'number' || typeof operator !== 'number') throw new ConflictError(SALE_ERRORS.NO_RANK);
+    const against = this.findOpponent(campaignId, { opponent_id: fixer.id, skill: HAGGLE_SKILL, stat: 'COOL', stat_value: gm.cool, skill_value: gm.trading });
+    const skill = skillLookupFromList(this.playerSkillList(campaignId, state))(HAGGLE_SKILL) ?? 0;
+    const roll = this.ownRollIn(campaignId, state, { statName: 'COOL', skillName: HAGGLE_SKILL, skill, operator: mine, terms: [] }, rng);
+    const player = roll(spendLuck(this.db.getDatabase(), campaignId, luck, 'skill_check'));
+    const other = asOpponent('npc', () => resolveSkillRoll(against.stat, against.level + operator, against.terms, undefined, rng));
+    const side = (name: string, r: SkillRollResult, level: number, rank: number): HaggleSide => ({ name, total: r.total, d10: r.d10Roll, stat: r.stat, skill: level, operator: rank, modifier: r.modifier });
+    return {
+      won: playerWinsOpposed('attacker', player.total, other.total),
+      player: side(String(ownValue(sheet, 'name') ?? ''), player, skill, mine), fixer: side(fixer.name, other, against.level, operator),
+    };
+  }
+
+  /**
    * #556: therapy in a campaign (Core PDF p.230-231). A week passes in which the character does nothing else; the Medtech rolls
    * at its end. One write: a refusal leaves the money, the hours and everybody's work alone.
    */
@@ -3544,7 +3625,11 @@ export class CombatService {
 
   /** The player's own part of `characterRoll`: reads and refuses first, and gives back the roll itself, which takes the Luck terms. For a roll inside a write of the caller. */
   async ownRoll(campaignId: string, opts: PlayerCheck, rng?: RngFn): Promise<(luck: readonly RollModifier[]) => SkillRollResponse> {
-    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    return this.ownRollIn(campaignId, await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir), opts, rng);
+  }
+
+  /** The same with a state that is already read, e.g. inside a write. */
+  private ownRollIn(campaignId: string, state: WorldState, opts: PlayerCheck, rng?: RngFn): (luck: readonly RollModifier[]) => SkillRollResponse {
     if (opts.roleAbility) {
       // #564: the Rezzed Boosters of the active run on that Interface Ability (Core PDF p.204)
       const boosts = opts.interfaceAbility !== undefined && state.netrun_state?.active
@@ -3566,7 +3651,7 @@ export class CombatService {
       timed: readTimedPenalties(state.character.timed_penalties),
     });
     return (luck) => ({
-      ...resolveSkillRoll(stat, opts.skill, [...applied, ...luck], opts.dv, rng),
+      ...resolveSkillRoll(stat, opts.skill + (opts.operator ?? 0), [...applied, ...luck], opts.dv, rng),
       stat_name: opts.statName,
       base_stat: baseStat,
       armor_penalty: armorPenalty,

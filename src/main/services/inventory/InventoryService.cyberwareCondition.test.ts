@@ -13,6 +13,7 @@
 // 'Repair this cyberware before installing it', 'Repair the foundation first', 'Medical-grade cyberware has no option slots',
 // 'Only destroyed cyberware can be replaced', 'Only an installed Cybereye, Cyberaudio Suite, Cyberarm or Cyberleg can be replaced',
 // 'Insufficient funds', 'Item data exceeds 4096 byte limit'.
+import { atListPrice } from './__fixtures__/sale.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -354,7 +355,7 @@ describe('sellItem and destroyed rows (#293, Core p.895)', () => {
   it('a working uninstalled row sells for its price', () => {
     const c = insertCharacter();
     const eye = insertRow(c, { row: CYBEREYE, price: 100 });
-    expect(svc.sellItem(c, eye)).toEqual({ sellPrice: 100, newBalance: 1100 });
+    expect(svc.sellItem(c, eye, atListPrice)).toEqual({ sellPrice: 100, newBalance: 1100 });
   });
 
   it('an installed destroyed row still needs uninstall first', () => {

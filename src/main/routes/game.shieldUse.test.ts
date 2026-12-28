@@ -258,7 +258,7 @@ describe('in hand and out of it', () => {
     const s = await scene();
     const tin = s.buy('armor:tin shield');
     ok(await s.equip(tin));
-    const sale = () => post(`/api/inventory/${s.c}/sell`, { inventoryId: tin });
+    const sale = () => post(`/api/inventory/${s.c}/sell`, { route: 'discard', inventoryId: tin });
     await s.roll();
     expect(await said(sale())).toEqual([409, SHIELD_ERRORS.ONE]);
     expect((await s.row(s.player)).turn_action).toBeNull();
