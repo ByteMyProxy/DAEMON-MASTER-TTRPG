@@ -16,7 +16,7 @@ const fence = (name: string, body: unknown) => `<!--${name}\n${JSON.stringify(bo
 const mechanics = fence('MECHANICS', {
   roll: { skill: '[EXAMPLE] Handgun', base: 17, dv: 15, result: 'HIT' },
   damage: { amount: 8, location: 'body' },
-  state_mutations: [{ field: 'character.money', delta: 50 }, { field: 'reputation.base', delta: 1 }],
+  state_mutations: [{ field: 'character.money', delta: 50 }, { field: 'reputation.heat', delta: 1 }],
 });
 const netrun = (n: number) => Array.from({ length: n }, () => fence('NETRUN_ACTION', { action: 'end_turn', payload: {} })).join('\n');
 const diveLog = fence('DIVE_LOG', { type: 'ice_encounter', floor: '1', turn: 1, detail: '[EXAMPLE] a wall', success: false });
@@ -36,6 +36,7 @@ function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
     mechanics: vi.fn(),
     runCombat: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'HP 30 → 22' }]),
     grantItems: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Received Keycard' }]),
+    awardReputation: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Reputation is now 4' }]),
     onCombatOutcomes: vi.fn(),
     netrunAction: vi.fn().mockResolvedValue(undefined),
     post: vi.fn().mockResolvedValue({}),
@@ -67,6 +68,15 @@ describe('dispatchCommittedMessage (#472)', () => {
     expect(d.post).toHaveBeenCalledWith(`/api/netrunning/${CAMPAIGN}/dive-log`, expect.any(Object));
     expect(d.createNpc).toHaveBeenCalledTimes(1);
     expect(d.other).toHaveBeenCalledTimes(1);
+  });
+
+  it('an award of Reputation reaches the server once, for the message campaign, and its line the card (#625)', async () => {
+    const d = deps();
+    const msg = message('r1', fence('MECHANICS', { state_mutations: [{ field: 'reputation.award', level: 4, deed: '[EXAMPLE] deed', negative: true }] }));
+    for (let i = 0; i < 2; i++) await dispatchCommittedMessage(msg, d);
+    expect(d.awardReputation).toHaveBeenCalledTimes(1);
+    expect(d.awardReputation).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ state_mutations: [expect.objectContaining({ level: 4, negative: true })] }));
+    expect(d.onCombatOutcomes).toHaveBeenCalledWith('r1', [{ kind: 'applied', text: 'Reputation is now 4' }]);
   });
 
   it('a different message id dispatches again', async () => {

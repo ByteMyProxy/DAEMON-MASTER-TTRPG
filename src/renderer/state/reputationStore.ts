@@ -33,7 +33,8 @@ export const useReputationStore = create<ReputationStore>((set) => ({
       // This is intentional divergence from CharacterPage/CombatPage/WorldPage which
       // register in useEffect (page-scoped). Framework designed to support #135 Beat Chart.
       useGMContextStore.getState().registerContext('reputation', {
-        base: status.base,
+        level: status.base, // the deed is in [WORLD STATE]; the open windows share a small size limit
+        negative: status.negative === true,
         factionReps: Object.entries(status.faction_modifiers).map(([faction, modifier]) => ({
           faction,
           modifier,

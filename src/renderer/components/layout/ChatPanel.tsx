@@ -44,6 +44,7 @@ import { dispatchCommittedMessage, dispatchedMessageIds, NETRUN_KEYWORDS } from 
 import { applyGmCombat, logGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { GM_DAYS_MAX } from '@shared/rules/calendar';
+import { applyGmReputation, awardLabel, isAward, isGmReputation } from '@/lib/gmReputation';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
@@ -95,7 +96,7 @@ const OUTCOME_PREFIX: Readonly<Record<GmCombatOutcome['kind'], string>> = { appl
 function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: GmCombatOutcome[] }) {
   // #472: combat changes show their own per-change outcome; the static badge is for non-combat mutations only
   // A message of another campaign applied nothing (#472), so it gets no Applied badge either
-  const nonCombat = (block.state_mutations ?? []).some((m) => !m.field.toLowerCase().startsWith('combat.') && !isGrant(m))
+  const nonCombat = (block.state_mutations ?? []).some((m) => !m.field.toLowerCase().startsWith('combat.') && !isGrant(m) && !isGmReputation(m))
     && !(outcomes ?? []).some((o) => o.text === GM_COMBAT_ERRORS.NO_CAMPAIGN);
   return (
     <div className="mt-2 border border-neon-cyan/30 bg-void p-2 text-xs font-mono text-text-muted">
@@ -129,7 +130,7 @@ function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: 
           <span className="text-text-muted">Mutations: </span>
           {block.state_mutations.map((m, i) => (
             <span key={i} className="block text-xs pl-2">
-              {m.field}: {isGrant(m) ? grantLabel(m) : m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
+              {m.field}: {isGrant(m) ? grantLabel(m) : isAward(m) ? awardLabel(m) : m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
             </span>
           ))}
         </div>
@@ -753,15 +754,11 @@ export function ChatPanel() {
         .then(async () => { if (!isOtherCampaign(campaignId)) await timePassed(campaignId); await characterChanged(campaignId); })
         .catch(() => { /* best-effort: refused in a fight or a Netrun */ });
     });
-    // reputation namespace: persists GM-awarded rep, faction, and heat changes
+    // reputation namespace: faction and heat changes; an award goes through awardReputation (#625)
     mechanicsDispatcher.register('reputation', (mutations, campaignId) => {
       for (const m of mutations) {
         if (m.delta === undefined) continue;
-        if (m.field === 'reputation.base') {
-          void apiClient.post('/api/game/reputation', { campaign_id: campaignId, amount: m.delta, reason: 'GM: mechanics update' })
-            .then(() => useReputationStore.getState().fetch(campaignId))
-            .catch(() => { /* best-effort */ });
-        } else if (m.field === 'reputation.heat') {
+        if (m.field === 'reputation.heat') {
           void apiClient.post('/api/game/heat', { campaign_id: campaignId, amount: m.delta, source: 'GM: mechanics update' })
             .then(() => useReputationStore.getState().fetch(campaignId))
             .catch(() => { /* best-effort */ });
@@ -811,6 +808,11 @@ export function ChatPanel() {
           nightMarketChanged(); // an invitation is a way in
         }
         return outcomes;
+      },
+      awardReputation: async (campaignId, block) => {
+        const out = await applyGmReputation(campaignId, block, (path, body) => apiClient.post(path, body));
+        void useReputationStore.getState().fetch(campaignId);
+        return out;
       },
       onCombatOutcomes: (id, out) => {
         if (mountedRef.current) setCombatOutcomes((prev) => new Map(prev).set(id, [...(prev.get(id) ?? []), ...out]));

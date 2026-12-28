@@ -5,6 +5,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { getDataDir } from '../utils/dataDir.js';
 import { atDv, synInjury, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { REPUTATION_ERRORS } from '../../shared/rules/reputation.js';
 import { AIM_ERRORS } from '../../shared/combat/aimedShot.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 
@@ -622,18 +623,19 @@ describe('Game API - reputation', () => {
     await setupCharacter(repCampaignId);
   });
 
-  it('POST /api/game/reputation - modifies reputation', async () => {
-    const res = await request(app)
-      .post('/api/game/reputation')
-      .send({
-        campaign_id: repCampaignId,
-        amount: 5,
-        reason: 'Completed a high-profile gig'
-      });
+  it('POST /api/game/reputation - awards a level for a deed (#625)', async () => {
+    const send = (body: object) => request(app).post('/api/game/reputation').send({ campaign_id: repCampaignId, ...body });
+    const res = await send({ level: 5, deed: 'Completed a high-profile gig', negative: false });
     expect(res.status).toBe(200);
-    expect(res.body).toHaveProperty('previous_base', 0);
-    expect(res.body).toHaveProperty('new_base', 5);
-    expect(res.body).toHaveProperty('reason');
+    expect(res.body).toEqual({ replaced: true, previous: { base: 0 }, current: { base: 5, deed: 'Completed a high-profile gig' } });
+    expect((await send({ level: 4, deed: 'x' })).body.replaced).toBe(false);
+    for (const [body, text] of [
+      [{ amount: 5, reason: 'x' }, REPUTATION_ERRORS.INVALID], [{ level: 11, deed: 'x' }, REPUTATION_ERRORS.LEVEL], [{ level: 1.5, deed: 'x' }, REPUTATION_ERRORS.LEVEL],
+      [{ level: 5, deed: ' ' }, REPUTATION_ERRORS.DEED], [{ level: 12, correction: true }, REPUTATION_ERRORS.LEVEL_CORRECTION],
+    ] as const) {
+      const bad = await send(body);
+      expect([bad.status, bad.body.error]).toEqual([400, text]);
+    }
   });
 
   it('POST /api/game/faction-rep - modifies faction reputation', async () => {
@@ -677,14 +679,14 @@ describe('Game API - reputation flow', () => {
     await setupCharacter(flowRepCampaignId);
   });
 
-  it('modify reputation -> check status', async () => {
-    // Step 1: Modify reputation
+  it('award reputation -> check status', async () => {
+    // Step 1: Award Reputation
     const modRes = await request(app)
       .post('/api/game/reputation')
       .send({
         campaign_id: flowRepCampaignId,
-        amount: 3,
-        reason: 'Helped the locals'
+        level: 3,
+        deed: 'Helped the locals'
       });
     expect(modRes.status).toBe(200);
 
@@ -838,13 +840,13 @@ describe('Game API - input validation', () => {
     expect(res.status).toBe(400);
   });
 
-  it('rejects oversized reason string (501 chars)', async () => {
+  it('rejects an oversized deed (201 characters)', async () => {
     const res = await request(app)
       .post('/api/game/reputation')
       .send({
         campaign_id: '00000000-0000-4000-8000-000000000000',
-        amount: 1,
-        reason: 'a'.repeat(501)
+        level: 1,
+        deed: 'a'.repeat(201)
       });
     expect(res.status).toBe(400);
   });
@@ -906,13 +908,13 @@ describe('Game API - input validation', () => {
     expect(res.body.error).toBe(AIM_ERRORS.AREA);
   });
 
-  it('rejects non-finite amount for reputation', async () => {
+  it('rejects a non-finite level for reputation', async () => {
     const res = await request(app)
       .post('/api/game/reputation')
       .send({
         campaign_id: '00000000-0000-4000-8000-000000000000',
-        amount: Infinity,
-        reason: 'test'
+        level: Infinity,
+        deed: 'test'
       });
     expect(res.status).toBe(400);
   });

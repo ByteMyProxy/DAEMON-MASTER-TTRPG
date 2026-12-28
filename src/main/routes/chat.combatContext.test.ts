@@ -319,6 +319,25 @@ describe('GM [WORLD STATE].character.role_ability_name (#479)', () => {
   });
 });
 
+describe('GM [WORLD STATE].reputation (#625)', () => {
+  beforeEach(() => { vi.restoreAllMocks(); });
+
+  it('has the level, the deed, the flag and the awards, and the prompt no counter', async () => {
+    const id = await createCampaign({});
+    const award = (body: object) => request(app).post('/api/game/reputation').send({ campaign_id: id, ...body });
+    await award({ level: 4, deed: '[EXAMPLE]\nSaved a block' });
+    await award({ level: 2, deed: '[EXAMPLE] Ran away', negative: true, replace: true });
+    const { world, prompt } = await send(id);
+    expect(world.reputation).toMatchObject({
+      level: 2, deed: '[EXAMPLE] Ran away', negative: true, faction_modifiers: {}, corpo_heat: { level: 0 },
+      awards: [{ level: 2, deed: '[EXAMPLE] Ran away', negative: true, replaced: true }, { level: 4, deed: '[EXAMPLE] Saved a block', negative: false, replaced: true }],
+    });
+    expect(world.reputation).not.toHaveProperty('events');
+    expect(prompt).toContain('"reputation.award" (a Reputation Level for a deed; see below)');
+    expect(prompt).not.toContain('reputation.base');
+  });
+});
+
 describe('GM [WORLD STATE].character.patron (#483)', () => {
   beforeEach(() => { vi.restoreAllMocks(); });
 

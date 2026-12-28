@@ -43,6 +43,11 @@ export interface StateMutation {
   /** #498, `inventory.add` only: `value` is the item, `delta` how many. Checked entry by entry (`readGrant`). */
   category?: string | null;
   ammo_type?: string | null;
+  /** #625, `reputation.award` only. Checked by the server (`readAward`). */
+  level?: number;
+  deed?: string;
+  negative?: boolean;
+  replace?: boolean;
 }
 
 export interface MechanicsBlock {

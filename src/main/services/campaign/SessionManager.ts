@@ -19,6 +19,7 @@ import { shieldRowHp } from '../../../shared/data/shields.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 import { clearHumanity, copyHumanity } from '../../../shared/rules/cyberpsychosis.js';
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { settleReputation } from '../../../shared/rules/reputation.js';
 import { readLiving } from '../../../shared/rules/living.js';
 import { undated } from '../../../shared/rules/settlement.js';
 import { monthOf, readGameTime } from '../../../shared/rules/calendar.js';
@@ -448,6 +449,7 @@ export class SessionManager {
       }
       const envelope = rawData as SnapshotEnvelope;
 
+      settleReputation(envelope.world_state); // #625: a snapshot from before it can hold any number
       if (!validateWorldState(envelope.world_state)) {
         console.error('[session] snapshot world state invalid', ajv.errorsText(validateWorldState.errors));
         throw new ValidationError('Invalid world state in snapshot');
@@ -644,6 +646,7 @@ export class SessionManager {
       );
     } else {
       // V1 path — backward compat: validate as raw WorldState and write file only
+      settleReputation(rawData);
       if (!validateWorldState(rawData)) {
         throw new ValidationError(
           `Invalid snapshot: ${ajv.errorsText(validateWorldState.errors)}`

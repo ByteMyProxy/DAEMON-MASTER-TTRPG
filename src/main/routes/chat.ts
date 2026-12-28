@@ -1,4 +1,5 @@
 import { cyberpsychosisForGM } from '../../shared/rules/cyberpsychosis.js';
+import { reputationForGM } from '../../shared/rules/reputation.js';
 import { recoveryView } from '../../shared/rules/therapy.js';
 import { humanityEventsForGM } from '../../shared/rules/trauma.js';
 import { servicesForGM } from '../../shared/rules/services.js';
@@ -590,8 +591,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         } : {}),
       },
       inventory: inventoryCompact,
-      // #487: the event log is for the sheet; the GM reads the resulting values
-      reputation: reputation && { ...reputation, events: undefined },
+      // #625: the level with its deed and the newest awards; the whole log is for the sheet
+      reputation: reputation && { ...reputationForGM(reputation), faction_modifiers: reputation.faction_modifiers, corpo_heat: reputation.corpo_heat },
       ...(npcContext.length > 0        ? { npcs: npcContext }               : {}),
       ...(activeNpcContexts.length > 0 ? { active_npcs: activeNpcContexts } : {}),
       ...(architectureList.length > 0  ? { net_architectures: architectureList } : {}),

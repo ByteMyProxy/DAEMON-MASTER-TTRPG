@@ -27,6 +27,7 @@ import { getCyberware, getProgramByName } from '@shared/data/GameDataLoader';
 import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall';
 import { deckLabel, loadedRows, ownedDecks, pickDeck } from '@shared/netrunning/deck';
 import type { CyberpunkCharacter } from '@shared/types/character';
+import { levelText } from '@shared/rules/reputation';
 import type { HospitalView } from '@shared/rules/services';
 import type { RestResult } from '@shared/types/combat';
 
@@ -137,7 +138,7 @@ function CampaignSection({ data }: { data: QuickViewData }) {
       <dl>
         <Row label="In-game date" value={data.combat?.game_date ?? '—'} />
         <Row label="Session" value={session ? session.name ?? 'Active' : 'None'} />
-        <Row label="Reputation" value={data.reputation?.base ?? '—'} />
+        <Row label="Reputation" value={data.reputation ? levelText(data.reputation) : '—'} />
         <Row label="Corpo heat" value={data.heat ? data.heat.level.toFixed(1) : '—'} />
       </dl>
     </Section>
