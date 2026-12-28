@@ -1,3 +1,4 @@
+import { isBroken, listPrice, lotSize, saleName, SALE_ERRORS } from '../../../shared/rules/selling.js';
 import { TRANSACTION_TYPES, type TransactionType } from '../../../shared/types/ledger.js';
 import { readSenseGuard } from '../../../shared/combat/ammoEffects.js';
 import { readRof } from '../../../shared/combat/attackAction.js';
@@ -358,6 +359,12 @@ interface CheckoutRequestItem {
 
 const isWeapon = (row: Pick<InventoryItem, 'item_category'>): boolean => row.item_category === 'weapon' || row.item_category === 'weapons';
 
+/** What an item is worth, null when nothing says (#621). */
+/** `lot`: the rounds of one, when the quantity counts lots of ammunition. */
+export interface Worth { name: string; quantity: number; lot: number | null; price: number | null; broken: boolean }
+export interface LedgerLine { type: 'sell' | 'purchase'; amount: number; text: string }
+const thrownAway = ({ name }: Worth): LedgerLine[] => [{ type: 'sell', amount: 0, text: `Thrown away: ${name}` }];
+
 export class InventoryService {
   private readonly rng: RngFn;
   private readonly now: () => number;
@@ -575,11 +582,34 @@ export class InventoryService {
     };
   }
 
+  /** #621: what `quantity` of a row (absent: all of it) are worth on the market, and whether they still work. */
+  worthOf(characterId: string, inventoryId: string, quantity?: number): Worth {
+    const item = this.db.getDatabase().prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?').get(inventoryId, characterId) as InventoryItem | undefined;
+    if (!item) throw new NotFoundError('Inventory item');
+    return this.worth({ ...item, quantity: quantity ?? item.quantity });
+  }
+  private worth(item: InventoryItem): Worth {
+    // #553: an option goes with the shield in it, so a destroyed one breaks the sale
+    const inside = item.item_category === 'cyberware' && cameWith(item.item_data) ? this.shieldThatGoes(item.character_id, item.id) : undefined;
+    return {
+      name: saleName(item), quantity: item.quantity, lot: lotSize(item), price: listPrice(item, this.gameDataService.getItemByKey(item.item_key)?.item ?? null),
+      broken: isBroken(item) || (inside !== undefined && isBroken(inside)),
+    };
+  }
+
+  /** #553: the shield that leaves with its option: the option's own when it is at hand, since the one inside can be one the player paid for. */
+  private shieldThatGoes(characterId: string, optionId: string): InventoryItem | undefined {
+    const inside = this.heldBy(characterId, optionId);
+    const own = !inside || inside.purchase_price === null ? undefined : this.getInventory(characterId)
+      .find((r) => r.item_key === inside.item_key && r.purchase_price === null && !this.holderOf(characterId, r));
+    return own ?? inside;
+  }
+
   /**
-   * Sell an inventory item. Returns full purchase price per CP:R RAW:
-   * "As long as it works, you can sell an item for how much it costs." (RTG FAQ 3-19-21)
+   * An item leaves the inventory for good. `deal` says what it brings, as ledger lines, and comes after every refusal, so what it throws or rolls
+   * decides last (#621); without one it is thrown away for nothing. With a `quantity` below the row's the rest stays, with everything linked to it.
    */
-  sellItem(characterId: string, inventoryId: string): { sellPrice: number; newBalance: number } {
+  sellItem(characterId: string, inventoryId: string, deal: (worth: Worth) => LedgerLine[] = thrownAway, quantity?: number): { sellPrice: number; newBalance: number } {
     let sellPrice: number;
     let newBalance: number;
 
@@ -598,18 +628,19 @@ export class InventoryService {
       if (isDropped(parseJsonObject(item.item_data))) throw new ValidationError(AIM_ERRORS.SALE); // #521
       if (isFired(item.item_data)) throw new ValidationError(MAGAZINE_ERRORS.FIRED);
       if (!isLoose(item, this.getInventory(characterId))) throw new ValidationError(MAGAZINE_ERRORS.LOADED);
-      this.emptyMagazine(characterId, item.id); // #522: the rounds stay the seller's
+      if (quantity !== undefined && quantity > item.quantity) throw new ValidationError(SALE_ERRORS.QUANTITY);
+      const rest = item.quantity - (quantity ?? item.quantity);
+      const worth = this.worth({ ...item, quantity: item.quantity - rest });
+      if (rest === 0) this.emptyMagazine(characterId, item.id); // #522: the rounds stay the seller's
       // #553: an option that brought its own shield goes with a shield in it, or a bought and sold one would leave a free shield
       const inside = this.heldBy(characterId, item.id);
       const withShield = item.item_category === 'cyberware' && cameWith(item.item_data);
       if (withShield && !inside) throw new ValidationError(CYBERWEAPON_ERRORS.SHIELD_GONE);
       if (inside && !withShield) throw new ValidationError(CYBERWEAPON_ERRORS.HOLDS);
       if (inside) {
-        // One the player paid for stays theirs when the option's own is at hand
-        const own = inside.purchase_price === null ? undefined : this.getInventory(characterId)
-          .find((r) => r.item_key === inside.item_key && r.purchase_price === null && !this.holderOf(characterId, r));
-        if (own) this.setItemData(characterId, inside.id, withoutKey(inside.item_data, IN_CYBERWARE_KEY));
-        this.deleteRow(characterId, (own ?? inside).id);
+        const goes = this.shieldThatGoes(characterId, item.id)!;
+        if (goes.id !== inside.id) this.setItemData(characterId, inside.id, withoutKey(inside.item_data, IN_CYBERWARE_KEY));
+        this.deleteRow(characterId, goes.id);
       }
       // #546: a Cyberarm that is off is sold with nothing in it; its pieces are not sold out of it
       const link = this.looseArmOf(characterId, item);
@@ -624,29 +655,26 @@ export class InventoryService {
         if (isSaved(item)) throw new ValidationError(DECK_ERRORS.IN_BACKUP);
         // Selling is no way past a DNA Lock: neither the deck nor what is on it
         this.assertUnlocked(characterId, this.getInventory(characterId), installOf(item)?.deck ?? item.id);
-        this.freePrograms(characterId, item.id);
-        this.eraseSaved(characterId, item.id);
+        if (rest === 0) {
+          this.freePrograms(characterId, item.id);
+          this.eraseSaved(characterId, item.id);
+        }
       }
 
-      // CP:R RAW: sell at full purchase price × quantity. NULL purchase_price defaults to 0.
-      // Destroyed cyberware has no value on the market (Core p.895, #293).
-      const destroyed = item.item_category === 'cyberware' && readCyberwareCondition(item.item_data).destroyed;
-      sellPrice = destroyed ? 0 : (item.purchase_price ?? 0) * item.quantity;
-
-      const balance = this.getBalanceForUpdate(characterId);
-      newBalance = balance + sellPrice;
+      const lines = deal(worth);
+      sellPrice = lines.reduce((sum, l) => sum + l.amount, 0);
+      newBalance = this.getBalanceForUpdate(characterId);
       const now = new Date().toISOString();
-
-      this.db.getDatabase().prepare(
-        'INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)'
-      ).run(characterId, newBalance, now);
-      this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?')
-        .run(inventoryId, characterId);
-      const sellDesc = item.quantity > 1 ? `Sold ${item.quantity}× ${item.item_name}` : `Sold ${item.item_name}`;
-      this.db.getDatabase().prepare(`
-        INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
-        VALUES (?, ?, 'sell', ?, ?, ?, ?, ?)
-      `).run(uuidv4(), characterId, sellPrice, newBalance, sellDesc, JSON.stringify([inventoryId]), now);
+      if (rest > 0) this.db.getDatabase().prepare('UPDATE character_inventory SET quantity = ? WHERE id = ? AND character_id = ?').run(rest, inventoryId, characterId);
+      else this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(inventoryId, characterId);
+      for (const { type, amount, text } of lines) {
+        newBalance += amount;
+        this.db.getDatabase().prepare(`
+          INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(uuidv4(), characterId, type, amount, newBalance, text, JSON.stringify([inventoryId]), now);
+      }
+      this.db.getDatabase().prepare('INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)').run(characterId, newBalance, now);
     })();
 
     return { sellPrice: sellPrice!, newBalance: newBalance! };

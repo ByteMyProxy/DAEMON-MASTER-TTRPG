@@ -145,7 +145,7 @@ describe('a Grab', () => {
     expect(back).toMatchObject({ equipped: true });
     expect(back).not.toHaveProperty('taken_by');
     await s.grab(s.thug, s.player, [9, 2], { goal: 'take', item: rifle });
-    expect(await said(post(`/api/inventory/${s.c}/sell`, { inventoryId: rifle }))).toEqual([409, GRAPPLE_ERRORS.HELD]);
+    expect(await said(post(`/api/inventory/${s.c}/sell`, { route: 'discard', inventoryId: rifle }))).toEqual([409, GRAPPLE_ERRORS.HELD]);
     ok(await s.patch(s.thug, { defeated: true }));
     ok(await s.equip(rifle));
   });

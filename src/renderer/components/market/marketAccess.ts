@@ -27,8 +27,8 @@ export function fixerText(npc: Pick<NpcRow, 'name' | 'role' | 'role_ability_rank
   return `${npc.name} (${roleAbilityName('Fixer')} ${npc.role_ability_rank ?? 'rank not entered'})`;
 }
 
-/** The buyer's choice of Fixer. Contacts are those of the campaign the character is in. */
-export function useMarketAccess(character: Pick<CyberpunkCharacter, 'role' | 'role_ability_rank'>, campaignId: string | undefined) {
+/** The Fixers among the contacts of the campaign the character is in. */
+export function useFixers(campaignId: string | undefined): NpcRow[] {
   const active = useNpcStore((s) => s.npcs);
   const activeId = useCampaignStore((s) => s.activeCampaign?.id);
   // The store holds the active campaign's NPCs only; a sheet can show a character of another one (#742)
@@ -41,9 +41,14 @@ export function useMarketAccess(character: Pick<CyberpunkCharacter, 'role' | 'ro
     return () => { gone = true; };
   }, [campaignId, activeId]);
   const npcs = campaignId === activeId ? active : others;
+  return useMemo(() => npcs.filter((n) => n.campaign_id === campaignId && n.role === 'Fixer'), [npcs, campaignId]);
+}
+
+/** The buyer's choice of Fixer. */
+export function useMarketAccess(character: Pick<CyberpunkCharacter, 'role' | 'role_ability_rank'>, campaignId: string | undefined) {
+  const fixers = useFixers(campaignId);
   const snapshotVersion = useCatalogStore((s) => s.snapshotVersion);
   const [chosen, setChosen] = useState('');
-  const fixers = useMemo(() => npcs.filter((n) => n.campaign_id === campaignId && n.role === 'Fixer'), [npcs, campaignId]);
   const fixer = fixers.find((n) => n.id === chosen);
   useEffect(() => { setChosen(''); }, [campaignId]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshotVersion is the snapshot's identity

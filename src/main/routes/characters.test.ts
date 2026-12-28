@@ -573,17 +573,17 @@ describe('Character Library API - patron (#483)', () => {
     expect(small.body.data.money).toBe(2550);
   });
 
-  it('selling what the patron paid for gives back only the own money', async () => {
+  it('the ledger keeps the own money apart from what the patron paid, and throwing it away gives nothing back', async () => {
     const { id } = (await post(signed)).body as { id: string };
     const rows = () => db.getDatabase().prepare('SELECT id, item_name, purchase_price FROM character_inventory WHERE character_id = ?')
       .all(id) as Array<{ id: string; item_name: string; purchase_price: number | null }>;
     expect(Object.fromEntries(rows().map((r) => [r.item_name, r.purchase_price]))).toEqual({ [LINK.name]: null, [BIG.name]: null, [HUGE.name]: 1500 });
     for (const r of rows()) {
       expect((await request(app).post(`/api/inventory/${id}/cyberware/${r.id}/uninstall`).send({})).status).toBe(200);
-      expect((await request(app).post(`/api/inventory/${id}/sell`).send({ inventoryId: r.id })).status).toBe(200);
+      expect((await request(app).post(`/api/inventory/${id}/sell`).send({ inventoryId: r.id, route: 'discard' })).status).toBe(200);
     }
     expect(rows()).toHaveLength(0);
-    expect((db.getDatabase().prepare('SELECT balance FROM character_money WHERE character_id = ?').get(id) as { balance: number }).balance).toBe(2550);
+    expect((db.getDatabase().prepare('SELECT balance FROM character_money WHERE character_id = ?').get(id) as { balance: number }).balance).toBe(1050);
   });
 
   it('refuses a patron without an installed Neural Link, and patron money for gear', async () => {

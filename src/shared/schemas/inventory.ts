@@ -77,15 +77,6 @@ export const BalancePatchSchema = {
   additionalProperties: false,
 };
 
-export const SellSchema = {
-  type: 'object' as const,
-  required: ['inventoryId'] as const,
-  properties: {
-    inventoryId: { type: 'string' as const, pattern: UUID_PATTERN },
-  },
-  additionalProperties: false,
-};
-
 export const EquipSchema = {
   type: 'object' as const,
   required: ['equipped'] as const,
@@ -172,7 +163,6 @@ const ajv = new Ajv();
 export const validateCheckout = ajv.compile(CheckoutSchema);
 export const validateWishlist = ajv.compile(WishlistSchema);
 export const validateBalancePatch = ajv.compile(BalancePatchSchema);
-export const validateSell = ajv.compile(SellSchema);
 export const validateEquip = ajv.compile(EquipSchema);
 export const validateCyberwareInstall = ajv.compile(CyberwareInstallSchema);
 export const validateCyberwareUninstall = ajv.compile(CyberwareUninstallSchema);

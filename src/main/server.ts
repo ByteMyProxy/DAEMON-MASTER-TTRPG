@@ -754,6 +754,7 @@ app.get('/api/catalog', readRateLimit);
 app.get('/api/catalog/version', readRateLimit);
 app.get('/api/inventory/:characterId/balance', readRateLimit);
 app.get('/api/inventory/:characterId/items', readRateLimit);
+app.get('/api/inventory/:characterId/items/:inventoryId/price', readRateLimit);
 app.get('/api/inventory/:characterId/transactions', readRateLimit);
 app.get('/api/inventory/:characterId/wishlist', readRateLimit);
 app.post('/api/inventory/:characterId/checkout', writeRateLimit);

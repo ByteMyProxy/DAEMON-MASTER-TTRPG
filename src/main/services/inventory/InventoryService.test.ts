@@ -1,3 +1,4 @@
+import { atListPrice } from './__fixtures__/sale.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -227,7 +228,7 @@ describe('InventoryService', () => {
   });
 
   describe('sellItem', () => {
-    it('returns full purchase price per CP:R RAW', () => {
+    it('pays what the deal brings; the listed price is the full one', () => {
       const id = uuidv4();
       insertCharacter(id);
       inventoryService.adjustBalance(id, 2000, 'Seed');
@@ -235,7 +236,7 @@ describe('InventoryService', () => {
         id, [{ itemKey: KNOWN_ITEM_KEY, quantity: 1 }], 'street'
       );
 
-      const { sellPrice, newBalance } = inventoryService.sellItem(id, items[0].id);
+      const { sellPrice, newBalance } = inventoryService.sellItem(id, items[0].id, atListPrice);
 
       expect(sellPrice).toBe(KNOWN_ITEM.cost); // full price, not half
       expect(newBalance).toBe(2000); // net zero (bought then sold same item)

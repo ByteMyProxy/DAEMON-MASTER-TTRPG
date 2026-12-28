@@ -82,7 +82,7 @@ async function scene() {
   const data = (item: string) => JSON.parse(row(item)!.item_data) as Record<string, unknown>;
   const status = async () => ok(await request(app).get(`/api/game/combat-status/${id}`)).body as CombatStatus;
   const equip = (item: string, equipped = true) => request(app).patch(`/api/inventory/${c}/items/${item}`).send({ equipped });
-  const sell = (item: string) => post(`/api/inventory/${c}/sell`, { inventoryId: item });
+  const sell = (item: string) => post(`/api/inventory/${c}/sell`, { route: 'discard', inventoryId: item });
   return { id, c, buy, lot, of, load, install, put, rows, row, data, status, equip, sell };
 }
 type Scene = Awaited<ReturnType<typeof scene>>;

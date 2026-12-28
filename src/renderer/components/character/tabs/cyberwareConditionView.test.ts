@@ -63,8 +63,8 @@ describe('labels', () => {
     expect(pooledDestroyedLabel(2, 2)).toBeNull();
   });
 
-  it('sell label pays 0 for a destroyed row', () => {
-    expect(sellLabel(true)).toBe('Sell (0eb, destroyed)');
+  it('a destroyed row is thrown away, not sold', () => {
+    expect(sellLabel(true)).toBe('Throw away');
     expect(sellLabel(false)).toBe('Sell');
   });
 

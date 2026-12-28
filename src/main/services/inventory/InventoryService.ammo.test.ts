@@ -1,5 +1,6 @@
 // #474 Phase 2: ammunition and weapon attachments at checkout, sell and equip; armor readers check the catalog
 // category (S4). Catalog rows are invented [EXAMPLE] data written with writeSyntheticCore under this file's DATA_DIR.
+import { atListPrice } from './__fixtures__/sale.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -100,8 +101,8 @@ describe('checkout: ammunition', () => {
     expect(bullet).toMatchObject({ quantity: 1, purchase_price: 50 });
     expect(data(bullet).rounds_per_unit).toBe(10);
 
-    expect(svc.sellItem(c, grenade.id).sellPrice).toBe(100);
-    expect(svc.sellItem(c, bullet.id).sellPrice).toBe(50);
+    expect(svc.sellItem(c, grenade.id, atListPrice).sellPrice).toBe(100);
+    expect(svc.sellItem(c, bullet.id, atListPrice).sellPrice).toBe(50);
     expect(svc.getBalance(c)).toBe(2550);
   });
 
@@ -156,7 +157,7 @@ describe('weapon attachments', () => {
     const rows = svc.getInventory(c);
     expect(rows).toHaveLength(2);
     for (const r of rows) expect(r).toMatchObject({ quantity: 1, purchase_price: 100, item_category: 'weapon-attachments' });
-    expect(svc.sellItem(c, rows[0].id).sellPrice).toBe(100);
+    expect(svc.sellItem(c, rows[0].id, atListPrice).sellPrice).toBe(100);
     expect(svc.getBalance(c)).toBe(2450);
   });
 

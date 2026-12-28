@@ -153,12 +153,12 @@ describe('cyberware condition routes (#293)', () => {
     expect(res.body).toEqual({ error: 'Repair this cyberware before installing it' });
   });
 
-  it('selling a destroyed row pays 0', async () => {
+  it('a destroyed row is thrown away for nothing', async () => {
     const c = await createCharacter();
     const eye = insertEye(c, { destroyed: true });
-    const res = await request(app).post(`/api/inventory/${c}/sell`).send({ inventoryId: eye });
+    const res = await request(app).post(`/api/inventory/${c}/sell`).send({ route: 'discard', inventoryId: eye });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ sellPrice: 0, newBalance: 1000 });
+    expect(res.body).toMatchObject({ route: 'discard', eb: 0, newBalance: 1000 });
   });
 
   it('checkout response carries no server-only flag', async () => {

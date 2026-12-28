@@ -79,7 +79,7 @@ describe('installing and passing hours', () => {
     const spare = inventoryService.checkout(s.character, [{ itemKey: `programs:${SYN_PROGRAM_DEFENDER.name}`, quantity: 1 }], 'street').items[0].id;
     await netrunningService.saveArchitecture(s.id, 'net', [{ level: '0', floor_type: 'empty', ice: [] }]);
     await netrunningService.jackIn(s.id, 'net');
-    const sell = (inventoryId: string) => request(app).post(`/api/inventory/${s.character}/sell`).send({ inventoryId });
+    const sell = (inventoryId: string) => request(app).post(`/api/inventory/${s.character}/sell`).send({ route: 'discard', inventoryId });
     for (const id of [s.deck, s.wall]) {
       const res = await sell(id);
       expect([res.status, res.body.error]).toEqual([409, DECK_ERRORS.SALE_IN_RUN]);

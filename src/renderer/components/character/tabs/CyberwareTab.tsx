@@ -1,3 +1,4 @@
+import { SellDialog } from '../SellDialog';
 import { NATURAL_SIDES, sideShort, sideSuffix } from '@shared/data/cyberwareMounts';
 import { deckSide, isArmDeckOption, ownedDecks, pickDeckForArm } from '@shared/netrunning/deck';
 import { programOfRow, toDeckRows } from './deckView';
@@ -478,7 +479,7 @@ function titleCase(type: string): string {
 
 export function CyberwareTab({ character, characterId, campaignId, onNavigate, onCharacterChanged, hlActionsEnabled = true }: CyberwareTabProps) {
   const {
-    items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, bodysculpt, uninstallCyberware,
+    items, balance, fetchInventory, hlRoll, installCyberware, therapy, bodysculpt, uninstallCyberware,
     destroyCyberware, setShorted, replaceWithMedicalGrade, nameSkillChip, changeHolder,
   } = useInventoryStore();
   const lookup = useCyberwareLookup();
@@ -490,6 +491,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
   /** An install that still needs its surgeon (#558). */
   const [surgery, setSurgery] = useState<Omit<PendingChoice, 'roll' | 'order'> | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [selling, setSelling] = useState<{ id: string; name: string } | null>(null);
   const [activeFilter, setActiveFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [pickerKey, setPickerKey] = useState<string | null>(null);
@@ -697,7 +699,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     await uninstallCyberware(characterId!, id);
     onCharacterChanged?.();
   });
-  const sell = (id: string) => run(() => sellItem(characterId!, id));
+  const sell = (id: string) => setSelling({ id, name: stateById.get(id)?.name ?? 'Cyberware' });
 
   /** The loose arm a piece is in, or is (#546). */
   const looseArm = (id: string) => (characterId && !stateById.get(id)?.installed ? readLooseArm(itemById.get(id)?.item_data) : null);
@@ -1067,7 +1069,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
             <ActionButton label="Take apart" danger disabled={!canAct} onClick={() => setConfirmId(s.id)} />
             <ActionButton
               label={sellLabel(s.destroyed)} disabled={!canAct || looseArmHasDeck(s.id)}
-              title={looseArmHasDeck(s.id) ? LOOSE_ARM_ERRORS.HOLDS_DECK : 'Sells the arm alone; its pieces stay'} onClick={() => void sell(s.id)}
+              title={looseArmHasDeck(s.id) ? LOOSE_ARM_ERRORS.HOLDS_DECK : 'Sells the arm alone; its pieces stay'} onClick={() => sell(s.id)}
             />
           </>
         )}
@@ -1141,7 +1143,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
           {installButtons}
           {worksAgainButton(s)}
           {s.destroyed && repairButton(s.id, false)}
-          <ActionButton label={sellLabel(s.destroyed)} disabled={!canAct} onClick={() => void sell(s.id)} />
+          <ActionButton label={sellLabel(s.destroyed)} disabled={!canAct} onClick={() => sell(s.id)} />
         </>
       );
     }
@@ -1382,6 +1384,8 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
           </div>
         </ScanPanel>
       )}
+
+      {selling && characterId && <SellDialog key={selling.id} item={selling} characterId={characterId} campaignId={campaignId} onClose={() => setSelling(null)} />}
 
       {/* Option Slots of each body location (#544) */}
       <BodySlotPanel states={states} />

@@ -1,3 +1,4 @@
+import { SellDialog } from '../SellDialog';
 import { useGmControlledSheet } from '../GmControl';
 import { useEffect, useState, useMemo } from 'react';
 import { Shield, ShieldOff, Search, ChevronDown, ChevronRight } from 'lucide-react';
@@ -26,6 +27,8 @@ import { classifyDeckRow } from './deckView';
 import { isEquippableCategory, normalizeCategory, toCatalogCategory } from './gearCategory';
 
 interface GearTabProps {
+  /** Of the character on the sheet; none for a library character, who has no Fixer to sell to. */
+  campaignId?: string;
   character: CyberpunkCharacter;
   characterId?: string;
   onNavigate?: (tab: ValidTab, category?: string, search?: string, foundation?: string) => void;
@@ -255,7 +258,7 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
     rows.push(<StatRow key={r.key} label={r.label} value={r.value} />);
   }
   if (item.purchase_price != null)
-    rows.push(<StatRow key="val" label="Value" value={`${item.purchase_price}eb`} />);
+    rows.push(<StatRow key="val" label="Paid" value={`${item.purchase_price}eb${item.quantity > 1 ? ' each' : ''}`} />);
 
   return (
     <div className="mt-0.5 mx-1 px-3 py-2.5 rounded-none border border-[#00f0ff]/10 bg-[#00f0ff]/3 space-y-2">
@@ -285,7 +288,7 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
 interface InventoryRowProps {
   item: InventoryItem;
   onEquip: (id: string, equipped: boolean, slot?: 'head' | 'body' | 'set') => void;
-  onSell: (id: string) => void;
+  onSell: (item: InventoryItem) => void;
   expanded: boolean;
   onToggle: () => void;
   onNavigate?: GearTabProps['onNavigate'];
@@ -450,9 +453,9 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
               variant="ghost"
               size="sm"
               className="h-7 px-2 text-xs text-text-muted hover:text-neon-cyan"
-              onClick={() => onSell(item.id)}
+              onClick={() => onSell(item)}
             >
-              {item.purchase_price != null ? `${item.purchase_price * item.quantity}eb` : 'Sell'}
+              Sell
             </Button>
           )}
         </div>
@@ -487,13 +490,24 @@ function normalizeArmor(armor: CyberpunkCharacter['armor']): {
 
 // ── Main component ─────────────────────────────────────────────────────────
 
-export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
-  const { items: inventoryItems, balance, fetchInventory, sellItem, setEquipped } = useInventoryStore();
+export function GearTab({ campaignId, ...props }: GearTabProps) {
+  const [selling, setSelling] = useState<{ id: string; name: string } | null>(null);
+  return (
+    <>
+      <GearList {...props} onSell={(item) => setSelling({ id: item.id, name: item.item_name })} />
+      {/* Here, not in the list, whose rows change with the sale (#621) */}
+      {selling && props.characterId && <SellDialog key={selling.id} item={selling} characterId={props.characterId} campaignId={campaignId} onClose={() => setSelling(null)} />}
+    </>
+  );
+}
+
+function GearList({ character, characterId, onNavigate, onSell }: Omit<GearTabProps, 'campaignId'> & { onSell: (item: InventoryItem) => void }) {
+  const { items: inventoryItems, balance, fetchInventory, setEquipped } = useInventoryStore();
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [equipWarning, setEquipWarning] = useState<string | null>(null);
-  const [sellError, setSellError] = useState<string | null>(null);
+  const [equipError, setEquipError] = useState<string | null>(null);
 
   useEffect(() => {
     if (characterId) void fetchInventory(characterId);
@@ -518,28 +532,18 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
 
   async function handleEquip(inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set') {
     if (!characterId) return;
-    setSellError(null);
+    setEquipError(null);
     try {
       const warnings = await setEquipped(characterId, inventoryId, equipped, slot);
       setEquipWarning(warnings.includes('two_handed_weapon') ? TWO_HANDED_WARNING : null);
     } catch (err) {
-      setSellError(err instanceof Error ? err.message : 'Failed'); // e.g. no Action left to pick something up (#521)
+      setEquipError(err instanceof Error ? err.message : 'Failed'); // e.g. no Action left to pick something up (#521)
     }
     // #520: an open Attack form reads weapons, armor and free hands from the combat status, and the Action from the encounter (#521)
     const { status, statusFor, fetchStatus, fetchEncounter } = useCombatStore.getState();
     if (statusFor && status?.inventory_character_id === characterId) {
       void fetchStatus(statusFor);
       void fetchEncounter(statusFor);
-    }
-  }
-
-  async function handleSell(inventoryId: string) {
-    if (!characterId) return;
-    setSellError(null);
-    try {
-      await sellItem(characterId, inventoryId);
-    } catch (err) {
-      setSellError(err instanceof Error ? err.message : 'Sale failed'); // e.g. a cyberdeck in a Cyberarm (#567)
     }
   }
 
@@ -602,7 +606,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
           </div>
         </div>
 
-        {sellError && <p className="text-xs text-danger px-1" role="alert">{sellError}</p>}
+        {equipError && <p className="text-xs text-danger px-1" role="alert">{equipError}</p>}
         {equipWarning && (
           <p className="text-xs text-warning px-1" role="status">{equipWarning}</p>
         )}
@@ -616,7 +620,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
                 <p className="text-xs text-[#2a4a5a] px-1 py-2">No items match</p>
               ) : (
                 sortItems(filteredItems).map(item => (
-                  <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                  <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                 ))
               )}
             </div>
@@ -631,7 +635,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
                   <p className="text-xs text-[#2a4a5a] px-1 py-2">Nothing equipped</p>
                 ) : (
                   equippedItems.map(item => (
-                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))
                 )}
               </div>
@@ -642,7 +646,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
                 <SectionLabel label="Bag" sub={`${bagItems.length} items`} />
                 <div className="px-2 py-2 space-y-1">
                   {bagItems.map(item => (
-                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))}
                 </div>
               </ScanPanel>

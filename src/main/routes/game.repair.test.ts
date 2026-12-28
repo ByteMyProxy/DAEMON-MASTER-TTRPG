@@ -233,7 +233,7 @@ describe('time', () => {
     const c = await played();
     const vest = c.vest();
     await c.repair(vest);
-    expect((await post(`/api/inventory/${c.character}/sell`, { inventoryId: vest })).status).toBeLessThan(300);
+    expect((await post(`/api/inventory/${c.character}/sell`, { route: 'discard', inventoryId: vest })).status).toBeLessThan(300);
     expect((await c.pass(24)).body.repairs).toEqual([]);
     const eye = c.own('cyberware', EYE, { destroyed: true }, 1, 'left');
     expect((await c.repair(eye)).status).toBe(200); // free for the next one

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #481: fashion bought at creation shows on the Gear tab; the sell button shows what the whole row pays.
+// #481: fashion bought at creation shows on the Gear tab; selling opens the sale (#621).
 import { it, expect, afterEach, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,7 +16,7 @@ const container = document.createElement('div');
 let root = createRoot(container);
 afterEach(() => { act(() => { root.unmount(); }); root = createRoot(container); });
 
-it('lists a fashion row and prices a stack as a whole', async () => {
+it('lists a fashion row, and Sell opens the sale of that row', async () => {
   const row = { character_id: 'c', item_data: '{}', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null };
   useInventoryStore.setState({
     items: [
@@ -28,7 +28,10 @@ it('lists a fashion row and prices a stack as a whole', async () => {
   const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
   await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
   expect(container.textContent).toContain('[EXAMPLE] Coat');
-  expect([...container.querySelectorAll('button')].map((b) => b.textContent)).toContain('60eb');
+  const sell = [...container.querySelectorAll('button')].filter((b) => b.textContent === 'Sell');
+  expect(sell).toHaveLength(2);
+  await act(async () => { sell[1].click(); });
+  expect(document.querySelector('[role=dialog]')!.textContent).toMatch(/^Sell \[EXAMPLE\] (Coat|Lamp)/);
 });
 
 it('an equip warns about hands and reads the combat status of this character again (#520)', async () => {
@@ -84,7 +87,7 @@ it('a gun says what is loaded and offers to reload; loaded and shot ammunition i
   expect(container.textContent).toContain('2/6 [EXAMPLE] Pellets');
   expect(container.textContent).toContain('In [EXAMPLE] Popper');
   expect(container.textContent).toContain('found again after the fight');
-  expect([...container.querySelectorAll('button')].map((b) => b.textContent).filter((t) => /^\d+eb$/.test(t ?? '')).sort()).toEqual(['1eb', '7eb']); // the gun and the loose ones
+  expect([...container.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t === 'Sell')).toHaveLength(2); // the gun and the loose ones
   await act(async () => { [...container.querySelectorAll('span')].find((e) => e.textContent === '[EXAMPLE] Popper')!.click(); });
   expect(container.textContent).toContain('Magazine: 2 of 6');
   expect(container.querySelector('select[aria-label="Ammunition to reload with"]')!.textContent).toBe('[EXAMPLE] Pellets (7)');
