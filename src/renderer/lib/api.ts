@@ -1,5 +1,6 @@
 import type { NpcRow, NpcCreatePayload, NpcRelationRow, NpcInteractionRow, IntelRow, IntelCreatePayload } from '@shared/types/npc';
 import type { MapDetail, MapListResponse } from '@shared/types/maps';
+import type { WorldEntry, WorldListResponse, WorldName, WorldSearchResponse, WorldType } from '@shared/world/entries';
 import { isHex64, isValidUUID } from '@shared/utils/uuid';
 
 export class ApiError extends Error {
@@ -178,6 +179,28 @@ export function getMap(documentId: string, regionId: string, signal?: AbortSigna
 export function mapImageUrl(documentId: string, regionId: string): string {
   if (!isMapImageIds(documentId, regionId)) throw new Error(MAP_ID_ERROR);
   return `${resolvedBaseUrl}/api/maps/${enc(documentId)}/${enc(regionId)}/image`;
+}
+
+// --- World API (#25) ---
+
+export interface WorldQuery { type?: WorldType; documentId?: string }
+
+export function listWorld(query: WorldQuery, offset: number, signal?: AbortSignal): Promise<WorldListResponse> {
+  return apiClient.get<WorldListResponse>(`/api/world/entities${toQS({
+    type: query.type, document_id: query.documentId, offset: offset > 0 ? String(offset) : undefined,
+  })}`, signal);
+}
+
+export function getWorldEntry(id: string, signal?: AbortSignal): Promise<WorldEntry> {
+  return apiClient.get<WorldEntry>(`/api/world/entities/${enc(id)}`, signal);
+}
+
+export function searchWorld(q: string, query: WorldQuery, signal?: AbortSignal): Promise<WorldSearchResponse> {
+  return apiClient.get<WorldSearchResponse>(`/api/world/search${toQS({ q, type: query.type, document_id: query.documentId })}`, signal);
+}
+
+export function listWorldNames(): Promise<{ entities: WorldName[] }> {
+  return apiClient.get<{ entities: WorldName[] }>('/api/world/names');
 }
 
 // --- NPC API ---

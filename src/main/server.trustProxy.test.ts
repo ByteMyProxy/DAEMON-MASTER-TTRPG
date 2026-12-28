@@ -1,7 +1,7 @@
 // #273 iteration 9/10 (plan §5.9, O20, security F8-3): `trust proxy` from TRUST_PROXY_HOPS. Expected values come
 // from the plan. No RTG text. The app singleton is imported once per `parseTrustProxyHops` value through a fresh
 // module graph (vi.resetModules), with NODE_ENV=test so it never listens.
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import rateLimit from 'express-rate-limit';
@@ -20,6 +20,9 @@ function appWith(hops: number): express.Express {
   app.get('/ip', (req, res) => { res.json({ ip: req.ip }); });
   return app;
 }
+
+// The first load of the whole server takes seconds on a busy machine; it is not what the first test measures.
+beforeAll(async () => { await import('./server.js'); }, 60_000);
 
 afterEach(() => {
   vi.restoreAllMocks();

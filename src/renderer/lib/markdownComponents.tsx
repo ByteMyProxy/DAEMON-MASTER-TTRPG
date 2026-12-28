@@ -1,6 +1,7 @@
 import type { Components } from 'react-markdown';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useNpcStore } from '@/state/npcStore';
+import { useWorldStore } from '@/state/worldStore';
 import { COMPONENT_REGISTRY } from '@/components/layout/componentRegistry';
 import type { ComponentKey } from '@/components/layout/componentRegistry';
 
@@ -36,9 +37,17 @@ function EntityAnchor({ href, children }: { href?: string; children?: React.Reac
       const npc = npcs.find((n) => n.name.toLowerCase() === name.toLowerCase());
       if (npc) props.npcId = npc.id;
     }
+    if (rawKey === 'world' && slash !== -1) {
+      const name = decodeLinkPath(rest.slice(slash + 1));
+      if (name === null) return <span className="text-text-muted">{children}</span>;
+      const entry = useWorldStore.getState().entities.find((e) => e.name === name);
+      if (entry) props.entityId = entry.id;
+      else props.npcName = name;
+    }
     return (
       <button
-        onClick={() => openWindow(componentKey, props)}
+        // `opened`: the same link pressed again goes back to its entry (#25)
+        onClick={() => openWindow(componentKey, rawKey === 'world' ? { ...props, opened: String(Date.now()) } : props)}
         className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs
           bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30
           hover:bg-neon-cyan/20 transition-colors font-mono"

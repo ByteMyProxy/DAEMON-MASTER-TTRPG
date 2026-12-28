@@ -235,6 +235,9 @@ export class DatabaseService {
     if (currentVersion < 65) {
       this.migrateToV65();
     }
+    if (currentVersion < 66) {
+      this.migrateToV66();
+    }
   }
 
   private migrateToV14(): void {
@@ -1788,6 +1791,28 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'game_time')) this.db.exec('ALTER TABLE campaigns ADD COLUMN game_time TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(60);
+    })();
+  }
+
+  /**
+   * #25: which lore chunks the world reader has read (`services/world/WorldReader.ts`), by content hash, so a re-index
+   * pays for nothing twice; `entities.read_version` marks its rows (NULL = the older extract route's).
+   */
+  private migrateToV66(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS world_reads (
+          document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+          chunk_hash TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1)),
+          attempts INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (document_id, chunk_hash)
+        );
+      `);
+      const columns = this.db.prepare('PRAGMA table_info(entities)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'read_version')) this.db.exec('ALTER TABLE entities ADD COLUMN read_version INTEGER');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(66);
     })();
   }
 

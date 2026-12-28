@@ -57,7 +57,7 @@ import { confinedPath } from './services/sourcebooks/dirs.js';
 import { runPhaseM, scheduleMapPass } from './services/maps/mapPass.js';
 import { doclingBaseUrl } from './services/pdf/DoclingHttpConverter.js';
 import { endCarriedHang, loadDoclingHang } from './services/pdf/doclingHang.js';
-import { configureRegionAssist, runPhaseL } from './services/recovery/llmAssist/queue.js';
+import { configureRegionAssist, liveExtraction, regionAssistStatus, runPhaseL } from './services/recovery/llmAssist/queue.js';
 import { runPhaseO } from './services/recovery/ocr/ocrPass.js';
 import { ValidationError, NotFoundError, AppError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
@@ -71,6 +71,8 @@ import missionRoutes from './routes/missions.js';
 import characterRoutes from './routes/characters.js';
 import sourcebookRoutes from './routes/sourcebooks.js';
 import mapRoutes from './routes/maps.js';
+import worldRoutes from './routes/world.js';
+import { WorldReader } from './services/world/WorldReader.js';
 import adminRoutes from './routes/admin.js';
 import inventoryRoutes from './routes/inventory.js';
 import catalogRoutes from './routes/catalog.js';
@@ -133,6 +135,7 @@ export interface ServiceRequest extends Request {
     intelService: IntelService;
     ipService: IpService;
     sessionBeatService: SessionBeatService;
+    worldReader: WorldReader | null;  // #25: null under tests
   };
 }
 
@@ -426,7 +429,14 @@ function sourceNameOf(id: string): string {
 // #332 (plan Phase 4, A8): the background region-assist queue, with its own CLI client. Not wired under tests.
 // `maxRetries: 0`: the queue's own counted backoff is the only retry, so every CLI run (asks and the classification of
 // replaced chunks, which uses the same client) is paid for by one `takeAsk`/`takeDayAsk` and the spend caps hold exactly.
+let worldReader: WorldReader | null = null;
 if (!isTestRun) {
+  // #25: its own client without retries, so one `takeReaderAsk` pays for one CLI run
+  worldReader = new WorldReader({
+    db,
+    llm: new LLMClient({ rateLimitMaxRequests: 10, maxPromptBytes: LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES, maxRetries: 0 }),
+    busy: () => regionAssistStatus() === 'cli_unavailable' || liveExtraction(db),
+  });
   const assistLlm = new LLMClient({ rateLimitMaxRequests: 10, maxPromptBytes: LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES, maxRetries: LLM_ASSIST_CLI_RETRIES });
   configureRegionAssist({
     db,
@@ -687,6 +697,8 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
   } catch {
     console.warn('[Server] Startup Phase L failed');
   }
+  // #25: looks for lore nobody has read yet, now and every few minutes. Not waited for.
+  worldReader?.start();
   // #335 Phase O (last; nothing waits on it): OCR text cached for existing books, claim-free, low priority behind any
   // import pass; applied at each book's next natural compose (A9).
   try {
@@ -697,9 +709,9 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 };
 
 // Attach services to request (I-4: properly typed middleware)
-const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService });
+const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader });
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader };
   next();
 });
 
@@ -747,6 +759,8 @@ app.get('/api/sourcebooks/*', readRateLimit);
 // #50: maps list/detail/image; `?q=` also has the map search limiter inside routes/maps.ts
 app.get('/api/maps', readRateLimit);
 app.get('/api/maps/*', readRateLimit);
+// #25: the search has its own limiter as well
+app.get('/api/world/*', readRateLimit);
 app.post('/api/sourcebooks/:id/re-extract', llmRateLimit);
 // #438 item 7: a re-index re-runs LLM chunk classification, so it shares the LLM tier with re-extract
 app.post('/api/sourcebooks/:id/re-index', llmRateLimit);
@@ -830,6 +844,7 @@ app.use('/api/missions', missionRoutes);
 app.use('/api/characters', characterRoutes);
 app.use('/api/sourcebooks', sourcebookRoutes);
 app.use('/api/maps', mapRoutes);
+app.use('/api/world', worldRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/inventory', turnDice('inventory'), inventoryRoutes);
 app.use('/api/catalog', catalogRoutes);
