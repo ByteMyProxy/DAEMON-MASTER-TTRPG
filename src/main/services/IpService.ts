@@ -3,7 +3,8 @@ import { randomUUID } from 'crypto';
 import type { DatabaseService } from './database/sqlite.js';
 import type { CyberpunkCharacter, CharacterSkill } from '../../shared/types/character.js';
 import type { WorldState } from '../../shared/types/session.js';
-import { ValidationError, NotFoundError } from '../../shared/errors.js';
+import { ConflictError, ValidationError, NotFoundError } from '../../shared/errors.js';
+import { IP_AWARD_ERRORS, isIpPlaystyle, isIpStep, type IpAward, type IpPlaystyle } from '../../shared/rules/ipAward.js';
 import type { EconomyRow } from '../../shared/types/gamedata.js';
 import { followRank, readLiving } from '../../shared/rules/living.js';
 import { updateJson } from '../utils/json.js';
@@ -22,14 +23,11 @@ const WS_DEFAULT: WorldState = {
   corpo_heat: { level: 0, decay: 0.1, sources: [] },
 };
 
-const VALID_PLAYSTYLES = new Set(['warrior', 'socializer', 'explorer', 'roleplayer']);
-const VALID_TIERS = new Set([10, 20, 30, 40, 50, 60, 70, 80]);
-
 export interface IpMomentRow {
   id: string;
   campaign_id: string;
   session_id: string;
-  playstyle: 'warrior' | 'socializer' | 'explorer' | 'roleplayer';
+  playstyle: IpPlaystyle;
   tier: number;
   note: string;
   created_at: string;
@@ -58,16 +56,6 @@ export interface IpMomentInput {
   playstyle: string;
   tier: number;
   note: string;
-}
-
-export interface IpAwardInput {
-  warrior_ip?: number;
-  socializer_ip?: number;
-  explorer_ip?: number;
-  roleplayer_ip?: number;
-  group_ip?: number;
-  total_ip: number;
-  notes?: string;
 }
 
 export interface IpSpendInput {
@@ -130,10 +118,10 @@ export class IpService {
   }
 
   insertMoment(campaignId: string, input: IpMomentInput): IpMomentRow {
-    if (!VALID_PLAYSTYLES.has(input.playstyle)) {
+    if (!isIpPlaystyle(input.playstyle)) {
       throw new ValidationError('playstyle must be one of: warrior, socializer, explorer, roleplayer');
     }
-    if (!VALID_TIERS.has(input.tier)) {
+    if (!isIpStep(input.tier)) {
       throw new ValidationError('tier must be one of: 10, 20, 30, 40, 50, 60, 70, 80');
     }
     if (typeof input.note !== 'string' || input.note.length === 0 || input.note.length > 500) {
@@ -158,27 +146,34 @@ export class IpService {
       .all(campaignId, sessionId) as IpMomentRow[];
   }
 
-  async recordAward(campaignId: string, sessionId: string, award: IpAwardInput): Promise<void> {
+  /** One award per session of this campaign (#628). */
+  async recordAward(campaignId: string, sessionId: string, award: IpAward, notes?: string): Promise<void> {
     let newBalance = 0;
     this.db.getDatabase().transaction(() => {
+      const own = this.db.getDatabase().prepare('SELECT 1 FROM sessions WHERE id = ? AND campaign_id = ?').get(sessionId, campaignId);
+      if (!own) throw new NotFoundError('Session');
       const row = this.db.getDatabase()
         .prepare('SELECT data FROM characters WHERE campaign_id = ?')
         .get(campaignId) as { data: string } | undefined;
       if (!row) throw new NotFoundError('No character for campaign');
 
+      const paid = this.db.getDatabase()
+        .prepare("SELECT 1 FROM ip_history WHERE campaign_id = ? AND session_id = ? AND type = 'earn'").get(campaignId, sessionId);
+      if (paid) throw new ConflictError(IP_AWARD_ERRORS.AWARDED);
+
       const charData = JSON.parse(row.data) as CyberpunkCharacter;
       const currentIp = charData.ip ?? 0;
-      newBalance = currentIp + award.total_ip;
+      newBalance = currentIp + award.total;
 
       this.db.getDatabase().prepare(`
         INSERT INTO ip_history (id, campaign_id, session_id, type, warrior_ip, socializer_ip, explorer_ip, roleplayer_ip, group_ip, total_ip, notes, created_at)
         VALUES (?, ?, ?, 'earn', ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         randomUUID(), campaignId, sessionId,
-        award.warrior_ip ?? null, award.socializer_ip ?? null,
-        award.explorer_ip ?? null, award.roleplayer_ip ?? null,
-        award.group_ip ?? null, award.total_ip,
-        award.notes ?? null, new Date().toISOString()
+        award.columns.warrior_ip ?? null, award.columns.socializer_ip ?? null,
+        award.columns.explorer_ip ?? null, award.columns.roleplayer_ip ?? null,
+        award.columns.group_ip ?? null, award.total,
+        notes ?? null, new Date().toISOString()
       );
 
       charData.ip = newBalance;
@@ -342,6 +337,14 @@ export class IpService {
     return this.db.getDatabase()
       .prepare('SELECT * FROM ip_history WHERE campaign_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?')
       .all(campaignId, limit, offset) as IpHistoryRow[];
+  }
+
+  /** The sessions that have their award (#628). */
+  getAwardedSessions(campaignId: string): string[] {
+    const rows = this.db.getDatabase()
+      .prepare("SELECT DISTINCT session_id FROM ip_history WHERE campaign_id = ? AND type = 'earn' AND session_id IS NOT NULL")
+      .all(campaignId) as { session_id: string }[];
+    return rows.map((r) => r.session_id);
   }
 
   getLifetimeEarned(campaignId: string): number {

@@ -4,6 +4,7 @@ import { readNpcRole } from '@shared/data/npcRole';
 import type { CyberpunkRole } from '@shared/types/character';
 import { withoutMarketOffers } from '@shared/rules/nightMarket';
 import { withoutServiceOffers } from '@shared/rules/services';
+import { isIpPlaystyle, isIpStep, type IpStep } from '@shared/rules/ipAward';
 import { withoutHarvestFences } from '@shared/rules/harvest';
 import { withoutHumanityLossFences } from '@shared/rules/trauma';
 import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock, IpMomentFencePayload } from '@shared/types/chat';
@@ -629,8 +630,6 @@ export function stripOfferFences(text: string): string {
 }
 
 // -- IP_MOMENT fence -------------------------------------------------------
-const VALID_PLAYSTYLES = new Set(['warrior', 'socializer', 'explorer', 'roleplayer']);
-const VALID_TIERS = new Set([10, 20, 30, 40, 50, 60, 70, 80]);
 const ALLOWED_IP_MOMENT_KEYS = new Set(['playstyle', 'tier', 'note']);
 
 export function parseAllIpMomentFences(text: string): IpMomentFencePayload[] {
@@ -648,16 +647,16 @@ export function parseAllIpMomentFences(text: string): IpMomentFencePayload[] {
       // Security: reject objects with keys outside the allowlist
       if (Object.keys(parsed).some(k => !ALLOWED_IP_MOMENT_KEYS.has(k))) continue;
 
-      if (!VALID_PLAYSTYLES.has(parsed.playstyle as string)) continue;
-      if (!VALID_TIERS.has(parsed.tier as number)) continue;
+      if (!isIpPlaystyle(parsed.playstyle)) continue;
+      if (!isIpStep(parsed.tier)) continue;
 
       // Security: validate and truncate note
       if (typeof parsed.note !== 'string' || !parsed.note.trim()) continue;
       const note = (parsed.note as string).trim().slice(0, 500);
 
       results.push({
-        playstyle: parsed.playstyle as IpMomentFencePayload['playstyle'],
-        tier: parsed.tier as IpMomentFencePayload['tier'],
+        playstyle: parsed.playstyle,
+        tier: parsed.tier,
         note,
       });
     } catch { continue; }
@@ -712,21 +711,19 @@ export function stripSessionBeatFences(text: string): string {
 // -- SESSION_OUTCOME fence --------------------------------------------------
 
 export interface SessionOutcomePayload {
-  tier: 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80;
+  tier: IpStep;
   rationale: string;
 }
-
-const VALID_OUTCOME_TIERS = new Set([10, 20, 30, 40, 50, 60, 70, 80]);
 
 export function parseSessionOutcomeFence(text: string): SessionOutcomePayload | null {
   const match = /<!--SESSION_OUTCOME\s*([\s\S]*?)\s*SESSION_OUTCOME-->/.exec(text);
   if (!match) return null;
   try {
     const parsed = JSON.parse(match[1]) as Record<string, unknown>;
-    if (typeof parsed.tier !== 'number' || !VALID_OUTCOME_TIERS.has(parsed.tier)) return null;
+    if (!isIpStep(parsed.tier)) return null;
     if (typeof parsed.rationale !== 'string' || !parsed.rationale.trim()) return null;
     return {
-      tier: parsed.tier as SessionOutcomePayload['tier'],
+      tier: parsed.tier,
       rationale: parsed.rationale.trim().slice(0, 300),
     };
   } catch {

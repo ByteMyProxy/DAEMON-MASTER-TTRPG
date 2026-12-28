@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import { useCampaignStore } from './campaignStore';
 import { useSessionStore } from './sessionStore';
+import type { IpPlaystyle, IpStep } from '@shared/rules/ipAward';
 import { isOtherCampaign, onCampaignChange } from './activeCampaign';
 
 function fetchMomentsIfReady() {
@@ -21,8 +22,8 @@ function fetchBeatsIfReady() {
 }
 
 export interface IpMomentEntry {
-  playstyle: 'warrior' | 'socializer' | 'explorer' | 'roleplayer';
-  tier: 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80;
+  playstyle: IpPlaystyle;
+  tier: IpStep;
   note: string;
   created_at: string;
 }
@@ -61,6 +62,8 @@ interface PlayerIpStore {
   moments: IpMomentEntry[];
   history: IpHistoryEntry[];
   lifetimeEarned: number;
+  /** Sessions that have their award (#628). */
+  awardedSessions: string[];
   sessionOutcome: SessionOutcome | null;
   beats: SessionBeatEntry[];
   addMoment: (m: IpMomentEntry) => void;
@@ -76,6 +79,7 @@ export const usePlayerIpStore = create<PlayerIpStore>((set) => ({
   moments: [],
   history: [],
   lifetimeEarned: 0,
+  awardedSessions: [],
   sessionOutcome: null,
   beats: [],
 
@@ -96,10 +100,10 @@ export const usePlayerIpStore = create<PlayerIpStore>((set) => ({
 
   fetchHistory: async (campaignId) => {
     try {
-      const data = await apiClient.get<{ history: IpHistoryEntry[]; lifetimeEarned: number }>(
+      const data = await apiClient.get<{ history: IpHistoryEntry[]; lifetimeEarned: number; awardedSessions?: string[] }>(
         `/api/campaigns/${campaignId}/ip/history`
       );
-      if (!isOtherCampaign(campaignId)) set({ history: data.history, lifetimeEarned: data.lifetimeEarned });
+      if (!isOtherCampaign(campaignId)) set({ history: data.history, lifetimeEarned: data.lifetimeEarned, awardedSessions: data.awardedSessions ?? [] });
     } catch {
       // non-fatal
     }
@@ -116,7 +120,7 @@ export const usePlayerIpStore = create<PlayerIpStore>((set) => ({
     }
   },
 
-  clear: () => set({ moments: [], history: [], lifetimeEarned: 0, sessionOutcome: null, beats: [] }),
+  clear: () => set({ moments: [], history: [], lifetimeEarned: 0, awardedSessions: [], sessionOutcome: null, beats: [] }),
 }));
 
 // #742: nothing of the old campaign stays, its suggested outcome above all.

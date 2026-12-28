@@ -1,13 +1,13 @@
 import { useState, useMemo, useEffect } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { apiClient } from '@/lib/api';
-import { usePlayerIpStore, type IpMomentEntry } from '@/state/playerIpStore';
+import { usePlayerIpStore } from '@/state/playerIpStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
+import { IP_AWARD_ERRORS, IP_PLAYSTYLES, IP_STEPS, MAX_AWARD_PLAYSTYLES, type IpPlaystyle } from '@shared/rules/ipAward';
 import { characterChanged } from '@/lib/campaignCharacter';
 
-const TIERS = [10, 20, 30, 40, 50, 60, 70, 80] as const;
 const SESSION_TIER_LABELS: Record<number, string> = {
   10: 'Attempted — engaged but objective not met',
   20: 'Partial — meaningful progress, incomplete',
@@ -18,8 +18,7 @@ const SESSION_TIER_LABELS: Record<number, string> = {
   70: 'Legendary — truly defining session',
   80: 'Incredible — once-in-a-campaign moment',
 };
-const PLAYSTYLES: IpMomentEntry['playstyle'][] = ['warrior', 'socializer', 'explorer', 'roleplayer'];
-const PLAYSTYLE_LABEL: Record<IpMomentEntry['playstyle'], string> = {
+const PLAYSTYLE_LABEL: Record<IpPlaystyle, string> = {
   warrior: 'Warrior', socializer: 'Socializer', explorer: 'Explorer', roleplayer: 'Roleplayer',
 };
 const TIER_CRITERIA: Record<number, string> = {
@@ -38,6 +37,7 @@ const EARN_TABLE: Array<{ playstyle: string; tiers: Record<number, string> }> = 
   { playstyle: 'Socializer', tiers: { 10: 'Tried to persuade', 20: 'Persuaded someone', 30: 'Regularly charmed/bargained', 40: 'Unusual social solution', 50: 'Masterful manipulation', 60: 'Key social breakthrough', 70: 'United the group', 80: 'Changed the world with words' } },
   { playstyle: 'Explorer', tiers: { 10: 'Investigated something', 20: 'Found useful info', 30: 'Consistently uncovered leads', 40: 'Surprising discovery', 50: 'Clever deduction', 60: 'Game-changing intel', 70: 'Critical path revealed', 80: 'Uncovered deep truth' } },
   { playstyle: 'Roleplayer', tiers: { 10: 'Stayed in character', 20: 'Made a character-driven choice', 30: 'Consistently roleplayed', 40: 'Strong emotional moment', 50: 'Memorable scene', 60: 'Deep character development', 70: 'Inspired the whole table', 80: 'Unforgettable performance' } },
+  { playstyle: 'Group', tiers: Object.fromEntries(IP_STEPS.map((t) => [t, SESSION_TIER_LABELS[t].split(' — ')[0]])) },
 ];
 
 interface Props {
@@ -51,9 +51,11 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
   const currentSession = useSessionStore((s) => s.currentSession);
 
+  const awarded = usePlayerIpStore((s) => currentSession != null && s.awardedSessions.includes(currentSession.id));
+
   // Compute max tier per playstyle from session moments
   const maxTiers = useMemo(() => {
-    const result: Partial<Record<IpMomentEntry['playstyle'], number>> = {};
+    const result: Partial<Record<IpPlaystyle, number>> = {};
     for (const m of moments) {
       const cur = result[m.playstyle] ?? 0;
       if (m.tier > cur) result[m.playstyle] = m.tier;
@@ -63,24 +65,26 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
 
   // Sort playstyles by max tier desc; pre-check top 2
   const sorted = useMemo(() =>
-    [...PLAYSTYLES].sort((a, b) => (maxTiers[b] ?? 0) - (maxTiers[a] ?? 0)),
+    [...IP_PLAYSTYLES].sort((a, b) => (maxTiers[b] ?? 0) - (maxTiers[a] ?? 0)),
     [maxTiers]
   );
 
-  const [checked, setChecked] = useState<Record<IpMomentEntry['playstyle'], boolean>>({
+  const [checked, setChecked] = useState<Record<IpPlaystyle, boolean>>({
     warrior: false, socializer: false, explorer: false, roleplayer: false,
   });
 
   // Re-initialize state each time the panel opens (moments may have loaded after first mount)
   useEffect(() => {
     if (!isOpen) return;
-    const init: Record<IpMomentEntry['playstyle'], boolean> = {
+    const init: Record<IpPlaystyle, boolean> = {
       warrior: false, socializer: false, explorer: false, roleplayer: false,
     };
-    sorted.slice(0, 2).forEach((ps) => { if (maxTiers[ps]) init[ps] = true; });
+    sorted.slice(0, MAX_AWARD_PLAYSTYLES).forEach((ps) => { if (maxTiers[ps]) init[ps] = true; });
     setChecked(init);
+    setError(null); // what was refused then is not about this session
     // Pre-fill session outcome tier from GM suggestion if available
     setGroupTier(sessionOutcome?.tier ?? 0);
+    if (campaignId) void usePlayerIpStore.getState().fetchHistory(campaignId); // whether this session is awarded
   }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [groupTier, setGroupTier] = useState<number>(0);
@@ -89,7 +93,8 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const totalIp = PLAYSTYLES.reduce((sum, ps) => sum + (checked[ps] ? (maxTiers[ps] ?? 0) : 0), 0) + groupTier;
+  const full = IP_PLAYSTYLES.filter((ps) => checked[ps]).length >= MAX_AWARD_PLAYSTYLES;
+  const totalIp = IP_PLAYSTYLES.reduce((sum, ps) => sum + (checked[ps] ? (maxTiers[ps] ?? 0) : 0), 0) + groupTier;
 
   async function handleAward() {
     if (!campaignId || !currentSession) return;
@@ -102,7 +107,7 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
         group_ip: groupTier || undefined,
         notes: notes || undefined,
       };
-      PLAYSTYLES.forEach((ps) => {
+      IP_PLAYSTYLES.forEach((ps) => {
         if (checked[ps] && maxTiers[ps]) body[`${ps}_ip`] = maxTiers[ps];
       });
       await apiClient.post(`/api/campaigns/${campaignId}/ip/award`, body);
@@ -114,6 +119,7 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to award IP');
+      await usePlayerIpStore.getState().fetchHistory(campaignId);
     } finally {
       setSubmitting(false);
     }
@@ -132,17 +138,19 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
         <div className="p-4 flex flex-col gap-4">
           {/* Playstyle rows */}
           <div className="flex flex-col gap-2">
-            <div className="text-xs text-text-muted uppercase tracking-wider mb-1">Playstyle Awards</div>
+            <div className="text-xs text-text-muted uppercase tracking-wider mb-1">Playstyle Awards (top two count)</div>
             {sorted.map((ps) => {
               const tier = maxTiers[ps];
+              const off = !checked[ps] && (full || !tier);
               return (
-                <label key={ps} className={`flex items-center justify-between gap-3 px-3 py-2 rounded border cursor-pointer transition-colors ${
+                <label key={ps} className={`flex items-center justify-between gap-3 px-3 py-2 rounded border transition-colors ${off ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} ${
                   checked[ps] ? 'border-neon-cyan/40 bg-neon-cyan/5' : 'border-white/10 bg-white/2'
                 }`}>
                   <div className="flex items-center gap-2">
                     <input
                       type="checkbox"
                       checked={checked[ps]}
+                      disabled={off}
                       onChange={(e) => setChecked((c) => ({ ...c, [ps]: e.target.checked }))}
                       className="accent-neon-cyan"
                     />
@@ -178,7 +186,7 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
               </div>
             )}
             <div className="flex flex-wrap gap-1">
-              {TIERS.map((t) => (
+              {IP_STEPS.map((t) => (
                 <button
                   key={t}
                   onClick={() => setGroupTier((cur) => cur === t ? 0 : t)}
@@ -221,11 +229,13 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
             <span className="text-xl font-bold font-mono text-neon-green">{totalIp}</span>
           </div>
 
-          {error && <p className="text-xs text-red-400">{error}</p>}
+          {awarded
+            ? <p className="text-xs text-text-muted" role="status">{IP_AWARD_ERRORS.AWARDED}</p>
+            : error && <p className="text-xs text-red-400" role="alert">{error}</p>}
 
           <button
             onClick={() => void handleAward()}
-            disabled={submitting || totalIp === 0 || !currentSession}
+            disabled={submitting || awarded || totalIp === 0 || !currentSession}
             className="w-full py-2 text-sm font-mono uppercase tracking-wider rounded border border-neon-cyan text-neon-cyan hover:bg-neon-cyan/10 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
           >
             {submitting ? 'Awarding...' : `Award ${totalIp} IP`}
@@ -246,7 +256,7 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
                   <thead>
                     <tr className="border-b border-white/10">
                       <th className="text-left px-2 py-1 text-text-muted">Playstyle</th>
-                      {TIERS.map((t) => (
+                      {IP_STEPS.map((t) => (
                         <th key={t} className="px-2 py-1 text-text-muted text-center">{t}</th>
                       ))}
                     </tr>
@@ -255,7 +265,7 @@ export function IpAwardPanel({ isOpen, onClose }: Props) {
                     {EARN_TABLE.map((row) => (
                       <tr key={row.playstyle} className="border-b border-white/5">
                         <td className="px-2 py-1 text-text">{row.playstyle}</td>
-                        {TIERS.map((t) => (
+                        {IP_STEPS.map((t) => (
                           <td key={t} className="px-2 py-1 text-text-muted text-center">{row.tiers[t] ?? ''}</td>
                         ))}
                       </tr>

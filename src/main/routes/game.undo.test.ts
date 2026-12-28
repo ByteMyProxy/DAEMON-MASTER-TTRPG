@@ -10,6 +10,7 @@ import { getDataDir } from '../utils/dataDir.js';
 import { aside, isUnderWay, oneOperation, streamOf } from '../utils/turnDice.js';
 import { SYNTHETIC_CORE, SYN_WEAPON_PISTOL, atDv, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { TURN_ERRORS } from '../../shared/combat/combatants.js';
+import { IP_AWARD_ERRORS } from '../../shared/rules/ipAward.js';
 import { UNDO_ERRORS } from '../../shared/combat/undo.js';
 import type { EncounterView } from '../../shared/types/combat.js';
 import type { WorldState } from '../../shared/types/session.js';
@@ -43,7 +44,7 @@ async function scene(first = 'V') {
   const begin = async () => { ok(await post(`${url}/initiative`, {})); await turnOf(first); };
   await begin();
   const undo = async (more: object = {}) => { const v = await view(); return post(`${url}/undo`, { expected_active_id: v.active_combatant_id, expected_version: v.turn_version, session_id: session, ...more }); };
-  const world = async (): Promise<WorldState> => campaignManager.loadWorldState(id);
+  const world = async (): Promise<WorldState> => JSON.parse(readFileSync(path.join(getDataDir(), 'campaigns', id, 'world-state.json'), 'utf8'));
   const worldFile = path.join(getDataDir(), 'campaigns', id, 'world-state.json');
   const hit = async (more: object = {}) => post('/api/game/attack', { campaign_id: id, encounter_id: (await view()).id, attacker_id: (await who('V')).id, target_id: (await who('Ganger')).id, attack_kind: 'brawling', in_reach: true, ...more });
   return { id, character, session, url, view, who, next, turnOf, undo, world, worldFile, hit };
@@ -86,6 +87,19 @@ describe('undo of the player\'s Turn', () => {
     expect((await s.who('V')).grapple).toEqual(grab.won ? expect.anything() : null);
     ok(await s.undo());
     expect((await s.who('V')).grapple).toBeNull();
+  });
+
+  it('takes an I.P. award back whole, so the session can be awarded again (#628)', async () => {
+    const s = await scene();
+    const award = () => post(`/api/campaigns/${s.id}/ip/award`, { session_id: s.session, warrior_ip: 40, total_ip: 40 });
+    const ip = async () => [(JSON.parse((raw().prepare('SELECT data FROM characters WHERE id = ?').get(s.character) as { data: string }).data) as { ip?: number }).ip ?? 0, (await s.world()).character?.ip ?? 0];
+    ok(await award(), 204);
+    refused(await award(), IP_AWARD_ERRORS.AWARDED);
+    expect(await ip()).toEqual([40, 40]);
+    ok(await s.undo());
+    expect(await ip()).toEqual([0, 0]);
+    ok(await award(), 204);
+    expect(await ip()).toEqual([40, 40]);
   });
 
   it('cannot shift the dice with free rolls, and gives those back too', async () => {
