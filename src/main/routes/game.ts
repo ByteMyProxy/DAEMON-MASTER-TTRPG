@@ -3,6 +3,7 @@ import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
 import { INTERFACE_ABILITIES } from '../../shared/netrunning/programEffects.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ConflictError, ValidationError, NotFoundError } from '../../shared/errors.js';
+import type { WayIn } from '../../shared/rules/nightMarket.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { validateRequestModifiers, resolveSituational, ModifierError, MODIFIER_ERRORS } from '../../shared/dice/modifiers.js';
@@ -29,7 +30,7 @@ import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
 import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
-import { formatInventoryValidationErrors, validateHarvest } from '../../shared/schemas/inventory.js';
+import { formatInventoryValidationErrors, validateHarvest, validateMarketEntry } from '../../shared/schemas/inventory.js';
 import { CLOCK_ERRORS, dateOf, isGameDate } from '../../shared/rules/calendar.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 
@@ -903,20 +904,25 @@ router.put('/date', async (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
-// GET /night-market/:campaignId - The open Night Market (#620), or null
+// GET /night-market/:campaignId - The open Night Market (#620) or null, and the ways into another one (#121)
 router.get('/night-market/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    res.json({ market: await (req as ServiceRequest).services.nightMarketService.get(validateCampaignId(req.params.campaignId)) });
+    res.json(await (req as ServiceRequest).services.nightMarketService.read(validateCampaignId(req.params.campaignId)));
   } catch (error) {
     next(error);
   }
 });
 
-// POST /night-market - Rolls what a Night Market has and opens it (#620)
+// POST /night-market - The character enters the Night Market of the GM's newest message (#121): `by` a Fixer contact or an
+// invitation (`id`), or the password. The server rolls what it has.
 router.post('/night-market', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const campaignId = validateCampaignId((req.body as Record<string, unknown>).campaign_id);
-    res.status(201).json({ market: await (req as ServiceRequest).services.nightMarketService.open(campaignId) });
+    if (!validateMarketEntry(req.body)) throw new ValidationError(formatInventoryValidationErrors(validateMarketEntry.errors));
+    const { campaign_id, message_id, by, id } = req.body as { campaign_id: string; message_id: string; by: WayIn; id?: string };
+    const campaignId = validateCampaignId(campaign_id);
+    const svc = (req as ServiceRequest).services;
+    assertByPlayer(svc, campaignId);
+    res.status(201).json({ market: await svc.nightMarketService.enter(campaignId, validateUuidField(message_id, 'message_id'), { by, id }) });
   } catch (error) {
     next(error);
   }

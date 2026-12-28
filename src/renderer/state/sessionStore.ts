@@ -57,6 +57,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           if (err instanceof ApiError && err.status === 404) {
             // No active session — auto-create one transparently
             session = await apiClient.post<Session>('/api/sessions/start', { campaign_id: campaignId });
+            nightMarketChanged();
             if (!isOtherCampaign(campaignId)) set({ currentSession: session, resumedFromDate: null });
             return;
           }
@@ -87,6 +88,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       const session = await apiClient.post<Session>('/api/sessions/start', { campaign_id: campaignId });
       if (!isOtherCampaign(campaignId)) set({ currentSession: session });
+      nightMarketChanged(); // #121: a Night Market ends with the game session
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to start session' });
       throw err;
@@ -101,6 +103,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         end_reason: endReason,
       });
       if (get().currentSession?.id === sessionId) set({ currentSession: null });
+      nightMarketChanged();
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to end session' });
       throw err;

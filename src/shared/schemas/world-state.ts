@@ -1,7 +1,7 @@
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
 import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
-import { MARKET_ENTRY_ITEMS_MAX, MARKET_GOODS } from '../rules/nightMarket.js';
+import { MARKET_ENTRY_ITEMS_MAX, MARKET_GOODS, MARKET_OFFER_LIMITS } from '../rules/nightMarket.js';
 import { ECONOMY_LIMITS } from '../data/catalogGuards.js';
 import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
 import { THERAPY_BY } from '../rules/therapy.js';
@@ -215,12 +215,21 @@ export const WorldStateSchema = {
       },
       additionalProperties: false
     },
+    night_market_done: { // #121
+      type: 'object' as const,
+      required: ['message_id', 'at'] as const,
+      properties: { message_id: { type: 'string' as const, maxLength: 40 }, at: { type: 'string' as const, maxLength: 40 } },
+      additionalProperties: false,
+    },
     night_market: { // #620
       type: 'object' as const,
-      required: ['id', 'opened_at', 'shelves'] as const,
+      required: ['id', 'opened_at', 'host', 'place', 'hours_left', 'shelves'] as const,
       properties: {
         id: { type: 'string' as const, maxLength: 40 },
         opened_at: { type: 'string' as const, maxLength: 40 },
+        host: { type: 'string' as const, maxLength: 200 },
+        place: { type: 'string' as const, maxLength: 200 },
+        hours_left: { type: 'integer' as const, minimum: 1, maximum: MARKET_OFFER_LIMITS.hours },
         shelves: {
           type: 'array' as const,
           maxItems: MARKET_GOODS,

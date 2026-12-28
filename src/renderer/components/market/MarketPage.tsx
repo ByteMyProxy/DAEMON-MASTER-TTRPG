@@ -10,7 +10,7 @@ import { CartPanel } from './CartPanel';
 import { wishlistCartLine } from './marketCatalog';
 import { MarketRuleContext, atNightMarket, fixerText, onTheStreet, useMarketAccess } from './marketAccess';
 import { NightMarketShelves } from './NightMarketShelves';
-import { useNightMarket } from '@/lib/nightMarket';
+import { useMarketDoor } from '@/lib/nightMarket';
 import { stockOf } from '@shared/rules/nightMarket';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -30,9 +30,13 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
 
   const { fixers, fixer, access, choose } = useMarketAccess(character, campaignId);
   // #620: while a Night Market is open the player goes to either of the two
-  const market = useNightMarket(campaignId);
-  const [atNight, setAtNight] = useState<string | null>(null); // the id of the market the player went to
+  const door = useMarketDoor(campaignId);
+  const market = door?.market ?? null;
+  const [atNight, setAtNight] = useState<string | null>(null); // the id of the market the player went to, '' when there was none
+  // Another market is another place to go to
+  useEffect(() => { if (market) setAtNight((at) => (at === '' || at === market.id ? market.id : null)); }, [market]);
   const night = market !== null && atNight === market.id;
+  const noMarket = door !== null && market === null && atNight !== null;
   const stock = useMemo(() => (market ? stockOf(market) : new Set<string>()), [market]);
   const rule = useMemo(() => (night ? atNightMarket(stock) : onTheStreet(access)), [night, stock, access]);
 
@@ -53,7 +57,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
           className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#00f0ff]"
           style={{ fontFamily: "'Rajdhani', sans-serif" }}
         >
-          {night ? 'Night Market' : 'Street Market'}
+          {night || noMarket ? 'Night Market' : 'Street Market'}
         </span>
         {balance !== null && (
           <span
@@ -71,16 +75,22 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
         )}
       </div>
 
-      {market !== null && (
+      {campaignId !== undefined && (
         <div className="flex gap-2 px-1" role="group" aria-label="Where to buy">
-          <Button size="sm" variant={night ? 'outline' : 'default'} aria-pressed={!night} onClick={() => setAtNight(null)}>Street Market</Button>
-          <Button size="sm" variant={night ? 'default' : 'outline'} aria-pressed={night} onClick={() => setAtNight(market.id)}>Night Market</Button>
+          <Button size="sm" variant={night || noMarket ? 'outline' : 'default'} aria-pressed={!night && !noMarket} onClick={() => setAtNight(null)}>Street Market</Button>
+          <Button size="sm" variant={night || noMarket ? 'default' : 'outline'} aria-pressed={night || noMarket} onClick={() => setAtNight(market?.id ?? '')}>Night Market</Button>
         </div>
       )}
       {night && <NightMarketShelves market={market} />}
+      {noMarket && (
+        <div className="border border-border bg-surface p-4 space-y-2 text-sm text-text-muted">
+          <p className="text-text">No Night Market tonight.</p>
+          <p>They spring up without warning and are gone within hours. Ask a Fixer in the GM chat, or ask around. A friendly Fixer, an invitation or the password gets you in. What is on your wishlist is more likely to turn up there.</p>
+        </div>
+      )}
 
       {/* #619: without a Fixer the street has items up to Premium only (Core PDF p.386) */}
-      {!night && <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-text-muted">
+      {!night && !noMarket && <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-text-muted">
         {fixers.length > 0 && (
           <label className="flex items-center gap-2">
             Buying through
@@ -97,7 +107,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
         <span>Items up to {access.limit.replace('_', ' ')}. {access.limit !== 'super_luxury' && `${access.beyond}.`}</span>
       </div>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      {!noMarket && <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Left: Catalog + Inventory tabs */}
         <div className="lg:col-span-2">
           <Tabs value={tab} onValueChange={(v) => { if (v === 'shop' || v === 'wishlist' || v === 'ledger') setTab(v); }}>
@@ -134,7 +144,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
         <div className="lg:col-span-1">
           <CartPanel characterId={characterId} npcId={fixer?.id} nightMarket={night} />
         </div>
-      </div>
+      </div>}
     </div>
     </MarketRuleContext.Provider>
   );

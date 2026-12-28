@@ -1,5 +1,5 @@
 import type { HarvestRecord } from '../rules/harvest.js';
-import type { NightMarket } from '../rules/nightMarket.js';
+import type { MarketDone, NightMarket } from '../rules/nightMarket.js';
 import type { SculptDone } from '../rules/bodysculpt.js';
 import type { TherapyDone } from '../rules/therapy.js';
 import type { TraumaDone } from '../rules/trauma.js';
@@ -151,6 +151,8 @@ export interface WorldState {
   harvest?: HarvestRecord;
   /** The open Night Market (#620). */
   night_market?: NightMarket;
+  /** #121: the message whose Night Market was entered last. */
+  night_market_done?: MarketDone;
   /** #581: the Defenses in play. They stand in the building, so they outlive a run. */
   defenses?: DefenseState[];
   cyberdeck_loadout?: CyberdeckLoadout[];

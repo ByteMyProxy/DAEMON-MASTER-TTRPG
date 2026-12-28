@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { SYN_ECONOMY } from '../data/__fixtures__/syntheticCatalog.js';
 import type { EconomyRow } from '../types/gamedata.js';
-import { choicesFor, nightMarketForGM, rollShelves, stockOf, type StockCatalog } from './nightMarket.js';
+import { choicesFor, marketPast, nightMarketForGM, readMarketOffer, rollShelves, withoutMarketOffers, stockOf, type StockCatalog } from './nightMarket.js';
 
 const row = (name: string, cost: number, over: object = {}) => ({ name, cost, ...over });
 const CATALOG = {
@@ -56,7 +56,7 @@ describe('rollShelves', () => {
       ['[EXAMPLE] Books', 2, 2, [[1, ['gear:lamp']], [100, []]]], ['[EXAMPLE] Hats', 5, 1, [[50, []]]],
     ]);
     expect(stockOf({ shelves })).toEqual(new Set(['gear:lamp']));
-    expect(nightMarketForGM({ id: 'x', opened_at: '', shelves })[0]).toEqual({ goods: '[EXAMPLE] Books', note: '[EXAMPLE] About books.', for_sale: ['Lamp'], gm_sells: ['[EXAMPLE] Books 20 35eb (Costly)'] });
+    expect(nightMarketForGM({ id: 'x', opened_at: '', host: 'h', place: 'p', hours_left: 3, shelves })).toMatchObject({ host: 'h', place: 'p', hours_left: 3, goods: [{ goods: '[EXAMPLE] Books', note: '[EXAMPLE] About books.', for_sale: ['Lamp'], gm_sells: ['[EXAMPLE] Books 20 35eb (Costly)'] }, {}] });
   });
 
   it('a cyberware option brings what it is installed in', () => {
@@ -86,5 +86,21 @@ describe('rollShelves', () => {
     expect(rollShelves(SYN_ECONOMY.filter((r) => r.kind !== 'market-type' || r.roll !== 6), CATALOG, () => 1)).toBeNull();
     expect(rollShelves(SYN_ECONOMY.filter((r) => r.kind !== 'market-stock' || r.goods !== '[EXAMPLE] Hats'), CATALOG, () => 1)).toBeNull();
     expect(rollShelves(SYN_ECONOMY, CATALOG, () => 1)).toBeNull();
+  });
+});
+
+describe('the GM\'s offer (#121)', () => {
+  const fence = (o: object) => `[EXAMPLE] Fog.\n<!--NIGHT_MARKET\n${JSON.stringify(o)}\nNIGHT_MARKET-->`;
+  const offer = { host: 'Rook', place: 'Old pier', hours: 6 };
+  it('is read whole or not at all, and only a true password counts', () => {
+    expect(readMarketOffer(fence({ ...offer, host: ' Ro\u200bok\n ', password: 'yes', more: 1 }))).toEqual(offer);
+    expect(readMarketOffer(fence({ ...offer, password: true }))).toEqual({ ...offer, password: true });
+    for (const bad of [{ hours: 0 }, { hours: 73 }, { hours: 1.5 }, { hours: '6' }, { host: '' }, { host: '<b>' }, { place: 'x'.repeat(101) }, { place: undefined }]) expect(readMarketOffer(fence({ ...offer, ...bad })), JSON.stringify(bad)).toBeNull();
+    expect(withoutMarketOffers(fence(offer))).toBe('[EXAMPLE] Fog.');
+  });
+  it('is behind the character once its market, or a later one, was entered', () => {
+    const done = { message_id: 'm2', at: '2026-01-01T00:00:05Z' };
+    expect([['m2', 9], ['m1', 4], ['m3', 6]].map(([id, s]) => marketPast(done, { id: id as string, created_at: `2026-01-01T00:00:0${s}Z` }))).toEqual([true, true, false]);
+    expect(marketPast(undefined, { id: 'm1', created_at: '2026-01-01T00:00:00Z' })).toBe(false);
   });
 });

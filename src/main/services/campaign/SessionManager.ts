@@ -164,6 +164,9 @@ export class SessionManager {
   private dataDir: string;
   private llmClient?: LLMClient;
 
+  /** What ends with a game session (#121); must not reject. */
+  onGameOver?: (campaignId: string) => Promise<void>;
+
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
@@ -224,8 +227,10 @@ export class SessionManager {
       INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    let fresh = false;
     this.db.getDatabase().transaction(() => {
-      if (!this.continuesGame(campaignId, Date.parse(session.started_at))) this.refillLuck(campaignId);
+      fresh = !this.continuesGame(campaignId, Date.parse(session.started_at));
+      if (fresh) this.refillLuck(campaignId);
       stmt.run(session.id, session.campaign_id, session.started_at, session.ended_at, session.summary, null, null, 0, null);
     })();
 
@@ -234,6 +239,7 @@ export class SessionManager {
     );
     updateStmt.run(session.started_at, campaignId);
 
+    if (fresh) await this.onGameOver?.(campaignId);
     // Every reader overlays the row, so a failed mirror only leaves a stale copy in the file.
     await this.campaignManager.mirrorCharacterSheet(campaignId)
       .catch(() => console.error('[session] world-state character mirror failed'));
@@ -264,6 +270,7 @@ export class SessionManager {
       this.db.getDatabase().prepare(
         'UPDATE campaigns SET session_count = session_count + 1 WHERE id = ?'
       ).run(session.campaign_id);
+      await this.onGameOver?.(session.campaign_id);
     }
 
     // Fire non-blocking final auto-name on session end using summary

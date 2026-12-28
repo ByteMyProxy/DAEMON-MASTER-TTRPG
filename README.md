@@ -251,7 +251,7 @@ The core play loop is implemented: GM chat with RAG, characters, combat, netrunn
 - **GM chat retrieval**: a model-driven `rag_search` tool for the Claude CLI ([#247](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/247)), with the experiment in [#245](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/245) and a tool-surface security audit in [#246](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/246)
 - **RAG accuracy**: pipeline improvements for rule retrieval ([#67](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/67)), Docling retry and circuit breaker ([#89](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/89))
 - **Inventory, cyberware and market UX** overhaul ([#196](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/196))
-- **Night Market**: timed events ([#121](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/121)) and barter flow ([#122](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/122))
+- **Night Market**: barter flow ([#122](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/122))
 - **Frontend suite**: mission board, world knowledge panel, agent dashboard ([#16](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/16), [#117](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/117))
 
 ## Contributing and Project Docs
