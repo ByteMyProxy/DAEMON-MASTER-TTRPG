@@ -198,7 +198,7 @@ describe('getGMContext map legend (#339)', () => {
 
   it('adds the fixed map_legend sentence to the ChatService system prompt', async () => {
     const chat = new ChatService(db, {} as LLMClient, service, {} as SessionManager);
-    const prompt = await chat.buildSystemPrompt([], {}, '<world_context query="x"></world_context>', '{}');
+    const prompt = await chat.buildSystemPrompt([], {}, '<world_context query="x"></world_context>', '{}', '');
     expect(prompt).toContain('A <map_legend> inside a <chunk> lists numbered locations on that map: name, book page, '
       + 'area of the map and the nearest map label; use it to say where a location is on the map.');
   });

@@ -154,7 +154,7 @@ export class ChatService {
     gmContextSlice: Record<string, Record<string, unknown>>,
     ragContextXml: string,
     worldStateJson: string,
-    table = '',
+    table: string,
   ): Promise<string> {
     const persona = await this.getPersona();
 
