@@ -263,7 +263,7 @@ describe('getGMContext map references (#50 Phase 4)', () => {
 describe('ChatService system prompt map line (#50 Phase 4)', () => {
   it('tells the GM to cite a chunk map attribute as [map: <value>]', async () => {
     const chat = new ChatService(db, {} as LLMClient, service, {} as SessionManager);
-    const prompt = await chat.buildSystemPrompt([], {}, '<world_context query="x"></world_context>', '{}');
+    const prompt = await chat.buildSystemPrompt([], {}, '<world_context query="x"></world_context>', '{}', '');
     expect(prompt).toContain('map');
     expect(prompt).toContain('[map: ');
   });

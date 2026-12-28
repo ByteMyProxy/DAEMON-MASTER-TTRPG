@@ -70,7 +70,7 @@ describe('the card in the Session Hub', () => {
     await show(createElement(Hub));
     await click('Edit');
     await type('New veil', 'x');
-    api.patch.mockRejectedValueOnce(new Error('offline'));
+    api.patch.mockRejectedValueOnce(new ApiError(429, 'Rate limited'));
     await click('Save');
     expect(host.querySelector('[role="alert"]')!.textContent).toContain('Not saved');
     expect(field('New veil').value).toBe('x');
@@ -81,9 +81,46 @@ describe('the card in the Session Hub', () => {
     expect(host.textContent).toContain('[EXAMPLE] spiders');
   });
 
+  it('a save without an answer stays uncertain, also after Cancel, until that list is saved for certain', async () => {
+    await show(createElement(Hub));
+    await click('Edit');
+    await click('Remove line 1');
+    api.patch.mockRejectedValueOnce(new Error('offline'));
+    await click('Save');
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('not certain');
+    api.patch.mockRejectedValueOnce(new ApiError(429, 'Rate limited')); // says nothing about the first try
+    await click('Save');
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('not certain');
+    api.get.mockRejectedValue(new Error('offline'));
+    await click('Cancel');
+    expect(api.get).toHaveBeenCalled(); // what the server has after all
+    await click('Edit');
+    api.patch.mockResolvedValue(campaign);
+    await click('Save');
+    expect(api.patch).toHaveBeenLastCalledWith('/api/campaigns/a', { lines: campaign.lines });
+    api.patch.mockClear();
+    await click('Edit');
+    await click('Save');
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('sends only the list that was changed, and nothing when none was', async () => {
+    await show(createElement(Hub));
+    await click('Edit');
+    await click('Save');
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(host.querySelector('input')).toBeNull();
+    await click('Edit');
+    await type('New veil', '[EXAMPLE] surgery');
+    api.patch.mockResolvedValue({ ...campaign, veils: ['[EXAMPLE] surgery'] });
+    await click('Save');
+    expect(api.patch).toHaveBeenCalledWith('/api/campaigns/a', { veils: ['[EXAMPLE] surgery'] });
+  });
+
   it('an answer for a campaign the player has left changes nothing, and no draft moves along', async () => {
     await show(createElement(Hub));
     await click('Edit');
+    await type('New veil', 'x');
     let answer!: (c: unknown) => void;
     api.patch.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
     await click('Save');

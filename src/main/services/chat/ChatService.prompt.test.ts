@@ -4,7 +4,7 @@ import { systemPromptArgs } from '../llm/LLMClient.js';
 import { ChatService, HISTORY_MAX_BYTES } from './ChatService.js';
 
 const says = (i: number, content: string) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'player', content }) as never;
-const build = (history: never[]) => new ChatService(null as never).buildSystemPrompt(history, {}, '', '{}');
+const build = (history: never[]) => new ChatService(null as never).buildSystemPrompt(history, {}, '', '{}', '');
 
 describe('the history in the GM prompt', () => {
   it('drops the oldest messages of a session full of long ones, and keeps the newest', async () => {
