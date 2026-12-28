@@ -16,6 +16,7 @@ import { useChatStore } from '@/state/chatStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
+import { useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 import type { Campaign } from '@shared/types/campaign';
 import type { Session } from '@shared/types/session';
 
@@ -245,6 +246,27 @@ describe('ChatPanel GM days (#618)', () => {
     const writes = await run({ mode: 'success', gmText, browse: false, characters: { [A]: CHAR_A }, storeHolds: A });
     expect(writes).toEqual([`PATCH /api/inventory/${CHAR_A}/balance`, `PATCH /api/inventory/${CHAR_A}/balance`, 'POST /api/game/pass-time']);
   });
+
+  it('a snapshot restored in between drops the rest of the money and the days (#812)', async () => {
+    const { adjustBalance } = useInventoryStore.getState();
+    useInventoryStore.setState({ adjustBalance: async (...args) => { const done = await adjustBalance(...args); useRestoreRevisionStore.getState().bump(); return done; } });
+    const gmText = `[EXAMPLE] Payday.\n${fence({ state_mutations: [{ field: 'character.money', delta: 50 }, { field: 'character.money', delta: 7 }, { field: 'time.days', delta: 3 }] })}`;
+    const writes = await run({ mode: 'success', gmText, browse: false, characters: { [A]: CHAR_A }, storeHolds: A });
+    useInventoryStore.setState({ adjustBalance });
+    expect(writes).toEqual([`PATCH /api/inventory/${CHAR_A}/balance`]);
+  });
+
+  it.each([[false, 1], [true, 0]])('leaving the Corporation, with a snapshot restored while the character is read: %s', async (restored, times) => {
+    const read = vi.spyOn(Response.prototype, 'json').mockImplementation(async function (this: Response) {
+      const body = JSON.parse(await this.text()) as { campaign_character_id?: string };
+      if (restored && body.campaign_character_id) useRestoreRevisionStore.getState().bump();
+      return body;
+    });
+    const gmText = `[EXAMPLE] Fired.\n${fence({ state_mutations: [{ field: 'living.corporation', value: 'left' }] })}`;
+    const writes = await run({ mode: 'success', gmText, browse: false, characters: { [A]: CHAR_A }, storeHolds: A });
+    read.mockRestore();
+    expect(writes.filter((w) => w.endsWith('/corporation'))).toHaveLength(times);
+  });
 });
 
 describe('ChatPanel GM NPC mentions (epic #675 final review)', () => {
@@ -255,6 +277,8 @@ describe('ChatPanel GM NPC mentions (epic #675 final review)', () => {
     const first = await creates(A);
     expect(first).toHaveLength(1);
     expect(await creates(A)).toHaveLength(0);
+    expect(await creates(B)).toHaveLength(1);
+    useRestoreRevisionStore.getState().bump(); // a restored snapshot can be from before they were met (#812)
     expect(await creates(B)).toHaveLength(1);
   });
 });

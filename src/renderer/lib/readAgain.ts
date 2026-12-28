@@ -1,5 +1,4 @@
 import { characterChanged, timePassed } from '@/lib/campaignCharacter';
-import { luckChanged } from '@/lib/luckPool';
 import { nightMarketChanged } from '@/lib/nightMarket';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { useCampaignStore } from '@/state/campaignStore';
@@ -17,7 +16,6 @@ import { useSessionStore } from '@/state/sessionStore';
 
 /** Everything of the campaign that is on screen and that a Turn can change (#789). `session`: the one that is being played. */
 export async function readAgain(campaignId: string, session: string | undefined): Promise<void> {
-  luckChanged(campaignId);
   nightMarketChanged();
   useIntelRevisionStore.getState().bump();
   const net = useNetrunningStore.getState();
@@ -32,6 +30,7 @@ export async function readAgain(campaignId: string, session: string | undefined)
 
 /** #812: a restored snapshot can also change who is played, the sessions, the people, the journal and the fight itself. */
 export async function readRestored(campaignId: string): Promise<void> {
+  if (isOtherCampaign(campaignId)) return; // the campaign on screen has nothing to do with it
   const board = useCombatStore.getState();
   useRestoreRevisionStore.getState().bump(); // the server is done: whoever reads now reads the restored campaign
   useEnemyTurnStore.getState().startOver();

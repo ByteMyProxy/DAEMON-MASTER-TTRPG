@@ -5,7 +5,7 @@ import { currentLuck, roleLuckRoll } from '@shared/rules/luck';
 import { roleAbilityName } from '@shared/types/character';
 import type { RollRequestBlock } from '@shared/types/chat';
 
-/** After a roll that carried Luck (a refused or failed one too: the pool on screen may be old) and after a snapshot restore. */
+/** After a roll that carried Luck (a refused or failed one too: the pool on screen may be old). */
 export function luckChanged(campaignId: string): void {
   void characterChanged(campaignId);
 }

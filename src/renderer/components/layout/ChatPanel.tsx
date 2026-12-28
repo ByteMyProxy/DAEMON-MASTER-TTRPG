@@ -7,6 +7,7 @@ import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pe
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useCampaignStore } from '@/state/campaignStore';
+import { restoredSince, useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCharacterStore } from '@/state/characterStore';
@@ -479,10 +480,12 @@ let gmMoney: Promise<void> = Promise.resolve();
 /** Apply GM money deltas to the message campaign's own character (never the open sheet's); dropped when that campaign has none. Best-effort. */
 function applyGmMoney(campaignId: string, deltas: number[]): void {
   if (deltas.length === 0) return;
+  const restored = restoredSince();
   gmMoney = gmMoney.then(async () => {
     const { characterId } = await readCampaignCharacter(campaignId);
     if (!characterId) return;
     for (const delta of deltas) {
+      if (restored()) return;
       await useInventoryStore.getState().adjustBalance(characterId, delta, 'GM: mechanics update', 'gm_grant');
     }
   }).catch(() => { /* silent — GM mutations are best-effort */ });
@@ -491,7 +494,7 @@ function applyGmMoney(campaignId: string, deltas: number[]): void {
 // A3: NPC_MENTION fence — auto-create new NPCs so their names become clickable chips
 function autoCreateMentionedNpc(campaignId: string, mention: NpcMentionFencePayload): void {
   const wanted = mention.name.toLowerCase();
-  const key = `${campaignId}:${wanted}`;
+  const key = `${campaignId}:${wanted}:${useRestoreRevisionStore.getState().revision}`; // a restore can have taken them away again (#812)
   if (autoCreatedNpcMentions.has(key)) return;
   const alreadyInStore = useNpcStore.getState().npcs.some((n) => n.name.toLowerCase() === wanted);
   if (alreadyInStore) return;
@@ -743,9 +746,10 @@ export function ChatPanel() {
     mechanicsDispatcher.register('living', (mutations, campaignId) => {
       const value = mutations.filter((m) => m.field === 'living.corporation').at(-1)?.value;
       if (value !== 'left' && value !== 'joined') return;
+      const restored = restoredSince();
       void readCampaignCharacter(campaignId)
         .then(async ({ campaignCharacterId }) => {
-          if (!campaignCharacterId) return;
+          if (!campaignCharacterId || restored()) return;
           await apiClient.put(`/api/inventory/${encodeURIComponent(campaignCharacterId)}/corporation`, { member: value === 'joined' });
           await characterChanged(campaignId);
         })
@@ -756,8 +760,12 @@ export function ChatPanel() {
       const days = mutations.find((m) => m.field === 'time.days')?.delta;
       if (days === undefined || !Number.isInteger(days) || days < 1 || days > GM_DAYS_MAX) return;
       // The money of the same message first, wherever it stands in it
-      void Promise.resolve().then(() => gmMoney).then(() => apiClient.post('/api/game/pass-time', { campaign_id: campaignId, hours: days * 24 }))
-        .then(async () => { if (!isOtherCampaign(campaignId)) await timePassed(campaignId); await characterChanged(campaignId); })
+      const restored = restoredSince();
+      void Promise.resolve().then(() => gmMoney).then(async () => {
+        if (restored()) return;
+        await apiClient.post('/api/game/pass-time', { campaign_id: campaignId, hours: days * 24 });
+        if (!isOtherCampaign(campaignId)) await timePassed(campaignId); await characterChanged(campaignId);
+      })
         .catch(() => { /* best-effort: refused in a fight or a Netrun */ });
     });
     // reputation namespace: faction and heat changes; an award goes through awardReputation (#625)

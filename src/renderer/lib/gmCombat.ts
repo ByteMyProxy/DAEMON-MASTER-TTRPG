@@ -10,6 +10,7 @@ import type { AttackKind } from '@shared/combat/rules';
 import type { CombatResult, HealResult } from '@shared/types/combat';
 import { ApiError } from '@/lib/api';
 import { injuryNameText } from '@/lib/damageText';
+import { restoredSince } from '@/state/restoreRevisionStore';
 
 export const GM_COMBAT_ERRORS = {
   LOCATION: 'GM hit location must be head or body',
@@ -161,7 +162,9 @@ export type GmPost = (path: string, body: Record<string, unknown>) => Promise<un
  */
 export async function runGmCombat(campaignId: string, calls: GmCombatCall[], post: GmPost): Promise<GmCombatOutcome[]> {
   const out: GmCombatOutcome[] = [];
+  const restored = restoredSince();
   for (const call of calls) {
+    if (restored()) break;
     try {
       const res = await post(call.path, { campaign_id: campaignId, ...call.body, ...(call.path === '/api/game/damage' ? { source: 'gm' } : {}) }); // #787: refused while the app rolls that attack itself
       const tag = hpTag(res);

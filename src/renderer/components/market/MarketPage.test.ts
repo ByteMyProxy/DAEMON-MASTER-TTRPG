@@ -12,6 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { MarketPage } from './MarketPage';
 import { nightMarketChanged } from '@/lib/nightMarket';
+import { readAgain } from '@/lib/readAgain';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_ECONOMY } from '@shared/data/__fixtures__/syntheticCatalog';
 import { MARKET_ERRORS } from '@shared/rules/market';
@@ -19,7 +20,6 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { useCartStore } from '@/state/cartStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useNpcStore } from '@/state/npcStore';
-import { useSessionStore } from '@/state/sessionStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -89,7 +89,7 @@ describe('MarketPage', () => {
     expect(box.querySelector('section[aria-label="[EXAMPLE] Tools"]')).toBeNull();
     // A restored snapshot has the market of that moment
     market = null;
-    await act(async () => { await useSessionStore.getState().restoreSnapshot('s1', 'k1'); });
+    await act(async () => { await readAgain('k1', 's1'); });
     expect(place('Street Market').getAttribute('aria-pressed')).toBe('true');
     expect(row('Star Map').textContent).toContain('Not for sale');
     expect(buy().disabled).toBe(false);

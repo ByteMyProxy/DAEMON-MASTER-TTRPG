@@ -205,6 +205,11 @@ function sanitizeBeatChart(raw: string | null | undefined): string | null {
   }
 }
 
+/** A damaged file is no object; the parser's message can hold a piece of it and is not passed on. */
+function parsed(text: string): unknown {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
 export class SessionManager {
   private db: DatabaseService;
   private campaignManager: CampaignManager;
@@ -384,7 +389,12 @@ export class SessionManager {
       INSERT INTO snapshots (id, campaign_id, name, created_at, data_path)
       VALUES (?, ?, ?, ?, ?)
     `);
-    stmt.run(snapshot.id, snapshot.campaign_id, snapshot.name, snapshot.created_at, snapshot.data_path);
+    try {
+      stmt.run(snapshot.id, snapshot.campaign_id, snapshot.name, snapshot.created_at, snapshot.data_path);
+    } catch (error) {
+      await fs.rm(snapshotPath, { force: true }).catch(() => undefined); // no row, no file: the campaign was deleted meanwhile, for one
+      throw error;
+    }
 
     return snapshot;
   }
@@ -397,7 +407,7 @@ export class SessionManager {
       if (owner) overlayAuthoritativeCharacterFields(worldState.character, owner.data);
     }
 
-    // The active session; its chat is with all the others in `whole`
+    // The active session, for a reader that knows no `whole`; version 7 is read back from there
     const sessionRow = db.prepare(
       'SELECT * FROM sessions WHERE campaign_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1'
     ).get(campaignId) as Session | undefined;
@@ -515,13 +525,16 @@ export class SessionManager {
     const stat = statSync(snapshotPath, { throwIfNoEntry: false });
     if (!stat) throw new ValidationError('Snapshot data not found');
     if (stat.size > MAX_SNAPSHOT_SIZE_BYTES) throw new ValidationError('Snapshot file too large');
-    const rawData = JSON.parse(readFileSync(snapshotPath, 'utf8')) as unknown;
-    if (rawData === null) throw new ValidationError('Snapshot data not found');
+    const rawData = parsed(readFileSync(snapshotPath, 'utf8'));
+    if (typeof rawData !== 'object' || rawData === null) throw new ValidationError('Snapshot data not found');
 
     // V1 path — backward compat: a raw WorldState
-    if (!('snapshot_version' in (rawData as object))) {
+    if (!('snapshot_version' in rawData)) {
       settleReputation(rawData);
-      if (!validateWorldState(rawData)) throw new ValidationError(`Invalid snapshot: ${ajv.errorsText(validateWorldState.errors)}`);
+      if (!validateWorldState(rawData)) {
+        console.error('[session] snapshot world state invalid', ajv.errorsText(validateWorldState.errors));
+        throw new ValidationError('Invalid snapshot');
+      }
       return { world: rawData as WorldState };
     }
     if (!validateSnapshotEnvelope(rawData)) {
@@ -750,7 +763,7 @@ export class SessionManager {
       // The inventory says whose snapshot it is; another character keeps their I.P., and then its history as well.
       // Before version 4 the sheet's I.P. was not read from the character row (#292), so it may be out of date and is left alone too.
       const known = !!envelope.inventory && envelope.snapshot_version >= 4;
-      progressBack = (restoreCharacterSheet(db, owner, envelope.world_state.character, envelope.snapshot_version, known) && known) || !!whole;
+      if (restoreCharacterSheet(db, owner, envelope.world_state.character, envelope.snapshot_version, known) && known) progressBack = true;
     } else if (owner && !whole && envelope.game_time !== undefined) {
       redateLiving(db, owner, readGameTime(envelope.game_time));
     }
