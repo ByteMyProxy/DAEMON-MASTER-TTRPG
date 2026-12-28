@@ -1,6 +1,8 @@
 import { SIDES } from '../data/cyberwareMounts.js';
 import { TRANSACTION_TYPES } from '../types/ledger.js';
 
+const IP_ROWS = { type: 'array', items: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'null' }] } } };
+
 export const SnapshotEnvelopeSchema = {
   type: 'object',
   required: ['snapshot_version', 'captured_at', 'world_state', 'messages'],
@@ -88,6 +90,12 @@ export const SnapshotEnvelopeSchema = {
         }
       },
       required: ['character_id', 'balance', 'items', 'transactions', 'wishlist'],
+      additionalProperties: false
+    },
+    ip_state: { // #628
+      type: 'object',
+      properties: { ip_history: IP_ROWS, ip_session_moments: IP_ROWS, session_beats: IP_ROWS },
+      required: ['ip_history', 'ip_session_moments', 'session_beats'],
       additionalProperties: false
     },
     game_time: { type: 'string', maxLength: 20 },

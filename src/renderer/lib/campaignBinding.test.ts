@@ -344,7 +344,11 @@ it('a snapshot restore reads the combat status and the restored character\'s inv
     await act(async () => { button('Restore')!.click(); });
     await act(async () => { button('Restore')!.click(); });
   };
+  usePlayerIpStore.setState({ awardedSessions: ['of the time since'] });
+  api.get.mockClear();
   await restore();
+  expect(usePlayerIpStore.getState().awardedSessions).toEqual([]);
+  expect(api.get.mock.calls.map(([url]) => url)).toContain(`/api/campaigns/${A}/ip/history`);
   expect(fetchStatus).toHaveBeenCalledWith(A);
   expect(fetchReputation).toHaveBeenCalledWith(A);
   expect(fetchInventory.mock.calls).toEqual([[`char-${A}`]]);

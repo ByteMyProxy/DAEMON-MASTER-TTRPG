@@ -8,6 +8,7 @@ import { useSessionStore } from '@/state/sessionStore';
 import { useChatStore } from '@/state/chatStore';
 import { refreshInventoryOf } from '@/state/inventoryStore';
 import { useCombatStore } from '@/state/combatStore';
+import { usePlayerIpStore } from '@/state/playerIpStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { useCampaignCharacter } from '@/lib/campaignCharacter';
 
@@ -74,8 +75,12 @@ export function SnapshotManager() {
         await fetchActiveSession(freshCampaign.id);
         void useCombatStore.getState().refreshFight(freshCampaign.id); // HP, armor and open repairs are the snapshot's now
         void useReputationStore.getState().fetch(freshCampaign.id); // and so is the Reputation
+        usePlayerIpStore.getState().clear();
+        void usePlayerIpStore.getState().fetchHistory(freshCampaign.id); // the I.P. history and which sessions have their award (#628)
         const freshSession = useSessionStore.getState().currentSession;
         if (freshSession) {
+          void usePlayerIpStore.getState().fetchMoments(freshCampaign.id, freshSession.id);
+          void usePlayerIpStore.getState().fetchBeats(freshCampaign.id, freshSession.id);
           await loadHistory(freshCampaign.id, freshSession.id);
         }
       }

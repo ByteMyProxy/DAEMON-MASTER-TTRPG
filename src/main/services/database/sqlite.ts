@@ -226,6 +226,9 @@ export class DatabaseService {
     if (currentVersion < 62) {
       this.migrateToV62();
     }
+    if (currentVersion < 63) {
+      this.migrateToV63();
+    }
   }
 
   private migrateToV14(): void {
@@ -1779,6 +1782,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'game_time')) this.db.exec('ALTER TABLE campaigns ADD COLUMN game_time TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(60);
+    })();
+  }
+
+  /** #628: one I.P. award per session. An install that already has a session with two keeps its rows and goes without the index; `IpService.recordAward` checks as well. */
+  private migrateToV63(): void {
+    this.db.transaction(() => {
+      const twice = this.db.prepare("SELECT 1 FROM ip_history WHERE type = 'earn' AND session_id IS NOT NULL GROUP BY campaign_id, session_id HAVING COUNT(*) > 1 LIMIT 1").get();
+      if (!twice) this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_ip_history_award ON ip_history(campaign_id, session_id) WHERE type = 'earn'");
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(63);
     })();
   }
 

@@ -57,6 +57,8 @@ export interface SnapshotNpcState {
   campaign_intel: Record<string, unknown>[];  // campaign_intel rows
 }
 
+export type SnapshotIpRow = Record<string, string | number | null>;
+
 export interface SnapshotEnvelope {
   snapshot_version: 2 | 3 | 4 | 5 | 6;
   captured_at: string;
@@ -68,6 +70,8 @@ export interface SnapshotEnvelope {
   npc_state?: SnapshotNpcState | null;
   /** #618: the in-game moment; absent in older snapshots. */
   game_time?: string;
+  /** #628: the rows of the I.P. window; absent in older snapshots. */
+  ip_state?: Record<'ip_history' | 'ip_session_moments' | 'session_beats', SnapshotIpRow[]>;
   /** #626: `campaigns.facedown`. */
   facedown?: string | null;
 }

@@ -4,11 +4,9 @@ import { CHARACTER_STATS } from '../../shared/data/catalogGuards.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { requireOwnSession } from '../utils/ownSession.js';
+import { readIpAward } from '../../shared/rules/ipAward.js';
 
 const router = Router();
-
-/** Most Improvement Points one award can hold (invented bound). */
-const MAX_AWARD_IP = 10_000;
 
 // POST /:campaignId/ip/moments -- fence payload -> insertMoment
 router.post('/:campaignId/ip/moments', async (req: Request, res: Response, next: NextFunction) => {
@@ -47,24 +45,11 @@ router.post('/:campaignId/ip/award', async (req: Request, res: Response, next: N
     const svc = (req as ServiceRequest).services;
     if (!isValidUUID(req.params.campaignId)) throw new ValidationError('Invalid campaign ID format');
     const body = req.body as Record<string, unknown>;
-    if (typeof body.session_id !== 'string' || !body.session_id) {
-      throw new ValidationError('session_id is required');
-    }
-    if (typeof body.total_ip !== 'number') throw new ValidationError('total_ip is required');
-    if (!Number.isInteger(body.total_ip) || body.total_ip < 0 || body.total_ip > MAX_AWARD_IP) throw new ValidationError('Invalid total_ip');
-    if (body.notes != null && typeof body.notes === 'string' && body.notes.length > 2000) {
-      throw new ValidationError('notes must be <= 2000 characters');
-    }
-    await requireOwnSession(req, req.params.campaignId, body.session_id);
-    await svc.ipService.recordAward(req.params.campaignId, body.session_id, {
-      warrior_ip: typeof body.warrior_ip === 'number' ? body.warrior_ip : undefined,
-      socializer_ip: typeof body.socializer_ip === 'number' ? body.socializer_ip : undefined,
-      explorer_ip: typeof body.explorer_ip === 'number' ? body.explorer_ip : undefined,
-      roleplayer_ip: typeof body.roleplayer_ip === 'number' ? body.roleplayer_ip : undefined,
-      group_ip: typeof body.group_ip === 'number' ? body.group_ip : undefined,
-      total_ip: body.total_ip,
-      notes: typeof body.notes === 'string' ? body.notes : undefined,
-    });
+    const award = readIpAward(body);
+    if (typeof award === 'string') throw new ValidationError(award);
+    if (typeof body.notes === 'string' && body.notes.length > 2000) throw new ValidationError('notes must be <= 2000 characters');
+    if (!isValidUUID(body.session_id as string)) throw new ValidationError('Invalid session ID format');
+    await svc.ipService.recordAward(req.params.campaignId, body.session_id as string, award, typeof body.notes === 'string' ? body.notes : undefined);
     res.status(204).end();
   } catch (error) { next(error); }
 });
@@ -146,7 +131,7 @@ router.get('/:campaignId/ip/history', async (req: Request, res: Response, next: 
       parsedOffset,
     );
     const lifetimeEarned = svc.ipService.getLifetimeEarned(req.params.campaignId);
-    res.json({ history, lifetimeEarned });
+    res.json({ history, lifetimeEarned, awardedSessions: svc.ipService.getAwardedSessions(req.params.campaignId) });
   } catch (error) { next(error); }
 });
 

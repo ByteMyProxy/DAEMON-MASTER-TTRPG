@@ -12,7 +12,7 @@ import { ValidationError, NotFoundError, ConflictError } from '../../../shared/e
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
-import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotInventory, SnapshotNpcState } from '../../../shared/types/session.js';
+import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotIpRow, SnapshotInventory, SnapshotNpcState } from '../../../shared/types/session.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { legacyDeckLinks, type LinkRow } from '../../../shared/netrunning/deck.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
@@ -34,6 +34,45 @@ function redateLiving(db: ReturnType<DatabaseService['getDatabase']>, owner: { i
   if (record && living) db.prepare('UPDATE characters SET data = ? WHERE id = ?').run(JSON.stringify({ ...record, living: undated(living, monthOf(time)) }), owner.id);
 }
 
+/** #628: the tables of the I.P. window, saved and put back row by row (`campaign_id` always comes from the snapshot's own row). */
+const IP_TABLES = {
+  ip_history: ['id', 'session_id', 'type', 'warrior_ip', 'socializer_ip', 'explorer_ip', 'roleplayer_ip', 'group_ip', 'total_ip', 'skill_name', 'skill_level_from', 'skill_level_to', 'notes', 'created_at'],
+  ip_session_moments: ['id', 'session_id', 'playstyle', 'tier', 'note', 'created_at'],
+  session_beats: ['id', 'session_id', 'type', 'description', 'outcome', 'created_at'],
+} as const;
+type IpTable = keyof typeof IP_TABLES;
+
+const ipRows = (db: ReturnType<DatabaseService['getDatabase']>, table: IpTable, campaignId: string): SnapshotIpRow[] =>
+  db.prepare(`SELECT ${IP_TABLES[table].join(', ')} FROM ${table} WHERE campaign_id = ? ORDER BY rowid`).all(campaignId) as SnapshotIpRow[]; // nosemgrep -- names from the constant above
+
+/** The table as the snapshot has it. One from before #628 does not have it: then only what came since goes, and rows an earlier restore removed stay gone. */
+function restoreIpTable(db: ReturnType<DatabaseService['getDatabase']>, table: IpTable, campaignId: string, envelope: SnapshotEnvelope): void {
+  const rows = envelope.ip_state?.[table];
+  if (!rows) {
+    db.prepare(`DELETE FROM ${table} WHERE campaign_id = ? AND created_at > ?`).run(campaignId, envelope.captured_at); // nosemgrep -- names from the constant above
+    return;
+  }
+  db.prepare(`DELETE FROM ${table} WHERE campaign_id = ?`).run(campaignId); // nosemgrep -- names from the constant above
+  const columns = IP_TABLES[table];
+  const insert = db.prepare(`INSERT INTO ${table} (campaign_id, ${columns.join(', ')}) VALUES (?${', ?'.repeat(columns.length)})`); // nosemgrep -- names from the constant above
+  const known = db.prepare('SELECT 1 FROM sessions WHERE id = ? AND campaign_id = ?');
+  for (const row of rows) {
+    if (table === 'session_beats' && !known.get(row.session_id, campaignId)) continue; // belongs to a session an earlier restore removed
+    insert.run(campaignId, ...columns.map((c) => row[c] ?? null));
+  }
+}
+
+/**
+ * #628: what I.P. was earned and spent on, back as the snapshot has it; what it lacks was not there then. The caller takes `ip_history` back with it,
+ * so the balance and its history never disagree.
+ */
+function restoreProgress(wsCharacter: object, record: Record<string, unknown>): void {
+  const { ip, skills, role_ability_rank: rank } = Object.fromEntries(['ip', 'skills', 'role_ability_rank'].map((k) => [k, ownValue(wsCharacter, k)]));
+  if (typeof ip === 'number' && ip >= 0 && ip <= Number.MAX_SAFE_INTEGER) record.ip = ip; else delete record.ip;
+  if (Array.isArray(skills)) record.skills = skills; else delete record.skills;
+  if (Number.isInteger(rank) && (rank as number) >= 1 && (rank as number) <= 10) record.role_ability_rank = rank; else delete record.role_ability_rank;
+}
+
 /**
  * #292: write the restored Humanity to the DB-verified owner row (inside the caller's transaction). Only called when
  * the restored world-state character is a non-null, non-array object; a valid value is set. Anything else removes
@@ -41,15 +80,17 @@ function redateLiving(db: ReturnType<DatabaseService['getDatabase']>, owner: { i
  * stored Humanity untouched (#294). HP, Death Save and the sheet areas follow (#487, `restoreVitals`); only version 5
  * envelopes and later know the sheet areas, and 6 the home and Lifestyle (#616), so an older one never clears them. Unreadable `characters.data` is left unchanged.
  */
-function restoreCharacterSheet(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, wsCharacter: object, version: number): void {
+function restoreCharacterSheet(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, wsCharacter: object, version: number, progress = false): boolean {
   const record = parseJsonObject(owner.data);
-  if (!record) return;
+  if (!record) return false;
+  if (progress) restoreProgress(wsCharacter, record);
   if (!copyHumanity(wsCharacter, record) && version >= 4) clearHumanity(record); // #557: with the flag that goes with it
   restoreVitals(wsCharacter, record, version >= 5, version >= 6);
   clampHp(wsCharacter);
   const json = JSON.stringify(record);
   if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
   db.prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?').run(json, new Date().toISOString(), owner.id);
+  return true;
 }
 
 /** A damaged envelope never leaves the world state with more HP than its maximum, as in the row (#487). */
@@ -377,6 +418,7 @@ export class SessionManager {
       netrun_state: worldState.netrun_state ?? null,
       npc_state: npcState,
       game_time: this.campaignTime(campaignId), // #618
+      ip_state: { ip_history: ipRows(db, 'ip_history', campaignId), ip_session_moments: ipRows(db, 'ip_session_moments', campaignId), session_beats: ipRows(db, 'session_beats', campaignId) }, // #628
       facedown: (db.prepare('SELECT facedown FROM campaigns WHERE id = ?').pluck().get(campaignId) as string | null | undefined) ?? null, // #626
     };
 
@@ -471,18 +513,6 @@ export class SessionManager {
         // Clobber sessions created after the snapshot (cascade deletes their messages)
         db.prepare(
           'DELETE FROM sessions WHERE campaign_id = ? AND started_at > ?'
-        ).run(snapshot.campaign_id, envelope.captured_at);
-
-        // Trim IP moments, IP history, and session beats logged after the snapshot point.
-        // Sessions table has no CASCADE on these tables, so they must be cleaned explicitly.
-        db.prepare(
-          'DELETE FROM ip_session_moments WHERE campaign_id = ? AND created_at > ?'
-        ).run(snapshot.campaign_id, envelope.captured_at);
-        db.prepare(
-          'DELETE FROM ip_history WHERE campaign_id = ? AND created_at > ?'
-        ).run(snapshot.campaign_id, envelope.captured_at);
-        db.prepare(
-          'DELETE FROM session_beats WHERE campaign_id = ? AND created_at > ?'
         ).run(snapshot.campaign_id, envelope.captured_at);
 
         // NPC state: V3 snapshots carry full NPC data — do a complete replace.
@@ -635,11 +665,19 @@ export class SessionManager {
         }
 
         // #292: Humanity is authoritative in characters.data; restore it with the world state (pending rolls untouched).
+        let progressBack = !owner;
         if (owner && isCharacterObject(envelope.world_state.character)) {
-          restoreCharacterSheet(db, owner, envelope.world_state.character, envelope.snapshot_version);
+          // The inventory says whose snapshot it is; another character keeps their I.P., and then its history as well.
+          // Before version 4 the sheet's I.P. was not read from the character row (#292), so it may be out of date and is left alone too.
+          const known = !!envelope.inventory && envelope.snapshot_version >= 4;
+          progressBack = restoreCharacterSheet(db, owner, envelope.world_state.character, envelope.snapshot_version, known) && known;
         } else if (owner && envelope.game_time !== undefined) {
           redateLiving(db, owner, readGameTime(envelope.game_time));
         }
+        if (progressBack) restoreIpTable(db, 'ip_history', snapshot.campaign_id, envelope);
+        // After the sessions: a beat needs its own
+        restoreIpTable(db, 'ip_session_moments', snapshot.campaign_id, envelope);
+        restoreIpTable(db, 'session_beats', snapshot.campaign_id, envelope);
       });
       restoreTxn();
 
