@@ -256,7 +256,7 @@ function MessageBubble({
               </ReactMarkdown>
             )}
           </div>
-        ) : (!mechanics && !rollRequest && !humanityEvent && !harvest && !marketOffer && !serviceOffer) ? (
+        ) : (!mechanics && !rollRequest && !humanityEvent && !harvest && !marketOffer && !serviceOffer && !saleOffer) ? (
           /* Truly empty GM response — no narrative, no mechanics, no roll request.
              When the raw content was all-fence (NETRUN_ACTION only), the fence has
              already been dispatched; show a dim acknowledgement so the player knows

@@ -360,8 +360,7 @@ interface CheckoutRequestItem {
 
 const isWeapon = (row: Pick<InventoryItem, 'item_category'>): boolean => row.item_category === 'weapon' || row.item_category === 'weapons';
 
-/** What an item is worth, null when nothing says (#621). */
-/** `lot`: the rounds of one, when the quantity counts lots of ammunition. */
+/** What an item is worth, `price` null when nothing says (#621). `lot`: the rounds of one, when the quantity counts lots of ammunition. */
 export interface Worth { name: string; quantity: number; lot: number | null; price: number | null; broken: boolean }
 export interface LedgerLine { type: 'sell' | 'purchase'; amount: number; text: string }
 const thrownAway = ({ name }: Worth): LedgerLine[] => [{ type: 'sell', amount: 0, text: `Thrown away: ${name}` }];
@@ -2507,7 +2506,7 @@ export class InventoryService {
 
   /**
    * Takes rounds out of an ammunition row and returns what one of them cost, rounded down; an opened lot keeps the rest of its
-   * price, so nothing ever sells for more than it cost.
+   * price, so splitting a lot never adds to what was paid for it.
    */
   private removeRounds(characterId: string, row: InventoryItem, rounds: number): number | null {
     const data = parseJsonObject(row.item_data);

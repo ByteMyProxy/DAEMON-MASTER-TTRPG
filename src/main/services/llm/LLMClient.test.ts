@@ -10,7 +10,7 @@ vi.mock('child_process', () => ({
 }));
 
 import { spawn, execSync } from 'child_process';
-import { LLMClient, RATE_LIMIT_MAX_WAITERS, RATE_LIMIT_WAIT_MS, sanitizePrompt, systemPromptForCliArg } from './LLMClient.js';
+import { CLI_ARG_MAX_BYTES, LLMClient, RATE_LIMIT_MAX_WAITERS, RATE_LIMIT_WAIT_MS, sanitizePrompt, systemPromptArgs, systemPromptForCliArg } from './LLMClient.js';
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
@@ -650,6 +650,26 @@ describe('LLMClient - CLI tool surface (#265 Phase B4)', () => {
     expect(systemPromptForCliArg('a\rb\u2028c\u2029d\ne\u0085f\vg\fh\x1ei\x1cj\x1dk@l')).toBe('a b c d e f g h i j k\uFF20l');
     // Tabs and ordinary text are kept.
     expect(systemPromptForCliArg('x\ty')).toBe('x\ty');
+  });
+
+  it('#624: a system prompt too long for one argument goes into two, whole and in order, in both spawns', async () => {
+    const words = Array.from({ length: 16_000 }, (_, i) => `w${i}é`).join(' ');
+    expect(Buffer.byteLength(words)).toBeGreaterThan(128 * 1024);
+    for (const { args } of [await runComplete('hi', undefined, words), await runStream('hi', words)]) {
+      const [first, rest] = ['--system-prompt', '--append-system-prompt'].map((o) => args[args.indexOf(o) + 1]);
+      expect(first + rest).toBe(words);
+      for (const part of [first, rest]) expect(Buffer.byteLength(part)).toBeLessThanOrEqual(CLI_ARG_MAX_BYTES);
+    }
+    expect(systemPromptArgs('short')).toEqual(['--system-prompt', 'short']);
+  });
+
+  it('#624: text of the prompt never stands where the CLI reads an option, and no character is cut in two', () => {
+    const dashes = systemPromptArgs(`${'a'.repeat(CLI_ARG_MAX_BYTES)} --mcp-config x`);
+    expect(dashes[3]).toBe(' --mcp-config x');
+    const solid = systemPromptArgs('é'.repeat(70_000).replace('é', 'e'));
+    expect(solid[3].startsWith(' é')).toBe(true);
+    expect(solid[1] + solid[3].slice(1)).toBe('é'.repeat(70_000).replace('é', 'e'));
+    expect(() => systemPromptArgs('a '.repeat(CLI_ARG_MAX_BYTES))).toThrow('Prompt exceeds maximum size'); // not tried again
   });
 
   it('both spawns load no setting sources and run in an empty private cwd, not the server cwd', async () => {

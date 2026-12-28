@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, apiClient } from '@/lib/api';
 import { characterChanged, readCampaignCharacter } from '@/lib/campaignCharacter';
 import { isOtherCampaign } from '@/state/activeCampaign';
+import { useCharacterChanges } from '@/state/characterStore';
+import { useCombatStore } from '@/state/combatStore';
 import { refreshInventoryOf } from '@/state/inventoryStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,11 +20,16 @@ export function MissionPayout({ campaignId, children }: { campaignId: string; ch
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
 
+  // An undo or a restored snapshot can bring a job back, or take one away
+  const version = useCharacterChanges((s) => s.version);
+  const status = useCombatStore((s) => s.status);
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++asked.current;
     const now = await apiClient.get<JobView[]>(`/api/missions/active/${campaignId}`).catch(() => null);
-    if (now && !isOtherCampaign(campaignId)) setJobs(now);
+    if (now && mine === asked.current && !isOtherCampaign(campaignId)) setJobs(now);
   }, [campaignId]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, version, status]);
 
   async function finish(job: JobView, outcome: Outcome) {
     const fixed = outcome === 'success' && job.pay !== undefined;

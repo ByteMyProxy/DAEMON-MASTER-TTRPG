@@ -9,6 +9,7 @@ import { randomUUID } from 'crypto';
 import { DatabaseService } from './database/sqlite.js';
 import { IpService, SPECIALTY_ERRORS } from './IpService.js';
 import type { IpSpendInput } from './IpService.js';
+import { updateJson } from '../utils/json.js';
 import { ValidationError } from '../../shared/errors.js';
 import { buildSkillCatalogMap, resolveCatalogSkill } from '../../shared/rules/improvement.js';
 
@@ -411,5 +412,23 @@ describe('nameSkill (#496)', () => {
 
   it('without a character is a NotFoundError', async () => {
     await expect(name('Science', 'Biology')).rejects.toThrow('No character for campaign');
+  });
+});
+
+describe('a rank bought while a month is being settled (#624)', () => {
+  it('mirrors the Lifestyle as it is when the file is written, not as it was before', async () => {
+    const living = (paid_through: string) => ({ lifestyle: { name: '[EXAMPLE] Tier', paid_through } });
+    insertCharacter({ ip: 500, role: 'Exec', role_ability_rank: 4, living: living('2045-01') });
+    writeWorldState({ role: 'Exec', role_ability_rank: 4, living: living('2045-01') });
+    // The settlement holds the file, and its row is written after the rank's own transaction
+    const settled = updateJson<ReturnType<typeof readWorldState>>(worldStatePath(), (state) => {
+      const row = readCharacter();
+      expect(row.role_ability_rank).toBe(5);
+      db.getDatabase().prepare('UPDATE characters SET data = ? WHERE campaign_id = ?').run(JSON.stringify({ ...row, living: living('2045-02') }), campaignId);
+      state.character!.living = living('2045-02');
+      return state;
+    }, { character: null }, root);
+    await Promise.all([settled, spend({ role_ability_rank_to: 5, cost: 300 } as IpSpendInput)]);
+    expect(readWorldState().character).toMatchObject({ role_ability_rank: 5, living: living('2045-02') });
   });
 });

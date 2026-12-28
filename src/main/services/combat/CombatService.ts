@@ -244,12 +244,12 @@ export interface GrabRequest { attackerId: string; targetId: string; goal: GrabG
 /** What an attack is to somebody who may put a shield in its way (#525, #526). */
 type InTheWay = Parameters<typeof shieldProblem>[1];
 
-/** What the player rolls in `characterRoll`: a named STAT, or a Role Ability without one (#652). */
 /** A Fixer to deal with (#621). */
 interface Haggler extends NpcRole { id: string; name: string }
 const HAGGLE_SKILL = 'Trading';
 const OPERATOR = 'Operator';
 
+/** What the player rolls in `characterRoll`: a named STAT, or a Role Ability without one (#652). */
 type PlayerCheck = ({
   statName: CprStat; roleAbility?: undefined;
   /** #549: the Skill, for the cyberware that adds to it, and the pieces whose condition the player says is met. */

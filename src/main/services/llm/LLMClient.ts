@@ -63,6 +63,20 @@ export function systemPromptForCliArg(systemPrompt: string): string {
   return systemPrompt.replace(/[\n\v\f\r\x1c-\x1e\u0085\u2028\u2029]/g, ' ').replace(/@/g, '\uFF20');
 }
 
+// Linux refuses one process argument of 128 KiB or more (E2BIG), and the GM's system prompt can be longer: the rest goes into
+// a second argument, which the CLI adds behind the first (verified on 2.1.311, also that it expands no '@<path>' there).
+export const CLI_ARG_MAX_BYTES = 120 * 1024;
+export function systemPromptArgs(systemPrompt: string): string[] {
+  const text = Buffer.from(systemPromptForCliArg(systemPrompt), 'utf8');
+  if (text.length <= CLI_ARG_MAX_BYTES) return ['--system-prompt', text.toString('utf8')];
+  let cut = text.lastIndexOf(' ', CLI_ARG_MAX_BYTES); // between two words
+  if (cut < CLI_ARG_MAX_BYTES / 2) for (cut = CLI_ARG_MAX_BYTES; (text[cut] & 0xc0) === 0x80;) cut--; // or two characters
+  // SEC: a space in front, so that no text of the prompt can stand there as an option of the CLI
+  const rest = Buffer.concat([Buffer.from(text[cut] === 0x20 ? '' : ' '), text.subarray(cut)]);
+  if (rest.length > CLI_ARG_MAX_BYTES) throw new Error('Prompt exceeds maximum size for the CLI');
+  return ['--system-prompt', text.toString('utf8', 0, cut), '--append-system-prompt', rest.toString('utf8')];
+}
+
 // SEC (#265 L2): the CLI runs in an empty private directory, not the server cwd (the repo in dev), so it finds no project
 // CLAUDE.md, .mcp.json, .claude/settings or .env, and loads no settings sources (project/local/user CLAUDE.md, memory, hooks);
 // OAuth is read from $HOME, not a settings source (verified on 2.1.311).
@@ -357,7 +371,7 @@ export class LLMClient {
         '--dangerously-skip-permissions',
         // SEC: Replace literal newlines in --system-prompt arg — certain CLI versions
         // treat embedded \n as multi-turn separators. Spaces preserve semantic meaning.
-        '--system-prompt', systemPromptForCliArg(systemPrompt),
+        ...systemPromptArgs(systemPrompt),
       ];
 
       const proc = spawn('claude', args, {
@@ -514,7 +528,7 @@ export class LLMClient {
         // above. It does not stop the CLI reading files (hence the '@' replacement and the
         // Read deny rules). (A05 — documented accepted risk)
         '--dangerously-skip-permissions',
-        '--system-prompt', systemPromptForCliArg(systemPrompt),
+        ...systemPromptArgs(systemPrompt),
       ];
       proc = spawn('claude', args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'], timeout: this.cliTimeout, env: cliEnv(), cwd: cliCwd() });
       setChildOomScoreAdj(proc.pid);

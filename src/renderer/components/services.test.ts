@@ -19,6 +19,7 @@ import type { CombatStatus } from '@shared/types/combat';
 import { ServicesPanel } from './character/tabs/ServicesPanel';
 import { HospitalPanel } from './combat/HospitalPanel';
 import { ServiceButton } from './layout/ServiceButton';
+import { useInventoryStore } from '@/state/inventoryStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const post = apiClient.post as unknown as ReturnType<typeof vi.fn>;
@@ -74,9 +75,12 @@ describe('ServiceButton', () => {
   it('pays the offer at the price of the catalog, once', async () => {
     useCombatStore.setState({ status: status(), statusFor: 'k1' });
     await offer(GUIDE);
+    useInventoryStore.setState({ characterId: 'c1', balance: 500 });
+    (apiClient.get as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => (url.endsWith('/balance') ? { balance: 240 } : {}));
     post.mockResolvedValue({});
     await press(`Pay 260 eb: 2 x ${GUIDE}`);
     expect(post).toHaveBeenCalledWith('/api/game/service', { campaign_id: 'k1', message_id: 'm1' });
+    expect(useInventoryStore.getState().balance).toBe(240); // what the Market and the cart show
     await act(async () => { useCombatStore.setState({ status: status({ service_done: 'm1' }) }); });
     expect(box.textContent).toBe(`Paid: 2 x ${GUIDE}`);
   });
