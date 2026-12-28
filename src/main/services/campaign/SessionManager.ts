@@ -2,17 +2,21 @@ import { readNpcRole } from '../../../shared/data/npcRole.js';
 import { v4 as uuidv4 } from 'uuid';
 import { isSide } from '../../../shared/data/cyberwareMounts.js';
 import path from 'path';
+import { readFileSync, statSync } from 'fs';
 import fs from 'fs/promises';
 import Ajv from 'ajv';
 import { DatabaseService } from '../database/sqlite.js';
 import { CampaignManager } from './CampaignManager.js';
 import { LLMClient } from '../llm/LLMClient.js';
-import { writeJsonAtomic, replaceJson, readJson, validatePath } from '../../utils/json.js';
+import { untilDone } from '../../utils/untilDone.js';
+import { writeJsonAtomic, holdFiles, readJson, swapFiles, validatePath, type Swap } from '../../utils/json.js';
+import { hasSheet, assertQuiet, CampaignFiles, restoreCharacter, restoreChat, restoreFights, saveWhole } from './snapshotParts.js';
+import { SNAPSHOT_ERRORS, WHOLE_CAMPAIGN_VERSION } from '../../../shared/rules/snapshot.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
-import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotIpRow, SnapshotInventory, SnapshotNpcState } from '../../../shared/types/session.js';
+import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotRow, SnapshotInventory, SnapshotNpcState } from '../../../shared/types/session.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { legacyDeckLinks, type LinkRow } from '../../../shared/netrunning/deck.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
@@ -42,8 +46,8 @@ const IP_TABLES = {
 } as const;
 type IpTable = keyof typeof IP_TABLES;
 
-const ipRows = (db: ReturnType<DatabaseService['getDatabase']>, table: IpTable, campaignId: string): SnapshotIpRow[] =>
-  db.prepare(`SELECT ${IP_TABLES[table].join(', ')} FROM ${table} WHERE campaign_id = ? ORDER BY rowid`).all(campaignId) as SnapshotIpRow[]; // nosemgrep -- names from the constant above
+const ipRows = (db: ReturnType<DatabaseService['getDatabase']>, table: IpTable, campaignId: string): SnapshotRow[] =>
+  db.prepare(`SELECT ${IP_TABLES[table].join(', ')} FROM ${table} WHERE campaign_id = ? ORDER BY rowid`).all(campaignId) as SnapshotRow[]; // nosemgrep -- names from the constant above
 
 /** The table as the snapshot has it. One from before #628 does not have it: then only what came since goes, and rows an earlier restore removed stay gone. */
 function restoreIpTable(db: ReturnType<DatabaseService['getDatabase']>, table: IpTable, campaignId: string, envelope: SnapshotEnvelope): void {
@@ -340,27 +344,63 @@ export class SessionManager {
       throw new NotFoundError('Campaign');
     }
 
+    const campaignDir = path.join(this.dataDir, 'campaigns', campaignId); // nosemgrep: path-join-resolve-traversal -- campaignId validated by DB lookup above; writeJsonAtomic enforces containment via validatePath
+    const files = new CampaignFiles(this.dataDir, campaignId);
+    const names = files.names();
+    let envelope!: SnapshotEnvelope;
+    await holdFiles(files.held(names), async () => {
+      const world = await readJson<WorldState>(files.world,
+        { character: null, npcs: [], locations: [], facts: [], reputation: { base: 0 }, corpo_heat: { level: 0, decay: 0.1 } }, this.dataDir);
+      // From here on without a wait: all of it is of one moment
+      assertQuiet(this.db.getDatabase(), campaignId, files, names);
+      envelope = this.capture(campaignId, world, files);
+    }, this.dataDir);
+    // What could not be restored is no snapshot
+    if (!validateSnapshotEnvelope(envelope) || !validateWorldState(envelope.world_state)) {
+      console.error('[session] snapshot not saved', ajv.errorsText(validateSnapshotEnvelope.errors ?? validateWorldState.errors));
+      throw new ValidationError(SNAPSHOT_ERRORS.INVALID);
+    }
+    if (!hasSheet(envelope.whole!.character)) throw new ValidationError(SNAPSHOT_ERRORS.INVALID);
+    if (Buffer.byteLength(JSON.stringify(envelope, null, 2)) > MAX_SNAPSHOT_SIZE_BYTES) throw new ValidationError(SNAPSHOT_ERRORS.TOO_LARGE);
+    const capturedAt = envelope.captured_at;
+
+    const timestamp = capturedAt.replace(/:/g, '-');
+    const snapshotId = uuidv4();
+    const filename = `${timestamp}_${name}.json`;
+    const snapshotPath = path.join(campaignDir, 'saves', filename); // nosemgrep: path-join-resolve-traversal -- filename uses ISO timestamp + name validated (no /\.. chars) above; writeJsonAtomic enforces containment
+    const relativePath = path.join('campaigns', campaignId, 'saves', filename); // nosemgrep: path-join-resolve-traversal
+
+    await writeJsonAtomic(snapshotPath, envelope, this.dataDir);
+
+    const snapshot: Snapshot = {
+      id: snapshotId,
+      campaign_id: campaignId,
+      name,
+      created_at: capturedAt,
+      data_path: relativePath
+    };
+
+    const stmt = this.db.getDatabase().prepare(`
+      INSERT INTO snapshots (id, campaign_id, name, created_at, data_path)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    stmt.run(snapshot.id, snapshot.campaign_id, snapshot.name, snapshot.created_at, snapshot.data_path);
+
+    return snapshot;
+  }
+
+  private capture(campaignId: string, worldState: WorldState, files: CampaignFiles): SnapshotEnvelope {
     const db = this.db.getDatabase();
-    const campaignDir = path.join(this.dataDir, 'campaigns', campaignId); // nosemgrep: path-join-resolve-traversal -- campaignId validated by DB lookup above; readJson/writeJsonAtomic enforce containment via validatePath
-    const worldState = await readJson<WorldState>(
-      path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
-      { character: null, npcs: [], locations: [], facts: [], reputation: { base: 0 }, corpo_heat: { level: 0, decay: 0.1 } },
-      this.dataDir
-    );
     // #292: characters.data is authoritative for humanity and the IP fields; capture the overlaid character.
     if (worldState.character) {
       const owner = db.prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string } | undefined;
       if (owner) overlayAuthoritativeCharacterFields(worldState.character, owner.data);
     }
 
-    // Capture active session and its messages
+    // The active session; its chat is with all the others in `whole`
     const sessionRow = db.prepare(
       'SELECT * FROM sessions WHERE campaign_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1'
     ).get(campaignId) as Session | undefined;
-    const messages = sessionRow
-      ? db.prepare('SELECT id, role, content, metadata_json, feedback_json, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC').all(sessionRow.id) as unknown[]
-      : [];
-
     // Capture inventory if a campaign-scoped character copy exists
     let inventory: SnapshotInventory | null = null;
     const campCharRow = db.prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaignId) as { id: string } | undefined;
@@ -409,11 +449,12 @@ export class SessionManager {
 
     const capturedAt = new Date().toISOString();
     const envelope: SnapshotEnvelope = {
-      snapshot_version: 6,
+      snapshot_version: WHOLE_CAMPAIGN_VERSION,
       captured_at: capturedAt,
       world_state: worldState,
       session: sessionRow ?? null,
-      messages: messages as SnapshotEnvelope['messages'],
+      messages: [],
+      whole: saveWhole(db, campaignId, files),
       inventory,
       netrun_state: worldState.netrun_state ?? null,
       npc_state: npcState,
@@ -421,30 +462,7 @@ export class SessionManager {
       ip_state: { ip_history: ipRows(db, 'ip_history', campaignId), ip_session_moments: ipRows(db, 'ip_session_moments', campaignId), session_beats: ipRows(db, 'session_beats', campaignId) }, // #628
       facedown: (db.prepare('SELECT facedown FROM campaigns WHERE id = ?').pluck().get(campaignId) as string | null | undefined) ?? null, // #626
     };
-
-    const timestamp = capturedAt.replace(/:/g, '-');
-    const snapshotId = uuidv4();
-    const filename = `${timestamp}_${name}.json`;
-    const snapshotPath = path.join(campaignDir, 'saves', filename); // nosemgrep: path-join-resolve-traversal -- filename uses ISO timestamp + name validated (no /\.. chars) above; writeJsonAtomic enforces containment
-    const relativePath = path.join('campaigns', campaignId, 'saves', filename); // nosemgrep: path-join-resolve-traversal
-
-    await writeJsonAtomic(snapshotPath, envelope, this.dataDir);
-
-    const snapshot: Snapshot = {
-      id: snapshotId,
-      campaign_id: campaignId,
-      name,
-      created_at: capturedAt,
-      data_path: relativePath
-    };
-
-    const stmt = this.db.getDatabase().prepare(`
-      INSERT INTO snapshots (id, campaign_id, name, created_at, data_path)
-      VALUES (?, ?, ?, ?, ?)
-    `);
-    stmt.run(snapshot.id, snapshot.campaign_id, snapshot.name, snapshot.created_at, snapshot.data_path);
-
-    return snapshot;
+    return envelope;
   }
 
   async restoreSnapshot(snapshotId: string, campaignId: string): Promise<void> {
@@ -461,252 +479,285 @@ export class SessionManager {
       throw new NotFoundError('Snapshot');
     }
 
-    const snapshotPath = path.join(this.dataDir, snapshot.data_path); // nosemgrep: path-join-resolve-traversal -- data_path written by saveSnapshot (server-controlled); readJson enforces containment via validatePath
+    const content = this.readSnapshot(snapshot);
+    const files = new CampaignFiles(this.dataDir, campaignId);
+    const whole = content.envelope?.whole;
+    const names = whole ? [...new Set([...files.names(), ...whole.files.architectures.map((a) => a.name)])] : files.names();
+    await holdFiles(whole ? files.held(names) : [files.world], async () => {
+      assertQuiet(this.db.getDatabase(), campaignId, files, names);
+      this.apply(snapshot, content, files);
+    }, this.dataDir);
+  }
+
+  /** At startup, before anything plays: a restore that was cut off between the files and the database is done again from its file. Answers the campaigns that `afterRestore` is due for. */
+  resumeRestores(): string[] {
+    const db = this.db.getDatabase();
+    const cut = db.prepare('SELECT s.* FROM campaigns c JOIN snapshots s ON s.id = c.restoring AND s.campaign_id = c.id').all() as Snapshot[];
+    const done: string[] = [];
+    for (const snapshot of cut) {
+      try {
+        this.apply(snapshot, this.readSnapshot(snapshot), new CampaignFiles(this.dataDir, snapshot.campaign_id));
+        done.push(snapshot.campaign_id);
+      } catch {
+        console.error('[session] a snapshot that was being restored could not be finished');
+      }
+    }
+    db.prepare('UPDATE campaigns SET restoring = NULL WHERE restoring IS NOT NULL').run(); // never again later: what is played from here on would be lost
+    return done;
+  }
+
+  /** The checked content of a snapshot: an envelope, or only a world state (version 1). */
+  private readSnapshot(snapshot: Snapshot): { envelope?: SnapshotEnvelope; world: WorldState } {
+    const snapshotPath = path.join(this.dataDir, snapshot.data_path); // nosemgrep: path-join-resolve-traversal -- data_path written by saveSnapshot (server-controlled); validatePath confines it
+    validatePath(snapshotPath, this.dataDir);
 
     // File size guard (M-1: prevent memory exhaustion from oversized files)
-    const stat = await fs.stat(snapshotPath).catch(() => null);
-    if (!stat) {
-      throw new ValidationError('Snapshot data not found');
-    }
-    if (stat.size > MAX_SNAPSHOT_SIZE_BYTES) {
-      throw new ValidationError('Snapshot file too large');
-    }
+    const stat = statSync(snapshotPath, { throwIfNoEntry: false });
+    if (!stat) throw new ValidationError('Snapshot data not found');
+    if (stat.size > MAX_SNAPSHOT_SIZE_BYTES) throw new ValidationError('Snapshot file too large');
+    const rawData = JSON.parse(readFileSync(snapshotPath, 'utf8')) as unknown;
+    if (rawData === null) throw new ValidationError('Snapshot data not found');
 
-    const rawData = await readJson<unknown>(snapshotPath, null, this.dataDir);
-
-    if (rawData === null) {
-      throw new ValidationError('Snapshot data not found');
-    }
-
-    const campaignDir = path.join(this.dataDir, 'campaigns', snapshot.campaign_id); // nosemgrep: path-join-resolve-traversal
-    // #789: nothing older comes back over it; again with the file, since a Turn can have begun meanwhile
-    const dropUndo = () => { this.db.getDatabase().prepare('DELETE FROM turn_undo WHERE campaign_id = ?').run(campaignId); };
-    dropUndo();
-
-    // Detect v2 envelope vs v1 raw WorldState
-    if ('snapshot_version' in (rawData as object)) {
-      // V2 path — full-fidelity restore
-      if (!validateSnapshotEnvelope(rawData)) {
-        // Ajv detail stays in the server log; the client gets fixed text
-        console.error('[session] snapshot envelope invalid', ajv.errorsText(validateSnapshotEnvelope.errors));
-        throw new ValidationError('Invalid snapshot envelope');
-      }
-      const envelope = rawData as SnapshotEnvelope;
-
-      settleReputation(envelope.world_state); // #625: a snapshot from before it can hold any number
-      if (!validateWorldState(envelope.world_state)) {
-        console.error('[session] snapshot world state invalid', ajv.errorsText(validateWorldState.errors));
-        throw new ValidationError('Invalid world state in snapshot');
-      }
-
-      // Validate captured_at is a parseable date before using in SQL
-      if (isNaN(new Date(envelope.captured_at).getTime())) {
-        throw new ValidationError('Invalid captured_at timestamp in snapshot');
-      }
-
-      const db = this.db.getDatabase();
-      const restoreTxn = db.transaction(() => {
-        // #618: a snapshot from before the calendar leaves the date alone
-        if (envelope.game_time !== undefined) db.prepare('UPDATE campaigns SET game_time = ? WHERE id = ?').run(readGameTime(envelope.game_time), snapshot.campaign_id);
-        // #626: one from before the Facedowns leaves them alone
-        if (envelope.facedown !== undefined) db.prepare('UPDATE campaigns SET facedown = ? WHERE id = ?').run(envelope.facedown === null ? null : JSON.stringify(readFacedowns(envelope.facedown)), snapshot.campaign_id);
-        // Clobber sessions created after the snapshot (cascade deletes their messages)
-        db.prepare(
-          'DELETE FROM sessions WHERE campaign_id = ? AND started_at > ?'
-        ).run(snapshot.campaign_id, envelope.captured_at);
-
-        // NPC state: V3 snapshots carry full NPC data — do a complete replace.
-        // V2 snapshots fall back to timestamp-based trim (handles new NPCs only,
-        // not field-level updates — accepted limitation of the V2 format).
-        if (envelope.npc_state) {
-          // Full replace: wipe current NPC state for campaign and re-insert from snapshot.
-          // Delete in dependency order (intel + interactions + relations before npcs).
-          db.prepare('DELETE FROM campaign_intel WHERE campaign_id = ?').run(snapshot.campaign_id);
-          db.prepare('DELETE FROM npc_interactions WHERE campaign_id = ?').run(snapshot.campaign_id);
-          db.prepare('DELETE FROM npc_relations WHERE campaign_id = ?').run(snapshot.campaign_id);
-          // #615: a snapshot from before v59 does not know Roles: an NPC that is still here keeps theirs
-          const roles = new Map((db.prepare('SELECT id, role, role_ability_rank FROM npcs WHERE campaign_id = ?')
-            .all(snapshot.campaign_id) as Array<{ id: unknown; role: unknown; role_ability_rank: unknown }>).map((n) => [n.id, n]));
-          db.prepare('DELETE FROM npcs WHERE campaign_id = ?').run(snapshot.campaign_id);
-
-          const insertNpc = db.prepare(
-            'INSERT INTO npcs (id, campaign_id, name, relationship, attitude_score, organization, position, ' +
-            'first_met, last_interaction, backstory, personality_traits, plot_hooks, favors_owed, ' +
-            'notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, created_at, updated_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          );
-          // The campaign comes from the snapshot row, never from the file, as for the session below
-          for (const n of envelope.npc_state.npcs) {
-            const from = Object.hasOwn(n, 'role') ? n : roles.get(n.id);
-            const { role, role_ability_rank } = readNpcRole(from?.role, from?.role_ability_rank);
-            insertNpc.run(n.id, snapshot.campaign_id, n.name, n.relationship, n.attitude_score, n.organization,
-              n.position, n.first_met, n.last_interaction, n.backstory, n.personality_traits, n.plot_hooks,
-              n.favors_owed, n.notes, n.stats, n.skills, n.created_by, n.ai_generated_at, n.tags,
-              n.pinned, role, role_ability_rank, n.created_at, n.updated_at);
-          }
-
-          const insertRel = db.prepare(
-            'INSERT INTO npc_relations (id, campaign_id, source_npc_id, target_npc_id, target_label, ' +
-            'relation_type, attitude_score, description, visibility, pinned, created_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          );
-          for (const r of envelope.npc_state.npc_relations) {
-            insertRel.run(r.id, snapshot.campaign_id, r.source_npc_id, r.target_npc_id, r.target_label,
-              r.relation_type, r.attitude_score, r.description, r.visibility, r.pinned, r.created_at);
-          }
-
-          const insertInt = db.prepare(
-            'INSERT INTO npc_interactions (id, campaign_id, npc_id, session_id, summary, outcome, created_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?)'
-          );
-          for (const i of envelope.npc_state.npc_interactions) {
-            insertInt.run(i.id, snapshot.campaign_id, i.npc_id, i.session_id, i.summary, i.outcome, i.created_at);
-          }
-
-          const insertIntel = db.prepare(
-            'INSERT INTO campaign_intel (id, campaign_id, source, source_ref, description, estimated_value, ' +
-            'loot_type, hot, acquired_at, attributed_npc_id, attributed_at, resolved_at, created_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          );
-          for (const intel of envelope.npc_state.campaign_intel) {
-            insertIntel.run(intel.id, snapshot.campaign_id, intel.source, intel.source_ref, intel.description,
-              intel.estimated_value, intel.loot_type, intel.hot, intel.acquired_at,
-              intel.attributed_npc_id, intel.attributed_at, intel.resolved_at, intel.created_at);
-          }
-        } else {
-          // V2 fallback: trim only rows created after the snapshot point
-          db.prepare('DELETE FROM npc_interactions WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
-          db.prepare('DELETE FROM npc_relations WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
-          db.prepare('DELETE FROM npcs WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
-          db.prepare('DELETE FROM campaign_intel WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
-        }
-
-        if (envelope.session) {
-          // Check if the session from the snapshot still exists (it may have been clobbered above if it started after captured_at, but snapshot sessions should predate captured_at)
-          const existingSession = db.prepare('SELECT id FROM sessions WHERE id = ? AND campaign_id = ?').get(envelope.session.id, snapshot.campaign_id) as { id: string } | undefined;
-          if (existingSession) {
-            // Reactivate: clear ended_at
-            db.prepare(
-              'UPDATE sessions SET ended_at = NULL, end_reason = NULL, name = ?, name_locked = ?, beat_chart = ? WHERE id = ?'
-            ).run(envelope.session.name, envelope.session.name_locked ? 1 : 0, sanitizeBeatChart(envelope.session.beat_chart), envelope.session.id);
-          } else {
-            // Insert the session from the snapshot — use snapshot.campaign_id (DB-verified) not
-            // envelope.session.campaign_id (from untrusted JSON file) to prevent field-level tampering.
-            db.prepare(
-              'INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            ).run(
-              envelope.session.id,
-              snapshot.campaign_id,
-              envelope.session.started_at,
-              null,
-              envelope.session.summary,
-              null,
-              envelope.session.name,
-              envelope.session.name_locked ? 1 : 0,
-              sanitizeBeatChart(envelope.session.beat_chart)
-            );
-          }
-
-          // Clear any remaining messages for this session, then bulk insert snapshot messages
-          db.prepare('DELETE FROM messages WHERE session_id = ?').run(envelope.session.id);
-          const insertMsg = db.prepare(
-            'INSERT INTO messages (id, session_id, campaign_id, role, content, metadata_json, feedback_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          );
-          for (const msg of envelope.messages) {
-            insertMsg.run(msg.id, envelope.session.id, snapshot.campaign_id, msg.role, msg.content, msg.metadata_json, msg.feedback_json, msg.created_at);
-          }
-        }
-
-        // DB-verified owner of the campaign (#288 LOW-3); #292 also writes its Humanity, with or without inventory.
-        const owner = db.prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string; data: string } | undefined;
-
-        // Restore inventory if present
-        if (envelope.inventory) {
-          // SEC (#288 LOW-3): the inventory must belong to the campaign's character (DB-verified campaign id).
-          // Throwing here rolls back the whole restoreTxn; world-state.json is written only after it.
-          if (!owner || envelope.inventory.character_id !== owner.id) {
-            throw new ValidationError('Snapshot inventory does not belong to this campaign');
-          }
-          const characterId = owner.id;
-          const { balance, items, transactions, wishlist } = envelope.inventory;
-
-          db.prepare('DELETE FROM character_inventory WHERE character_id = ?').run(characterId);
-          db.prepare('DELETE FROM character_transactions WHERE character_id = ?').run(characterId);
-          db.prepare('DELETE FROM character_wishlist WHERE character_id = ?').run(characterId);
-
-          const restoredItems = linkDecks(dedupeEquippedArmor(
-            (items as Record<string, unknown>[]).map(item => restoredInstallColumns(item, envelope.snapshot_version))
-          ));
-          const insertItem = db.prepare(
-            'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-          );
-          for (const { item, equipped, slot } of restoredItems) {
-            insertItem.run(item.id, characterId, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price ?? null, item.acquired_at, equipped, slot);
-          }
-
-          const insertTx = db.prepare(
-            'INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          );
-          for (const tx of transactions as Record<string, unknown>[]) {
-            insertTx.run(tx.id, characterId, tx.type, tx.amount, tx.balance_after, tx.description, tx.item_ids ?? null, tx.created_at);
-          }
-
-          const insertWish = db.prepare(
-            'INSERT INTO character_wishlist (id, character_id, item_key, item_name, item_data, added_at) VALUES (?, ?, ?, ?, ?, ?)'
-          );
-          for (const w of wishlist as Record<string, unknown>[]) {
-            insertWish.run(w.id, characterId, w.item_key, w.item_name, w.item_data, w.added_at);
-          }
-
-          // Update character balance in character_money (updated_at = captured_at for restore point consistency)
-          db.prepare(
-            'INSERT INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?) ON CONFLICT(character_id) DO UPDATE SET balance = excluded.balance, updated_at = excluded.updated_at'
-          ).run(characterId, balance, envelope.captured_at);
-        }
-
-        // #292: Humanity is authoritative in characters.data; restore it with the world state (pending rolls untouched).
-        let progressBack = !owner;
-        if (owner && isCharacterObject(envelope.world_state.character)) {
-          // The inventory says whose snapshot it is; another character keeps their I.P., and then its history as well.
-          // Before version 4 the sheet's I.P. was not read from the character row (#292), so it may be out of date and is left alone too.
-          const known = !!envelope.inventory && envelope.snapshot_version >= 4;
-          progressBack = restoreCharacterSheet(db, owner, envelope.world_state.character, envelope.snapshot_version, known) && known;
-        } else if (owner && envelope.game_time !== undefined) {
-          redateLiving(db, owner, readGameTime(envelope.game_time));
-        }
-        if (progressBack) restoreIpTable(db, 'ip_history', snapshot.campaign_id, envelope);
-        // After the sessions: a beat needs its own
-        restoreIpTable(db, 'ip_session_moments', snapshot.campaign_id, envelope);
-        restoreIpTable(db, 'session_beats', snapshot.campaign_id, envelope);
-      });
-      restoreTxn();
-
-      await replaceJson(
-        path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
-        this.withoutEndedMinutes(snapshot.campaign_id, envelope.world_state),
-        this.dataDir, dropUndo
-      );
-    } else {
-      // V1 path — backward compat: validate as raw WorldState and write file only
+    // V1 path — backward compat: a raw WorldState
+    if (!('snapshot_version' in (rawData as object))) {
       settleReputation(rawData);
-      if (!validateWorldState(rawData)) {
-        throw new ValidationError(
-          `Invalid snapshot: ${ajv.errorsText(validateWorldState.errors)}`
+      if (!validateWorldState(rawData)) throw new ValidationError(`Invalid snapshot: ${ajv.errorsText(validateWorldState.errors)}`);
+      return { world: rawData as WorldState };
+    }
+    if (!validateSnapshotEnvelope(rawData)) {
+      // Ajv detail stays in the server log; the client gets fixed text
+      console.error('[session] snapshot envelope invalid', ajv.errorsText(validateSnapshotEnvelope.errors));
+      throw new ValidationError('Invalid snapshot envelope');
+    }
+    const envelope = rawData as unknown as SnapshotEnvelope;
+    settleReputation(envelope.world_state); // #625: a snapshot from before it can hold any number
+    if (!validateWorldState(envelope.world_state)) {
+      console.error('[session] snapshot world state invalid', ajv.errorsText(validateWorldState.errors));
+      throw new ValidationError('Invalid world state in snapshot');
+    }
+    // Validate captured_at is a parseable date before using in SQL
+    if (isNaN(new Date(envelope.captured_at).getTime())) throw new ValidationError('Invalid captured_at timestamp in snapshot');
+    if (envelope.snapshot_version < WHOLE_CAMPAIGN_VERSION) delete envelope.whole;
+    const architectures = envelope.whole?.files.architectures ?? [];
+    if (new Set(architectures.map((a) => a.name)).size !== architectures.length) throw new ValidationError('Invalid snapshot envelope');
+    return { envelope, world: envelope.world_state };
+  }
+
+  /**
+   * #812: all of it or nothing, without a wait. The files are the last step of the transaction; a crash between them and the commit leaves
+   * `campaigns.restoring`, and the next start does it again. Holding the files (at startup nobody else is there).
+   */
+  private apply(snapshot: Snapshot, { envelope, world }: { envelope?: SnapshotEnvelope; world: WorldState }, files: CampaignFiles): void {
+    const db = this.db.getDatabase();
+    const campaignId = snapshot.campaign_id;
+    const mark = db.prepare('UPDATE campaigns SET restoring = ? WHERE id = ?');
+    let swap: Swap | undefined;
+    mark.run(snapshot.id, campaignId);
+    try {
+      db.transaction(() => {
+        db.prepare('DELETE FROM turn_undo WHERE campaign_id = ?').run(campaignId); // #789: nothing older comes back over it
+        if (envelope) {
+          this.restoreRows(snapshot, envelope);
+        } else {
+          // #292: the Humanity of a version 1 file goes to the DB-verified owner row
+          const owner = db.prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(campaignId) as { id: string; data: string } | undefined;
+          if (owner && isCharacterObject(world.character)) restoreCharacterSheet(db, owner, world.character, 1);
+        }
+        mark.run(null, campaignId);
+        swap = swapFiles([
+          { path: files.world, content: JSON.stringify(this.withoutEndedMinutes(campaignId, world), null, 2) },
+          ...(envelope?.whole ? files.back(envelope.whole.files) : []),
+        ], this.dataDir);
+      })();
+    } catch (error) {
+      try {
+        swap?.putBack(); // the files were changed and the database was not
+      } finally {
+        untilDone(() => { mark.run(null, campaignId); }); // a mark that stays would restore over what is played from here on
+      }
+      throw error;
+    }
+    swap?.done();
+  }
+
+  /** The database part, in the caller's transaction. */
+  private restoreRows(snapshot: Snapshot, envelope: SnapshotEnvelope): void {
+    const db = this.db.getDatabase();
+    // #618: a snapshot from before the calendar leaves the date alone
+    if (envelope.game_time !== undefined) db.prepare('UPDATE campaigns SET game_time = ? WHERE id = ?').run(readGameTime(envelope.game_time), snapshot.campaign_id);
+    // #626: one from before the Facedowns leaves them alone
+    if (envelope.facedown !== undefined) db.prepare('UPDATE campaigns SET facedown = ? WHERE id = ?').run(envelope.facedown === null ? null : JSON.stringify(readFacedowns(envelope.facedown)), snapshot.campaign_id);
+    const { whole } = envelope;
+    if (whole) restoreCharacter(db, snapshot.campaign_id, whole);
+    // An older snapshot knows only its own session: those created after it go (cascade deletes their messages)
+    else db.prepare('DELETE FROM sessions WHERE campaign_id = ? AND started_at > ?').run(snapshot.campaign_id, envelope.captured_at);
+
+    // NPC state: V3 snapshots carry full NPC data — do a complete replace.
+    // V2 snapshots fall back to timestamp-based trim (handles new NPCs only,
+    // not field-level updates — accepted limitation of the V2 format).
+    if (envelope.npc_state) {
+      // Full replace: wipe current NPC state for campaign and re-insert from snapshot.
+      // Delete in dependency order (intel + interactions + relations before npcs).
+      db.prepare('DELETE FROM campaign_intel WHERE campaign_id = ?').run(snapshot.campaign_id);
+      db.prepare('DELETE FROM npc_interactions WHERE campaign_id = ?').run(snapshot.campaign_id);
+      db.prepare('DELETE FROM npc_relations WHERE campaign_id = ?').run(snapshot.campaign_id);
+      // #615: a snapshot from before v59 does not know Roles: an NPC that is still here keeps theirs
+      const roles = new Map((db.prepare('SELECT id, role, role_ability_rank FROM npcs WHERE campaign_id = ?')
+        .all(snapshot.campaign_id) as Array<{ id: unknown; role: unknown; role_ability_rank: unknown }>).map((n) => [n.id, n]));
+      db.prepare('DELETE FROM npcs WHERE campaign_id = ?').run(snapshot.campaign_id);
+
+      const insertNpc = db.prepare(
+        'INSERT INTO npcs (id, campaign_id, name, relationship, attitude_score, organization, position, ' +
+        'first_met, last_interaction, backstory, personality_traits, plot_hooks, favors_owed, ' +
+        'notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, created_at, updated_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      // The campaign comes from the snapshot row, never from the file, as for the session below
+      for (const n of envelope.npc_state.npcs) {
+        const from = Object.hasOwn(n, 'role') ? n : roles.get(n.id);
+        const { role, role_ability_rank } = readNpcRole(from?.role, from?.role_ability_rank);
+        insertNpc.run(n.id, snapshot.campaign_id, n.name, n.relationship, n.attitude_score, n.organization,
+          n.position, n.first_met, n.last_interaction, n.backstory, n.personality_traits, n.plot_hooks,
+          n.favors_owed, n.notes, n.stats, n.skills, n.created_by, n.ai_generated_at, n.tags,
+          n.pinned, role, role_ability_rank, n.created_at, n.updated_at);
+      }
+
+      const insertRel = db.prepare(
+        'INSERT INTO npc_relations (id, campaign_id, source_npc_id, target_npc_id, target_label, ' +
+        'relation_type, attitude_score, description, visibility, pinned, created_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const r of envelope.npc_state.npc_relations) {
+        insertRel.run(r.id, snapshot.campaign_id, r.source_npc_id, r.target_npc_id, r.target_label,
+          r.relation_type, r.attitude_score, r.description, r.visibility, r.pinned, r.created_at);
+      }
+
+      const insertInt = db.prepare(
+        'INSERT INTO npc_interactions (id, campaign_id, npc_id, session_id, summary, outcome, created_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const i of envelope.npc_state.npc_interactions) {
+        insertInt.run(i.id, snapshot.campaign_id, i.npc_id, i.session_id, i.summary, i.outcome, i.created_at);
+      }
+
+      const insertIntel = db.prepare(
+        'INSERT INTO campaign_intel (id, campaign_id, source, source_ref, description, estimated_value, ' +
+        'loot_type, hot, acquired_at, attributed_npc_id, attributed_at, resolved_at, created_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const intel of envelope.npc_state.campaign_intel) {
+        insertIntel.run(intel.id, snapshot.campaign_id, intel.source, intel.source_ref, intel.description,
+          intel.estimated_value, intel.loot_type, intel.hot, intel.acquired_at,
+          intel.attributed_npc_id, intel.attributed_at, intel.resolved_at, intel.created_at);
+      }
+    } else {
+      // V2 fallback: trim only rows created after the snapshot point
+      db.prepare('DELETE FROM npc_interactions WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
+      db.prepare('DELETE FROM npc_relations WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
+      db.prepare('DELETE FROM npcs WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
+      db.prepare('DELETE FROM campaign_intel WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
+    }
+
+    if (whole) {
+      restoreChat(db, snapshot.campaign_id, whole.chat, sanitizeBeatChart);
+      restoreFights(db, snapshot.campaign_id, whole.fights); // after the NPC records
+    } else if (envelope.session) {
+      // Check if the session from the snapshot still exists (it may have been clobbered above if it started after captured_at, but snapshot sessions should predate captured_at)
+      const existingSession = db.prepare('SELECT id FROM sessions WHERE id = ? AND campaign_id = ?').get(envelope.session.id, snapshot.campaign_id) as { id: string } | undefined;
+      if (existingSession) {
+        // Reactivate: clear ended_at
+        db.prepare(
+          'UPDATE sessions SET ended_at = NULL, end_reason = NULL, name = ?, name_locked = ?, beat_chart = ? WHERE id = ?'
+        ).run(envelope.session.name, envelope.session.name_locked ? 1 : 0, sanitizeBeatChart(envelope.session.beat_chart), envelope.session.id);
+      } else {
+        // Insert the session from the snapshot — use snapshot.campaign_id (DB-verified) not
+        // envelope.session.campaign_id (from untrusted JSON file) to prevent field-level tampering.
+        db.prepare(
+          'INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(
+          envelope.session.id,
+          snapshot.campaign_id,
+          envelope.session.started_at,
+          null,
+          envelope.session.summary,
+          null,
+          envelope.session.name,
+          envelope.session.name_locked ? 1 : 0,
+          sanitizeBeatChart(envelope.session.beat_chart)
         );
       }
-      const worldState = rawData as WorldState;
-      // #292: same Humanity write to the DB-verified owner row, in one transaction before the file write.
-      const db = this.db.getDatabase();
-      db.transaction(() => {
-        const owner = db.prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string; data: string } | undefined;
-        if (owner && isCharacterObject(worldState.character)) restoreCharacterSheet(db, owner, worldState.character, 1);
-      })();
-      await replaceJson(
-        path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
-        this.withoutEndedMinutes(snapshot.campaign_id, worldState),
-        this.dataDir, dropUndo
+
+      // Clear any remaining messages for this session, then bulk insert snapshot messages
+      db.prepare('DELETE FROM messages WHERE session_id = ?').run(envelope.session.id);
+      const insertMsg = db.prepare(
+        'INSERT INTO messages (id, session_id, campaign_id, role, content, metadata_json, feedback_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       );
+      for (const msg of envelope.messages) {
+        insertMsg.run(msg.id, envelope.session.id, snapshot.campaign_id, msg.role, msg.content, msg.metadata_json, msg.feedback_json, msg.created_at);
+      }
     }
+
+    // DB-verified owner of the campaign (#288 LOW-3); #292 also writes its Humanity, with or without inventory.
+    const owner = db.prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string; data: string } | undefined;
+
+    // Restore inventory if present
+    if (envelope.inventory) {
+      // SEC (#288 LOW-3): the inventory must belong to the campaign's character (DB-verified campaign id).
+      // Throwing here rolls back the whole restoreTxn; world-state.json is written only after it.
+      if (!owner || envelope.inventory.character_id !== owner.id) {
+        throw new ValidationError('Snapshot inventory does not belong to this campaign');
+      }
+      const characterId = owner.id;
+      const { balance, items, transactions, wishlist } = envelope.inventory;
+
+      db.prepare('DELETE FROM character_inventory WHERE character_id = ?').run(characterId);
+      db.prepare('DELETE FROM character_transactions WHERE character_id = ?').run(characterId);
+      db.prepare('DELETE FROM character_wishlist WHERE character_id = ?').run(characterId);
+
+      const restoredItems = linkDecks(dedupeEquippedArmor(
+        (items as Record<string, unknown>[]).map(item => restoredInstallColumns(item, envelope.snapshot_version))
+      ));
+      const insertItem = db.prepare(
+        'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const { item, equipped, slot } of restoredItems) {
+        insertItem.run(item.id, characterId, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price ?? null, item.acquired_at, equipped, slot);
+      }
+
+      const insertTx = db.prepare(
+        'INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const tx of transactions as Record<string, unknown>[]) {
+        insertTx.run(tx.id, characterId, tx.type, tx.amount, tx.balance_after, tx.description, tx.item_ids ?? null, tx.created_at);
+      }
+
+      const insertWish = db.prepare(
+        'INSERT INTO character_wishlist (id, character_id, item_key, item_name, item_data, added_at) VALUES (?, ?, ?, ?, ?, ?)'
+      );
+      for (const w of wishlist as Record<string, unknown>[]) {
+        insertWish.run(w.id, characterId, w.item_key, w.item_name, w.item_data, w.added_at);
+      }
+
+      // Update character balance in character_money (updated_at = captured_at for restore point consistency)
+      db.prepare(
+        'INSERT INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?) ON CONFLICT(character_id) DO UPDATE SET balance = excluded.balance, updated_at = excluded.updated_at'
+      ).run(characterId, balance, envelope.captured_at);
+    }
+
+    // #292: Humanity is authoritative in characters.data; restore it with the world state (pending rolls untouched).
+    let progressBack = !owner || !!whole; // #812: the character row came back as it was
+    if (owner && isCharacterObject(envelope.world_state.character)) {
+      // The inventory says whose snapshot it is; another character keeps their I.P., and then its history as well.
+      // Before version 4 the sheet's I.P. was not read from the character row (#292), so it may be out of date and is left alone too.
+      const known = !!envelope.inventory && envelope.snapshot_version >= 4;
+      progressBack = (restoreCharacterSheet(db, owner, envelope.world_state.character, envelope.snapshot_version, known) && known) || !!whole;
+    } else if (owner && !whole && envelope.game_time !== undefined) {
+      redateLiving(db, owner, readGameTime(envelope.game_time));
+    }
+    if (progressBack) restoreIpTable(db, 'ip_history', snapshot.campaign_id, envelope);
+    // After the sessions: a beat needs its own
+    restoreIpTable(db, 'ip_session_moments', snapshot.campaign_id, envelope);
+    restoreIpTable(db, 'session_beats', snapshot.campaign_id, envelope);
   }
 
   private campaignTime(campaignId: string): string {

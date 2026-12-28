@@ -184,6 +184,8 @@ interface CombatState {
   addLogEntry: (entry: string, campaignId?: string, tag?: string, fight?: string | null, /** '' when it is no part of the Turn it is written in. */ turn?: string) => void;
   /** #789: the lines of a Turn that was undone go, and one says so. */
   takeBack: (turn: string, entry: string) => void;
+  /** #812: the log of the fight on the board goes, here and in the browser. */
+  forgetLog: (entry?: string) => void;
   markLastOld: () => void;
   setActor: (id: string) => void;
   setTarget: (id: string) => void;
@@ -306,6 +308,13 @@ export const useCombatStore = create<CombatState>((set, get) => {
   takeBack: (turn, entry) => {
     set((s) => ({ last: null, combatLog: s.combatLog.filter((l) => l.turn !== turn) }));
     get().addLogEntry(entry, undefined, undefined, undefined, '');
+  },
+
+  forgetLog: (entry) => {
+    const { logFor } = get();
+    clearLog();
+    set({ logFor });
+    if (entry) get().addLogEntry(entry);
   },
 
   markLastOld: () => { if (get().last?.old === false) set((s) => ({ last: s.last && { ...s.last, old: true } })); },

@@ -151,7 +151,8 @@ export class EnemyTurnService {
       const now = this.encounters.enemyTurn(campaignId);
       if (now?.id === id && now.step === 'story') this.encounters.setEnemyTurn(campaignId, { ...now, step: 'told', story });
       // Also when the player has gone on meanwhile: the chat, and with it the GM, should know how it ended
-      const message = turn.message === undefined ? null : this.chat.editMessage(campaignId, turn.message, `${turn.intent.line}\n\n${story}`);
+      // Not when a restored snapshot has the attack open again (#812): then this never happened
+      const message = turn.message === undefined || (now?.id === id && now.step === 'reaction') ? null : this.chat.editMessage(campaignId, turn.message, `${turn.intent.line}\n\n${story}`);
       return this.answer(campaignId, message ?? undefined);
     });
   }

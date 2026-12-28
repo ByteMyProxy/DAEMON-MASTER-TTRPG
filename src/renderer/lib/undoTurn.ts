@@ -1,17 +1,12 @@
 /** #789: takes the Turn that is going on back to its beginning, and shows what the server has now everywhere this window shows a part of it. */
 import { apiClient } from '@/lib/api';
-import { characterChanged, timePassed } from '@/lib/campaignCharacter';
 import { turnKey } from '@/lib/enemyTurn';
-import { luckChanged } from '@/lib/luckPool';
-import { nightMarketChanged } from '@/lib/nightMarket';
+import { readAgain } from '@/lib/readAgain';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { useChatStore } from '@/state/chatStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useEnemyTurnStore } from '@/state/enemyTurnStore';
-import { useIntelRevisionStore } from '@/state/intelRevisionStore';
-import { useNetrunningStore } from '@/state/netrunningStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
-import { useReputationStore } from '@/state/reputationStore';
 import { useSessionStore } from '@/state/sessionStore';
 import type { ChatMessage } from '@shared/types/chat';
 import type { EncounterView } from '@shared/types/combat';
@@ -39,20 +34,12 @@ export async function undoTurn(campaignId: string): Promise<string | null> {
     board.applyEncounter(answer.encounter);
     board.takeBack(key, `The Turn of ${view.combatants.find((c) => c.id === view.active_combatant_id)?.name ?? 'somebody'} was taken back.`);
   }
-  luckChanged(campaignId);
-  nightMarketChanged();
   // The messages on screen can be those of an older session
   const { messages, loadHistory, receiveMessage } = useChatStore.getState();
   const shown = messages[0]?.session_id;
-  const net = useNetrunningStore.getState();
-  const ip = usePlayerIpStore.getState();
-  ip.setSessionOutcome(null);
-  useIntelRevisionStore.getState().bump();
+  usePlayerIpStore.getState().setSessionOutcome(null);
   await Promise.all([
-    timePassed(campaignId), characterChanged(campaignId),
-    net.fetchState(campaignId), net.fetchDefenses(campaignId), net.fetchArchitectures(campaignId),
-    useReputationStore.getState().fetch(campaignId), ip.fetchHistory(campaignId),
-    ...(session?.campaign_id === campaignId ? [ip.fetchMoments(campaignId, session.id), ip.fetchBeats(campaignId, session.id)] : []),
+    readAgain(campaignId, session?.campaign_id === campaignId ? session.id : undefined),
     shown ? loadHistory(campaignId, shown) : answer.message && receiveMessage(campaignId, answer.message),
   ]);
   return null;

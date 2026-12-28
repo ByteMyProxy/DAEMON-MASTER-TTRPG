@@ -94,11 +94,11 @@ describe('destroyed / medical-grade state across snapshots and assignment (#293)
     expect(r).toMatchObject({ equipped: 1, slot: 'right', purchase_price: 50 });
   });
 
-  it('the envelope version is unchanged', async () => {
+  it('the envelope is valid', async () => {
     flaggedEyes();
     const snap = await sessionManager.saveSnapshot(campaignId, 'condition-version');
     const written = JSON.parse(await fsp.readFile(path.join(root, snap.data_path), 'utf8'));
-    expect(written.snapshot_version).toBe(6);
+    expect(written.snapshot_version).toBe(7);
     expect(new Ajv().compile(SnapshotEnvelopeSchema)(written)).toBe(true);
   });
 

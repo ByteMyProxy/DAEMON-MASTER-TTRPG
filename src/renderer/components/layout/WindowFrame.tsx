@@ -6,6 +6,7 @@ import { X, Minus, Square, Maximize2, ChevronLeft, ChevronRight } from 'lucide-r
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useWindowManagerStore, type WindowState } from '@/state/windowManagerStore'
 import { useSnapPreviewStore } from '@/state/snapPreviewStore'
+import { useContentKey } from '@/state/restoreRevisionStore'
 import { COMPONENT_REGISTRY } from './componentRegistry'
 import { CoreGate } from '@/components/onboarding/CoreGate'
 import { gatedWindowLabel, isGatedWindow } from '@/components/onboarding/featureGate'
@@ -200,6 +201,7 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
   const motionY = useMotionValue(0)
 
   const Component = COMPONENT_REGISTRY[win.componentKey]
+  const contentKey = useContentKey(win.componentKey)
 
   // Tab group for this window — derived selector to avoid re-renders from unrelated groups
   const tabGroup = useWindowManagerStore((s) => s.tabGroups.find((g) => g.windowIds.includes(win.id)) ?? null)
@@ -545,7 +547,7 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
             navigateHistory: (delta) => navigateHistory(win.id, delta),
           }}
         >
-          <ErrorBoundary>
+          <ErrorBoundary key={contentKey}>
             {Component ? (
               isGatedWindow(win.componentKey) ? (
                 <CoreGate feature={gatedWindowLabel(win.componentKey)}>

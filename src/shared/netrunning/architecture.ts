@@ -7,6 +7,9 @@ import { NET_ARCHITECTURE_LIMITS } from '../data/catalogGuards.js';
 import { NET_BODY_ROLL, NET_LOBBY_ROLLS, type NetArchitectureRow } from '../types/gamedata.js';
 import { ICE_TYPES, type FloorType, type ICEType, type NetRating } from '../types/netrun.js';
 
+/** What an Architecture can be called: its name is its file's name. */
+export const ARCHITECTURE_NAME = /^[a-zA-Z0-9_-]{1,100}$/;
+
 type FixedFloor = Extract<FloorType, 'file' | 'password' | 'control_node'>;
 /** What one table entry puts on a floor. `text` is the entry as printed. */
 export type FloorEntry = { text: string } & (

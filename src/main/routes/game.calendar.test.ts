@@ -1,5 +1,6 @@
 // #618: the in-game date and the monthly costs through the routes. Invented [EXAMPLE] rows.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { makeOlder } from '../services/campaign/__fixtures__/olderSnapshot.js';
 import request from 'supertest';
 import fs from 'fs';
 import path from 'path';
@@ -122,7 +123,7 @@ describe('monthly costs', () => {
     expect([(await s.setDate('2045-03-10')).status, await s.date()]).toEqual([409, '2045-01-01']);
   });
 
-  it('a snapshot from before the character came brings back its date without free months', async () => {
+  it('an older snapshot from before the character came brings back its date without free months; a new one has nobody', async () => {
     const lib = (await request(app).post('/api/characters').send({ data: base })).body as { id: string; data: never };
     const { id: campaignId } = await campaignManager.create({ name: 'Empty', tone: 'gritty' });
     const snap = await sessionManager.saveSnapshot(campaignId, 'empty');
@@ -130,8 +131,13 @@ describe('monthly costs', () => {
     const row = () => JSON.parse((sql().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string }).data).living;
     await request(app).post('/api/game/pass-time').send({ campaign_id: campaignId, hours: 24 * 40 });
     expect(row().lifestyle.paid_through).toBe('2045-02');
+    const whole = fs.readFileSync(path.join(getDataDir(), snap.data_path), 'utf8');
+    makeOlder(getDataDir(), snap.data_path);
     await sessionManager.restoreSnapshot(snap.id, campaignId);
     expect([row().lifestyle, campaignManager.gameTime(campaignId)]).toEqual([{ name: RATIONS }, '2045-01-01T08']);
+    fs.writeFileSync(path.join(getDataDir(), snap.data_path), whole);
+    await sessionManager.restoreSnapshot(snap.id, campaignId);
+    expect(sql().prepare('SELECT COUNT(*) AS n FROM characters WHERE campaign_id = ?').get(campaignId)).toEqual({ n: 0 });
   });
 
   it('the exported copy and another campaign start without months; a library character has no bills', async () => {

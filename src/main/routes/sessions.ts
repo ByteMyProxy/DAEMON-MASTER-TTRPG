@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
+import { afterRestore } from '../services/campaign/afterRestore.js';
 
 const router = Router();
 
@@ -96,13 +97,8 @@ router.post('/snapshots/:campaignId/:id/restore', async (req: Request, res: Resp
     }
 
     await svc.sessionManager.restoreSnapshot(req.params.id, req.params.campaignId);
-    svc.encounterService.findFears(req.params.campaignId); // #626
-    const characterId = svc.campaignManager.getCampaignCharacterId(req.params.campaignId);
-    if (characterId !== null) {
-      svc.inventoryService.supplyShields(characterId); // #553: one from before the shield came with its option
-      if (!svc.encounterService.getActive(req.params.campaignId)) svc.inventoryService.gatherArrows(characterId); // #522
-      await svc.combatService.settleShortedNow(req.params.campaignId); // #555: an outage of a fight that is not on now is over
-    }
+    // The restore stands whatever happens here, and the client has to read it
+    await afterRestore(req.params.campaignId, svc).catch(() => { console.error('[session] the work after a restore failed'); });
 
     res.json({ success: true });
   } catch (error) {

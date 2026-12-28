@@ -719,9 +719,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       }
       const body = req.body as Record<string, unknown>;
       const content = typeof body['content'] === 'string' ? body['content'].slice(0, 50000) : '';
-      const pages = await service.loadJournal(req.params.campaignId);
-      pages[pageName] = content;
-      await service.saveJournal(req.params.campaignId, pages);
+      await service.editJournal(req.params.campaignId, (pages) => { pages[pageName] = content; });
       res.json({ ok: true });
     } catch (error) { next(error); }
   });
@@ -736,9 +734,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       if (!PAGE_NAME_REGEX.test(pageName) || FORBIDDEN_NAMES.has(pageName)) {
         throw new ValidationError('Invalid page name');
       }
-      const pages = await service.loadJournal(req.params.campaignId);
-      delete pages[pageName];
-      await service.saveJournal(req.params.campaignId, pages);
+      await service.editJournal(req.params.campaignId, (pages) => { delete pages[pageName]; });
       res.json({ ok: true });
     } catch (error) { next(error); }
   });

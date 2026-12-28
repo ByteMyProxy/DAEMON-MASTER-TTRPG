@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+import { makeOlder } from '../services/campaign/__fixtures__/olderSnapshot.js';
 import { randomUUID } from 'crypto';
 import { readFileSync, writeFileSync } from 'fs';
 import path from 'path';
@@ -507,7 +508,7 @@ describe('IP API - award checks', () => {
     expect([balance(id), all()]).toEqual([65, then]);
     expect((await award(id, { session_id: first, warrior_ip: 40, total_ip: 40 })).status).toBe(409);
 
-    // A session that an earlier restore removed takes its beats along, and the restore still works
+    // A session that an earlier restore removed comes back with its beats, whether it was open or over
     const second = await startSession(id);
     beat(second);
     const c = await save('c');
@@ -515,7 +516,7 @@ describe('IP API - award checks', () => {
     const d = await save('d');
     await restore(a);
     await restore(d);
-    expect(all()[2]).toEqual(then[2]);
+    expect(all()[2]).toHaveLength(2);
     await restore(c);
     expect(all()[2]).toHaveLength(2);
   });
@@ -541,16 +542,21 @@ describe('IP API - award checks', () => {
     }
   });
 
-  it('a snapshot without this character leaves the I.P. and its history alone', async () => {
+  it('an older snapshot without this character leaves the I.P. and its history alone; a new one has neither', async () => {
     const id = await createCampaign();
     const session_id = await startSession(id);
     expect((await request(app).post('/api/sessions/snapshots').send({ campaign_id: id, name: 'before' })).status).toBeLessThan(300);
-    const snap = db.getDatabase().prepare('SELECT id FROM snapshots WHERE campaign_id = ?').get(id) as { id: string };
+    const snap = db.getDatabase().prepare('SELECT id, data_path FROM snapshots WHERE campaign_id = ?').get(id) as { id: string; data_path: string };
+    const whole = readFileSync(path.join(getDataDir(), snap.data_path), 'utf-8');
+    makeOlder(getDataDir(), snap.data_path);
     await new Promise((r) => setTimeout(r, 5));
     insertCharacter(id, 5);
     expect((await award(id, { session_id, warrior_ip: 40, total_ip: 40 })).status).toBe(204);
     expect((await request(app).post(`/api/sessions/snapshots/${id}/${snap.id}/restore`).send({})).status).toBeLessThan(300);
     expect(balance(id)).toBe(45);
     expect((await award(id, { session_id, warrior_ip: 40, total_ip: 40 })).status).toBe(409);
+    writeFileSync(path.join(getDataDir(), snap.data_path), whole);
+    expect((await request(app).post(`/api/sessions/snapshots/${id}/${snap.id}/restore`).send({})).status).toBeLessThan(300);
+    expect(['characters', 'ip_history'].map((t) => db.getDatabase().prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE campaign_id = ?`).get(id))).toEqual([{ n: 0 }, { n: 0 }]);
   });
 });

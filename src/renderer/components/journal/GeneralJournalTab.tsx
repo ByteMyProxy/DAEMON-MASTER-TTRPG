@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { GM_MARKDOWN_COMPONENTS } from '@/lib/markdownComponents'
 import { apiClient } from '@/lib/api'
+import { restoredSince } from '@/state/restoreRevisionStore'
 
 interface Props {
   campaignId: string
@@ -42,7 +43,9 @@ export function GeneralJournalTab({ campaignId }: Props) {
 
   const saveContent = useCallback((pageName: string, content: string) => {
     if (debounceRef.current) clearTimeout(debounceRef.current)
+    const restored = restoredSince()
     debounceRef.current = setTimeout(() => {
+      if (restored()) return
       setSaving(true)
       void apiClient.patch(`/api/netrunning/${campaignId}/journal/${encodeURIComponent(pageName)}`, { content })
         .finally(() => setSaving(false))

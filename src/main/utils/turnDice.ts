@@ -91,6 +91,9 @@ export const turnDice = (area: string) => (req: Request, _res: Response, next: N
  */
 const WAITS = /^(?:game encounter ID enemy-turn(?: [a-z]+)?|campaigns ID npcs (?:generate|preview)|(?:netrunning|missions) generate ID|game night-market ID trade)$/;
 
+/** These ask themselves whether anything is under way: an undo, and saving and restoring a snapshot (#812). */
+const ALONE = /^(?:game encounter ID undo|sessions snapshots(?: ID ID restore)?)$/;
+
 const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
@@ -100,7 +103,7 @@ const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 export const oneOperation = (req: Request, res: Response, next: NextFunction): void => {
   const parts = segments(req.path).map((p) => p.toLowerCase());
   const route = parts.map((p) => (isValidUUID(p) ? 'ID' : p)).join(' ');
-  if (!READS.has(req.method) && route !== 'game encounter ID undo' && !WAITS.test(route)) {
+  if (!READS.has(req.method) && !ALONE.test(route) && !WAITS.test(route)) {
     const named = req.body !== null && typeof req.body === 'object' ? (req.body as Record<string, unknown>).campaign_id : undefined;
     const done = [...parts, typeof named === 'string' ? named.toLowerCase() : ''].filter((p) => isValidUUID(p)).map(underWay);
     if (done.length > 0) untilAnswered(res, () => { for (const d of done) d(); });

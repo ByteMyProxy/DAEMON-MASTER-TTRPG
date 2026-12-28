@@ -154,6 +154,8 @@ export const useEnemyTurnStore = create<EnemyTurnState>((set, get) => {
 
     startOver: () => {
       asking = null;
+      told.clear(); // a restored snapshot (#812) can have the same Turn open again
+      logged.clear();
       set(IDLE);
       get().moveOn('');
     },

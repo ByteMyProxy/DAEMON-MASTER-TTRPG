@@ -329,7 +329,7 @@ describe('the chat window', () => {
 });
 
 it('a snapshot restore reads the combat status and the restored character\'s inventory again, never another one\'s', async () => {
-  const fetchStatus = vi.fn(async () => undefined);
+  const fetchStatus = vi.fn(async () => { useCombatStore.setState({ status: { inventory_character_id: `char-${A}` } as never }); });
   const fetchInventory = vi.fn(async () => undefined);
   const fetchReputation = vi.fn(async () => undefined);
   const old = { combat: useCombatStore.getState().fetchStatus, inventory: useInventoryStore.getState().fetchInventory, reputation: useReputationStore.getState().fetch };

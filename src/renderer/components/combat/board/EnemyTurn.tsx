@@ -5,6 +5,7 @@ import { activeEnemy, attackParts, canBegin, isWaiting, reactionChoices, shotHea
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useEnemyTurnStore } from '@/state/enemyTurnStore';
+import { useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { ENEMY_TURN_ERRORS } from '@shared/combat/enemyTurn';
 import { GRAPPLE_ERRORS } from '@shared/combat/grapple';
@@ -14,12 +15,12 @@ import { Panel } from './Panel';
 
 /**
  * #788: lets the GM play the Turn of every enemy that comes up while the board is open. A Turn that was already going on when it was opened
- * waits for the button: opening a window asks the GM nothing. True while the panel below stands in place of "Your Action".
+ * waits for the button, and so does the one a restored snapshot is in: neither asks the GM anything. True while the panel below stands in place of "Your Action".
  */
 export function useEnemyTurns(campaignId: string | undefined, encounter: EncounterView | null): boolean {
   const { byHand, begin, story, moveOn } = useEnemyTurnStore();
   const key = turnKey(encounter);
-  const seen = useRef<{ fight: string; key: string } | null>(null);
+  const seen = useRef<{ fight: string; key: string; revision: number } | null>(null);
   const enemy = activeEnemy(encounter);
   const waits = encounter?.enemy_turn?.step;
 
@@ -27,8 +28,9 @@ export function useEnemyTurns(campaignId: string | undefined, encounter: Encount
     if (!campaignId || !encounter || encounter.campaign_id !== campaignId) return;
     moveOn(key);
     const before = seen.current;
-    seen.current = { fight: encounter.id, key };
-    if (before?.fight !== encounter.id || before.key === key) return;
+    const { revision } = useRestoreRevisionStore.getState();
+    seen.current = { fight: encounter.id, key, revision };
+    if (before?.fight !== encounter.id || before.key === key || before.revision !== revision) return;
     if (enemy && canBegin(encounter, enemy)) void begin(campaignId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per Turn
   }, [campaignId, encounter?.id, key]);

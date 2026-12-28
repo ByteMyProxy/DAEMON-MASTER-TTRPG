@@ -229,6 +229,9 @@ export class DatabaseService {
     if (currentVersion < 63) {
       this.migrateToV63();
     }
+    if (currentVersion < 64) {
+      this.migrateToV64();
+    }
   }
 
   private migrateToV14(): void {
@@ -1782,6 +1785,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'game_time')) this.db.exec('ALTER TABLE campaigns ADD COLUMN game_time TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(60);
+    })();
+  }
+
+  /** #812: the snapshot that is being restored (`SessionManager.resumeRestores`); NULL = none. */
+  private migrateToV64(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'restoring')) this.db.exec('ALTER TABLE campaigns ADD COLUMN restoring TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(64);
     })();
   }
 

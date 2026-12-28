@@ -1,5 +1,5 @@
 // #789: the last Turn is taken back. Real app and SQLite with a stubbed model, invented [EXAMPLE] data.
-import { readFileSync, writeFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -396,6 +396,17 @@ describe('all or nothing', () => {
     expect(() => json.swapFiles([{ path: a, content: '2' }, { path: b, content: '3' }])).toThrow();
     expect(readFileSync(a, 'utf8')).toBe('1');
     expect(() => json.swapFiles([{ path: path.join(getDataDir(), '..', 'x.json'), content: '' }])).toThrow('traversal');
+  });
+
+  it('puts the old files back without writing, and leaves no copies', () => {
+    const dir = path.join(getDataDir(), 'swap-back');
+    const [a, b, c] = ['a.json', 'b.json', 'c.json'].map((n) => path.join(dir, n));
+    json.swapFiles([{ path: a, content: '1' }, { path: b, content: '1' }]).done();
+    const swap = json.swapFiles([{ path: a, content: '2' }, { path: b, content: null }, { path: c, content: '2' }]);
+    expect([readFileSync(a, 'utf8'), existsSync(b), readFileSync(c, 'utf8')]).toEqual(['2', false, '2']);
+    swap.putBack();
+    expect([readFileSync(a, 'utf8'), readFileSync(b, 'utf8'), existsSync(c)]).toEqual(['1', '1', false]);
+    expect(readdirSync(dir).sort()).toEqual(['a.json', 'b.json']);
   });
 });
 
