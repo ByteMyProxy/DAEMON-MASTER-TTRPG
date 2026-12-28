@@ -1,12 +1,12 @@
 /**
  * #616: deterministic parser of the Core Rulebook's economy tables: Lifestyles and housing (PDF p.378-379) and what a new
- * character starts with (p.106, in running text), and what else #617 to #620 and #622 read. No LLM and no book data here: a table with an unclear row gives no rows (#252).
+ * character starts with (p.106, in running text), and what else #617 to #620, #622 and #623 read. No LLM and no book data here: a table with an unclear row gives no rows (#252).
  */
 import { CATALOG_VALIDATORS, ECONOMY_LIMITS } from '../../shared/data/catalogGuards.js';
 import { DANGER_TIERS, PRICE_CATEGORIES } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type {
-  CorporateHomeRow, EconomyRow, HousingRow, HustleRow, JobPayRow, LifestyleRow, MarketStockEntry, MarketStockRow, MarketTypeRow, OperatorRow, StartingLivingRow,
+  CorporateHomeRow, EconomyRow, HousingRow, HustleRow, JobPayRow, LifestyleRow, MarketStockEntry, MarketStockRow, MarketTypeRow, OperatorRow, ServiceRow, StartingLivingRow,
 } from '../../shared/types/gamedata.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
@@ -60,9 +60,11 @@ const PAGE_LINE_RE = /^## Page \d{1,5}$/;
 
 /** #620: the Night Market has six kinds of goods, each with its d6 row and its d100 table. */
 const GOODS_COUNT = 6;
+/** The services list and the hospital bed (#623). */
+const SERVICE_COUNT = 34;
 
-/** What a whole Core Rulebook gives: both tables, both starts, the corporate homes, the Operator ranks, the Night Market, what jobs pay and a hustle table per Role. */
-export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT + OPERATOR_COUNT + 2 * GOODS_COUNT + DANGER_TIERS.length + CYBERPUNK_ROLES.length);
+/** What a whole Core Rulebook gives: both tables, both starts, the corporate homes, the Operator ranks, the Night Market, what jobs pay, a hustle table per Role and the services. */
+export const CORE_ECONOMY_ROW_COUNT = [...TABLES.values()].reduce<number>((n, t) => n + t.count, START_LINES.length + CORPORATE_HOME_COUNT + OPERATOR_COUNT + 2 * GOODS_COUNT + DANGER_TIERS.length + CYBERPUNK_ROLES.length + SERVICE_COUNT);
 
 const MAX_TABLE_LINES = 16;
 
@@ -282,6 +284,33 @@ function hustleRows(tables: readonly (readonly string[])[], headings: readonly s
   return CYBERPUNK_ROLES.flatMap((r) => found.get(r) ?? []);
 }
 
+/** #623: the services list (PDF p.377), whole or not at all, and the price of a hospital bed, which only the text gives (p.226). */
+const SERVICE_HEADER = 'serviceentertainment|cost';
+const MAX_SERVICE_LINES = 60;
+const PRICED_RE = /^([\d,]{1,9} ?eb) \(([A-Za-z. ]{1,20})\)$/i;
+const PER_RE = /, per (hour|night|month|job)$/i;
+const TREATMENT_RE = /^hospital treatment \(DV ?(\d{1,2})\+?\)$/i;
+const BED_RE = /\bbeds are ([\d,]{1,9} ?eb) \([A-Za-z. ]{1,20}\) a night\b/i;
+const CATEGORY_NAMES: ReadonlySet<string> = new Set(PRICE_CATEGORIES.map(letters));
+
+function serviceOf([name, cell = '']: readonly string[]): unknown {
+  const [, eb = '', category = ''] = PRICED_RE.exec(cell) ?? [];
+  const [per, dv] = [PER_RE.exec(name)?.[1].toLowerCase(), TREATMENT_RE.exec(name)?.[1]];
+  return { name, kind: 'service', cost: CATEGORY_NAMES.has(letters(category)) ? price(eb) : undefined, ...(per ? { per } : {}), ...(dv ? { treatment_dv: Number(dv) } : {}) };
+}
+function serviceRows(lines: readonly string[], tables: readonly (readonly string[])[]): ServiceRow[] {
+  for (const table of tables) {
+    if (table.length > MAX_SERVICE_LINES || !isWhole(table, table.length - 2)) continue;
+    const [header, , ...body] = cellsOf(table);
+    if (header.map(letters).join('|') !== SERVICE_HEADER) continue;
+    const rows = body.map(serviceOf);
+    if (rows.length === 0 || !rows.every((r): r is ServiceRow => CATALOG_VALIDATORS.economy(r)) || new Set(rows.map((r) => letters(r.name))).size !== rows.length) continue;
+    const bed = lines.flatMap((l) => (l.length <= MAX_EVIDENCE_LINE_CHARS ? price(BED_RE.exec(l)?.[1] ?? '') ?? [] : []))[0];
+    return [...rows, ...(bed === undefined ? [] : [{ name: 'Hospital Bed, Per Night', kind: 'service' as const, cost: bed, per: 'night' as const, bed: true as const }])];
+  }
+  return [];
+}
+
 /** The rows of each table from the first copy that was read completely, then the starts that name rows of both. */
 export function parseEconomyTables(markdown: string): EconomyRow[] {
   const lines = markdown.split('\n');
@@ -305,5 +334,5 @@ export function parseEconomyTables(markdown: string): EconomyRow[] {
     if (rows.length > 0 && !found.has(rows[0].kind)) found.set(rows[0].kind, rows);
   }
   const rows = [...TABLES.values()].flatMap((t) => found.get(t.kind) ?? []);
-  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows), ...operatorRows(lines), ...marketRows(tables), ...jobRows(tables), ...hustleRows(tables, headings)];
+  return [...rows, ...startRows(lines, rows), ...corporateRows(lines, rows), ...operatorRows(lines), ...marketRows(tables), ...jobRows(tables), ...hustleRows(tables, headings), ...serviceRows(lines, tables)];
 }

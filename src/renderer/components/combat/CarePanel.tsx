@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { withoutTemplates } from '@/components/catalog/catalogAvailability';
 import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
+import { HospitalNight } from '@/components/combat/HospitalNight';
+import { HospitalPanel } from '@/components/combat/HospitalPanel';
 import { RepairPanel } from '@/components/combat/RepairPanel';
 import { ReplacementPicker } from '@/components/combat/ReplacementPicker';
 import { Button } from '@/components/ui/button';
@@ -113,6 +115,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
   const [treatResult, setTreatResult] = useState<TreatInjuryResult | null>(null);
 
   const [restPushed, setRestPushed] = useState(false);
+  const [inBed, setInBed] = useState(true);
   const [restLoading, setRestLoading] = useState(false);
   const [restError, setRestError] = useState<string | null>(null);
   const [restResult, setRestResult] = useState<RestResult | null>(null);
@@ -234,7 +237,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
     setRestError(null);
     setRestLoading(true);
     try {
-      const result = await apiClient.post<RestResult>('/api/game/rest', { campaign_id: campaignId, pushed: restPushed });
+      const result = await apiClient.post<RestResult>('/api/game/rest', { campaign_id: campaignId, pushed: restPushed, ...(status?.hospital && inBed ? { in_hospital: true } : {}) });
       setRestResult(result);
       setRestPushed(false);
       const parts = [`${result.reverted.length} injury effect${result.reverted.length === 1 ? '' : 's'} return`];
@@ -319,6 +322,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               <TabsTrigger value="treat" className="flex-1">Treat</TabsTrigger>
               <TabsTrigger value="stabilize" className="flex-1">Stabilize</TabsTrigger>
               <TabsTrigger value="rest" className="flex-1">Rest</TabsTrigger>
+              <TabsTrigger value="hospital" className="flex-1">Hospital</TabsTrigger>
             </TabsList>
 
             <TabsContent value="damage" className="space-y-2">
@@ -517,6 +521,10 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               )}
             </TabsContent>
 
+            <TabsContent value="hospital">
+              <HospitalPanel campaignId={campaignId} status={status} inFight={fight !== undefined} />
+            </TabsContent>
+
             <TabsContent value="rest" className="space-y-2">
               <p className="text-xs text-muted-foreground">
                 End of day: Quick Fixes wear off. If stabilized, heal BODY HP (x2 with Enhanced Antibodies).
@@ -525,6 +533,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                 <Checkbox id="rest-pushed" checked={restPushed} onCheckedChange={(v) => setRestPushed(v === true)} />
                 <label htmlFor="rest-pushed" className="text-sm">Pushed it today (strenuous activity: no healing, wounds reopen)</label>
               </div>
+              <HospitalNight visit={status?.hospital} checked={inBed} onChange={setInBed} />
               <Button onClick={handleRest} disabled={restLoading}>
                 {restLoading ? '…' : 'Rest (end of day)'}
               </Button>

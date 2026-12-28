@@ -410,6 +410,12 @@ export const SYN_ECONOMY: readonly EconomyRow[] = [
   { name: '[EXAMPLE] Typical crates', kind: 'job-pay', danger: 'typical', description: '[EXAMPLE] Two dogs.', pay: 620 },
   { name: '[EXAMPLE] Dangerous crates', kind: 'job-pay', danger: 'dangerous', description: '[EXAMPLE] Ten dogs.', pay: 1430 },
   SYN_HUSTLE_SOLO,
+  { name: '[EXAMPLE] Rickshaw', kind: 'service', cost: 25 },
+  { name: '[EXAMPLE] Guide, Per Hour', kind: 'service', cost: 130, per: 'hour' },
+  { name: 'Therapy ([EXAMPLE])', kind: 'service', cost: 410 },
+  { name: '[EXAMPLE] Ward DV12', kind: 'service', cost: 60, treatment_dv: 12 },
+  { name: '[EXAMPLE] Ward DV16', kind: 'service', cost: 240, treatment_dv: 16 },
+  { name: '[EXAMPLE] Cot, Per Night', kind: 'service', cost: 90, per: 'night', bed: true },
 ];
 /** A distance at which every synthetic weapon type has this DV. */
 export function atDv(dv: number): number {

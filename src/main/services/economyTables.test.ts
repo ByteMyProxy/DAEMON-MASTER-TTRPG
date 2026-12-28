@@ -60,6 +60,13 @@ const hustle = (role: string, line = (i: number) => `| ${i} | [EXAMPLE] ${role} 
 const HUSTLES = CYBERPUNK_ROLES.map((r) => hustle(r));
 const md = (...parts: string[][]) => parts.map((t) => t.join('\n')).join('\n\n');
 const swap = (t: string[], i: number, line: string) => t.map((l, k) => (k === i ? line : l));
+/** #623: the services list, and the sentence that prices a hospital bed. */
+const SERVICES = [
+  '| Service / Entertainment | Cost |', sep(2), '| Rickshaw | 25eb (Costly) |', '| Guide, Per Hour | 1,130eb (Very Expensive) |',
+  '| Hospital Treatment (DV12) | 60eb (Costly) |', '| Hospital Treatment (DV16+) | 240eb (Premium) |',
+  ...Array.from({ length: 29 }, (_, i) => `| Show ${'ab'.repeat(i + 1)} | ${i + 1}eb (Cheap) |`),
+];
+const BED = '[EXAMPLE] Stay if you like, beds are 95eb (Premium) a night. Bring a book.';
 const kinds = (text: string) => parseEconomyTables(text).map((r) => r.kind);
 
 describe('parseEconomyTables', () => {
@@ -77,7 +84,7 @@ describe('parseEconomyTables', () => {
   });
 
   it('reads both tables and both starts, which stand before them', () => {
-    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE, ...NIGHT, JOBS, ...HUSTLES));
+    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES));
     expect(rows).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(rows.every(CATALOG_VALIDATORS.economy)).toBe(true);
     expect(rows[3]).toEqual({ name: 'Bistro', kind: 'lifestyle', description: '[EXAMPLE] Hotels.', cost: 1310 });
@@ -116,6 +123,26 @@ describe('parseEconomyTables', () => {
     ['a job without a pay', swap(JOBS, 4, '| Dangerous Errand | [EXAMPLE] | lots |')],
   ])('%s: no job pay (#622)', (_what, table) => {
     expect(kinds(md(table, HUSTLES[0]))).toEqual(['hustle']);
+  });
+
+  it('reads the services list and the price of a bed (#623)', () => {
+    const rows = [
+      { name: 'Rickshaw', kind: 'service', cost: 25 }, { name: 'Guide, Per Hour', kind: 'service', cost: 1130, per: 'hour' },
+      { name: 'Hospital Treatment (DV12)', kind: 'service', cost: 60, treatment_dv: 12 }, { name: 'Hospital Treatment (DV16+)', kind: 'service', cost: 240, treatment_dv: 16 },
+    ];
+    const table = SERVICES.slice(0, 6);
+    expect(parseEconomyTables(md([BED], table))).toEqual([...rows, { name: 'Hospital Bed, Per Night', kind: 'service', cost: 95, per: 'night', bed: true }]);
+    expect(parseEconomyTables(md(table))).toEqual(rows);
+  });
+
+  it.each([
+    ['a price without a category', '| Rickshaw | 25eb |'], ['a category nobody knows', '| Rickshaw | 25eb (Steep) |'], ['no price', '| Rickshaw | (Costly) |'], ['a service twice', SERVICES[3]], ['a free one', '| Rickshaw | 0eb (Cheap) |'],
+  ])('%s: no services list (#623)', (_what, line) => { expect(kinds(md([BED], swap(SERVICES, 2, line)))).toEqual([]); });
+
+  it("takes a service's price only (#623)", () => {
+    const ride = SYN_ECONOMY.find((r) => r.kind === 'service')!;
+    expect(CATALOG_VALIDATORS.economy(ride)).toBe(true);
+    for (const bad of [{ cost: 0 }, { per: 'year' }, { treatment_dv: 31 }, { bed: false }, { bed: true, treatment_dv: 10 }, { pay: 5 }]) expect(CATALOG_VALIDATORS.economy({ ...ride, ...bad })).toBe(false);
   });
 
   it('a hustle table with an unclear cell, a gap or without its heading is left out, the others stay (#622)', () => {
@@ -259,7 +286,7 @@ describe('economy extraction', () => {
   it('no LLM call; the Core without a whole set is suspicious with fixed public texts, another book is not', async () => {
     for (const table of [LIFE, HOMES]) expect(chunkHasEvidence('economy', table[0])).toBe(true);
     expect(chunkHasEvidence('economy', '| Lifestyle | Notes |')).toBe(false);
-    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES, ...NIGHT, JOBS, ...HUSTLES));
+    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES, ...NIGHT, JOBS, ...HUSTLES, [BED], SERVICES));
     expect(out.economy).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(out.extraction_metadata.economy).toMatchObject({ status: 'success', count: CORE_ECONOMY_ROW_COUNT });
     const part = await extract('cyberpunk-red', md(LIFE));
@@ -285,8 +312,8 @@ describe('economy extraction', () => {
     const entry = { ...meta, economy: {}, upgrade_version: 23 };
     expect(upgradeCategories({ economy: SYN_ECONOMY.slice(0, 11), extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual(['economy']); // #617
     expect(upgradeCategories({ economy: SYN_ECONOMY, extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual([]);
-    for (const kind of ['operator', 'market-stock', 'job-pay', 'hustle']) { // #619, #620, #622
-      expect(upgradeCategories({ economy: SYN_ECONOMY.filter((r) => r.kind !== kind), extraction_metadata: { ...entry, upgrade_version: 24 } }, 27, 'cyberpunk-red')).toEqual(['economy']);
+    for (const kind of ['operator', 'market-stock', 'job-pay', 'hustle', 'service']) { // #619, #620, #622, #623
+      expect(upgradeCategories({ economy: SYN_ECONOMY.filter((r) => r.kind !== kind), extraction_metadata: { ...entry, upgrade_version: 24 } }, 28, 'cyberpunk-red')).toEqual(['economy']);
     }
   });
 });

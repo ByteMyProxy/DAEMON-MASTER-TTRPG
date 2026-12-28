@@ -2,11 +2,11 @@ import type { DatabaseService } from '../database/sqlite.js';
 import type { InventoryService } from './InventoryService.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../../shared/errors.js';
 import {
-  LIVING_ERRORS, housingRow, housingRows, lifestyleRow, lifestyleRows, moveHome, readLiving, withCorporation, withLifestyle,
+  LIVING_ERRORS, housingRow, housingRows, lifestyleRow, lifestyleRows, moveHome, readLiving, withCorporation, withDebt, withLifestyle,
   type HomeAct, type Living, type Resident,
 } from '../../../shared/rules/living.js';
-import { CLOCK_ERRORS, dateOf, daysBegun, monthOf, readGameTime } from '../../../shared/rules/calendar.js';
-import { LIVING_EVENTS_MAX, type BillKind, type LivingEvent } from '../../../shared/rules/livingEvents.js';
+import { CLOCK_ERRORS, dateOf, daysBegun, monthOf, nextMonth, readGameTime } from '../../../shared/rules/calendar.js';
+import { BILL_TEXT, LIVING_EVENTS_MAX, type BillKind, type LivingEvent } from '../../../shared/rules/livingEvents.js';
 import { BILL_ERRORS, dueBills, firstStop, payLate, settleDays, undated, type Bill, type DeathSaveRoll } from '../../../shared/rules/settlement.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
@@ -84,7 +84,25 @@ export class LivingService {
   /** #622: a week of hustling: what it brought is paid and written down. Inside the caller's transaction. */
   hustled(characterId: string, date: string, roll: number, text: string, eb: number): LivingEvent {
     if (eb > 0) this.inventoryService.adjustBalance(characterId, eb, `Hustle: ${text}`, 'income');
-    const event: LivingEvent = { date, kind: 'hustle', name: text, eb, roll, at: new Date().toISOString() };
+    return this.note(characterId, { date, kind: 'hustle', name: text, eb, roll });
+  }
+
+  /** #623: something from the services list. The money and the note change together, inside the caller's transaction. */
+  payService(characterId: string, date: string, text: string, eb: number): LivingEvent {
+    this.inventoryService.adjustBalance(characterId, -eb, `Service: ${text}`, 'purchase');
+    return this.note(characterId, { date, kind: 'service', name: text, eb });
+  }
+
+  /** #623: the hospital bill: what the money does not cover is due when the next month begins (Core PDF p.226). Inside the caller's transaction. */
+  payHospital(characterId: string, date: string, text: string, eb: number): LivingEvent {
+    const paid = Math.max(0, Math.min(eb, this.inventoryService.getBalance(characterId)));
+    if (paid > 0) this.inventoryService.adjustBalance(characterId, -paid, `Hospital: ${text}`, 'purchase');
+    if (eb > paid) this.change(characterId, (living) => withDebt(living, eb - paid, nextMonth(monthOf(date))));
+    return this.note(characterId, { date, kind: 'hospital', name: text, eb: paid, ...(eb > paid ? { owed: eb - paid } : {}) });
+  }
+
+  private note(characterId: string, what: Omit<LivingEvent, 'at'>): LivingEvent {
+    const event: LivingEvent = { ...what, at: new Date().toISOString() };
     this.change(characterId, (living) => ({ ...living, events: [...(living?.events ?? []), event].slice(-LIVING_EVENTS_MAX) }));
     return event;
   }
@@ -96,15 +114,15 @@ export class LivingService {
   }
 
   /** #618: the date is about to be corrected: what is paid stays paid. */
-  redate(characterId: string, date: string): void {
+  redate(characterId: string, date: string, to: string): void {
     const living = this.read(characterId);
     if (!living) return;
     if (dueBills(living, monthOf(date), this.inventoryService.economy()).some((b) => b.eb !== null)) throw new ConflictError(CLOCK_ERRORS.UNPAID);
-    this.change(characterId, () => undated(living));
+    this.change(characterId, () => undated(living, monthOf(to)));
   }
 
   private charge(characterId: string, bill: Bill, eb: number, date: string): void {
-    this.inventoryService.adjustBalance(characterId, -eb, `${bill.what === 'rent' ? 'Rent' : 'Lifestyle'} for ${monthOf(date)}: ${bill.name}`, 'purchase');
+    this.inventoryService.adjustBalance(characterId, -eb, bill.what === 'hospital' ? 'Hospital bill that was put off' : `${BILL_TEXT[bill.what]} for ${monthOf(date)}: ${bill.name}`, 'purchase');
   }
 
   private read(characterId: string): Living | undefined {

@@ -98,6 +98,21 @@ describe('settleDays', () => {
     expect(living.home?.name).toBe(SHED);
   });
 
+  it('an old hospital debt comes after the month, whatever is paid first (#623)', () => {
+    const owing = (first?: 'rent') => settle({ ...HOME, hospital_debts: [{ eb: 40, due: '2045-02' }], ...(first ? { pay_first: first } : {}) }, '2045-01-31T08', '2045-02-01T08', 100_000);
+    expect(owing().charges.map((c) => c.bill.what)).toEqual(['lifestyle', 'rent', 'hospital']);
+    expect(owing('rent').charges.map((c) => c.bill.what)).toEqual(['rent', 'lifestyle', 'hospital']);
+    const short = settle({ ...HOME, hospital_debts: [{ eb: 40, due: '2045-02' }] }, '2045-01-31T08', '2045-02-01T08', owing().charges[0].eb + owing().charges[1].eb + 39);
+    expect([kinds(short.events).at(-1), short.living.hospital_debts]).toEqual(['2045-02-01 unpaid hospital', [{ eb: 40, due: '2045-02' }]]);
+  });
+
+  it('an overdue hospital debt is paid on its own, one that is not due yet early (#623)', () => {
+    const late = payLate({ hospital_debts: [{ eb: 100, due: '2045-02' }, { eb: 60, due: '2045-03' }] }, 'hospital', '2045-02-10', [], at);
+    expect(late).toMatchObject({ eb: 100, living: { hospital_debts: [{ eb: 60, due: '2045-03' }] } });
+    const early = payLate({ hospital_debts: [{ eb: 60, due: '2045-03' }] }, 'hospital', '2045-02-10', [], at);
+    expect([typeof early !== 'string' && early.eb, typeof early !== 'string' && early.living.hospital_debts]).toEqual([60, undefined]);
+  });
+
   it('a cost that is lost after the 1st is held against nobody either', () => {
     const owing = settle(HOME, '2045-01-31T08', '2045-02-01T08', 0).living;
     const { living, events } = settleDays(owing, '2045-02-01T08', '2045-02-20T08', 0, [], () => lived, at);
@@ -118,6 +133,8 @@ describe('settleDays', () => {
     expect(withoutMonths({ living: hungry }).living).toEqual({ lifestyle: { name: RATIONS }, pay_first: 'rent' });
     expect(undated(hungry)).toEqual({ lifestyle: { name: RATIONS }, pay_first: 'rent', events: hungry.events });
     expect(undated({ hunger: { saves: 2, failed: true } })).toEqual({ hunger: { saves: 2, failed: true } });
+    const debts = [{ eb: 30, due: '2045-01' }, { eb: 70, due: '2045-02' }];
+    expect([undated({ hospital_debts: debts }, '2046-12').hospital_debts, withoutMonths({ living: { hospital_debts: debts } }).living]).toEqual([[{ eb: 100, due: '2047-01' }], {}]);
     expect(withoutMonths({ living: undefined })).toEqual({ living: undefined });
   });
 });

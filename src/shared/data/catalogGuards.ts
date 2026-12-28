@@ -8,7 +8,7 @@
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind } from '../types/gamedata.js';
-import { DANGER_TIERS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -590,6 +590,7 @@ const ECONOMY_KEYS: { readonly [K in EconomyKind]: ReadonlySet<string> } = {
   'market-stock': new Set(['name', 'kind', 'source', 'goods', 'entries']),
   'job-pay': new Set(['name', 'kind', 'source', 'danger', 'description', 'pay']),
   hustle: new Set(['name', 'kind', 'source', 'role', 'bands', 'results']),
+  service: new Set(['name', 'kind', 'source', 'cost', 'per', 'treatment_dv', 'bed']),
 };
 
 /** #620: every d100 result has its one entry. */
@@ -626,6 +627,10 @@ function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
   if (kind === 'market-type') return intIn(i.roll, 1, 6) && keyStr(i.description, ECONOMY_LIMITS.textMax);
   if (kind === 'market-stock') return keyStr(i.goods, 200) && isStock(i.entries);
   if (kind === 'job-pay') return DANGER_TIERS.some((t) => t === i.danger) && eb(i.pay) && keyStr(i.description, ECONOMY_LIMITS.textMax);
+  if (kind === 'service') {
+    return eb(i.cost) && (i.per === undefined || SERVICE_UNITS.some((u) => u === i.per)) && (i.treatment_dv === undefined || intIn(i.treatment_dv, 1, 30))
+      && (i.bed === undefined || (i.bed === true && i.treatment_dv === undefined));
+  }
   if (kind === 'hustle') return CYBERPUNK_ROLES.some((r) => r === i.role) && isHustle(i.bands, i.results);
   if (kind === 'corporate-home') {
     return intIn(i.rank, 1, 10) && Array.isArray(i.homes) && i.homes.length >= 1 && i.homes.length <= ECONOMY_LIMITS.homesMax && i.homes.every((h) => keyStr(h, 200));

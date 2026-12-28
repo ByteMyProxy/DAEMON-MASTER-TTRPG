@@ -65,6 +65,8 @@ export function LivingPanel({ character, characterId, gameDate = null, onSaved }
   const payFirst = (what: BillKind) => send((id) => apiClient.put(`/api/inventory/${id}/pay-first`, { what }), 'Could not change what is paid first');
   const setMember = (member: boolean) => send((id) => apiClient.put(`/api/inventory/${id}/corporation`, { member }), 'Could not change the Corporation');
 
+  const early = living?.hunger?.failed || due?.bills.some((b) => b.what === 'hospital') ? 0 : (living?.hospital_debts ?? []).reduce((sum, d) => sum + d.eb, 0); // #623: before it is due
+
   return (
     <ScanPanel>
       <SectionLabel label="Home and Lifestyle" />
@@ -85,12 +87,17 @@ export function LivingPanel({ character, characterId, gameDate = null, onSaved }
               <div className="flex flex-wrap gap-2">
                 {due.bills.map((b) => (
                   <Button key={b.what} size="sm" variant="outline" disabled={busy || b.eb === null} onClick={() => void pay(b.what)} className="h-7 px-3 text-xs rounded-none">
-                    {`Pay ${b.what === 'rent' ? 'the rent' : b.name}${b.eb === null ? ' (cost not in catalog)' : `, ${b.eb.toLocaleString()} eb`}`}
+                    {`Pay ${b.what === 'rent' ? 'the rent' : b.what === 'hospital' ? 'the hospital' : b.name}${b.eb === null ? ' (cost not in catalog)' : `, ${b.eb.toLocaleString()} eb`}`}
                   </Button>
                 ))}
               </div>
             )}
           </div>
+        )}
+        {characterId && onSaved && early > 0 && (
+          <Button size="sm" variant="outline" disabled={off} onClick={() => void pay('hospital')} className="h-7 px-3 text-xs rounded-none">
+            {`Pay the hospital now, ${early.toLocaleString()} eb`}
+          </Button>
         )}
         {characterId && onSaved && (tiers.length === 0
           ? <p className="text-xs text-[#5a8a9a]">The Lifestyle table is not in the catalog. Import the Core Rulebook to choose one.</p>

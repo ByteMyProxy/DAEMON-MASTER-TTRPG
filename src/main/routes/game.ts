@@ -31,6 +31,7 @@ import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
 import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
 import { formatInventoryValidationErrors, validateHarvest, validateMarketEntry } from '../../shared/schemas/inventory.js';
+import { HOSPITAL_ERRORS, SERVICE_ERRORS, SERVICE_QUANTITY_MAX } from '../../shared/rules/services.js';
 import { CLOCK_ERRORS, dateOf, isGameDate } from '../../shared/rules/calendar.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 
@@ -866,12 +867,12 @@ router.post('/treat-injury', async (req: Request, res: Response, next: NextFunct
 router.post('/rest', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, pushed } = req.body as Record<string, unknown>;
+    const { campaign_id, pushed, in_hospital } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validPushed = validateOptionalBoolean(pushed, 'pushed') ?? false;
 
-    const result = await svc.combatService.rest(validCampaignId, { pushed: validPushed });
+    const result = await svc.combatService.rest(validCampaignId, { pushed: validPushed, inHospital: validateOptionalBoolean(in_hospital, 'in_hospital') });
 
     res.json(result);
   } catch (error) {
@@ -899,6 +900,50 @@ router.post('/hustle', async (req: Request, res: Response, next: NextFunction) =
     const validCampaignId = validateCampaignId(campaign_id);
     if (from !== undefined && !isGameDate(from)) throw new ValidationError(CLOCK_ERRORS.DATE);
     res.json(await (req as ServiceRequest).services.combatService.hustle(validCampaignId, from));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /service - Pays something from the services list (#623): `name` and `quantity`, or `message_id` for what the GM's newest message offers
+router.post('/service', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, name, quantity, message_id } = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(campaign_id);
+    if (message_id !== undefined && (name !== undefined || quantity !== undefined)) throw new ValidationError(SERVICE_ERRORS.INVALID);
+    const order = message_id !== undefined ? { message_id: validateUuidField(message_id, 'message_id') } : {
+      name: validateString(name, 'name', 200), quantity: validateIntIn(quantity ?? 1, 1, SERVICE_QUANTITY_MAX, SERVICE_ERRORS.QUANTITY),
+    };
+    const svc = (req as ServiceRequest).services;
+    const done = await svc.combatService.buyService(campaignId, order);
+    res.json(done);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /hospital - Hospital care (#623, Core Rulebook PDF p.226): `care` stabilize, or treat with the injury and what replaces a lost part
+router.post('/hospital', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, care, injury_name, body_part, cybertech, replacement } = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(campaign_id);
+    const what = validateOneOf(care, ['stabilize', 'treat'] as const, HOSPITAL_ERRORS.CARE);
+    res.json(await (req as ServiceRequest).services.combatService.hospitalCare(campaignId, what === 'stabilize' ? { care: what } : {
+      care: what,
+      injury_name: validateString(injury_name, 'injury_name', MAX_INJURY_NAME_LENGTH),
+      body_part: validateOneOf(body_part, ['head', 'body'] as const, 'body_part must be "head" or "body"'),
+      cybertech: validateOptionalBoolean(cybertech, 'cybertech'),
+      replacement, // #316: checked by `readReplacement` against the injury
+    }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /hospital/checkout - The visit ends and is paid; what the money does not cover is due when the next month begins (#623)
+router.post('/hospital/checkout', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await (req as ServiceRequest).services.combatService.hospitalCheckout(validateCampaignId((req.body as Record<string, unknown>).campaign_id)));
   } catch (error) {
     next(error);
   }

@@ -3,17 +3,20 @@ import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { isGameDate } from './calendar.js';
 
-export const BILLS = ['lifestyle', 'rent'] as const;
+/** Due every month, and the hospital bills that were put off (#623). */
+export const MONTHLY_BILLS = ['lifestyle', 'rent'] as const;
+export const BILLS = [...MONTHLY_BILLS, 'hospital'] as const;
 export type BillKind = typeof BILLS[number];
-export const LIVING_EVENT_KINDS = ['paid', 'unpaid', 'unknown', 'evicted', 'death_save', 'hustle'] as const;
+export const LIVING_EVENT_KINDS = ['paid', 'unpaid', 'unknown', 'evicted', 'death_save', 'hustle', 'service', 'hospital'] as const;
 
-/** `unknown`: the catalog does not say what it costs: nothing was charged, and the month counts as settled (#252). */
+/** `service`: something from the services list was paid (#623); `hospital`: a visit ended, `eb` was paid and `owed` put off. `unknown`: the catalog does not say what it costs: nothing was charged, and the month counts as settled (#252). */
 export interface LivingEvent {
   date: string;
   kind: typeof LIVING_EVENT_KINDS[number];
   what?: BillKind;
   name?: string;
   eb?: number;
+  owed?: number;
   /** A Death Save, or the d6 of a hustle (#622; `name` is what it brought): absent when nobody knows the BODY. The roll with its penalty has to stay under BODY: `target` is what is left of it. */
   roll?: number;
   target?: number;
@@ -36,17 +39,18 @@ export function readLivingEvents(raw: unknown): LivingEvent[] {
     const kind = LIVING_EVENT_KINDS.find((k) => k === ownValue(o, 'kind'));
     if (!kind || !isGameDate(date) || typeof at !== 'string' || at.length > 40 || Number.isNaN(Date.parse(at))) return [];
     const what = BILLS.find((b) => b === ownValue(o, 'what'));
+    const owed = int(ownValue(o, 'owed'), 1, 1_000_000_000);
     const [eb, roll, target] = [int(ownValue(o, 'eb'), 0, 1_000_000_000), int(ownValue(o, 'roll'), 1, 10), int(ownValue(o, 'target'), -1000, 100)];
     const label = typeof name === 'string' ? capCodePoints(stripInvisible(name).trim(), EVENT_NAME_MAX) : '';
     return [{
-      date, kind, ...(what ? { what } : {}), ...(label !== '' ? { name: label } : {}), ...(eb !== undefined ? { eb } : {}),
+      date, kind, ...(what ? { what } : {}), ...(label !== '' ? { name: label } : {}), ...(eb !== undefined ? { eb } : {}), ...(kind === 'hospital' && owed !== undefined ? { owed } : {}),
       ...(kind === 'hustle' && roll !== undefined && roll <= 6 ? { roll } : {}),
       ...(kind !== 'hustle' && roll !== undefined && target !== undefined && typeof survived === 'boolean' ? { roll, target, survived } : {}), at,
     }];
   });
 }
 
-const BILL_TEXT: Readonly<Record<BillKind, string>> = { lifestyle: 'Lifestyle', rent: 'Rent' };
+export const BILL_TEXT: Readonly<Record<BillKind, string>> = { lifestyle: 'Lifestyle', rent: 'Rent', hospital: 'Hospital bill' };
 
 /** One sentence for the sheet and the GM. */
 export function livingEventText(e: LivingEvent): string {
@@ -57,6 +61,8 @@ export function livingEventText(e: LivingEvent): string {
     case 'unpaid': return `${bill} not paid: there was not enough money for${eb}.`;
     case 'unknown': return `${bill}: the catalog does not say what it costs, so nothing was charged. Settle it at the table.`;
     case 'evicted': return `Evicted from ${e.name ?? 'the home'}: the rent was not paid.`;
+    case 'service': return `Paid for ${e.name ?? 'a service'}:${eb}.`;
+    case 'hospital': return `Left the hospital (${e.name ?? 'treatment'}). Paid:${eb}.${e.owed === undefined ? '' : ` Still owed: ${e.owed.toLocaleString('en-US')} eb, due when the next month begins.`}`;
     case 'hustle': return `Hustled for a week${e.roll === undefined ? '' : `, rolled ${e.roll}`}: ${e.name ?? ''} Earned:${eb}.`;
     case 'death_save':
       if (e.roll === undefined || e.target === undefined) return 'Starving: a Death Save is due, but the sheet has no BODY. Settle it at the table.';

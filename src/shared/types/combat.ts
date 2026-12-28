@@ -1,3 +1,4 @@
+import type { HospitalView } from '../rules/services.js';
 import type { LivingEvent } from '../rules/livingEvents.js';
 import type { Rof, TurnAction } from '../combat/attackAction.js';
 import type { HarvestRecord } from '../rules/harvest.js';
@@ -577,6 +578,8 @@ export interface CombatStatus {
     sources?: ArmorSourceSummary[];
   };
   critical_injuries: ActiveCriticalInjury[];
+  /** Natural healing applies on a rest. */
+  stabilized: boolean;
   /** Total: running penalty (0-50) + death_save_penalty of every injury whose effect is active. */
   death_save_penalty: number;
   /** Campaign character's inventory id (null when the campaign has no character row). */
@@ -585,6 +588,9 @@ export interface CombatStatus {
   shields: ShieldSummary[];
   /** #525: behind a shield in hand that has HP left. */
   in_cover: boolean;
+  /** #623: the hospital visit under way with its bill so far, and the message whose service was paid last. */
+  hospital: HospitalView | null;
+  service_done: string | null;
   /** Damaged items and open repairs (#495; empty without a character row). */
   repairs: RepairView[];
   /** #470: the worst worn-armor penalty (-10..0; 0 without a character row). */

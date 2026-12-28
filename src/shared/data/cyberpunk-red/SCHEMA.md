@@ -488,14 +488,15 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 | `market-stock` | `goods`, `entries` (`from`, `to`, `text`; d100 without a gap) | #620, PDF p.339-340: what a shelf of these goods can have, as printed; read at use time by `src/shared/rules/nightMarket.ts` |
 | `job-pay` | `danger` (`easy` \| `typical` \| `dangerous`), `description`, `pay` | #622, PDF p.382: what a job of this danger pays each person |
 | `hustle` | `role`, `bands` (`from`, `to`; ranks 1-10 without a gap), `results` (6: `text`, `pay` per band) | #622, PDF p.383-386: what a free week of work brings this Role, by the d6 and the Role Ability rank |
+| `service` | `cost`, `per?` (`hour` \| `night` \| `month` \| `job`), `treatment_dv?`, `bed?` | #623, PDF p.226, p.377: a price of the services list; `treatment_dv`: a hospital visit whose hardest treatment has at most this DV; `bed`: a night in a hospital bed |
 
 ```json
 { "name": "[EXAMPLE] Shed", "kind": "housing", "rent": 660, "price": 9100 }
 ```
 
-- **No LLM**: `parseEconomyTables` (`src/main/services/economyTables.ts`) takes a table by its header and leaves it out when a row is unclear; the starting ones come from the sentences of p.106 that name exactly one home and one Lifestyle. The Operator ranks are read from their own headings, all ten ranks or none. A row of the Night Market tables whose cells the conversion shifted is put together again by its prices and price categories, or no shelf is read at all. A hustle table belongs to the Role its own heading names; each is read or left out by itself.
+- **No LLM**: `parseEconomyTables` (`src/main/services/economyTables.ts`) takes a table by its header and leaves it out when a row is unclear; the starting ones come from the sentences of p.106 that name exactly one home and one Lifestyle. The Operator ranks are read from their own headings, all ten ranks or none. A row of the Night Market tables whose cells the conversion shifted is put together again by its prices and price categories, or no shelf is read at all. The services list is read whole or not at all; the price of a bed comes from the sentence of p.226 that names it. A hustle table belongs to the Role its own heading names; each is read or left out by itself.
 - **Precedence**: `kind|name` (`start|who`), first source wins.
-- **Existing installs**: `UPGRADE_VERSION` 23 re-extracts this category for the Core Rulebook when its file has no `economy` metadata entry, 24 when it has rows but no `corporate-home`, 25 when it has no `operator`, 26 when it has no `market-stock`, 27 when it has no `job-pay` or no `hustle` (no LLM call).
+- **Existing installs**: `UPGRADE_VERSION` 23 re-extracts this category for the Core Rulebook when its file has no `economy` metadata entry, 24 when it has rows but no `corporate-home`, 25 when it has no `operator`, 26 when it has no `market-stock`, 27 when it has no `job-pay` or no `hustle`, 28 when it has no `service` (no LLM call).
 
 ---
 

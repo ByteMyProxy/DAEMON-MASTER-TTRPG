@@ -202,6 +202,23 @@ describe('actions', () => {
     expect(text()).toContain('Healed 6 HP (25 to 31).');
   });
 
+  it('#623: during a hospital visit the night in a bed is on the bill unless the player says otherwise', async () => {
+    api.get.mockImplementation(async (url: string) => (url.startsWith('/api/game/combat-status/')
+      ? { ...(answer(url) as object), hospital: { dv: 13, treated: ['x'], nights: 0, bill: null } } : answer(url)));
+    api.post.mockResolvedValue({ healed: 0, hp_before: 25, hp_after: 25, reverted: [], reopened: false });
+    await render();
+    const rest = async (untick: boolean) => {
+      await act(async () => { button('Rest').click(); });
+      const inDialog = (sel: string) => [...document.querySelectorAll<HTMLElement>(`[role=dialog] ${sel}`)];
+      if (untick) await act(async () => { inDialog('[role=checkbox]')[0].click(); });
+      await act(async () => { inDialog('button').find((b) => b.textContent === 'Rest')!.click(); });
+      await act(async () => { inDialog('button').find((b) => b.textContent === 'Close')!.click(); });
+    };
+    await rest(false);
+    await rest(true);
+    expect(api.post.mock.calls.map(([, body]) => body)).toEqual([{ campaign_id: A, pushed: false, in_hospital: true }, { campaign_id: A, pushed: false }]);
+  });
+
   it('#742: Rest says which repairs got done and reads the inventory it holds again', async () => {
     api.post.mockResolvedValue({ reverted: [], healed: 0, hp_before: 30, hp_after: 30, reopened: false, repairs: [{ name: '[EXAMPLE] Vest', success: true }] });
     const fetchInventory = vi.fn(async () => undefined);

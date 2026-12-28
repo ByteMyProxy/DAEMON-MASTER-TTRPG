@@ -1,3 +1,4 @@
+import type { HospitalVisit, ServiceDone } from '../rules/services.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { MarketDone, NightMarket } from '../rules/nightMarket.js';
 import type { SculptDone } from '../rules/bodysculpt.js';
@@ -153,6 +154,9 @@ export interface WorldState {
   night_market?: NightMarket;
   /** #121: the message whose Night Market was entered last. */
   night_market_done?: MarketDone;
+  /** #623: the hospital visit that is not paid yet, and the message whose service was paid last. */
+  hospital?: HospitalVisit;
+  service_done?: ServiceDone;
   /** #581: the Defenses in play. They stand in the building, so they outlive a run. */
   defenses?: DefenseState[];
   cyberdeck_loadout?: CyberdeckLoadout[];
