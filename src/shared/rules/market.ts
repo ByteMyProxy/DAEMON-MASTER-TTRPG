@@ -14,7 +14,6 @@ export const MARKET_ERRORS = Object.freeze({
   NO_RANK: 'The Operator rank of this Fixer is not entered yet, so only items up to the Premium price category can be bought',
   NO_TABLE: 'What a Fixer can source is not in the catalog: import the Core Rulebook first',
   NOT_A_FIXER: 'This contact is not a Fixer',
-  NO_MARKET: 'No Night Market is open',
 });
 
 /** `limit`: the highest price category to be had; `beyond`: why nothing above it is. */

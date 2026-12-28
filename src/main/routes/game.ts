@@ -903,6 +903,35 @@ router.put('/date', async (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
+// GET /night-market/:campaignId - The open Night Market (#620), or null
+router.get('/night-market/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ market: await (req as ServiceRequest).services.nightMarketService.get(validateCampaignId(req.params.campaignId)) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /night-market - Rolls what a Night Market has and opens it (#620)
+router.post('/night-market', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId((req.body as Record<string, unknown>).campaign_id);
+    res.status(201).json({ market: await (req as ServiceRequest).services.nightMarketService.open(campaignId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /night-market/:campaignId/close - The market packs up (#620)
+router.post('/night-market/:campaignId/close', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await (req as ServiceRequest).services.nightMarketService.close(validateCampaignId(req.params.campaignId));
+    res.json({ market: null });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // POST /grant-items - Items the GM puts into the campaign character's inventory (#498), free of charge. The entries are
 // model output: each is refused by itself, with a fixed text; the log never holds one.
 router.post('/grant-items', async (req: Request, res: Response, next: NextFunction) => {

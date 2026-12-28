@@ -8,6 +8,7 @@ import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { hostsOf } from '@shared/data/cyberwareInstall';
 import { pairedHint } from './pairedHint';
 import { useCannotBuy } from './marketAccess';
+import { nightMarketChanged } from '@/lib/nightMarket';
 import { checkoutLines } from './marketCatalog';
 import { useGmControlledSheet } from '@/components/character/GmControl';
 
@@ -15,9 +16,11 @@ interface CartPanelProps {
   characterId: string;
   /** #619: the Fixer it is bought through. */
   npcId?: string;
+  /** #620: bought at the open Night Market. */
+  nightMarket?: boolean;
 }
 
-export function CartPanel({ characterId, npcId }: CartPanelProps) {
+export function CartPanel({ characterId, npcId, nightMarket = false }: CartPanelProps) {
   const { items, total, updateQuantity, removeItem, clear } = useCartStore();
   const lookup = useCyberwareLookup();
   const { balance, checkout } = useInventoryStore();
@@ -29,10 +32,11 @@ export function CartPanel({ characterId, npcId }: CartPanelProps) {
     setError(null);
     setChecking(true);
     try {
-      await checkout(characterId, checkoutLines(items), npcId);
+      await checkout(characterId, checkoutLines(items), nightMarket ? { nightMarket } : { npcId });
       clear();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Checkout failed');
+      if (nightMarket) nightMarketChanged(); // it may have closed
     } finally {
       setChecking(false);
     }

@@ -28,6 +28,8 @@ interface CatalogBrowserProps {
   initialSearch?: string;
   /** "Buy more" hint from the Cyberware tab; applied once per distinct value (#288). */
   initialFoundation?: string;
+  /** #620: only these items are shown (the shelves of a Night Market). */
+  only?: ReadonlySet<string>;
 }
 
 /* ── Constants ──────────────────────────────────────────────────────────────── */
@@ -320,13 +322,14 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
 
 /* ── Main component ─────────────────────────────────────────────────────────── */
 
-export function CatalogBrowser({ characterId, initialCategory, initialSearch, initialFoundation }: CatalogBrowserProps) {
+export function CatalogBrowser({ characterId, initialCategory, initialSearch, initialFoundation, only }: CatalogBrowserProps) {
   // #254: the market reads the shared, validated catalog snapshot; snapshotVersion changes on every applied load.
   const catalogStatus = useCatalogStore((st) => st.status);
   const snapshotVersion = useCatalogStore((st) => st.snapshotVersion);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshotVersion is the snapshot's identity
-  const catalog = useMemo(() => buildCatalogEntries(snapshotCategories()), [snapshotVersion]);
-  const availability = catalogAvailability(catalogStatus, snapshotVersion, catalog);
+  const everything = useMemo(() => buildCatalogEntries(snapshotCategories()), [snapshotVersion]);
+  const catalog = useMemo(() => (only ? everything.filter((e) => only.has(e.itemKey)) : everything), [everything, only]);
+  const availability = catalogAvailability(catalogStatus, snapshotVersion, everything);
   const [search, setSearch] = useState(initialSearch ?? '');
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory ?? 'all');
   const [cyberwareExpanded, setCyberwareExpanded] = useState(initialCategory === 'cyberware');

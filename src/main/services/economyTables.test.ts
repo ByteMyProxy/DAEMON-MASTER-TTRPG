@@ -44,6 +44,14 @@ const OPERATOR = [
   '## Operator RAnks 8 AnD 9', 'Reach : [EXAMPLE] Finds up to Very Expensive things piece by piece.',
   '## Operator RAnk 10', 'Reach : [EXAMPLE] Finds up to Super Luxury things piece by piece.', '## Moto',
 ];
+const GOODS = ['Lamps', 'Soups', 'Blades', 'Chrome', 'Hats', 'Tents'];
+const TYPES = ['| Roll | Type of Goods Sold | Description |', sep(3), ...GOODS.map((g, i) => `| ${i + 1} | ${g} | [EXAMPLE] About ${g}. |`)];
+/** 25 lines of four; the first is printed from 0 and its cells came out shifted. */
+const SHELF = Array.from({ length: 25 }, (_, i) => `| ${4 * i + 1}-${4 * i + 4} | ${GOODS.map((g, k) => (k === 4 ? `${g} ${i}` : k === 5 ? `${g} of ${7 * i + 3}eb or less` : `${g} ${i} 35eb (Costly)`)).join(' | ')} |`);
+SHELF[0] = '| 0-4 Tin 35eb | Lamp (Costly) Pea Soup 1,060eb (Very Expensive) | 75eb | Long Blade (Premium) | Chrome 35eb (Costly) | Hats 0 | Tents of exactly 90eb |';
+const SHELVES = [`| Roll d100 | ${GOODS.join(' | ')} |`, sep(7), ...SHELF.slice(0, 5)];
+const SHELVES2 = [`| Roll% | ${GOODS.join(' | ')} |`, sep(7), ...SHELF.slice(5)];
+const NIGHT = [TYPES, SHELVES, SHELVES2];
 const md = (...parts: string[][]) => parts.map((t) => t.join('\n')).join('\n\n');
 const swap = (t: string[], i: number, line: string) => t.map((l, k) => (k === i ? line : l));
 const kinds = (text: string) => parseEconomyTables(text).map((r) => r.kind);
@@ -63,7 +71,7 @@ describe('parseEconomyTables', () => {
   });
 
   it('reads both tables and both starts, which stand before them', () => {
-    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE));
+    const rows = parseEconomyTables(md([START.join('\n\n')], TEAM, OPERATOR, HOMES, LIFE, ...NIGHT));
     expect(rows).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(rows.every(CATALOG_VALIDATORS.economy)).toBe(true);
     expect(rows[3]).toEqual({ name: 'Bistro', kind: 'lifestyle', description: '[EXAMPLE] Hotels.', cost: 1310 });
@@ -74,6 +82,39 @@ describe('parseEconomyTables', () => {
     ]);
     expect(rows.slice(17, 20).map((r) => r.kind === 'corporate-home' && [r.rank, r.homes])).toEqual([[3, ['Firm Flat']], [6, ['Firm House']], [9, ['Firm Villa', 'Roof Suite']]]);
     expect(rows.slice(15, 17).map((r) => r.kind === 'start' && [r.who, r.housing, r.lifestyle])).toEqual([['everyone', 'Shed', 'Rations'], ['exec', 'Firm Flat', 'Fine Canteen']]);
+  });
+
+  it('reads the Night Market tables and puts a shifted line together again (#620)', () => {
+    const rows = parseEconomyTables(md(...NIGHT));
+    expect(rows.map((r) => r.kind)).toEqual([...Array(6).fill('market-type'), ...Array(6).fill('market-stock')]);
+    expect(rows[1]).toEqual({ name: 'Soups', kind: 'market-type', roll: 2, description: '[EXAMPLE] About Soups.' });
+    const stock = rows.flatMap((r) => (r.kind === 'market-stock' ? [r] : []));
+    expect(stock.map((r) => [r.goods, r.entries.length, r.entries[0]])).toEqual([
+      ['Lamps', 25, { from: 1, to: 4, text: 'Tin Lamp 35eb (Costly)' }], ['Soups', 25, { from: 1, to: 4, text: 'Pea Soup 1,060eb (Very Expensive)' }],
+      ['Blades', 25, { from: 1, to: 4, text: 'Long Blade 75eb (Premium)' }], ['Chrome', 25, { from: 1, to: 4, text: 'Chrome 35eb (Costly)' }],
+      ['Hats', 25, { from: 1, to: 4, text: 'Hats 0' }], ['Tents', 25, { from: 1, to: 4, text: 'Tents of exactly 90eb' }],
+    ]);
+    expect(stock[5].entries[24]).toEqual({ from: 97, to: 100, text: 'Tents of 171eb or less' });
+  });
+
+  it('reads the first whole copy of the Night Market tables, and no book can make it collect without end (#620)', () => {
+    expect(parseEconomyTables(md(...NIGHT, SHELVES, SHELVES2))).toEqual(parseEconomyTables(md(...NIGHT)));
+    const endless = [SHELVES[0], SHELVES[1], ...Array(20).fill(SHELVES[2])];
+    const started = performance.now();
+    expect(kinds(md(TYPES, ...Array(4000).fill(endless)))).toEqual(Array(6).fill('market-type'));
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  it.each([
+    ['a gap', [TYPES, SHELVES, SHELVES2.toSpliced(4, 1)]], ['a missing half', [TYPES, SHELVES]], ['other goods', [TYPES, SHELVES, SHELVES2.with(0, SHELVES2[0].replace('Hats', 'Caps'))]],
+    ['a line nobody can put together', [TYPES, SHELVES.with(2, SHELVES[2].replace('(Premium)', '')), SHELVES2]],
+  ])('Night Market with %s: the goods stay, the shelves are left out', (_what, tables) => {
+    expect(kinds(md(...tables))).toEqual(Array(6).fill('market-type'));
+  });
+
+  it('Night Market goods that are not the six of the d6 give nothing', () => {
+    expect(kinds(md(TYPES.slice(0, 7), SHELVES, SHELVES2))).toEqual([]);
+    expect(kinds(md(TYPES.with(3, '| 5 | Soups | [EXAMPLE] |'), SHELVES, SHELVES2))).toEqual([]);
   });
 
   it.each([
@@ -127,6 +168,10 @@ describe('economy guard', () => {
       { ...start, who: 'nobody' }, { ...start, housing: '' }, { ...start, name: '__proto__' }, { ...SYN_ECONOMY[11], rank: 0 }, { ...SYN_ECONOMY[11], homes: [] }, { ...SYN_ECONOMY[11], homes: ['a', 'b', 'c', 'd'] }, { ...SYN_ECONOMY[11], homes: 'a' },
       null, [],
     ]) expect(ok(bad)).toBe(false);
+    const type = SYN_ECONOMY.find((r) => r.kind === 'market-type')!; const stock = SYN_ECONOMY.find((r) => r.kind === 'market-stock')!;
+    const all = { from: 1, to: 100, text: 'x' };
+    expect(ok({ ...stock, entries: [all] })).toBe(true);
+    for (const bad of [{ ...type, roll: 7 }, { ...type, description: undefined }, { ...stock, goods: '' }, ...[[], [{ ...all, from: 2 }], [{ ...all, to: 99 }], [{ ...all, x: 1 }], [{ ...all, text: '' }], [all, all], 'x'].map((entries) => ({ ...stock, entries }))]) expect(ok(bad)).toBe(false);
   });
 
   it('a correction can add a price that is not there, as a number', () => {
@@ -171,7 +216,7 @@ describe('economy extraction', () => {
   it('no LLM call; the Core without a whole set is suspicious with fixed public texts, another book is not', async () => {
     for (const table of [LIFE, HOMES]) expect(chunkHasEvidence('economy', table[0])).toBe(true);
     expect(chunkHasEvidence('economy', '| Lifestyle | Notes |')).toBe(false);
-    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES));
+    const out = await extract('cyberpunk-red', md(START, TEAM, OPERATOR, LIFE, HOMES, ...NIGHT));
     expect(out.economy).toHaveLength(CORE_ECONOMY_ROW_COUNT);
     expect(out.extraction_metadata.economy).toMatchObject({ status: 'success', count: CORE_ECONOMY_ROW_COUNT });
     const part = await extract('cyberpunk-red', md(LIFE));
@@ -197,5 +242,8 @@ describe('economy extraction', () => {
     const entry = { ...meta, economy: {}, upgrade_version: 23 };
     expect(upgradeCategories({ economy: SYN_ECONOMY.slice(0, 11), extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual(['economy']); // #617
     expect(upgradeCategories({ economy: SYN_ECONOMY, extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual([]);
+    for (const kind of ['operator', 'market-stock']) { // #619, #620
+      expect(upgradeCategories({ economy: SYN_ECONOMY.filter((r) => r.kind !== kind), extraction_metadata: { ...entry, upgrade_version: 24 } }, 26, 'cyberpunk-red')).toEqual(['economy']);
+    }
   });
 });

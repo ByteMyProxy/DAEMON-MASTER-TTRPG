@@ -579,14 +579,27 @@ function isRangeTableRow(i: unknown): i is CatalogItemMap['range-table'] {
 }
 
 /** #616: caps of an economy row (invented; the book's values stay well inside them). */
-export const ECONOMY_LIMITS = { costMax: 100_000_000, textMax: 2000, homesMax: 3, percentMax: 90 } as const;
+export const ECONOMY_LIMITS = { costMax: 100_000_000, textMax: 2000, homesMax: 3, percentMax: 90, entriesMax: 100, entryMax: 200 } as const;
 const ECONOMY_KEYS: { readonly [K in EconomyKind]: ReadonlySet<string> } = {
   lifestyle: new Set(['name', 'kind', 'source', 'description', 'cost']),
   housing: new Set(['name', 'kind', 'source', 'rent', 'price', 'corporate']),
   start: new Set(['name', 'kind', 'source', 'who', 'housing', 'lifestyle']),
   'corporate-home': new Set(['name', 'kind', 'source', 'rank', 'homes']),
   operator: new Set(['name', 'kind', 'source', 'from', 'to', 'reach', 'night_market', 'haggle_percent']),
+  'market-type': new Set(['name', 'kind', 'source', 'roll', 'description']),
+  'market-stock': new Set(['name', 'kind', 'source', 'goods', 'entries']),
 };
+
+/** #620: every d100 result has its one entry. */
+function isStock(entries: unknown): boolean {
+  if (!Array.isArray(entries) || entries.length > ECONOMY_LIMITS.entriesMax) return false;
+  let next = 1;
+  for (const e of entries) {
+    if (!isRec(e) || Object.keys(e).length !== 3 || e.from !== next || !intIn(e.to, next, 100) || !keyStr(e.text, ECONOMY_LIMITS.entryMax)) return false;
+    next = (e.to as number) + 1;
+  }
+  return next === 101;
+}
 
 /** One kind's fields only. A home a Corporation gives has no rent. */
 function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
@@ -596,6 +609,8 @@ function isEconomyRow(i: unknown): i is CatalogItemMap['economy'] {
   const eb = (v: unknown): boolean => intIn(v, 1, ECONOMY_LIMITS.costMax);
   if (kind === 'lifestyle') return eb(i.cost) && keyStr(i.description, ECONOMY_LIMITS.textMax);
   if (kind === 'start') return (i.who === 'exec' || i.who === 'everyone') && keyStr(i.housing, 200) && keyStr(i.lifestyle, 200);
+  if (kind === 'market-type') return intIn(i.roll, 1, 6) && keyStr(i.description, ECONOMY_LIMITS.textMax);
+  if (kind === 'market-stock') return keyStr(i.goods, 200) && isStock(i.entries);
   if (kind === 'corporate-home') {
     return intIn(i.rank, 1, 10) && Array.isArray(i.homes) && i.homes.length >= 1 && i.homes.length <= ECONOMY_LIMITS.homesMax && i.homes.every((h) => keyStr(h, 200));
   }

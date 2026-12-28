@@ -72,7 +72,8 @@ interface InventoryState {
   loading: boolean;
   error: string | null;
   fetchInventory: (characterId: string) => Promise<void>;
-  checkout: (characterId: string, lineItems: CheckoutLineItem[], npcId?: string) => Promise<void>;
+  /** On the street, through a Fixer (#619), or at the open Night Market (#620). */
+  checkout: (characterId: string, lineItems: CheckoutLineItem[], where?: { npcId?: string; nightMarket?: boolean }) => Promise<void>;
   sellItem: (characterId: string, inventoryId: string) => Promise<void>;
   /** Resolves to the server's warnings (e.g. 'two_handed_weapon'); [] when none. */
   setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'shield') => Promise<string[]>;
@@ -192,11 +193,11 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     }
   },
 
-  checkout: async (characterId: string, lineItems: CheckoutLineItem[], npcId?: string) => {
+  checkout: async (characterId: string, lineItems: CheckoutLineItem[], { npcId, nightMarket } = {}) => {
     try {
       const res = await apiClient.post<{ items: InventoryItem[]; newBalance: number }>(
         `/api/inventory/${encodeURIComponent(characterId)}/checkout`,
-        { items: lineItems, source: 'street', ...(npcId ? { npc_id: npcId } : {}) }
+        { items: lineItems, source: nightMarket ? 'night_market' : 'street', ...(npcId ? { npc_id: npcId } : {}) }
       );
       apply(characterId, (state) => ({
         balance: res.newBalance,

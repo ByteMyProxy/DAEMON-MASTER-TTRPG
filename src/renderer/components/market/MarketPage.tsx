@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Heart, Trash2, ShoppingCart } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -8,7 +8,10 @@ import { useCartStore } from '@/state/cartStore';
 import { CatalogBrowser } from './CatalogBrowser';
 import { CartPanel } from './CartPanel';
 import { wishlistCartLine } from './marketCatalog';
-import { MarketAccessContext, fixerText, useMarketAccess } from './marketAccess';
+import { MarketRuleContext, atNightMarket, fixerText, onTheStreet, useMarketAccess } from './marketAccess';
+import { NightMarketShelves } from './NightMarketShelves';
+import { useNightMarket } from '@/lib/nightMarket';
+import { stockOf } from '@shared/rules/nightMarket';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 interface MarketPageProps {
@@ -26,6 +29,12 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
   const [tab, setTab] = useState<'shop' | 'wishlist' | 'ledger'>('shop');
 
   const { fixers, fixer, access, choose } = useMarketAccess(character, campaignId);
+  // #620: while a Night Market is open the player goes to either of the two
+  const market = useNightMarket(campaignId);
+  const [atNight, setAtNight] = useState<string | null>(null); // the id of the market the player went to
+  const night = market !== null && atNight === market.id;
+  const stock = useMemo(() => (market ? stockOf(market) : new Set<string>()), [market]);
+  const rule = useMemo(() => (night ? atNightMarket(stock) : onTheStreet(access)), [night, stock, access]);
 
   useEffect(() => {
     fetchInventory(characterId);
@@ -36,7 +45,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
   }
 
   return (
-    <MarketAccessContext.Provider value={access}>
+    <MarketRuleContext.Provider value={rule}>
     <div className="pt-4 space-y-4">
       {/* Balance banner */}
       <div className="flex items-center justify-between px-1">
@@ -44,7 +53,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
           className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#00f0ff]"
           style={{ fontFamily: "'Rajdhani', sans-serif" }}
         >
-          Street Market
+          {night ? 'Night Market' : 'Street Market'}
         </span>
         {balance !== null && (
           <span
@@ -62,8 +71,16 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
         )}
       </div>
 
+      {market !== null && (
+        <div className="flex gap-2 px-1" role="group" aria-label="Where to buy">
+          <Button size="sm" variant={night ? 'outline' : 'default'} aria-pressed={!night} onClick={() => setAtNight(null)}>Street Market</Button>
+          <Button size="sm" variant={night ? 'default' : 'outline'} aria-pressed={night} onClick={() => setAtNight(market.id)}>Night Market</Button>
+        </div>
+      )}
+      {night && <NightMarketShelves market={market} />}
+
       {/* #619: without a Fixer the street has items up to Premium only (Core PDF p.386) */}
-      <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-text-muted">
+      {!night && <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-text-muted">
         {fixers.length > 0 && (
           <label className="flex items-center gap-2">
             Buying through
@@ -78,7 +95,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
           </label>
         )}
         <span>Items up to {access.limit.replace('_', ' ')}. {access.limit !== 'super_luxury' && `${access.beyond}.`}</span>
-      </div>
+      </div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Left: Catalog + Inventory tabs */}
@@ -100,7 +117,7 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
             </TabsList>
 
             <TabsContent value="shop" className="mt-3">
-              <CatalogBrowser characterId={characterId} initialCategory={initialCategory} initialSearch={initialSearch} initialFoundation={initialFoundation} />
+              <CatalogBrowser characterId={characterId} initialCategory={initialCategory} initialSearch={initialSearch} initialFoundation={initialFoundation} only={night ? stock : undefined} />
             </TabsContent>
 
             <TabsContent value="wishlist" className="mt-3">
@@ -115,11 +132,11 @@ export function MarketPage({ character, campaignId, characterId, initialCategory
 
         {/* Right: Cart */}
         <div className="lg:col-span-1">
-          <CartPanel characterId={characterId} npcId={fixer?.id} />
+          <CartPanel characterId={characterId} npcId={fixer?.id} nightMarket={night} />
         </div>
       </div>
     </div>
-    </MarketAccessContext.Provider>
+    </MarketRuleContext.Provider>
   );
 }
 

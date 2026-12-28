@@ -533,7 +533,7 @@ export interface SpecialMoveRow {
 export interface RangeTableRow { name: string; mode: RangeMode; weapon: string; bands: RangeBand[]; source?: string }
 
 /** #616: the economy tables (Core Rulebook PDF p.106, p.378-379), by `kind`. */
-export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator'] as const;
+export const ECONOMY_KINDS = ['lifestyle', 'housing', 'start', 'corporate-home', 'operator', 'market-type', 'market-stock'] as const;
 export type EconomyKind = typeof ECONOMY_KINDS[number];
 /** `cost` per month. */
 export interface LifestyleRow { name: string; kind: 'lifestyle'; description: string; cost: number; source?: string }
@@ -548,7 +548,12 @@ export interface CorporateHomeRow { name: string; kind: 'corporate-home'; rank: 
  * piece; `night_market`: they can set one up; `haggle_percent`: how far a won Haggle moves the price of a purchase or sale.
  */
 export interface OperatorRow { name: string; kind: 'operator'; from: number; to: number; reach?: PriceCategory; night_market?: true; haggle_percent?: number; source?: string }
-export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow;
+/** #620: a kind of goods a Night Market can have, by the d6 (PDF p.339). */
+export interface MarketTypeRow { name: string; kind: 'market-type'; roll: number; description: string; source?: string }
+export interface MarketStockEntry { from: number; to: number; text: string }
+/** What a shelf of these goods can have, by the d100; `text` as printed, read at use time (`src/shared/rules/nightMarket.ts`). */
+export interface MarketStockRow { name: string; kind: 'market-stock'; goods: string; entries: MarketStockEntry[]; source?: string }
+export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow;
 
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow;
 

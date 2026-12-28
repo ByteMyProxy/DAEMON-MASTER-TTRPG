@@ -1,4 +1,5 @@
 import type { HarvestRecord } from '../rules/harvest.js';
+import type { NightMarket } from '../rules/nightMarket.js';
 import type { SculptDone } from '../rules/bodysculpt.js';
 import type { TherapyDone } from '../rules/therapy.js';
 import type { TraumaDone } from '../rules/trauma.js';
@@ -148,6 +149,8 @@ export interface WorldState {
   bodysculpt_done?: SculptDone;
   /** #558: the last body the character took cyberware from. */
   harvest?: HarvestRecord;
+  /** The open Night Market (#620). */
+  night_market?: NightMarket;
   /** #581: the Defenses in play. They stand in the building, so they outlive a run. */
   defenses?: DefenseState[];
   cyberdeck_loadout?: CyberdeckLoadout[];

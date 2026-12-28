@@ -396,6 +396,11 @@ export const SYN_ECONOMY: readonly EconomyRow[] = [
   { name: '[EXAMPLE] Operator 4-5', kind: 'operator', from: 4, to: 5, reach: 'expensive' },
   { name: '[EXAMPLE] Operator 6-8', kind: 'operator', from: 6, to: 8, night_market: true },
   { name: '[EXAMPLE] Operator 9-10', kind: 'operator', from: 9, to: 10, reach: 'super_luxury', haggle_percent: 23 },
+  // #620: goods 1-6; the shelves hold rows of the synthetic catalog only where a test puts them there
+  ...['Lamps', 'Books', 'Blades', 'Chrome', 'Hats', 'Tents'].flatMap((goods, i): EconomyRow[] => [
+    { name: `[EXAMPLE] ${goods}`, kind: 'market-type', roll: i + 1, description: `[EXAMPLE] About ${goods.toLowerCase()}.` },
+    { name: `[EXAMPLE] shelf: ${goods}`, kind: 'market-stock', goods: `[EXAMPLE] ${goods}`, entries: Array.from({ length: 20 }, (_, k) => ({ from: 5 * k + 1, to: 5 * k + 5, text: `[EXAMPLE] ${goods} ${k + 1} 35eb (Costly)` })) },
+  ]),
 ];
 /** A distance at which every synthetic weapon type has this DV. */
 export function atDv(dv: number): number {

@@ -603,7 +603,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 25;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source
+export const UPGRADE_VERSION = 26;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1605,6 +1605,18 @@ const ECONOMY_SCHEMA = {
     reach: { type: 'string', enum: [...PRICE_CATEGORIES] },
     night_market: { type: 'boolean', enum: [true] },
     haggle_percent: { type: 'integer', minimum: 1, maximum: ECONOMY_LIMITS.percentMax },
+    roll: { type: 'integer', minimum: 1, maximum: 6 },
+    goods: { type: 'string', minLength: 1, maxLength: 200 },
+    entries: {
+      type: 'array', minItems: 1, maxItems: ECONOMY_LIMITS.entriesMax,
+      items: {
+        type: 'object', required: ['from', 'to', 'text'], additionalProperties: false,
+        properties: {
+          from: { type: 'integer', minimum: 1, maximum: 100 }, to: { type: 'integer', minimum: 1, maximum: 100 },
+          text: { type: 'string', minLength: 1, maxLength: ECONOMY_LIMITS.entryMax },
+        },
+      },
+    },
     lifestyle: { type: 'string', minLength: 1, maxLength: 200 },
   },
   additionalProperties: false,
