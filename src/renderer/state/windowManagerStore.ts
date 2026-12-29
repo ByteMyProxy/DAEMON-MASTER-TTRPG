@@ -103,6 +103,8 @@ export const COMPONENT_DEFAULTS: Record<
 // a monotonic counter, which would eventually push windows above the UI chrome.
 const BASE_Z = 10
 
+let timesOpened = 0
+
 /** Compute balanced grid dimensions for N items */
 function computeGrid(n: number): { cols: number; rows: number } {
   if (n <= 0) return { cols: 1, rows: 1 }
@@ -137,12 +139,17 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
 
     // Filter initialProps against allowedProps allowlist (security: prevent prop injection)
     // Also validate value types — only string values pass through to prevent type-confusion attacks
-    const safeProps =
+    let safeProps: Record<string, unknown> | undefined =
       initialProps && allowedProps && allowedProps.length > 0
         ? Object.fromEntries(
             Object.entries(initialProps).filter(([k, v]) => allowedProps.includes(k) && typeof v === 'string')
           )
         : undefined
+
+    // A window that asks for `opened` goes back to what it was opened with, also when the same thing is opened again (#25).
+    if (safeProps && Object.keys(safeProps).length > 0 && allowedProps?.includes('opened')) {
+      safeProps = { ...safeProps, opened: String(++timesOpened) }
+    }
 
     // De-duplication: if a window with this componentKey already exists, focus it and
     // update its initialProps so components can react to navigation changes (e.g. tab switching)
