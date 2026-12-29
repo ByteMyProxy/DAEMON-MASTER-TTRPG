@@ -46,8 +46,7 @@ function EntityAnchor({ href, children }: { href?: string; children?: React.Reac
     }
     return (
       <button
-        // `opened`: the same link pressed again goes back to its entry (#25)
-        onClick={() => openWindow(componentKey, rawKey === 'world' ? { ...props, opened: String(Date.now()) } : props)}
+        onClick={() => openWindow(componentKey, props)}
         className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs
           bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30
           hover:bg-neon-cyan/20 transition-colors font-mono"

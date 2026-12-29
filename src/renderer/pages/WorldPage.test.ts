@@ -156,9 +156,19 @@ describe('links in the chat', () => {
     await render(first);
     await click(button('Block 9'));
     expect(host.querySelector('article')!.textContent).toContain('Block 9');
-    await flush(5);
     await render(await link('Mara'));
     expect(host.querySelector('article h3')!.textContent).toBe('Mara');
+  });
+
+  it('the same name opened again from anywhere is searched again', async () => {
+    const open = async () => {
+      useWindowManagerStore.getState().openWindow('world', { npcName: 'Rex' });
+      await render(useWindowManagerStore.getState().windows[0].initialProps as Record<string, string>);
+    };
+    await open();
+    await type('harbour');
+    await open();
+    expect(host.querySelector<HTMLInputElement>('input[type=search]')!.value).toBe('Rex');
   });
 
   it('a name without an entry is searched', async () => {
