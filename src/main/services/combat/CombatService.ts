@@ -127,8 +127,7 @@ import {
   STABILIZE_SKILLS,
   TREATMENT_KINDS,
   npcWeaponKind,
-  usesRange,
-} from '../../../shared/combat/rules.js';
+  usesRange, STABILIZATION_LOST } from '../../../shared/combat/rules.js';
 import type { AttackKind, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import { MAGAZINE_ERRORS, ammoName, isShell } from '../../../shared/data/magazine.js';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, type AreaMode } from '../../../shared/combat/fireModes.js';
@@ -342,12 +341,15 @@ function manualHit(amount: number, location?: 'head' | 'body', attackKind?: Atta
 export interface TrapOutcome {
   id: string; name: string; open?: true;
   check?: { skill: string; dv: number; total: number; passed: boolean; applied_modifiers?: RollModifier[] };
-  damage?: DamageBreakdown; hp_after?: number; critical_injuries?: ActiveCriticalInjury[]; dropped_by_injury?: string[];
+  damage?: DamageBreakdown; hp_after?: number; critical_injuries?: ActiveCriticalInjury[]; dropped_by_injury?: string[]; stabilization_lost?: boolean;
   injuries?: string[];
 }
 
+/** What a hit left, for a line of the log. */
+const leftText = (hit: { hp_after: number; stabilization_lost?: boolean }): string => `${hit.hp_after} left${hit.stabilization_lost ? `, ${STABILIZATION_LOST}` : ''}`;
+
 /** What an area attack did to one combatant. */
-export interface AreaOutcome { name: string; resist: ResistOutcome; hp_after?: number }
+export interface AreaOutcome { name: string; resist: ResistOutcome; hp_after?: number; stabilization_lost?: boolean }
 
 type RolledAttack = Pick<CombatResult, 'attack' | 'defense' | 'attacker_id' | 'target_id' | 'target_kind'>;
 
@@ -1431,8 +1433,8 @@ export class CombatService {
       if (c.kind === 'player' ? !state.character : c.hp === null) continue;
       const amount = c.burning - already(c);
       if (amount <= 0) continue;
-      const { hp_after } = this.land(campaignId, state, c, { kind: 'direct', damage: { amount } });
-      lines.push(`${c.name.slice(0, 60)} is on fire: ${amount} straight to HP (${hp_after} left)`);
+      const hit = this.land(campaignId, state, c, { kind: 'direct', damage: { amount } });
+      lines.push(`${c.name.slice(0, 60)} is on fire: ${amount} straight to HP (${leftText(hit)})`);
     }
     return lines;
   }
@@ -1451,8 +1453,8 @@ export class CombatService {
     const [hurt, stopped] = [hurtByMoving(injuries, moved.m), stoppedByMoving(injuries, moved.m)];
     if (hurt.length > 0 && (c.kind === 'player' || c.hp !== null)) {
       const amount = Math.min(CRITICAL_BONUS_DAMAGE * hurt.length, MAX_HIT_AMOUNT);
-      const { hp_after } = this.land(campaignId, state, c, { kind: 'direct', damage: { amount } });
-      lines.push(`${name} went ${moved.m} m/yds with ${hurt.join(', ')}: ${amount} straight to HP (${hp_after} left)`);
+      const hit = this.land(campaignId, state, c, { kind: 'direct', damage: { amount } });
+      lines.push(`${name} went ${moved.m} m/yds with ${hurt.join(', ')}: ${amount} straight to HP (${leftText(hit)})`);
     }
     if (stopped.length > 0) {
       this.encounters.loseMove(campaignId, c.id, moved.round + 1);
@@ -1473,8 +1475,8 @@ export class CombatService {
       if (target.kind === 'player' ? !state.character : target.hp === null) return [{ name: target.name, resist: { ...resist } }];
       const outcome = this.resistCheck(campaignId, state, target, resist, rng);
       if (outcome.damage === undefined) return [{ name: target.name, resist: outcome }];
-      const { hp_after } = this.land(campaignId, state, target, { kind: 'direct', damage: { amount: outcome.damage } }, rng);
-      return [{ name: target.name, resist: outcome, hp_after }];
+      const { hp_after, stabilization_lost } = this.land(campaignId, state, target, { kind: 'direct', damage: { amount: outcome.damage } }, rng);
+      return [{ name: target.name, resist: outcome, hp_after, ...(stabilization_lost ? { stabilization_lost } : {}) }];
     });
   }
 
@@ -1505,11 +1507,11 @@ export class CombatService {
       const out: TrapOutcome = { ...who, ...(check && rolled ? { check: { ...check, ...rolled } } : {}) };
       if (rolled?.passed) return [out];
       if (dice) {
-        const { damage, hp_after, critical_injuries, dropped_by_injury } = this.land(campaignId, state, target, {
+        const { damage, hp_after, critical_injuries, dropped_by_injury, stabilization_lost } = this.land(campaignId, state, target, {
           kind: 'attack', damage: { rolls: rollDice(dice.count, dice.sides, rng).rolls, sides: dice.sides }, location: 'body',
           ...(weapon ? { attackKind: 'melee' } : { attackKind: 'ranged', hazard: true, ...(trap.spares ? { ablate: 0 } : {}) }),
         }, rng);
-        Object.assign(out, { damage, hp_after, ...(critical_injuries ? { critical_injuries } : {}), ...(dropped_by_injury ? { dropped_by_injury } : {}) });
+        Object.assign(out, { damage, hp_after, ...(critical_injuries ? { critical_injuries } : {}), ...(dropped_by_injury ? { dropped_by_injury } : {}), ...(stabilization_lost ? { stabilization_lost } : {}) });
       }
       if (rows.length > 0) out.injuries = this.sufferForAMinute(campaignId, state, id, rows);
       return [out];

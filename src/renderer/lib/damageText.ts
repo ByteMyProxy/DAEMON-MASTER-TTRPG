@@ -1,5 +1,5 @@
 // #472: the Combat page Damage tab request body and result line, and the injury-name cleaner GM chat shares.
-import type { AttackKind } from '@shared/combat/rules';
+import { STABILIZATION_LOST, type AttackKind } from '@shared/combat/rules';
 import { injuryTitle } from '@shared/combat/injuredParts';
 import { fellText } from '@shared/combat/injuries';
 import type { CombatResult } from '@shared/types/combat';
@@ -63,5 +63,5 @@ export function damageSummary(result: CombatResult): string {
 
 /** Damage tab log line: `<name> took <damageSummary>`. */
 export function damageResultText(result: CombatResult, name: string): string {
-  return `${name.slice(0, 100)} took ${damageSummary(result)}`;
+  return `${name.slice(0, 100)} took ${damageSummary(result)}${result.stabilization_lost ? `, ${STABILIZATION_LOST}` : ''}`;
 }

@@ -1,4 +1,5 @@
 /** #526: how the Combat window shows and offers a Grab, a Grapple and a Human Shield. Pure; the server decides. */
+import { STABILIZATION_LOST } from '@shared/combat/rules';
 import { fireText, poolBreakdown, resistText } from '@/pages/combatHelpers';
 import type { GrabGoal, GrappleAct } from '@shared/combat/grapple';
 import { fellText, injuryNames } from '@shared/combat/injuries';
@@ -67,7 +68,7 @@ export function actText(r: GrappleResult, name: string, other: string): string {
     ...(r.chokes ? [`Round ${r.chokes} of choking`] : []),
     ...(r.unconscious ? ['Unconscious'] : []),
     ...(r.target?.death_save_required ? ['Death Save required'] : []),
-    ...(r.target?.stabilization_lost ? ['no longer stabilized'] : []),
+    ...(r.target?.stabilization_lost ? [STABILIZATION_LOST] : []),
   ].join('; ');
 }
 
@@ -83,6 +84,6 @@ export function humanShieldText(h: HumanShieldHit | undefined): string {
     ...(h.dropped_by_injury ? [fellText(h.dropped_by_injury)] : []),
     ...(h.ignited ? [fireText(h.ignited)] : []),
     ...(h.death_save_required ? ['Death Save required'] : []),
-    ...(h.stabilization_lost ? ['no longer stabilized'] : []),
+    ...(h.stabilization_lost ? [STABILIZATION_LOST] : []),
   ].join('; ');
 }

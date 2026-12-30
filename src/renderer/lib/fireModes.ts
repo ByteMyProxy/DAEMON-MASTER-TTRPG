@@ -1,4 +1,5 @@
 /** #271: how the Attack form offers Autofire, shotgun shells, Suppressive Fire and explosives (#524). Pure; the server decides. */
+import { STABILIZATION_LOST } from '@shared/combat/rules';
 import { COVER_HP_MAX } from '@shared/combat/blast';
 import { BURST_ROUNDS, FIRE_ERRORS, SUPPRESSION, type AreaMode } from '@shared/combat/fireModes';
 import { fellText, injuryNames } from '@shared/combat/injuries';
@@ -67,6 +68,7 @@ export function areaTargetText(t: AreaTargetResult, { attack, area }: Pick<AreaA
     ...(t.dropped_by_injury ? [fellText(t.dropped_by_injury)] : []),
     ...(t.ignited ? [fireText(t.ignited)] : []),
     ...(t.death_save_required ? ['Death Save required'] : []),
+    ...(t.stabilization_lost ? [STABILIZATION_LOST] : []),
   ];
   return `${t.name}: ${parts.join('; ')}`;
 }

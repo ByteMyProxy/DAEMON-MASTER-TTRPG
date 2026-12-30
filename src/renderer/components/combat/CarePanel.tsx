@@ -19,7 +19,7 @@ import { eventLines } from '@/lib/livingText';
 import { repairDoneText } from '@/lib/repairText';
 import {
   INCLUDED_CLONE, formatArmorRecovered, formatTreatmentOptions, replacedText, replacementBody, stabilizeDvFor, stabilizeText, treatableChoices, treatableInjury,
-  treatmentChoice, woundLabel,
+  restState, treatmentChoice, woundLabel,
 } from '@/pages/combatHelpers';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore, type CombatActionResult } from '@/state/combatStore';
@@ -484,6 +484,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               <p className="text-xs text-muted-foreground">
                 End of day: Quick Fixes wear off. If stabilized, heal BODY HP (x2 with Enhanced Antibodies).
               </p>
+              {restState(status) && <p className="text-xs text-warning" role="status">{restState(status)!.text}</p>}
               <div className="flex items-center gap-2">
                 <Checkbox id="rest-pushed" checked={restPushed} onCheckedChange={(v) => setRestPushed(v === true)} />
                 <label htmlFor="rest-pushed" className="text-sm">Pushed it today (strenuous activity: no healing, wounds reopen)</label>

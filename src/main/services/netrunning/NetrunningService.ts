@@ -1,3 +1,4 @@
+import { STABILIZATION_LOST } from '../../../shared/combat/rules.js';
 import { COMBATANT_LIMITS } from '../../../shared/combat/combatants.js';
 import { deathOf } from '../../../shared/combat/dying.js';
 import { injuryTerms } from '../../../shared/combat/injuryEffects.js';
@@ -243,7 +244,7 @@ function resistNote({ dv, skill, dice, injuries, flash, immune, total, passed, d
 const woundsLine = (list: readonly { name: string; side?: unknown }[], fell: readonly string[] = []): string =>
   `Critical Injury: ${list.map((i) => plainText(injuryTitle(i), 70)).join(', ')}${fell.length > 0 ? ` (${fellText(fell.map((n) => plainText(n, 60) || 'something'))})` : ''}`;
 /** #582: what an attack of a drone did, for the log, the player and the GM. */
-function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, resist, ignited, shield, human_shield: body }: CombatResult, left?: number): string {
+function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, resist, ignited, shield, human_shield: body, stabilization_lost: worse }: CombatResult, left?: number): string {
   const said: string[] = [];
   if (shield) said.push(`${plainText(shield.name, 60)} takes ${shield.absorbed}${shield.destroyed ? ' and is destroyed' : ` (${shield.hp_after} HP left)`}`);
   if (body) said.push(`${plainText(body.name, 60)} is held in the way and takes it${body.hp_after === 0 ? ', at 0 HP' : ''}`);
@@ -255,6 +256,7 @@ function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, 
   const besides = !shield && arm.effect.other;
   if (attack.hit && besides) said.push(`what ${arm.ammo ? plainText(arm.ammo, 60) : 'it'} does besides is yours to settle`);
   if (attack.hit && hp === 0) said.push('at 0 HP');
+  if (worse || body?.stabilization_lost) said.push(STABILIZATION_LOST);
   const versus = defense?.mode === 'none' ? (shield ? 'the shield is in the way' : 'nothing defends') : `${attack.rollResult} vs ${attack.dv}`;
   return `${plainText(arm.name, 100)} at ${target}: ${versus} — ${attack.hit ? 'HIT' : 'MISS'}${said.length > 0 ? `: ${said.join(' | ')}` : ''}${left === undefined ? '' : ` (${left} left)`}`;
 }
@@ -274,6 +276,7 @@ function areaStrikeLine(arm: DefenseArm, { attack, targets, waiting, ammo }: Are
       if (t.resist) did.push(resistNote(t.resist));
       if (t.ignited) did.push(`on fire (${t.ignited} each Turn)`);
       if (t.hp_after === 0) did.push('at 0 HP');
+      if (t.stabilization_lost || t.human_shield?.stabilization_lost) did.push(STABILIZATION_LOST);
       if (did.length === 0) did.push('nothing');
     }
     return `${plainText(t.name, 30)}: ${did.join(', ')}`;
@@ -287,18 +290,19 @@ const AREA_DUE = 'Its attack is due: say who is in its area';
 function areaLines(hits: readonly AreaOutcome[]): string[] {
   if (hits.length === 0) return ['nobody of flesh is in its area'];
   const open = (h: AreaOutcome) => h.resist.total === undefined;
-  return [...hits.filter(open), ...hits.filter((h) => !open(h))].map(({ name, resist, hp_after: hp }) => `${plainText(name, 30)}: ${
-    resist.total === undefined ? 'yours to settle' : `${resist.total}${termNote(resist.applied_modifiers)} — ${resist.passed ? 'RESISTED' : `${resist.damage} to HP${hp === 0 ? ', at 0 HP' : ''}`}`}`);
+  return [...hits.filter(open), ...hits.filter((h) => !open(h))].map(({ name, resist, hp_after: hp, stabilization_lost: worse }) => `${plainText(name, 30)}: ${
+    resist.total === undefined ? 'yours to settle' : `${resist.total}${termNote(resist.applied_modifiers)} — ${resist.passed ? 'RESISTED' : `${resist.damage} to HP${hp === 0 ? ', at 0 HP' : ''}${worse ? `, ${STABILIZATION_LOST}` : ''}`}`}`);
 }
 const TRAP_DUE = 'Triggered: say whom it catches';
 const TRAP_GM = 'The GM settles what it does';
 /** #584: what a trap did, one line for each; first those the GM has to settle. */
 function trapLines(hits: readonly TrapOutcome[], round: number | null): string[] {
   if (hits.length === 0) return ['nobody is caught'];
-  return [...hits.filter((h) => h.open), ...hits.filter((h) => !h.open)].map(({ name, open, check, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, injuries }) => {
+  return [...hits.filter((h) => h.open), ...hits.filter((h) => !h.open)].map(({ name, open, check, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, injuries, stabilization_lost: worse }) => {
     const did: string[] = [];
     if (damage) did.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP${hp === 0 ? ', at 0 HP' : ''}`);
     if (wounds) did.push(woundsLine(wounds, fell));
+    if (worse) did.push(STABILIZATION_LOST);
     if (injuries) did.push(`${injuries.map((i) => plainText(i, 60)).join(', ')} for a minute (until Round ${(round ?? 1) + ROUNDS_PER_MINUTE})`);
     const rolled = check ? `${check.skill} ${check.total}${termNote(check.applied_modifiers)} vs DV ${check.dv}: ${check.passed ? 'SAFE' : 'CAUGHT'}` : '';
     const effect = check?.passed ? '' : did.length > 0 ? did.join(' | ') : 'no damage';
@@ -394,7 +398,7 @@ export class NetrunningService {
       log.push(NO_CHARACTER_HP_LOG);
       return amount;
     }
-    this.combatService.applyHitToPlayer(campaignId, state, { kind, damage: { amount } });
+    if (this.combatService.applyHitToPlayer(campaignId, state, { kind, damage: { amount } }).stabilizationLost) log.push(`You are ${STABILIZATION_LOST}`);
     return amount;
   }
 

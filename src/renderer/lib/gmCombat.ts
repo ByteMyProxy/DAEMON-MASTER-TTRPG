@@ -2,6 +2,7 @@
 // delta. GM output is untrusted: exact field strings, integer checks, invented caps (1 damage call and 4 `combat.*`
 // calls per message, amounts <= GM_MAX_AMOUNT), fixed texts, and a route refusal shown only when it is one of the
 // shared DAMAGE_ROUTE_ERRORS texts.
+import { STABILIZATION_LOST } from '@shared/combat/rules';
 import { hpTag } from '@/lib/combatLog';
 import type { MechanicsBlock } from '@shared/types/chat';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
@@ -147,6 +148,7 @@ function appliedText(res: unknown): string {
     .flatMap((i) => (typeof i?.name === 'string' ? injuryNameText(injuryTitle(i)) || [] : [])).join(', ');
   if (injury) text += `, Critical Injury: ${injury}`;
   if (Array.isArray(r.dropped_by_injury)) text += `, ${fellText(r.dropped_by_injury.filter((n) => typeof n === 'string'))}`; // #533
+  if (r.stabilization_lost === true) text += `, ${STABILIZATION_LOST}`;
   return text;
 }
 
