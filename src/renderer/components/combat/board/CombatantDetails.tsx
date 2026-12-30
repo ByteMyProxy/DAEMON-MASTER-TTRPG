@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { FallForm } from '@/components/combat/Falling';
 import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
 import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
 import { resultTag } from '@/lib/combatLog';
@@ -289,6 +290,7 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
       </div>
 
       {!row.defense && !row.defeated && <Hazards campaignId={campaignId} combatant={combatant} />}
+      {!row.defense && !row.defeated && <FallForm campaignId={campaignId} name={name} combatantId={id} npc={!isPlayer} />}
 
       {row.shield && !row.shield.kind && (
         <div className="flex flex-wrap items-center justify-between gap-2">

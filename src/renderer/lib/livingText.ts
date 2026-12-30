@@ -3,6 +3,7 @@ import { corporateHomes, housingRows, lifestyleRow, monthlyRent, moveHome, LIVIN
 import { dateText, monthOf } from '@shared/rules/calendar';
 import { livingEventText, type LivingEvent } from '@shared/rules/livingEvents';
 import { dueBills, type Bill } from '@shared/rules/settlement';
+import { exposureText } from '@shared/combat/exposure';
 import type { PassTimeResult } from '@shared/types/combat';
 import type { EconomyRow } from '@shared/types/gamedata';
 
@@ -45,8 +46,8 @@ export function homeChoices(living: Living | undefined, who: Resident, rows: rea
 export const eventLines = (events: readonly LivingEvent[]): string[] => events.map((e) => `${dateText(e.date)}: ${livingEventText(e)}`);
 
 /** #618: the answer of `pass-time`. */
-export function passedText(done: Pick<PassTimeResult, 'date' | 'living' | 'stopped'>): string {
-  return [`It is ${dateText(done.date)}.`, ...(done.living ?? []).map(livingEventText), ...(done.stopped ? ['Time stopped here, so that you can do something about it.'] : [])].join(' ');
+export function passedText(done: Pick<PassTimeResult, 'date' | 'living' | 'stopped' | 'exposure'>): string {
+  return [`It is ${dateText(done.date)}.`, ...(done.living ?? []).map(livingEventText), ...(done.exposure ? [exposureText(done.exposure)] : []), ...(done.stopped ? ['Time stopped here, so that you can do something about it.'] : [])].join(' ');
 }
 
 /** #618: what is due and what comes of it, null when nothing is. */

@@ -32,6 +32,7 @@ function dropCharacterState(state: WorldState): void {
   delete state.speedware;
   delete state.therapy_done;
   delete state.care_done; // #534
+  delete state.falls_done; // #538
   // #557: a message costs Humanity once, whoever plays; the GM is not told the old character's loss again
   if (state.trauma_done) state.trauma_done = { message_id: state.trauma_done.message_id, at: state.trauma_done.at };
   if (state.harvest) delete state.harvest.offered; // #558: that body stays looted, the GM is not told of it again

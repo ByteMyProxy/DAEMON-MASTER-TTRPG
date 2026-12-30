@@ -1117,6 +1117,17 @@ export class InventoryService {
     return this.cyberwareStates(characterId).some((s) => s.working && !s.medicalGrade && canonicalCyberwareName(s.name) === wanted);
   }
 
+  /**
+   * #538 (Core PDF p.182): what helps in a fall: a line that catches an edge (a working Grapple Hand, or a Grapple Gun the character still
+   * has), and two working Cyberlegs, one on each side.
+   */
+  fallGear(characterId: string): { grapple: boolean; cyberlegs: boolean } {
+    const leg = canonicalCyberwareName('Cyberleg');
+    const legs = new Set(this.cyberwareStates(characterId).flatMap((s) => (s.working && !s.medicalGrade && s.side !== null && canonicalCyberwareName(s.name) === leg ? [s.side] : [])));
+    const gun = this.getInventory(characterId).some((i) => i.item_category === 'gear' && dedupNameKey(i.item_name) === dedupNameKey('Grapple Gun') && !outOfHand(i.item_data).dropped);
+    return { grapple: gun || this.hasWorkingCyberware(characterId, 'Grapple Hand'), cyberlegs: legs.size >= 2 };
+  }
+
   /** #534: what is in the body, working or not. */
   installedCyberware(characterId: string): { name: string; side: string | null; medicalGrade: boolean }[] {
     return this.cyberwareStates(characterId).filter((s) => s.installed).map(({ name, side, medicalGrade }) => ({ name, side, medicalGrade }));

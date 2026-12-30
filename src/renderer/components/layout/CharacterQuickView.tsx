@@ -28,6 +28,7 @@ import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall';
 import { deckLabel, loadedRows, ownedDecks, pickDeck } from '@shared/netrunning/deck';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import { levelText } from '@shared/rules/reputation';
+import { exposureText } from '@shared/combat/exposure';
 import type { HospitalView } from '@shared/rules/services';
 import type { RestResult } from '@shared/types/combat';
 import { restState } from '@/pages/combatHelpers';
@@ -170,7 +171,7 @@ function RestDialog({ campaignId, visit, state, onClose }: { campaignId: string;
           <DialogTitle>Rest until the end of the day?</DialogTitle>
           <DialogDescription>
             {healed
-              ? [`Healed ${healed.healed} HP (${healed.hp_before} to ${healed.hp_after}).`, ...(healed.repairs ?? []).map(repairDoneText), ...(healed.living ?? []).map(livingEventText)].join(' ')
+              ? [`Healed ${healed.healed} HP (${healed.hp_before} to ${healed.hp_before + healed.healed}).`, ...(healed.exposure ? [exposureText(healed.exposure)] : []), ...(healed.repairs ?? []).map(repairDoneText), ...(healed.living ?? []).map(livingEventText)].join(' ')
               : `${state ?? 'A full day of rest heals a stabilized character.'} Injuries that were only patched up act again. Luck comes back at the next game session, not from rest.`}
           </DialogDescription>
         </DialogHeader>

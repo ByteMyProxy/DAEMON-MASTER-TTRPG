@@ -11,6 +11,7 @@ import type { DefenseState, NetrunState } from './netrun.js';
 import type { MissionState } from './mission.js';
 import type { RenderingContext } from './rendering.js';
 import type { ConsequenceState } from './consequence.js';
+import type { FallDone } from '../combat/falling.js';
 import type { SpeedwareState } from '../data/speedware.js';
 
 export interface Session {
@@ -173,6 +174,8 @@ export interface WorldState {
   therapy_done?: TherapyDone;
   /** #534: the newest Quick Fixes and Treatments, for the GM to tell of once each. */
   care_done?: CareDone[];
+  /** #538: the newest falls, for the GM to hear of once each. */
+  falls_done?: FallDone[];
   /** The last Humanity Loss from an event (#557): told once, and one message costs Humanity once. */
   trauma_done?: TraumaDone;
   /** The last Bodysculpting, for the GM to tell of once (#557). */

@@ -2,6 +2,7 @@ import type { DeathRecord, UnconsciousRecord } from '../combat/dying.js';
 import type { Living } from '../rules/living.js';
 import type { AddictionRecovery } from '../rules/therapy.js';
 import type { CulturalOrigin } from '../data/culturalOrigin.js';
+import type { Exposure } from '../combat/exposure.js';
 import type { TimedPenalty } from '../combat/timedPenalties.js';
 import type { CampaignTone } from './campaign.js';
 import type { AmmoType } from '../data/ammoUnit.js';
@@ -137,6 +138,8 @@ export interface CyberpunkCharacter extends SheetFields {
   humanity?: number;
   /** STATs a Liche or a Scorpion lowered for an hour (#570); campaign play state, read with `readTimedPenalties`. */
   timed_penalties?: TimedPenalty[];
+  /** Out in extreme cold or heat (#538); campaign play state, read with `readExposure`. */
+  exposed?: Exposure;
   /** A year clean after an addiction therapy, per drug (#556); server-owned. */
   addiction_recovery?: AddictionRecovery[];
   /** #616: the paid Lifestyle and the home; server-owned, read it with `readLiving`. */

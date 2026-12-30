@@ -185,6 +185,7 @@ router.post(
       delete exported.dead; // #531: the copy lives
       delete exported.unconscious;
       delete exported.timed_penalties; // #570: an hour of the campaign's own time
+      delete exported.exposed; // #538
       if (Array.isArray(exported.critical_injuries)) exported.critical_injuries = exported.critical_injuries.filter((i) => !i?.until); // #584: a minute of it
       if (typeof exported.death_save === 'number') {
         const body = exported.stats?.BODY;
