@@ -5,6 +5,7 @@ import { injuryTerms } from '../../../shared/combat/injuryEffects.js';
 import { injuryTitle } from '../../../shared/combat/injuredParts.js';
 import { fellText } from '../../../shared/combat/injuries.js';
 import { HAZARD_ERRORS, withoutVacuum, type HazardRequest } from '../../../shared/combat/hazards.js';
+import type { DoseRequest, DrugEndRequest } from '../../../shared/combat/doses.js';
 import type { FallRequest } from '../../../shared/combat/falling.js';
 import { GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
@@ -29,7 +30,7 @@ import { BLACK_ICE_DATA_MISSING_ERROR, DEMON_DATA_MISSING_ERROR, NET_TABLES_MISS
 import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, deriveActivePrograms } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, FallResult, HazardResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
+import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, DoseResult, DrugEndResult, FallResult, HazardResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
 import type { Ammunition, NetDefenseRow, NetrunnerProgram, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isDemonId, isNetRating } from '../../../shared/types/netrun.js';
@@ -2672,6 +2673,28 @@ ${table}`;
       result = this.combatService.fall(campaignId, state, request, rng);
       return true;
     }, rng);
+    return result;
+  }
+
+  /** #539: somebody gets a poison or a drug, on the table's word. */
+  async dose(campaignId: string, request: DoseRequest, rng?: RngFn): Promise<DoseResult> {
+    await this.validateCampaign(campaignId);
+    let result!: DoseResult;
+    await this.changeWorld(campaignId, (state) => {
+      result = this.combatService.dose(campaignId, state, request, rng);
+      return true;
+    }, rng);
+    return result;
+  }
+
+  /** #539: a drug is over. */
+  async endDrug(campaignId: string, request: DrugEndRequest): Promise<DrugEndResult> {
+    await this.validateCampaign(campaignId);
+    let result!: DrugEndResult;
+    await this.changeWorld(campaignId, (state) => {
+      result = this.combatService.endDrug(campaignId, state, request);
+      return true;
+    });
     return result;
   }
 

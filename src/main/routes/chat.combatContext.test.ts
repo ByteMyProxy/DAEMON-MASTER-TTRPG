@@ -269,6 +269,23 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect(prompt).toContain('[WORLD STATE].falls');
   });
 
+  it('a drug as long as it lasts, for the character and for an NPC, and a dose once (#539)', async () => {
+    const cId = await createCampaign();
+    expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);
+    const npc = await request(app).post(`/api/game/encounter/${cId}/combatants`).send({ name: '[EXAMPLE] Clerk', stats: { REF: 5 }, skills: {}, hp_max: 20, armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } } });
+    encounterService.setDrugs(cId, npc.body.combatant.id, [{ intensity: 'mild', effect: '[EXAMPLE] Giggles' }]);
+    const set = (character: object) => updateJson(path.join(getDataDir(), 'campaigns', cId, 'world-state.json'), (s) => ({ // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture ids
+      ...s, character: { ...(s as { character?: object }).character, ...character }, doses_done: [{ text: '[EXAMPLE] resisted', at: new Date(Date.now() + 60_000).toISOString() }],
+    }), {}, getDataDir());
+    await set({ drugged: [{ intensity: 'strong', effect: '[EXAMPLE] Tells secrets' }] });
+    const { world, prompt } = await send(cId);
+    expect([(world.character as { drugged: unknown }).drugged, (world.combat as { drugged: unknown }).drugged, world.doses]).toEqual([['[EXAMPLE] Tells secrets'], [{ name: '[EXAMPLE] Clerk', effects: ['[EXAMPLE] Giggles'] }], ['[EXAMPLE] resisted']]);
+    expect(prompt).toContain('[WORLD STATE].doses');
+    await set({ dead: { at: 'x', cause: 'fall' } });
+    vi.restoreAllMocks();
+    expect(((await send(cId)).world.character as { drugged?: unknown }).drugged).toBeUndefined();
+  });
+
   it('an ambush: both sides by clean names, who still attacks, who died at once (#528)', async () => {
     const cId = await createCampaign({ skills: [] });
     const at = `/api/game/encounter/${cId}`;

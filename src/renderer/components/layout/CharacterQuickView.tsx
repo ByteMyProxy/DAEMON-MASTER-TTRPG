@@ -32,6 +32,7 @@ import { exposureText } from '@shared/combat/exposure';
 import type { HospitalView } from '@shared/rules/services';
 import type { RestResult } from '@shared/types/combat';
 import { restState } from '@/pages/combatHelpers';
+import { druggedText } from '@shared/combat/doses';
 
 /** Which extra section the focused window asks for (#55); other windows show none. */
 function sectionFor(componentKey: string | undefined): 'combat' | 'netrun' | 'campaign' | null {
@@ -207,6 +208,7 @@ function Details({ data, character, version }: { data: QuickViewData; character:
   const hpPct = max > 0 ? Math.max(0, Math.min(100, (current / max) * 100)) : 0;
   const head = data.combat?.armor.head_sp;
   const body = data.combat?.armor.body_sp;
+  const drugged = druggedText(data.combat?.drugged); // #539
   const section = sectionFor(focused);
   // Below 1280 px the panel lies over the windows: close it so the opened one is visible.
   const setOpen = useQuickViewStore((s) => s.setOpen);
@@ -249,6 +251,7 @@ function Details({ data, character, version }: { data: QuickViewData; character:
         />
         <Row label="IP" value={character.ip ?? 0} />
       </dl>
+      {drugged && <p className="px-3 pb-2 text-xs text-warning">{drugged}</p>}
 
       {section === 'combat' && <CombatSection data={data} />}
       {section === 'netrun' && (

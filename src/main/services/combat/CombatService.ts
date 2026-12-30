@@ -51,7 +51,7 @@ import type {
   SkillRollResponse, OpponentRoll,
   NpcWeaponKind, NpcWeapons, ResistOutcome, AmbushResult, GrabResult, GrappleResult, SpecialMoveResult, ArmorSpChange, ShieldView,
   BlastView,
-  FallCheck, FallResult, HazardResult,
+  DoseResult, DrugEndResult, FallCheck, FallResult, HazardResult,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
@@ -75,7 +75,9 @@ import { CYBERWEAPON_ERRORS, classWeapon, namedWeapon } from '../../../shared/da
 import type { DefenseArm, TrapEffect } from '../../../shared/netrunning/defenseStats.js';
 import { defensePool } from '../../../shared/netrunning/defenses.js';
 import { breathUntil, diceText, fireDamage, hazardDice, HAZARD_ERRORS, readDice, vacuumKills, VACUUM_STATS, withoutVacuum, withVacuum, type HazardName, type HazardRequest } from '../../../shared/combat/hazards.js';
-import { FALL_ERRORS, FALL_SKILL, FALL_TEXT_MAX, FALLS_MAX, fallsForGM, fallText, fallTimes, type FallRequest } from '../../../shared/combat/falling.js';
+import { FALL_ERRORS, FALL_SKILL, fallText, fallTimes, type FallRequest } from '../../../shared/combat/falling.js';
+import { DOSE_ERRORS, doseRule, doseText, readDrugged, RESIST_SKILL, type DoseRequest, type Drugged, type DrugEndRequest } from '../../../shared/combat/doses.js';
+import { tell, toldForGM } from '../../../shared/utils/toldOnce.js';
 import { capCodePoints } from '../../../shared/utils/displayText.js';
 import { EXPOSURE_ERRORS, exposureDice, readExposure, weatherOf, type ExposureDone, type Weather } from '../../../shared/combat/exposure.js';
 import { readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
@@ -1531,16 +1533,73 @@ export class CombatService {
     return null;
   }
 
+  /** Whom a fall or a dose is about; `row` null: the character, not on the board, whose checks and hits need no more of a view than whose it is. */
+  private victim(campaignId: string, state: WorldState, who: HazardRequest['who'] | undefined): { row: CombatantView | null; target: CombatantView } {
+    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    const row = who === undefined ? this.playerRow(campaignId) ?? null : this.meant(campaignId, state, who);
+    return { row, target: row ?? { id: 'player', kind: 'player', name: capCodePoints(state.character.name ?? 'The character', 100), unconscious: state.character.unconscious !== undefined } as unknown as CombatantView };
+  }
+
+  /**
+   * #539 (Core PDF p.182): somebody gets a poison or a drug, on the table's word: no Action, and no fight begins. They resist it, Unconscious
+   * or not; a poison's dice go straight to HP, a drug's effect stays until the table ends it. Every refusal comes before the dice.
+   * Synchronous, inside the caller's transaction.
+   */
+  dose(campaignId: string, state: WorldState, { who, kind, intensity }: DoseRequest, rng?: RngFn): DoseResult {
+    const { row, target } = this.victim(campaignId, state, who);
+    if (target.kind === 'player') this.assertAlive(state);
+    if (row && row.defense_spot !== null) throw new ConflictError(HAZARD_ERRORS.DEFENSE);
+    if (row?.defeated) throw new ConflictError(HAZARD_ERRORS.DOWN);
+    this.hpOrThrow(state, target);
+    const rule = doseRule(this.gameDataService.getHazards(), kind, intensity);
+    const dice = rule?.kind === 'poison' ? readDice(rule.dice) : null;
+    const drug = rule?.kind === 'drug' ? readDrugged([rule])[0] : undefined;
+    if (!rule || !(dice ?? drug)) throw new ConflictError(DOSE_ERRORS.NO_DATA);
+    const before = this.drugsOf(state, target);
+    if (drug && before.some((d) => d.intensity === intensity)) throw new ConflictError(DOSE_ERRORS.ALREADY);
+    const roll = this.ownCheck(campaignId, state, target, { dv: rule.dv, skill: RESIST_SKILL }, rng);
+    if (roll === null) throw new ConflictError(DOSE_ERRORS.STAT);
+    const result: DoseResult = { combatant_id: row?.id ?? null, name: target.name, kind, intensity, check: { dv: rule.dv, ...roll } };
+    if (!roll.passed && drug) {
+      this.setDrugs(campaignId, state, target, [...before, drug]);
+      result.effect = drug.effect;
+    } else if (!roll.passed && dice) {
+      const amount = aside(`dose/${target.id}`, () => rollDice(dice.count, dice.sides, rng).total);
+      const hit = this.land(campaignId, state, target, { kind: 'direct', damage: { amount } }, rng);
+      Object.assign(result, { damage: amount, hp_after: hit.hp_after, ...(hit.stabilization_lost ? { stabilization_lost: true as const } : {}) });
+    }
+    state.doses_done = tell(state.doses_done, doseText(result));
+    return result;
+  }
+
+  /** #539: a drug is over, or all of them, for anybody it is in. */
+  endDrug(campaignId: string, state: WorldState, { who, intensity }: DrugEndRequest): DrugEndResult {
+    const { row, target } = this.victim(campaignId, state, who);
+    const before = this.drugsOf(state, target);
+    const ended = before.filter((d) => intensity === undefined || d.intensity === intensity);
+    if (ended.length === 0) throw new ConflictError(DOSE_ERRORS.NOT_ON);
+    this.setDrugs(campaignId, state, target, before.filter((d) => !ended.includes(d)));
+    return { combatant_id: row?.id ?? null, name: target.name, ended };
+  }
+
+  /** The character's drugs outlast a fight, an NPC's go with their row. */
+  private drugsOf(state: WorldState, target: CombatantView): Drugged[] {
+    return target.kind === 'player' ? readDrugged(state.character?.drugged) : target.drugged;
+  }
+
+  private setDrugs(campaignId: string, state: WorldState, target: CombatantView, drugs: Drugged[]): void {
+    if (target.kind !== 'player') this.encounters.setDrugs(campaignId, target.id, drugs);
+    else if (drugs.length > 0) state.character!.drugged = drugs;
+    else delete state.character!.drugged;
+  }
+
   /**
    * #538 (Core PDF p.182): somebody falls, on the table's word: no Action. First the one try to catch an edge, then the damage of the distance
    * through body armor, then the check against a Broken Leg, as they are after that damage. Every refusal comes before the dice. Outside a fight
    * only the character, and no fight begins. Synchronous, inside the caller's transaction.
    */
   fall(campaignId: string, state: WorldState, req: FallRequest, rng?: RngFn): FallResult {
-    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
-    const row = req.who === undefined ? this.playerRow(campaignId) ?? null : this.meant(campaignId, state, req.who);
-    // Without a row the checks and hits of the character need no more of a view than whose it is
-    const target = row ?? { id: 'player', kind: 'player', name: capCodePoints(state.character.name ?? 'The character', 100), unconscious: state.character.unconscious !== undefined } as unknown as CombatantView;
+    const { row, target } = this.victim(campaignId, state, req.who);
     const player = target.kind === 'player';
     if (player) this.assertAlive(state);
     if (row && row.defense_spot !== null) throw new ConflictError(HAZARD_ERRORS.DEFENSE);
@@ -1594,7 +1653,7 @@ export class CombatService {
 
   /** The GM hears of it with their next message. */
   private fell(state: WorldState, result: FallResult): FallResult {
-    state.falls_done = [...(state.falls_done ?? []), { text: capCodePoints(fallText(result), FALL_TEXT_MAX), at: new Date().toISOString() }].slice(-FALLS_MAX);
+    state.falls_done = tell(state.falls_done, fallText(result));
     return result;
   }
 
@@ -1906,7 +1965,8 @@ export class CombatService {
     return {
       therapy: therapyForGM(state.therapy_done, since),
       treatments: careForGM(state.care_done, since), // #534
-      falls: fallsForGM(state.falls_done, since), // #538
+      falls: toldForGM(state.falls_done, since), // #538
+      doses: toldForGM(state.doses_done, since), // #539
       trauma: traumaForGM(state.trauma_done, since),
       bodysculpting: sculptForGM(state.bodysculpt_done, since),
       hospital: hospitalView(state.hospital, this.inventoryService.economy()) ?? undefined, // #623: as long as the visit is not paid
@@ -3987,6 +4047,7 @@ export class CombatService {
         stats,
         skills,
         critical_injuries: status.critical_injuries,
+        drugged: status.drugged, // #539
         death_save_penalty: status.death_save_penalty,
         armor_penalty: status.armor_penalty,
         weapons: null,
@@ -4122,6 +4183,7 @@ export class CombatService {
       game_date: dateOf(this.campaignManager.gameTime(campaignId)),
       hp: { current: hp.current, max: hp.max },
       exposed: readExposure(state.character?.exposed), // #538
+      drugged: readDrugged(state.character?.drugged), // #539
       on_fire: isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number', // #773
       armor: {
         head_sp: head.sp,

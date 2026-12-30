@@ -2,6 +2,7 @@
 import { STABILIZATION_LOST } from '@shared/combat/rules';
 import { fireText, poolBreakdown, resistText } from '@/pages/combatHelpers';
 import { activeHazards } from '@/lib/hazards';
+import { druggedText } from '@shared/combat/doses';
 import type { GrabGoal, GrappleAct } from '@shared/combat/grapple';
 import { fellText, injuryNames } from '@shared/combat/injuries';
 import type { CombatStatus, CombatantView, GrabResult, GrappleResult, HumanShieldHit } from '@shared/types/combat';
@@ -13,10 +14,10 @@ export const ACT_LABELS: Readonly<Record<GrappleAct, string>> = {
 };
 
 /** What is the matter with a combatant, as one line; '' for nothing. */
-export function conditionLine(c: Pick<CombatantView, 'grapple' | 'prone' | 'unconscious' | 'can_move' | 'shield'> & Partial<Pick<CombatantView, 'burning' | 'hot_zone' | 'breath' | 'electric' | 'death_save_due' | 'no_action' | 'no_move'>>, nameOf: (id: string) => string): string {
+export function conditionLine(c: Pick<CombatantView, 'grapple' | 'prone' | 'unconscious' | 'can_move' | 'shield'> & Partial<Pick<CombatantView, 'burning' | 'hot_zone' | 'breath' | 'electric' | 'drugged' | 'death_save_due' | 'no_action' | 'no_move'>>, nameOf: (id: string) => string): string {
   const g = c.grapple;
   const held = g && (g.role === 'attacker' ? `${g.human_shield ? 'Holds as a Human Shield:' : 'Holds'} ${nameOf(g.other)}` : `${g.human_shield ? 'Human Shield of' : 'Held by'} ${nameOf(g.other)}`);
-  return [c.death_save_due && 'Death Save due', held, c.shield?.kind === 'corpse' && `Behind a body (HP ${c.shield.current}/${c.shield.max})`, ...activeHazards(c).map((h) => h.text), c.prone && 'Prone', c.unconscious && 'Unconscious', c.no_action && 'Action lost to an injury', c.no_move ? 'no Move Action because of an injury' : c.can_move === false && 'cannot move'].filter(Boolean).join(' · ');
+  return [c.death_save_due && 'Death Save due', held, c.shield?.kind === 'corpse' && `Behind a body (HP ${c.shield.current}/${c.shield.max})`, ...activeHazards(c).map((h) => h.text), druggedText(c.drugged), c.prone && 'Prone', c.unconscious && 'Unconscious', c.no_action && 'Action lost to an injury', c.no_move ? 'no Move Action because of an injury' : c.can_move === false && 'cannot move'].filter(Boolean).join(' · ');
 }
 
 /** What the attacker can go for: what the target has in hand, then what the target took from them. */

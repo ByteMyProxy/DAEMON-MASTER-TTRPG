@@ -11,7 +11,7 @@ import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
 import { REPUTATION_DEED_MAX, REPUTATION_MAX } from '../rules/reputation.js';
 import { THERAPY_BY } from '../rules/therapy.js';
 import { DANGER_TIERS, SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
-import { FALL_TEXT_MAX, FALLS_MAX } from '../combat/falling.js';
+import { TOLD_MAX, TOLD_TEXT_MAX } from '../utils/toldOnce.js';
 import { SPEEDWARE_LIMITS } from '../data/speedware.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
 import { DEFENSE_ID_RE, DEFENSE_SAID_MAX, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, MAX_DEFENSE_WEAPONS } from '../netrunning/defenses.js';
@@ -251,11 +251,21 @@ export const WorldStateSchema = {
     },
     falls_done: { // #538
       type: 'array' as const,
-      maxItems: FALLS_MAX,
+      maxItems: TOLD_MAX,
       items: {
         type: 'object' as const,
         required: ['text', 'at'] as const,
-        properties: { text: { type: 'string' as const, maxLength: FALL_TEXT_MAX }, at: { type: 'string' as const, maxLength: 40 } },
+        properties: { text: { type: 'string' as const, maxLength: TOLD_TEXT_MAX }, at: { type: 'string' as const, maxLength: 40 } },
+        additionalProperties: false
+      }
+    },
+    doses_done: { // #539
+      type: 'array' as const,
+      maxItems: TOLD_MAX,
+      items: {
+        type: 'object' as const,
+        required: ['text', 'at'] as const,
+        properties: { text: { type: 'string' as const, maxLength: TOLD_TEXT_MAX }, at: { type: 'string' as const, maxLength: 40 } },
         additionalProperties: false
       }
     },

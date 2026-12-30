@@ -29,7 +29,7 @@ describe('the history in the GM prompt', () => {
     const prompt = await build([]);
     // One line can name several fields: `- "a", "b" (...)` in one copy, `| \`a\`, \`b\` |` in the other
     const listed = (field: string) => [new RegExp(`^- [^(\\n]*"${field}"`, 'm').test(prompt), new RegExp(`^\\| [^|\\n]*\`${field}\``, 'm').test(prompt)];
-    for (const field of ['time.days', 'living.corporation', 'reputation.award', 'facedown.backs_down', 'facedown.stands', 'facedown.defeated', 'facedown.defeated_by', 'hazard.fire.mild', 'hazard.end.fire', 'fall.fatal', 'hazard.exposure', 'hazard.end.exposure']) {
+    for (const field of ['time.days', 'living.corporation', 'reputation.award', 'facedown.backs_down', 'facedown.stands', 'facedown.defeated', 'facedown.defeated_by', 'hazard.fire.mild', 'hazard.end.fire', 'fall.fatal', 'hazard.exposure', 'hazard.end.exposure', 'dose.end']) {
       expect([field, ...listed(field)]).toEqual([field, true, true]);
     }
   });

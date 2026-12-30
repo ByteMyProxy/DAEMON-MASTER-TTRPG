@@ -19,6 +19,7 @@ import { tableRules } from '../campaign/tableRules.js';
 import { AppError, ConflictError, NotFoundError, ServiceUnavailableError } from '../../../shared/errors.js';
 import { TURN_ERRORS } from '../../../shared/combat/combatants.js';
 import { handsFree } from '../../../shared/combat/closeCombat.js';
+import { drugEffects } from '../../../shared/combat/doses.js';
 import { npcHands } from '../../../shared/combat/grapple.js';
 import { usesRange, type AttackKind } from '../../../shared/combat/rules.js';
 import {
@@ -299,7 +300,7 @@ export class EnemyTurnService {
     const history = sessionId === undefined ? [] : this.chat.getHistory(campaignId, sessionId, HISTORY.messages)
       .map((m) => `${m.role === 'player' ? 'Player' : 'GM'}: ${stripProtocolFences(m.content).replace(/[<>]/g, '').slice(-HISTORY.chars)}`);
     const fear = this.encounters.facedowns.read(campaignId).fears.find((f) => f.by === 'npc' && f.row === me.id);
-    const note = [me.hp ? `${me.hp.current} of ${me.hp.max} HP` : '', me.prone ? 'prone' : '', me.grapple ? (me.grapple.role === 'attacker' ? 'holds somebody' : 'is held by somebody') : '', me.burning !== null ? 'on fire' : '', me.hot_zone !== null ? 'in a radiation hot zone' : '', me.breath ? (me.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', me.electric ? 'being electrocuted' : '', me.must_take_cover ? 'must take cover with the next Move Action' : '',
+    const note = [me.hp ? `${me.hp.current} of ${me.hp.max} HP` : '', me.prone ? 'prone' : '', me.grapple ? (me.grapple.role === 'attacker' ? 'holds somebody' : 'is held by somebody') : '', ...drugEffects(me).map((e) => `drugged: ${e}`), me.burning !== null ? 'on fire' : '', me.hot_zone !== null ? 'in a radiation hot zone' : '', me.breath ? (me.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', me.electric ? 'being electrocuted' : '', me.must_take_cover ? 'must take cover with the next Move Action' : '',
       fear ? `lost a Facedown to the player's character${fear.backed_down ? ' and backed down' : ''}` : ''].filter(Boolean).join(', ');
     return [
       history.length > 0 ? `<chat>\n${history.join('\n')}\n</chat>` : '',
