@@ -1168,18 +1168,21 @@ router.post('/stabilize', async (req: Request, res: Response, next: NextFunction
 
 // 6. POST /repair - Start repairing one damaged item (#495, Core Rulebook PDF p.141-143): a TECH check against the DV of its Price
 // Category, rolled now; the hours pass with /pass-time or /rest. The character does it (own TECH and skill, read here, Luck
-// allowed), or somebody else (`actor_tech` and `skill_level`). A foreign or unknown row and a campaign without a character
+// allowed), or an NPC of the campaign (`treater_id`, #536; `actor_tech` and
+// `skill_level` only count where nothing is stored for them). A foreign or unknown row and a campaign without a character
 // row -> 404 'Inventory item'.
 router.post('/repair', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, inventory_id, skill, actor_tech, skill_level } = req.body as Record<string, unknown>;
+    const { campaign_id, inventory_id, skill, treater_id, actor_tech, skill_level } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
     const inventoryId = validateInventoryId(inventory_id);
     const validSkill = skill === undefined ? undefined : validateOneOf(skill, REPAIR_SKILLS, REPAIR_ERRORS.WRONG_SKILL);
-    if ((actor_tech === undefined) !== (skill_level === undefined)) throw new ValidationError(REPAIR_ERRORS.HELPER);
-    const helper = actor_tech === undefined ? undefined : {
-      tech: validateIntIn(actor_tech, 1, 20, REPAIR_ERRORS.HELPER), level: validateIntIn(skill_level, 0, 10, REPAIR_ERRORS.HELPER),
+    if (treater_id === undefined && (actor_tech !== undefined || skill_level !== undefined)) throw new ValidationError(REPAIR_ERRORS.HELPER);
+    const helper = treater_id === undefined ? undefined : {
+      treaterId: validateUuidField(treater_id, 'treater_id'),
+      ...(actor_tech === undefined ? {} : { actorTech: validateIntIn(actor_tech, 1, 20, REPAIR_ERRORS.HELPER) }),
+      ...(skill_level === undefined ? {} : { skillLevel: validateIntIn(skill_level, 0, 10, REPAIR_ERRORS.HELPER) }),
     };
     if (!helper) await checkByPlayer(svc, validCampaignId);
     const luck = parseLuck(req.body);

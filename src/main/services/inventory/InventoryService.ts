@@ -33,7 +33,7 @@ import { isUnpricedKey, unpricedKey } from '../../../shared/data/unpricedKey.js'
 import { isShield, shieldRowHp, type ShieldHp } from '../../../shared/data/shields.js';
 import {
   REPAIR_ERRORS, REPAIR_JOB_KEY, REPAIR_SKILL, readRepairJob, repairCost, repairJob, repairRule,
-  type RepairJob, type RepairKind, type RepairRule, type RepairView,
+  type RepairHelper, type RepairJob, type RepairKind, type RepairRule, type RepairView,
 } from '../../../shared/data/itemRepair.js';
 import { assertPurchasable } from '../../../shared/data/vehicles.js';
 import {
@@ -2115,12 +2115,14 @@ export class InventoryService {
 
   // ── Item repair (#495) ─────────────────────────────────────────────────────
 
+  private static readonly DESTROYED = 'destroyed';
+
   /** What is wrong with an armor, shield or cyberware row (`damage` null: nothing); null for a row the app cannot repair. */
   private repairFacts(row: InventoryItem): { kind: RepairKind; damage: string | null } | null {
     const worn = (sp: { current: number; max: number } | null) => (sp && sp.current < sp.max ? `SP ${sp.current}/${sp.max}` : null);
     if (row.item_category === 'cyberware') {
       const data = parseJsonObject(row.item_data) ?? {};
-      if (readCyberwareCondition(data).destroyed) return { kind: 'cyberware', damage: 'destroyed' };
+      if (readCyberwareCondition(data).destroyed) return { kind: 'cyberware', damage: InventoryService.DESTROYED };
       const hit = this.gameDataService.getItemByKey(row.item_key);
       return { kind: 'cyberware', damage: worn(cyberwareArmorSp(data, hit?.catalogCategory === 'cyberware' ? hit.item : null)) };
     }
@@ -2135,10 +2137,13 @@ export class InventoryService {
     if (!facts) return null;
     const hit = this.gameDataService.getItemByKey(row.item_key);
     const catalogItem = hit?.catalogCategory === row.item_category ? hit.item : null;
-    const rule = repairRule(repairCost(row, catalogItem), this.gameDataService.getItemRepair());
+    const job = readRepairJob(row.item_data);
+    // #536: what armor in the body lost comes back by itself; work that was begun before goes on
+    const itself = facts.kind === 'cyberware' && facts.damage !== null && facts.damage !== InventoryService.DESTROYED && !job;
+    const rule = itself ? { problem: REPAIR_ERRORS.REPAIRS_ITSELF } : repairRule(repairCost(row, catalogItem), this.gameDataService.getItemRepair());
     return {
       inventory_id: row.id, name: InventoryService.weaponName(row.item_name), kind: facts.kind, skill: REPAIR_SKILL[facts.kind],
-      state: facts.damage ?? 'intact', ...('rule' in rule ? { rule: rule.rule } : { rule: null, problem: rule.problem }), job: readRepairJob(row.item_data),
+      state: facts.damage ?? 'intact', ...('rule' in rule ? { rule: rule.rule } : { rule: null, problem: rule.problem }), job,
     };
   }
 
@@ -2164,7 +2169,7 @@ export class InventoryService {
    * item's row. Synchronous, in one transaction (a savepoint inside the caller's).
    */
   startRepair<T extends { success: boolean }>(
-    characterId: string, inventoryId: string, by: RepairJob['by'], check: (view: RepairView, rule: RepairRule) => T,
+    characterId: string, inventoryId: string, helper: RepairHelper | null, check: (view: RepairView, rule: RepairRule) => T,
   ): { view: RepairView; rule: RepairRule; job: RepairJob; check: T } {
     return this.db.getDatabase().transaction(() => {
       const row = this.ownRow(characterId, inventoryId);
@@ -2172,14 +2177,16 @@ export class InventoryService {
       if (view?.job) throw new ConflictError(REPAIR_ERRORS.UNDER_WAY);
       if (!view || view.state === 'intact') throw new ConflictError(REPAIR_ERRORS.NOT_DAMAGED);
       if (!view.rule) throw new ConflictError(view.problem ?? REPAIR_ERRORS.NO_TABLE);
-      if (by === 'self' && this.getInventory(characterId).some((r) => readRepairJob(r.item_data)?.by === 'self')) throw new ConflictError(REPAIR_ERRORS.BUSY);
+      const open = this.getInventory(characterId).map((r) => readRepairJob(r.item_data));
+      if (!helper && open.some((j) => j?.by === 'self')) throw new ConflictError(REPAIR_ERRORS.BUSY);
+      if (helper && open.some((j) => j?.helper?.id === helper.id)) throw new ConflictError(REPAIR_ERRORS.HELPER_BUSY);
       const { rule } = view;
       const data = parseJsonObject(row.item_data) ?? {};
-      const withJob = (success: boolean) => ({ ...data, [REPAIR_JOB_KEY]: repairJob(rule, by, success) });
+      const withJob = (success: boolean) => ({ ...data, [REPAIR_JOB_KEY]: repairJob(rule, helper, success) });
       if (exceedsItemDataCap(JSON.stringify(withJob(false)))) throw new ConflictError(REPAIR_ERRORS.TOO_LARGE);
       const rolled = check(view, rule);
       this.setItemData(characterId, inventoryId, withJob(rolled.success));
-      return { view, rule, job: repairJob(rule, by, rolled.success), check: rolled };
+      return { view, rule, job: repairJob(rule, helper, rolled.success), check: rolled };
     })();
   }
 

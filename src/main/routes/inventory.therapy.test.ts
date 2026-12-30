@@ -9,6 +9,7 @@ import { app, campaignManager, chatService, db, gameDataService, inventoryServic
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import { SYN_BODY_ARMOR, SYN_MEDICAL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import { CLEAN_HOURS, THERAPY_ERRORS, THERAPY_HOURS } from '../../shared/rules/therapy.js';
 import type { WorldState } from '../../shared/types/session.js';
@@ -78,7 +79,7 @@ describe('the week (Core PDF p.230-231)', () => {
     const own = s.vest();
     const theirs = s.vest();
     expect((await post('/api/game/repair', { campaign_id: s.id, inventory_id: own })).status).toBe(200);
-    expect((await post('/api/game/repair', { campaign_id: s.id, inventory_id: theirs, actor_tech: 8, skill_level: 6 })).status).toBe(200);
+    expect((await post('/api/game/repair', { campaign_id: s.id, inventory_id: theirs, treater_id: helperNpc(db, s.id), actor_tech: 8, skill_level: 6 })).status).toBe(200);
     const before = s.hold(own);
     dice(5); // 4 + 3 + 5 = 12, the DV
     const lost = await s.therapy({ kind: 'standard', ...MEDTECH });
@@ -104,7 +105,7 @@ describe('refusals leave the money, the hours and all work alone', () => {
   it('self, no Skill, no money, no such addiction, a run, a fight, no data', async () => {
     const s = await scene();
     const theirs = s.vest();
-    await post('/api/game/repair', { campaign_id: s.id, inventory_id: theirs, actor_tech: 8, skill_level: 6 });
+    await post('/api/game/repair', { campaign_id: s.id, inventory_id: theirs, treater_id: helperNpc(db, s.id), actor_tech: 8, skill_level: 6 });
     const snapshot = () => JSON.stringify([s.stored(), s.world().character, s.world().therapy_done, s.hold(theirs)]);
     const start = snapshot();
     dice();

@@ -47,13 +47,17 @@ describe('repairCost', () => {
 describe('the job on the item', () => {
   it('a success takes the whole time, a failure half of it, rounded up', () => {
     const rule = { category: 'cheap' as const, dv: 9, hours: 5 };
-    expect(repairJob(rule, 'self', true)).toEqual({ hours: 5, by: 'self' });
-    expect(repairJob(rule, 'other', false)).toEqual({ hours: 3, by: 'other', failed: true });
+    expect(repairJob(rule, null, true)).toEqual({ hours: 5, by: 'self' });
+    const helper = { id: 'n1', name: '[EXAMPLE] Fix' };
+    expect(repairJob(rule, helper, false)).toEqual({ hours: 3, by: 'other', helper, failed: true });
   });
   it('reads only a whole job', () => {
     const read = (job: unknown) => readRepairJob(JSON.stringify({ repair_job: job }));
     expect(read({ hours: 3, by: 'self', failed: true, extra: 1 })).toEqual({ hours: 3, by: 'self', failed: true });
     expect(read({ hours: 3, by: 'other', failed: 'yes' })).toEqual({ hours: 3, by: 'other' });
+    const helper = { id: 'n1', name: '[EXAMPLE]\u202e Fix' };
+    expect(read({ hours: 3, by: 'other', helper })).toEqual({ hours: 3, by: 'other', helper: { id: 'n1', name: '[EXAMPLE] Fix' } });
+    for (const [by, who] of [['self', helper], ['other', { id: 5, name: 'x' }], ['other', { id: 'x' }], ['other', 'x']]) expect(read({ hours: 3, by, helper: who })).toEqual({ hours: 3, by });
     for (const bad of [null, [], 'x', { hours: 0, by: 'self' }, { hours: 1.5, by: 'self' }, { hours: REPAIR_HOURS_MAX + 1, by: 'self' }, { hours: 2 }, { hours: 2, by: 'me' }]) {
       expect(read(bad), JSON.stringify(bad)).toBeNull();
     }

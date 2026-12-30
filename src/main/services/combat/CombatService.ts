@@ -137,7 +137,7 @@ import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, grabHurtHand, handsFree, isUnarmed, namedHurtHand, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
-import { CARE_DONE_MAX, CARE_ERRORS, CARE_SKILLS, CARE_TIME, careForGM, careOptions, knowsSkill, treaterNumbers, type CareDone, type CareSkill, careName, isInFight } from '../../../shared/combat/care.js';
+import { CARE_DONE_MAX, CARE_ERRORS, CARE_SKILLS, CARE_TIME, careForGM, careOptions, knowsSkill, treaterNumbers, type CareDone, type CareSkill, type HelperSkill, type TreaterRecord, careName, isInFight } from '../../../shared/combat/care.js';
 import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../../../shared/combat/dying.js';
 import { cannotDodge, headMultiplier, hurtByMoving, isSense, readInjuryEffects, stoppedByMoving, type Involves } from '../../../shared/combat/injuryEffects.js';
 import { INJURY_ERRORS, injurySide, injuryTitle, openSides, whatFalls, type Held, type InjurySide } from '../../../shared/combat/injuredParts.js';
@@ -2743,19 +2743,25 @@ export class CombatService {
     return injuries.map((i) => { const cyber = cyberOf(i); return cyber ? { ...i, cyber } : i; });
   }
 
+  /** #534: an NPC of the campaign who helps; not one who is in the fight. */
+  private helperRecord(campaignId: string, id: string): { id: string; name: string } & TreaterRecord {
+    const npc = this.db.getDatabase().prepare('SELECT id, name, stats, skills, role, role_ability_rank FROM npcs WHERE id = ? AND campaign_id = ?')
+      .get(id, campaignId) as ({ id: string; name: string; stats: string | null; skills: string | null } & NpcRole) | undefined;
+    if (!npc) throw new NotFoundError('Treater');
+    if (isInFight(npc, this.encounters.getActive(campaignId)?.combatants ?? [])) throw new ConflictError(CARE_ERRORS.IN_FIGHT);
+    return { ...npc, stats: parseJsonObject(npc.stats), skills: parseJsonObject(npc.skills) };
+  }
+
   /**
    * #534: the numbers somebody treats or stabilizes the character with: their own stored ones (wounds, chip and cyberware count), or those of
    * an NPC who is not in the fight. `actorTech` and `skillLevel` only fill in what nobody stored for the NPC.
    */
   private careRoll(
-    campaignId: string, state: WorldState, skill: CareSkill, who: { treaterId?: string; actorTech?: number; skillLevel?: number },
+    campaignId: string, state: WorldState, skill: HelperSkill, who: { treaterId?: string; actorTech?: number; skillLevel?: number },
   ): { tech: number; level: number; terms: RollModifier[]; by?: string } {
     if (who.treaterId !== undefined) {
-      const npc = this.db.getDatabase().prepare('SELECT id, name, stats, skills, role, role_ability_rank FROM npcs WHERE id = ? AND campaign_id = ?')
-        .get(who.treaterId, campaignId) as ({ id: string; name: string; stats: string | null; skills: string | null } & NpcRole) | undefined;
-      if (!npc) throw new NotFoundError('Treater');
-      if (isInFight(npc, this.encounters.getActive(campaignId)?.combatants ?? [])) throw new ConflictError(CARE_ERRORS.IN_FIGHT);
-      const numbers = treaterNumbers({ ...npc, stats: parseJsonObject(npc.stats), skills: parseJsonObject(npc.skills) }, skill, { tech: who.actorTech, level: who.skillLevel });
+      const npc = this.helperRecord(campaignId, who.treaterId);
+      const numbers = treaterNumbers(npc, skill, { tech: who.actorTech, level: who.skillLevel });
       if (typeof numbers === 'string') throw numbers === AID_ERRORS.THEIR_TECH ? new ValidationError(numbers) : new ConflictError(numbers);
       return { ...numbers, terms: [], by: careName(npc.name) };
     }
@@ -3533,12 +3539,12 @@ export class CombatService {
 
   /**
    * #495: starts the repair of one damaged item (Core PDF p.141-143): TECH + the skill for that item + 1d10 against the DV of its
-   * Price Category, rolled now; the hours then pass with `passTime` or a rest. `helper`: somebody else does the work with their
-   * own TECH and skill (no Luck, not the character's wounds). Refusals come before the Luck and the die.
+   * Price Category, rolled now; the hours then pass with `passTime` or a rest. `helper`: an NPC of the campaign does the work with the
+   * numbers stored for them (#536; `actorTech` and `skillLevel` only where nobody entered one; no Luck, not the character's wounds). Refusals come before the Luck and the die.
    */
   async repair(
     campaignId: string,
-    opts: { inventoryId: string; skill?: RepairSkill; helper?: { tech: number; level: number }; terms: readonly RollModifier[]; luck?: number },
+    opts: { inventoryId: string; skill?: RepairSkill; helper?: { treaterId: string; actorTech?: number; skillLevel?: number }; terms: readonly RollModifier[]; luck?: number },
     rng?: RngFn,
   ): Promise<RepairResult> {
     await this.validateCampaign(campaignId);
@@ -3549,14 +3555,12 @@ export class CombatService {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         if (!characterId) throw new NotFoundError('Inventory item');
         this.assertTimeCanPass(campaignId, state);
-        const { view, rule, job, check } = this.inventoryService.startRepair(characterId, opts.inventoryId, opts.helper ? 'other' : 'self', ({ skill }, { dv }) => {
+        const npc = opts.helper ? this.helperRecord(campaignId, opts.helper.treaterId) : null;
+        const { view, rule, job, check } = this.inventoryService.startRepair(characterId, opts.inventoryId, npc && { id: npc.id, name: careName(npc.name) }, ({ skill }, { dv }) => {
           if (opts.skill !== undefined && opts.skill !== skill) throw new ValidationError(REPAIR_ERRORS.WRONG_SKILL);
-          if (opts.helper) return CombatService.repairCheck(opts.helper.tech, opts.helper.level, combineTerms(opts.terms), dv, rng);
-          const tech = this.actionTech(state);
-          const level = skillLookupFromList(this.playerSkillList(campaignId, state))(skill) ?? 0;
-          const hp = this.getCharacterHp(state);
-          const terms = buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max), grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill, ...this.ownGear(campaignId, skill, level) }, opts.terms);
-          return CombatService.repairCheck(tech, level, [...terms, ...spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, 'skill_check')], dv, rng);
+          const { tech, level, terms: own } = this.careRoll(campaignId, state, skill, opts.helper ?? {});
+          const luck = opts.helper ? [] : spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, 'skill_check');
+          return CombatService.repairCheck(tech, level, [...combineTerms([...own, ...opts.terms]), ...luck], dv, rng);
         });
         result = { inventory_id: view.inventory_id, name: view.name, skill: view.skill, check, rule, success: check.success, job };
         return state;
@@ -3585,7 +3589,7 @@ export class CombatService {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     if (!characterId) return [];
     return this.inventoryService.getRepairs(characterId).flatMap(({ name, skill, job }) => (job
-      ? [{ item: name, skill, hours_left: job.hours, by: job.by === 'self' ? 'the character' : 'somebody else', ...(job.failed ? { failed: true as const } : {}) }] : []));
+      ? [{ item: name, skill, hours_left: job.hours, by: job.by === 'self' ? 'the character' : job.helper?.name || 'somebody else', ...(job.failed ? { failed: true as const } : {}) }] : []));
   }
 
   private deathSaveThreshold(campaignId: string, state: WorldState): number | null {

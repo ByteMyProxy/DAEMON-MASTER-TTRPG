@@ -5,6 +5,7 @@ import request from 'supertest';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 import { app, campaignManager, chatService, db, gameDataService, inventoryService, llmClient } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
@@ -275,7 +276,7 @@ describe('the GM plays the character (Core PDF p.233)', () => {
     for (const [name, call] of blocked) expect([name, ...refused(await call())]).toEqual([name, 409, CONTROL_ERRORS.GM]);
     const open: [string, () => Promise<{ status: number; body: Data }>][] = [
       ['attack of an NPC', () => attack(npcId, me)],
-      ['repair by a helper', () => post('/api/game/repair', { campaign_id: s.id, inventory_id: x, actor_tech: 5, skill_level: 5 })],
+      ['repair by a helper', () => post('/api/game/repair', { campaign_id: s.id, inventory_id: x, treater_id: helperNpc(db, s.id), actor_tech: 5, skill_level: 5 })],
       ['roll', () => post('/api/game/roll', { campaign_id: s.id, stat_name: 'REF', skill: 2 })],
       ['damage', () => post('/api/game/damage', { campaign_id: s.id, amount: 1 })],
       ['heal', () => post('/api/game/heal', { campaign_id: s.id, amount: 1 })],

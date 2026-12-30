@@ -232,7 +232,7 @@ describe('a cyberdeck in a Cyberarm (Core PDF p.364-365)', () => {
     const lamp = buy('Lamp');
     svc.markCyberwareDestroyed(c, f.opt);
     expect(() => svc.installProgram(c, lamp, f.deck)).toThrow(DECK_ERRORS.DECK_UNUSABLE);
-    svc.startRepair(c, f.opt, 'self', () => ({ success: true }));
+    svc.startRepair(c, f.opt, null, () => ({ success: true }));
     svc.passRepairHours(c, 10_000, 10_000);
     svc.installProgram(c, lamp, f.deck);
     expect(data(lamp).installed_on).toBe(f.deck);
