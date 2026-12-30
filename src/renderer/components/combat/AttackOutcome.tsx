@@ -3,7 +3,7 @@ import { injuryTitle } from '@shared/combat/injuredParts';
 import { rangeText } from '@/lib/attackRange';
 import { burstText } from '@/lib/fireModes';
 import { humanShieldText } from '@/lib/grapple';
-import { againstText, aimedText, ammoText, defenseLogText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
+import { STABILIZATION_LOST_LINE, againstText, aimedText, ammoText, defenseLogText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
 
 /** What the last attack did, die by die. */
 export function AttackOutcome({ result }: { result: CombatResult }) {
@@ -61,6 +61,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
       ))}
       {aimed && <div className="text-warning">{aimed}</div>}
       {result.death_save_failed && <div className="text-danger font-semibold">A silent weapon from an unnoticed ambush: the Death Save fails at once.</div>}
+      {result.stabilization_lost && <div className="text-warning">{STABILIZATION_LOST_LINE}</div>}
       {result.death_save_required && (
         <div className="text-danger font-semibold">⚠ Death save required!</div>
       )}

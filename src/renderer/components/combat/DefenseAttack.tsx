@@ -10,6 +10,7 @@ import { againstText, aimedText, defenseLogText, poolBreakdown, resistText, shie
 import { AIM_ERRORS } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
+import { STABILIZATION_LOST } from '@shared/combat/rules';
 import { shieldUp } from '@shared/combat/shield';
 import { shieldProblem } from '@shared/combat/grapple';
 import { ambushStops } from '@/lib/ambush';
@@ -108,7 +109,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
         await onAttacked();
         return;
       }
-      const also = [defenseLogText(done), hitDamageText(done), shieldText(done.shield), humanShieldText(done.human_shield), resistText(done), aimedText(done)].filter(Boolean).join('; ');
+      const also = [defenseLogText(done), hitDamageText(done), shieldText(done.shield), humanShieldText(done.human_shield), resistText(done), aimedText(done), done.stabilization_lost && STABILIZATION_LOST].filter(Boolean).join('; ');
       setLastResult(done, `${attacker.name.slice(0, 100)} → ${target!.name.slice(0, 100)} with ${weapon.name}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${done.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(done.attack, done.attack.rollResult)} ${againstText(done)})${also ? `; ${also}` : ''}`, campaignId, encounter?.id);
       await onAttacked();
     } catch (err) {

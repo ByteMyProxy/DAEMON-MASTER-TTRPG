@@ -30,6 +30,7 @@ import type { CyberpunkCharacter } from '@shared/types/character';
 import { levelText } from '@shared/rules/reputation';
 import type { HospitalView } from '@shared/rules/services';
 import type { RestResult } from '@shared/types/combat';
+import { restState } from '@/pages/combatHelpers';
 
 /** Which extra section the focused window asks for (#55); other windows show none. */
 function sectionFor(componentKey: string | undefined): 'combat' | 'netrun' | 'campaign' | null {
@@ -145,7 +146,7 @@ function CampaignSection({ data }: { data: QuickViewData }) {
   );
 }
 
-function RestDialog({ campaignId, visit, onClose }: { campaignId: string; visit?: HospitalView | null; onClose: () => void }) {
+function RestDialog({ campaignId, visit, state, onClose }: { campaignId: string; visit?: HospitalView | null; /** Whether it would heal (#535). */ state?: string; onClose: () => void }) {
   const [inBed, setInBed] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -170,7 +171,7 @@ function RestDialog({ campaignId, visit, onClose }: { campaignId: string; visit?
           <DialogDescription>
             {healed
               ? [`Healed ${healed.healed} HP (${healed.hp_before} to ${healed.hp_after}).`, ...(healed.repairs ?? []).map(repairDoneText), ...(healed.living ?? []).map(livingEventText)].join(' ')
-              : 'A full day of rest heals a stabilized character. Injuries that were only patched up act again. Luck comes back at the next game session, not from rest.'}
+              : `${state ?? 'A full day of rest heals a stabilized character.'} Injuries that were only patched up act again. Luck comes back at the next game session, not from rest.`}
           </DialogDescription>
         </DialogHeader>
         {!healed && <HospitalNight visit={visit} checked={inBed} onChange={setInBed} />}
@@ -264,7 +265,7 @@ function Details({ data, character, version }: { data: QuickViewData; character:
         </Button>
         <Button size="sm" variant="outline" className="w-full" onClick={spendIp}><TrendingUp /> Spend IP</Button>
       </div>
-      {resting && <RestDialog campaignId={data.campaignId} visit={data.combat?.hospital} onClose={() => setResting(false)} />}
+      {resting && <RestDialog campaignId={data.campaignId} visit={data.combat?.hospital} state={restState(data.combat)?.text} onClose={() => setResting(false)} />}
     </div>
   );
 }

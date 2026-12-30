@@ -147,6 +147,14 @@ describe('a trap hits whom the GM names', () => {
     expect(await seen(RODS.name)).not.toHaveProperty('triggered');
   });
 
+  it('new damage ends a stabilization, and the trap says so (#535)', async () => {
+    await setCharacter({ stabilized: true });
+    encounters.start(id, 'V');
+    await set(RODS, ['V'], {}, seq(1, 1, 1, 1));
+    expect(await seen(RODS.name)).toMatchObject({ said: 'V: 4 damage, 4 to HP | no longer stabilized' });
+    expect((await world()).character!.stabilized).toBeUndefined();
+  });
+
   it('goes off in an open ambush too: a trap is no attack (#528)', async () => {
     const you = encounters.start(id, 'V').encounter.combatants[0].id;
     const guard = encounters.addNpc(id, { name: 'Guard', stats: { REF: 5 }, hp_max: 20 }).id;

@@ -334,6 +334,16 @@ describe('a fire after the run (Core PDF p.207)', () => {
     expect(await hp(late)).toBe(58);
   });
 
+  it('its damage ends a stabilization, and the run says so (#535)', async () => {
+    const id = await dive(...START);
+    const ws = await world(id);
+    await writeJsonAtomic(wsPath(id), { ...ws, character: { ...ws.character!, stabilized: true } }, dir);
+    await setRun(id, { status_effects: [FIRE], turn_action: 'net' });
+    const s = await service.endTurn(id, safe());
+    expect(s.encounter_log).toContain('You are no longer stabilized');
+    expect((await world(id)).character!.stabilized).toBeUndefined();
+  });
+
   it('without goggles the exit is what lets the runner put it out', async () => {
     const id = await burnt({ blind_in_meatspace: true });
     expect(types(await service.extinguishFire(id))).toEqual(['slide_penalty']);

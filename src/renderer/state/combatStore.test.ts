@@ -9,6 +9,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 });
 
 import { ApiError, apiClient } from '@/lib/api';
+import { turnKey } from '@/lib/enemyTurn';
 import { useCombatStore, npcCombatantsFromView, queueRows } from './combatStore';
 import { useCampaignStore } from './campaignStore';
 import type { Campaign } from '@shared/types/campaign';
@@ -167,6 +168,20 @@ describe('combatStore server calls', () => {
       expected_active_id: PLAYER_ROW, expected_version: 3,
     });
     expect(useCombatStore.getState().encounter).toBe(after);
+  });
+
+  it('nextTurn: damage at the end of the Turn that ended a stabilization is a line of that Turn (#535)', async () => {
+    const before = viewOf([row('a', '[EXAMPLE] A', rolled(11))], { round: 1, active_combatant_id: PLAYER_ROW, turn_version: 3, order: [PLAYER_ROW, 'a'] });
+    const said = async (hp: number, stabilized: boolean) => {
+      useCombatStore.getState().applyEncounter(before);
+      useCombatStore.setState({ status: { hp: { current: 20, max: 40 }, stabilized: true } as never, statusFor: CAMPAIGN, combatLog: [] });
+      api.post.mockResolvedValue({ encounter: { ...before, active_combatant_id: 'a', turn_version: 4 } });
+      api.get.mockResolvedValue({ hp: { current: hp, max: 40 }, stabilized });
+      await useCombatStore.getState().nextTurn(CAMPAIGN);
+      return useCombatStore.getState().combatLog;
+    };
+    expect(await said(20, true)).toEqual([]);
+    expect(await said(17, false)).toEqual([expect.objectContaining({ text: 'After the end of the Turn: HP 20 → 17, no longer stabilized', turn: turnKey(before) })]);
   });
 
   it('nextTurn: a 409 TURN_CHANGED re-fetches silently; another 409 or a 500 sets the error', async () => {

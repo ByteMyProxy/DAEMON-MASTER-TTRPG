@@ -20,6 +20,9 @@ export const ACTION_STAT_ERRORS = {
 /** Stabilization is TECH + First Aid or Paramedic + 1d10 (Cybertech cannot stabilize). */
 export type StabilizeSkill = 'First Aid' | 'Paramedic';
 /** #786: refusals of a Stabilize by somebody in the fight. */
+/** #472, #535: new damage ended a stabilization; the one text for logs and results. */
+export const STABILIZATION_LOST = 'no longer stabilized';
+
 export const AID_ERRORS = {
   /** 400s */
   OWN_TECH: 'The character uses their own TECH',

@@ -5,7 +5,7 @@ import { SPECIAL_MOVES, SPECIAL_MOVE_IDS, formSkill, moveProblem, type SpecialMo
 import { fellText, injuryNames } from '@shared/combat/injuries';
 import { effectiveStat } from '@shared/combat/derivedStats';
 import { skillLookupFromList, skillLookupFromMap } from '@shared/combat/combatants';
-import { woundState } from '@shared/combat/rules';
+import { woundState, STABILIZATION_LOST } from '@shared/combat/rules';
 import { chipTerm, type SkillChipView } from '@shared/data/skillChip';
 import type { SpecialMoveRow } from '@shared/types/gamedata';
 import type { CombatStatus, CombatantView, SpecialMoveResult } from '@shared/types/combat';
@@ -66,7 +66,7 @@ export function moveResultText(r: SpecialMoveResult, head: boolean, attacker: st
     const s = r.strike;
     return [
       `${title}${aimText(head ? 'head' : 'body')}: ${s.attack.hit ? 'HIT' : 'MISS'} (${poolBreakdown(s.attack, s.attack.rollResult)} ${againstText(s)})`,
-      defenseLogText(s), hitDamageText(s), s.shield && shieldText(s.shield), resistText(s), aimedText(s), s.death_save_failed && 'the Death Save fails at once',
+      defenseLogText(s), hitDamageText(s), s.shield && shieldText(s.shield), resistText(s), aimedText(s), s.stabilization_lost && STABILIZATION_LOST, s.death_save_failed && 'the Death Save fails at once',
     ].filter(Boolean).join('; ');
   }
   const roll = `${poolBreakdown(r.roll!, r.roll!.total)} vs DV${r.dv}`;
@@ -77,6 +77,6 @@ export function moveResultText(r: SpecialMoveResult, head: boolean, attacker: st
     r.ablated && (r.ablated.length > 0 ? r.ablated.map((a) => `${a.name} SP ${a.sp_before} → ${a.sp_after}`).join(', ') : 'no worn armor to wear down'),
     r.move === 'grab_escape' && 'out of the Grapple', r.injury && `Critical Injury: ${injuryNames([r.injury])}`, fellText(t?.dropped_by_injury),
     t && t.damage > 0 && `${t.damage} straight to HP (${t.hp_before} → ${t.hp_after})`, r.move === 'counter_throw' && 'Prone',
-    t?.death_save_required && 'Death Save required', t?.stabilization_lost && 'no longer stabilized',
+    t?.death_save_required && 'Death Save required', t?.stabilization_lost && STABILIZATION_LOST,
   ].filter(Boolean).join('; ');
 }

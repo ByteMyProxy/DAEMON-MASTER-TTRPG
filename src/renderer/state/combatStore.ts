@@ -1,3 +1,4 @@
+import { STABILIZATION_LOST } from '@shared/combat/rules';
 import { luckChanged, withLuck } from '@/lib/luckPool';
 import { create } from 'zustand';
 import { ApiError, apiClient } from '@/lib/api';
@@ -495,6 +496,7 @@ export const useCombatStore = create<CombatState>((set, get) => {
   nextTurn: async (campaignId) => {
     const view = get().encounter;
     if (!view) return;
+    const [turn, before] = [turnKey(view), get().status];
     try {
       const { encounter } = await apiClient.post<{ encounter: EncounterView | null }>(
         `${encounterPath(campaignId)}/next-turn`,
@@ -502,6 +504,10 @@ export const useCombatStore = create<CombatState>((set, get) => {
       );
       show(campaignId, encounter);
       await follow(campaignId);
+      const after = get().status; // #535: fire, or an injury on the move, or something that went off, hurt when the Turn ended; no answer says so
+      if (before?.stabilized && after && !after.stabilized && after.hp.current < before.hp.current) {
+        get().addLogEntry(`After the end of the Turn: HP ${before.hp.current} → ${after.hp.current}, ${STABILIZATION_LOST}`, campaignId, undefined, view.id, turn);
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && (err.message === TURN_ERRORS.TURN_CHANGED || err.message === ENEMY_TURN_ERRORS.OPEN)) {
         await get().fetchEncounter(campaignId); // a reaction that waits (#788) shows its question
