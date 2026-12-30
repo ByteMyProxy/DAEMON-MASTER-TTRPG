@@ -54,7 +54,7 @@ export function passedText(done: Pick<PassTimeResult, 'date' | 'living' | 'stopp
 /** #618: what is due and what comes of it, null when nothing is. */
 export function dueNow(living: Living | undefined, date: string | null, rows: readonly EconomyRow[]): { bills: Bill[]; text: string } | null {
   if (living?.hunger?.failed) return { bills: [], text: 'The character starved to death.' };
-  const bills = date === null ? [] : dueBills(living, monthOf(date), rows);
+  const bills = date === null ? [] : dueBills(living, monthOf(date), rows).filter((b) => b.what !== 'trauma_team'); // #541: never paid late
   if (bills.length === 0) return null;
   const monthly = bills.some((b) => b.what !== 'hospital');
   const text = [...(monthly ? ['Not paid this month.'] : []),

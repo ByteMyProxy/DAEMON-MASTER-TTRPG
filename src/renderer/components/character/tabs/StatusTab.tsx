@@ -20,6 +20,7 @@ import { LifepathPanel } from './LifepathPanel';
 import { useCampaignCharacter } from '@/lib/campaignCharacter';
 import { GameDatePanel } from './GameDatePanel';
 import { LivingPanel } from './LivingPanel';
+import { TraumaTeamPanel } from './TraumaTeamPanel';
 import { ServicesPanel } from './ServicesPanel';
 import { SheetNotes } from './SheetNotes';
 import { chipGear } from '@shared/data/chipGear';
@@ -238,6 +239,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
 
       {campaignId && <GameDatePanel campaignId={campaignId} onChanged={onSheetSaved} />}
       <LivingPanel character={character} characterId={characterId} gameDate={gameDate} onSaved={onSheetSaved} />
+      <TraumaTeamPanel character={character} characterId={characterId} onSaved={onSheetSaved} />
       {campaignId && characterId && <ServicesPanel campaignId={campaignId} characterId={characterId} onChanged={onSheetSaved} />}
 
       {/* Addictions, housing, Lifestyle, rent and the maximum-HP override (#487) */}

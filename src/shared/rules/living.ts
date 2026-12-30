@@ -5,7 +5,9 @@
 import type { CorporateHomeRow, EconomyRow, HousingRow, LifestyleRow } from '../types/gamedata.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { isGameDate } from './calendar.js';
 import { livingEventText, readLivingEvents, type LivingEvent } from './livingEvents.js';
+import { surgeryIncluded, TIER_TEXT, TRAUMA_TIERS, traumaTeamRow, type TraumaCoverage } from './traumaTeam.js';
 
 /** `none`: a home that costs nothing, such as the street or a vehicle. */
 export const TENURES = ['rented', 'owned', 'corporate', 'none'] as const;
@@ -38,6 +40,8 @@ export interface Living {
   hunger?: { saves: number; failed?: true };
   /** #623: what the character still owes a hospital, and the month it is due in. */
   hospital_debts?: HospitalDebt[];
+  /** #541 */
+  trauma_team?: TraumaCoverage;
   /** #618: what the months brought, the newest last. */
   events?: LivingEvent[];
 }
@@ -81,6 +85,14 @@ function readDebts(raw: unknown): HospitalDebt[] {
   });
 }
 
+function readTraumaTeam(raw: unknown): TraumaCoverage | undefined {
+  const o = asObject(raw);
+  const tier = TRAUMA_TIERS.find((t) => t === ownValue(o, 'tier'));
+  const next = [...TRAUMA_TIERS, 'none' as const].find((t) => t === ownValue(o, 'next'));
+  const since = ownValue(o, 'since');
+  return tier && { tier, ...(isGameDate(since) ? { since } : {}), ...readMonth(ownValue(o, 'paid_through')), ...(next && next !== tier ? { next } : {}) };
+}
+
 /** The stored record, cleaned; undefined when nothing of it can be read. */
 export function readLiving(raw: unknown): Living | undefined {
   const o = asObject(raw);
@@ -92,6 +104,7 @@ export function readLiving(raw: unknown): Living | undefined {
   const [hunger, events] = [asObject(ownValue(o, 'hunger')), readLivingEvents(ownValue(o, 'events'))];
   const saves = ownValue(hunger, 'saves');
   const debts = readDebts(ownValue(o, 'hospital_debts'));
+  const team = readTraumaTeam(ownValue(o, 'trauma_team'));
   const out: Living = {
     ...(lifeName ? { lifestyle: { name: lifeName, ...readMonth(ownValue(life, 'paid_through')), ...(next && next !== lifeName ? { next } : {}) } } : {}),
     ...(homeName && tenure ? { home: { name: homeName, tenure, ...readMonth(ownValue(home, 'paid_through')) } } : {}),
@@ -101,6 +114,7 @@ export function readLiving(raw: unknown): Living | undefined {
     ...(typeof saves === 'number' && Number.isInteger(saves) && saves > 0 && saves <= HUNGER_SAVES_MAX
       ? { hunger: { saves, ...(ownValue(hunger, 'failed') === true ? { failed: true as const } : {}) } } : {}),
     ...(debts.length > 0 ? { hospital_debts: debts } : {}),
+    ...(team ? { trauma_team: team } : {}),
     ...(events.length > 0 ? { events } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
@@ -217,11 +231,16 @@ export function monthlyRent(home: CharacterHome, rows: readonly EconomyRow[]): n
 export function livingForGM(raw: unknown, rows: readonly EconomyRow[], since?: string): Record<string, unknown> | undefined {
   const living = readLiving(raw);
   if (!living) return undefined;
-  const { lifestyle, home, owned, left_corporation, hunger, hospital_debts } = living;
+  const { lifestyle, home, owned, left_corporation, hunger, hospital_debts, trauma_team: team } = living;
   const events = (living.events ?? []).filter((e) => since === undefined || Date.parse(e.at) > Date.parse(since));
   const row = lifestyle && lifestyleRow(rows, lifestyle.name);
   const rent = home && monthlyRent(home, rows);
+  const month = team && traumaTeamRow(rows, team.tier)?.cost;
   return {
+    ...(team ? { trauma_team: {
+      tier: TIER_TEXT[team.tier], ...(month === undefined ? {} : { monthly_cost: month }), surgery: surgeryIncluded(team.tier) ? 'included' : 'costs what a hospital charges',
+      ...(team.next ? { from_next_month: team.next === 'none' ? 'no coverage, it ends with this month' : TIER_TEXT[team.next] } : {}),
+    } } : {}),
     ...(lifestyle ? { lifestyle: { name: lifestyle.name, ...(row ? { covers: row.description, monthly_cost: row.cost } : {}), ...(lifestyle.next ? { from_next_month: lifestyle.next } : {}) } } : {}),
     ...(home ? { home: { name: home.name, tenure: home.tenure, ...(typeof rent === 'number' ? { monthly_rent: rent } : {}) } } : {}),
     ...(owned ? { owns_but_does_not_live_in: owned } : {}),

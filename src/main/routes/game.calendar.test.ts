@@ -10,6 +10,9 @@ import { SYN_ECONOMY, SYN_MEDICAL } from '../../shared/data/__fixtures__/synthet
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import { CLOCK_ERRORS } from '../../shared/rules/calendar.js';
 import { BILL_ERRORS } from '../../shared/rules/settlement.js';
+import { SERVICE_ERRORS } from '../../shared/rules/services.js';
+import { CONTROL_ERRORS } from '../../shared/rules/cyberpsychosis.js';
+import { TRAUMA_TEAM_ERRORS } from '../../shared/rules/traumaTeam.js';
 import { ConsequenceService } from '../services/consequences/ConsequenceService.js';
 
 const coreFile = path.join(getDataDir(), 'expansions', 'cyberpunk-red.json');
@@ -25,8 +28,8 @@ const RATIONS = '[EXAMPLE] Dry Rations';
 const SHED = '[EXAMPLE] Shed';
 const base = { name: '[EXAMPLE] Vex', role: 'Solo', ...legalBuild({ BODY: 6, WILL: 6, EMP: 6 }), cyberware: [], gear: [], weapons: [] };
 
-async function scene(eb: number) {
-  const lib = (await request(app).post('/api/characters').send({ data: base })).body as { id: string; data: never };
+async function scene(eb: number, name = base.name) {
+  const lib = (await request(app).post('/api/characters').send({ data: { ...base, name } })).body as { id: string; data: never };
   const { id: campaignId } = await campaignManager.create({ name: 'Calendar', tone: 'gritty' });
   await campaignManager.assignCharacter(campaignId, lib.data, lib.id);
   const { id } = sql().prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaignId) as { id: string };
@@ -162,6 +165,54 @@ describe('monthly costs', () => {
     await s.setDate('2046-05-05');
     await sessionManager.restoreSnapshot(snap.id, s.campaignId);
     expect(await s.date()).toBe('2046-05-05');
+  });
+});
+
+describe('Trauma Team coverage (#541)', () => {
+  const cover = (id: string, tier: unknown) => request(app).put(`/api/inventory/${id}/trauma-team`).send({ tier } as object);
+
+  it('is paid now and on the 1st, reaches the world state, and ends when the money is not there', async () => {
+    const s = await scene(1700);
+    const bought = await cover(s.id, 'silver');
+    expect([bought.status, bought.body.balance, s.money()]).toEqual([200, 1615, 1615]);
+    expect(s.living().trauma_team).toEqual({ tier: 'silver', since: '2045-01-01', paid_through: '2045-01' });
+    expect(s.world().character.living).toEqual(s.living());
+    expect([(await cover(s.id, 'silver')).body.balance, (await cover(s.id, 'executive')).body.balance]).toEqual([1615, 1615]);
+    const passed = await s.pass(24 * 80); // February 70 + 660 + 145, March 70 + 660, which leaves 10
+    expect([passed.body.date, s.living().trauma_team, s.money()]).toEqual(['2045-03-22', undefined, 10]);
+  });
+
+  it('refusals change nothing: a wrong tier, too little money, nothing to end, a late payment, the GM plays the character', async () => {
+    const s = await scene(80);
+    const no = async (tier: unknown, status: number, text?: string) => { const r = await cover(s.id, tier); expect(r.status).toBe(status); if (text) expect(r.body.error).toBe(text); };
+    await no('gold', 400, TRAUMA_TEAM_ERRORS.INVALID);
+    await no('silver', 400);
+    await no('none', 409, TRAUMA_TEAM_ERRORS.NOT_COVERED);
+    expect((await s.pay('trauma_team')).body.error).toBe(BILL_ERRORS.INVALID);
+    sql().prepare("UPDATE characters SET data = json_set(data, '$.humanity', -1, '$.gm_controlled', json('true')) WHERE id = ?").run(s.id);
+    await no('silver', 409, CONTROL_ERRORS.GM);
+    expect([s.living().trauma_team, s.money()]).toEqual([undefined, 80]);
+  });
+
+  it('is no service to pay once', async () => {
+    const s = await scene(5000);
+    const res = await request(app).post('/api/game/service').send({ campaign_id: s.campaignId, name: 'Trauma Team (Silver), [EXAMPLE]', quantity: 1 });
+    expect([res.body.error, s.money()]).toEqual([SERVICE_ERRORS.ELSEWHERE, 5000]);
+  });
+
+  it('a corrected date and the exported copy keep the coverage without its dates; a snapshot brings it back; the library can buy it', async () => {
+    const s = await scene(5000, '[EXAMPLE] Covered'); // a second export of one name within a minute gives the first copy
+    await cover(s.id, 'executive');
+    const snap = await sessionManager.saveSnapshot(s.campaignId, 'covered');
+    await s.setDate('2050-05-05');
+    expect(s.living().trauma_team).toEqual({ tier: 'executive' });
+    const copy = (await request(app).post(`/api/campaigns/${s.campaignId}/export-character`).send({})).body as { id: string; data: { living: { trauma_team: unknown } } };
+    expect(copy.data.living.trauma_team).toEqual({ tier: 'executive' });
+    await cover(s.id, 'none');
+    await sessionManager.restoreSnapshot(snap.id, s.campaignId);
+    expect(s.living().trauma_team).toEqual({ tier: 'executive', since: '2045-01-01', paid_through: '2045-01' });
+    const lib = (await request(app).post('/api/characters').send({ data: base })).body as { id: string };
+    expect((await cover(lib.id, 'silver')).body.living.trauma_team).toEqual({ tier: 'silver' });
   });
 });
 

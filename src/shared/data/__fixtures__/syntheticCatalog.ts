@@ -435,6 +435,8 @@ export const SYN_ECONOMY: readonly EconomyRow[] = [
   { name: '[EXAMPLE] Rickshaw', kind: 'service', cost: 25 },
   { name: '[EXAMPLE] Guide, Per Hour', kind: 'service', cost: 130, per: 'hour' },
   { name: 'Therapy ([EXAMPLE])', kind: 'service', cost: 410 },
+  { name: 'Trauma Team (Silver), [EXAMPLE]', kind: 'service', cost: 85, per: 'month' },
+  { name: 'Trauma Team (Executive), [EXAMPLE]', kind: 'service', cost: 145, per: 'month' },
   { name: '[EXAMPLE] Ward DV12', kind: 'service', cost: 60, treatment_dv: 12 },
   { name: '[EXAMPLE] Ward DV16', kind: 'service', cost: 240, treatment_dv: 16 },
   { name: '[EXAMPLE] Cot, Per Night', kind: 'service', cost: 90, per: 'night', bed: true },
