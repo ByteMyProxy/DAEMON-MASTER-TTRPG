@@ -108,6 +108,8 @@ export interface QueueRow {
   condition: string;
   prone: boolean;
   unconscious: boolean;
+  /** #531 */
+  dead: boolean;
   /** #773: on fire, and somebody who can put it out. */
   burning: boolean;
 }
@@ -134,9 +136,10 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     lowered: timedPenaltyLines(c.timed_penalties ?? []),
     mustTakeCover: c.must_take_cover === true && !c.defeated,
     shield: c.shield ?? null,
-    condition: c.defeated ? '' : conditionLine(c, (id) => byId.get(id)?.name ?? '?'),
+    condition: c.dead ? 'Dead' : c.defeated ? '' : conditionLine(c, (id) => byId.get(id)?.name ?? '?'),
     prone: c.prone === true,
     unconscious: c.unconscious === true,
+    dead: c.dead === true,
     burning: typeof c.burning === 'number' && !c.defeated,
   });
   const out: QueueRow[] = [];

@@ -121,6 +121,44 @@ const next = async (id: string, rng: RngFn) => {
   return service.withTurn(id, () => encounters.nextTurn(id, { activeId: view.active_combatant_id, version: view.turn_version }), rng);
 };
 
+describe('a Death Save of an enemy Netrunner (#531)', () => {
+  it('healed before it is rolled, they still have their Turn', async () => {
+    const id = await dive([], {}, [{}]);
+    encounters.start(id, SHEET.name);
+    const vex = encounters.addNpc(id, { name: VEX, stats: { REF: 7, BODY: 6 }, skills: { Interface: 1 }, hp_max: 30 }).id;
+    encounters.rollInitiative(id, { playerRef: 7, playerTerms: [], playerArmorPenalty: 0 }, seq(9, 2));
+    await place(id, [], { hp: undefined, combatant: vex });
+    encounters.patch(id, vex, { hp_current: 0 });
+    await next(id, seq());
+    const zaps = async () => said(await run(id)).filter((l) => l.includes('ZAP')).length;
+    const heal = (hp: number, rng: RngFn) => service.withTurn(id, () => encounters.patch(id, vex, { hp_current: hp }), rng);
+    await heal(20, seq(9, 2, 9, 2));
+    expect(await zaps()).toBe(2);
+    await heal(25, seq()); // and only once
+    expect(await zaps()).toBe(2);
+  });
+
+  it('comes before their Turn, which they have when they live', async () => {
+    const id = await dive([], {}, [{}]);
+    encounters.start(id, SHEET.name);
+    const vex = encounters.addNpc(id, { name: VEX, stats: { REF: 7, BODY: 6 }, skills: { Interface: 1 }, hp_max: 30 }).id;
+    encounters.rollInitiative(id, { playerRef: 7, playerTerms: [], playerArmorPenalty: 0 }, seq(9, 2));
+    await place(id, [], { hp: undefined, combatant: vex });
+    encounters.patch(id, vex, { hp_current: 0 });
+    await next(id, seq()); // no die: nothing is rolled before the save
+    expect(encounters.getActive(id)!.combatants.find((c) => c.id === vex)).toMatchObject({ death_save_due: true });
+    const zaps = async () => said(await run(id)).filter((l) => l.includes('ZAP')).length;
+    expect(await zaps()).toBe(0);
+    await service.deathSave(id, vex, seq(2, 9, 2, 9, 2)); // the save, then two Zaps that miss
+    expect(await zaps()).toBe(2);
+    await next(id, seq());
+    await next(id, seq());
+    expect(await service.deathSave(id, vex, seq(9))).toMatchObject({ survived: false });
+    expect(await zaps()).toBe(2);
+    expect((await enemy(id)).status).toBe('out');
+  });
+});
+
 describe('the GM places an enemy Netrunner', () => {
   it('outside a fight: named, with rank, HP and programs from the catalog, met by the runner', async () => {
     const id = await dive();

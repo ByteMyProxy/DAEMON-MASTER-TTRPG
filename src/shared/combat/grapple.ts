@@ -56,8 +56,8 @@ export const GRAPPLE_ERRORS = {
 /** One Grapple as stored: rows of the encounter it is stored with. `human_shield`: the defender is equipped as one; the BODY they leave behind. */
 export interface StoredGrapple { attacker: string; defender: string; chokes?: { count: number; round: number }; human_shield?: number }
 
-/** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). */
-export interface StoredConditions { prone?: true; burning?: number; unconscious?: number; corpse?: { of: string; current: number; max: number } }
+/** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). `save_due`: the Round of a Turn that begins with a Death Save (#531). */
+export interface StoredConditions { prone?: true; dead?: true; save_due?: number; burning?: number; unconscious?: number; corpse?: { of: string; current: number; max: number } }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -99,9 +99,12 @@ export function readConditions(json: unknown): StoredConditions {
   const [of, max] = [idOf(c, 'of'), intIn(c, 'max', ...BODY)];
   const current = max === undefined ? undefined : intIn(c, 'current', 0, max);
   const burning = intIn(o, 'burning', 1, FIRE_MAX);
+  const saveDue = intIn(o, 'save_due', 1, ROUND_MAX);
   return {
     ...(burning === undefined ? {} : { burning }),
     ...(ownValue(o, 'prone') === true ? { prone: true as const } : {}),
+    ...(ownValue(o, 'dead') === true ? { dead: true as const } : {}),
+    ...(saveDue === undefined ? {} : { save_due: saveDue }),
     ...(unconscious === undefined ? {} : { unconscious }),
     ...(of && max !== undefined && current !== undefined ? { corpse: { of, current, max } } : {}),
   };

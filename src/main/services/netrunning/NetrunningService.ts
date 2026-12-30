@@ -1,3 +1,5 @@
+import { COMBATANT_LIMITS } from '../../../shared/combat/combatants.js';
+import { deathOf } from '../../../shared/combat/dying.js';
 import { GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
@@ -21,7 +23,7 @@ import { BLACK_ICE_DATA_MISSING_ERROR, DEMON_DATA_MISSING_ERROR, NET_TABLES_MISS
 import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, deriveActivePrograms } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
+import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
 import type { Ammunition, NetDefenseRow, NetrunnerProgram, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isDemonId, isNetRating } from '../../../shared/types/netrun.js';
@@ -1047,7 +1049,7 @@ ${table}`;
   /** One move: active ICE left behind pursues, ICE slid past earlier lies in wait again, and arrival can be an ambush. */
   private goTo(campaignId: string, state: WorldState, netrun: NetrunState, floor: number, rng?: RngFn): NetrunState {
     this.assertTurn(campaignId);
-    this.combatService.assertPlayerAwake(campaignId); // a move spends no NET Action, so `spend` does not ask (#526)
+    this.combatService.assertPlayerAwake(campaignId, state); // a move spends no NET Action, so `spend` does not ask (#526)
     const problem = moveProblem(netrun, floor);
     if (problem) throw new ConflictError(problem);
     const down = depthDelta(netrun.floors, floor, netrun.current_floor) >= 0;
@@ -1482,7 +1484,7 @@ ${table}`;
       const row = program && this.program(program.name);
       const effect = enemy ? readPersonnelEffect(row) : null; // Anti-Personnel (#580): no damage dice of its own here
       const dice = program && !effect ? attackDice(row, !enemy)! : ZAP_DICE;
-      const spent = this.spend(campaignId, run);
+      const spent = this.spend(campaignId, state, run);
 
       const flak = enemy && program ? defenderThat(enemy.programs, 'flak', this.program) : undefined;
       const atk = flak ? 0 : row?.stats?.atk ?? 0;
@@ -1672,7 +1674,7 @@ ${table}`;
         const problem = moveProblem(run, target);
         throw new ConflictError(problem === null || problem === NETRUN_ERRORS.NOT_ADJACENT ? NETRUN_ERRORS.SLIDE_FLOOR : problem);
       }
-      const spent = this.spend(campaignId, run);
+      const spent = this.spend(campaignId, state, run);
       // Skunk
       const penalty = run.status_effects.filter((e) => e.type === 'slide_penalty').reduce((sum, e) => sum + e.value, 0);
       const terms: RollModifier[] = [
@@ -1774,13 +1776,13 @@ ${table}`;
   ): Promise<{ program: ActiveProgram; netrun: NetrunState }> {
     await this.validateCampaign(campaignId);
     let program: ActiveProgram | undefined;
-    const netrun = await this.change(campaignId, (run) => {
+    const netrun = await this.change(campaignId, (run, state) => {
       const copy = pickCopy(run.programs, target, (p) => problem(p, run.programs));
       if (!copy) throw new NotFoundError('Program');
       const refused = problem(copy, run.programs);
       if (refused) throw new ConflictError(refused);
       const { program: changed, log } = change(copy, run);
-      const spent = this.spend(campaignId, run);
+      const spent = this.spend(campaignId, state, run);
       program = changed;
       return {
         ...run,
@@ -1916,9 +1918,9 @@ ${table}`;
    * Spends NET Actions (Core PDF p.199) inside the updater, before any roll: 409 when it is somebody else's Turn, when
    * the Turn went to a Meat Action (p.198), or when too few are left.
    */
-  private spend(campaignId: string, netrun: NetrunState, cost = 1): Pick<NetrunState, 'net_actions_remaining' | 'turn_action'> {
+  private spend(campaignId: string, state: WorldState, netrun: NetrunState, cost = 1): Pick<NetrunState, 'net_actions_remaining' | 'turn_action'> {
     this.assertTurn(campaignId);
-    this.combatService.assertPlayerAwake(campaignId);
+    this.combatService.assertPlayerAwake(campaignId, state);
     if (netrun.turn_action === 'meat') throw new ConflictError(NETRUN_ERRORS.MEAT_TAKEN);
     const left = spendNetActions(netrun.net_actions_remaining, cost);
     if (left === null) throw new ConflictError(NETRUN_ERRORS.NO_NET_ACTIONS);
@@ -1963,6 +1965,7 @@ ${table}`;
       (stored) => this.db.getDatabase().transaction(() => {
         const turn = this.undo.now(campaignId);
         const state = { ...stored };
+        this.combatService.settleDying(campaignId, state); // #531
         this.keepDefenses(campaignId, state);
         state.netrun_state = step(this.withRows(campaignId, this.getNetrun(state)), state);
         this.settleDefenses(campaignId, state, rng);
@@ -2214,7 +2217,7 @@ ${table}`;
     const fewer = effects.reduce((sum, e) => (e.type === 'net_actions_penalty' ? sum + e.value : sum), 0);
     const lasting = effects.filter((e) => e.type !== 'net_actions_penalty'); // it was for this Turn
     let next = this.withRunner(netrun, id, { acted: key, programs: first.programs.map(freshForRound), ...(fewer > 0 ? { status_effects: lasting } : {}) });
-    if (first.hp.current === 0) next = note(next, 'is Mortally Wounded: a Death Save is due, and the GM takes them out if it fails');
+    if (first.hp.current === 0 && this.fighterOf(campaignId, first)?.stats.BODY === undefined) next = note(next, 'is Mortally Wounded: without a known BODY the GM settles their Death Save');
     const useless = first.programs.filter((p) => p.type === 'attacker' && !attackerReadable(this.program(p.name))).map((p) => p.name);
     if (useless.length > 0) next = note(next, `cannot run ${useless.join(', ')}: the data is missing from the catalog`);
     if (lasting.some(isFire) && first.hp.current > 0 && this.combatService.woundTermsFor(first.hp).length > 0) {
@@ -2513,8 +2516,15 @@ ${table}`;
     };
   }
 
+  /** Whose Turn waits for their Death Save (#531). */
+  private combatantAtSave(campaignId: string): string | null {
+    const view = this.encounters.getActive(campaignId);
+    return view?.combatants.find((c) => c.id === view.active_combatant_id && c.death_save_due)?.id ?? null;
+  }
+
   /** A queue change during a run: the end of the runner's Turn, a new Round and an enemy Netrunner's Turn are played out in the NET. */
-  private throughTurn<T>(campaignId: string, state: WorldState, netrun: NetrunState, act: () => T, rng?: RngFn): { netrun: NetrunState; result: T } {
+  private throughTurn<T>(campaignId: string, state: WorldState, netrun: NetrunState, act: () => T, rng?: RngFn): { netrun: NetrunState; result: T; reached: string | null } {
+    const saving = this.combatantAtSave(campaignId);
     const { result, turnEnded, newRound, first, ended, reached } = this.watchTurn(campaignId, act);
     let next = this.withRows(campaignId, netrun); // after `act`: it may have taken out an enemy Netrunner
     if (turnEnded) next = this.finishTurn(campaignId, state, next);
@@ -2523,14 +2533,17 @@ ${table}`;
     next = this.shock(campaignId, state, next, { ended, first }, rng) ?? next;
     this.combatService.settleShorted(campaignId, state); // #555: over before anybody acts in the new Round
     if (newRound) next = this.startRound(campaignId, state, next, rng);
-    const enemy = reached === null ? undefined : next.netrunners?.find((r) => r.combatant?.id === reached);
-    if (enemy && next.active) next = this.runnerTurn(campaignId, state, next, enemy.id, rng);
+    // #531: healed before the Death Save their Turn waited for: they go on with it
+    const up = saving !== null && reached === null && this.combatantAtSave(campaignId) === null && this.encounters.isActiveCombatant(campaignId, saving) ? saving : reached;
+    const enemy = up === null ? undefined : next.netrunners?.find((r) => r.combatant?.id === up);
+    const due = reached !== null && this.combatService.beginTurn(campaignId, state, reached); // #531: after the Black ICE of a new Round
+    if (enemy && next.active && !due) next = this.runnerTurn(campaignId, state, next, enemy.id, rng);
     const defense = NetrunningService.actingDefense(state, reached);
     if (defense) {
       if (next.active) next = { ...next, encounter_log: [...next.encounter_log, `DEFENSE: ${defense.name} acts`] };
       next = this.fire(campaignId, state, next, defense, rng) ?? next;
     }
-    return { netrun: next, result };
+    return { netrun: next, result, reached };
   }
 
   /**
@@ -2548,12 +2561,28 @@ ${table}`;
     return result;
   }
 
-  /** A queue change, in a run or not. It changes `state` and says whether it did; a run in it must have been read (`getNetrun`). */
+  /**
+   * A queue change, in a run or not. It changes `state` and says whether it did; a run in it must have been read (`getNetrun`). A Turn that comes to
+   * somebody Unconscious passes over them (#531), with everything the end of a Turn does.
+   */
   private turnStep<T>(campaignId: string, state: WorldState, act: () => T, rng?: RngFn): { result: T; changed: boolean } {
+    const step = this.oneStep(campaignId, state, act, rng);
+    let [changed, reached] = [step.changed, step.reached];
+    // Whoever is awake can only become fewer on the way, so it ends at the latest after one Round
+    for (let i = 0; i <= COMBATANT_LIMITS.combatants && reached !== null && this.encounters.passesOver(campaignId, reached); i++) {
+      const id = reached;
+      const next = this.oneStep(campaignId, state, () => this.encounters.endTurnIfActive(campaignId, id), rng);
+      changed ||= next.changed;
+      reached = next.reached;
+    }
+    return { result: step.result, changed };
+  }
+
+  private oneStep<T>(campaignId: string, state: WorldState, act: () => T, rng?: RngFn): { result: T; changed: boolean; reached: string | null } {
     if (state.netrun_state?.active) {
-      const { netrun, result } = this.throughTurn(campaignId, state, state.netrun_state, act, rng);
+      const { netrun, result, reached } = this.throughTurn(campaignId, state, state.netrun_state, act, rng);
       state.netrun_state = netrun;
-      return { result, changed: true };
+      return { result, changed: true, reached };
     }
     // The fire of an ended run still burns at the end of the character's Turn (#569, p.207)
     const { result, turnEnded, newRound, first, ended, reached } = this.watchTurn(campaignId, act);
@@ -2564,9 +2593,10 @@ ${table}`;
     this.shock(campaignId, state, null, { ended, first }, rng);
     const shocked = state.defenses !== were;
     const settled = this.combatService.settleShorted(campaignId, state); // #555: over before anybody acts in the new Round
+    if (reached !== null) this.combatService.beginTurn(campaignId, state, reached); // #531
     const defense = NetrunningService.actingDefense(state, reached);
     if (defense) this.fire(campaignId, state, null, defense, rng);
-    return { result, changed: burning !== null || burnt.length > 0 || shocked || settled || defense !== undefined };
+    return { result, reached, changed: burning !== null || burnt.length > 0 || shocked || settled || defense !== undefined };
   }
 
   /** #773: who is on fire in Meatspace loses HP at the end of their Turn. A burning cyberdeck is the same fire: only the worse one hurts. */
@@ -2606,6 +2636,29 @@ ${table}`;
     });
   }
 
+  /** #531: a dead runner's run is over. Nothing hits them on the way out. */
+  private flatline(campaignId: string, state: WorldState): boolean {
+    const run = state.netrun_state;
+    if (!run?.active || deathOf(state.character) === null) return false;
+    state.netrun_state = { ...run, ...this.ended(campaignId), encounter_log: [...run.encounter_log, 'The runner is dead. The run is over.'] };
+    return true;
+  }
+
+  /** #531: a Death Save in play. An enemy Netrunner who lives through theirs then has their Turn. */
+  async deathSave(campaignId: string, combatantId?: string, rng?: RngFn): Promise<DeathSaveResult> {
+    await this.validateCampaign(campaignId);
+    let result: DeathSaveResult | null = null;
+    await this.changeWorld(campaignId, (state) => {
+      result = this.combatService.rollDeathSave(campaignId, state, { combatantId }, rng);
+      const run = state.netrun_state;
+      const enemy = result?.survived && run?.active && combatantId !== undefined && this.encounters.isActiveCombatant(campaignId, combatantId)
+        ? this.withRows(campaignId, run).netrunners?.find((r) => r.combatant?.id === combatantId) : undefined;
+      if (enemy) state.netrun_state = this.runnerTurn(campaignId, state, this.withRows(campaignId, run!), enemy.id, rng);
+      return true;
+    }, rng);
+    return result!;
+  }
+
   /** One write of the world state, with or without a run. `step` changes `state` and says whether it did; nothing changed is not checked. */
   private async changeWorld(campaignId: string, step: (state: WorldState) => boolean, rng?: RngFn): Promise<void> {
     let left: NetrunState | undefined;
@@ -2620,9 +2673,11 @@ ${table}`;
         };
         const inRun = stored.netrun_state?.active === true;
         const state = inRun ? { ...stored, netrun_state: this.getNetrun(stored) } : { ...stored };
+        const fresh = this.combatService.settleDying(campaignId, state); // #531
         const kept = this.keepDefenses(campaignId, state);
         const changed = step(state);
-        if (!this.settleDefenses(campaignId, state, rng) && !changed && !kept) return written(stored);
+        const flat = this.flatline(campaignId, state);
+        if (!this.settleDefenses(campaignId, state, rng) && !changed && !kept && !fresh && !flat) return written(stored);
         if (inRun && !state.netrun_state?.active) left = state.netrun_state;
         return written(this.validateAndWrite(state));
       })(),
@@ -2941,7 +2996,7 @@ ${table}`;
   private field(campaignId: string, state: WorldState, entry: DefenseState): DefenseState {
     const row = !entry.combatant && !entry.destroyed && !entry.off && state.character ? this.catalogDefense(entry.name) : undefined;
     const max = row && readDefenseRow(row).hp;
-    const fight = () => this.encounters.getActive(campaignId) ?? this.encounters.start(campaignId, state.character?.name).encounter;
+    const fight = () => this.combatService.startFight(campaignId, state).encounter;
     const catches = this.catches(entry);
     if (row && catches) fight(); // it has no row of its own, but whom it attacks has
     if (!max || entry.hp === 0 || catches || entry.kind === 'environmental') return entry;
@@ -3097,10 +3152,15 @@ ${table}`;
     return this.arms(fielded).some((a) => a.usable) ? { ...fielded, ready: by, said: 'Its attack is due, with your own Skills' } : fielded;
   }
 
-  /** #557: refuses what the player does as the character while the GM plays them. */
-  assertByPlayer(campaignId: string): void {
-    this.combatService.assertPlayerControls(this.campaignManager.getCampaignCharacterId(campaignId));
-    this.combatService.assertPlayerAwake(campaignId); // also without a character row (#526)
+  /** `assertByPlayer` for a route. */
+  checkByPlayer(campaignId: string): Promise<void> {
+    return this.combatService.checkByPlayer(campaignId);
+  }
+
+  /** #557, #531: refuses what the player does as the character while the GM plays them, and for somebody dead or Unconscious. */
+  private assertByPlayer(campaignId: string, state: WorldState): void {
+    this.combatService.assertPlayerControls(this.campaignManager.getCampaignCharacterId(campaignId), state);
+    this.combatService.assertPlayerAwake(campaignId, state); // also without a character row (#526)
   }
 
   /** #582: makes the attack that is due, whoever ordered it. It costs no Action: the order did. */
@@ -3114,7 +3174,7 @@ ${table}`;
       const controller = controllerOf(entry, state.netrun_state);
       const problem = defenseProblem(entry, controller);
       if (problem) throw new ConflictError(problem);
-      if (controller === 'runner' || controller === 'agent') this.assertByPlayer(campaignId); // #557
+      if (controller === 'runner' || controller === 'agent') this.assertByPlayer(campaignId, state); // #557
       if (entry.ready !== controller) throw new ConflictError(DEFENSE_ERRORS.NOT_READY);
       const struck = this.strike(campaignId, state, { ...entry, ...(controller === 'demon' || controller === 'nobody' ? { acted: this.roundKey(campaignId, state.netrun_state?.turn_number ?? 0) } : {}) }, input, rng);
       result = struck.result;
@@ -3564,11 +3624,11 @@ ${table}`;
 
   /** With a NET Action a Jack Out is always safe, whatever is on the runner's heels (Core PDF p.199). Only a Kraken's hit prevents it for a while (p.208). */
   async jackOutSafe(campaignId: string): Promise<NetrunState> {
-    return this.change(campaignId, (netrun) => {
+    return this.change(campaignId, (netrun, state) => {
       this.assertTurn(campaignId);
       if (isLocked(netrun)) throw new ConflictError(NETRUN_ERRORS.LOCKED_IN);
       return {
-        ...netrun, ...this.spend(campaignId, netrun), ...this.ended(campaignId),
+        ...netrun, ...this.spend(campaignId, state, netrun), ...this.ended(campaignId),
         encounter_log: [...netrun.encounter_log, 'Safely jacked out (1 NET Action).', ...stillBurning(netrun)],
       };
     }, 'safe');
@@ -3592,8 +3652,9 @@ ${table}`;
         return this.startRound(campaignId, state, this.shock(campaignId, state, ended, { ended: player, first: false }, rng) ?? ended, rng);
       }
       this.assertTurn(campaignId);
-      return this.db.getDatabase().transaction(() =>
-        this.throughTurn(campaignId, state, netrun, () => this.encounters.endTurnIfActive(campaignId, turn.playerId), rng).netrun)();
+      state.netrun_state = netrun;
+      this.turnStep(campaignId, state, () => this.encounters.endTurnIfActive(campaignId, turn.playerId), rng);
+      return state.netrun_state;
     });
   }
 
@@ -3603,7 +3664,7 @@ ${table}`;
    */
   private takeOwnMeatAction(campaignId: string, state: WorldState): Pick<WorldState, 'meat_turn_key'> {
     this.assertTurn(campaignId);
-    this.combatService.assertPlayerAwake(campaignId);
+    this.combatService.assertPlayerAwake(campaignId, state);
     const run = state.netrun_state;
     const key = this.turnPoint(campaignId)?.key;
     if (run?.active) this.assertMeatAction(run);
@@ -3824,7 +3885,7 @@ ${table}`;
     const netrun = await this.change(campaignId, (run, state) => {
       const problem = abilityProblem(run, ability, (f) => this.floorDvOf(run, f));
       if (problem) throw new ConflictError(problem);
-      const spent = { ...run, ...this.spend(campaignId, run) };
+      const spent = { ...run, ...this.spend(campaignId, state, run) };
       const roll = this.check(campaignId, run, state, ability, rng);
       const { success, log, change } = this.abilityEffect(spent, ability, roll.total);
       result = { success, log, roll };
@@ -3897,7 +3958,7 @@ ${table}`;
       const what = plain ? `You operate ${device ?? 'the Control Node'} on floor ${level}` : this.orderDefense(campaignId, run, state, floor, device, order, rng);
       return {
         ...run,
-        ...this.spend(campaignId, run),
+        ...this.spend(campaignId, state, run),
         floors: run.floors.map((f, i) => (i === at ? { ...f, operated: true as const } : f)),
         nodes_used: [...(run.nodes_used ?? []), `${run.architecture_name ?? ''}/${level}`].slice(-20),
         encounter_log: [...run.encounter_log, `CONTROL: ${what}`],
@@ -3953,7 +4014,7 @@ ${table}`;
       if (problem) throw new ConflictError(problem);
       const virus = run.virus!;
       const now = Math.max(1, Math.min(run.net_actions_remaining, virus.cost - virus.spent, netActions ?? Infinity));
-      const spent = { ...run, ...this.spend(campaignId, run, now) };
+      const spent = { ...run, ...this.spend(campaignId, state, run, now) };
       const paid = virus.spent + now;
       if (paid < virus.cost) {
         result = { log: `VIRUS: ${paid} of ${virus.cost} NET Actions done` };
@@ -4063,7 +4124,7 @@ ${table}`;
   async resolveInterfaceCheck(campaignId: string, playerRoll: number, dv: number): Promise<{ success: boolean; log: string }> {
     const success = checkAgainstDV(playerRoll, dv);
     const log = `INTERFACE: Player ${playerRoll} vs DV ${dv} — ${success ? 'SUCCESS' : 'FAILED'}`;
-    await this.change(campaignId, (run) => ({ ...run, ...this.spend(campaignId, run), encounter_log: [...run.encounter_log, log] }));
+    await this.change(campaignId, (run, state) => ({ ...run, ...this.spend(campaignId, state, run), encounter_log: [...run.encounter_log, log] }));
     return { success, log };
   }
 

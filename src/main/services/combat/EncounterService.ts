@@ -16,6 +16,7 @@
  * campaign inside that transaction and bumps `turn_version` in the same statement. `rng` is always a method parameter
  * (default CSPRNG), never request data or module state.
  */
+import { DYING_ERRORS } from '../../../shared/combat/dying.js';
 import { spendLuck } from '../rolls/luckPool.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
 import { randomUUID } from 'crypto';
@@ -300,6 +301,9 @@ function toView(row: CombatantRow): CombatantView {
   const grapple = grappleOf(grapples, row.id);
   const round = isIntIn(row.round, 1, Number.MAX_SAFE_INTEGER) ? row.round : null;
   const unconscious = isOut(conditions, round);
+  const hp = readHp(row);
+  // #531: the player's HP and BODY are in the world state, which clears the flag (`CombatService.settleDying`)
+  const dying = row.kind === 'player' || (hp?.current === 0 && stats.BODY !== undefined);
   const [prone, held] = [conditions.prone === true, grapple?.role === 'defender'];
   return {
     id: row.id,
@@ -307,7 +311,7 @@ function toView(row: CombatantRow): CombatantView {
     name: row.name,
     npc_id: typeof row.npc_id === 'string' ? row.npc_id : null,
     sort: row.sort,
-    hp: readHp(row),
+    hp,
     armor: readArmor(row.armor),
     stats,
     skills: cleanCombatantSkills(parseJsonObject(row.skills)),
@@ -330,6 +334,8 @@ function toView(row: CombatantRow): CombatantView {
     prone,
     burning: conditions.burning ?? null,
     unconscious,
+    dead: conditions.dead === true,
+    death_save_due: dying && round !== null && row.defeated !== 1 && conditions.save_due === round,
     can_move: !held && !prone && !unconscious,
   };
 }
@@ -585,6 +591,7 @@ export class EncounterService {
     const row = this.requireCombatantRow(campaignId, id);
     const ambush = this.ambushOf(row.encounter_id);
     if (ambush) this.writeAmbush(row.encounter_id, { ...ambush, killed: [...ambush.killed, id] });
+    this.writeConditions(row, { dead: true }); // #531
     this.db.prepare('UPDATE encounter_combatants SET defeated = 1 WHERE id = ? AND encounter_id = ?').run(row.id, row.encounter_id);
     this.afterDefeatChange(campaignId, row, true);
   }
@@ -760,6 +767,7 @@ export class EncounterService {
       const row = this.requireCombatantRow(campaignId, id);
       if (row.kind === 'player') {
         if (Object.keys(input).some((k) => k !== 'defeated')) throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
+        if (input.defeated === false && readConditions(row.conditions).dead) throw new ConflictError(DYING_ERRORS.FINAL); // #531
         this.db.prepare("UPDATE encounter_combatants SET defeated = ? WHERE id = ? AND encounter_id = ? AND kind = 'player'")
           .run(input.defeated ? 1 : 0, row.id, row.encounter_id);
         this.afterDefeatChange(campaignId, row, input.defeated);
@@ -800,6 +808,7 @@ export class EncounterService {
       if (input.defeated !== undefined) { set.push('defeated = ?'); values.push(input.defeated ? 1 : 0); }
       this.db.prepare(`UPDATE encounter_combatants SET ${set.join(', ')} WHERE id = ? AND encounter_id = ? AND kind = 'npc'`)
         .run(...values, row.id, row.encounter_id);
+      if (input.defeated === false) this.writeConditions(row, { dead: undefined }); // #531: the tracker's word
       this.afterDefeatChange(campaignId, row, input.defeated);
       return row.encounter_id;
     })();
@@ -989,7 +998,57 @@ export class EncounterService {
   // ── #526 Grapples, Prone, Unconscious ────────────────────────────────────
 
   private assertAwake(row: CombatantRow): void {
-    if (toView(row).unconscious) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
+    const { unconscious, death_save_due: due } = toView(row);
+    if (due) throw new ConflictError(DYING_ERRORS.DUE); // #531
+    if (unconscious) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
+  }
+
+  // ── #531 Death Saves and death ───────────────────────────────────────────
+
+  /** This Turn begins at 0 HP: a Death Save comes first. `due: false` takes that back. Synchronous, inside the caller's transaction. */
+  setSaveDue(campaignId: string, id: string, due: boolean): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    this.writeConditions(row, { save_due: due ? this.requireTurnState(campaignId).round ?? undefined : undefined });
+  }
+
+  /**
+   * Whether the Turn of this combatant passes over them: Unconscious, without a Death Save to roll, while somebody else in the queue can
+   * act. With nobody awake the Turns go on as they are, so that the minute can end.
+   */
+  passesOver(campaignId: string, id: string): boolean {
+    const state = this.turnState(campaignId);
+    if (state === null || state.active !== id) return false;
+    const views = this.views(state);
+    const me = views.find((v) => v.id === id);
+    if (!me?.unconscious || me.death_save_due) return false;
+    const others = eligibleIds(views, id);
+    return views.some((v) => others.has(v.id) && !v.unconscious);
+  }
+
+  /**
+   * Dead: a Death Save failed. They are defeated for everybody, but a Turn that is going on ends with End Turn, so that it can still be
+   * undone (#789). Synchronous, inside the caller's transaction.
+   */
+  die(campaignId: string, id: string): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    this.writeConditions(row, { dead: true, save_due: undefined });
+    this.db.prepare('UPDATE encounter_combatants SET defeated = 1 WHERE id = ? AND encounter_id = ?').run(row.id, row.encounter_id);
+    this.afterDefeatChange(campaignId, row, true, true);
+  }
+
+  /** #531: a Death Save was rolled; an NPC's running penalty is on the row. */
+  saved(campaignId: string, id: string, penalty: number | null): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    this.writeConditions(row, { save_due: undefined });
+    if (penalty !== null) this.db.prepare("UPDATE encounter_combatants SET death_save_penalty = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(penalty, row.id, row.encounter_id);
+  }
+
+  /** The player's row of somebody who is not dead after all (a restored snapshot). */
+  comeBack(campaignId: string, id: string): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    this.writeConditions(row, { dead: undefined });
+    this.db.prepare('UPDATE encounter_combatants SET defeated = 0 WHERE id = ? AND encounter_id = ?').run(row.id, row.encounter_id);
+    this.afterDefeatChange(campaignId, row, false);
   }
 
   /** Uses the whole Action of the row in this Round; before Initiative nobody counts. Inside the caller's transaction, before what it is used for. */
@@ -1248,6 +1307,7 @@ export class EncounterService {
       if (liveActive(state, views) !== expected.activeId || state.version !== expected.version) {
         throw new ConflictError(TURN_ERRORS.TURN_CHANGED);
       }
+      this.assertSaved(views, expected.activeId);
       if (!this.advance(state, views)) throw new ConflictError(TURN_ERRORS.NO_ELIGIBLE_COMBATANT);
     })();
     return this.getActive(campaignId) as EncounterView;
@@ -1277,9 +1337,15 @@ export class EncounterService {
       if (state === null || state.round === null) return false;
       const views = this.views(state);
       if (liveActive(state, views) !== combatantId) return false;
+      this.assertSaved(views, combatantId);
       return this.advance(state, views);
     })();
     return advanced ? this.getActive(campaignId) : null;
+  }
+
+  /** #531: a Turn does not end before the Death Save it began with. */
+  private assertSaved(views: readonly CombatantView[], id: string | null): void {
+    if (views.some((v) => v.id === id && v.death_save_due)) throw new ConflictError(DYING_ERRORS.DUE);
   }
 
   /** 409 TURN_LIMIT when `turn_version` cannot grow (S7). */
@@ -1333,8 +1399,8 @@ export class EncounterService {
     if (next.id !== null) this.writeTurn(state, next.id, state.round);
   }
 
-  /** After a `defeated` PATCH: 0 -> 1 on the active row moves the turn on; 1 -> 0 (revive) runs `ensureActive`. */
-  private afterDefeatChange(campaignId: string, row: CombatantRow, defeated: boolean | undefined): void {
+  /** After a `defeated` PATCH: 0 -> 1 on the active row moves the turn on, unless the row `stays` active (#531); 1 -> 0 (revive) runs `ensureActive`. */
+  private afterDefeatChange(campaignId: string, row: CombatantRow, defeated: boolean | undefined, stays = false): void {
     if (defeated === undefined || defeated === (row.defeated === 1)) return;
     const state = this.requireTurnState(campaignId);
     if (defeated) {
@@ -1342,7 +1408,7 @@ export class EncounterService {
       this.endGrapplesOf(state, row.id, true);
       const ambush = this.ambushOf(state.id);
       if (ambush?.held.includes(row.id)) this.writeAmbush(state.id, withoutHeld(ambush, row.id));
-      this.moveActiveFrom(state, row.id);
+      if (!stays) this.moveActiveFrom(state, row.id);
     } else {
       this.dropCorpseOf(state, row.id); // #526: whoever is back is nobody's corpse
       const ambush = this.ambushOf(state.id);

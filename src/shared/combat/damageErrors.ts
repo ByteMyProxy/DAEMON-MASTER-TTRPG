@@ -1,6 +1,7 @@
 // #472: the fixed refusal texts of the player HP routes (`/damage`, `/heal`). The one copy: the
 // routes throw them, and GM chat shows a route refusal only when its text is one of these values.
 import { ENCOUNTER_ERRORS } from './combatants.js';
+import { DYING_ERRORS } from './dying.js';
 
 export const DAMAGE_ROUTE_ERRORS = {
   AMOUNT: 'amount must be an integer between 0 and 1000',
@@ -11,6 +12,8 @@ export const DAMAGE_ROUTE_ERRORS = {
   NO_SHIELD: 'No shield equipped',
   /** #526 */
   HUMAN_SHIELD: 'The hit is for the person held as a Human Shield: enter it on their row',
+  /** #531 */
+  DEAD: DYING_ERRORS.DEAD,
   /** #787 */
   ENEMY_TURN: 'The app rolls the attacks of this enemy itself, so this damage is not applied',
   SOURCE: 'source must be gm',

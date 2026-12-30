@@ -2,6 +2,7 @@
  * Pure CombatPage helpers (no React), so the page logic is testable without a component harness.
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
+import type { DeathSaveResult } from '@shared/types/combat';
 import { FACEDOWN_LIMITS } from '@shared/combat/facedown';
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
 import { NPC_SHIELD_HP } from '@shared/combat/shield';
@@ -723,3 +724,7 @@ export function rollInitiativeBlocker(
   if (unrolled.some((r) => r.refMissing)) return 'REF needed: give every combatant a REF first';
   return null;
 }
+
+/** #531 */
+export const deathSaveText = (r: DeathSaveResult): string => (
+  `${r.name ? `${r.name.slice(0, 100)}, ` : ''}Death Save: rolled ${r.roll}, must roll under ${r.target} — ${r.survived ? 'SURVIVED' : r.name ? 'DEAD' : 'FAILED: dead'}`);

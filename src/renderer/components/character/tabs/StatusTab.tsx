@@ -8,6 +8,7 @@ import { useBalance, useInventoryRows, useInventoryVersion } from '@/lib/useInve
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ReputationEvent } from '@shared/types/reputation';
 import { isSuffered } from '@shared/combat/injuries';
+import { DEATH_TEXT, deathOf } from '@shared/combat/dying';
 import { deathSavePenalty } from '@shared/combat/rules';
 import { inventoryBodyEffects } from '@shared/data/bodyEffects';
 import { eventText } from '@shared/rules/reputation';
@@ -34,7 +35,9 @@ interface StatusTabProps {
 const ID_TEXT = 'text-[10px] tracking-[0.14em] uppercase text-[#2a4a5a]';
 
 export function StatusTab({ character, characterId, campaignId, onSheetSaved }: StatusTabProps) {
-  const gameDate = useCampaignCharacter(campaignId)?.gameDate ?? null; // #618
+  const played = useCampaignCharacter(campaignId);
+  const gameDate = played?.gameDate ?? null; // #618
+  const death = deathOf(played?.character); // #531
   const balance = useBalance(characterId);
   const openWindow = useWindowManagerStore((s) => s.openWindow);
   const injuries = character.critical_injuries;
@@ -66,6 +69,8 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
         <SectionLabel label="Wound State" />
         <div className="px-3 py-2">
           {character.hp ? <WoundTracker hp={character.hp} showHp painless={painless} /> : <p className={ID_TEXT}>No HP data</p>}
+          {death && <p className="pt-1 text-sm font-semibold text-danger" role="status">Dead. {DEATH_TEXT[death]}</p>}
+          {!death && played?.character?.unconscious && <p className="pt-1 text-sm text-[#ffb627]" role="status">Unconscious for a minute</p>}
         </div>
       </ScanPanel>
 

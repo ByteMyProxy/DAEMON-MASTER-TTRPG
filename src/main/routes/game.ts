@@ -302,8 +302,8 @@ const WEAPON_DAMAGE_FORMAT_ERROR = 'weapon_damage must be in format XdY (e.g., "
 const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms';
 
 /** #557: while the GM plays the campaign's character (extreme cyberpsychosis), the player does not act as them. */
-function assertByPlayer(svc: ServiceRequest['services'], campaignId: string): void {
-  svc.netrunningService.assertByPlayer(campaignId);
+function checkByPlayer(svc: ServiceRequest['services'], campaignId: string): Promise<void> {
+  return svc.combatService.checkByPlayer(campaignId);
 }
 
 /** A short name that is only looked up, never shown back. */
@@ -388,6 +388,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, interpose: validateOptionalBoolean(interpose, 'interpose'), modifiers, weaponInventoryId, arrowId, luck, cyberarm: npcCyberarm,
     });
     const result = await rowAction(svc, validCampaignId, attackerId, attack, false, true);
+    await afterSilentKill(svc, validCampaignId, result);
     if (luck > 0) await mirrorSheet(svc, validCampaignId);
 
     res.json(result);
@@ -457,8 +458,13 @@ router.post('/area-attack', async (req: Request, res: Response, next: NextFuncti
 async function rowAction<T>(svc: ServiceRequest['services'], campaignId: string, id: string, act: () => Promise<T>, free = false, attack = false): Promise<T> {
   const byPlayer = svc.encounterService.getActive(campaignId)?.combatants.some((c) => c.kind === 'player' && c.id === id);
   if (!byPlayer) return act();
-  assertByPlayer(svc, campaignId);
+  await checkByPlayer(svc, campaignId);
   return free ? act() : svc.netrunningService.meatAction(campaignId, act, undefined, attack ? () => svc.encounterService.attackGoesOn(campaignId) : undefined);
+}
+
+/** #531: a silent weapon killed somebody (#528). When it was the character, their run ends with them; this write sees to it. */
+async function afterSilentKill(svc: ServiceRequest['services'], campaignId: string, result: { death_save_failed?: boolean }): Promise<void> {
+  if (result.death_save_failed) await svc.netrunningService.withTurn(campaignId, () => undefined);
 }
 
 // #526 (Core PDF p.128, p.177): a Grab, an opposed check that holds somebody, takes what they hold, or breaks a Grapple. The server rolls both.
@@ -500,6 +506,7 @@ router.post('/special-move', async (req: Request, res: Response, next: NextFunct
     const modifiers = parseModifiers(body, svc);
     const act = () => svc.combatService.specialMove(campaignId, { attackerId, targetId, move, head, moved: body.moved as boolean | undefined, interpose, modifiers, luck });
     const result = await rowAction(svc, campaignId, attackerId, act, SPECIAL_MOVES[move].kind === 'combo', isStrike(move));
+    await afterSilentKill(svc, campaignId, result.strike ?? {});
     if (luck > 0) await mirrorSheet(svc, campaignId);
     res.json(result);
   } catch (error) { next(error); }
@@ -879,7 +886,7 @@ router.post('/treat-injury', async (req: Request, res: Response, next: NextFunct
       throw new ValidationError("actor_tech is required for a Treatment (it cannot be self-performed)");
     }
 
-    if (validTech === undefined) svc.combatService.assertPlayerAwake(validCampaignId); // #526
+    if (validTech === undefined) await svc.combatService.checkPlayerAwake(validCampaignId); // #526
     const result = await svc.combatService.treatInjury(validCampaignId, {
       injuryName: validInjuryName,
       bodyPart: validBodyPart,
@@ -1012,7 +1019,7 @@ router.post('/night-market', async (req: Request, res: Response, next: NextFunct
     const { campaign_id, message_id, by, id } = req.body as { campaign_id: string; message_id: string; by: WayIn; id?: string };
     const campaignId = validateCampaignId(campaign_id);
     const svc = (req as ServiceRequest).services;
-    assertByPlayer(svc, campaignId);
+    await checkByPlayer(svc, campaignId);
     res.status(201).json({ market: await svc.nightMarketService.enter(campaignId, validateUuidField(message_id, 'message_id'), { by, id }) });
   } catch (error) {
     next(error);
@@ -1026,7 +1033,7 @@ router.post('/night-market/:campaignId/trade', async (req: Request, res: Respons
     const offer = readTradeOffer(req.body);
     if (!offer) throw new ValidationError(BARTER_ERRORS.INVALID);
     const svc = (req as ServiceRequest).services;
-    assertByPlayer(svc, campaignId);
+    await checkByPlayer(svc, campaignId);
     res.json(await svc.barterService.offer(campaignId, offer));
   } catch (error) {
     next(error);
@@ -1038,7 +1045,7 @@ router.post('/night-market/:campaignId/trade/:tradeId/take', async (req: Request
   try {
     const campaignId = validateCampaignId(req.params.campaignId);
     const svc = (req as ServiceRequest).services;
-    assertByPlayer(svc, campaignId);
+    await checkByPlayer(svc, campaignId);
     res.json(await svc.barterService.take(campaignId, validateUuidField(req.params.tradeId, 'tradeId')));
   } catch (error) {
     next(error);
@@ -1107,7 +1114,7 @@ router.post('/harvest', async (req: Request, res: Response, next: NextFunction) 
 });
 
 // 5c. POST /stabilize - TECH + First Aid or Paramedic + 1d10 vs the Wound State DV. `combatant_id` (#786): who in the fight does it,
-// their Action; an NPC with `actor_tech`, the character without.
+// their Action. The numbers stored for them count (#531); `actor_tech` and `skill_level` are what the GM says where nothing is stored.
 router.post('/stabilize', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
@@ -1115,15 +1122,16 @@ router.post('/stabilize', async (req: Request, res: Response, next: NextFunction
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validSkill: StabilizeSkill = validateOneOf(skill, STABILIZE_SKILLS, 'skill must be "First Aid" or "Paramedic"');
-    const validLevel = validateLevel(skill_level, 'skill_level');
+    const validLevel = skill_level === undefined ? undefined : validateLevel(skill_level, 'skill_level');
     const validTech = validateOptionalTech(actor_tech, combatant_id === undefined ? 10 : 20);
     const playerId = svc.encounterService.getActive(validCampaignId)?.combatants.find((c) => c.kind === 'player')?.id;
     // Nobody named and no TECH: the character, whose Action it is in a fight too
     const combatantId = combatant_id !== undefined ? validateUuidField(combatant_id, 'combatant_id') : validTech === undefined ? playerId : undefined;
 
-    if (validTech === undefined) svc.combatService.assertPlayerAwake(validCampaignId); // #526
     const own = combatantId === undefined ? validTech === undefined : combatantId === playerId; // in a run too it is the Meat Action of the Turn
-    if (combatantId !== undefined && own !== (validTech === undefined)) throw new ValidationError(own ? AID_ERRORS.OWN_TECH : AID_ERRORS.THEIR_TECH);
+    if (own && validTech !== undefined) throw new ValidationError(AID_ERRORS.OWN_TECH);
+    if (own) await svc.combatService.checkPlayerAwake(validCampaignId); // #526
+    if (combatantId === undefined && !own) validateLevel(skill_level, 'skill_level'); // somebody nothing is stored about
     const aid = () => svc.combatService.stabilize(validCampaignId, { skill: validSkill, skillLevel: validLevel, actorTech: validTech, combatantId });
     res.json(await (own ? svc.netrunningService.meatAction(validCampaignId, aid) : aid()));
   } catch (error) {
@@ -1146,7 +1154,7 @@ router.post('/repair', async (req: Request, res: Response, next: NextFunction) =
     const helper = actor_tech === undefined ? undefined : {
       tech: validateIntIn(actor_tech, 1, 20, REPAIR_ERRORS.HELPER), level: validateIntIn(skill_level, 0, 10, REPAIR_ERRORS.HELPER),
     };
-    if (!helper) assertByPlayer(svc, validCampaignId);
+    if (!helper) await checkByPlayer(svc, validCampaignId);
     const luck = parseLuck(req.body);
     if (helper && luck > 0) throw new ValidationError(REPAIR_ERRORS.HELPER_LUCK);
     const terms = parseModifiers(req.body as Record<string, unknown>, svc);
@@ -1176,7 +1184,7 @@ router.post('/clear-jam', async (req: Request, res: Response, next: NextFunction
     const { campaign_id, inventory_id } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
     const validInventoryId = validateInventoryId(inventory_id);
-    assertByPlayer(svc, validCampaignId);
+    await checkByPlayer(svc, validCampaignId);
     res.json(await svc.netrunningService.meatAction(validCampaignId, () => svc.combatService.clearJam(validCampaignId, validInventoryId), (r) => r.was_jammed));
   } catch (error) {
     next(error);
@@ -1188,24 +1196,30 @@ router.post('/speedware', async (req: Request, res: Response, next: NextFunction
   try {
     const svc = (req as ServiceRequest).services;
     const campaignId = validateCampaignId((req.body as Record<string, unknown>).campaign_id);
-    assertByPlayer(svc, campaignId);
+    await checkByPlayer(svc, campaignId);
     res.json(await svc.netrunningService.activateSpeedware(campaignId));
   } catch (error) {
     next(error);
   }
 });
 
-// 7. POST /death-save - Death save
+// 7. POST /death-save - A Death Save (#531): of the character, or of an NPC in the fight (`combatant_id`, by its own BODY)
 router.post('/death-save', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const svc = (req as ServiceRequest).services;
-    const { campaign_id } = req.body as Record<string, unknown>;
+    const { campaign_id, combatant_id } = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(campaign_id);
+    const combatantId = combatant_id === undefined ? undefined : validateUuidField(combatant_id, 'combatant_id');
+    res.json(await (req as ServiceRequest).services.netrunningService.deathSave(campaignId, combatantId));
+  } catch (error) {
+    next(error);
+  }
+});
 
-    const validCampaignId = validateCampaignId(campaign_id);
-
-    const result = await svc.combatService.deathSave(validCampaignId);
-
-    res.json(result);
+// 7b. POST /wake - A minute has passed outside a fight: the character is no longer Unconscious (#531)
+router.post('/wake', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await (req as ServiceRequest).services.combatService.wake(validateCampaignId((req.body as Record<string, unknown>).campaign_id));
+    res.json({ unconscious: false });
   } catch (error) {
     next(error);
   }

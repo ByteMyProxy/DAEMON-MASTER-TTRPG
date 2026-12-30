@@ -355,6 +355,7 @@ export class CampaignManager {
         wsPath,
         (state) => {
           state.character = character;
+          for (const key of ['dead', 'unconscious'] as const) delete state.character[key]; // #531: only what happens in play sets them
           dropCharacterState(state);
           this.freshRow(campaignId, state);
           return state;

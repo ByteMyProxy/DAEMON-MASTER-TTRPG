@@ -713,7 +713,7 @@ describe('during a run', () => {
     const order = { combatantId: d.combatant_id!, targetId: guard, weapon: GUN, dv: 13, dodge: false, location: 'body' as const };
     const played = vi.spyOn(service, 'assertByPlayer').mockImplementationOnce(() => { throw new ConflictError(CONTROL_ERRORS.GM); }); // #557
     await refused(service.defenseAttack(id, order, seq()), CONTROL_ERRORS.GM);
-    expect(played).toHaveBeenCalledWith(id);
+    expect(played).toHaveBeenCalledWith(id, expect.anything());
     const { result, state } = await service.defenseAttack(id, order, seq(9, 3, 4));
     expect(result).toMatchObject({ attack: { stat: 7, skill: 0, rollResult: 16, hit: true }, hp_after: 13 });
     expect(state!.net_actions_remaining).toBe(left);

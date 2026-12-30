@@ -259,15 +259,15 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
   const stabDv = status ? stabilizeDvFor(status.hp.current, status.hp.max) : null;
 
   const handleStabilize = async () => {
-    const level = parseIntIn(stabLevel, 0, 10);
-    if (level === null) { setStabError(`${stabSkill} level must be 0–10`); return; }
     const tech = stabTech.trim() === '' ? null : parseIntIn(stabTech, 1, 10);
+    const level = parseIntIn(stabLevel, 0, 10);
+    if (tech !== null && level === null) { setStabError(`${stabSkill} level must be 0–10`); return; }
     if ((fight || stabTech.trim() !== '') && tech === null) { setStabError('TECH must be 1–10'); return; }
     setStabError(null);
     setStabLoading(true);
     try {
-      const body: Record<string, unknown> = { campaign_id: campaignId, skill: stabSkill, skill_level: level };
-      if (tech !== null) body.actor_tech = tech;
+      const body: Record<string, unknown> = { campaign_id: campaignId, skill: stabSkill }; // the server knows the character's own numbers
+      if (tech !== null) Object.assign(body, { actor_tech: tech, skill_level: level });
       const result = await apiClient.post<StabilizeResult>('/api/game/stabilize', body);
       setStabResult(result);
       setLastResult(
@@ -482,7 +482,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                 <>
                   <p className="text-xs text-muted-foreground">
                     {status ? woundLabel(status.hp.current, status.hp.max) : ''}: TECH + {stabSkill} + 1d10 must beat DV {stabDv}.{' '}
-                    {fight ? 'For somebody who is not on the board; whoever is has the First aid card.' : 'You can stabilize yourself.'}
+                    {fight ? 'For somebody who is not on the board; whoever is has the First aid card.' : 'You can stabilize yourself, by your sheet: leave both numbers blank.'}
                   </p>
                   <div className="grid grid-cols-3 gap-2">
                     <Select value={stabSkill} onValueChange={(v) => setStabSkill(v as StabilizeSkill)}>
@@ -496,7 +496,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                     <Input
                       value={stabLevel}
                       onChange={(e) => setStabLevel(e.target.value)}
-                      placeholder="Skill level (0-10)"
+                      placeholder={fight ? 'Skill level (0-10)' : 'Skill level (blank = yours)'}
                       aria-label="Stabilization skill level"
                     />
                     <Input

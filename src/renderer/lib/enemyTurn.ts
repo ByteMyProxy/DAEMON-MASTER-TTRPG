@@ -21,15 +21,15 @@ import type { DefenseView } from '@shared/types/netrun';
 /** One Turn of one combatant: a change of it is a new Turn. '' before Initiative and while nobody can act. */
 export const turnKey = (view: EncounterView | null): string => (view && view.round !== null && view.active_combatant_id !== null ? `${view.id}/${view.round}/${view.active_combatant_id}` : '');
 
-/** The NPC whose Turn it is. A Defense attacks by its own rules, so it is none. */
+/** The NPC whose Turn it is, also when they died in it (#531). A Defense attacks by its own rules, so it is none. */
 export function activeEnemy(view: EncounterView | null): CombatantView | undefined {
   if (!view || view.round === null) return undefined;
-  return view.combatants.find((c) => c.id === view.active_combatant_id && c.kind === 'npc' && !c.defeated && c.defense_spot == null);
+  return view.combatants.find((c) => c.id === view.active_combatant_id && c.kind === 'npc' && (!c.defeated || c.dead) && c.defense_spot == null);
 }
 
-/** Whether the GM can still play this Turn from its beginning. */
+/** Whether the GM can still play this Turn from its beginning. A Death Save that is due comes first (#531). */
 export const canBegin = (view: EncounterView, enemy: CombatantView): boolean => (
-  !view.enemy_turn && !view.blast && !enemy.unconscious && actionNow(enemy.turn_action, view.round) === null);
+  !view.enemy_turn && !view.blast && !enemy.dead && (enemy.death_save_due === true || (!enemy.unconscious && actionNow(enemy.turn_action, view.round) === null)));
 
 /** An attack that waits for its target holds everything else back, whoever's Turn the window thinks it is. */
 export const isWaiting = (view: EncounterView | null): boolean => view?.enemy_turn?.step === 'reaction';

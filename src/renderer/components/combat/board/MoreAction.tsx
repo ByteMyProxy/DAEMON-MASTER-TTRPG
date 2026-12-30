@@ -168,14 +168,17 @@ function FirstAidAction({ campaignId, status, sheet, actor, card, out, used, bus
   const [chosen, setChosen] = useState<StabilizeSkill | ''>('');
   const skill = chosen || ((levelOf('Paramedic') ?? 0) > (levelOf('First Aid') ?? 0) ? 'Paramedic' : 'First Aid');
   const [typed, setTyped] = useState<{ tech?: string; level?: string }>({});
-  const level = typed.level ?? String(levelOf(skill) ?? 0);
-  const tech = typed.tech ?? String(actor.stats.TECH ?? '');
+  // #531: what is stored counts on the server; only what nobody entered is asked for
+  const known = own || levelOf(skill) !== undefined;
+  const level = known ? String(levelOf(skill) ?? 0) : typed.level ?? '0';
+  const askTech = !own && actor.stats.TECH === undefined;
+  const tech = typed.tech ?? '';
   const dv = status ? stabilizeDvFor(status.hp.current, status.hp.max) : null;
   const inRange = (text: string, min: number, max: number) => /^\d{1,2}$/.test(text.trim()) && Number(text) >= min && Number(text) <= max;
-  const why = firstOf(out, dv === null && (sentence(card?.problem) || 'Nobody to stabilize.'), !inRange(level, 0, 10) && `The level of ${skill} is 0 to 10.`, !own && !inRange(tech, 1, 20) && 'Their TECH is not known: type it, 1 to 20.', used);
+  const why = firstOf(out, dv === null && (sentence(card?.problem) || 'Nobody to stabilize.'), !inRange(level, 0, 10) && `The level of ${skill} is 0 to 10.`, askTech && !inRange(tech, 1, 20) && 'Their TECH is not known: type it, 1 to 20.', used);
   const go = () => run(async () => {
     const result = await apiClient.post<StabilizeResult>('/api/game/stabilize', {
-      campaign_id: campaignId, combatant_id: actor.id, skill, skill_level: Number(level), ...(own ? {} : { actor_tech: Number(tech) }),
+      campaign_id: campaignId, combatant_id: actor.id, skill, ...(known ? {} : { skill_level: Number(level) }), ...(askTech ? { actor_tech: Number(tech) } : {}),
     });
     return { text: `${cut(actor.name)}: ${stabilizeText(skill, result)}`, result };
   });
@@ -194,8 +197,8 @@ function FirstAidAction({ campaignId, status, sheet, actor, card, out, used, bus
       <div className="grid items-end gap-3 @3xl:grid-cols-2">
         <Chips id="more-aid-label" label="Skill" columns="grid-cols-2" value={skill} onChange={(s) => { setChosen(s); setTyped({ ...typed, level: undefined }); }} chips={STABILIZE_SKILLS.map((s) => ({ value: s, label: s, sub: `level ${levelOf(s) ?? 0}` }))} />
         <div className="grid grid-cols-2 gap-3">
-          {field('more-aid-level', 'Skill level', level, (text) => setTyped({ ...typed, level: text }))}
-          {!own && field('more-aid-tech', 'TECH', tech, (text) => setTyped({ ...typed, tech: text }))}
+          {!known && field('more-aid-level', 'Skill level', level, (text) => setTyped({ ...typed, level: text }))}
+          {askTech && field('more-aid-tech', 'TECH', tech, (text) => setTyped({ ...typed, tech: text }))}
         </div>
       </div>
       <Hint>{own ? 'You can stabilize yourself.' : `${actor.name} stabilizes your character.`} {status && dv !== null ? `${woundLabel(status.hp.current, status.hp.max)}: DV ${dv}.` : ''} Wounds and other penalties come on top.</Hint>

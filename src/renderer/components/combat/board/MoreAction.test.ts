@@ -249,7 +249,7 @@ describe('first aid', () => {
     expect(text()).toContain('Has to beat DV 13');
     expect(container.querySelector('#more-aid-tech')).toBeNull();
     await go();
-    expect(api.post).toHaveBeenLastCalledWith('/api/game/stabilize', { campaign_id: CAMPAIGN, combatant_id: 'you', skill: 'Paramedic', skill_level: 5 });
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/stabilize', { campaign_id: CAMPAIGN, combatant_id: 'you', skill: 'Paramedic' });
     expect(logText()).toContain('[EXAMPLE] you: Stabilize (Paramedic): SUCCESS (roll 16 vs DV 13)');
   });
 
@@ -261,9 +261,8 @@ describe('first aid', () => {
     expect(why()).toBe('Their TECH is not known: type it, 1 to 20.');
     await type('more-aid-tech', '7');
     await go();
-    expect(api.post).toHaveBeenLastCalledWith('/api/game/stabilize', { campaign_id: CAMPAIGN, combatant_id: 'npc', skill: 'First Aid', skill_level: 2, actor_tech: 7 });
-    await type('more-aid-level', '11');
-    expect(goButton(container).disabled).toBe(true);
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/stabilize', { campaign_id: CAMPAIGN, combatant_id: 'npc', skill: 'First Aid', actor_tech: 7 });
+    expect(container.querySelector('#more-aid-level')).toBeNull(); // on their row
   });
 });
 

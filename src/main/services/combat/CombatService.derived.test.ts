@@ -192,12 +192,12 @@ describe('wound terms (#470)', () => {
     expect(rb.attack).toMatchObject({ hit: false, rollResult: 14, modifier: -4 });
     expect(rb.attack.applied_modifiers).toEqual([{ source: 'wound', label: 'Mortally Wounded', value: -4 }]);
 
+    // Before Initiative, by hand (#531)
+    expect(await service.deathSave(b.campaignId, seq([2]))).toEqual({ roll: 2, target: 6, survived: true });
     const view = await service.rollInitiative(b.campaignId, []);
     const player = view!.combatants.find(c => c.kind === 'player')!;
     expect(player.initiative_roll!.applied_modifiers).toEqual([]);
     expect(player.initiative_roll!.ref).toBe(8);
-    const save = await service.deathSave(b.campaignId, seq([2]));
-    expect(save).toEqual({ roll: 2, target: 6, survived: true });
   });
 
   it('NPC defender wound: DEX 6 + Evasion 4 + 7 - 2 = 15', async () => {
@@ -214,7 +214,7 @@ describe('wound terms (#470)', () => {
   });
 
   it('Stabilization: self-performed takes the wound term, with a treater none', async () => {
-    const id = await setup({ TECH: 5 }, [], { current: 10, max: 40 });
+    const id = await setup({ TECH: 5 }, [{ name: 'First Aid', level: 4 }], { current: 10, max: 40 });
     const self = await service.stabilize(id, { skill: 'First Aid', skillLevel: 4 }, seq([5]));
     expect(self).toMatchObject({ roll: 12, modifier: -2, wound_state: 'serious' });
     expect(self.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);

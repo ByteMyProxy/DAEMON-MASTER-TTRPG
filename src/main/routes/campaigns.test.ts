@@ -214,15 +214,14 @@ describe('Campaign API - export-character', () => {
     expect(await worldCharacter(campaignId)).toEqual(before);
   });
 
-  it('round-trip: 60 death saves, then export succeeds', async () => {
+  it('round-trip: a failed Death Save after many others, then the export is a living copy', async () => {
     const name = `Sixty Saves ${runTag}`;
-    const campaignId = await campaignWithCharacter(name, { hp: { current: 0, max: 35 } });
-    for (let i = 0; i < 60; i++) {
-      await combatService.deathSave(campaignId, always(10));
-    }
+    const campaignId = await campaignWithCharacter(name, { hp: { current: 0, max: 35 }, death_save_penalty: 50 });
+    await combatService.deathSave(campaignId, always(10));
     const res = await request(app).post(`/api/campaigns/${campaignId}/export-character`);
     expect(res.status).toBe(201);
-    expect(res.body.data).not.toHaveProperty('death_save_penalty');
+    for (const key of ['death_save_penalty', 'dead', 'unconscious']) expect(res.body.data).not.toHaveProperty(key); // #531
+    expect((await worldCharacter(campaignId))?.dead).toMatchObject({ cause: 'death_save' });
     expect(res.body.data.death_save ?? 0).toBeLessThanOrEqual(6);
   });
 

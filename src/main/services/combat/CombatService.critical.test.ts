@@ -408,9 +408,9 @@ describe('deathSave', () => {
     expect(fs.readFileSync(wsPath(id), 'utf8')).toBe(before);
   });
 
-  it('60 saves cap the running penalty at 50', async () => {
-    const id = await mortal();
-    for (let i = 0; i < 60; i++) await service.deathSave(id, seq([9]));
+  it('the running penalty stays at its cap of 50', async () => {
+    const id = await mortal({ death_save_penalty: 50 });
+    await service.deathSave(id, seq([9]));
     expect((await character(id)).death_save_penalty).toBe(50);
   });
 });

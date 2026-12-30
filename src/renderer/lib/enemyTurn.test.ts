@@ -31,6 +31,12 @@ const result = (more: object = {}): CombatResult => ({
   damage: { kind: 'attack', location: 'body', raw_damage: 15, armor_sp: 11, penetrating_damage: 4 }, ...more } as unknown as CombatResult);
 
 describe('whose Turn it is', () => {
+  it('a Death Save that is due comes first, also of somebody Unconscious; the dead keep the panel of their Turn (#531)', () => {
+    const can = (more: object) => canBegin(fight(null, [YOU, row('Ganger', more)]), row('Ganger', more));
+    expect([can({}), can({ unconscious: true }), can({ unconscious: true, death_save_due: true }), can({ defeated: true, dead: true })]).toEqual([true, false, true, false]);
+    expect(activeEnemy(fight(null, [YOU, row('Ganger', { defeated: true, dead: true })]))?.id).toBe('Ganger');
+  });
+
   it('names the NPC only, and one key per Turn', () => {
     expect(activeEnemy(fight())?.id).toBe('Ganger');
     for (const other of [fight(null, undefined, { active_combatant_id: 'V' }), fight(null, undefined, { round: null }), fight(null, [YOU, row('Ganger', { defense_spot: 'top' })]), fight(null, [YOU, row('Ganger', { defeated: true })]), null]) {

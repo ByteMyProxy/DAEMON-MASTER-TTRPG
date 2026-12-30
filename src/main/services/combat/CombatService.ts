@@ -112,6 +112,7 @@ import {
   type TreatmentOption,
   woundState,
   stabilizationDv,
+  AID_ERRORS,
   injuryEffectActive,
   clampInt,
   deathSavePenalty,
@@ -137,6 +138,7 @@ import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
+import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../../../shared/combat/dying.js';
 import { canSuffer, isSuffered, withInjuries } from '../../../shared/combat/injuries.js';
 import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
 import type { GameDataService } from '../GameDataService.js';
@@ -1539,16 +1541,111 @@ export class CombatService {
   }
 
   /** #557: a request in which the player acts as the character is refused while the GM plays them (Core PDF p.233). */
-  assertPlayerControls(characterId: string | null): void {
+  assertPlayerControls(characterId: string | null, state: WorldState): void {
     if (this.inventoryService.isGmControlled(characterId)) throw new ConflictError(CONTROL_ERRORS.GM);
     const campaignId = characterId === null ? null : this.inventoryService.campaignOf(characterId);
-    if (campaignId !== null) this.assertPlayerAwake(campaignId);
+    if (campaignId !== null) this.assertPlayerAwake(campaignId, state);
   }
 
-  /** #526: who is Unconscious in the fight does nothing, not to themselves either; nor does anybody before they have reacted to the attack that waits (#787). */
-  assertPlayerAwake(campaignId: string): void {
+  /** `assertPlayerControls` for a route, which has no world state in hand. A library character is nobody's in play. */
+  async checkPlayer(characterId: string | null): Promise<void> {
+    const campaignId = characterId === null ? null : this.inventoryService.campaignOf(characterId);
+    this.assertPlayerControls(characterId, campaignId === null ? DEFAULT_WORLD_STATE : await this.worldState(campaignId));
+  }
+
+  /** The same by the campaign, also without a character row. */
+  async checkByPlayer(campaignId: string): Promise<void> {
+    const state = await this.worldState(campaignId);
+    this.assertPlayerControls(this.campaignManager.getCampaignCharacterId(campaignId), state);
+    this.assertPlayerAwake(campaignId, state);
+  }
+
+  /** `assertPlayerAwake` for a route. */
+  async checkPlayerAwake(campaignId: string): Promise<void> {
+    this.assertPlayerAwake(campaignId, await this.worldState(campaignId));
+  }
+
+  private worldState(campaignId: string): Promise<WorldState> {
+    return readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+  }
+
+  /**
+   * #526, #531: who is dead or Unconscious does nothing, not to themselves either; nor does anybody before they have reacted to the attack that
+   * waits (#787), or before the Death Save their Turn begins with.
+   */
+  assertPlayerAwake(campaignId: string, state: WorldState): void {
+    this.assertAlive(state);
     this.encounters.assertNoReaction(campaignId);
-    if (this.playerRow(campaignId)?.unconscious) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
+    const row = this.playerRow(campaignId);
+    if (row?.death_save_due && this.getCharacterHp(state).current <= 0) throw new ConflictError(DYING_ERRORS.DUE);
+    if (row ? row.unconscious : state.character?.unconscious !== undefined) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
+  }
+
+  // ── #531 Death Saves, death and being out for a minute (Core PDF p.189, p.223-224) ──
+
+  /** 409 for a dead character: nothing brings them back. */
+  private assertAlive(state: WorldState): void {
+    if (deathOf(state.character) !== null) throw new ConflictError(DYING_ERRORS.DEAD);
+  }
+
+  /**
+   * The player's row of the fight as the world state has it: dead or not, no Death Save due once they are above 0 HP, and out for a minute when that began
+   * before the fight. Changes `state`; true when it did. Synchronous, inside the caller's transaction; safe to repeat.
+   */
+  settleDying(campaignId: string, state: WorldState): boolean {
+    const row = this.playerRow(campaignId);
+    if (!row || !state.character) return false;
+    const dead = deathOf(state.character) !== null;
+    if (dead && !row.dead) this.encounters.die(campaignId, row.id);
+    else if (!dead && row.dead) this.encounters.comeBack(campaignId, row.id);
+    if (row.death_save_due && !this.dying(campaignId, state, row)) this.encounters.setSaveDue(campaignId, row.id, false);
+    if (state.character.unconscious === undefined) return false;
+    const { unconscious: _out, ...character } = state.character;
+    state.character = character;
+    if (!dead && !row.unconscious) this.encounters.setUnconscious(campaignId, row.id, true);
+    return true;
+  }
+
+  /** The same by itself, for a caller that writes no world state (a snapshot restore). */
+  async settleDyingNow(campaignId: string): Promise<void> {
+    await updateJson<WorldState>(this.getWorldStatePath(campaignId), (stored) => this.db.getDatabase().transaction(() => {
+      const state = { ...stored };
+      return this.settleDying(campaignId, state) ? this.validateAndWrite(state) : stored;
+    })(), DEFAULT_WORLD_STATE, this.dataDir);
+  }
+
+  /** The active fight, started when there is none, with the character in it as they are. Synchronous, inside a write of `state`. */
+  startFight(campaignId: string, state: WorldState): { created: boolean; encounter: EncounterView } {
+    const { created, encounter } = this.encounters.start(campaignId, state.character?.name);
+    if (!created) return { created, encounter };
+    this.settleDying(campaignId, state);
+    return { created, encounter: this.encounters.getActive(campaignId)! };
+  }
+
+  /** Mortally Wounded with a BODY to roll under. A Defense has no Death Save; without a BODY the GM settles it (#252). */
+  private dying(campaignId: string, state: WorldState, view: CombatantView): boolean {
+    if (view.defeated || view.defense_spot !== null) return false;
+    if (view.kind === 'npc') return view.hp?.current === 0 && view.stats.BODY !== undefined;
+    return state.character !== null && deathOf(state.character) === null && this.getCharacterHp(state).current <= 0 && this.deathSaveThreshold(campaignId, state) !== null;
+  }
+
+  /** The Turn of this combatant begins: at 0 HP with a Death Save. True when one is due. Synchronous, inside the caller's transaction. */
+  beginTurn(campaignId: string, state: WorldState, id: string): boolean {
+    const view = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === id);
+    if (!view || !this.dying(campaignId, state, view)) return false;
+    this.encounters.setSaveDue(campaignId, id, true);
+    return true;
+  }
+
+  /** A minute has passed without a fight: the character comes round. */
+  async wake(campaignId: string): Promise<void> {
+    await this.validateCampaign(campaignId);
+    await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => {
+      if (this.encounters.getActive(campaignId)) throw new ConflictError(DYING_ERRORS.IN_FIGHT);
+      if (state.character?.unconscious === undefined) throw new ConflictError(DYING_ERRORS.NOT_OUT);
+      delete state.character.unconscious;
+      return this.validateAndWrite(state);
+    }, DEFAULT_WORLD_STATE, this.dataDir);
   }
 
   /** Switches the character's Speedware on (#548, Core PDF p.360) and says its name; every refusal is before any change. The Action is the caller's. */
@@ -1996,7 +2093,10 @@ export class CombatService {
         ...(applied.outcome.aimedInjury ? { aimed_injury: { ...applied.outcome.aimedInjury } } : {}),
         death_save_required: applied.outcome.hpAfter <= 0,
       };
-      if (silentKill(unseen, hp.current, applied.outcome.hpAfter, skill0)) Object.assign(result, { death_save_required: false, death_save_failed: true });
+      if (silentKill(unseen, hp.current, applied.outcome.hpAfter, skill0)) {
+        Object.assign(result, { death_save_required: false, death_save_failed: true });
+        this.rollDeathSave(campaignId, state, { forceFail: 'silent_kill' });
+      }
       if (applied.stabilizationLost) result.stabilization_lost = true;
       if (req.move?.id === 'flying_kick') { this.encounters.setProne(campaignId, targetId, true); result.prone = true; }
 
@@ -2308,7 +2408,7 @@ export class CombatService {
           hp_before: hpBefore,
           hp_after: applied.outcome.hpAfter,
           ...injuriesSaid(applied.outcome),
-          death_save_required: applied.outcome.hpAfter <= 0,
+          death_save_required: applied.outcome.hpAfter <= 0 && deathOf(state.character) === null,
         };
         if (applied.stabilizationLost) result.stabilization_lost = true;
 
@@ -2404,16 +2504,18 @@ export class CombatService {
 
     await updateJson<WorldState>(
       wsPath,
-      (state) => {
+      (state) => this.db.getDatabase().transaction(() => {
         if (!state.character) throw new ValidationError('No character in campaign');
 
         const hp = this.getCharacterHp(state);
         const hpBefore = hp.current;
+        this.assertAlive(state); // #531
         const newHp = safeNumber(Math.min(hp.max, hpBefore + amount));
 
         if (!state.character.hp) state.character.hp = { current: 40, max: 40 };
         state.character.hp.current = newHp;
         healCarried(state.character.hp, hpBefore + amount - newHp); // #487
+        this.settleDying(campaignId, state);
 
         result = {
           hp_before: hpBefore,
@@ -2422,7 +2524,7 @@ export class CombatService {
         };
 
         return this.validateAndWrite(state);
-      },
+      })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
@@ -2518,6 +2620,7 @@ export class CombatService {
       (state) => {
         this.encounters.assertNoReaction(campaignId); // #787
         if (!state.character) throw new ValidationError('No character in campaign');
+        this.assertAlive(state); // #531
 
         const { injury, options, fit: fitPart, finish } = this.injuryCare(campaignId, state, opts);
         const option = options.find(o => o.skill === skill);
@@ -2572,6 +2675,7 @@ export class CombatService {
       wsPath,
       (state) => this.db.getDatabase().transaction(() => {
         if (!state.character) throw new ValidationError('No character in campaign');
+        this.assertAlive(state); // #531
         this.assertTimeCanPass(campaignId, state);
         this.settleShorted(campaignId, state, true); // #555: before the rest heals; it replaces `state.character`
         const character = state.character;
@@ -2675,6 +2779,7 @@ export class CombatService {
     }
     // Time passes in whole hours, and a Liche or Scorpion lowers a STAT for one (#570, Core PDF p.208)
     if (state.character) delete state.character.timed_penalties;
+    if (state.character) delete state.character.unconscious; // #531
     if (state.speedware !== undefined) state.speedware = speedwareAfterHours(state.speedware, hours); // #548
     this.expireInjuries(campaignId, state); // no fight is on: every minute is over (#584)
     const before = this.campaignManager.gameTime(campaignId);
@@ -2769,7 +2874,7 @@ export class CombatService {
       (state) => this.db.getDatabase().transaction(() => {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         if (!characterId) throw new ConflictError(JOB_ERRORS.NO_CHARACTER);
-        this.assertPlayerControls(characterId);
+        this.assertPlayerControls(characterId, state);
         this.assertTimeCanPass(campaignId, state);
         if (from !== undefined && from !== dateOf(this.campaignManager.gameTime(campaignId))) throw new ConflictError(CLOCK_ERRORS.MOVED);
         const found = hustleFor(this.characterData(characterId) ?? {}, this.inventoryService.economy());
@@ -2817,6 +2922,7 @@ export class CombatService {
    */
   async hospitalCare(campaignId: string, care: HospitalCare): Promise<HospitalCareResult> {
     return this.spendTime(campaignId, (state, characterId) => {
+      this.assertAlive(state); // #531
       this.assertTimeCanPass(campaignId, state);
       const priced = hospitalBill(this.inventoryService.economy(), { dv: 1, nights: 0 });
       if (typeof priced === 'string') throw new ConflictError(priced);
@@ -2831,7 +2937,7 @@ export class CombatService {
         if (wound === 'full') throw new ValidationError('Not wounded');
         if (state.character!.stabilized) throw new ConflictError(HOSPITAL_ERRORS.STABLE);
         admit('Stabilization', stabilizationDv[wound]);
-        this.markStabilized(campaignId, state.character!, wound === 'mortal');
+        this.markStabilized(campaignId, state, wound === 'mortal');
         return { result: { care: 'Stabilization', dv: stabilizationDv[wound] }, next: state };
       }
       this.settleShorted(campaignId, state, true);
@@ -2868,7 +2974,7 @@ export class CombatService {
   /** #623: pays something from the services list, or what the GM's newest message offers of it (read here, so a client invents nothing). */
   async buyService(campaignId: string, order: ServiceOffer | { message_id: string }): Promise<{ event: LivingEvent; balance: number }> {
     return this.spendTime(campaignId, (state, characterId) => {
-      this.assertPlayerControls(characterId);
+      this.assertPlayerControls(characterId, state);
       let wanted: ServiceOffer;
       if ('message_id' in order) {
         const message = this.newestGmMessage(campaignId);
@@ -2889,7 +2995,7 @@ export class CombatService {
   /** #122: one write of a trade at the Night Market. Not in a fight, a netrun or on fire. */
   async atMarket<T>(campaignId: string, act: (state: WorldState, characterId: string, date: string) => T): Promise<T> {
     return this.spendTime(campaignId, (state, characterId) => {
-      this.assertPlayerControls(characterId); // also when that changed while the host was thinking
+      this.assertPlayerControls(characterId, state); // also when that changed while the host was thinking
       this.assertTimeCanPass(campaignId, state);
       return { result: act(state, characterId, dateOf(this.campaignManager.gameTime(campaignId))), next: state };
     });
@@ -2902,6 +3008,7 @@ export class CombatService {
   async sell(campaignId: string, characterId: string, order: Exclude<SaleOrder, { route: 'discard' }>, luck = 0, rng?: RngFn): Promise<SaleResult> {
     return this.spendTime(campaignId, (state, own) => {
       if (own !== characterId) throw new NotFoundError('Character');
+      this.assertAlive(state); // #531
       this.assertTimeCanPass(campaignId, state);
       const fixer = this.db.getDatabase().prepare('SELECT id, name, role, role_ability_rank FROM npcs WHERE id = ? AND campaign_id = ?')
         .get(order.npc_id, campaignId) as Haggler | undefined;
@@ -2977,6 +3084,7 @@ export class CombatService {
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
         if (this.campaignManager.getCampaignCharacterId(campaignId) !== characterId) throw new NotFoundError('Character');
+        this.assertAlive(state); // #531
         this.assertTimeCanPass(campaignId, state);
         this.settleShorted(campaignId, state, true);
         const finish = this.inventoryService.prepareTherapy(characterId, order);
@@ -3021,7 +3129,7 @@ export class CombatService {
       this.getWorldStatePath(campaignId),
       (state) => this.db.getDatabase().transaction(() => {
         if (this.campaignManager.getCampaignCharacterId(campaignId) !== characterId) throw new NotFoundError('Character');
-        this.assertPlayerControls(characterId);
+        this.assertPlayerControls(characterId, state);
         this.assertTimeCanPass(campaignId, state);
         this.settleShorted(campaignId, state, true);
         const { result, hours } = act(state);
@@ -3110,7 +3218,7 @@ export class CombatService {
   /** The same with an Action (a chip, a Cyberarm on a Quick Change Mount), inside the caller's write of `state`. No hour passes. */
   harvestWithAnAction(campaignId: string, state: WorldState, messageId: string, index: number): HarvestResult {
     const { characterId, pieces, piece } = this.offeredPiece(campaignId, state, messageId, index);
-    this.assertPlayerControls(characterId);
+    this.assertPlayerControls(characterId, state);
     const { name, check, success } = this.inventoryService.prepareHarvest(characterId, piece, undefined)();
     this.noteHarvest(state, messageId, pieces, { index, success });
     return { character_id: characterId, cyberware: name, check, success, hours: 0 };
@@ -3151,26 +3259,29 @@ export class CombatService {
     return result!;
   }
 
-  /** `mortal`: back at 1 HP and Unconscious for a minute. */
-  private markStabilized(campaignId: string, character: NonNullable<WorldState['character']>, mortal: boolean): void {
+  /** `mortal`: back at 1 HP and Unconscious for a minute, which a fight counts (#526); without one it is on the character (#531). */
+  private markStabilized(campaignId: string, state: WorldState, mortal: boolean): void {
+    const character = state.character!;
     character.stabilized = true;
     if (!mortal) return;
     if (!character.hp) character.hp = { current: 40, max: 40 };
     character.hp.current = 1;
     delete character.death_save_penalty;
-    const row = this.playerRow(campaignId);
-    if (row) this.encounters.setUnconscious(campaignId, row.id, true); // #526: in a fight somebody counts the minute
+    character.unconscious = { at: new Date().toISOString(), minutes: UNCONSCIOUS_MINUTES };
+    this.settleDying(campaignId, state);
   }
 
   /**
    * Stabilization (an Action): TECH + First Aid or Paramedic + 1d10 vs DV10/13/15 by Wound State. Success
    * marks the patient stabilized; from Mortally Wounded it heals to 1 HP (Unconscious for 1 minute,
-   * stored while a fight is on, #526) and resets the running Death Save Penalty to Base (the injury penalties).
+   * #526, #531) and resets the running Death Save Penalty to Base (the injury penalties).
    * `combatantId`: who does it, when they are in the fight (#786): it uses up their Action, and an NPC's own wounds and Grapple count.
+   * What is stored counts (#531): the character's own TECH and level, an NPC's TECH and level of their row; `actorTech` and `skillLevel` are for
+   * what nobody entered there and for somebody who is not on the board.
    */
   async stabilize(
     campaignId: string,
-    opts: { skill: StabilizeSkill; skillLevel: number; actorTech?: number; combatantId?: string },
+    opts: { skill: StabilizeSkill; skillLevel?: number; actorTech?: number; combatantId?: string },
     rng?: RngFn,
   ): Promise<StabilizeResult> {
     if (!STABILIZE_SKILLS.includes(opts.skill)) throw new ValidationError('Stabilization uses First Aid or Paramedic');
@@ -3184,24 +3295,29 @@ export class CombatService {
       (state) => this.db.getDatabase().transaction(() => {
         this.encounters.assertNoReaction(campaignId); // #787
         if (!state.character) throw new ValidationError('No character in campaign');
-        const character = state.character;
+        this.assertAlive(state); // #531
 
         const hp = this.getCharacterHp(state);
         const ws = woundState(hp.current, hp.max);
         if (ws === 'full') throw new ValidationError('Not wounded');
         const dv = stabilizationDv[ws];
 
-        const tech = this.actionTech(state, opts.actorTech);
-        // #470: self-stabilization (no treater TECH) takes the patient's wound term
         const aider = opts.combatantId === undefined ? undefined : this.encounters.takeAidAction(campaignId, opts.combatantId);
-        const terms = opts.actorTech === undefined ? buildAppliedModifiers('skill_check', { wound: ws, grappled: this.grappled(campaignId), ...this.ownGear(campaignId, opts.skill, opts.skillLevel) }, [])
-          : aider ? buildAppliedModifiers('skill_check', { combatant: aider, wound: viewWound(aider) }, []) : [];
+        const npc = aider?.kind === 'npc' ? aider : undefined;
+        const own = npc === undefined && opts.actorTech === undefined;
+        const tech = npc ? npc.stats.TECH ?? opts.actorTech : this.actionTech(state, opts.actorTech);
+        if (tech === undefined) throw new ValidationError(AID_ERRORS.THEIR_TECH);
+        const level = (own ? skillLookupFromList(this.playerSkillList(campaignId, state))(opts.skill)
+          : (npc && skillLookupFromMap(npc.skills)(opts.skill)) ?? opts.skillLevel) ?? 0;
+        // #470: self-stabilization takes the patient's wound term
+        const terms = own ? buildAppliedModifiers('skill_check', { wound: ws, grappled: this.grappled(campaignId), ...this.ownGear(campaignId, opts.skill, level) }, [])
+          : npc ? buildAppliedModifiers('skill_check', { combatant: npc, wound: viewWound(npc) }, []) : [];
         const modifier = sumModifiers(terms);
-        const poolResult = rollPool(tech, opts.skillLevel, modifier, rng);
+        const poolResult = rollPool(tech, level, modifier, rng);
         const success = checkAgainstDV(poolResult.total, dv);
 
         const unconscious = success && ws === 'mortal';
-        if (success) this.markStabilized(campaignId, character, unconscious);
+        if (success) this.markStabilized(campaignId, state, unconscious);
         const hpAfter = unconscious ? 1 : hp.current;
 
         result = {
@@ -3287,39 +3403,52 @@ export class CombatService {
       ?? (isIntIn(stored, COMBATANT_LIMITS.stat[0], COMBATANT_LIMITS.stat[1]) ? stored : null);
   }
 
+  /**
+   * One Death Save (Core PDF p.189, p.223): 1d10 + the penalty has to stay under BODY, a natural 10 always fails, every save adds 1 to the running
+   * penalty, and a single failure is death. Of the player, or of an NPC (`combatantId`). Once Initiative is rolled it is due only at the start of the own
+   * Turn, once; else it is rolled by hand. `forceFail` (server only): it fails without a roll (FAQ p.3). Changes `state`; synchronous, inside
+   * the caller's transaction.
+   */
+  rollDeathSave(campaignId: string, state: WorldState, { combatantId, forceFail }: { combatantId?: string; forceFail?: DeathCause } = {}, rng?: RngFn): DeathSaveResult | null {
+    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    const row = combatantId === undefined ? this.playerRow(campaignId) : this.inFight(campaignId, combatantId);
+    const npc = row?.kind === 'npc' ? row : null;
+    const die = (cause: DeathCause): void => {
+      if (!npc) state.character!.dead = { at: new Date().toISOString(), cause };
+      if (row && !row.dead) this.encounters.die(campaignId, row.id);
+    };
+    if (forceFail) {
+      die(forceFail);
+      return null;
+    }
+    this.encounters.assertNoReaction(campaignId); // #787
+    if (!npc) this.assertAlive(state);
+    else if (npc.defense_spot !== null) throw new ConflictError(DYING_ERRORS.DEFENSE);
+    else if (npc.dead) throw new ConflictError(DYING_ERRORS.THEY_ARE_DEAD);
+    const hp = npc ? npc.hp?.current : state.character.hp?.current;
+    if (typeof hp !== 'number' || hp > 0) throw new ValidationError(DYING_ERRORS.HP);
+    // #650: BODY, else a stored death_save (a legacy value can exceed BODY); neither -> 409, never an automatic failure
+    const threshold = npc ? npc.stats.BODY ?? null : this.deathSaveThreshold(campaignId, state);
+    if (threshold === null) throw new ConflictError(npc ? GRAPPLE_ERRORS.NO_BODY : ACTION_STAT_ERRORS.BODY_MISSING);
+    if (row && typeof this.encounters.getActive(campaignId)?.round === 'number' && !row.death_save_due) throw new ConflictError(DYING_ERRORS.NOT_NOW);
+
+    const penalty = npc ? deathSavePenalty(npc.death_save_penalty, npc.critical_injuries) : this.getDeathSavePenalty(state);
+    const roll = rollD10(rng);
+    const survived = roll !== 10 && roll + penalty < threshold;
+    if (!npc) state.character.death_save_penalty = nextPenalty(state.character.death_save_penalty);
+    if (row) this.encounters.saved(campaignId, row.id, npc && nextPenalty(npc.death_save_penalty));
+    if (!survived) die('death_save');
+    return { roll, target: threshold - penalty, survived, ...(npc ? { name: npc.name } : {}) };
+  }
+
+  /** `rollDeathSave` as one write of its own. In play it goes through `NetrunningService.deathSave`, which also ends the run of a dead character. */
   async deathSave(campaignId: string, rng?: RngFn): Promise<DeathSaveResult> {
     await this.validateCampaign(campaignId);
-    const wsPath = this.getWorldStatePath(campaignId);
-
-    let result: DeathSaveResult | undefined;
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        this.encounters.assertNoReaction(campaignId); // #787
-        if (!state.character) throw new ValidationError('No character in campaign');
-
-        // Death Saves are only made while Mortally Wounded (HP < 1)
-        const hp = state.character.hp?.current;
-        if (typeof hp !== 'number' || hp > 0) throw new ValidationError('Death save requires 0 HP');
-
-        // d10 + penalty must be under BODY; a natural 10 always fails; every save adds +1 to the running penalty
-        // #650: BODY, else a stored death_save (a legacy value can exceed BODY); neither -> 409, never an automatic failure
-        const threshold = this.deathSaveThreshold(campaignId, state);
-        if (threshold === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING);
-        const penalty = this.getDeathSavePenalty(state);
-        const roll = rollD10(rng);
-        const survived = roll !== 10 && roll + penalty < threshold;
-        state.character.death_save_penalty = nextPenalty(state.character.death_save_penalty);
-        const target = threshold - penalty;
-
-        result = { roll, target, survived };
-        return this.validateAndWrite(state);
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir,
-    );
-
+    let result: DeathSaveResult | null = null;
+    await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => this.db.getDatabase().transaction(() => {
+      result = this.rollDeathSave(campaignId, state, {}, rng);
+      return this.validateAndWrite(state);
+    })(), DEFAULT_WORLD_STATE, this.dataDir);
     return result!;
   }
 
@@ -3461,7 +3590,7 @@ export class CombatService {
         if (view.defense_spot !== null) throw refuse(AMBUSH_ERRORS.DEFENSE);
         if (view.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
         if (side === 'ambusher' && view.unconscious) throw refuse(AMBUSH_ERRORS.OUT);
-        if (side === 'ambusher' && view.kind === 'player') this.assertPlayerControls(this.campaignManager.getCampaignCharacterId(campaignId)); // #557
+        if (side === 'ambusher' && view.kind === 'player') this.assertPlayerControls(this.campaignManager.getCampaignCharacterId(campaignId), state); // #557
         return { side, view };
       }));
       if (everybody.some((c) => initiativeRef(c.kind === 'player' ? state.character?.stats : c.stats) === null)) throw refuse(TURN_ERRORS.INITIATIVE_REF_MISSING);
@@ -3494,9 +3623,13 @@ export class CombatService {
   /** Start (or return) the campaign's active encounter; the player row is named after the world-state character. */
   async startEncounter(campaignId: string): Promise<{ created: boolean; encounter: EncounterView | null }> {
     await this.validateCampaign(campaignId);
-    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
-    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
-    const { created } = this.encounters.start(campaignId, state.character.name);
+    let created = false;
+    await updateJson<WorldState>(this.getWorldStatePath(campaignId), (stored) => this.db.getDatabase().transaction(() => {
+      if (!stored.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      const state = { ...stored };
+      ({ created } = this.startFight(campaignId, state));
+      return state.character === stored.character ? stored : this.validateAndWrite(state);
+    })(), DEFAULT_WORLD_STATE, this.dataDir);
     return { created, encounter: await this.getEncounterView(campaignId) };
   }
 
@@ -3545,6 +3678,9 @@ export class CombatService {
       },
       critical_injuries: this.getInjuries(state),
       stabilized: state.character?.stabilized === true,
+      dead: deathOf(state.character),
+      unconscious: this.playerRow(campaignId)?.unconscious ?? state.character.unconscious !== undefined,
+      death_save_due: typeof this.encounters.getActive(campaignId)?.round === 'number' ? this.playerRow(campaignId)?.death_save_due === true && hp.current <= 0 : null,
       death_save_penalty: this.getDeathSavePenalty(state),
       inventory_character_id: inventoryCharacterId,
       shields: inventoryCharacterId ? this.inventoryService.getShields(inventoryCharacterId) : [],
@@ -3722,7 +3858,7 @@ export class CombatService {
     await this.validateCampaign(campaignId);
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
     return this.db.getDatabase().transaction((): Facedown => {
-      this.assertPlayerAwake(campaignId);
+      this.assertPlayerAwake(campaignId, state);
       const { facedowns } = this.encounters;
       const stored = facedowns.read(campaignId);
       let call: FacedownCall | undefined;

@@ -36,6 +36,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
+import { DYING_ERRORS } from '@shared/combat/dying';
 import { isAfraid } from '@shared/combat/facedown';
 import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
 import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
@@ -322,7 +323,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
 
   const gmPlays = gmControlled ? `${CONTROL_ERRORS.GM}.` : '';
-  const out = !attacker ? 'Nobody can act.' : attacker.unconscious ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : '';
+  const out = !attacker ? 'Nobody can act.' : attacker.death_save_due ? `${DYING_ERRORS.DUE}.` : attacker.unconscious ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : '';
   const stops = gmPlays || out;
   const ambushed = ambushStops(encounter, attacker?.id, blast ? null : wide ? [...areaPick.hit] : target ? [target.id] : null); // #528
   /** The first reason why the button is off. */

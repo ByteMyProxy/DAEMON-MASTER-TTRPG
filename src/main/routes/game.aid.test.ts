@@ -52,6 +52,20 @@ describe('POST /api/game/stabilize with combatant_id', () => {
     expect(await said(s.aid(s.medic, { actor_tech: 7 }))).toEqual([409, ATTACK_ERRORS.USED]);
   });
 
+  it('what is stored counts, not what the request says (#531)', async () => {
+    const s = await scene();
+    // The server's dice come from crypto; a 4 is a 5 on a d10
+    vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((buf) => { (buf as Uint8Array).fill(4); return buf; });
+    await request(app).patch(`${s.at}/combatants/${s.medic}`).send({ stats: { REF: 5, DEX: 5, BODY: 5, TECH: 3 }, skills: { 'First Aid': 2 } });
+    const theirs = await s.aid(s.medic, { actor_tech: 20, skill_level: 10 });
+    expect([theirs.status, theirs.body.roll]).toEqual([200, 3 + 2 - 2 + 5]);
+    expect((await s.aid(s.you, { skill_level: 10 })).body.roll).toBe(5 + 6 - 2 + 5);
+    vi.restoreAllMocks();
+    const t = await scene();
+    await request(app).patch(`${t.at}/combatants/${t.medic}`).send({ stats: { REF: 5, DEX: 5, BODY: 5, TECH: 3 } });
+    expect((await t.aid(t.medic)).status).toBe(200); // nothing to ask for
+  });
+
   it('whose TECH it is has to be clear', async () => {
     const s = await scene();
     expect(await said(s.aid(s.you, { actor_tech: 7 }))).toEqual([400, AID_ERRORS.OWN_TECH]);
