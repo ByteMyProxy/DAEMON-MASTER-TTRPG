@@ -153,6 +153,7 @@ router.post('/:characterId/pay-bill', async (req: Request, res: Response, next: 
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!validateBill(req.body)) throw new ValidationError(BILL_ERRORS.INVALID);
     const svc = (req as ServiceRequest).services;
+    await svc.combatService.checkAlive(req.params.characterId); // the dead owe nothing
     const done = svc.livingService.payLate(req.params.characterId, (req.body as { what: BillKind }).what);
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
     res.json(done);

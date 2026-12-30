@@ -184,6 +184,34 @@ describe('an NPC', () => {
   });
 });
 
+describe('one Death Save a Turn', () => {
+  it('that an NPC never had to roll does not come back after their Turn', async () => {
+    const s = await scene();
+    await s.begin();
+    ok(await s.patch(s.guard, { hp_current: 0 }));
+    ok(await s.next());
+    expect((await s.row(s.guard)).death_save_due).toBe(true);
+    ok(await s.patch(s.guard, { hp_current: 3 })); // healed first
+    ok(await s.next());
+    ok(await s.patch(s.guard, { hp_current: 0 })); // and hit again in the thug's Turn
+    expect([await s.active(), (await s.row(s.guard)).death_save_due]).toEqual([s.thug, false]);
+    ok(await s.next()); ok(await s.next());
+    expect([await s.active(), (await s.row(s.guard)).death_save_due]).toEqual([s.guard, true]); // the next one is due
+  });
+
+  it('also when the tracker says defeated and takes it back', async () => {
+    const s = await scene();
+    await s.begin();
+    ok(await s.patch(s.guard, { hp_current: 0 }));
+    ok(await s.next());
+    await s.save(2, s.guard);
+    for (const other of [s.player, s.thug]) ok(await s.patch(other, { defeated: true }));
+    ok(await s.patch(s.guard, { defeated: true }));
+    ok(await s.patch(s.guard, { defeated: false }));
+    expect([await s.active(), (await s.row(s.guard)).death_save_due]).toEqual([s.guard, false]);
+  });
+});
+
 describe('Unconscious after a stabilization', () => {
   it('outside a fight blocks what they do, until a minute or an hour has passed', async () => {
     const s = await scene({ fight: false, over: { hp: { current: 0, max: 40 } } });
@@ -273,6 +301,18 @@ describe('death elsewhere', () => {
     expect((await netrunningService.loadArchitectureFile(s.id, 'net'))!.dive_logs).toHaveLength(1);
   });
 
+  it.each(['jackOutUnsafe', 'endTurn'] as const)('a run still open when the runner is dead only ends: %s', async (how) => {
+    const s = await scene({ fight: false });
+    installKit(db, s.c);
+    inventoryService.adjustBalance(s.c, 5000, 'test funds');
+    inventoryService.checkout(s.c, [{ itemKey: `programs:${SYN_PROGRAM_CYBERDECK.name.toLowerCase()}`, quantity: 1 }], 'street');
+    await netrunningService.saveArchitecture(s.id, 'net', [{ level: '0', floor_type: 'black_ice', ice: [{ id: 'ice-0-0', name: 'Hellhound', status: 'active', per: 1, spd: 1, atk: 1, def: 1, rez: 10, max_rez: 10 }] }] as never);
+    await freshDive(netrunningService, getDataDir(), s.id, 'net');
+    await setCharacter(s.id, { hp: { current: 5, max: 40 }, dead: { at: 'x', cause: 'silent_kill' } }); // as a crash leaves it
+    const run = await netrunningService[how](s.id, () => { throw new Error('no die'); });
+    expect([run.active, run.encounter_log.at(-1), (await world(s.id)).character!.hp]).toEqual([false, 'The runner is dead. The run is over.', { current: 5, max: 40 }]);
+  });
+
   it('a snapshot brings them back, and one taken while they are dead keeps them dead', async () => {
     const s = await scene();
     const session = ok(await post('/api/sessions/start', { campaign_id: s.id }), 201).body.id as string;
@@ -310,7 +350,9 @@ describe('death elsewhere', () => {
     }));
     const build = vi.spyOn(chatService, 'buildSystemPrompt');
     await post(`/api/chat/${s.id}/message`, { session_id: session, content: 'What now?' });
-    expect(JSON.parse(build.mock.calls[0][3] as string)).toMatchObject({ character: { dead: 'death_save' }, combat: { dead: ['[EXAMPLE] V'] } });
+    const told = JSON.parse(build.mock.calls[0][3] as string);
+    expect(told.character.unpaid_this_month).toBeUndefined();
+    expect(told).toMatchObject({ character: { dead: 'death_save' }, combat: { dead: ['[EXAMPLE] V'] } });
     vi.restoreAllMocks();
   });
 });

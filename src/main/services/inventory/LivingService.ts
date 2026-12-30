@@ -144,11 +144,11 @@ export class LivingService {
     return living && firstStop(living, from, to, this.inventoryService.getBalance(characterId), this.inventoryService.economy(), saves);
   }
 
-  /** #618: the date is about to be corrected: what is paid stays paid. */
-  redate(characterId: string, date: string, to: string): void {
+  /** #618: the date is about to be corrected: what is paid stays paid. `owes` false: they are dead, so nothing is due. */
+  redate(characterId: string, date: string, to: string, owes = true): void {
     const living = this.read(characterId);
     if (!living) return;
-    if (dueBills(living, monthOf(date), this.inventoryService.economy()).some((b) => b.eb !== null)) throw new ConflictError(CLOCK_ERRORS.UNPAID);
+    if (owes && dueBills(living, monthOf(date), this.inventoryService.economy()).some((b) => b.eb !== null)) throw new ConflictError(CLOCK_ERRORS.UNPAID);
     this.change(characterId, () => undated(living, monthOf(to)));
   }
 

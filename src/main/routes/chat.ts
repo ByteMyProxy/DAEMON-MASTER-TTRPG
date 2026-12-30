@@ -615,7 +615,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         gm_controlled: undefined,
         // #616: the paid Lifestyle and the home, with what the catalog says about them (undefined: no key)
         living: livingForGM(character.living, svc.gameDataService.getEconomy(), lastSpoke),
-        unpaid_this_month: unpaidForGM(character.living, dateOf(svc.campaignManager.gameTime(campaignId)), svc.gameDataService.getEconomy()), // #618
+        unpaid_this_month: death !== null ? undefined : unpaidForGM(character.living, dateOf(svc.campaignManager.gameTime(campaignId)), svc.gameDataService.getEconomy()), // #618
         cyberpsychosis: cyberpsychosisForGM(character, inventoryCharId !== null),
         // #548: what the character's Speedware does now (undefined: no key)
         speedware: speedware ?? undefined,

@@ -33,5 +33,9 @@ it('says the check with its terms, and what came of it', () => {
   const check = { total: 9, dv: 9, passed: false, applied_modifiers: [{ source: 'wound', label: 'Seriously Wounded', value: -2 }] } as const;
   expect(doseText({ ...base, check: { ...check }, damage: 3, hp_after: 7, stabilization_lost: true } as never)).toBe('V gets a mild poison: Resist Torture/Drugs 9 (−2 Seriously Wounded) vs DV 9, not resisted. 3 straight to HP, HP 7, no longer stabilized.');
   expect(doseText({ ...base, check: { total: 12, dv: 9, passed: true } })).toContain('resisted. No effect.');
+  // However many terms there are, the outcome fits into what the GM is told
+  const many = Array.from({ length: 31 }, () => ({ source: 'injury', label: 'x'.repeat(60), value: -2 }));
+  const long = doseText({ ...base, name: 'V'.repeat(100), check: { ...check, applied_modifiers: many }, damage: 3, hp_after: 7 } as never);
+  expect([long.length <= 600, long.endsWith('not resisted. 3 straight to HP, HP 7.')]).toEqual([true, true]);
   expect(doseText({ ...base, kind: 'drug', effect: 'Giggles', check: { total: 2, dv: 9, passed: false } })).toContain('Effect: Giggles.');
 });

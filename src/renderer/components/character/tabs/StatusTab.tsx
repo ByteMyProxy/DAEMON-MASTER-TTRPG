@@ -238,7 +238,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
       <LifepathPanel character={character} characterId={characterId} onSaved={onSheetSaved} />
 
       {campaignId && <GameDatePanel campaignId={campaignId} onChanged={onSheetSaved} />}
-      <LivingPanel character={character} characterId={characterId} gameDate={gameDate} onSaved={onSheetSaved} />
+      <LivingPanel character={character} characterId={characterId} gameDate={death ? null : gameDate} onSaved={onSheetSaved} />
       <TraumaTeamPanel character={character} characterId={characterId} onSaved={onSheetSaved} />
       {campaignId && characterId && <ServicesPanel campaignId={campaignId} characterId={characterId} onChanged={onSheetSaved} />}
 
