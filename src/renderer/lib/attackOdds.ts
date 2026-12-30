@@ -10,6 +10,7 @@ import {
 } from '@shared/combat/attackRoll';
 import { rollTerms } from '@shared/combat/rollTerms';
 import { chanceAgainst, chanceOpposed, dieNeeded } from '@shared/dice/odds';
+import { grabHurtHand, handsFree } from '@shared/combat/closeCombat';
 import { attackBonusTerms } from '@shared/data/attackBonus';
 import { skillBonusTerms } from '@shared/data/skillBonus';
 import { attackChipTerm, chipTerm } from '@shared/data/skillChip';
@@ -26,7 +27,7 @@ export type Odds =
 
 /** What the window knows of the campaign's character besides their row. */
 export interface OwnFacts {
-  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_ignored'> | null;
+  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_ignored' | 'critical_injuries' | 'hurt_hand'> | null;
   own: Pick<CampaignCharacter, 'skillChips' | 'skillBonuses' | 'attackBonuses'> | null;
 }
 
@@ -38,6 +39,8 @@ export interface OddsAttack extends AttackRoll {
   distance?: number;
   /** A burst or a shell: cyberoptics do not help (#271). */
   noOptics?: boolean;
+  /** #532: the weapon needs the hand a Critical Injury has hurt. */
+  hurtHand?: boolean;
 }
 
 const noStat = (missing: string, view: CombatantView, { status }: OwnFacts): Odds => ({ missing, ...(view.kind === 'npc' || status?.effective_stats ? { stat: true as const } : {}) });
@@ -45,11 +48,14 @@ const noStat = (missing: string, view: CombatantView, { status }: OwnFacts): Odd
 const UNKNOWN = { combatNumber: "The target's Combat Number is not known", defense: "The target's DEX is not known", stat: (name: string) => `The attacker's ${name} is not known` };
 
 function attackerSide(view: CombatantView, a: OddsAttack, { status, own }: OwnFacts): AttackerSide | null {
-  if (view.kind === 'npc') return npcAttackerSide(view, a.attackKind, a.level, a.quality);
+  if (view.kind === 'npc') {
+    const npc = npcAttackerSide(view, a.attackKind, a.level, a.quality);
+    return npc && { ...npc, hurtHand: a.hurtHand };
+  }
   const stat = status?.effective_stats?.[attackStatName(a.attackKind)];
   if (stat === null || stat === undefined) return null;
   return {
-    view, stat, skill: a.level, quality: a.quality, wound: status!.wound_state, painless: status!.wound_ignored,
+    view, stat, skill: a.level, quality: a.quality, wound: status!.wound_state, painless: status!.wound_ignored, injuries: status!.critical_injuries, hurtHand: a.hurtHand,
     chip: attackChipTerm(own?.skillChips ?? [], a.attackKind, a.skill, a.level),
     attackGear: a.noOptics ? [] : attackBonusTerms(own?.attackBonuses ?? [], { kind: a.attackKind, aimed: isAimed(a.location), distance: a.distance }),
   };
@@ -58,7 +64,7 @@ function attackerSide(view: CombatantView, a: OddsAttack, { status, own }: OwnFa
 function characterSide(view: CombatantView, player: CombatantView | undefined, { status, own }: OwnFacts): DefenderSide {
   return {
     view, ref: status?.effective_stats?.REF ?? null, dex: status?.effective_stats?.DEX ?? null, skills: skillLookupFromMap(player?.skills ?? {}),
-    wound: status?.wound_state ?? null, painless: status?.wound_ignored, chips: own?.skillChips ?? [], grappled: player?.grapple?.role,
+    wound: status?.wound_state ?? null, painless: status?.wound_ignored, chips: own?.skillChips ?? [], grappled: player?.grapple?.role, injuries: status?.critical_injuries,
   };
 }
 
@@ -103,19 +109,20 @@ export function areaOdds(attacker: CombatantView, a: OddsAttack & { dv: number }
 
 /** #526: a Grab, DEX + Brawling of both. */
 export function grabOdds(attacker: CombatantView, target: CombatantView, req: { unseen: boolean; afraid?: boolean; modifiers: readonly RollModifier[] }, facts: OwnFacts): Odds {
-  const pool = (view: CombatantView, modifiers: readonly RollModifier[], afraid = false): Pool | null => {
+  const pool = (view: CombatantView, modifiers: readonly RollModifier[], hurt = false, afraid = false): Pool | null => {
     const you = view.kind === 'player';
     const stat = you ? facts.status?.effective_stats?.DEX ?? null : npcStat(view, 'DEX');
     if (stat === null) return null;
     const skill = skillLookupFromMap(view.skills)('Brawling') ?? 0;
     return {
       stat, skill, terms: rollTerms('skill_check', {
-        combatant: view, wound: you ? facts.status!.wound_state : viewWound(view), afraid,
-        ...(you ? { painless: facts.status!.wound_ignored, cyberware: skillBonusTerms(facts.own?.skillBonuses ?? [], 'Brawling'), chip: chipTerm(facts.own?.skillChips ?? [], 'Brawling', skill) } : {}),
+        combatant: view, wound: you ? facts.status!.wound_state : viewWound(view), afraid, skill: 'Brawling', involves: hurt ? ['hand'] : [],
+        ...(you ? { injuries: facts.status!.critical_injuries, painless: facts.status!.wound_ignored, cyberware: skillBonusTerms(facts.own?.skillBonuses ?? [], 'Brawling'), chip: chipTerm(facts.own?.skillChips ?? [], 'Brawling', skill) } : {}),
       }, modifiers),
     };
   };
-  const mine = pool(attacker, req.modifiers, req.afraid);
+  const hurt = attacker.kind === 'player' ? facts.status?.hurt_hand : grabHurtHand(handsFree([], false, attacker.critical_injuries), attacker.critical_injuries);
+  const mine = pool(attacker, req.modifiers, hurt, req.afraid);
   if (mine === null) return noStat(UNKNOWN.stat('DEX'), attacker, facts);
   if (target.unconscious || req.unseen) return { sure: true };
   const theirs = pool(target, []);

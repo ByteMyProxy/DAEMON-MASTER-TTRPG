@@ -7,6 +7,7 @@ import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/Damage
 import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
 import { resultTag } from '@/lib/combatLog';
 import { COVER_TEXT } from '@/lib/fireModes';
+import { INJURY_UNREAD, injuryEffectText } from '@shared/combat/injuryEffects';
 import { REPUTATION_LABEL, REPUTATION_RANGE, armorSourceLabel, injuryKey, injuryStatus, readNpcReputation, replacedText, woundLabel } from '@/pages/combatHelpers';
 import { queueRows, useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -122,6 +123,7 @@ const INJURY_COLORS = { active: 'border-danger text-danger', 'quick-fixed': 'bor
 function Injury({ injury }: { injury: ActiveCriticalInjury }) {
   const state = injuryStatus(injury);
   const penalty = state === 'active' ? injury.death_save_penalty ?? 0 : 0;
+  const does = state === 'active' ? injuryEffectText(injury) : null; // #532
   return (
     <li className="space-y-0.5 text-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -133,6 +135,8 @@ function Injury({ injury }: { injury: ActiveCriticalInjury }) {
         {penalty > 0 && <span className="text-xs text-danger">+{penalty} Death Save</span>}
       </div>
       <p className="text-xs text-muted-foreground">{injury.effect}</p>
+      {does && does.applied.length > 0 && <p className="text-xs">Applied: {does.applied.join('; ')}.</p>}
+      {does && does.rest.length > 0 && <p className="text-xs text-warning">Not applied by the app: {does.rest.join('; ')}.</p>}
       {(injury.quick_fix || injury.treatment) && (
         <p className="text-xs text-muted-foreground">
           {[injury.quick_fix && `Quick Fix: ${injury.quick_fix}`, injury.treatment && `Treatment: ${injury.treatment}`].filter(Boolean).join(' · ')}
@@ -146,6 +150,7 @@ const Injuries = ({ injuries }: { injuries: readonly ActiveCriticalInjury[] }) =
   <div className="space-y-1">
     <h4 className="text-muted-foreground">Critical Injuries</h4>
     <ul className="space-y-2">{injuries.map((injury, i) => <Injury key={`${injuryKey(injury)}:${i}`} injury={injury} />)}</ul>
+    {injuries.some((i) => injuryStatus(i) === 'active' && injuryEffectText(i) === null) && <p className="text-xs text-warning">{INJURY_UNREAD}</p>}
   </div>
 ));
 

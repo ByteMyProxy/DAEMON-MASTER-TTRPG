@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
+  attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, aimEffect,
   injuryKey, injuryStatus, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
   armorSourceLabel, formatArmorRecovered, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
   weaponChoices, weaponWays, effectiveStatLine, legacyWeaponFacts,
@@ -88,10 +88,12 @@ describe('attack kind helpers', () => {
     expect(bodyDamageDice('brawling', char({ stats: { BODY: 4 } as CyberpunkCharacter['stats'] }), { ...body(4), cyberarm: true })).toBe('2d6');
   });
 
-  it('Cracked Skull counts only on the head while its effect is active', () => {
-    expect(hasActiveCrackedSkull([injury({ name: 'Cracked Skull', body_part: 'head' })])).toBe(true);
-    expect(hasActiveCrackedSkull([injury({ name: 'Cracked Skull', body_part: 'head', quick_fixed: true })])).toBe(false);
-    expect(hasActiveCrackedSkull([injury({ name: 'Cracked Skull', body_part: 'body' })])).toBe(false);
+  it('#532: an Aimed Shot at the head says what an injury makes of it', () => {
+    const at = (critical_injuries: ActiveCriticalInjury[]) => aimEffect('head', { critical_injuries } as CombatantView);
+    const effect = 'Aimed Shots to your head multiply the damage of this example by 3 instead of 2.';
+    expect(at([injury({ name: '[EXAMPLE] Dent', body_part: 'head', effect })])).toContain('multiplied by 3');
+    expect(at([injury({ name: '[EXAMPLE] Dent', body_part: 'head', effect, quick_fixed: true })])).toContain('doubled');
+    expect(at([])).toContain('doubled');
   });
 });
 

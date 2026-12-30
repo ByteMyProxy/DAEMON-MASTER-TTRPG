@@ -7,7 +7,7 @@ import { aimText, ATTACK_KIND_LABELS, npcWeaponFor } from '@/pages/combatHelpers
 import { isAfraid } from '@shared/combat/facedown';
 import { hitLocation } from '@shared/combat/aimedShot';
 import { actionNow } from '@shared/combat/attackAction';
-import { isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
+import { handsFree, isUnarmed, needsHurtHand, unarmedDice } from '@shared/combat/closeCombat';
 import { attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import { weaponRowFacts } from '@shared/combat/derivedStats';
 import { actLine, type EnemyIntent, type EnemyReaction, type EnemyShot, type EnemyTurnView } from '@shared/combat/enemyTurn';
@@ -82,6 +82,7 @@ export function reactionOdds(view: EncounterView, turn: EnemyTurnView, reaction:
     attackKind: intent.kind, location: intent.area ?? 'body', dodge: reaction === 'dodge', interpose: reaction === 'shield', afraid: isAfraid(view.fears, me.id, [target.id]), modifiers: [], skill,
     level: attackSkillLevel(intent.kind, skill, skillLookupFromMap(me.skills)), quality: npcWeaponFor(me, intent.kind)?.quality,
     distance: intent.distance, noOptics: intent.burst, dv,
+    hurtHand: weapon && needsHurtHand(weapon.facts, handsFree([], false, me.critical_injuries), me.stats.BODY ?? null, me.critical_injuries),
   }, view.combatants, defenses, facts);
 }
 

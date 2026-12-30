@@ -126,7 +126,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
           <div className="grid grid-cols-5 gap-1.5">
             {CHARACTER_STATS.map((stat) => {
               // Effective value: armor penalty and wounds (#653), EMP lowered by Humanity (#471); base when it differs
-              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: bodyEffects.working, timed });
+              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: bodyEffects.working, timed, injuries: character.critical_injuries });
               // #488: LUCK and EMP as current / maximum
               const tracker = stat === 'LUCK' ? trackers.luck : stat === 'EMP' ? trackers.emp : null;
               const value = tracker?.current ?? shown.value ?? undefined;

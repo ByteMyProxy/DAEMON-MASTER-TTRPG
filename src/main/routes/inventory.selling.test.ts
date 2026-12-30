@@ -6,6 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { app, db, gameDataService, campaignManager, llmClient, chatService, encounterService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { updateJson } from '../utils/json.js';
 import { SYN_ECONOMY } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import { setDiceSource } from '../../shared/dice/index.js';
@@ -84,6 +85,15 @@ describe('a direct sale', () => {
     fear(uuidv4()); // somebody else of that name
     dice(9, 5);
     expect((await s.direct(s.own())).body.haggle).toMatchObject({ player: { total: 15 } });
+  });
+
+  it('a haggle is talking: an injury of the character that makes speech hard counts (#532)', async () => {
+    const s = await scene();
+    await updateJson<{ character?: object }>(path.join(getDataDir(), 'campaigns', s.campaignId, 'world-state.json'), (w) => ({ ...w, character: { ...w.character!, critical_injuries: [
+      { name: '[EXAMPLE] Jaw', effect: '-3 to all Actions involving speech.', treated: false, body_part: 'head', roll: 4, quick_fix: 'N/A', treatment: 'N/A', death_save_penalty: 0 },
+    ] } }), {}, getDataDir());
+    dice(9, 5);
+    expect((await s.direct(s.own())).body.haggle).toMatchObject({ player: { total: 12 } });
   });
 
   it('both Operator ranks count when a Fixer sells to a Fixer', async () => {

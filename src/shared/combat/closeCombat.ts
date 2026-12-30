@@ -2,7 +2,10 @@
  * Hands, reach and unarmed damage (#520, Core Rulebook PDF p.176-179, p.183, p.187). Pure, shared by server and renderer.
  */
 import { injuryEffectActive, brawlingDamageDice, martialArtsDamageDice, type AttackKind, type BodyDamageDice } from './rules.js';
-import type { WeaponRowFacts } from './derivedStats.js';
+import { hurtHands } from './injuryEffects.js';
+import { weaponRowFacts, type WeaponRowFacts } from './derivedStats.js';
+import { namedWeapon } from '../data/cyberweapon.js';
+import type { Weapon } from '../types/gamedata.js';
 import type { CyberwareState } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { isNaturalSide, type Side } from '../data/cyberwareMounts.js';
@@ -29,7 +32,7 @@ export function unarmedDice(kind: AttackKind, body: number | null | undefined, c
 /** Injuries that leave an arm unable to hold anything (p.187). No side is stored (#533): each counts as an arm of its own. */
 const NO_HAND: ReadonlySet<string> = new Set(['Dismembered Arm', 'Dismembered Hand', 'Broken Arm'].map(canonicalCyberwareName));
 
-type Injury = { name?: unknown; treated?: unknown; quick_fixed?: unknown };
+type Injury = { name?: unknown; effect?: unknown; treated?: unknown; quick_fixed?: unknown };
 
 /** What decides whether a weapon can be held, next to the inventory. */
 export interface WeaponHold { injuries: readonly Injury[]; body: number | null }
@@ -61,3 +64,21 @@ export function canHold(weapon: Pick<WeaponRowFacts, 'hands' | 'kind'>, free: nu
   const oneHanded = weapon.kind === 'melee' && body !== null && body >= ONE_HAND_BODY;
   return free >= (oneHanded ? 1 : weapon.hands ?? 1);
 }
+
+/**
+ * #532: whether an Action needs the hand that is hurt: only when the ones left are not enough. Nobody stores which hand it is (#533), so the healthy
+ * one does the work and the hurt one holds the shield. `arms`: the hands there are, whatever they hold.
+ */
+export function needsHurtHand(weapon: Pick<WeaponRowFacts, 'hands' | 'kind'>, arms: number, body: number | null, injuries: Parameters<typeof hurtHands>[0]): boolean {
+  const hurt = hurtHands(injuries);
+  return hurt > 0 && !canHold(weapon, arms - hurt, body);
+}
+
+/** The same for a weapon without an inventory row, by its catalog name; what the catalog does not know costs nothing (#252). */
+export function namedHurtHand(weapons: readonly Weapon[], name: string | undefined, body: number | null, injuries: Parameters<typeof handsFree>[2] & Parameters<typeof hurtHands>[0]): boolean {
+  const found = name === undefined || hurtHands(injuries) === 0 ? undefined : namedWeapon(weapons, name);
+  return found !== undefined && needsHurtHand(weaponRowFacts(null, found as unknown as Record<string, unknown>), handsFree([], false, injuries ?? []), body, injuries);
+}
+
+/** Whether a Grab needs the hurt hand. */
+export const grabHurtHand = (arms: number, injuries: Parameters<typeof hurtHands>[0]): boolean => needsHurtHand({ hands: 1 }, arms, null, injuries);

@@ -113,8 +113,8 @@ import {
   woundState,
   stabilizationDv,
   AID_ERRORS,
-  injuryEffectActive,
   clampInt,
+  injuryEffectActive,
   deathSavePenalty,
   MAX_INJURY_PENALTY,
   MAX_RUNNING_PENALTY,
@@ -137,8 +137,9 @@ import { AIM_ERRORS, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLe
 import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
-import { CLOSE_ERRORS, canHold, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
+import { CLOSE_ERRORS, canHold, grabHurtHand, handsFree, isUnarmed, namedHurtHand, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../../../shared/combat/dying.js';
+import { headMultiplier, isSense, type Involves } from '../../../shared/combat/injuryEffects.js';
 import { canSuffer, isSuffered, withInjuries } from '../../../shared/combat/injuries.js';
 import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
 import type { GameDataService } from '../GameDataService.js';
@@ -261,7 +262,7 @@ type PlayerCheck = ({
   /** #549: the Skill, for the cyberware that adds to it, and the pieces whose condition the player says is met. */
   skillName?: string; cyberware?: readonly string[];
 } | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
-  & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number; /** #621: a Fixer adds their Operator rank to the Skill. */ operator?: number; /** #626 */ afraid?: boolean };
+  & { skill: number; dv?: number; terms: readonly RollModifier[]; luck?: number; /** #621: a Fixer adds their Operator rank to the Skill. */ operator?: number; /** #626 */ afraid?: boolean; /** #532: what it involves, as somebody said. */ involves?: readonly Involves[] };
 
 /** The weapon an attack uses after the row facts are applied (#470 Assumption 8b). */
 interface AttackWeapon {
@@ -272,6 +273,8 @@ interface AttackWeapon {
   autofire?: number;
   shells?: true;
   suppressive?: true;
+  /** #532: needs the hand that is hurt. */
+  hurtHand?: boolean;
 }
 
 const sum = (rolls: readonly number[]): number => rolls.reduce((total, r) => total + r, 0);
@@ -620,11 +623,6 @@ export class CombatService {
     return this.injuryRows().find(r => r.location === location && r.name === name);
   }
 
-  private hasActiveInjury(injuries: ActiveCriticalInjury[], bodyPart: 'head' | 'body', lowerName: string): boolean {
-    return injuries.some(i =>
-      i.body_part === bodyPart && typeof i.name === 'string' && i.name.toLowerCase() === lowerName && injuryEffectActive(i));
-  }
-
   /**
    * Roll 2d6 on the location table until the result is an injury the target is not already suffering
    * (a quick-fixed one counts as held, a healed one does not, #530). After MAX_INJURY_SAMPLES rejections, pick among the
@@ -840,11 +838,11 @@ export class CombatService {
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
   private checkedWeaponRow(characterId: string, hold: WeaponHold, req: WeaponRequest): CheckedWeapon {
-    const { row, facts, jammed, coat, round, rangeNames, builtIn } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold, req.arrowId);
+    const { row, facts, jammed, coat, round, rangeNames, builtIn, hurtHand } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold, req.arrowId);
     if (builtIn && req.attackKind === 'thrown') throw new ValidationError(WEAPON_ERRORS.NOT_THROWN);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
-    const weapon = mergeWeaponFacts(facts, req);
+    const weapon: AttackWeapon = { ...mergeWeaponFacts(facts, req), hurtHand };
     checkFire(req.fireMode, weapon, round ?? undefined, round ? this.inventoryService.roundsLeft(characterId, row) : undefined);
     if (req.attackKind === 'thrown' && (round !== null) !== (req.fireMode === 'blast')) throw new ValidationError(round ? FIRE_ERRORS.BLAST_ONLY : FIRE_ERRORS.NO_BLAST); // #524
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
@@ -976,7 +974,7 @@ export class CombatService {
     const ablate = throughSp > 0 && hit.ablate !== 0;
     const newSp = ablate ? safeNumber(Math.max(0, currentSp - (hit.ablate ?? 1))) : currentSp;
     const aimed = location === 'head';
-    const multiplier = aimed ? (this.hasActiveInjury(target.injuries, 'head', 'cracked skull') ? 3 : 2) : 1;
+    const multiplier = aimed ? headMultiplier(target.injuries) : 1;
     const penetrating = safeNumber(throughSp * multiplier);
 
     const sixes = sides === 6 ? rolls.filter(r => r === 6).length : 0;
@@ -1092,6 +1090,12 @@ export class CombatService {
     return { outcome: out, damage, stabilizationLost, finalize };
   }
 
+  /** #532: whether a weapon without an inventory row needs the hurt hand; likewise only one the catalog knows. */
+  private typedHurtHand(campaignId: string, state: WorldState, view: CombatantView, { weaponName, weaponType }: Pick<AttackRequest, 'weaponName' | 'weaponType'>): boolean {
+    const player = view.kind === 'player';
+    return namedHurtHand(this.gameDataService.getAll().weapons as Weapon[], weaponName ?? weaponType, player ? this.playerBody(campaignId, state) : view.stats.BODY ?? null, player ? this.getInjuries(state) : view.critical_injuries);
+  }
+
   /** A character's side of an attack: STATs after armor, wounds and lowered STATs, and their own Skills (#470, #570). */
   private characterSide(campaignId: string, state: WorldState, view: CombatantView): DefenderSide {
     const hp = this.getCharacterHp(state);
@@ -1105,7 +1109,7 @@ export class CombatService {
     };
     return {
       view, ref: effective('REF'), dex: effective('DEX'), skills: skillLookupFromList(this.playerSkillList(campaignId, state)), wound, armorPenalty,
-      grappled: this.grappled(campaignId), ...this.chipGear(campaignId),
+      grappled: this.grappled(campaignId), injuries: this.getInjuries(state), ...this.chipGear(campaignId),
     };
   }
 
@@ -1254,7 +1258,7 @@ export class CombatService {
     const skill = attackSkillLevel(kind, arm.skill, own.skills);
     return {
       view, runBy: this.playerRow(campaignId)?.id, stat, skill, wound: own.wound, armorPenalty: own.armorPenalty,
-      chip: attackChipTerm(own.chips ?? [], kind, arm.skill, skill), painless: own.painless, grappled: own.grappled,
+      chip: attackChipTerm(own.chips ?? [], kind, arm.skill, skill), painless: own.painless, grappled: own.grappled, injuries: own.injuries,
     };
   }
 
@@ -1721,21 +1725,23 @@ export class CombatService {
 
   /**
    * What a combatant rolls with a STAT and a Skill of their own: wounds, lowered STATs and cyberware included, `terms` on top. Null when
-   * their sheet does not say the STAT (#252). `at`: whom the Action goes at (#626); never given for resisting something. No dice.
+   * their sheet does not say the STAT (#252). `at`: whom the Action goes at (#626); never given for resisting something.
+   * `involves`: what of a Critical Injury counts (#532). No dice.
    */
-  private ownPool(campaignId: string, state: WorldState, target: CombatantView, { stat, skill }: { stat: CprStat | undefined; skill: string }, terms: readonly RollModifier[] = [], at: readonly string[] = []): OwnPool | null {
-    let own: { base: number | null | undefined; skills: SkillLookup; wound: WoundState | null; armorPenalty: number; timed: readonly TimedPenalty[] };
+  private ownPool(campaignId: string, state: WorldState, target: CombatantView, { stat, skill }: { stat: CprStat | undefined; skill: string }, terms: readonly RollModifier[] = [], at: readonly string[] = [], involves?: readonly Involves[]): OwnPool | null {
+    let own: { injuries?: ActiveCriticalInjury[]; base: number | null | undefined; skills: SkillLookup; wound: WoundState | null; armorPenalty: number; timed: readonly TimedPenalty[] };
     if (target.kind === 'player') {
       const side = this.characterSide(campaignId, state, target);
       own = {
+        injuries: this.getInjuries(state),
         base: stat && this.playerStat(state, stat), skills: side.skills, wound: side.wound, armorPenalty: side.armorPenalty ?? 0,
         timed: readTimedPenalties(state.character?.timed_penalties),
       };
-    } else own = { base: stat && target.stats[stat], skills: skillLookupFromMap(target.skills), wound: viewWound(target), armorPenalty: target.armor_penalty, timed: target.timed_penalties };
+    } else own = { base: stat && target.stats[stat], skills: skillLookupFromMap(target.skills), wound: viewWound(target), armorPenalty: target.armor_penalty, timed: target.timed_penalties, injuries: target.defense_spot === null ? target.critical_injuries : [] };
     if (!stat || own.base === null || own.base === undefined) return null;
     const level = own.skills(skill) ?? 0;
     const gear = target.kind === 'player' ? this.ownGear(campaignId, skill, level) : {};
-    return { stat: effectiveStat(stat, own.base, own), skill: level, terms: buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound, afraid: at.length > 0 && this.afraid(campaignId, target.id, at), ...gear }, terms) };
+    return { stat: effectiveStat(stat, own.base, own), skill: level, terms: buildAppliedModifiers('skill_check', { combatant: target, wound: own.wound, injuries: own.injuries, skill, involves, afraid: at.length > 0 && this.afraid(campaignId, target.id, at), ...gear }, terms) };
   }
 
   private static rollOwn({ stat, skill, terms }: OwnPool, rng?: RngFn): SuppressionRoll {
@@ -1822,7 +1828,7 @@ export class CombatService {
     const wsPath = this.getWorldStatePath(campaignId);
     // Player attacker (target is then an NPC): base STAT, skill list and wound read here, outside the SQLite
     // transaction; the weapon row is checked here for fast refusals and, like the armor penalty, re-read inside it
-    let playerAttack: { baseStat: number; skills: SkillLookup; wound: WoundState; timed: TimedPenalty[] } | null = null;
+    let playerAttack: { baseStat: number; skills: SkillLookup; wound: WoundState; timed: TimedPenalty[]; injuries: ActiveCriticalInjury[] } | null = null;
     let weapon0: AttackWeapon | null = null;
     let rangeNames: readonly string[] = [];
     let state0: WorldState = DEFAULT_WORLD_STATE; // for the check of an NPC a coated weapon hits (#552)
@@ -1852,6 +1858,7 @@ export class CombatService {
           skills: skillLookupFromList(this.playerSkillList(campaignId, state)),
           wound,
           timed: readTimedPenalties(state.character.timed_penalties),
+          injuries: this.getInjuries(state),
         };
       }
     } else {
@@ -1898,7 +1905,7 @@ export class CombatService {
     const npcAttacker = (view: CombatantView): AttackerSide => {
       const side = npcAttackerSide(view, attackKind, levelOf(burst ? AUTOFIRE_SKILL : skill0, skillLookupFromMap(view.skills)), CombatService.npcWeapon(view, attackKind)?.quality);
       if (side === null) throw CombatService.noRoll('stat_missing');
-      return side;
+      return { ...side, hurtHand: this.typedHurtHand(campaignId, state0, view, req) };
     };
     // #520: the dice of an unarmed attack come from the attacker's BODY as it is in the unit; refused before the attack counts
     const damageOf = (side: AttackerSide, state: WorldState): { count: number; sides: number } => {
@@ -1955,6 +1962,8 @@ export class CombatService {
             // Cyberoptics help a single shot or an Aimed Shot, never a burst (p.362)
             attackGear: burst ? [] : attackBonusTerms(this.attackGear(campaignId).bonuses, { kind: attackKind, aimed: isAimed(location), distance: req.distance }),
             wound: playerAttack.wound,
+            injuries: playerAttack.injuries,
+            hurtHand: weaponRow ? weaponRow.weapon.hurtHand : this.typedHurtHand(campaignId, state0, attacker, req),
             armorPenalty,
             quality: (weaponRow?.weapon ?? weapon0)?.quality,
           };
@@ -2260,7 +2269,8 @@ export class CombatService {
    * RNG order: shooter, then the targets as listed.
    */
   private suppress(campaignId: string, state: WorldState, attacker: CombatantView, own: (CheckedWeapon & { characterId: string }) | undefined, req: AreaAttackRequest, rng?: RngFn): SuppressionResult {
-    const shooter = this.ownPool(campaignId, state, attacker, { stat: 'REF', skill: AUTOFIRE_SKILL }, req.modifiers, req.targets.map((t) => t.id));
+    const hurtHand = own ? own.weapon.hurtHand : this.typedHurtHand(campaignId, state, attacker, req);
+    const shooter = this.ownPool(campaignId, state, attacker, { stat: 'REF', skill: AUTOFIRE_SKILL }, req.modifiers, req.targets.map((t) => t.id), hurtHand ? ['hand'] : []);
     if (shooter === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
     const targets = req.targets.map(({ id, dodge, interpose }) => {
       if (dodge || interpose) throw new ValidationError(FIRE_ERRORS.NO_DODGE);
@@ -2317,12 +2327,13 @@ export class CombatService {
     if (!player) {
       const side = npcAttackerSide(view, attackKind, attackSkillLevel(attackKind, weapon.skill, skillLookupFromMap(view.skills)), npcWeapon?.quality);
       if (side === null) throw CombatService.noRoll('stat_missing');
-      return { weapon: { ...weapon, quality: npcWeapon?.quality ?? 'standard' }, range, side };
+      return { weapon: { ...weapon, quality: npcWeapon?.quality ?? 'standard' }, range, side: { ...side, hurtHand: this.typedHurtHand(campaignId, state, view, req) } };
     }
-    const { ref, dex, skills, wound, armorPenalty, chips, painless, grappled } = this.characterSide(campaignId, state, view);
+    const { ref, dex, skills, wound, armorPenalty, chips, painless, grappled, injuries } = this.characterSide(campaignId, state, view);
     const skill = attackSkillLevel(attackKind, weapon.skill, skills);
     return { weapon, own, range, side: {
-      view, quality: weapon.quality, stat: CombatService.statOrThrow(statName === 'REF' ? ref : dex), skill, wound, armorPenalty, chip: attackChipTerm(chips ?? [], attackKind, weapon.skill, skill), painless, grappled,
+      view, quality: weapon.quality, stat: CombatService.statOrThrow(statName === 'REF' ? ref : dex), skill, wound, armorPenalty, chip: attackChipTerm(chips ?? [], attackKind, weapon.skill, skill), painless, grappled, injuries,
+      hurtHand: own ? weapon.hurtHand : this.typedHurtHand(campaignId, state, view, req),
       // A launcher fires single shots (p.362); a shell is no such thing
       attackGear: blast ? attackBonusTerms(this.attackGear(campaignId).bonuses, { kind: attackKind, aimed: false, distance: req.distance }) : [],
     } };
@@ -2630,7 +2641,7 @@ export class CombatService {
         const hpNow = this.getCharacterHp(state);
         const terms = actorTech === undefined
           ? buildAppliedModifiers('skill_check', {
-            wound: woundState(hpNow.current, hpNow.max), grappled: this.grappled(campaignId), ...this.ownGear(campaignId, cybertech ? 'Cybertech' : skill, skillLevel),
+            wound: woundState(hpNow.current, hpNow.max), grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill, ...this.ownGear(campaignId, cybertech ? 'Cybertech' : skill, skillLevel),
           }, [])
           : [];
         const modifier = sumModifiers(terms);
@@ -3061,9 +3072,9 @@ export class CombatService {
     const mine = npcAbilityRank({ role: ownValue(sheet, 'role'), role_ability_rank: ownValue(sheet, 'role_ability_rank') } as Haggler, OPERATOR);
     const operator = npcAbilityRank(fixer, OPERATOR);
     if (typeof mine !== 'number' || typeof operator !== 'number') throw new ConflictError(SALE_ERRORS.NO_RANK);
-    const against = this.findOpponent(campaignId, { opponent_id: fixer.id, skill: HAGGLE_SKILL, stat: 'COOL', stat_value: gm.cool, skill_value: gm.trading });
+    const against = this.findOpponent(campaignId, { opponent_id: fixer.id, skill: HAGGLE_SKILL, stat: 'COOL', stat_value: gm.cool, skill_value: gm.trading }, undefined, ['speech']); // #532: nobody haggles without speaking
     const skill = skillLookupFromList(this.playerSkillList(campaignId, state))(HAGGLE_SKILL) ?? 0;
-    const roll = this.ownRollIn(campaignId, state, { statName: 'COOL', skillName: HAGGLE_SKILL, skill, operator: mine, terms: [], afraid: this.fears(campaignId, 'player', against.who) }, rng);
+    const roll = this.ownRollIn(campaignId, state, { statName: 'COOL', skillName: HAGGLE_SKILL, skill, operator: mine, terms: [], involves: ['speech'], afraid: this.fears(campaignId, 'player', against.who) }, rng);
     const player = roll(spendLuck(this.db.getDatabase(), campaignId, luck, 'skill_check'));
     const other = asOpponent('npc', () => resolveSkillRoll(against.stat, against.level + operator, against.terms, undefined, rng));
     const side = (name: string, r: SkillRollResult, level: number, rank: number): HaggleSide => ({ name, total: r.total, d10: r.d10Roll, stat: r.stat, skill: level, operator: rank, modifier: r.modifier });
@@ -3165,7 +3176,7 @@ export class CombatService {
   private ownSurgeon(campaignId: string, state: WorldState): OwnSurgeon {
     return (level) => {
       const hp = this.getCharacterHp(state);
-      const terms = buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max), grappled: this.grappled(campaignId), ...this.ownGear(campaignId, 'Surgery', level) }, []);
+      const terms = buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max), grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill: 'Surgery', ...this.ownGear(campaignId, 'Surgery', level) }, []);
       return { tech: this.actionTech(state, undefined), terms };
     };
   }
@@ -3310,8 +3321,8 @@ export class CombatService {
         const level = (own ? skillLookupFromList(this.playerSkillList(campaignId, state))(opts.skill)
           : (npc && skillLookupFromMap(npc.skills)(opts.skill)) ?? opts.skillLevel) ?? 0;
         // #470: self-stabilization takes the patient's wound term
-        const terms = own ? buildAppliedModifiers('skill_check', { wound: ws, grappled: this.grappled(campaignId), ...this.ownGear(campaignId, opts.skill, level) }, [])
-          : npc ? buildAppliedModifiers('skill_check', { combatant: npc, wound: viewWound(npc) }, []) : [];
+        const terms = own ? buildAppliedModifiers('skill_check', { wound: ws, grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill: opts.skill, ...this.ownGear(campaignId, opts.skill, level) }, [])
+          : npc ? buildAppliedModifiers('skill_check', { combatant: npc, wound: viewWound(npc), skill: opts.skill }, []) : [];
         const modifier = sumModifiers(terms);
         const poolResult = rollPool(tech, level, modifier, rng);
         const success = checkAgainstDV(poolResult.total, dv);
@@ -3364,7 +3375,7 @@ export class CombatService {
           const tech = this.actionTech(state, undefined);
           const level = skillLookupFromList(this.playerSkillList(campaignId, state))(skill) ?? 0;
           const hp = this.getCharacterHp(state);
-          const terms = buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max), grappled: this.grappled(campaignId), ...this.ownGear(campaignId, skill, level) }, opts.terms);
+          const terms = buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max), grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill, ...this.ownGear(campaignId, skill, level) }, opts.terms);
           return CombatService.repairCheck(tech, level, [...terms, ...spendLuck(this.db.getDatabase(), campaignId, opts.luck ?? 0, 'skill_check')], dv, rng);
         });
         result = { inventory_id: view.inventory_id, name: view.name, skill: view.skill, check, rule, success: check.success, job };
@@ -3654,7 +3665,7 @@ export class CombatService {
     const wound = woundState(hp.current, hp.max);
     const woundIgnored = wound === 'serious' && this.chipGear(campaignId).painless;
     const timed = readTimedPenalties(state.character.timed_penalties);
-    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId), timed };
+    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId), timed, injuries: this.getInjuries(state) };
     const effectiveOf = (name: 'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY'): number | null => {
       const base = this.playerStat(state, name);
       return base === null ? null : effectiveStat(name, base, ctx);
@@ -3692,6 +3703,7 @@ export class CombatService {
       wound_state: wound,
       wound_penalty: woundIgnored ? 0 : woundActionPenalty(wound),
       wound_ignored: woundIgnored,
+      hurt_hand: grabHurtHand(this.armsOf(campaignId, state), this.getInjuries(state)),
       timed_penalties: timed,
       speedware: this.speedwareNow(campaignId, state),
       effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
@@ -3716,13 +3728,13 @@ export class CombatService {
   }
 
   /**
-   * The character's wound term for a check (#470) and that of a Grapple (#526), [] without a world-state character (#652: a dive can run without
+   * The character's wound term for a check (#470), that of a Grapple (#526) and those of Critical Injuries (#532), [] without a world-state character (#652: a dive can run without
    * one). Synchronous: NetrunningService calls it inside its `updateJson` updater.
    */
-  woundTerms(campaignId: string, state: WorldState): RollModifier[] {
+  woundTerms(campaignId: string, state: WorldState, involves?: readonly Involves[]): RollModifier[] {
     if (!state.character) return [];
     const { current, max } = this.getCharacterHp(state);
-    return buildAppliedModifiers('skill_check', { wound: woundState(current, max), painless: this.chipGear(campaignId).painless, grappled: this.grappled(campaignId) }, []);
+    return buildAppliedModifiers('skill_check', { wound: woundState(current, max), painless: this.chipGear(campaignId).painless, grappled: this.grappled(campaignId), injuries: this.getInjuries(state), involves }, []);
   }
 
   /** The wound term of any NPC with these HP (Core PDF p.187). */
@@ -3751,7 +3763,7 @@ export class CombatService {
   ): Promise<SkillRollResponse> {
     await this.validateCampaign(campaignId);
     const side = opts.opposed && opposedSide(opts.opposed.player_skill, opts.opposed.skill, opts.opposed.side);
-    const against = opts.opposed && this.findOpponent(campaignId, opts.opposed);
+    const against = opts.opposed && this.findOpponent(campaignId, opts.opposed, undefined, opts.involves?.some(isSense) ? opts.involves.filter(isSense) : undefined); // #532: how the player speaks or acts is not theirs
     // #626: only who acts is held back, never who defends
     const held = (by: FacedownSide): boolean => against !== undefined && side === (by === 'player' ? 'attacker' : 'defender') && this.fears(campaignId, by, against.who);
     const rollOwn = await this.ownRoll(campaignId, { ...opts, afraid: held('player') }, rng);
@@ -3770,7 +3782,7 @@ export class CombatService {
    * (409, #252), without the Skill it is level 0 (Core PDF p.130). An NPC in a fight rolls with its own wounds, armor
    * and lowered STATs, as in `ownCheck`. Synchronous, no dice.
    */
-  private findOpponent(campaignId: string, req: OpposedRequest, refuse: { stat: string; unconscious: string } = { stat: OPPOSED_ERRORS.NO_STAT, unconscious: OPPOSED_ERRORS.UNCONSCIOUS }): { info: Omit<OpponentRoll, keyof SkillRollResult>; stat: number; level: number; terms: RollModifier[]; who: Opponent; fighter?: CombatantView } {
+  private findOpponent(campaignId: string, req: OpposedRequest, refuse: { stat: string; unconscious: string } = { stat: OPPOSED_ERRORS.NO_STAT, unconscious: OPPOSED_ERRORS.UNCONSCIOUS }, involves?: readonly Involves[]): { info: Omit<OpponentRoll, keyof SkillRollResult>; stat: number; level: number; terms: RollModifier[]; who: Opponent; fighter?: CombatantView } {
     const key = req.opponent === undefined ? undefined : dedupNameKey(req.opponent);
     const isThem = (id: string, name: string): boolean => (req.opponent_id !== undefined ? id === req.opponent_id : key !== undefined && dedupNameKey(name) === key);
     const fighters = (this.encounters.getActive(campaignId)?.combatants ?? []).filter((c) => c.kind === 'npc'
@@ -3794,9 +3806,9 @@ export class CombatService {
     return {
       info: { name: shownName(fighter?.name ?? record?.name ?? req.opponent), skill_name: req.skill, ...(statName ? { stat_name: statName } : {}) },
       stat: statName && fighter
-        ? effectiveStat(statName, base, { armorPenalty: fighter.armor_penalty, wound, timed: fighter.timed_penalties }) : base,
+        ? effectiveStat(statName, base, { armorPenalty: fighter.armor_penalty, wound, timed: fighter.timed_penalties, injuries: fighter.critical_injuries }) : base,
       level,
-      terms: buildAppliedModifiers('skill_check', { combatant: fighter, wound }, []),
+      terms: buildAppliedModifiers('skill_check', { combatant: fighter, wound, skill: req.skill, involves }, []),
       who: { row: fighter?.id, npc_id: fighter?.npc_id ?? record?.id, name: fighter?.name ?? record?.name ?? req.opponent ?? '' },
       fighter,
     };
@@ -3814,20 +3826,20 @@ export class CombatService {
       const boosts = opts.interfaceAbility !== undefined && state.netrun_state?.active
         ? boosterTerms(state.netrun_state.programs, opts.interfaceAbility, (name) => this.gameDataService.getProgramByName(name))
         : [];
-      return (luck) => resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(campaignId, state), ...boosts, ...(opts.afraid ? [fearTerm()] : []), ...opts.terms, ...luck]), opts.dv, rng);
+      return (luck) => resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(campaignId, state, opts.involves), ...boosts, ...(opts.afraid ? [fearTerm()] : []), ...opts.terms, ...luck]), opts.dv, rng);
     }
     if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     const hp = this.getCharacterHp(state);
     const wound = woundState(hp.current, hp.max);
     const gear = opts.skillName === undefined ? { painless: this.chipGear(campaignId).painless } : this.ownGear(campaignId, opts.skillName, opts.skill, opts.cyberware);
-    const applied = buildAppliedModifiers('skill_check', { wound, grappled: this.grappled(campaignId), afraid: opts.afraid, ...gear }, opts.terms);
+    const applied = buildAppliedModifiers('skill_check', { wound, grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill: opts.skillName, involves: opts.involves, afraid: opts.afraid, ...gear }, opts.terms);
     const baseStat = CombatService.statOrThrow(this.playerStat(state, opts.statName));
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     const armorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;
     const stat = effectiveStat(opts.statName, baseStat, {
       armorPenalty, wound, humanity: opts.statName === 'EMP' ? this.playerHumanity(campaignId, state) : null,
       body: opts.statName === 'BODY' ? this.bodyEffects(campaignId) : [],
-      timed: readTimedPenalties(state.character.timed_penalties),
+      timed: readTimedPenalties(state.character.timed_penalties), injuries: this.getInjuries(state),
     });
     return (luck) => ({
       ...resolveSkillRoll(stat, opts.skill + (opts.operator ?? 0), [...applied, ...luck], opts.dv, rng),
@@ -3962,6 +3974,13 @@ export class CombatService {
     return npcHands(view.kind === 'player' ? { ...view, critical_injuries: this.getInjuries(state) } : view);
   }
 
+  /** #532: the hands somebody has, whatever they hold; without `view` the character's. */
+  private armsOf(campaignId: string, state: WorldState, view?: CombatantView): number {
+    const characterId = view?.kind === 'npc' ? null : this.campaignManager.getCampaignCharacterId(campaignId);
+    if (characterId !== null) return this.inventoryService.arms(characterId, this.getInjuries(state));
+    return handsFree([], false, view?.kind === 'npc' ? view.critical_injuries : this.getInjuries(state));
+  }
+
   /** What a Grab for an object is after, and what winning it does. The attacker gets no item from it: what they do with it is the GM's (#498). Their own comes back into their hand. */
   private grabItem(campaignId: string, attacker: CombatantView, target: CombatantView, item: string | undefined): () => string {
     if (item === undefined) throw new ValidationError(GRAPPLE_ERRORS.ITEM);
@@ -4014,7 +4033,8 @@ export class CombatService {
       if (this.handsFor(campaignId, state, attacker) < 1) throw new ConflictError(GRAPPLE_ERRORS.NO_HAND);
       const take = goal === 'take' ? this.grabItem(campaignId, attacker, target, req.item) : null;
       const brawl = { stat: 'DEX', skill: 'Brawling' } as const;
-      const mine = this.ownPool(campaignId, state, attacker, brawl, req.modifiers, [targetId]);
+      const hurtHand = grabHurtHand(this.armsOf(campaignId, state, attacker), attacker.kind === 'player' ? this.getInjuries(state) : attacker.critical_injuries);
+      const mine = this.ownPool(campaignId, state, attacker, brawl, req.modifiers, [targetId], hurtHand ? ['hand'] : []);
       // #528: nor can who does not sense it
       const theirs = target.unconscious || this.encounters.unseen(campaignId).includes(targetId) ? undefined : this.ownPool(campaignId, state, target, brawl);
       if (mine === null || theirs === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);

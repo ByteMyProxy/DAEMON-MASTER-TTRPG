@@ -729,6 +729,20 @@ describe('during a run', () => {
     expect(result.attack).toMatchObject({ rollResult: 10, applied_modifiers: [{ source: 'fear', value: -2 }] });
   });
 
+  it('the Critical Injuries of whoever runs it count, in its attack and its defense (#532)', async () => {
+    await held();
+    await service.operateNode(id, '2', WALKER, 'use');
+    const effect = '-4 to Ranged Attacks & Perception Checks involving vision.';
+    const ws = await world();
+    const injury = (name: string, text: string) => ({ name, effect: text, body_part: 'head', treated: false });
+    await writeJsonAtomic(wsPath(), { ...ws, character: { ...ws.character!, critical_injuries: [injury('Eye', effect), injury('Bruise', '-2 to all Actions.')] } }, dir);
+    const guard = encounters.addNpc(id, { name: 'Guard', stats: { REF: 5, DEX: 5 }, hp_max: 20 }).id;
+    const { result } = await service.defenseAttack(id, { combatantId: row(WALKER)!.id, targetId: guard, weapon: GUN, dv: 13, dodge: false, location: 'body' }, seq(5));
+    expect(result.attack).toMatchObject({ rollResult: 6, applied_modifiers: [{ source: 'injury', label: 'Eye', value: -4 }, { source: 'injury', label: 'Bruise', value: -2 }] });
+    const blow = await combat.resolveAttack(id, { encounterId: encounters.getActive(id)!.id, attackerId: guard, targetId: row(WALKER)!.id, attackKind: 'melee', location: 'body', weaponDamage: '2d6', dodge: false, modifiers: [] }, seq(5, 9, 3, 3));
+    expect(blow.defense).toMatchObject({ mode: 'opposed', applied_modifiers: [{ source: 'injury', label: 'Bruise', value: -2 }] });
+  });
+
   it('an attack that is due is lost when the order can no longer stand', async () => {
     await held();
     await service.operateNode(id, '2', WALKER, 'use');

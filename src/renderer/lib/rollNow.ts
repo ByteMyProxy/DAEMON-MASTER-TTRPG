@@ -23,6 +23,7 @@ import type { SkillChipView } from '@shared/data/skillChip';
 import { CPR_STATS, SKILL_NAME_RE } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
 import { linkedStat } from './statDisplay';
+import type { Involves } from '@shared/combat/injuryEffects';
 import type { OpposedRequest } from '@shared/dice/opposed';
 import { diceTrayRollBody, roleRollBody, validDv } from './diceTrayRoll';
 
@@ -53,6 +54,7 @@ export type RollNowPlan =
 export type RollNowCharacter = Pick<CyberpunkCharacter, 'skills' | 'role' | 'role_ability_rank'>;
 
 const DEATH_SAVE_RE = /death save/i;
+export const isDeathSave = (request: Pick<RollRequestBlock, 'label'>): boolean => DEATH_SAVE_RE.test(request.label);
 const DICE_RE = /^(\d{1,2})d(\d{1,3})$/;
 /** Raw Roll Now counts stay 1-10 as before #471. */
 const MAX_RAW_COUNT = 10;
@@ -150,12 +152,12 @@ export function planRollNow(
   return { kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL };
 }
 
-/** The `POST /api/game/roll` body of a planned check. `cyberware`: the pieces whose condition the player ticked (#549). */
-export function rollNowBody(plan: Extract<RollNowPlan, { kind: 'server' | 'role' }>, campaignId: string, cyberware: readonly string[] = []): Record<string, unknown> {
+/** The `POST /api/game/roll` body of a planned check. `cyberware`: the pieces whose condition the player ticked (#549); `involves`: `involvesToSend` (#532). */
+export function rollNowBody(plan: Extract<RollNowPlan, { kind: 'server' | 'role' }>, campaignId: string, cyberware: readonly string[] = [], involves?: readonly Involves[]): Record<string, unknown> {
   const terms = plan.modifiers.map((t) => ({ source: 'gm' as const, label: t.label, value: t.value }));
   const body = plan.kind === 'role'
-    ? roleRollBody({ campaignId, rank: plan.rank, dv: plan.dv, terms, ability: plan.ability })
-    : diceTrayRollBody({ campaignId, statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms, skillName: plan.skillName, cyberware });
+    ? roleRollBody({ campaignId, rank: plan.rank, dv: plan.dv, terms, ability: plan.ability, involves })
+    : diceTrayRollBody({ campaignId, statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms, skillName: plan.skillName, cyberware, involves });
   return plan.opposed ? { ...body, opposed: plan.opposed } : body;
 }
 

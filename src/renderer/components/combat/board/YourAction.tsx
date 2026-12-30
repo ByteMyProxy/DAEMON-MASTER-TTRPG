@@ -41,7 +41,7 @@ import { isAfraid } from '@shared/combat/facedown';
 import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
 import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
-import { CLOSE_ERRORS, canHold, isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
+import { CLOSE_ERRORS, canHold, isUnarmed, namedHurtHand, unarmedDice } from '@shared/combat/closeCombat';
 import { RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import { effectiveStat } from '@shared/combat/derivedStats';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
@@ -594,6 +594,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     afraid: isAfraid(encounter.fears, attacker?.id, wide ? [...areaPick.hit] : target ? [target.id] : []), skill: rolledSkill || undefined, level, noOptics: burst || shells,
     quality: usesBody ? undefined : isPlayerAttacker ? invWeapon?.quality ?? (legacyWeapon?.catalogName ? legacyWeapon.facts.quality : undefined) : npcOwn?.quality,
     distance: distance?.ok ? distance.distance : undefined, dv: shot.band?.dv ?? undefined,
+    hurtHand: usesBody || !attacker ? false : invWeapon ? invWeapon.hurt_hand === true
+      : namedHurtHand(catalogWeapons, weaponName ?? (ranged && !shot.known ? rangeChoice.type : undefined), (isPlayerAttacker ? status?.effective_stats?.BODY : attacker.stats.BODY) ?? null, isPlayerAttacker ? status?.critical_injuries ?? [] : attacker.critical_injuries),
   };
   const areaDv = shells ? SHELL.dv : roll.dv;
   const odds: Odds | null = !attacker || (!wide && !target) || suppress ? null
