@@ -121,7 +121,7 @@ describe('CombatService.treatInjury with an empty catalog', () => {
     const svc = new CombatService(db, campaignManager, stubCatalog([tpl]), dir);
     const id = await setup();
     const r = await npcAttacksPlayer(svc, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seq([8, 6, 6, 2]));
-    expect(r.critical_injury).toBeUndefined();
+    expect(r.critical_injuries).toBeUndefined();
     expect(await storedInjuries(id)).toEqual([]);
     expect(warn).toHaveBeenCalledWith('[CombatService] No unheld critical injury in catalog for body; skipping injury');
   });
@@ -136,7 +136,7 @@ describe('CombatService with a real GameDataService over empty dirs (#353)', () 
     const svc = new CombatService(db, campaignManager, gd, dir);
     const id = await setup();
     const r = await npcAttacksPlayer(svc, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seq([8, 6, 6, 2]));
-    expect(r.critical_injury).toBeUndefined();
+    expect(r.critical_injuries).toBeUndefined();
     expect(r.hp_after).toBe(21);
     expect(await storedInjuries(id)).toEqual([]);
     expect(warn).toHaveBeenCalledWith('[CombatService] No unheld critical injury in catalog for body; skipping injury');

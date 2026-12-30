@@ -100,10 +100,10 @@ describe('CombatService', () => {
       const result = await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng);
       expect(result.hp_after).toBe(0);
       expect(result.death_save_required).toBe(true);
-      expect(result.critical_injury).toBeDefined();
-      expect(result.critical_injury!.name).toBe(synInjury('body', 5).name);
-      expect(result.critical_injury!.body_part).toBe('body');
-      expect(result.critical_injury!.treated).toBe(false);
+      expect(result.critical_injuries).toBeDefined();
+      expect(result.critical_injuries![0].name).toBe(synInjury('body', 5).name);
+      expect(result.critical_injuries![0].body_part).toBe('body');
+      expect(result.critical_injuries![0].treated).toBe(false);
     });
 
     it('does not ablate SP when no damage gets through', async () => {
@@ -177,7 +177,7 @@ describe('CombatService', () => {
       // First cause an injury: d10=8 (hit), damage=[6,6,6]=18, injury 2d6=[3,3]=6
       const rng1 = createSeededRng([8, 6, 6, 6, 3, 3]);
       const attackResult = await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng1);
-      expect(attackResult.critical_injury!.name).toBe(row.name);
+      expect(attackResult.critical_injuries![0].name).toBe(row.name);
 
       // Quick Fix: d10=9, total = TECH 5 + Paramedic 6 + 9 = 20 vs DV13 => success
       const rng2 = createSeededRng([9]);

@@ -91,13 +91,13 @@ describe('a leg, one hit', () => {
 
   it('comes on top of a rolled Critical Injury, each with its Bonus Damage (FAQ)', () => {
     const out = combatService.applyHit(target(), shot([6, 6]), seq(2, 2)); // 2d6 = 4
-    expect([out.injury?.name, out.aimedInjury?.name, out.damage.bonus_damage, out.hpAfter]).toEqual(['Punctured Lung', 'Broken Leg', 10, 25]);
+    expect([out.injuries[0]?.name, out.aimedInjury?.name, out.damage.bonus_damage, out.hpAfter]).toEqual(['Punctured Lung', 'Broken Leg', 10, 25]);
     // the table gave one leg, the aim breaks the other
     const both = combatService.applyHit(target(), shot([6, 6]), seq(4, 4));
-    expect([both.injury?.name, both.aimedInjury?.name]).toEqual(['Broken Leg', 'Broken Leg']);
+    expect([both.injuries[0]?.name, both.aimedInjury?.name]).toEqual(['Broken Leg', 'Broken Leg']);
     // two sixes that do not get through SP are a Critical Injury, but no damage through SP
     const stopped = combatService.applyHit(target({ sources: [{ kind: 'legacy', inventoryId: null, name: 'Armor', covers: ['body'], current: 18, max: 18 }] }), shot([6, 6]), seq(2, 2));
-    expect([stopped.injury?.name, stopped.aimedInjury, stopped.damage.bonus_damage]).toEqual(['Punctured Lung', undefined, 5]);
+    expect([stopped.injuries[0]?.name, stopped.aimedInjury, stopped.damage.bonus_damage]).toEqual(['Punctured Lung', undefined, 5]);
   });
 
   it('needs a leg that is whole; Rubber and a body that is full of injuries break none', () => {

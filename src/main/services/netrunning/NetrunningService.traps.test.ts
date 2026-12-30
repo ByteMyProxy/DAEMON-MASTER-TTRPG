@@ -536,7 +536,7 @@ describe('Critical Injuries for a minute', () => {
   });
 
   it('a full list is said, not thrown', async () => {
-    await setCharacter({ critical_injuries: Array.from({ length: 22 }, (_, i) => ({ name: `Old ${i}`, effect: '', body_part: 'body', treated: true })) });
+    await setCharacter({ critical_injuries: Array.from({ length: 22 }, (_, i) => ({ name: `Old ${i}`, effect: '', body_part: 'body', treated: false })) });
     encounters.start(id, 'V');
     await set(FLASH, ['V'], {}, seq(2));
     expect((await seen(FLASH.name)).said).toContain('Dull Eye: no more injuries can be noted');

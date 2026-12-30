@@ -321,14 +321,14 @@ describe('resolveAttack armor and hit location', () => {
     // injury 2d6 [2,3] = 5 => head roll 5
     const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 10, location: 'head' }, seq([8, 6, 6, 1, 2, 3]));
     expect(r.damage).toMatchObject({ penetrating_damage: 4, bonus_damage: 5, multiplier: 2 });
-    expect(r.critical_injury!.name).toBe(synInjury('head', 5).name);
+    expect(r.critical_injuries![0].name).toBe(synInjury('head', 5).name);
     expect(r.hp_after).toBe(31);
   });
 
   it('a Cracked Skull rolled by this hit does not apply x3 to it', async () => {
     const id = await setup();
     const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 10, location: 'head' }, seq([8, 6, 6, 1, 4, 5]));
-    expect(r.critical_injury!.name).toBe('Cracked Skull');
+    expect(r.critical_injuries![0].name).toBe('Cracked Skull');
     expect(r.damage).toMatchObject({ penetrating_damage: 4, multiplier: 2 });
     expect(r.hp_after).toBe(31);
   });

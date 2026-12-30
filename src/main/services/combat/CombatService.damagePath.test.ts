@@ -114,7 +114,7 @@ describe('applyHit kinds (#472 Phase 1)', () => {
   it('direct: no SP, no ablation, multiplier 1, no location; amount 0 is not damaged', () => {
     const r = service.applyHit(target(), { kind: 'direct', damage: { amount: 15 } }, seq([]));
     expect(r).toMatchObject({ hpAfter: 25, ablate: false, damaged: true, mortal: false });
-    expect(r.injury).toBeUndefined();
+    expect(r.injuries).toEqual([]);
     expect(r.damage).toMatchObject({ kind: 'direct', effective_sp: 0, multiplier: 1, penetrating_damage: 15 });
     expect(r.damage.location).toBeUndefined();
     expect(r.damage.attack_kind).toBeUndefined();
@@ -131,14 +131,14 @@ describe('applyHit kinds (#472 Phase 1)', () => {
   it('brain at HP 0: HP 0, no injury, penalty unchanged, damaged', () => {
     const r = service.applyHit(target({ hp: { current: 0, max: 40 }, deathSavePenalty: 2 }), { kind: 'brain', damage: { amount: 6 } }, seq([]));
     expect(r).toMatchObject({ hpAfter: 0, deathSavePenaltyAfter: 2, mortal: false, damaged: true });
-    expect(r.injury).toBeUndefined();
+    expect(r.injuries).toEqual([]);
     expect(r.damage.kind).toBe('brain');
   });
 
   it('attack at HP 0, 9 through SP 0: Mortally Wounded injury (body roll 7), bonus 5, HP 0, penalty +1', () => {
     const t = target({ hp: { current: 0, max: 40 }, sources: [] });
     const r = service.applyHit(t, { kind: 'attack', damage: { amount: 9 }, location: 'body', attackKind: 'ranged' }, seq([3, 4]));
-    expect(r.injury!.name).toBe(synInjury('body', 7).name);
+    expect(r.injuries[0].name).toBe(synInjury('body', 7).name);
     expect(r).toMatchObject({ hpAfter: 0, mortal: true, deathSavePenaltyAfter: 1, damaged: true });
     expect(r.damage.bonus_damage).toBe(5);
   });
@@ -147,7 +147,7 @@ describe('applyHit kinds (#472 Phase 1)', () => {
     const t = target({ hp: { current: 0, max: 40 }, sources: [], injuries: SYN_INJURIES_BODY.map((i) => held(i.name)) });
     const r = service.applyHit(t, { kind: 'attack', damage: { amount: 9 }, location: 'body', attackKind: 'ranged' }, seq([]));
     expect(r).toMatchObject({ mortal: true, deathSavePenaltyAfter: 1, hpAfter: 0 });
-    expect(r.injury).toBeUndefined();
+    expect(r.injuries).toEqual([]);
     expect(r.damage.bonus_damage).toBe(0);
   });
 
@@ -213,7 +213,7 @@ describe('applyDamage through applyHitToPlayer (#472 Phase 2)', () => {
     const r = await service.applyDamage(id, 9, 'body', {}, seq([3, 4]));
     expect(r.damage!.bonus_damage).toBe(5);
     expect(r.hp_after).toBe(0);
-    expect(r.critical_injury!.name).toBe(synInjury('body', 7).name);
+    expect(r.critical_injuries![0].name).toBe(synInjury('body', 7).name);
     let c = character(id);
     expect(c.critical_injuries!.map((i) => i.name)).toEqual([synInjury('body', 7).name]);
     expect(c.death_save_penalty).toBe(1);

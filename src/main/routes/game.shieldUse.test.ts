@@ -109,7 +109,7 @@ describe('in the way of one attack', () => {
     const first = await s.hit(rifle, [5, 6, 2]);
     expect(first).toMatchObject({ attack: { hit: true }, defense: { mode: 'dv' }, shield: { name: 'Shield', hp_before: 10, hp_after: 2, absorbed: 8, destroyed: false }, hp_after: 50, ammo: { name: 'Basic Ammunition' } });
     expect(first).not.toHaveProperty('damage');
-    expect(first).not.toHaveProperty('critical_injury');
+    expect(first).not.toHaveProperty('critical_injuries');
     expect(await s.hit(rifle, [5, 6, 6])).toMatchObject({ shield: { hp_after: 0, absorbed: 2, excess_lost: 10, destroyed: true }, hp_after: 50 });
     expect(await s.row(s.guard)).toMatchObject({ hp: { current: 50 }, armor: { body: { current: 4 } }, critical_injuries: [], shield: { current: 0, max: 10, in_hand: true } });
     await expect(s.hit(rifle, [])).rejects.toThrow(SHIELD_ERRORS.NONE); // broken

@@ -234,13 +234,14 @@ function resistNote({ dv, skill, dice, injuries, flash, immune, total, passed, d
   if (total === undefined) return `${skill} DV ${dv} or ${dice ? `${dice.count}d${dice.sides} straight to HP` : `${list} for a minute`}: yours to settle`;
   return `${skill} ${total}${termNote(applied_modifiers)} vs DV ${dv}: ${passed ? 'RESISTED' : damage !== undefined ? `${damage} straight to HP` : `${list} for a minute`}`;
 }
+const woundsLine = (list: readonly { name: string }[]): string => `Critical Injury: ${list.map((i) => plainText(i.name, 60)).join(', ')}`;
 /** #582: what an attack of a drone did, for the log, the player and the GM. */
-function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injury: injury, resist, ignited, shield, human_shield: body }: CombatResult, left?: number): string {
+function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injuries: wounds, resist, ignited, shield, human_shield: body }: CombatResult, left?: number): string {
   const said: string[] = [];
   if (shield) said.push(`${plainText(shield.name, 60)} takes ${shield.absorbed}${shield.destroyed ? ' and is destroyed' : ` (${shield.hp_after} HP left)`}`);
   if (body) said.push(`${plainText(body.name, 60)} is held in the way and takes it${body.hp_after === 0 ? ', at 0 HP' : ''}`);
   if (damage && damage.kind === 'attack') said.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP`);
-  if (injury) said.push(`Critical Injury: ${plainText(injury.name, 60)}`);
+  if (wounds) said.push(woundsLine(wounds));
   if (resist) said.push(resistNote(resist));
   if (ignited) said.push(`on fire: ${ignited} straight to HP at the end of each of their Turns`);
   // #525: a round the shield stopped does nothing more
@@ -262,7 +263,7 @@ function areaStrikeLine(arm: DefenseArm, { attack, targets, waiting, ammo }: Are
       if (t.shield) did.push(`${plainText(t.shield.name, 60)}${t.shield.destroyed ? ' is destroyed' : ' holds'}`);
       if (t.human_shield) did.push(`${plainText(t.human_shield.name, 60)} is held in the way and takes it`);
       if (t.damage && !t.resist) did.push(`${t.damage.penetrating_damage + (t.damage.bonus_damage ?? 0)} to HP`);
-      if (t.critical_injury) did.push(`Critical Injury: ${plainText(t.critical_injury.name, 60)}`);
+      if (t.critical_injuries) did.push(woundsLine(t.critical_injuries));
       if (t.resist) did.push(resistNote(t.resist));
       if (t.ignited) did.push(`on fire (${t.ignited} each Turn)`);
       if (t.hp_after === 0) did.push('at 0 HP');
@@ -287,10 +288,10 @@ const TRAP_GM = 'The GM settles what it does';
 /** #584: what a trap did, one line for each; first those the GM has to settle. */
 function trapLines(hits: readonly TrapOutcome[], round: number | null): string[] {
   if (hits.length === 0) return ['nobody is caught'];
-  return [...hits.filter((h) => h.open), ...hits.filter((h) => !h.open)].map(({ name, open, check, damage, hp_after: hp, critical_injury: injury, injuries }) => {
+  return [...hits.filter((h) => h.open), ...hits.filter((h) => !h.open)].map(({ name, open, check, damage, hp_after: hp, critical_injuries: wounds, injuries }) => {
     const did: string[] = [];
     if (damage) did.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP${hp === 0 ? ', at 0 HP' : ''}`);
-    if (injury) did.push(`Critical Injury: ${plainText(injury.name, 60)}`);
+    if (wounds) did.push(woundsLine(wounds));
     if (injuries) did.push(`${injuries.map((i) => plainText(i, 60)).join(', ')} for a minute (until Round ${(round ?? 1) + ROUNDS_PER_MINUTE})`);
     const rolled = check ? `${check.skill} ${check.total}${termNote(check.applied_modifiers)} vs DV ${check.dv}: ${check.passed ? 'SAFE' : 'CAUGHT'}` : '';
     const effect = check?.passed ? '' : did.length > 0 ? did.join(' | ') : 'no damage';

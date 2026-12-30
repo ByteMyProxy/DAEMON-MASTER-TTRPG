@@ -293,9 +293,12 @@ describe('texts', () => {
   it('who took the hit for somebody, and that nothing is left to the GM', async () => {
     const line = (t: Partial<AreaTargetResult>, area: 'shell' | 'blast' = 'shell') => areaTargetText({ target_id: 'x', target_kind: 'npc', name: 'X', hp_before: 20, hp_after: 20, death_save_required: false, ...t }, { attack, area } as AreaAttackResult);
     expect(line({ human_shield: took })).toBe('X: unhurt; [EXAMPLE] thug is in the way and takes the hit: 13 against SP 4; HP 20 → 11');
+    expect(line({ critical_injuries: [{ name: 'Odd' }, { name: 'Worse' }] as never })).toContain('Critical Injury: Odd, Worse');
     expect(line({ open: true }, 'blast')).toContain('the GM says whether it reaches them');
-    expect(humanShieldText({ ...took, death_save_required: true, critical_injury: { name: 'Odd' } as never })).toContain('Critical Injury: Odd; Death Save required');
+    expect(humanShieldText({ ...took, death_save_required: true, critical_injuries: [{ name: 'Odd' }, { name: 'Worse' }] as never })).toContain('Critical Injury: Odd, Worse; Death Save required');
     expect(ammoText({ ammo: { name: 'Odd', left: 3 }, attack, human_shield: took } as CombatResult)).toBe('Fired: Odd; 3 left');
+    await render(createElement(AttackOutcome, { result: { attack, critical_injuries: [{ name: 'Odd' }, { name: 'Worse' }], hp_before: 0, hp_after: 0, death_save_required: true } as never }));
+    expect(container.textContent).toMatch(/Critical Injury: Odd.*Critical Injury: Worse/); // #530: one line for each
     await render(createElement(AttackOutcome, { result: { attack, defense: { mode: 'dv', dv: 13 }, human_shield: took, hp_before: 20, hp_after: 20, death_save_required: false } as CombatResult }));
     expect(container.textContent).toContain('takes the hit');
   });

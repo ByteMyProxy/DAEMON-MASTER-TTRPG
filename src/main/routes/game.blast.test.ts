@@ -146,7 +146,7 @@ describe('a blast that hits', () => {
     const s = await scene();
     const other = await s.add('Bruiser');
     const r = await s.blast(s.armed('Grenade Launcher', 'Biting'), at(s.npc, other), [5, 6, 6, 1, 1, 1, 4, 4]);
-    const names = r.targets.map((t) => t.critical_injury?.name);
+    const names = r.targets.map((t) => t.critical_injuries?.[0].name);
     expect([names.every(Boolean), names[0] !== names[1], r.targets.map((t) => t.damage?.sp_after_ablation)]).toEqual([true, true, [2, 2]]);
   });
 

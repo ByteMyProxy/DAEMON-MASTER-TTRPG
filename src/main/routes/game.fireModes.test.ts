@@ -137,7 +137,7 @@ describe('Autofire', () => {
   it('two 6s are a Critical Injury as ever; the ammunition does what it says', async () => {
     const s = await scene();
     const r = await s.burst(s.armed('Burst Rifle', 'bullet', 1, 'Biting'), [4, 6, 6, 4, 4]);
-    expect(r).toMatchObject({ damage: { raw_damage: 12, sp_after_ablation: 2, bonus_damage: 5 }, critical_injury: { name: expect.any(String) } });
+    expect(r).toMatchObject({ damage: { raw_damage: 12, sp_after_ablation: 2, bonus_damage: 5 }, critical_injuries: [{ name: expect.any(String) }] });
   });
 
   it('is the whole Attack Action: never after a first shot, and nothing of it is spent then', async () => {
@@ -259,7 +259,7 @@ describe('a shotgun shell', () => {
     const other = await s.add('Bruiser');
     const r = await s.shell(s.armed('Boomstick', 'shell', 1, 'Biting'), at(s.npc, other), [6, 6, 6, 1, 1, 1, 4, 4]);
     expect(r.targets.map((t) => t.damage?.sp_after_ablation)).toEqual([2, 2]);
-    const names = r.targets.map((t) => t.critical_injury?.name);
+    const names = r.targets.map((t) => t.critical_injuries?.[0].name);
     expect(names.every(Boolean)).toBe(true);
     expect(names[0]).not.toBe(names[1]);
   });

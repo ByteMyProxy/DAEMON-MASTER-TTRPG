@@ -60,9 +60,9 @@ describe('damageResultText (#472)', () => {
     const r: CombatResult = {
       attack, hp_before: 0, hp_after: 0, death_save_required: true,
       damage: { raw_damage: 9, armor_sp: 0, sp_after_ablation: 0, penetrating_damage: 18, location: 'head', kind: 'attack', multiplier: 2, bonus_damage: 5 },
-      critical_injury: { name: '[EXAMPLE]\u200B Ear Ringing', effect: 'x', body_part: 'head', treated: false },
+      critical_injuries: [{ name: '[EXAMPLE]\u200B Ear Ringing', effect: 'x', body_part: 'head', treated: false }, { name: '\u200B', effect: '', body_part: 'head', treated: false }, { name: 'Bruise', effect: '', body_part: 'head', treated: false }],
     };
-    expect(damageSummary(r)).toBe('raw 9 vs SP 0 x2: HP 0 → 0 (+5 Critical Injury bonus), Critical Injury: [EXAMPLE] Ear Ringing');
+    expect(damageSummary(r)).toBe('raw 9 vs SP 0 x2: HP 0 → 0 (+5 Critical Injury bonus), Critical Injury: [EXAMPLE] Ear Ringing, Bruise');
   });
 
   it('never prints undefined for a result without a breakdown', () => {

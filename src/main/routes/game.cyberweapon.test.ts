@@ -256,7 +256,7 @@ describe('poison on the teeth', () => {
     expect(await said(coat(s))).toEqual([409, CYBERWEAPON_ERRORS.NO_VIAL]);
     const failed = await f.strike(s.teeth, dice(...HIT, [2, 10], [6, 6], [6, 6]));
     expect(failed).toMatchObject({ coated_with: 'Vial of Poison', resist: { dv: 12, skill: 'Grit', total: 6, passed: false, damage: 12 }, hp_after: 18 });
-    expect(failed.critical_injury).toBeUndefined();
+    expect(failed.critical_injuries).toBeUndefined();
     const passed = await f.strike(s.teeth, dice(...HIT, [9, 10]));
     expect(passed).toMatchObject({ resist: { total: 13, passed: true }, hp_after: 18 });
     expect(passed.damage).toBeUndefined();

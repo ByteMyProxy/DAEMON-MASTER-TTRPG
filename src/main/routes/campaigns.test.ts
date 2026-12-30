@@ -198,7 +198,7 @@ describe('Campaign API - export-character', () => {
     // Every die rolls 6: 8d6 = 48 vs SP 11 takes HP 35 to 0 and rolls a critical injury.
     const attack = await npcAttacksPlayer(combatService, campaignId, { stat: 6, skill: 6 }, { weaponDamage: '8d6', dv: 10, location: 'body' }, always(6));
     expect(attack.hp_after).toBe(0);
-    expect(attack.critical_injury).toBeDefined();
+    expect(attack.critical_injuries).toBeDefined();
     await combatService.deathSave(campaignId, always(10));
 
     const before = await worldCharacter(campaignId);
@@ -208,7 +208,7 @@ describe('Campaign API - export-character', () => {
     expect(res.body.data).not.toHaveProperty('death_save_penalty');
     expect(res.body.data).not.toHaveProperty('timed_penalties');
     expect(res.body.data.critical_injuries.map((i: { name: string }) => i.name))
-      .toEqual([attack.critical_injury!.name]);
+      .toEqual(attack.critical_injuries!.map((i) => i.name));
     expect(res.body.data.death_save ?? 0).toBeLessThanOrEqual(6);
     // The campaign copy is untouched: only the exported copy is reset/clamped.
     expect(await worldCharacter(campaignId)).toEqual(before);

@@ -55,9 +55,9 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
           </div>
         </>
       )}
-      {result.critical_injury && (
-        <div className="text-warning">Critical: {result.critical_injury.name}</div>
-      )}
+      {result.critical_injuries?.map((injury, i) => (
+        <div key={i} className="text-warning">Critical Injury: {injury.name}</div>
+      ))}
       {aimed && <div className="text-warning">{aimed}</div>}
       {result.death_save_failed && <div className="text-danger font-semibold">A silent weapon from an unnoticed ambush: the Death Save fails at once.</div>}
       {result.death_save_required && (

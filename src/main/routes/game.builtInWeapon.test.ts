@@ -277,7 +277,7 @@ describe('what the round does', () => {
     const s = await loaded('Soft', 8);
     const r = await s.f.shoot(s.eye, dice(HIT, [6, 6], [6, 6], [6, 6]));
     expect(r).toMatchObject({ damage: { raw_damage: 18, ablated: [] }, hp_after: 1 });
-    expect(r.critical_injury).toBeUndefined();
+    expect(r.critical_injuries).toBeUndefined();
     expect((await s.f.target()).armor.body.current).toBe(5);
   });
 

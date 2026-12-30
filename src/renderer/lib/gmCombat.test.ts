@@ -137,12 +137,12 @@ describe('runGmCombat (#472)', () => {
 
   it('sends the campaign id and builds the text from the response numbers', async () => {
     const post = vi.fn()
-      .mockResolvedValueOnce({ hp_before: 30, hp_after: 25, critical_injury: { name: '[EXAMPLE] Bruise\u200B', effect: 'x', body_part: 'body', treated: false } })
+      .mockResolvedValueOnce({ hp_before: 30, hp_after: 25, critical_injuries: [{ name: '[EXAMPLE] Bruise\u200B', effect: 'x', body_part: 'body', treated: false }, null, { name: 'Cut' }] })
       .mockResolvedValueOnce({ hp_before: 25, hp_after: 27, amount_healed: 2 });
     const out = await runGmCombat(CAMPAIGN, calls, post);
     expect(post).toHaveBeenNthCalledWith(1, '/api/game/damage', { campaign_id: CAMPAIGN, amount: 5, source: 'gm' });
     expect(out).toEqual([
-      { kind: 'applied', text: 'HP 30 → 25, Critical Injury: [EXAMPLE] Bruise', tag: '-5 HP' },
+      { kind: 'applied', text: 'HP 30 → 25, Critical Injury: [EXAMPLE] Bruise, Cut', tag: '-5 HP' },
       { kind: 'applied', text: 'HP 25 → 27', tag: '+2 HP' },
     ]);
     expect(out.map((o) => o.text).join(' ')).not.toContain('undefined');

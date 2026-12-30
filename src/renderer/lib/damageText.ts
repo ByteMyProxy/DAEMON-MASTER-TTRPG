@@ -53,7 +53,7 @@ export function damageSummary(result: CombatResult): string {
     text = `${d?.raw_damage ?? Math.max(0, result.hp_before - result.hp_after)} direct: ${hp}`;
   }
   if (d?.bonus_damage) text += ` (+${d.bonus_damage} Critical Injury bonus)`;
-  const injury = result.critical_injury ? injuryNameText(result.critical_injury.name) : '';
+  const injury = (result.critical_injuries ?? []).map((i) => injuryNameText(i.name)).filter(Boolean).join(', ');
   if (injury) text += `, Critical Injury: ${injury}`;
   return text;
 }

@@ -137,6 +137,7 @@ import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, isUnarmed, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
+import { canSuffer, isSuffered, withInjuries } from '../../../shared/combat/injuries.js';
 import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
@@ -160,8 +161,6 @@ import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverla
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
 
-/** 11 body + 11 head table rows. */
-const MAX_STORED_INJURIES = 22;
 const HOURS_PER_DAY = 24;
 const MAX_INJURY_SAMPLES = 1000;
 const CRITICAL_BONUS_DAMAGE = 5;
@@ -335,7 +334,7 @@ function manualHit(amount: number, location?: 'head' | 'body', attackKind?: Atta
 export interface TrapOutcome {
   id: string; name: string; open?: true;
   check?: { skill: string; dv: number; total: number; passed: boolean; applied_modifiers?: RollModifier[] };
-  damage?: DamageBreakdown; hp_after?: number; critical_injury?: ActiveCriticalInjury;
+  damage?: DamageBreakdown; hp_after?: number; critical_injuries?: ActiveCriticalInjury[];
   injuries?: string[];
 }
 
@@ -403,8 +402,9 @@ export interface HitOutcome {
   /** `armor_source` is the covering source's name; `ablated` is left to the caller. */
   damage: DamageBreakdown;
   hpAfter: number;
-  injury?: ActiveCriticalInjury;
-  /** #521: the leg an Aimed Shot broke, or the injury a strike names (#527), next to `injury`. */
+  /** Rolled on the Injury Table (#530): one for double sixes, one for a target that was Mortally Wounded. */
+  injuries: ActiveCriticalInjury[];
+  /** #521: the leg an Aimed Shot broke, or the injury a strike names (#527), next to `injuries`. */
   aimedInjury?: ActiveCriticalInjury;
   deathSavePenaltyAfter: number;
   /** The target was Mortally Wounded and damaged (the running penalty rose). */
@@ -451,6 +451,12 @@ function facedownRoll({ stat, skill, modifier, total, applied_modifiers, d10Roll
     ...(explodingD10 === undefined ? {} : { explodingD10 }), ...(penaltyD10 === undefined ? {} : { penaltyD10 }),
   };
 }
+
+/** Every Critical Injury a hit gave. */
+const newInjuries = ({ injuries, aimedInjury }: HitOutcome): ActiveCriticalInjury[] => (aimedInjury ? [...injuries, aimedInjury] : injuries);
+
+/** #530: the injuries of a hit as its answer lists them; absent without any. */
+const injuriesSaid = ({ injuries }: HitOutcome): Pick<CombatResult, 'critical_injuries'> => (injuries.length > 0 ? { critical_injuries: injuries.map((i) => ({ ...i })) } : {});
 
 function isIntIn(value: unknown, lo: number, hi: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= lo && value <= hi;
@@ -619,14 +625,14 @@ export class CombatService {
 
   /**
    * Roll 2d6 on the location table until the result is an injury the target is not already suffering
-   * (treated and quick-fixed injuries count as held). After MAX_INJURY_SAMPLES rejections, pick among the
+   * (a quick-fixed one counts as held, a healed one does not, #530). After MAX_INJURY_SAMPLES rejections, pick among the
    * unheld rows weighted by their 2d6 probability. Returns undefined when nothing is left to suffer.
    */
   private rollUnheldInjury(location: 'head' | 'body', injuries: ActiveCriticalInjury[], rng?: RngFn): ActiveCriticalInjury | undefined {
-    if (injuries.length >= MAX_STORED_INJURIES) return undefined;
+    if (!canSuffer(injuries)) return undefined;
     const held = new Set(
       injuries
-        .filter(i => typeof i.name === 'string' && typeof i.body_part === 'string')
+        .filter(i => isSuffered(i) && typeof i.name === 'string' && typeof i.body_part === 'string')
         .map(i => `${i.body_part}:${i.name}`.toLowerCase()),
     );
     const candidates = this.injuryRows().filter(r =>
@@ -658,7 +664,7 @@ export class CombatService {
   /** #521: a leg breaks while one is whole and the record fits; the Injury Table is not rolled on. */
   private brokenLeg(injuries: ActiveCriticalInjury[]): ActiveCriticalInjury | undefined {
     const row = this.brokenLegRow();
-    return row && injuries.length < MAX_STORED_INJURIES && hasWholeLeg(injuries) ? CombatService.injuryRecord(row) : undefined;
+    return row && canSuffer(injuries) && hasWholeLeg(injuries) ? CombatService.injuryRecord(row) : undefined;
   }
 
   private static injuryRecord(row: InjuryRow): ActiveCriticalInjury {
@@ -811,10 +817,10 @@ export class CombatService {
     if (held.kind === 'human') {
       const person = this.inFight(campaignId, held.of!);
       const hp = person.kind === 'player' ? this.getCharacterHp(state).current : person.hp!.current;
-      const { damage, hp_after, critical_injury, resist, ignited, stabilization_lost, death_save_required } = this.landRound(campaignId, state, person, { ...dice, location: 'body' }, effect, rng);
+      const { damage, hp_after, critical_injuries, resist, ignited, stabilization_lost, death_save_required } = this.landRound(campaignId, state, person, { ...dice, location: 'body' }, effect, rng);
       return { human_shield: {
         id: person.id, name: person.name, hp_before: hp, hp_after: hp_after ?? hp, death_save_required: death_save_required ?? false,
-        ...(damage ? { damage } : {}), ...(critical_injury ? { critical_injury } : {}), ...(resist ? { resist } : {}), ...(ignited ? { ignited } : {}), ...(stabilization_lost ? { stabilization_lost } : {}),
+        ...(damage ? { damage } : {}), ...(critical_injuries ? { critical_injuries } : {}), ...(resist ? { resist } : {}), ...(ignited ? { ignited } : {}), ...(stabilization_lost ? { stabilization_lost } : {}),
       } };
     }
     const amount = effect.noDamage ? 0 : sum(dice.rolls) * (dice.times ?? 1);
@@ -906,10 +912,9 @@ export class CombatService {
    * Martial Arts halve that SP rounding up (Core PDF p.759, p.775), Brawling and ranged use it whole (p.766); the armor
    * ablates by 1 only when damage got through. An Aimed head shot multiplies the damage through SP by 2 (x3 with an
    * active Cracked Skull, evaluated before this hit's injury). Two or more 6s on d6 damage dice are a Critical Injury.
-   * A Mortally Wounded target that is damaged (through SP or by a crit) suffers an injury and its running Death Save
-   * Penalty rises by 1. A Critical Injury, rolled or Mortally Wounded, deals 5 Bonus Damage straight to HP (Core
-   * p.188, FAQ p.5); HP floors at 0. At most one injury per hit, and next to it the leg an Aimed Shot broke (#521, with its own Bonus
-   * Damage, FAQ). `{ amount }` never crits.
+   * A Mortally Wounded target that is damaged (through SP or by a crit) suffers an injury of its own next to that of the crit (#530) and
+   * its running Death Save Penalty rises by 1. A Critical Injury, rolled or Mortally Wounded, deals 5 Bonus Damage straight to HP (Core
+   * p.188, FAQ p.5); HP floors at 0. The leg an Aimed Shot broke comes on top (#521, with its own Bonus Damage, FAQ). `{ amount }` never crits.
    */
   applyHit(target: HitTarget, hit: HitInput, rng?: RngFn): HitOutcome {
     let raw: number;
@@ -932,8 +937,8 @@ export class CombatService {
     }
 
     const hpBefore = target.hp.current;
-    const named = hit.named && target.injuries.length < MAX_STORED_INJURIES
-      && !target.injuries.some((i) => i.treated !== true && i.body_part === hit.named!.body_part && typeof i.name === 'string' && i.name.toLowerCase() === hit.named!.name.toLowerCase()) ? hit.named : undefined;
+    const named = hit.named && canSuffer(target.injuries)
+      && !target.injuries.some((i) => isSuffered(i) && i.body_part === hit.named!.body_part && typeof i.name === 'string' && i.name.toLowerCase() === hit.named!.name.toLowerCase()) ? hit.named : undefined;
     const namedBonus = named ? CRITICAL_BONUS_DAMAGE : 0;
     if (hit.kind !== 'attack') {
       return {
@@ -950,6 +955,7 @@ export class CombatService {
           ablated: [],
         },
         hpAfter: safeNumber(hit.chokes && chokeSpares(hpBefore, raw) ? 1 : Math.max(0, hpBefore - raw - namedBonus)),
+        injuries: [],
         ...(named ? { aimedInjury: named } : {}),
         deathSavePenaltyAfter: target.deathSavePenalty,
         mortal: false,
@@ -974,12 +980,22 @@ export class CombatService {
     const sixes = sides === 6 ? rolls.filter(r => r === 6).length : 0;
     const critical = !hit.hazard && !hit.spares && !hit.noInjury && sixes >= 2;
     const mortal = !hit.hazard && hpBefore <= 0 && (penetrating > 0 || critical || named !== undefined);
-    // #527: an injury the strike names comes first, so the table never gives the same one; it is what a Mortally Wounded target suffers when armor stopped the rest
-    const before = named ? [...target.injuries, named] : target.injuries;
-    const injury = critical || (mortal && penetrating > 0 && !hit.spares && !hit.noInjury) ? this.rollUnheldInjury(location, before, rng) : undefined;
-    // Every Critical Injury deals its Bonus Damage, also the one a Mortally Wounded target suffers (A8)
-    let bonus = critical || (mortal && injury !== undefined) ? CRITICAL_BONUS_DAMAGE : 0;
-    const aimedInjury = named ?? (hit.aim === 'leg' && penetrating > 0 && !hit.spares ? this.brokenLeg(injury ? [...target.injuries, injury] : target.injuries) : undefined);
+    // #530: every trigger gives an injury of its own (FAQ p.5), and none that the target has by then: first what the strike names (#527),
+    // then the double sixes, then the one somebody Mortally Wounded suffers whenever they are damaged
+    let suffered = named ? [...target.injuries, named] : target.injuries;
+    const injuries: ActiveCriticalInjury[] = [];
+    const suffer = (): void => {
+      const injury = this.rollUnheldInjury(location, suffered, rng);
+      if (!injury) return;
+      injuries.push(injury);
+      suffered = [...suffered, injury];
+    };
+    if (critical) suffer();
+    const rolled = injuries.length;
+    if (mortal && !hit.spares && !hit.noInjury) suffer();
+    // Every Critical Injury deals its Bonus Damage (A8), the double sixes also when the table has nothing left to give
+    let bonus = CRITICAL_BONUS_DAMAGE * ((critical ? 1 : 0) + injuries.length - rolled);
+    const aimedInjury = named ?? (hit.aim === 'leg' && penetrating > 0 && !hit.spares ? this.brokenLeg(suffered) : undefined);
     if (aimedInjury) bonus += CRITICAL_BONUS_DAMAGE;
     const left = hpBefore - penetrating - bonus;
     const hpAfter = safeNumber(hit.spares && hpBefore > 1 && left < 0 ? 1 : Math.max(0, left));
@@ -1000,7 +1016,7 @@ export class CombatService {
         ablated: [],
       },
       hpAfter,
-      injury,
+      injuries,
       ...(aimedInjury ? { aimedInjury } : {}),
       deathSavePenaltyAfter: mortal ? nextPenalty(target.deathSavePenalty) : target.deathSavePenalty,
       mortal,
@@ -1048,11 +1064,8 @@ export class CombatService {
       else structured.body_sp.current = newSp;
     }
     if (out.mortal) character.death_save_penalty = out.deathSavePenaltyAfter;
-    for (const injury of [out.injury, out.aimedInjury]) {
-      if (!injury) continue;
-      if (!Array.isArray(character.critical_injuries)) character.critical_injuries = [];
-      character.critical_injuries.push(injury);
-    }
+    const added = newInjuries(out);
+    if (added.length > 0) character.critical_injuries = withInjuries(this.getInjuries(state), added);
     if (!character.hp) character.hp = { current: 40, max: 40 };
     character.hp.current = out.hpAfter;
     const stabilizationLost = out.damaged && character.stabilized === true;
@@ -1374,11 +1387,11 @@ export class CombatService {
       const out: TrapOutcome = { ...who, ...(check && rolled ? { check: { ...check, ...rolled } } : {}) };
       if (rolled?.passed) return [out];
       if (dice) {
-        const { damage, hp_after, critical_injury } = this.land(campaignId, state, target, {
+        const { damage, hp_after, critical_injuries } = this.land(campaignId, state, target, {
           kind: 'attack', damage: { rolls: rollDice(dice.count, dice.sides, rng).rolls, sides: dice.sides }, location: 'body',
           ...(weapon ? { attackKind: 'melee' } : { attackKind: 'ranged', hazard: true, ...(trap.spares ? { ablate: 0 } : {}) }),
         }, rng);
-        Object.assign(out, { damage, hp_after, ...(critical_injury ? { critical_injury } : {}) });
+        Object.assign(out, { damage, hp_after, ...(critical_injuries ? { critical_injuries } : {}) });
       }
       if (rows.length > 0) out.injuries = this.sufferForAMinute(campaignId, state, id, rows);
       return [out];
@@ -1395,8 +1408,8 @@ export class CombatService {
       const same = (i: ActiveCriticalInjury) => i.body_part === row.location && i.name === row.name.slice(0, 200);
       if (list.some((i) => same(i) && !i.until && injuryEffectActive(i))) return `${row.name} already`;
       list = list.filter((i) => !(same(i) && i.until)); // a new minute begins
-      if (list.length >= MAX_STORED_INJURIES) return `${row.name}: no more injuries can be noted`;
-      list = [...list, { ...CombatService.injuryRecord(row), until }];
+      if (!canSuffer(list)) return `${row.name}: no more injuries can be noted`;
+      list = withInjuries(list, [{ ...CombatService.injuryRecord(row), until }]);
       return row.name;
     });
     if (target.kind === 'player') state.character = { ...state.character!, critical_injuries: list };
@@ -1639,13 +1652,13 @@ export class CombatService {
       const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
       applied.finalize();
       return {
-        damage: applied.damage, hp_after: applied.outcome.hpAfter, critical_injury: applied.outcome.injury, aimed_injury: applied.outcome.aimedInjury,
+        damage: applied.damage, hp_after: applied.outcome.hpAfter, ...injuriesSaid(applied.outcome), aimed_injury: applied.outcome.aimedInjury,
         death_save_required: applied.outcome.hpAfter <= 0, ...(applied.stabilizationLost ? { stabilization_lost: true } : {}),
       };
     }
     return this.encounters.withActiveNpc(campaignId, target.id, (row) => {
       const { out, damage, update } = this.npcHit(row, hit, rng);
-      return { result: { damage, hp_after: out.hpAfter, critical_injury: out.injury, aimed_injury: out.aimedInjury, death_save_required: out.hpAfter <= 0 }, update };
+      return { result: { damage, hp_after: out.hpAfter, ...injuriesSaid(out), aimed_injury: out.aimedInjury, death_save_required: out.hpAfter <= 0 }, update };
     });
   }
 
@@ -1905,7 +1918,7 @@ export class CombatService {
           ...common,
           damage: applied.damage,
           hp_after: applied.out.hpAfter,
-          critical_injury: applied.out.injury ? { ...applied.out.injury } : undefined,
+          ...injuriesSaid(applied.out),
           ...(applied.out.aimedInjury ? { aimed_injury: { ...applied.out.aimedInjury } } : {}),
           death_save_required: applied.out.hpAfter <= 0,
           ...(hit.kind === 'attack' ? this.catchFire(campaignId, targetId, ammo ?? {}, applied.damage) : {}),
@@ -1979,7 +1992,7 @@ export class CombatService {
         ...common,
         damage: applied.damage,
         hp_after: applied.outcome.hpAfter,
-        critical_injury: applied.outcome.injury ? { ...applied.outcome.injury } : undefined,
+        ...injuriesSaid(applied.outcome),
         ...(applied.outcome.aimedInjury ? { aimed_injury: { ...applied.outcome.aimedInjury } } : {}),
         death_save_required: applied.outcome.hpAfter <= 0,
       };
@@ -2294,7 +2307,7 @@ export class CombatService {
           damage: applied.damage,
           hp_before: hpBefore,
           hp_after: applied.outcome.hpAfter,
-          critical_injury: applied.outcome.injury ? { ...applied.outcome.injury } : undefined,
+          ...injuriesSaid(applied.outcome),
           death_save_required: applied.outcome.hpAfter <= 0,
         };
         if (applied.stabilizationLost) result.stabilization_lost = true;
@@ -2339,7 +2352,7 @@ export class CombatService {
       update: {
         hp_current: out.hpAfter,
         armor,
-        critical_injuries: [...target.critical_injuries, ...(out.injury ? [out.injury] : []), ...(out.aimedInjury ? [out.aimedInjury] : [])].slice(0, MAX_STORED_INJURIES),
+        critical_injuries: withInjuries(target.critical_injuries, newInjuries(out)),
         death_save_penalty: out.deathSavePenaltyAfter,
       },
     };
@@ -2363,7 +2376,7 @@ export class CombatService {
         damage,
         hp_before: target.hp?.current ?? 0,
         hp_after: out.hpAfter,
-        critical_injury: out.injury ? { ...out.injury } : undefined,
+        ...injuriesSaid(out),
         death_save_required: out.hpAfter <= 0,
       };
       return { result, update };
