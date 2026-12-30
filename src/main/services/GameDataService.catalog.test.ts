@@ -12,7 +12,7 @@ import { DatabaseService } from './database/sqlite.js';
 
 const ALL_KEYS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards',
 ];
 
 // ── Valid fixtures (one per category) ────────────────────────────────────────
@@ -542,15 +542,15 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
 });
 
 describe('GameDataService.getCategoryJson (#250 phase 2)', () => {
-  it('getCategoryJson cache never exceeds one entry per category after 20 distinct route filters, and is rebuilt after reloadGameData()', () => {
+  it('getCategoryJson cache never exceeds one entry per category after 24 distinct route filters, and is rebuilt after reloadGameData()', () => {
     const { svc, expansionsDir } = setup({ base: { weapons: [W], armor: [A], skills: [S] } });
     svc.init();
     const cacheSize = () => (svc as unknown as { categoryJsonCache: Map<string, string> }).categoryJsonCache.size;
 
-    // 20 distinct filters (single keys + pairs), each resolved per key as the route does
+    // 24 distinct filters (single keys + pairs), each resolved per key as the route does
     const filters: string[][] = ALL_KEYS.map(k => [k]);
-    for (let i = 0; filters.length < 20; i++) filters.push([ALL_KEYS[i], ALL_KEYS[(i + 3) % ALL_KEYS.length]]);
-    expect(new Set(filters.map(f => f.join(','))).size).toBe(20);
+    for (let i = 0; filters.length < 24; i++) filters.push([ALL_KEYS[i], ALL_KEYS[(i + 3) % ALL_KEYS.length]]);
+    expect(new Set(filters.map(f => f.join(','))).size).toBe(24);
     const stringify = vi.spyOn(JSON, 'stringify');
     for (const f of filters) {
       for (const key of f) svc.getCategoryJson(key as Parameters<typeof svc.getCategoryJson>[0]);

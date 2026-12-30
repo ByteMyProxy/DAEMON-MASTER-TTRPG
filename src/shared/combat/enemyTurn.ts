@@ -173,7 +173,7 @@ export interface EnemyOptions {
 const WOUNDS = { full: 'unhurt', light: 'lightly wounded', serious: 'seriously wounded', mortal: 'mortally wounded' } as const;
 
 function noteOf(c: CombatantView): string {
-  const notes = [c.hp ? WOUNDS[woundState(c.hp.current, c.hp.max)] : '', c.prone ? 'prone' : '', c.unconscious ? 'unconscious' : '', c.grapple ? (c.grapple.role === 'attacker' ? 'holds somebody' : 'is held') : '', c.burning !== null ? 'on fire' : '', c.must_take_cover ? 'must take cover' : '', c.defense_spot !== null ? 'a machine' : ''];
+  const notes = [c.hp ? WOUNDS[woundState(c.hp.current, c.hp.max)] : '', c.prone ? 'prone' : '', c.unconscious ? 'unconscious' : '', c.grapple ? (c.grapple.role === 'attacker' ? 'holds somebody' : 'is held') : '', c.burning !== null ? 'on fire' : '', c.hot_zone !== null ? 'in a radiation hot zone' : '', c.breath ? (c.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', c.electric ? 'being electrocuted' : '', c.must_take_cover ? 'must take cover' : '', c.defense_spot !== null ? 'a machine' : ''];
   return notes.filter((n) => n !== '').join(', ');
 }
 
@@ -209,7 +209,7 @@ export function enemyOptions(me: CombatantView, others: readonly CombatantView[]
     acts: [
       ...(Object.keys(kinds).length > 0 ? ['attack' as const] : []), ...(grabs.length > 0 ? ['grab' as const] : []), ...(me.prone ? ['get_up' as const] : []),
       ...(jammed.length > 0 ? ['clear_jam' as const] : []), ...(dropped.length > 0 ? ['pick_up' as const] : []),
-      ...(me.burning !== null && me.defense_spot === null ? ['put_out' as const] : []), ...(shield ? ['shield' as const] : []), 'other',
+      ...(me.burning !== null && me.hot_zone === null && me.defense_spot === null ? ['put_out' as const] : []), ...(shield ? ['shield' as const] : []), 'other',
     ],
     kinds, targets, grabs, jammed, dropped,
   };

@@ -41,7 +41,7 @@ const row = (id: string, more: object = {}): CombatantView => ({
   id, kind: 'npc', name: `[EXAMPLE] ${id}`, npc_id: null, sort: 1, hp: { current: 20, max: 20 }, armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } },
   stats: { REF: 6, DEX: 6, BODY: 6 }, skills: { Handgun: 4 }, critical_injuries: [], death_save_penalty: 0, armor_penalty: 0, timed_penalties: [], shield: null, turn_action: null,
   weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } }, defeated: false, can_dodge: true, defense_spot: null, initiative: 9,
-  initiative_roll: null, turn_log: null, grapple: null, prone: false, burning: null, unconscious: false, must_take_cover: false, can_move: true, ...more,
+  initiative_roll: null, turn_log: null, grapple: null, prone: false, burning: null, hot_zone: null, breath: null, electric: null, unconscious: false, must_take_cover: false, can_move: true, ...more,
 } as unknown as CombatantView);
 const ORDER = ['you', 'ganger', 'boss'];
 const LINE = 'The ganger levels a gun at you.';

@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES } from '../../types/gamedata.js';
-import type { CatalogCategory, EconomyRow, HustleRow, MedicalServiceRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
+import type { CatalogCategory, EconomyRow, HazardRow, HustleRow, MedicalServiceRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { NET_RATINGS } from '../../types/netrun.js';
@@ -372,6 +372,25 @@ export const SYN_RANGE_TABLE: readonly RangeTableRow[] = [
   { name: '[EXAMPLE] Rifle autofire range', mode: 'autofire', weapon: 'Rifle', bands: SYN_BANDS.slice(8, 12).map((b, i) => ({ ...b, from: 10 * i, to: 10 * i + 9 })) },
 ];
 /** #527: invented numbers; the injuries are the synthetic ones. */
+/** #537: invented numbers. */
+export const SYN_HAZARDS: readonly HazardRow[] = [
+  { name: 'Fire (Mild)', kind: 'fire', intensity: 'mild', damage: 3 },
+  { name: 'Fire (Strong)', kind: 'fire', intensity: 'strong', damage: 5 },
+  { name: 'Fire (Deadly)', kind: 'fire', intensity: 'deadly', damage: 7 },
+  { name: 'Vacuum', kind: 'vacuum', dice: '1d4' },
+  { name: 'Electrocution', kind: 'electrocution', dice: '4d4' },
+  { name: 'Radiation (Hot Zone)', kind: 'radiation', zone: 'hot', as: 'mild' },
+  { name: 'Radiation (Extremely Hot Zone)', kind: 'radiation', zone: 'extreme', as: 'deadly' },
+  { name: 'Exposure', kind: 'exposure', dice: '1d4' },
+  { name: 'Falling', kind: 'fall', edge_dv: 11, from: 8, per: 8, dice: '1d4', landing_dv: 12, cyberleg_limit: 24 },
+  { name: 'Poison (Mild)', kind: 'poison', intensity: 'mild', dv: 9, dice: '1d4' },
+  { name: 'Poison (Strong)', kind: 'poison', intensity: 'strong', dv: 12, dice: '2d4' },
+  { name: 'Poison (Deadly)', kind: 'poison', intensity: 'deadly', dv: 14, dice: '3d4' },
+  { name: 'Drug (Mild)', kind: 'drug', intensity: 'mild', dv: 9, effect: '[EXAMPLE] Giggles' },
+  { name: 'Drug (Strong)', kind: 'drug', intensity: 'strong', dv: 12, effect: '[EXAMPLE] Tells secrets' },
+  { name: 'Drug (Deadly)', kind: 'drug', intensity: 'deadly', dv: 14, effect: '[EXAMPLE] Sees colors' },
+];
+
 export const SYN_SPECIAL_MOVES: readonly SpecialMoveRow[] = [
   { name: 'Armor Breaking Combination', move: 'armor_breaking', form: 'Karate', dv: 12, ablate: 3 },
   { name: 'Bone Breaking Strike', move: 'bone_breaking', form: 'Karate', requires: { stat: 'WILL', min: 4 }, injury: SYN_INJURIES_BODY[0].name, head_injury: 'Cracked Skull' },
@@ -453,6 +472,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   'range-table': SYN_RANGE_TABLE,
   'special-moves': SYN_SPECIAL_MOVES,
   economy: SYN_ECONOMY,
+  hazards: SYN_HAZARDS,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

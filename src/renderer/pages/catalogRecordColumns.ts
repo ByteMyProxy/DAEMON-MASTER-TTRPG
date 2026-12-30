@@ -5,7 +5,7 @@
 import type { CatalogCategory, RangeBand, SpecialMoveRow } from '@shared/types/gamedata';
 import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves' | 'economy';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves' | 'economy' | 'hazards';
 
 export type RecordColumn = {
   header: string;
@@ -95,6 +95,12 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'DV', field: 'dv', tone: 'mono' },
     { header: 'Needs', field: 'requires', tone: 'text', text: rec => { const r = rec.requires as SpecialMoveRow['requires']; return r ? `${r.stat} ${r.min}` : ''; } },
     { header: 'Critical Injury', field: 'injury', tone: 'text', text: rec => [rec.injury, rec.head_injury].filter((x) => typeof x === 'string').join(' / ') },
+  ]],
+  ['hazards', [
+    { header: 'Hazard', field: 'name', tone: 'name' },
+    { header: 'DV', field: 'dv', tone: 'mono', text: rec => [rec.dv, rec.edge_dv, rec.landing_dv].filter((x) => typeof x === 'number').join(' / ') },
+    { header: 'Damage', field: 'dice', tone: 'mono', text: rec => String(rec.dice ?? rec.damage ?? '') },
+    { header: 'Effect', field: 'effect', tone: 'text', text: rec => (typeof rec.effect === 'string' ? rec.effect : typeof rec.as === 'string' ? `like a ${rec.as} fire` : typeof rec.per === 'number' ? `per ${rec.per} m/yds from ${String(rec.from)} m/yds` : '') },
   ]],
   ['economy', [
     { header: 'Name', field: 'name', tone: 'name' },

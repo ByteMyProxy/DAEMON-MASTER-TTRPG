@@ -4,7 +4,7 @@ import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus 
 import { fallenItems, moreCards, type MoreFacts } from './moreActions';
 
 const row = (id: string, extra: object = {}) => ({
-  id, kind: 'npc', name: `[EXAMPLE] ${id}`, defense_spot: null, shield: null, grapple: null, prone: false, unconscious: false, defeated: false, burning: null, turn_action: null,
+  id, kind: 'npc', name: `[EXAMPLE] ${id}`, defense_spot: null, shield: null, grapple: null, prone: false, unconscious: false, defeated: false, burning: null, hot_zone: null, breath: null, electric: null, turn_action: null,
   weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } }, ...extra,
 }) as unknown as CombatantView;
 const YOU = row('you', { kind: 'player', weapons: null });

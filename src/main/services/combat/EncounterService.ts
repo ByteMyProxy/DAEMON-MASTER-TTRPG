@@ -45,6 +45,7 @@ import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, typ
 import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
 import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
+import { breathLeft, diceText, HAZARD_ERRORS, withoutVacuum, withVacuum } from '../../../shared/combat/hazards.js';
 import { addTimedPenalties, readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { defaultRng, rollPool } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -337,6 +338,9 @@ function toView(row: CombatantRow): CombatantView {
     grapple,
     prone,
     burning: conditions.burning ?? null,
+    hot_zone: conditions.hot_zone ?? null,
+    breath: conditions.breath ? { rounds_left: breathLeft(conditions.breath.until, round), vacuum: conditions.breath.vacuum ? diceText(conditions.breath.vacuum) : null } : null,
+    electric: conditions.electric ? diceText(conditions.electric) : null,
     unconscious,
     dead: conditions.dead === true,
     death_save_due: dying && round !== null && row.defeated !== 1 && conditions.save_due === round,
@@ -627,6 +631,34 @@ export class EncounterService {
       .run(JSON.stringify(addTimedPenalties(readTimed(row.timed_penalties), added)), row.id, row.encounter_id);
   }
 
+  // ── #537 Hazards ─────────────────────────────────────────────────────────
+
+  /** The hazards on a combatant as stored. */
+  hazardsOf(campaignId: string, id: string): Pick<StoredConditions, 'burning' | 'hot_zone' | 'breath' | 'electric'> {
+    const { burning, hot_zone, breath, electric } = readConditions(this.requireCombatantRow(campaignId, id).conditions);
+    return { burning, hot_zone, breath, electric };
+  }
+
+  /** Writes one; `undefined` ends it. Without air, the STATs an NPC lost in the vacuum come back with the end of it. Inside the caller's transaction. */
+  setHazard(campaignId: string, id: string, change: { [K in 'hot_zone' | 'breath' | 'electric']?: StoredConditions[K] | undefined }): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    this.writeConditions(row, change);
+    if ('breath' in change && !change.breath?.vacuum && row.kind === 'npc') this.writeTimed(row, withoutVacuum(readTimed(row.timed_penalties)));
+  }
+
+  /** One more Turn in the vacuum; answers everything that lowers this NPC's STATs now. */
+  loseToVacuum(campaignId: string, id: string, loss: number): TimedPenalty[] {
+    const row = this.requireCombatantRow(campaignId, id);
+    const timed = withVacuum(readTimed(row.timed_penalties), loss);
+    this.writeTimed(row, timed);
+    return timed;
+  }
+
+  private writeTimed(row: Pick<CombatantRow, 'id' | 'encounter_id'>, timed: readonly TimedPenalty[]): void {
+    this.db.prepare("UPDATE encounter_combatants SET timed_penalties = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'")
+      .run(timed.length > 0 ? JSON.stringify(timed) : null, row.id, row.encounter_id);
+  }
+
   /** #584: the Critical Injuries of an NPC, and nothing else of the row. Synchronous, inside the caller's transaction. */
   setInjuries(campaignId: string, id: string, injuries: readonly ActiveCriticalInjury[]): void {
     const row = this.requireCombatantRow(campaignId, id);
@@ -655,6 +687,7 @@ export class EncounterService {
         .run(spot, spot === null ? 1 : 0, spot === null ? 1 : 0, row.id, row.encounter_id); // #523, #526: a Defense takes no cover, and is neither Prone nor Unconscious
       const { burning } = readConditions(row.conditions);
       if (spot !== null && burning !== undefined) this.writeConditions(row, { burning }); // but it burns like anybody (#773)
+      if (spot !== null) this.writeTimed(row, withoutVacuum(readTimed(row.timed_penalties))); // #537
       this.ensureActive(state);
     })();
   }
@@ -1244,7 +1277,9 @@ export class EncounterService {
   putOut(campaignId: string, id: string): CombatantView {
     return this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
-      if (readConditions(row.conditions).burning === undefined) throw new ConflictError(GRAPPLE_ERRORS.NOT_BURNING);
+      const { burning, hot_zone: zone } = readConditions(row.conditions);
+      if (zone !== undefined) throw new ConflictError(HAZARD_ERRORS.HOT_ZONE); // #537
+      if (burning === undefined) throw new ConflictError(GRAPPLE_ERRORS.NOT_BURNING);
       if (typeof row.defense_spot === 'string') throw new ConflictError(GRAPPLE_ERRORS.NO_CREW);
       this.useAction(campaignId, row);
       this.smother(campaignId, id);

@@ -13,7 +13,7 @@ import type { ExtractionCategoryMetadata, ExtractionMetadata } from '@shared/typ
 export const EXTRACTION_ORDER: readonly CatalogCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
   'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates',
-  'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy',
+  'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards',
 ];
 
 const CATEGORY_LABELS: ReadonlyMap<CatalogCategory, string> = new Map<CatalogCategory, string>([
@@ -37,6 +37,7 @@ const CATEGORY_LABELS: ReadonlyMap<CatalogCategory, string> = new Map<CatalogCat
   ['range-table', 'Range Tables'],
   ['special-moves', 'Special Moves'],
   ['economy', 'Economy'],
+  ['hazards', 'Hazards'],
 ]);
 
 export function categoryLabel(category: CatalogCategory): string {

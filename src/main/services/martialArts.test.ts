@@ -169,7 +169,7 @@ describe('special-moves extraction', () => {
 
   it('UPGRADE_VERSION 21 re-extracts only this category, for a Core file without its entry', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(21);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, economy: {}, upgrade_version: 20 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, economy: {}, hazards: {}, upgrade_version: 20 };
     expect(upgradeCategories({ extraction_metadata: meta }, 21, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 21, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 21, 'cyberpunk-red')).toEqual([]);

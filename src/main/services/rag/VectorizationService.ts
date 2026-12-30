@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
-import { CATALOG_CATEGORIES, ECONOMY_KINDS, MEDICAL_SERVICE_KINDS, type CatalogCategory, type EconomyRow, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, ECONOMY_KINDS, MEDICAL_SERVICE_KINDS, type CatalogCategory, type EconomyRow, type HazardRow, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
 import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -1173,6 +1173,25 @@ export class VectorizationService {
           const lines = rows.filter((r) => r.kind === kind).map(line);
           return lines.length === 0 ? [] : [{ id: `gamedata:economy:${kind}`, text: [titles[kind], ...lines].join('\n'), name: titles[kind] }];
         }) });
+      }
+
+      // hazards (#537): one chunk with all of them
+      if (want('hazards')) {
+        const line = (r: HazardRow): string => {
+          switch (r.kind) {
+            case 'fire': return `${r.name}: ${r.damage} damage direct to HP at the end of each Turn`;
+            case 'vacuum': return `${r.name}: ${r.dice} off INT, REF and DEX at the end of each Turn without air`;
+            case 'electrocution': return `${r.name}: ${r.dice} damage at once and at the end of each Turn at the source`;
+            case 'radiation': return `${r.name}: like a ${r.as} fire that cannot be put out inside`;
+            case 'exposure': return `${r.name}: ${r.dice} damage direct to HP at the end of each day`;
+            case 'fall': return `${r.name}: DV${r.edge_dv} Athletics to catch an edge; from ${r.from} m/yds on ${r.dice} for every ${r.per} m/yds, DV${r.landing_dv} Athletics against a Broken Leg; two Cyberlegs help up to ${r.cyberleg_limit} m/yds`;
+            case 'poison': return `${r.name}: Resist Torture/Drugs DV${r.dv}, else ${r.dice} damage direct to HP`;
+            case 'drug': return `${r.name}: Resist Torture/Drugs DV${r.dv}, else ${r.effect}`;
+          }
+        };
+        const lines = (real('hazards') as unknown as HazardRow[]).map(line);
+        const name = 'Hazards: fire, vacuum, electrocution, radiation, exposure, falling, poisons and drugs';
+        cats.push({ name: 'hazards', items: lines.length === 0 ? [] : [{ id: 'gamedata:hazards:all', text: [name, ...lines].join('\n'), name }] });
       }
 
       return cats;

@@ -21,6 +21,7 @@ import { COVER_HP_MAX } from '../../shared/combat/blast.js';
 import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatService.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
+import { HAZARD_ERRORS, readHazardRequest } from '../../shared/combat/hazards.js';
 import { GRAB_GOALS, GRAPPLE_ACTS, GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
 import { ENEMY_REACTIONS, ENEMY_TURN_ERRORS } from '../../shared/combat/enemyTurn.js';
 import { requireOwnSession } from '../utils/ownSession.js';
@@ -695,6 +696,20 @@ router.post('/encounter/:campaignId/combatants/:combatantId/get-up', async (req:
     res.json({ prone: false });
   } catch (error) { next(error); }
 });
+
+// #537 (Core PDF p.181-182): a hazard that hurts every Turn begins or ends for a combatant (by id, or by the name the GM uses): no Action, no Turn.
+for (const end of [false, true]) {
+  router.post(end ? '/hazard/end' : '/hazard', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const campaignId = validateCampaignId(req.body?.campaign_id);
+      const request = readHazardRequest(req.body, isValidUUID, end);
+      if (!request) throw new ValidationError(HAZARD_ERRORS.INVALID);
+      const svc = (req as ServiceRequest).services;
+      const result = await svc.netrunningService.hazard(campaignId, request, end);
+      res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+    } catch (error) { next(error); }
+  });
+}
 
 // #526: somebody goes down or out for a reason the app does not roll, or is awake again. What the table says, for the player's row too: no Action, no Turn.
 router.post('/encounter/:campaignId/combatants/:combatantId/condition', async (req: Request, res: Response, next: NextFunction) => {

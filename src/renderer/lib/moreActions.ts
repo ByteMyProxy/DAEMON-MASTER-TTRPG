@@ -80,7 +80,7 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   const jammed = jammedWeapons(actor, weapons);
   if (!defense) add('jam', 'Clear jam', jammed.map((w) => w.name).join(', '), jammed.length > 0 ? undefined : 'Nothing jammed');
   const burning = player ? status?.on_fire === true || actor.burning !== null : actor.burning !== null;
-  if (!defense) add('fire', 'Put out fire', actor.burning !== null ? `${actor.burning} HP each Turn` : 'Your cyberdeck', burning ? undefined : 'Not on fire');
+  if (!defense) add('fire', 'Put out fire', actor.burning !== null ? `${actor.burning} HP each Turn` : 'Your cyberdeck', actor.hot_zone ? 'Not in a hot zone' : burning ? undefined : 'Not on fire');
   const speed = player ? status?.speedware : null;
   if (speed && speed.kind === 'activated') add('speedware', 'Speedware', `${speed.name}, +${speed.bonus}`, speedwareReady(speed) ? undefined : speed.active ? 'Active' : `Cooling down: ${speed.cooldown_hours} h`);
   if (!defense) add('ambush', 'Ambush', 'Stealth against Perception', rolled ? 'Before Initiative only' : encounter.ambush ? 'Rolled already' : undefined);

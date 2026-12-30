@@ -2,13 +2,15 @@ import { useState } from 'react'
 import { apiClient } from '@/lib/api'
 import { useCombatStore } from '@/state/combatStore'
 import { timePassed } from '@/lib/campaignCharacter'
+import { isVacuumLoss } from '@shared/combat/hazards'
 import { timedPenaltyLines } from '@shared/combat/timedPenalties'
 
 /** STATs a Liche or a Scorpion lowered (#570): what and by whom, and the way to end it. It ends with the next hour that passes. */
 export function TimedPenaltyNotice({ campaignId }: { campaignId: string }) {
-  const penalties = useCombatStore((s) => s.status?.timed_penalties)
+  const all = useCombatStore((s) => s.status?.timed_penalties)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const penalties = all?.filter((p) => !isVacuumLoss(p)) // #537: those come back with the first breath, not with an hour
   if (!penalties?.length) return null
   const passHour = async () => {
     setBusy(true)

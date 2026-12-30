@@ -478,6 +478,8 @@ export const CATALOG_CATEGORIES = [
   'special-moves',
   // #616: Lifestyles, housing and what a new character starts with (Core PDF p.106, p.378-379); not purchasable
   'economy',
+  // #537: fire, vacuum, electrocution, radiation, exposure, falling, poisons and drugs (Core PDF p.181-182); not purchasable
+  'hazards',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -568,6 +570,25 @@ export const SERVICE_UNITS = ['hour', 'night', 'month', 'job'] as const;
 export interface ServiceRow { name: string; kind: 'service'; cost: number; per?: typeof SERVICE_UNITS[number]; treatment_dv?: number; bed?: true; source?: string }
 export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow | JobPayRow | HustleRow | ServiceRow;
 
+/** #537: other ways to get hurt (Core Rulebook PDF p.181-182), by `kind`; `dice` is `<n>d<sides>`, distances in m/yds. */
+export const HAZARD_KINDS = ['fire', 'vacuum', 'electrocution', 'radiation', 'exposure', 'fall', 'poison', 'drug'] as const;
+export type HazardKind = typeof HAZARD_KINDS[number];
+export const HAZARD_INTENSITIES = ['mild', 'strong', 'deadly'] as const;
+export type HazardIntensity = typeof HAZARD_INTENSITIES[number];
+export const RADIATION_ZONES = ['hot', 'extreme'] as const;
+export type RadiationZone = typeof RADIATION_ZONES[number];
+/** `damage`: HP at the end of each Turn. */
+export interface FireHazardRow { name: string; kind: 'fire'; intensity: HazardIntensity; damage: number; source?: string }
+/** `vacuum`: what a Turn without air in space takes from INT, REF and DEX; `electrocution`: each hit; `exposure`: each day. */
+export interface DiceHazardRow { name: string; kind: 'vacuum' | 'electrocution' | 'exposure'; dice: string; source?: string }
+/** `as`: the fire this zone counts as. */
+export interface RadiationHazardRow { name: string; kind: 'radiation'; zone: RadiationZone; as: HazardIntensity; source?: string }
+/** From `from` on, `dice` for every `per`; two Cyberlegs help up to `cyberleg_limit`. */
+export interface FallHazardRow { name: string; kind: 'fall'; edge_dv: number; from: number; per: number; dice: string; landing_dv: number; cyberleg_limit: number; source?: string }
+export interface PoisonHazardRow { name: string; kind: 'poison'; intensity: HazardIntensity; dv: number; dice: string; source?: string }
+export interface DrugHazardRow { name: string; kind: 'drug'; intensity: HazardIntensity; dv: number; effect: string; source?: string }
+export type HazardRow = FireHazardRow | DiceHazardRow | RadiationHazardRow | FallHazardRow | PoisonHazardRow | DrugHazardRow;
+
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow;
 
 export interface CatalogItemMap {
@@ -591,6 +612,7 @@ export interface CatalogItemMap {
   'range-table': RangeTableRow;
   'special-moves': SpecialMoveRow;
   economy: EconomyRow;
+  hazards: HazardRow;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -603,7 +625,7 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards'] as const satisfies readonly CatalogCategory[];
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -704,6 +726,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   }
   if (category === 'item-repair') return typeof item.category === 'string' ? item.category : undefined;
   if (category === 'economy') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.who === 'string' ? item.who : typeof item.rank === 'number' ? item.rank : typeof item.from === 'number' ? item.from : meaningNameKey(item.name)}` : undefined;
+  if (category === 'hazards') return typeof item.kind === 'string' ? `${item.kind}|${typeof item.intensity === 'string' ? item.intensity : typeof item.zone === 'string' ? item.zone : ''}` : undefined;
   if (category === 'special-moves') return typeof item.move === 'string' ? item.move : undefined;
   if (category === 'range-table') return typeof item.mode === 'string' && typeof item.weapon === 'string' ? `${item.mode}|${meaningNameKey(item.weapon)}` : undefined;
   if (category === 'medical-services') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.therapy === 'string' ? item.therapy : meaningNameKey(item.name)}` : undefined;

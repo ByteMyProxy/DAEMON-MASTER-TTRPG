@@ -40,6 +40,7 @@ function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
     grantItems: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Received Keycard' }]),
     awardReputation: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Reputation is now 4' }]),
     changeFacedowns: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'The opponent stands firm' }]),
+    changeHazards: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'V is on fire' }]),
     onCombatOutcomes: vi.fn(),
     netrunAction: vi.fn().mockResolvedValue(undefined),
     post: vi.fn().mockResolvedValue({}),
@@ -89,6 +90,16 @@ describe('dispatchCommittedMessage (#472)', () => {
     expect(d.changeFacedowns).toHaveBeenCalledTimes(1);
     expect(d.changeFacedowns).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ state_mutations: [{ field: 'facedown.stands', value: '[EXAMPLE] Boss' }] }));
     expect(d.onCombatOutcomes).toHaveBeenCalledWith('f1', [{ kind: 'applied', text: 'The opponent stands firm' }]);
+  });
+
+  it('a hazard reaches the server once, for the message campaign, and an odd one costs the message nothing else (#537)', async () => {
+    const d = deps();
+    const msg = message('h1', fence('MECHANICS', { damage: { amount: 8, location: 'body' }, state_mutations: [{ field: 'hazard.fire.mild', value: { odd: true } }] }));
+    for (let i = 0; i < 2; i++) await dispatchCommittedMessage(msg, d);
+    expect(d.changeHazards).toHaveBeenCalledTimes(1);
+    expect(d.changeHazards).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ state_mutations: [{ field: 'hazard.fire.mild', value: { odd: true } }] }));
+    expect(d.runCombat).toHaveBeenCalledTimes(1);
+    expect(d.onCombatOutcomes).toHaveBeenCalledWith('h1', [{ kind: 'applied', text: 'V is on fire' }]);
   });
 
   it('a different message id dispatches again', async () => {

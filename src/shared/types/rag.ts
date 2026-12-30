@@ -105,6 +105,7 @@ export interface ExtractionMetadata {
   'range-table'?: ExtractionCategoryMetadata;             // #519: likewise
   'special-moves'?: ExtractionCategoryMetadata;           // #527: likewise
   economy?: ExtractionCategoryMetadata;                   // #616: likewise
+  hazards?: ExtractionCategoryMetadata;                   // #537: likewise
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe
   normalization_version?: number;

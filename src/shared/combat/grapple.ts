@@ -8,6 +8,7 @@ import { usesRange } from './rules.js';
 import { handsFree } from './closeCombat.js';
 import { MOVED_MAX } from './injuredParts.js';
 import { FIRE_MAX } from './ammoEffects.js';
+import { cleanDice, type Dice } from './hazards.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 
 /** What the winner of a Grab gets. */
@@ -58,7 +59,7 @@ export const GRAPPLE_ERRORS = {
 export interface StoredGrapple { attacker: string; defender: string; chokes?: { count: number; round: number }; human_shield?: number }
 
 /** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). `save_due`: the Round of a Turn that begins with a Death Save (#531). */
-export interface StoredConditions { /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; burning?: number; unconscious?: number; corpse?: { of: string; current: number; max: number } }
+export interface StoredConditions { /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; corpse?: { of: string; current: number; max: number } }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -104,12 +105,18 @@ export function readConditions(json: unknown): StoredConditions {
   const [of, max] = [idOf(c, 'of'), intIn(c, 'max', ...BODY)];
   const current = max === undefined ? undefined : intIn(c, 'current', 0, max);
   const burning = intIn(o, 'burning', 1, FIRE_MAX);
+  const hotZone = intIn(o, 'hot_zone', 1, FIRE_MAX);
+  const air = asObject(ownValue(o, 'breath'));
+  const [until, vacuum] = [intIn(air, 'until', 0, ROUND_MAX), cleanDice(ownValue(air, 'vacuum'))];
+  const electric = cleanDice(ownValue(o, 'electric'));
   const saveDue = intIn(o, 'save_due', 1, ROUND_MAX);
   const [noAction, noMove] = [intIn(o, 'no_action', 1, ROUND_MAX), intIn(o, 'no_move', 1, ROUND_MAX)];
   const walk = asObject(ownValue(o, 'moved'));
   const [m, round] = [intIn(walk, 'm', 1, MOVED_MAX), intIn(walk, 'round', 1, ROUND_MAX)];
   return {
     ...(burning === undefined ? {} : { burning }), ...(noAction === undefined ? {} : { no_action: noAction, ...(ownValue(o, 'no_action_next') === true ? { no_action_next: true as const } : {}) }), ...(noMove === undefined ? {} : { no_move: noMove }),
+    ...(hotZone === undefined ? {} : { hot_zone: hotZone }), ...(until === undefined ? {} : { breath: { until, ...(vacuum ? { vacuum } : {}) } }),
+    ...(electric ? { electric: { ...electric, ...(ownValue(asObject(ownValue(o, 'electric')), 'skip') === true ? { skip: true as const } : {}) } } : {}),
     ...(m === undefined || round === undefined ? {} : { moved: { m, round } }),
     ...(ownValue(o, 'prone') === true ? { prone: true as const } : {}),
     ...(ownValue(o, 'dead') === true ? { dead: true as const } : {}),

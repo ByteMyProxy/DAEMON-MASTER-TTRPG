@@ -7,8 +7,8 @@
 // free-form values can never become prototype-named map keys (SEC-4, F1).
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
-import type { CatalogCategory, CatalogItemMap, EconomyKind } from '../types/gamedata.js';
-import { DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import type { CatalogCategory, CatalogItemMap, EconomyKind, HazardKind } from '../types/gamedata.js';
+import { HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -666,6 +666,31 @@ function isSpecialMoveRow(i: unknown): i is CatalogItemMap['special-moves'] {
   });
 }
 
+/** #537: caps of a hazard row (invented; the book's values stay well inside them). */
+export const HAZARD_LIMITS = { damageMax: 20, dvMax: 50, distanceMax: 1000, textMax: 200 } as const;
+/** At most 20 dice of at most 12 sides. */
+export const HAZARD_DICE_RE = /^(?:1\d|20|[1-9])d(?:1[0-2]|[2-9])$/;
+const HAZARD_FIELDS: Readonly<Record<HazardKind, readonly string[]>> = {
+  fire: ['intensity', 'damage'], vacuum: ['dice'], electrocution: ['dice'], exposure: ['dice'], radiation: ['zone', 'as'],
+  fall: ['edge_dv', 'from', 'per', 'dice', 'landing_dv', 'cyberleg_limit'], poison: ['intensity', 'dv', 'dice'], drug: ['intensity', 'dv', 'effect'],
+};
+
+/** Exactly the fields of its kind. */
+function isHazardRow(i: unknown): i is CatalogItemMap['hazards'] {
+  if (!isRec(i) || !keyStr(i.name, 200) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  const kind = HAZARD_KINDS.find((k) => k === i.kind);
+  if (kind === undefined || !Object.keys(i).every((k) => k === 'name' || k === 'kind' || k === 'source' || HAZARD_FIELDS[kind].includes(k))) return false;
+  const intensity = (v: unknown): boolean => HAZARD_INTENSITIES.some((x) => x === v);
+  return HAZARD_FIELDS[kind].every((field) => {
+    const v = i[field];
+    if (field === 'intensity' || field === 'as') return intensity(v);
+    if (field === 'zone') return RADIATION_ZONES.some((z) => z === v);
+    if (field === 'dice') return typeof v === 'string' && HAZARD_DICE_RE.test(v);
+    if (field === 'effect') return keyStr(v, HAZARD_LIMITS.textMax);
+    return intIn(v, 1, field === 'damage' ? HAZARD_LIMITS.damageMax : field.endsWith('dv') ? HAZARD_LIMITS.dvMax : HAZARD_LIMITS.distanceMax);
+  });
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -687,4 +712,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   'range-table': isRangeTableRow,
   'special-moves': isSpecialMoveRow,
   economy: isEconomyRow,
+  hazards: isHazardRow,
 };

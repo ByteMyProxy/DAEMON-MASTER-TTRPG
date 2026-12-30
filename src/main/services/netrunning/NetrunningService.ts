@@ -4,6 +4,7 @@ import { deathOf } from '../../../shared/combat/dying.js';
 import { injuryTerms } from '../../../shared/combat/injuryEffects.js';
 import { injuryTitle } from '../../../shared/combat/injuredParts.js';
 import { fellText } from '../../../shared/combat/injuries.js';
+import { HAZARD_ERRORS, withoutVacuum, type HazardRequest } from '../../../shared/combat/hazards.js';
 import { GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
@@ -27,7 +28,7 @@ import { BLACK_ICE_DATA_MISSING_ERROR, DEMON_DATA_MISSING_ERROR, NET_TABLES_MISS
 import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, deriveActivePrograms } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
+import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, HazardResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
 import type { Ammunition, NetDefenseRow, NetrunnerProgram, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isDemonId, isNetRating } from '../../../shared/types/netrun.js';
@@ -2179,13 +2180,14 @@ ${table}`;
       ...run,
       netrunners: run.netrunners.map((r): EnemyRunner => {
         if (!r.combatant) return r;
-        const { combatant, ...free } = r;
+        const { combatant, ...kept } = r;
+        const held = (list: readonly TimedPenalty[] | undefined) => (list && list.length > 0 ? { timed_penalties: [...list] } : { timed_penalties: undefined });
+        const free = { ...kept, ...held(withoutVacuum(r.timed_penalties)) }; // #537: a hazard ends with the fight
         const found = this.encounters.npcOf(campaignId, combatant.encounter, combatant.id);
         if (!found?.npc) return found?.active ? { ...free, status: 'out' } : free;
         const hp = found.npc.hp ?? r.hp;
-        const timed_penalties = found.npc.timed_penalties.length > 0 ? found.npc.timed_penalties : undefined;
-        if (found.active) return { ...r, hp, timed_penalties, status: found.npc.defeated ? 'out' : 'active' };
-        return { ...free, hp, timed_penalties, status: found.npc.defeated ? 'out' : r.status };
+        if (found.active) return { ...r, hp, ...held(found.npc.timed_penalties), status: found.npc.defeated ? 'out' : 'active' };
+        return { ...free, hp, ...held(withoutVacuum(found.npc.timed_penalties)), status: found.npc.defeated ? 'out' : r.status };
       }),
     };
   }
@@ -2233,7 +2235,7 @@ ${table}`;
     if (useless.length > 0) next = note(next, `cannot run ${useless.join(', ')}: the data is missing from the catalog`);
     const lost = this.fighterOf(campaignId, first)?.no_action === true; // #533
     if (lost) next = note(next, 'loses the Action of this Turn to a Critical Injury');
-    if (!lost && lasting.some(isFire) && first.hp.current > 0 && this.combatService.woundTermsFor(first.hp).length > 0) {
+    if (!lost && lasting.some(isFire) && this.fighterOf(campaignId, first)?.hot_zone == null && first.hp.current > 0 && this.combatService.woundTermsFor(first.hp).length > 0) {
       return note(this.withRunner(next, id, { status_effects: lasting.filter((e) => !isFire(e)) }), 'puts out their burning cyberdeck (Meat Action)');
     }
     if (!lost && fewer > 0) next = note(next, `has ${fewer} NET Action${fewer > 1 ? 's' : ''} fewer this Turn (min 2)`);
@@ -2545,12 +2547,18 @@ ${table}`;
     if (burnt.length > 0) next = { ...this.withRows(campaignId, next), encounter_log: [...next.encounter_log, ...burnt.map((l) => `FIRE: ${plainText(l, 200)}`)] };
     const strained = this.combatService.afterMoving(campaignId, state, ended); // #533
     if (strained.length > 0) next = { ...this.withRows(campaignId, next), encounter_log: [...next.encounter_log, ...strained.map((l) => `INJURY: ${plainText(l, 300)}`)] };
+    const exposed = this.combatService.endOfTurnHazards(campaignId, state, { ended, newRound }, rng); // #537
+    if (exposed.length > 0) next = { ...this.withRows(campaignId, next), encounter_log: [...next.encounter_log, ...exposed.map((l) => `HAZARD: ${plainText(l, 200)}`)] };
+    state.netrun_state = next;
+    if (this.flatline(campaignId, state)) next = state.netrun_state; // nobody attacks the dead in the Round that begins
     next = this.shock(campaignId, state, next, { ended, first }, rng) ?? next;
     this.combatService.settleShorted(campaignId, state); // #555: over before anybody acts in the new Round
-    if (newRound) next = this.startRound(campaignId, state, next, rng);
+    if (newRound && next.active) next = this.startRound(campaignId, state, next, rng);
     // #531: healed before the Death Save their Turn waited for: they go on with it
     const up = saving !== null && reached === null && this.combatantAtSave(campaignId) === null && this.encounters.isActiveCombatant(campaignId, saving) ? saving : reached;
     const enemy = up === null ? undefined : next.netrunners?.find((r) => r.combatant?.id === up);
+    const drowned = this.combatService.drown(campaignId, state, reached); // #537: before the Death Save it can bring
+    if (drowned.length > 0) next = { ...this.withRows(campaignId, next), encounter_log: [...next.encounter_log, ...drowned.map((l) => `HAZARD: ${plainText(l, 200)}`)] };
     const due = reached !== null && this.combatService.beginTurn(campaignId, state, reached); // #531: after the Black ICE of a new Round
     if (enemy && next.active && !due) next = this.runnerTurn(campaignId, state, next, enemy.id, rng);
     const defense = NetrunningService.actingDefense(state, reached);
@@ -2605,14 +2613,16 @@ ${table}`;
     if (burning) state.netrun_state = this.closeTurn(campaignId, state, burning);
     const burnt = this.burnBodies(campaignId, state, burning, { ended, newRound, turnEnded });
     const strained = this.combatService.afterMoving(campaignId, state, ended); // #533
+    const exposed = this.combatService.endOfTurnHazards(campaignId, state, { ended, newRound }, rng); // #537
     const were = state.defenses;
     this.shock(campaignId, state, null, { ended, first }, rng);
     const shocked = state.defenses !== were;
     const settled = this.combatService.settleShorted(campaignId, state); // #555: over before anybody acts in the new Round
+    const drowned = this.combatService.drown(campaignId, state, reached); // #537
     if (reached !== null) this.combatService.beginTurn(campaignId, state, reached); // #531
     const defense = NetrunningService.actingDefense(state, reached);
     if (defense) this.fire(campaignId, state, null, defense, rng);
-    return { result, reached, changed: burning !== null || burnt.length > 0 || strained.length > 0 || shocked || settled || defense !== undefined };
+    return { result, reached, changed: burning !== null || burnt.length > 0 || strained.length > 0 || exposed.length > 0 || drowned.length > 0 || shocked || settled || defense !== undefined };
   }
 
   /** #773: who is on fire in Meatspace loses HP at the end of their Turn. A burning cyberdeck is the same fire: only the worse one hurts. */
@@ -2642,13 +2652,24 @@ ${table}`;
     return run && (state.netrun_state ?? null);
   }
 
+  /** #537: a hazard begins or ends for a combatant, on the table's word. */
+  async hazard(campaignId: string, request: HazardRequest, end: boolean, rng?: RngFn): Promise<HazardResult> {
+    await this.validateCampaign(campaignId);
+    let result!: HazardResult;
+    await this.changeWorld(campaignId, (state) => {
+      result = end ? this.combatService.endHazard(campaignId, state, request) : this.combatService.startHazard(campaignId, state, request, rng);
+      return true;
+    }, rng);
+    return result;
+  }
+
   /** The GM ends the fight. What it left on the Defenses and the Critical Injuries of a minute (#584) are settled in the same write. */
   async endFight(campaignId: string): Promise<void> {
     await this.changeWorld(campaignId, (state) => {
       const settled = this.combatService.settleShorted(campaignId, state); // #555: an outage from before the fight ends with it too
       this.encounters.end(campaignId);
       this.combatService.gatherArrows(campaignId);
-      return settled;
+      return this.combatService.breatheAgain(state) || settled; // #537: hazards end with the fight
     });
   }
 
@@ -3862,6 +3883,7 @@ ${table}`;
         const run = state.netrun_state?.active ? this.getNetrun(state) : this.burningRun(campaignId, state);
         const deck = run?.status_effects.some(isFire) === true;
         const me = this.encounters.getActive(campaignId)?.combatants.find((c) => c.kind === 'player' && c.burning !== null);
+        if (this.encounters.getActive(campaignId)?.combatants.some((c) => c.kind === 'player' && c.hot_zone !== null)) throw new ConflictError(HAZARD_ERRORS.HOT_ZONE); // #537
         if (!deck && !me) throw new ConflictError(NETRUN_ERRORS.NO_FIRE);
         const mark = this.takeOwnMeatAction(campaignId, state);
         if (me) this.encounters.smother(campaignId, me.id);

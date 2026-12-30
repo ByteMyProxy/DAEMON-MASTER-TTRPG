@@ -6,6 +6,8 @@ import { Input } from '@/components/ui/input';
 import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
 import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
 import { resultTag } from '@/lib/combatLog';
+import { activeHazards, HAZARD_CHOICES, hazardResultText, type HazardChoice } from '@/lib/hazards';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { COVER_TEXT } from '@/lib/fireModes';
 import { injuryTitle } from '@shared/combat/injuredParts';
 import { INJURY_UNREAD, injuryEffectText } from '@shared/combat/injuryEffects';
@@ -113,6 +115,43 @@ function NpcFacedown({ campaignId, combatant: { id, name, stats, reputation } }:
       </div>
       {error && <p className="text-danger" role="alert">{error}</p>}
     </form>
+  );
+}
+
+/** #537: what goes on hurting somebody every Turn, begun and ended on the table's word. */
+function Hazards({ campaignId, combatant }: { campaignId: string; combatant: CombatantView }) {
+  const { changeHazard, addLogEntry, logFor } = useCombatStore.getState();
+  const [choice, setChoice] = useState(HAZARD_CHOICES[0].key);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const { id, name } = combatant;
+  const change = async (hazard: HazardChoice['body'], end: boolean) => {
+    setError('');
+    setPending(true);
+    try {
+      addLogEntry(hazardResultText(await changeHazard(campaignId, id, hazard, end), end), campaignId, undefined, logFor);
+    } catch (err) {
+      setError(failure(err));
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <div className="space-y-1" role="group" aria-label={`Hazards of ${name}`}>
+      <div className="flex flex-wrap gap-2">
+        {activeHazards(combatant).filter((h) => h.end !== null).map((h) => (
+          <Button key={h.hazard} size="sm" variant="secondary" disabled={pending} title={h.text} onClick={() => void change({ hazard: h.hazard }, true)}>{h.end}</Button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={choice} onValueChange={setChoice}>
+          <SelectTrigger className="w-72" aria-label={`Hazard for ${name}`}><SelectValue /></SelectTrigger>
+          <SelectContent>{HAZARD_CHOICES.map((h) => <SelectItem key={h.key} value={h.key}>{h.label}</SelectItem>)}</SelectContent>
+        </Select>
+        <Button size="sm" variant="outline" disabled={pending} onClick={() => void change(HAZARD_CHOICES.find((h) => h.key === choice)!.body, false)}>Start hazard</Button>
+      </div>
+      {error && <p className="text-danger" role="alert">{error}</p>}
+    </div>
   );
 }
 
@@ -248,6 +287,8 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
         {!isPlayer && !row.defeated && <Button size="sm" variant="outline" onClick={() => { close(true); openWindow('world', { npcName: name }); }}>Open in World</Button>}
         {!isPlayer && <Button size="sm" variant="outline" className="text-danger" onClick={() => act(store.removeNpc(campaignId, id), focusContacts)} aria-label={`Remove ${name}`}>Remove from the fight</Button>}
       </div>
+
+      {!row.defense && !row.defeated && <Hazards campaignId={campaignId} combatant={combatant} />}
 
       {row.shield && !row.shield.kind && (
         <div className="flex flex-wrap items-center justify-between gap-2">

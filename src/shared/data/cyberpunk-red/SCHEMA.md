@@ -498,6 +498,29 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **Precedence**: `kind|name` (`start|who`), first source wins.
 - **Existing installs**: `UPGRADE_VERSION` 23 re-extracts this category for the Core Rulebook when its file has no `economy` metadata entry, 24 when it has rows but no `corporate-home`, 25 when it has no `operator`, 26 when it has no `market-stock`, 27 when it has no `job-pay` or no `hustle`, 28 when it has no `service` (no LLM call).
 
+## Hazards (`hazards`, extracted, #537)
+
+**No rows ship.** The other ways to get hurt that have a number are read at import from the player's own Core Rulebook (PDF p.181-182); there is no base file or template. Not purchasable. Read by `getHazards()` in `GameDataService` (server) and `GameDataLoader` (renderer). A row has the fields of its `kind` only.
+
+| Kind | Fields | Notes |
+|------|--------|-------|
+| `fire` | `intensity` (`mild` \| `strong` \| `deadly`), `damage` | HP at the end of each Turn, straight past armor |
+| `vacuum` | `dice` | Taken from INT, REF and DEX each Turn without air in space |
+| `electrocution` | `dice` | Damage at once and at the end of each Turn at the source |
+| `radiation` | `zone` (`hot` \| `extreme`), `as` (an `intensity`) | The fire a zone counts as |
+| `exposure` | `dice` | HP at the end of each day |
+| `fall` | `edge_dv`, `from`, `per`, `dice`, `landing_dv`, `cyberleg_limit` | Distances in m/yds: from where a fall hurts, dice for every `per` |
+| `poison` | `intensity`, `dv`, `dice` | DV of the check that resists it |
+| `drug` | `intensity`, `dv`, `effect` | The effect as printed |
+
+```json
+{ "name": "[EXAMPLE] Fire (Mild)", "kind": "fire", "intensity": "mild", "damage": 3 }
+```
+
+- **No LLM**: `parseHazards` (`src/main/services/hazardTables.ts`) reads the three tables by their headings and the rest from single sentences; one unclear part leaves out the whole kind.
+- **Precedence**: `kind|intensity|zone`, first source wins.
+- **Existing installs**: `UPGRADE_VERSION` 29 re-extracts this category for the Core Rulebook when its file has no `hazards` metadata entry (no LLM call).
+
 ---
 
 ## Usage in Production
@@ -517,7 +540,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table`, `special-moves` and `economy`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table`, `special-moves`, `economy` and `hazards`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

@@ -1,3 +1,4 @@
+import type { HazardName } from '../combat/hazards.js';
 import type { HospitalView } from '../rules/services.js';
 import type { LivingEvent } from '../rules/livingEvents.js';
 import type { Rof, TurnAction } from '../combat/attackAction.js';
@@ -258,6 +259,12 @@ export interface CombatantView {
   prone: boolean;
   /** #773: on fire: what they lose straight to HP at the end of each of their Turns, until an Action puts it out; null: not. */
   burning: number | null;
+  /** #537: in a hot zone: the same loss each Turn, but nothing puts it out before they leave; null: not. */
+  hot_zone: number | null;
+  /** #537: without air. `rounds_left` 0: they drown. `vacuum`: what each Turn then also takes from INT, REF and DEX. */
+  breath: { rounds_left: number; vacuum: string | null } | null;
+  /** #537: at a source of electricity: the dice at the end of each of their Turns; null: not. */
+  electric: string | null;
   /** #626: an NPC's, negative for cowardice; null: nobody entered one, or the player's row (theirs is in the world state). */
   reputation: number | null;
   /** #526: out for a minute: no Action, no defense of their own. */
@@ -371,6 +378,9 @@ export interface ShieldView {
 }
 
 /** #526: what the person held as a Human Shield took (Core PDF p.185). */
+/** #537: a hazard that began or ended; `hit`: what the current did at once. */
+export interface HazardResult { combatant_id: string; name: string; hazard: HazardName; hit?: { damage: DamageBreakdown; hp_after: number; stabilization_lost?: true } }
+
 export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injuries' | 'dropped_by_injury' | 'resist' | 'ignited' | 'stabilization_lost'> {
   id: string;
   name: string;
