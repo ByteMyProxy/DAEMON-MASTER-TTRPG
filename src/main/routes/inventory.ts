@@ -51,9 +51,9 @@ async function withItsAction<T>(
 }
 
 /** #557: while the GM plays the character, the player does not act as them; what earns or restores Humanity stays open. */
-function byPlayer(req: Request, _res: Response, next: NextFunction): void {
+async function byPlayer(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
-    (req as ServiceRequest).services.combatService.assertPlayerControls(req.params.characterId);
+    await (req as ServiceRequest).services.combatService.checkPlayer(req.params.characterId);
     next();
   } catch (error) { next(error); }
 }

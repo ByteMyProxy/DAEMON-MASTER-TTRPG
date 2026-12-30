@@ -4,6 +4,7 @@ import type { Rof, TurnAction } from '../combat/attackAction.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
 import type { AreaMode } from '../combat/fireModes.js';
+import type { DeathCause } from '../combat/dying.js';
 import type { SpecialMoveId, TurnLog } from '../combat/specialMoves.js';
 import type { EnemyTurnView } from '../combat/enemyTurn.js';
 import type { FacedownView, FearPair } from '../combat/facedown.js';
@@ -257,6 +258,10 @@ export interface CombatantView {
   reputation: number | null;
   /** #526: out for a minute: no Action, no defense of their own. */
   unconscious: boolean;
+  /** #531: dead, so `defeated` too. */
+  dead: boolean;
+  /** #531: their Turn began at 0 HP: a Death Save comes before anything else they do, and before the Turn ends. */
+  death_save_due: boolean;
   /** #526: false while held, Prone or Unconscious. The app counts no Move Actions: shown, and told to the GM. */
   can_move: boolean;
 }
@@ -489,6 +494,8 @@ export interface DeathSaveResult {
   roll: number;
   target: number;
   survived: boolean;
+  /** #531: whose, when it was an NPC's. */
+  name?: string;
 }
 
 export interface TreatInjuryResult {
@@ -588,6 +595,12 @@ export interface CombatStatus {
   critical_injuries: ActiveCriticalInjury[];
   /** Natural healing applies on a rest. */
   stabilized: boolean;
+  /** #531: what the character died of; null: alive. */
+  dead: DeathCause | 'hunger' | null;
+  /** #531: in a fight or outside one. */
+  unconscious: boolean;
+  /** #531: null while no Initiative counts Turns: the Death Save is then rolled by hand. */
+  death_save_due: boolean | null;
   /** Total: running penalty (0-50) + death_save_penalty of every injury whose effect is active. */
   death_save_penalty: number;
   /** Campaign character's inventory id (null when the campaign has no character row). */

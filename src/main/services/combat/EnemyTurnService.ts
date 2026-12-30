@@ -4,6 +4,7 @@
  * fight (`EncounterService.enemyTurn`), written with the roll it belongs to, so a reload or a restart goes on where it was and nothing is
  * rolled twice. Whatever the model does wrong ends in a fixed text and the Turn can be played by hand.
  */
+import { DYING_ERRORS } from '../../../shared/combat/dying.js';
 import { randomUUID } from 'crypto';
 import type { DatabaseService } from '../database/sqlite.js';
 import type { ChatService } from '../chat/ChatService.js';
@@ -197,6 +198,7 @@ export class EnemyTurnService {
     if (!me || me.kind !== 'npc' || me.defeated) throw new ConflictError(ENEMY_TURN_ERRORS.NOT_AN_ENEMY);
     if (me.defense_spot !== null) throw new ConflictError(ENEMY_TURN_ERRORS.DEFENSE);
     if (view.enemy_turn) throw new ConflictError(ENEMY_TURN_ERRORS.STARTED);
+    if (me.death_save_due) throw new ConflictError(DYING_ERRORS.DUE); // #531
     if (me.unconscious || !actionLeft(me, view.round)) throw new ConflictError(me.unconscious ? ENEMY_TURN_ERRORS.OUT : ENEMY_TURN_ERRORS.USED);
     const run = await this.netrunning.getNetrunStatus(campaignId);
     if (run?.active && activeRunners(run.netrunners).some((r) => r.combatant?.id === me.id)) throw new ConflictError(ENEMY_TURN_ERRORS.NETRUNNER);

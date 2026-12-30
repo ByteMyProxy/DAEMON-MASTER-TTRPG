@@ -409,9 +409,9 @@ describe('Unconscious', () => {
     const s = await scene();
     ok(await s.on(s.thug, 'condition', { unconscious: true })); // before anybody counts Rounds
     await s.roll();
-    for (let i = 0; i < 20; i += 1) for (let t = 0; t < 3; t += 1) await s.next();
+    for (let i = 0; i < 20; i += 1) for (let t = 0; t < 2; t += 1) await s.next(); // #531: their Turns pass over them
     expect([(await s.view()).round, (await s.row(s.thug)).unconscious]).toEqual([21, true]);
-    for (let t = 0; t < 3; t += 1) await s.next();
+    for (let t = 0; t < 2; t += 1) await s.next();
     expect((await s.row(s.thug)).unconscious).toBe(false);
   }, 30000);
 });

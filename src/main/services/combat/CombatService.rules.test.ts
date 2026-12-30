@@ -414,18 +414,21 @@ describe('stabilize', () => {
   });
 
   it('without actorTech uses stats.TECH (self-stabilization allowed)', async () => {
-    const id = await setup({ ...hp(39), ...withStats({ TECH: 7 }) });
-    const r = await service.stabilize(id, { skill: 'First Aid', skillLevel: 1 }, seq([3]));
+    const id = await setup({ ...hp(39), ...withStats({ TECH: 7 }), skills: [{ name: 'First Aid', level: 1 }] });
+    const r = await service.stabilize(id, { skill: 'First Aid' }, seq([3]));
     expect(r).toMatchObject({ roll: 11, success: true });
   });
 });
 
 // ── 2b-10 serialization ──────────────────────────────────────────────────────
 describe('serialization', () => {
-  it('20 concurrent death saves at HP 0 => running penalty 20', async () => {
+  it('concurrent death saves at HP 0 are counted one by one, and none is made after death', async () => {
     const id = await setup({ hp: { current: 0, max: 40 } });
-    await Promise.all(Array.from({ length: 20 }, () => service.deathSave(id, () => 5)));
-    expect((await character(id)).death_save_penalty).toBe(20);
+    const made = await Promise.allSettled(Array.from({ length: 20 }, () => service.deathSave(id, () => 1)));
+    const { death_save_penalty: penalty, death_save: body, dead } = await character(id);
+    expect(made.map((m) => m.status === 'fulfilled' && m.value.survived)).toEqual(Array.from({ length: 20 }, (_, i) => 1 + i < body!));
+    expect(made.filter((m) => m.status === 'fulfilled')).toHaveLength(body!); // the last one failed
+    expect([penalty, dead?.cause]).toEqual([body, 'death_save']);
   });
 });
 

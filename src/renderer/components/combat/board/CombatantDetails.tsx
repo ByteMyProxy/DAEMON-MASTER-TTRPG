@@ -234,11 +234,11 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
             aria-label={`${name}: ${row[k] ? `no longer ${k}` : k}`}
           >{k === 'prone' ? 'Prone' : 'Unconscious'}</Button>
         ))}
-        <Button
+        {!(isPlayer && row.dead) && <Button // #531: a dead character stays dead
           size="sm" variant={row.defeated ? 'secondary' : 'outline'} aria-pressed={row.defeated}
           onClick={() => act(store.patchCombatant(campaignId, id, { defeated: !row.defeated }))}
           aria-label={row.defeated ? `Mark ${name} not defeated` : `Mark ${name} defeated`}
-        >{row.defeated ? 'Revive' : 'Defeated'}</Button>
+        >{row.defeated ? 'Revive' : 'Defeated'}</Button>}
         {!isPlayer && !row.defeated && <Button size="sm" variant="outline" onClick={() => { close(true); openWindow('world', { npcName: name }); }}>Open in World</Button>}
         {!isPlayer && <Button size="sm" variant="outline" className="text-danger" onClick={() => act(store.removeNpc(campaignId, id), focusContacts)} aria-label={`Remove ${name}`}>Remove from the fight</Button>}
       </div>

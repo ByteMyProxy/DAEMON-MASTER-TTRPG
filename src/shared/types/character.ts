@@ -1,3 +1,4 @@
+import type { DeathRecord, UnconsciousRecord } from '../combat/dying.js';
 import type { Living } from '../rules/living.js';
 import type { AddictionRecovery } from '../rules/therapy.js';
 import type { CulturalOrigin } from '../data/culturalOrigin.js';
@@ -150,6 +151,10 @@ export interface CyberpunkCharacter extends SheetFields {
   death_save_penalty?: number;
   /** Set by a successful Stabilization; natural healing on Rest only applies while true. */
   stabilized?: boolean;
+  /** #531: server-owned and only in play (world-state): read it with `deathOf`. */
+  dead?: DeathRecord;
+  /** #531: out for a minute, set while no fight counts Rounds; server-owned, world-state only. */
+  unconscious?: UnconsciousRecord;
   skills?: CharacterSkill[];
   cyberware?: (string | CharacterCyberware)[];
   gear?: (string | GearItem)[];

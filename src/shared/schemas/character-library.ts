@@ -1,6 +1,7 @@
 import { BILLS, EVENT_NAME_MAX, LIVING_EVENTS_MAX, LIVING_EVENT_KINDS } from '../rules/livingEvents.js';
 import { DEBT_MAX, HOSPITAL_DEBTS_MAX, HUNGER_SAVES_MAX, LIVING_NAME_MAX, MONTH_PATTERN, OWNED_HOMES_MAX, TENURES } from '../rules/living.js';
 import Ajv from 'ajv';
+import { DEATH_CAUSES } from '../combat/dying.js';
 import { CLEAN_HOURS, RECOVERY_LIMITS } from '../rules/therapy.js';
 import { BRANCH_SCHEMA } from '../data/lifepathBranches.js';
 import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
@@ -267,6 +268,9 @@ export const LibraryCharacterSchema = {
     death_save: { type: 'number' as const, minimum: 0, maximum: 20 },
     death_save_penalty: { type: 'integer' as const, minimum: 0, maximum: 50 },
     stabilized: { type: 'boolean' as const },
+    // #531: in play only (world-state)
+    dead: { type: 'object' as const, additionalProperties: false, required: ['at', 'cause'], properties: { at: { type: 'string' as const, maxLength: 40 }, cause: { type: 'string' as const, enum: [...DEATH_CAUSES] } } },
+    unconscious: { type: 'object' as const, additionalProperties: false, required: ['at', 'minutes'], properties: { at: { type: 'string' as const, maxLength: 40 }, minutes: { type: 'integer' as const, minimum: 1, maximum: 60 } } },
     ip: { type: 'number' as const, minimum: 0, maximum: 10000 },
     wounds: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
     conditions: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },

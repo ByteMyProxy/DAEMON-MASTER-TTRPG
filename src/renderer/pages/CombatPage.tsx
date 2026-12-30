@@ -81,7 +81,8 @@ export function CombatPage() {
       armorHead: { current: armor.head_sp.current, max: armor.head_sp.max },
       armorBody: { current: armor.body_sp.current, max: armor.body_sp.max },
       activeInjuries: critical_injuries.map(i => ({ name: i.name, treated: i.treated, quick_fixed: i.quick_fixed === true })),
-      deathSaveActive: hp.current <= 0,
+      deathSaveActive: hp.current <= 0 && !status.dead,
+      dead: !!status.dead,
       deathSavePenaltyTotal: death_save_penalty,
     });
     return () => { unregisterContext('combat'); };
@@ -153,7 +154,7 @@ export function CombatPage() {
                         detail="Critical Injuries from combat are not recorded until the table is in the catalog."
                       />
                       <GmControlNotice controlled={gmPlays} />
-                      <DeathSave key={`dying/${fight}/${encounter?.turn_version ?? ''}`} campaignId={campaignId} status={status} onDone={again} />
+                      <DeathSave key={`dying/${fight}/${encounter?.turn_version ?? ''}`} campaignId={campaignId} status={status} encounter={encounter} onDone={again} />
                       <FacedownChoice key={`facedown/${campaignId}/${status?.facedown?.last?.id ?? ''}`} campaignId={campaignId} />
                       <FireNotice campaignId={campaignId} />
                       <TimedPenaltyNotice campaignId={campaignId} />

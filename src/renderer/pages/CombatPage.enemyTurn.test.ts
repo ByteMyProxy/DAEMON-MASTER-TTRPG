@@ -136,6 +136,51 @@ afterEach(() => {
   setCatalogSnapshot({});
 });
 
+describe('an enemy at 0 HP (#531)', () => {
+  const dying = () => { view = { ...view, combatants: view.combatants.map((c) => (c.id === 'ganger' ? { ...c, hp: { current: 0, max: 30 }, death_save_due: true } : c)) }; };
+  const saves = (survived: boolean) => {
+    api.post.mockImplementation(async (url: string, body: never, signal?: AbortSignal) => {
+      if (!url.endsWith('/death-save')) return server(url, body, signal);
+      view = { ...view, combatants: view.combatants.map((c) => (c.id === 'ganger' ? { ...c, death_save_due: false, ...(survived ? {} : { dead: true, defeated: true }) } : c)) };
+      return { roll: survived ? 2 : 9, target: 6, survived, name: '[EXAMPLE] ganger' };
+    });
+  };
+
+  it('makes their Death Save first, and then the GM plays them', async () => {
+    dying();
+    saves(true);
+    await open();
+    await click(endTurn());
+    expect(asked('/death-save')[0][1]).toEqual({ campaign_id: A, combatant_id: 'ganger' });
+    expect([asked('/enemy-turn').length, stage()]).toEqual([1, 'ask/1']);
+    expect(logText()).toBe('[EXAMPLE] ganger, Death Save: rolled 2, must roll under 6 — SURVIVED');
+  });
+
+  it('that dies has no Turn: the GM is not asked, and the player goes on', async () => {
+    dying();
+    saves(false);
+    await open();
+    await click(endTurn());
+    expect([asked('/enemy-turn').length, stage()]).toEqual([0, 'idle']);
+    expect(panel()!.textContent).toContain('They are dead.');
+    expect(logText()).toContain('DEAD');
+    await click(button('Continue'));
+    expect(asked('/next-turn')).toHaveLength(2);
+  });
+
+  it('played by hand has the button above the actions, and End Turn waits for it', async () => {
+    dying();
+    await open('ganger');
+    expect(endTurn().disabled).toBe(true);
+    expect(panel()!.textContent).toContain('a Death Save comes first');
+    await click(button('Play it by hand'));
+    saves(true);
+    await click(button('Roll Death Save'));
+    expect(asked('/death-save')[0][1]).toEqual({ campaign_id: A, combatant_id: 'ganger' });
+    expect(endTurn().disabled).toBe(false);
+  });
+});
+
 describe('an enemy attacks the player', () => {
   it('from End Turn to Continue: line, reaction, result, story, next enemy', async () => {
     await open();
@@ -465,10 +510,10 @@ describe('undo (#789)', () => {
     await open();
     await click(button('Roll Death Save'));
     const save = () => container.querySelector('[aria-label="Death Save"]')!.textContent;
-    expect(save()).toContain('Rolled 9');
+    expect(save()).toContain('rolled 9');
     await click(button('Undo Turn'));
     await click(inDialog('Undo Turn'));
-    expect(save()).not.toContain('Rolled 9');
+    expect(save()).not.toContain('rolled 9');
   });
 
   it('the refusal of a waiting blast does not come back with the next one', async () => {

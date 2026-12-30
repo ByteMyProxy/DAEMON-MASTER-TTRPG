@@ -47,19 +47,38 @@ describe('Death Save refusal (#650)', () => {
     container.remove();
   });
 
+  const show = (over: Partial<CombatStatus>, encounter: object | null = null) => act(() => {
+    root.render(createElement(DeathSave, { campaignId: '11111111-1111-4111-8111-111111111111', status: { ...DYING, ...over }, encounter: encounter as never, onDone: async () => undefined }));
+  });
+
+  it('says when the next one is, that they are dead, and that they are out for a minute (#531)', async () => {
+    show({ death_save_due: false }, { combatants: [] });
+    expect(container.textContent).toContain('at the start of your next Turn');
+    expect(container.querySelector('button')).toBeNull();
+    show({ dead: 'hunger' });
+    expect(container.textContent).toContain('Starved to death.');
+    expect(container.querySelector('button')).toBeNull();
+    show({ hp: { current: 1, max: 40 }, unconscious: true }, { combatants: [] });
+    expect(container.textContent).toBe(''); // in a fight the Turns count the minute
+    show({ hp: { current: 1, max: 40 }, unconscious: true });
+    api.post.mockResolvedValueOnce({ unconscious: false });
+    await act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent === 'A minute has passed')!.click(); });
+    expect(api.post).toHaveBeenCalledWith('/api/game/wake', { campaign_id: '11111111-1111-4111-8111-111111111111' });
+  });
+
   it('replaces an older result with the refusal, and a later roll clears the refusal', async () => {
     api.post.mockResolvedValueOnce({ roll: 3, target: 6, survived: true });
     await roll();
-    expect(container.textContent).toContain('Rolled 3, must roll under 6');
+    expect(container.textContent).toContain('rolled 3, must roll under 6');
 
     api.post.mockRejectedValueOnce(new ApiError(409, NO_BODY));
     await roll();
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(NO_BODY);
-    expect(container.textContent).not.toContain('Rolled 3');
+    expect(container.textContent).not.toContain('rolled 3');
 
     api.post.mockResolvedValueOnce({ roll: 9, target: 6, survived: false });
     await roll();
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.textContent).toContain('Rolled 9, must roll under 6');
+    expect(container.textContent).toContain('rolled 9, must roll under 6');
   });
 });

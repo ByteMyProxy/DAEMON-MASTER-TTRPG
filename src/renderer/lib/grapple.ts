@@ -11,10 +11,10 @@ export const ACT_LABELS: Readonly<Record<GrappleAct, string>> = {
 };
 
 /** What is the matter with a combatant, as one line; '' for nothing. */
-export function conditionLine(c: Pick<CombatantView, 'grapple' | 'prone' | 'unconscious' | 'can_move' | 'shield'> & Partial<Pick<CombatantView, 'burning'>>, nameOf: (id: string) => string): string {
+export function conditionLine(c: Pick<CombatantView, 'grapple' | 'prone' | 'unconscious' | 'can_move' | 'shield'> & Partial<Pick<CombatantView, 'burning' | 'death_save_due'>>, nameOf: (id: string) => string): string {
   const g = c.grapple;
   const held = g && (g.role === 'attacker' ? `${g.human_shield ? 'Holds as a Human Shield:' : 'Holds'} ${nameOf(g.other)}` : `${g.human_shield ? 'Human Shield of' : 'Held by'} ${nameOf(g.other)}`);
-  return [held, c.shield?.kind === 'corpse' && `Behind a body (HP ${c.shield.current}/${c.shield.max})`, c.burning && `On fire (${c.burning} HP each Turn)`, c.prone && 'Prone', c.unconscious && 'Unconscious', c.can_move === false && 'cannot move'].filter(Boolean).join(' · ');
+  return [c.death_save_due && 'Death Save due', held, c.shield?.kind === 'corpse' && `Behind a body (HP ${c.shield.current}/${c.shield.max})`, c.burning && `On fire (${c.burning} HP each Turn)`, c.prone && 'Prone', c.unconscious && 'Unconscious', c.can_move === false && 'cannot move'].filter(Boolean).join(' · ');
 }
 
 /** What the attacker can go for: what the target has in hand, then what the target took from them. */

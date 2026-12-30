@@ -61,7 +61,7 @@ export function EnemyTurn({ campaignId, encounter, status }: { campaignId: strin
   const asks = turn?.step === 'reaction';
   const target = turn && targetName(encounter, turn.intent.target);
   const stage = asks ? `ask/${turn.shot}` : turn ? 'done' : busy === 'thinking' ? 'thinking' : 'idle';
-  const out = enemy?.unconscious ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : enemy && !turn && !canBegin(encounter, enemy) ? `${ENEMY_TURN_ERRORS.USED}.` : '';
+  const out = enemy?.dead ? 'They are dead.' : enemy?.unconscious && !enemy.death_save_due ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : enemy && !turn && !canBegin(encounter, enemy) ? `${ENEMY_TURN_ERRORS.USED}.` : '';
 
   // Who plays by keyboard goes on from the panel; somebody who is typing elsewhere keeps their place. The view comes before `busy` ends,
   // and a button that is still off takes no focus.
@@ -111,7 +111,7 @@ export function EnemyTurn({ campaignId, encounter, status }: { campaignId: strin
               <p className="text-sm text-muted-foreground">This takes a few seconds. You do not have to wait: you can play this Turn by hand.</p>
             </div>
           )}
-          {!turn && busy !== 'thinking' && <Big>{out || `It is the Turn of ${name}.`}</Big>}
+          {!turn && busy !== 'thinking' && <Big>{out || (enemy?.death_save_due && `${name} is dying: a Death Save comes first.`) || `It is the Turn of ${name}.`}</Big>}
 
           {turn && !asks && (
             <div className="space-y-3" role="status">

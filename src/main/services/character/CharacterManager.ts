@@ -22,7 +22,7 @@ const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as 
 /** What a sheet save cannot change: the purchases, how it was created (#484, #482, #486) and its patron (#483). */
 const CREATION_FIELDS = [...PURCHASE_FIELDS, 'creation_method', 'stat_rank', 'patron', 'kit_choices'] as const;
 /** #487: the sheet areas are written only by `updateSheet` and the Death Save is derived; the character PUT keeps the stored values like the creation fields. */
-const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save', 'addiction_recovery', 'gm_controlled', 'living'] as const;
+const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save', 'addiction_recovery', 'gm_controlled', 'living', 'dead', 'unconscious'] as const;
 /** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
 const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
@@ -104,6 +104,8 @@ export class CharacterManager {
     // #556: only a therapy starts a year clean; an exported copy keeps it
     if (seedMoney === 'catalog') delete input.data.addiction_recovery;
     if (seedMoney === 'catalog') delete input.data.gm_controlled; // #557: likewise
+    delete input.data.dead; // #531: play state of a campaign
+    delete input.data.unconscious;
     copyRecovery(input.data, input.data, false);
     // #616: a new character starts with the home and Lifestyle the book gives its Role (none without the rows, #252)
     if (seedMoney === 'catalog') input.data.living = startingLiving(input.data.role, this.inventoryService.economy());

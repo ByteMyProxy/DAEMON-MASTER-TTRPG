@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
-import { newEntries, turnKey } from '@/lib/enemyTurn';
+import { activeEnemy, canBegin, newEntries, turnKey } from '@/lib/enemyTurn';
+import { deathSaveText } from '@/pages/combatHelpers';
 import type { EnemyReaction, EnemyTurnView } from '@shared/combat/enemyTurn';
 import type { ChatMessage } from '@shared/types/chat';
-import type { EncounterView } from '@shared/types/combat';
+import type { DeathSaveResult, EncounterView } from '@shared/types/combat';
 import { isOtherCampaign, onCampaignChange } from './activeCampaign';
 import { useChatStore } from './chatStore';
 import { useCombatStore } from './combatStore';
@@ -89,6 +90,19 @@ export const useEnemyTurnStore = create<EnemyTurnState>((set, get) => {
     if (get().of === of && get().busy === busy) set({ busy: null, error });
   };
 
+  /** The Death Save an enemy's Turn begins with. */
+  const save = async (campaignId: string, id: string, fight: string): Promise<string | null> => {
+    let error: string | null = null;
+    try {
+      const made = await apiClient.post<DeathSaveResult>('/api/game/death-save', { campaign_id: campaignId, combatant_id: id });
+      board().setLastResult(made, deathSaveText(made), campaignId, fight);
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Failed';
+    }
+    if (!isOtherCampaign(campaignId)) await board().fetchEncounter(campaignId);
+    return error;
+  };
+
   onCampaignChange(() => {
     asking = null;
     hand = null;
@@ -99,9 +113,17 @@ export const useEnemyTurnStore = create<EnemyTurnState>((set, get) => {
     ...IDLE,
 
     begin: async (campaignId) => {
-      const view = board().encounter;
+      let view = board().encounter;
       const key = turnKey(view);
       if (!view || view.campaign_id !== campaignId || !key || (get().of === key && get().busy)) return;
+      const dying = activeEnemy(view);
+      if (dying?.death_save_due) { // #531: what is left of the Turn is played only when they live
+        set({ byHand: '' });
+        await during('rolling', key, () => save(campaignId, dying.id, view!.id));
+        view = board().encounter;
+        const enemy = activeEnemy(view);
+        if (isOtherCampaign(campaignId) || !view || turnKey(view) !== key || !enemy || enemy.death_save_due || !canBegin(view, enemy)) return;
+      }
       const question = asking = new AbortController();
       set({ byHand: '' });
       const session = useSessionStore.getState().currentSession;

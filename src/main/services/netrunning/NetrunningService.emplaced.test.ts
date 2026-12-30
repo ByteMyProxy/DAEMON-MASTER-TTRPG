@@ -92,6 +92,7 @@ const roll = (rng = seq(8, 6)) => service.withTurn(id, () => encounters.rollInit
 const order = () => { const v = encounters.getActive(id)!; return v.order.map((x) => v.combatants.find((c) => c.id === x)!.name); };
 const active = () => { const v = encounters.getActive(id)!; return v.combatants.find((c) => c.id === v.active_combatant_id)?.name; };
 const next = async (rng?: RngFn) => {
+  if (encounters.getActive(id)!.combatants.find((c) => c.kind === 'player')?.death_save_due && active() === 'V') await service.deathSave(id, undefined, seq(1)); // #531
   await service.withTurn(id, () => { const v = encounters.getActive(id)!; return encounters.nextTurn(id, { activeId: v.active_combatant_id, version: v.turn_version }); }, rng);
   return active();
 };

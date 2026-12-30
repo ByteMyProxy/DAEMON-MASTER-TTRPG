@@ -1,3 +1,4 @@
+import { deathOf } from '../../shared/combat/dying.js';
 import { readWorldContext } from '../services/world/worldQueries.js';
 import { cyberpsychosisForGM } from '../../shared/rules/cyberpsychosis.js';
 import { reputationForGM } from '../../shared/rules/reputation.js';
@@ -102,6 +103,7 @@ function turnSummary(
     // #526
     const named = (list: typeof view.combatants) => list.filter((c) => !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     const [prone, out, stuck] = [named(view.combatants.filter((c) => c.prone)), named(view.combatants.filter((c) => c.unconscious)), named(view.combatants.filter((c) => !c.can_move))];
+    const dead = view.combatants.filter((c) => c.dead).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     // #773: who burns, and what it costs them each Turn
     const burning = view.combatants.filter((c) => c.burning !== null && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), hp_each_turn: c.burning }));
     const grapples = view.combatants.flatMap((c) => (c.grapple?.role === 'attacker' ? [{
@@ -125,6 +127,7 @@ function turnSummary(
       ...(burning.length > 0 ? { on_fire: burning } : {}),
       ...(prone.length > 0 ? { prone } : {}),
       ...(out.length > 0 ? { unconscious: out } : {}),
+      ...(dead.length > 0 ? { dead } : {}), // #531
       ...(stuck.length > 0 ? { cannot_move: stuck } : {}),
       ...(view.blast ? { blast_to_place: { by: combatName(view.blast.attacker), weapon: combatName(view.blast.weapon) } } : {}), // #524
     };
@@ -553,6 +556,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       }
     }
 
+    const death = deathOf(character);
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
@@ -576,6 +580,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         patron: patronForGM(character.patron),
         // #490: short grouped lines instead of the stored entries (undefined: no key)
         lifepath_record: lifepathForGM(character.lifepath_record),
+        // #531: of what the character died (undefined: no key)
+        dead: death ?? undefined,
+        unconscious: death === null && character.unconscious !== undefined ? 'for a minute' : undefined,
         // #570: rebuilt the same way (undefined: no key)
         timed_penalties: timedPenaltiesForGM(character.timed_penalties),
         // #556: the drugs the character got clean of within a year (undefined: no key)

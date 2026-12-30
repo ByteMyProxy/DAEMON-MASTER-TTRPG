@@ -7,6 +7,7 @@ import { useCombatStore } from '@/state/combatStore';
 import { useEnemyTurnStore } from '@/state/enemyTurnStore';
 import { ENEMY_TURN_ERRORS } from '@shared/combat/enemyTurn';
 import { actionNow } from '@shared/combat/attackAction';
+import { DYING_ERRORS } from '@shared/combat/dying';
 import { FIRE_ERRORS } from '@shared/combat/fireModes';
 import { injuryEffectActive } from '@shared/combat/rules';
 import type { CombatStatus, EncounterView } from '@shared/types/combat';
@@ -40,6 +41,7 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
   const blast = !!encounter?.blast;
   const waiting = isWaiting(encounter);
   const key = turnKey(encounter);
+  const due = active?.death_save_due === true;
   const thinking = useEnemyTurnStore((s) => s.busy !== null && s.of === key);
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-surface-raised px-3 py-2 text-sm">
@@ -55,7 +57,8 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
       </span>
       <Fact label="Head SP" value={status ? `${status.armor.head_sp.current}/${status.armor.head_sp.max}` : '—'} />
       <Fact label="Body SP" value={status ? `${status.armor.body_sp.current}/${status.armor.body_sp.max}` : '—'} />
-      {wound && <b className={wound.cls}>{wound.label}</b>}
+      {status?.dead ? <b className="text-danger">DEAD</b> : wound && <b className={wound.cls}>{wound.label}</b>}
+      {!encounter && status?.unconscious && !status.dead && <b className="text-warning">Unconscious</b>}
       {conditions && <b className="text-warning">{conditions}</b>}
       {injuries > 0 && <b className="text-danger">{injuries} Critical {injuries === 1 ? 'Injury' : 'Injuries'}</b>}
       <span className="ml-auto flex items-center gap-2">
@@ -63,10 +66,11 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
         {children}
         {encounter && key && <UndoTurn key={key} campaignId={campaignId} encounter={encounter} busy={thinking} />}
         {encounter && (
-          <Button variant="outline" data-end-turn="true" className="border-primary text-neon-cyan" onClick={() => { void nextTurn(campaignId); }} disabled={round === null || blast || waiting || thinking}>End Turn</Button>
+          <Button variant="outline" data-end-turn="true" className="border-primary text-neon-cyan" onClick={() => { void nextTurn(campaignId); }} disabled={round === null || blast || waiting || thinking || due}>End Turn</Button>
         )}
       </span>
       {waiting && <p className="w-full text-xs text-warning" role="status">{ENEMY_TURN_ERRORS.OPEN}.</p>}
+      {due && <p className="w-full text-xs text-warning" role="status">{DYING_ERRORS.DUE}.</p>}
       {blast && <p className="w-full text-xs text-warning" role="status">{FIRE_ERRORS.BLAST_WAITS}.</p>}
     </header>
   );

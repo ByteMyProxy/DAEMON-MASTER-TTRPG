@@ -8,6 +8,7 @@ interface Services { campaignManager: CampaignManager; combatService: CombatServ
 /** #812: fits a restored campaign to the fight that is on, by the route and after a restore that the next start finished. Again does no harm. */
 export async function afterRestore(campaignId: string, svc: Services): Promise<void> {
   svc.encounterService.findFears(campaignId); // #626
+  await svc.combatService.settleDyingNow(campaignId); // #531: a snapshot from before version 7 leaves the fight as it is now
   const characterId = svc.campaignManager.getCampaignCharacterId(campaignId);
   if (characterId === null) return;
   svc.inventoryService.supplyShields(characterId); // #553: one from before the shield came with its option

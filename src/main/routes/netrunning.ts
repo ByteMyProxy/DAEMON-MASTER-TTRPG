@@ -37,9 +37,9 @@ export function createNetrunningRouter(service: NetrunningService): Router {
   }
 
   /** #557: while the GM plays the character, the player starts nothing as them; what a GM fence posts and the ways out stay open. */
-  function byPlayer(req: Request, _res: Response, next: NextFunction): void {
+  async function byPlayer(req: Request, _res: Response, next: NextFunction): Promise<void> {
     try {
-      service.assertByPlayer(req.params.campaignId);
+      await service.checkByPlayer(req.params.campaignId);
       next();
     } catch (error) {
       next(error);
