@@ -453,7 +453,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       encounter_log: netrunState.encounter_log.slice(-20),
       ...(archHistory ? { dive_history: archHistory } : {}),
       };
-    })() : isBurning(netrunState, inventoryCharId)
+    })() : deathOf(character) === null && isBurning(netrunState, inventoryCharId)
       ? { active: false, status_effects: netrunState!.status_effects.filter((e) => e.type === 'cyberdeck_fire') } // #569
       : null;
     // #568: what happened in a run that ended since the GM last spoke, once

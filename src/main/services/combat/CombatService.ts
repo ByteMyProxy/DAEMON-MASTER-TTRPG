@@ -4500,7 +4500,7 @@ export class CombatService {
       drugged: readDrugged(state.character?.drugged), // #539
       stasis: readStasis(state.character?.stasis), // #540
       stasis_gear: inventoryCharacterId ? this.stasisGear(inventoryCharacterId, this.occupied(campaignId, state)) : [],
-      on_fire: isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number', // #773
+      on_fire: deathOf(state.character) === null && (isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number'), // #773
       armor: {
         head_sp: head.sp,
         body_sp: body.sp,
