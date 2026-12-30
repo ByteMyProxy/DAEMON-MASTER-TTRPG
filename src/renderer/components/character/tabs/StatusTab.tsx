@@ -7,6 +7,7 @@ import { useReputationStore } from '@/state/reputationStore';
 import { useBalance, useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ReputationEvent } from '@shared/types/reputation';
+import { injuryTitle, lostParts } from '@shared/combat/injuredParts';
 import { isSuffered } from '@shared/combat/injuries';
 import { DEATH_TEXT, deathOf } from '@shared/combat/dying';
 import { deathSavePenalty } from '@shared/combat/rules';
@@ -42,6 +43,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
   const openWindow = useWindowManagerStore((s) => s.openWindow);
   const injuries = character.critical_injuries;
   const suffered = injuries?.filter(isSuffered).length ?? 0;
+  const gone = lostParts(injuries ?? []); // #533
   const wounds = character.wounds;
   const conditions = character.conditions;
 
@@ -99,7 +101,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
                     className="text-[11px] font-semibold text-[#a8c4d4]"
                     style={{ fontFamily: "'JetBrains Mono', monospace" }}
                   >
-                    {injury.name}
+                    {injuryTitle(injury)}
                   </span>
                   <Badge variant="default">{injury.body_part}</Badge>
                   <Badge variant={injury.treated ? 'active' : 'gritty'}>
@@ -115,6 +117,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
               </div>
             ))
           )}
+          {gone.length > 0 && <p className="text-xs text-[#ffb627]">Missing until a Treatment replaces it: {gone.join(', ')}</p>}
         </div>
       </ScanPanel>
 

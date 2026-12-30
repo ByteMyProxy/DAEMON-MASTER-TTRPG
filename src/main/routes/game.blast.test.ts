@@ -133,6 +133,14 @@ describe('a blast that hits', () => {
     await expect(s.blast(s.armed(), [{ id: quick, dodge: true }], [])).rejects.toThrow(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
   });
 
+  it('is not dodged by somebody an injury keeps from dodging (#533)', async () => {
+    const s = await scene();
+    db.getDatabase().prepare('UPDATE encounter_combatants SET critical_injuries = ? WHERE id = ?').run(JSON.stringify([{ name: 'Lame', effect: 'You cannot dodge attacks.', treated: false, body_part: 'body' }]), s.npc);
+    const item = s.armed();
+    await expect(s.blast(item, [{ id: s.npc, dodge: true }], [])).rejects.toThrow(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
+    expect(await s.rounds(item)).toBe(2);
+  });
+
   it('is stopped by cover it does not destroy, and goes through the rest', async () => {
     const s = await scene();
     const [behind, thin] = [await s.add('Behind'), await s.add('Thin')];

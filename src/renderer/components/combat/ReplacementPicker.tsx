@@ -1,9 +1,10 @@
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { injurySide } from '@shared/combat/injuredParts';
 import { MEDICAL_GRADE_COST, lostPartFoundation, lostPartHasSide, type PartReplacement, type ReplacementPart } from '@shared/data/cyberwareCondition';
 
 interface Props {
-  injuryName: string;
+  injury: { name: string; side?: unknown };
   value: PartReplacement;
   onChange: (next: PartReplacement) => void;
   /** The hospital's bill covers the part (#623): it cannot be bought. */
@@ -11,10 +12,10 @@ interface Props {
 }
 
 /** What replaces a lost body part at its Treatment (#316, Core PDF p.110, p.227); nothing for an injury that takes no part. */
-export function ReplacementPicker({ injuryName, value, onChange, included = false }: Props) {
-  const foundation = lostPartFoundation(injuryName);
+export function ReplacementPicker({ injury, value, onChange, included = false }: Props) {
+  const foundation = lostPartFoundation(injury.name);
   if (foundation === undefined) return null;
-  const sided = lostPartHasSide(foundation);
+  const sided = lostPartHasSide(foundation) && !injurySide(injury); // #533: a known side is where the part goes
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2">

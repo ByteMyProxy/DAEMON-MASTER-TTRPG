@@ -6,6 +6,7 @@ import type { GrappleView, ShieldView } from '../types/combat.js';
 import type { AttackKind } from './rules.js';
 import { usesRange } from './rules.js';
 import { handsFree } from './closeCombat.js';
+import { MOVED_MAX } from './injuredParts.js';
 import { FIRE_MAX } from './ammoEffects.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 
@@ -57,7 +58,7 @@ export const GRAPPLE_ERRORS = {
 export interface StoredGrapple { attacker: string; defender: string; chokes?: { count: number; round: number }; human_shield?: number }
 
 /** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). `save_due`: the Round of a Turn that begins with a Death Save (#531). */
-export interface StoredConditions { prone?: true; dead?: true; save_due?: number; burning?: number; unconscious?: number; corpse?: { of: string; current: number; max: number } }
+export interface StoredConditions { /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; burning?: number; unconscious?: number; corpse?: { of: string; current: number; max: number } }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -92,6 +93,10 @@ export function readGrapples(json: unknown): StoredGrapple[] {
   return out;
 }
 
+/** #533: whether an injury costs the Action of this Round. */
+export const losesAction = ({ no_action: at, no_action_next: next }: StoredConditions, round: number | null): boolean =>
+  round !== null && at !== undefined && (at === round || (next === true && at + 1 === round));
+
 export function readConditions(json: unknown): StoredConditions {
   const o = parseJsonObject(json);
   const c = asObject(ownValue(o, 'corpse'));
@@ -100,8 +105,12 @@ export function readConditions(json: unknown): StoredConditions {
   const current = max === undefined ? undefined : intIn(c, 'current', 0, max);
   const burning = intIn(o, 'burning', 1, FIRE_MAX);
   const saveDue = intIn(o, 'save_due', 1, ROUND_MAX);
+  const [noAction, noMove] = [intIn(o, 'no_action', 1, ROUND_MAX), intIn(o, 'no_move', 1, ROUND_MAX)];
+  const walk = asObject(ownValue(o, 'moved'));
+  const [m, round] = [intIn(walk, 'm', 1, MOVED_MAX), intIn(walk, 'round', 1, ROUND_MAX)];
   return {
-    ...(burning === undefined ? {} : { burning }),
+    ...(burning === undefined ? {} : { burning }), ...(noAction === undefined ? {} : { no_action: noAction, ...(ownValue(o, 'no_action_next') === true ? { no_action_next: true as const } : {}) }), ...(noMove === undefined ? {} : { no_move: noMove }),
+    ...(m === undefined || round === undefined ? {} : { moved: { m, round } }),
     ...(ownValue(o, 'prone') === true ? { prone: true as const } : {}),
     ...(ownValue(o, 'dead') === true ? { dead: true as const } : {}),
     ...(saveDue === undefined ? {} : { save_due: saveDue }),

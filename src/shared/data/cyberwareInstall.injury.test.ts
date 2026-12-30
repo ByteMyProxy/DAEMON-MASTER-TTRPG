@@ -36,6 +36,14 @@ describe('validateInstall with a Critical Injury', () => {
     expect(check(rows, 'x', has(injury, { treated: true }), side)).toBe('ok');
   });
 
+  it('goes by the side it is on (#533); one that nobody noted, and an ear, count for both', () => {
+    const eye = has('Lost Eye', { side: 'left' });
+    expect([check([row('x', 'Cybereye')], 'x', eye, 'left'), check([row('x', 'Cybereye')], 'x', eye, 'right')]).toEqual(['injury_active', 'ok']);
+    expect([check([row('c', '[EXAMPLE] Claw')], 'c', has('Broken Arm', { side: 'right' }), 'left'), check([row('c', '[EXAMPLE] Claw')], 'c', has('Broken Arm', { side: 'right' }), 'right')]).toEqual(['ok', 'injury_active']);
+    expect(check([row('x', 'Cyberaudio Suite')], 'x', has('Lost Ear', { side: 'left' }))).toBe('injury_active');
+    expect(check([row('x', 'Cybereye')], 'x', eye)).toBe('side_required');
+  });
+
   it('says so before the missing foundation', () => {
     expect(check([row('o', '[EXAMPLE] Iris')], 'o', has('Lost Eye'), 'left')).toBe('injury_active');
     expect(check([row('o', '[EXAMPLE] Iris')], 'o', [], 'left')).toBe('parent_missing');

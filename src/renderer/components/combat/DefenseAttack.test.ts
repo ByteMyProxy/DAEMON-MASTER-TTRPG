@@ -139,6 +139,10 @@ it('a drone dodges as whoever runs it', () => {
   expect(targetDodges(WALKER, all, [drone({ problem: DEFENSE_ERRORS.OFF })])).toBe(false);
   expect(targetDodges({ ...WALKER, stats: { DEX: 3 } }, all, [drone()])).toBe(false);
   expect(targetDodges(YOU, all, [])).toBe(true);
+  // #533: an injury keeps the character from dodging, not the drone they run
+  const lame = (REF: number) => ({ ...YOU, can_dodge: false, stats: { REF }, critical_injuries: [{ name: 'Lame', effect: 'You cannot dodge attacks.', treated: false, body_part: 'body' }] }) as CombatantView;
+  expect([8, 7].map((ref) => targetDodges(WALKER, [WALKER, lame(ref)], [drone({ controller: 'runner' })]))).toEqual([true, false]);
+  expect(targetDodges(lame(8), [lame(8)], [])).toBe(false);
 });
 
 describe('a weapon that hits an area (#773)', () => {

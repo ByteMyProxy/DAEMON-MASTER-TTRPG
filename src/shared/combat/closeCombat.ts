@@ -1,8 +1,9 @@
 /**
  * Hands, reach and unarmed damage (#520, Core Rulebook PDF p.176-179, p.183, p.187). Pure, shared by server and renderer.
  */
-import { injuryEffectActive, brawlingDamageDice, martialArtsDamageDice, type AttackKind, type BodyDamageDice } from './rules.js';
+import { brawlingDamageDice, martialArtsDamageDice, type AttackKind, type BodyDamageDice } from './rules.js';
 import { hurtHands } from './injuryEffects.js';
+import { deadArms } from './injuredParts.js';
 import { weaponRowFacts, type WeaponRowFacts } from './derivedStats.js';
 import { namedWeapon } from '../data/cyberweapon.js';
 import type { Weapon } from '../types/gamedata.js';
@@ -29,10 +30,7 @@ export function unarmedDice(kind: AttackKind, body: number | null | undefined, c
   return kind === 'brawling' ? brawlingDamageDice(body, cyberarm) : martialArtsDamageDice(body);
 }
 
-/** Injuries that leave an arm unable to hold anything (p.187). No side is stored (#533): each counts as an arm of its own. */
-const NO_HAND: ReadonlySet<string> = new Set(['Dismembered Arm', 'Dismembered Hand', 'Broken Arm'].map(canonicalCyberwareName));
-
-type Injury = { name?: unknown; effect?: unknown; treated?: unknown; quick_fixed?: unknown };
+type Injury = { name?: unknown; effect?: unknown; treated?: unknown; quick_fixed?: unknown; side?: unknown };
 
 /** What decides whether a weapon can be held, next to the inventory. */
 export interface WeaponHold { injuries: readonly Injury[]; body: number | null }
@@ -41,19 +39,19 @@ type Arm = Pick<CyberwareState, 'name' | 'installed' | 'side' | 'working' | 'des
 
 /**
  * Hands that can hold a weapon: two, less one for a shield (p.183), an arm out of use, and a Cyberarm that is destroyed or shorted
- * out (p.346: it hangs like a lost one); an arm on a mount adds one while it works. `off`: the sides whose Cyberarm was taken off.
+ * out (p.346: it hangs like a lost one); an arm on a mount adds one while it works. `off`: the sides whose Cyberarm was taken off. An arm lost
+ * to an injury counts by its side, together with whatever else is wrong with it (#533); an older injury without a side is an arm of its own.
  */
 export function handsFree(states: readonly Arm[], shield: boolean, injuries: readonly Injury[], off: readonly Side[] = []): number {
   let hands = shield ? 1 : 2;
-  const dead = new Set<Side>(off.filter(isNaturalSide)); // a side once, whatever rows it has
+  const hurt = deadArms(injuries);
+  const dead = new Set<Side>([...off.filter(isNaturalSide), ...hurt.sides]); // a side once, whatever rows it has
   for (const s of states) {
     if (!s.installed || s.side === null || canonicalCyberwareName(s.name) !== 'cyberarm' || s.inactiveReason === 'invalid_placement') continue;
     if (!isNaturalSide(s.side)) hands += s.working ? 1 : 0;
     else if (s.destroyed || s.shorted) dead.add(s.side);
   }
-  hands -= dead.size;
-  for (const i of injuries) if (typeof i.name === 'string' && NO_HAND.has(canonicalCyberwareName(i.name)) && injuryEffectActive(i)) hands -= 1;
-  return Math.max(0, hands);
+  return Math.max(0, hands - dead.size - hurt.unsided);
 }
 
 /** From this BODY on a two-handed Melee Weapon needs one hand only (p.177); there is no such rule for ranged ones. */
@@ -66,7 +64,7 @@ export function canHold(weapon: Pick<WeaponRowFacts, 'hands' | 'kind'>, free: nu
 }
 
 /**
- * #532: whether an Action needs the hand that is hurt: only when the ones left are not enough. Nobody stores which hand it is (#533), so the healthy
+ * #532: whether an Action needs the hand that is hurt: only when the ones left are not enough. Which hand holds what is not stored, so the healthy
  * one does the work and the hurt one holds the shield. `arms`: the hands there are, whatever they hold.
  */
 export function needsHurtHand(weapon: Pick<WeaponRowFacts, 'hands' | 'kind'>, arms: number, body: number | null, injuries: Parameters<typeof hurtHands>[0]): boolean {

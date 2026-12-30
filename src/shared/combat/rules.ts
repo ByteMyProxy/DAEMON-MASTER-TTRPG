@@ -129,6 +129,8 @@ export const stabilizationDv: Readonly<Record<Exclude<WoundState, 'full'>, numbe
 
 /** #532: Critical Injuries named on one roll; more of them go into one term (an invented cap). */
 export const INJURY_TERMS = 6;
+/** What a Critical Injury deals straight to HP (Core PDF p.187-188). */
+export const CRITICAL_BONUS_DAMAGE = 5;
 
 /** `treated` = removed permanently; `quick_fixed` = removed until the end of the day (Rest). */
 export function injuryEffectActive(injury: { treated?: unknown; quick_fixed?: unknown }): boolean {

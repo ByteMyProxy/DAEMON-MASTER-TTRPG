@@ -1,7 +1,7 @@
 /** #526: how the Combat window shows and offers a Grab, a Grapple and a Human Shield. Pure; the server decides. */
 import { fireText, poolBreakdown, resistText } from '@/pages/combatHelpers';
 import type { GrabGoal, GrappleAct } from '@shared/combat/grapple';
-import { injuryNames } from '@shared/combat/injuries';
+import { fellText, injuryNames } from '@shared/combat/injuries';
 import type { CombatStatus, CombatantView, GrabResult, GrappleResult, HumanShieldHit } from '@shared/types/combat';
 import { heldItems } from '@/pages/combatHelpers';
 
@@ -11,10 +11,10 @@ export const ACT_LABELS: Readonly<Record<GrappleAct, string>> = {
 };
 
 /** What is the matter with a combatant, as one line; '' for nothing. */
-export function conditionLine(c: Pick<CombatantView, 'grapple' | 'prone' | 'unconscious' | 'can_move' | 'shield'> & Partial<Pick<CombatantView, 'burning' | 'death_save_due'>>, nameOf: (id: string) => string): string {
+export function conditionLine(c: Pick<CombatantView, 'grapple' | 'prone' | 'unconscious' | 'can_move' | 'shield'> & Partial<Pick<CombatantView, 'burning' | 'death_save_due' | 'no_action' | 'no_move'>>, nameOf: (id: string) => string): string {
   const g = c.grapple;
   const held = g && (g.role === 'attacker' ? `${g.human_shield ? 'Holds as a Human Shield:' : 'Holds'} ${nameOf(g.other)}` : `${g.human_shield ? 'Human Shield of' : 'Held by'} ${nameOf(g.other)}`);
-  return [c.death_save_due && 'Death Save due', held, c.shield?.kind === 'corpse' && `Behind a body (HP ${c.shield.current}/${c.shield.max})`, c.burning && `On fire (${c.burning} HP each Turn)`, c.prone && 'Prone', c.unconscious && 'Unconscious', c.can_move === false && 'cannot move'].filter(Boolean).join(' · ');
+  return [c.death_save_due && 'Death Save due', held, c.shield?.kind === 'corpse' && `Behind a body (HP ${c.shield.current}/${c.shield.max})`, c.burning && `On fire (${c.burning} HP each Turn)`, c.prone && 'Prone', c.unconscious && 'Unconscious', c.no_action && 'Action lost to an injury', c.no_move ? 'no Move Action because of an injury' : c.can_move === false && 'cannot move'].filter(Boolean).join(' · ');
 }
 
 /** What the attacker can go for: what the target has in hand, then what the target took from them. */
@@ -80,6 +80,7 @@ export function humanShieldText(h: HumanShieldHit | undefined): string {
     ...(resisted ? [resisted] : []),
     `HP ${h.hp_before} → ${h.hp_after}`,
     ...(h.critical_injuries ? [`Critical Injury: ${injuryNames(h.critical_injuries)}`] : []),
+    ...(h.dropped_by_injury ? [fellText(h.dropped_by_injury)] : []),
     ...(h.ignited ? [fireText(h.ignited)] : []),
     ...(h.death_save_required ? ['Death Save required'] : []),
     ...(h.stabilization_lost ? ['no longer stabilized'] : []),

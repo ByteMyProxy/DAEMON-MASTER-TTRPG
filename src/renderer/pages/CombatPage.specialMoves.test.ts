@@ -124,6 +124,22 @@ describe('the Special Moves card', () => {
     expect(problem()).toBe(`${ATTACK_ERRORS.USED}.`);
   });
 
+  it('Grab Escape breaks the arm that was chosen, never one that is broken (#533)', async () => {
+    setCatalogSnapshot({ 'special-moves': SYN_SPECIAL_MOVES.map((m) => (m.move === 'grab_escape' ? { ...m, injury: 'Broken Arm' } : m)) } as never);
+    sheet({ 'Martial Arts (Judo)': 4 });
+    const hits: TurnLog['hits'] = [{ target: 'guard', kind: 'melee' }, { target: 'guard', kind: 'melee' }];
+    const held = { ...YOU, turn_log: log({ hits }), grapple: { role: 'defender', other: 'guard', chokes: 0, human_shield: false } } as CombatantView;
+    const hurt = { ...GUARD, critical_injuries: [{ name: 'Broken Arm', side: 'left', effect: 'x', treated: false, body_part: 'body' }] } as CombatantView;
+    await panel([held, hurt], 1);
+    await pickOption(container, 'more-move-label', 'Grab Escape');
+    await expect(pickOption(container, 'more-side-label', 'Left')).rejects.toThrow('no choice');
+    await pickOption(container, 'more-side-label', 'Right');
+    api.post.mockResolvedValue({ move: 'grab_escape', attacker_id: 'you', target_id: 'guard', success: true, dv: 13, roll, injury: { name: 'Broken Arm', side: 'right' }, target: { damage: 5, hp_before: 20, hp_after: 15, dropped_by_injury: ['Gun'] } });
+    await click(goButton(container));
+    expect(api.post.mock.calls[0][1]).toMatchObject({ move: 'grab_escape', side: 'right' });
+    expect(logText()).toContain('Critical Injury: Broken Arm (right); Drops: Gun');
+  });
+
   it('asks for the run-up of a Flying Kick, and for reach', async () => {
     sheet({ 'Martial Arts (Taekwondo)': 3 }, 2);
     await panel([YOU, GUARD]);

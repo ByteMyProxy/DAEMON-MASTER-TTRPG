@@ -10,7 +10,7 @@ import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 import { hasWholeLeg, isAreaWeapon, isAimed } from './aimedShot.js';
 import { ATTACK_ERRORS, actionNow, attackRof, type Rof } from './attackAction.js';
 import { canHold } from './closeCombat.js';
-import { injuryNames } from './injuries.js';
+import { fellText, injuryNames } from './injuries.js';
 import { attackSkillLevel, skillLookupFromMap } from './combatants.js';
 import { weaponRowFacts } from './derivedStats.js';
 import { GRAPPLE_ERRORS } from './grapple.js';
@@ -48,6 +48,7 @@ export const ENEMY_TURN_ERRORS = {
   /** The reaction */
   OPPOSED: 'Nobody dodges a Melee Attack: they defend against it with a roll anyway',
   NO_DODGE: 'A shot is dodged with REF 8 or more only',
+  HURT: 'A Critical Injury keeps them from dodging',
   OPEN: 'Somebody is being attacked: say how they react first',
   STALE: 'This attack is over or was never made',
   NOT_ROLLED: 'There is nothing to tell yet',
@@ -177,14 +178,14 @@ function noteOf(c: CombatantView): string {
 }
 
 /** What the active NPC can do now. `handFree`, `taken`: what the server knows about their hands and about what somebody took from them. */
-export function enemyOptions(me: CombatantView, others: readonly CombatantView[], weapons: readonly EnemyWeapon[], known: { handFree: boolean; taken: (by: string | undefined) => boolean }): EnemyOptions {
+export function enemyOptions(me: CombatantView, others: readonly CombatantView[], weapons: readonly EnemyWeapon[], known: { handFree: boolean; /** #533: the ones there are, whatever they hold. */ arms: number; taken: (by: string | undefined) => boolean }): EnemyOptions {
   const arms = me.weapons;
   const listed = others.filter((c) => c.id !== me.id && !c.defeated && c.hp !== null);
   const targets = listed.map((c): EnemyTarget => ({ id: c.id, name: c.name, legs: c.defense_spot === null && hasWholeLeg(c.critical_injuries), player: c.kind === 'player', note: noteOf(c) }));
   const kinds: EnemyOptions['kinds'] = {};
   const armed = (kind: NpcWeaponKind): EnemyWeapon[] => {
     if (!arms || arms[kind].jammed || arms[kind].dropped) return [];
-    const usable = weapons.filter((w) => w.kind === kind && (me.grapple === null || canHold(w, 1, me.stats.BODY ?? null)));
+    const usable = weapons.filter((w) => w.kind === kind && canHold(w, Math.min(known.arms, me.grapple === null ? 2 : 1), me.stats.BODY ?? null));
     const own = arms[kind].name;
     return weapons.some((w) => w.kind === kind && w.name === own) ? usable.filter((w) => w.name === own) : usable;
   };
@@ -294,7 +295,8 @@ function shotFacts({ reaction, result: r }: EnemyShot, intent: EnemyIntent, targ
   else if (r.damage && r.damage.penetrating_damage + (r.damage.bonus_damage ?? 0) > 0) out.push(`it hit and hurt: ${r.hp_before} HP to ${r.hp_after} HP`);
   else out.push('it hit, and the armor stopped it');
   if (r.critical_injuries) out.push(`Critical Injury: ${injuryNames(r.critical_injuries)}`);
-  if (r.aimed_injury) out.push(`Critical Injury: ${r.aimed_injury.name}`);
+  if (r.aimed_injury) out.push(`Critical Injury: ${injuryNames([r.aimed_injury])}`);
+  if (r.dropped_by_injury) out.push(fellText(r.dropped_by_injury));
   if (r.attack.hit && r.hp_before > 0 && r.hp_after <= 0) out.push(`${target} is Mortally Wounded at 0 HP, but not dead`);
   if (r.weapon_jammed) out.push('the weapon jammed');
   return `${what}${tried}: ${out.join('; ')}.`;

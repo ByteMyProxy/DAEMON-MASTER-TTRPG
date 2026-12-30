@@ -127,6 +127,13 @@ describe('injuryHints', () => {
     ]);
   });
 
+  it('#533: offers only the side that is hurt', () => {
+    tick = 0;
+    const states = readCyberware([row('eye-l', 'Cybereye', 1, 'left'), row('eye-r', 'Cybereye', 1, 'right')], lookup);
+    const targets = (...sides: (string | undefined)[]) => injuryHints(sides.map((side) => ({ name: 'Lost Eye', side })), states)[0].targets.map((t) => t.id);
+    expect([targets('left'), targets('left', 'right'), targets(undefined), targets('left', undefined)]).toEqual([['eye-l'], ['eye-l', 'eye-r'], ['eye-l', 'eye-r'], ['eye-l', 'eye-r']]);
+  });
+
   it('#315: gives the hint when the foundation is not installed yet, without a shortcut', () => {
     tick = 0;
     const states = readCyberware([row('arm-x', 'Cyberarm', 0, null)], lookup);

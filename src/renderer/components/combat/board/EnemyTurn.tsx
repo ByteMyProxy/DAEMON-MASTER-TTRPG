@@ -9,6 +9,7 @@ import { useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { ENEMY_TURN_ERRORS } from '@shared/combat/enemyTurn';
 import { GRAPPLE_ERRORS } from '@shared/combat/grapple';
+import { INJURY_ERRORS } from '@shared/combat/injuredParts';
 import { getRangeTables, getWeapons } from '@shared/data/GameDataLoader';
 import type { CombatStatus, EncounterView } from '@shared/types/combat';
 import { Panel } from './Panel';
@@ -61,7 +62,7 @@ export function EnemyTurn({ campaignId, encounter, status }: { campaignId: strin
   const asks = turn?.step === 'reaction';
   const target = turn && targetName(encounter, turn.intent.target);
   const stage = asks ? `ask/${turn.shot}` : turn ? 'done' : busy === 'thinking' ? 'thinking' : 'idle';
-  const out = enemy?.dead ? 'They are dead.' : enemy?.unconscious && !enemy.death_save_due ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : enemy && !turn && !canBegin(encounter, enemy) ? `${ENEMY_TURN_ERRORS.USED}.` : '';
+  const out = enemy?.dead ? 'They are dead.' : enemy?.unconscious && !enemy.death_save_due ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : enemy?.no_action && !turn && !enemy.death_save_due ? `${INJURY_ERRORS.NO_ACTION}.` : enemy && !turn && !canBegin(encounter, enemy) ? `${ENEMY_TURN_ERRORS.USED}.` : '';
 
   // Who plays by keyboard goes on from the panel; somebody who is typing elsewhere keeps their place. The view comes before `busy` ends,
   // and a button that is still off takes no focus.

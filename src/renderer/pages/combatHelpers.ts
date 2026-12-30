@@ -7,7 +7,9 @@ import { FACEDOWN_LIMITS } from '@shared/combat/facedown';
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
 import { NPC_SHIELD_HP } from '@shared/combat/shield';
 import { GRAPPLE_PENALTY } from '@shared/combat/grapple';
-import { headMultiplier, moveInjuries } from '@shared/combat/injuryEffects';
+import { injurySide, injuryTitle } from '@shared/combat/injuredParts';
+import { fellText } from '@shared/combat/injuries';
+import { cannotDodge, headMultiplier, moveInjuries } from '@shared/combat/injuryEffects';
 import { isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import {
   hasCyberarm, injuryEffectActive, parseTreatmentOptions,
@@ -18,7 +20,7 @@ import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/
 import { lostPartFoundation, lostPartHasSide, type PartReplacement } from '@shared/data/cyberwareCondition';
 import { modifierNote } from '@shared/dice/modifiers';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
-import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
+import { COMBATANT_LIMITS, DODGE_MIN_REF, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
 import { attackBonusTerms, type AttackBonusView } from '@shared/data/attackBonus';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat, weaponRowFacts } from '@shared/combat/derivedStats';
 import type { WeaponQuality } from '@shared/combat/derivedStats';
@@ -155,18 +157,18 @@ export function injuryStatus(injury: ActiveCriticalInjury): InjuryStatus {
   return 'active';
 }
 
-export function injuryKey(injury: Pick<ActiveCriticalInjury, 'name' | 'body_part' | 'until'>): string {
-  return `${injury.body_part}:${injury.name}${injury.until ? ':minute' : ''}`;
+export function injuryKey(injury: Pick<ActiveCriticalInjury, 'name' | 'body_part' | 'until' | 'side'>): string {
+  return `${injury.body_part}:${injuryTitle(injury)}${injury.until ? ':minute' : ''}`;
 }
 
-/** #521: the treatable injuries once per name; two Broken Legs are one entry with a count. */
+/** #521: the treatable injuries once per name and side (#533); several without a side are one entry with a count. */
 export function treatableChoices(injuries: readonly ActiveCriticalInjury[]): { key: string; label: string }[] {
   const byKey = new Map<string, ActiveCriticalInjury[]>();
   for (const i of injuries) if (!i.treated && !i.until) byKey.set(injuryKey(i), [...(byKey.get(injuryKey(i)) ?? []), i]);
   return [...byKey].map(([key, list]) => {
     const fixed = list.filter((i) => i.quick_fixed).length;
     const note = fixed === 0 ? '' : fixed === list.length ? ', quick-fixed' : `, ${fixed} quick-fixed`;
-    return { key, label: `${list[0].name}${list.length > 1 ? ` x${list.length}` : ''} (${list[0].body_part}${note})` };
+    return { key, label: `${injuryTitle(list[0])}${list.length > 1 ? ` x${list.length}` : ''} (${list[0].body_part}${note})` };
   });
 }
 
@@ -192,10 +194,11 @@ export function treatmentText(
 export const INCLUDED_CLONE: PartReplacement = { part: 'cloned', bought: false };
 
 /** The `replacement` of a treat-injury request; undefined when no natural part is replaced. */
-export function replacementBody(injuryName: string, kind: TreatmentKind, cybertech: boolean, value: PartReplacement): PartReplacement | undefined {
-  const foundation = lostPartFoundation(injuryName);
+export function replacementBody(injury: { name: string; side?: unknown }, kind: TreatmentKind, cybertech: boolean, value: PartReplacement): PartReplacement | undefined {
+  const foundation = lostPartFoundation(injury.name);
   if (kind !== 'treatment' || cybertech || foundation === undefined) return undefined;
-  return { part: value.part, bought: value.bought, ...(value.side !== undefined && lostPartHasSide(foundation) && { side: value.side }) };
+  const side = injurySide(injury) ?? value.side; // #533: it goes where the part was lost
+  return { part: value.part, bought: value.bought, ...(side !== undefined && lostPartHasSide(foundation) && { side }) };
 }
 
 /** "; replaced by a cloned part (left)", or '' for an injury without a replaced part. */
@@ -398,8 +401,8 @@ export function aimEffect(area: AttackArea, target: CombatantView | undefined): 
 export const fireText = (damage: number): string => `On fire: ${damage} straight to HP at the end of each Turn until an Action puts it out`;
 
 /** #521, #527: what an Aimed Shot or a strike of Martial Arts did besides its damage. */
-export function aimedText(r: Pick<CombatResult, 'aimed_injury' | 'dropped' | 'special_move' | 'prone' | 'ignited'>): string {
-  return [r.ignited && fireText(r.ignited), r.aimed_injury && `Critical Injury: ${r.aimed_injury.name}${r.special_move ? '' : ' (Aimed Shot)'}`, r.prone && 'Prone', r.dropped && `Dropped: ${r.dropped.name}. Picking it up takes an Action`].filter(Boolean).join('; ');
+export function aimedText(r: Pick<CombatResult, 'aimed_injury' | 'dropped' | 'dropped_by_injury' | 'special_move' | 'prone' | 'ignited'>): string {
+  return [r.ignited && fireText(r.ignited), r.aimed_injury && `Critical Injury: ${injuryTitle(r.aimed_injury)}${r.special_move ? '' : ' (Aimed Shot)'}`, r.prone && 'Prone', r.dropped && `Dropped: ${r.dropped.name}. Picking it up takes an Action`, fellText(r.dropped_by_injury)].filter(Boolean).join('; ');
 }
 
 /** #551: what the cyberoptics do for the attack as it stands, or what is missing for the bonus at long range; '' = nothing. */
@@ -545,12 +548,16 @@ export function shieldText(shield: ShieldInterposeResult | undefined): string {
   return `${name} takes ${absorbed} (HP ${hp_before} → ${hp_after})${destroyed ? `, destroyed${excess_lost > 0 ? `; ${excess_lost} lost` : ''}` : ''}`;
 }
 
+/** #533: whoever runs a drone does it with their skill, so an injury that keeps their own body from dodging does not count for it. */
+const legsAside = (c: CombatantView): boolean => cannotDodge(c.critical_injuries) && !c.unconscious
+  && c.stats.REF !== undefined && effectiveStat('REF', c.stats.REF, { armorPenalty: c.armor_penalty, timed: c.timed_penalties }) >= DODGE_MIN_REF;
+
 /** Whether a target can dodge a shot; a drone without a DEX of its own does it as whoever runs it (#582), an emplaced Defense never (#583). */
 export function targetDodges(target: CombatantView, all: readonly CombatantView[], defenses: readonly DefenseView[]): boolean {
   if (defenses.some((d) => d.combatant_id === target.id && d.kind === 'emplaced')) return false;
   const drone = target.stats.DEX === undefined ? defenses.find((d) => d.combatant_id === target.id && d.kind === 'active') : undefined;
   if (!drone) return target.can_dodge;
-  return drone.problem === undefined && droneDodges(drone.controller, all.some((c) => c.kind === 'player' && c.can_dodge));
+  return drone.problem === undefined && droneDodges(drone.controller, all.some((c) => c.kind === 'player' && (c.can_dodge || legsAside(c))));
 }
 
 /** #582: the check against what a hit carries, or null. #552: poison on a cyberweapon says so also without a check. */

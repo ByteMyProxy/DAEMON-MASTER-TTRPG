@@ -15,6 +15,7 @@
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { ROUNDS_PER_MINUTE } from '../combat/rules.js';
+import { injurySide, injuryTitle } from '../combat/injuredParts.js';
 import type { Fight } from './speedware.js';
 
 export const CYBERWARE_DESTROYED_KEY = 'destroyed';
@@ -121,6 +122,7 @@ export const REPLACEMENT_ERRORS = {
   INVALID: 'Invalid replacement part',
   NOT_LOST: 'Only a lost body part is replaced',
   SIDE: 'Choose the side of the lost part',
+  OTHER_SIDE: 'The part was lost on the other side',
   TAKEN: 'That side already has this cyberware',
   EARS: 'Both ears are already medical-grade',
   NO_CATALOG: 'This medical-grade part is not in the catalog; import the Core Rulebook',
@@ -150,8 +152,26 @@ function injuryEntry(injuryName: unknown): { display: string; foundation: string
 }
 
 /**
- * Active (`treated !== true`) injuries grouped by foundation. Lists hold the canonical RAW injury names from the
- * fixed table (never the input string), de-duplicated, in first-seen order.
+ * #533: whether an untreated injury keeps a foundation and its options out at this place (`null`: no side is chosen, or there is none). One
+ * whose side nobody noted counts for every place, as does one to an ear, since a Suite serves both. `pair`: the piece needs both sides.
+ */
+export function injuryKeepsOut(injuries: unknown): (foundation: string, side: string | null, pair?: boolean) => boolean {
+  const found = (Array.isArray(injuries) ? injuries : []).flatMap((injury) => {
+    const o = asObject(injury);
+    const entry = o && ownValue(o, 'treated') !== true ? injuryEntry(ownValue(o, 'name')) : undefined;
+    return entry ? [{ foundation: canonicalCyberwareName(entry.foundation), side: lostPartHasSide(entry.foundation) ? injurySide({ side: ownValue(o, 'side') }) : undefined }] : [];
+  });
+  return (foundation, side, pair) => {
+    const here = found.filter((f) => f.foundation === canonicalCyberwareName(foundation));
+    if (here.some((f) => f.side === undefined)) return true;
+    if (pair) return here.length > 0;
+    return side === null ? new Set(here.map((f) => f.side)).size === 2 : here.some((f) => f.side === side);
+  };
+}
+
+/**
+ * Active (`treated !== true`) injuries grouped by foundation. Lists hold the canonical injury names from the
+ * fixed table (never the input string) with their side, de-duplicated, in first-seen order.
  */
 export function activeInjuryFoundations(injuries: unknown): Map<string, string[]> {
   const out = new Map<string, string[]>();
@@ -162,7 +182,8 @@ export function activeInjuryFoundations(injuries: unknown): Map<string, string[]
     const entry = injuryEntry(ownValue(injury, 'name'));
     if (!entry) continue;
     const list = out.get(entry.foundation) ?? [];
-    if (!list.includes(entry.display)) list.push(entry.display);
+    const title = injuryTitle({ name: entry.display, side: ownValue(injury, 'side') }); // #533
+    if (!list.includes(title)) list.push(title);
     out.set(entry.foundation, list);
   }
   return out;

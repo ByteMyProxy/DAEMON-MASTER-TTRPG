@@ -425,6 +425,16 @@ describe('who and when', () => {
     if (!again) ok(await s.begin());
   });
 
+  it('does not ask the GM for an Action that an injury took (#533)', async () => {
+    const s = await scene();
+    const v = await s.view();
+    db.getDatabase().prepare('UPDATE encounter_combatants SET conditions = ? WHERE id = ?').run(JSON.stringify({ no_action: v.round }), v.active_combatant_id);
+    complete.mockClear();
+    expect((await s.begin()).status).toBe(409);
+    expect(complete).not.toHaveBeenCalled();
+    ok(await s.next(await s.view()));
+  });
+
   it('refuses the player, an old Turn, a used Action, somebody Unconscious, and another campaign', async () => {
     const s = await scene();
     const v = await s.view();

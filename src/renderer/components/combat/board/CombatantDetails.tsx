@@ -7,6 +7,7 @@ import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/Damage
 import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
 import { resultTag } from '@/lib/combatLog';
 import { COVER_TEXT } from '@/lib/fireModes';
+import { injuryTitle } from '@shared/combat/injuredParts';
 import { INJURY_UNREAD, injuryEffectText } from '@shared/combat/injuryEffects';
 import { REPUTATION_LABEL, REPUTATION_RANGE, armorSourceLabel, injuryKey, injuryStatus, readNpcReputation, replacedText, woundLabel } from '@/pages/combatHelpers';
 import { queueRows, useCombatStore } from '@/state/combatStore';
@@ -127,7 +128,7 @@ function Injury({ injury }: { injury: ActiveCriticalInjury }) {
   return (
     <li className="space-y-0.5 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <span className={state === 'active' ? 'text-danger' : 'text-muted-foreground line-through'}>{injury.name}</span>
+        <span className={state === 'active' ? 'text-danger' : 'text-muted-foreground line-through'}>{injuryTitle(injury)}</span>
         <span className="text-xs text-muted-foreground">({injury.body_part})</span>
         {injury.until && <span className="text-xs text-warning">for a minute (until Round {injury.until.round})</span>}
         <Badge variant="outline" className={`text-xs ${INJURY_COLORS[state]}`}>{state}</Badge>

@@ -121,6 +121,19 @@ const next = async (id: string, rng: RngFn) => {
   return service.withTurn(id, () => encounters.nextTurn(id, { activeId: view.active_combatant_id, version: view.turn_version }), rng);
 };
 
+it('an injury costs their Action: no NET Actions in that Turn, all of them in the next (#533)', async () => {
+  const id = await dive([], {}, [{}]);
+  const vex = fight(id, 'player');
+  await place(id, [], { hp: undefined, combatant: vex });
+  db.getDatabase().prepare('UPDATE encounter_combatants SET conditions = ? WHERE id = ?').run(JSON.stringify({ no_action: 1 }), vex);
+  const zaps = async () => said(await run(id)).filter((l) => l.includes('ZAP')).length;
+  await next(id, seq()); // no die
+  expect(await zaps()).toBe(0);
+  await next(id, seq());
+  await next(id, seq(9, 2, 9, 2));
+  expect(await zaps()).toBe(2);
+});
+
 describe('a Death Save of an enemy Netrunner (#531)', () => {
   it('healed before it is rolled, they still have their Turn', async () => {
     const id = await dive([], {}, [{}]);

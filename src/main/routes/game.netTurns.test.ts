@@ -5,9 +5,10 @@ import request from 'supertest';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { app, db, chatService, encounterService, gameDataService, llmClient, netrunningService } from '../server.js';
-import { readJson, writeJsonAtomic } from '../utils/json.js';
+import { readJson, updateJson, writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
+import { INJURY_ERRORS } from '../../shared/combat/injuredParts.js';
 import { NETRUN_ERRORS } from '../../shared/netrunning/rules.js';
 import { SYN_ICE, SYN_PROGRAM_CYBERDECK, synIceNodeStats, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { freshDive, installKit } from '../services/netrunning/__fixtures__/dive.js';
@@ -63,6 +64,21 @@ describe('an attack is the Meat Action of a jacked-in character', () => {
     expect((await attack(s, s.player, s.npc)).status).toBe(200);
     expect(await run(s.id)).toMatchObject({ turn_action: 'meat', net_actions_remaining: 0 });
     expect((await attack(s, s.player, s.npc)).status).toBe(200);
+  });
+
+  it('an Action that an injury costs is neither: no NET Action, no Meat Action (#533)', async () => {
+    const s = await scene();
+    db.getDatabase().prepare('UPDATE encounter_combatants SET conditions = ? WHERE id = ?').run(JSON.stringify({ no_action: 1 }), s.player);
+    await expect(netrunningService.useAbility(s.id, 'cloak')).rejects.toThrow(INJURY_ERRORS.NO_ACTION);
+    expect((await attack(s, s.player, s.npc)).body).toEqual({ error: INJURY_ERRORS.NO_ACTION });
+    const meat = await request(app).post(`/api/netrunning/meat-action/${s.id}`).send({});
+    expect([meat.status, meat.body.error]).toEqual([409, INJURY_ERRORS.NO_ACTION]);
+    expect(await run(s.id)).toMatchObject({ net_actions_remaining: expect.any(Number) });
+    // Jack In is a NET Action too
+    await updateJson<WorldState>(file(s.id), (w) => ({ ...w, netrun_state: { ...w.netrun_state!, active: false, turn_key: undefined } }), {} as WorldState, getDataDir());
+    await expect(netrunningService.jackIn(s.id, 'net')).rejects.toThrow(INJURY_ERRORS.NO_ACTION);
+    expect((await run(s.id)).active).toBe(false);
+    expect((await next(s.id)).status).toBe(200);
   });
 
   it('after a NET Action it is refused and nobody is hurt', async () => {

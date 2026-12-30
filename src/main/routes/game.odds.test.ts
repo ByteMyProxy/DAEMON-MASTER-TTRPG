@@ -140,6 +140,20 @@ describe('the chance and the roll have the same numbers', () => {
     }
   });
 
+  it('who cannot dodge (#533): a shot has its DV to beat, a Melee Attack is sure', async () => {
+    const s = await scene();
+    const lame = [{ name: 'Lame', effect: 'You cannot dodge attacks.', treated: false, body_part: 'body' }];
+    await updateJson<{ character?: object }>(path.join(getDataDir(), 'campaigns', s.id, 'world-state.json'), (w) => ({ ...w, character: { ...w.character!, critical_injuries: lame } }), {}, getDataDir());
+    db.getDatabase().prepare('UPDATE encounter_combatants SET critical_injuries = ? WHERE id = ?').run(JSON.stringify(lame), (await s.read()).npc.id);
+    const shot = { attackKind: 'ranged' as const, skill: 'Handgun', quality: 'excellent' as const, distance: atDv(13), dv: 13 };
+    for (const [by, more] of [['you', {}], ['npc', NPC_GUN]] as const) {
+      expect((await s.compare(by, shot, more)).defense.mode).toBe('dv');
+      const { encounter, facts, you, npc } = await s.read();
+      const [a, t] = by === 'you' ? [you, npc] : [npc, you];
+      expect(attackOdds(a, t, { attackKind: 'brawling', location: 'body', dodge: false, skill: undefined, level: 4 }, encounter.combatants, [], facts)).toEqual({ sure: true });
+    }
+  });
+
   it('Critical Injuries on both sides (#532)', async () => {
     const s = await scene();
     const injury = (name: string, effect: string) => ({ name, effect, treated: false, body_part: 'head', roll: 4, quick_fix: 'N/A', treatment: 'N/A', death_save_penalty: 0 });

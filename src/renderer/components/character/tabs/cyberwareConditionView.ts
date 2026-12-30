@@ -7,6 +7,7 @@ import {
   MEDICAL_GRADE_COST,
   activeInjuryFoundations,
   isMedicalGradeFoundation,
+  lostPartHasSide,
 } from '@shared/data/cyberwareCondition';
 import { REPAIR_SKILL, hoursText, readRepairJob, repairCost, repairRule } from '@shared/data/itemRepair';
 import type { ItemRepairRow } from '@shared/types/gamedata';
@@ -130,17 +131,21 @@ export interface InjuryHint {
 export function injuryHints(injuries: unknown, states: readonly CyberwareState[]): InjuryHint[] {
   // #584: a trap's injury ends by itself after a minute and cannot be treated.
   const lasting = activeInjuryFoundations(Array.isArray(injuries) ? injuries.filter((i) => !i?.until) : []);
+  const place = (n: string, foundation: string) => (lostPartHasSide(foundation) && /\((?:left|right)\)$/.test(n) ? ' on that side' : ''); // #533
   return [...activeInjuryFoundations(injuries)].map(([foundation, names]) => {
     const canonical = canonicalCyberwareName(foundation);
     const owners = states.filter((s) => s.installed && s.instanceKey !== null && s.rules.foundational === true
       && canonicalCyberwareName(s.name) === canonical);
+    // #533: only the side that is hurt; an injury without one can be to either
+    const sides = names.map((n) => (lostPartHasSide(foundation) ? (/\((left|right)\)$/.exec(n)?.[1] as Side | undefined) : undefined));
+    const hurt = sides.every((s) => s !== undefined) ? sides as Side[] : [];
     const onCyberware = owners.length > 0 ? ' The Injury Effect still applies to cyberware; Cybertech can Quick Fix or Treat it.' : '';
     return {
       foundation,
       lines: names.map((n) => !lasting.get(foundation)?.includes(n)
-        ? `${n}: ends by itself after a minute; until then no ${foundation} or its options can be installed (Core PDF p.111).${onCyberware}`
-        : `${n}: treat it before installing a ${foundation} or its options; a Quick Fix is not enough (Core PDF p.111, p.227).${onCyberware}`),
-      targets: owners.filter((s) => !s.destroyed).map((s) => ({
+        ? `${n}: ends by itself after a minute; until then no ${foundation} or its options can be installed${place(n, foundation)} (Core PDF p.111).${onCyberware}`
+        : `${n}: treat it before installing a ${foundation} or its options${place(n, foundation)}; a Quick Fix is not enough (Core PDF p.111, p.227).${onCyberware}`),
+      targets: owners.filter((s) => !s.destroyed && (hurt.length === 0 || s.side === null || hurt.includes(s.side))).map((s) => ({
         id: s.id,
         label: `Mark destroyed${s.side ? ` (${sideShort(s.side)})` : ''}`,
       })),

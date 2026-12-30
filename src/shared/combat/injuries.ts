@@ -3,6 +3,7 @@
  * server and the UI.
  */
 import type { ActiveCriticalInjury } from '../types/character.js';
+import { injuryTitle } from './injuredParts.js';
 
 /** Records kept for one combatant (an invented cap: as many as the two tables have rows). */
 export const MAX_STORED_INJURIES = 22;
@@ -20,5 +21,8 @@ export function withInjuries(injuries: readonly ActiveCriticalInjury[], added: r
   return all.filter((i) => isSuffered(i) || over-- <= 0);
 }
 
-/** Their names for a text, '' without any. */
-export const injuryNames = (injuries: readonly { name: string }[] | undefined): string => (injuries ?? []).map((i) => i.name).join(', ');
+/** Their names with the side (#533) for a text, '' without any. */
+export const injuryNames = (injuries: readonly { name: string; side?: unknown }[] | undefined): string => (injuries ?? []).map(injuryTitle).join(', ');
+
+/** #533: what a hurt hand let go of, '' for nothing. */
+export const fellText = (names: readonly string[] | undefined): string => (names && names.length > 0 ? `Drops: ${names.join(', ')}` : '');

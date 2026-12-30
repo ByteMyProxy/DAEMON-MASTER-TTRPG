@@ -9,6 +9,7 @@ import { isAimed, type AttackArea } from './aimedShot.js';
 import { attackStatName, defenseMode, evasionLevel, skillLookupFromMap, type SkillLookup } from './combatants.js';
 import { effectiveStat, type WeaponQuality } from './derivedStats.js';
 import { isHumanShield } from './grapple.js';
+import { cannotDodge } from './injuryEffects.js';
 import type { ActiveCriticalInjury } from '../types/character.js';
 import { rollTerms, type ModifierContext, type RollKind } from './rollTerms.js';
 import { usesRange, woundState, type AttackKind, type WoundState } from './rules.js';
@@ -113,7 +114,9 @@ export function planAttack(attacker: AttackerSide, defender: DefenderSide, req: 
   const { attackKind } = req;
   const shot = usesRange(attackKind);
   if (req.dodge && isHumanShield(defender.view)) return { problem: 'held' }; // #526 (p.185)
-  const helpless = defender.helpless || defender.view.unconscious || req.unseen; // #528: an attack nobody senses is not defended against
+  // #528: an attack nobody senses is not defended against; #533: nor any with an injury that takes the dodge (a Defense keeps its own)
+  const helpless = defender.helpless || defender.view.unconscious || req.unseen
+    || (defender.view.defense_spot === null && cannotDodge(defender.injuries ?? defender.view.critical_injuries));
   // Nobody runs that drone, so it does nothing to avoid a hit: a Melee Attack lands, a shot only has its DV to beat (#582)
   // #525: whoever puts a shield in the way does nothing else against the attack
   const mode = req.interpose ? (shot ? 'dv' : 'none') : helpless && !shot ? 'none'

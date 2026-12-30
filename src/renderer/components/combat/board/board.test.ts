@@ -14,6 +14,7 @@ import { CombatPage } from '@/pages/CombatPage';
 import { resetBoard } from '@/pages/__fixtures__/board';
 import { useCampaignStore } from '@/state/campaignStore';
 import { queueRows, useCombatStore } from '@/state/combatStore';
+import { INJURY_ERRORS } from '@shared/combat/injuredParts';
 import { INJURY_UNREAD } from '@shared/combat/injuryEffects';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
 import { CROWDED_FROM, contactOrder } from './ContactCards';
@@ -73,7 +74,34 @@ it('the Action that is left', () => {
     .toEqual(['—', '1 left', '1 left', '1 more attack', 'used']);
 });
 
+it('an Action lost to an injury is said as that (#533)', () => {
+  expect(actionLeft(view([{ ...YOU, no_action: true, turn_action: { round: 2, attacks: 0, more: false } } as CombatantView], { round: 2 }))).toBe('lost to an injury');
+});
+
 describe('the board', () => {
+  it('asks for the distance on foot only when an injury of whoever has the Turn goes by it (#533)', async () => {
+    const dizzy = [{ name: '[EXAMPLE] Dizzy', effect: 'Whenever you move further than 4m/yds on foot in a Turn, you cannot take a Move Action on your next Turn.', treated: false, body_part: 'body' }] as never;
+    const field = () => container.querySelector<HTMLInputElement>('#moved-on-foot');
+    await board(view([YOU, npc('a', { critical_injuries: dizzy, moved: 0 })], { round: 2, active_combatant_id: 'you' }));
+    expect(field()).toBeNull();
+    const his = view([YOU, npc('a', { critical_injuries: dizzy, moved: 3 })], { round: 2, active_combatant_id: 'a' });
+    api.post.mockResolvedValue({ moved: 6 });
+    act(() => { root.unmount(); });
+    root = createRoot(container);
+    await board(his);
+    api.post.mockClear(); // the GM was asked for their Turn
+    expect(field()!.value).toBe('3');
+    const type = (text: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text); field()!.dispatchEvent(new Event('input', { bubbles: true })); });
+    const set = () => click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Set')!);
+    await type('far');
+    await set();
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe(INJURY_ERRORS.DISTANCE);
+    expect(api.post).not.toHaveBeenCalled();
+    await type('6');
+    await set();
+    expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/a/moved`, { distance: 6 });
+  });
+
   it('has the character in its first line', async () => {
     await board(view([YOU, npc('a')], { round: 3, active_combatant_id: 'you' }));
     const line = container.querySelector('header')!.textContent!;
@@ -101,12 +129,12 @@ describe('the board', () => {
   it('the details say what of a Critical Injury the app applies, and what not (#532)', async () => {
     const injury = (name: string, effect: string, more: object = {}) => ({ name, effect, treated: false, body_part: 'body', ...more });
     await board(view([YOU, npc('a', { critical_injuries: [
-      injury('[EXAMPLE] Limp', '-4 to MOVE (minimum 1). You cannot dodge attacks.'), injury('[EXAMPLE] Odd', 'You glow in the dark.'), injury('[EXAMPLE] Old', '-2 to all Actions.', { quick_fixed: true }),
+      injury('[EXAMPLE] Limp', '-4 to MOVE (minimum 1). You cannot dodge attacks.'), injury('[EXAMPLE] Mute', 'You cannot speak.'), injury('[EXAMPLE] Odd', 'You glow in the dark.'), injury('[EXAMPLE] Old', '-2 to all Actions.', { quick_fixed: true }),
     ] as never })]));
     await click(labelled('Details of [EXAMPLE] a'));
     const text = document.body.textContent!;
-    expect(text).toContain('Applied: -4 to MOVE (at least 1).');
-    expect(text).toContain('Not applied by the app: no dodging.');
+    expect(text).toContain('Applied: -4 to MOVE (at least 1); no dodging.');
+    expect(text).toContain('Not applied by the app: no speech.');
     expect(text.split(INJURY_UNREAD)).toHaveLength(2);
     expect(text).not.toContain('Applied: -2 to all Actions');
   });

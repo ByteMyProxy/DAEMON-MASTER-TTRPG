@@ -10,6 +10,8 @@ import type { AttackKind } from '@shared/combat/rules';
 import type { CombatResult, HealResult } from '@shared/types/combat';
 import { ApiError } from '@/lib/api';
 import { injuryNameText } from '@/lib/damageText';
+import { injuryTitle } from '@shared/combat/injuredParts';
+import { fellText } from '@shared/combat/injuries';
 import { restoredSince } from '@/state/restoreRevisionStore';
 
 export const GM_COMBAT_ERRORS = {
@@ -142,8 +144,9 @@ function appliedText(res: unknown): string {
   const r = (res ?? {}) as Partial<CombatResult & HealResult>;
   let text = `HP ${num(r.hp_before)} → ${num(r.hp_after)}`;
   const injury = (Array.isArray(r.critical_injuries) ? r.critical_injuries : [])
-    .flatMap((i) => (typeof i?.name === 'string' ? injuryNameText(i.name) || [] : [])).join(', ');
+    .flatMap((i) => (typeof i?.name === 'string' ? injuryNameText(injuryTitle(i)) || [] : [])).join(', ');
   if (injury) text += `, Critical Injury: ${injury}`;
+  if (Array.isArray(r.dropped_by_injury)) text += `, ${fellText(r.dropped_by_injury.filter((n) => typeof n === 'string'))}`; // #533
   return text;
 }
 
