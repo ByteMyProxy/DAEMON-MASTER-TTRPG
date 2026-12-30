@@ -143,6 +143,19 @@ describe('a shot', () => {
     }
   });
 
+  it('is rolled at once at somebody in stasis, and the device takes it (#540)', async () => {
+    const s = await scene();
+    await updateJson(path.join(getDataDir(), 'campaigns', s.id, 'world-state.json'), (w) => ({ ...w, character: { ...(w as { character: object }).character, stasis: { kind: 'tank', name: 'Chill Vat', hp: 60, max: 60, healing: 2 } } }), {}, getDataDir()); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture ids
+    encounterService.setStasis(s.id, (await s.who('V')).id, { kind: 'tank', name: 'Chill Vat', hp: 60, max: 60, healing: 2 });
+    aims('V');
+    const view = ok(await s.begin()).body.encounter as EncounterView;
+    expect(complete.mock.calls[0][1]).toContain('in a stasis device that takes the hits');
+    expect(view.enemy_turn).toMatchObject({ step: 'story' });
+    const { result } = view.enemy_turn!.shots[0];
+    expect(result.hp_after).toBe(40);
+    if (result.attack.hit) expect((await s.who('V')).stasis!.hp).toBe(result.shield!.hp_after);
+  });
+
   it('is rolled at once when the target has no choice', async () => {
     const s = await scene({ ref: 5 });
     aims('V');

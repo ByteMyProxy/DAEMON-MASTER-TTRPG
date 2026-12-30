@@ -269,6 +269,20 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect(prompt).toContain('[WORLD STATE].falls');
   });
 
+  it('who is in stasis, with the device (#540)', async () => {
+    const cId = await createCampaign();
+    expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);
+    await addNpc(cId, '[EXAMPLE] Clerk', 5);
+    const npc = encounterService.getActive(cId)!.combatants.find((c) => c.kind === 'npc')!;
+    encounterService.setStasis(cId, npc.id, { kind: 'tank', name: 'Chill Vat', hp: 7, max: 20, healing: 2 });
+    await updateJson(path.join(getDataDir(), 'campaigns', cId, 'world-state.json'), (s) => ({ // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture ids
+      ...s, character: { ...(s as { character?: object }).character, stasis: { kind: 'pump', name: 'Chill Case', hp: 9, max: 9, hours: 24, item: '11111111-1111-4111-8111-111111111111' } },
+    }), {}, getDataDir());
+    const { world, prompt } = await send(cId);
+    expect([(world.character as { stasis: unknown }).stasis, (world.combat as { in_stasis: unknown }).in_stasis]).toEqual([{ device: 'Chill Case', device_hp: 9, hours_left: 24 }, [{ name: '[EXAMPLE] Clerk', device: 'Chill Vat', device_hp: 7 }]]);
+    expect(prompt).toContain('Stasis (Core Rulebook PDF p.353-354)');
+  });
+
   it('a drug as long as it lasts, for the character and for an NPC, and a dose once (#539)', async () => {
     const cId = await createCampaign();
     expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);

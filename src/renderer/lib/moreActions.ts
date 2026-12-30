@@ -4,9 +4,13 @@ import { grappleActs } from '@/lib/grapple';
 import { speedwareReady } from '@shared/data/speedware';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
 
-export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense';
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis';
+
+export const CARE_TARGET = 'Choose who it is for as the target.';
 
 export interface MoreFacts {
+  /** #540: the actor is a Medtech, who alone operates stasis gear. */
+  medtech?: boolean;
   encounter: EncounterView;
   status: CombatStatus | null;
   /** The character's weapons in hand; empty for anybody else. */
@@ -71,6 +75,7 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   const hp = status?.hp;
   const wounded = hp !== undefined && hp.current < hp.max;
   if (!defense) add('first_aid', 'First aid', 'Stabilize', wounded ? undefined : player ? 'You are not wounded' : 'The player is not wounded');
+  if (!defense && facts.medtech) add('stasis', 'Stasis', 'Cryopump or Cryotank', player && (status?.stasis_gear?.length ?? 0) === 0 ? 'You own none' : undefined);
   const acts = grappleActs(actor).length;
   if (!defense) add('grapple', 'Grapple', count(acts, 'choice', 'choices'), acts > 0 ? undefined : actor.grapple ? 'Held: Grab to break free' : 'Nobody grabbed');
   if (facts.moves > 0) add('moves', 'Special Moves', count(facts.moves, 'move', 'moves'));

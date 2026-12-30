@@ -4,6 +4,7 @@ import type { AddictionRecovery } from '../rules/therapy.js';
 import type { CulturalOrigin } from '../data/culturalOrigin.js';
 import type { Drugged } from '../combat/doses.js';
 import type { Exposure } from '../combat/exposure.js';
+import type { Stasis } from '../combat/stasis.js';
 import type { TimedPenalty } from '../combat/timedPenalties.js';
 import type { CampaignTone } from './campaign.js';
 import type { AmmoType } from '../data/ammoUnit.js';
@@ -143,6 +144,8 @@ export interface CyberpunkCharacter extends SheetFields {
   exposed?: Exposure;
   /** #539: drugs not resisted; read through `readDrugged`. */
   drugged?: Drugged[];
+  /** #540: server-owned, on the world-state character only. */
+  stasis?: Stasis;
   /** A year clean after an addiction therapy, per drug (#556); server-owned. */
   addiction_recovery?: AddictionRecovery[];
   /** #616: the paid Lifestyle and the home; server-owned, read it with `readLiving`. */

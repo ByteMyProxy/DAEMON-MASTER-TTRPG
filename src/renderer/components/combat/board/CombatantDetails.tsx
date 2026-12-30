@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { DoseForm } from '@/components/combat/Doses';
+import { InStasis } from '@/components/combat/Stasis';
 import { FallForm } from '@/components/combat/Falling';
 import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
 import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
@@ -274,7 +275,7 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
       {row.condition && <p className="text-warning" role="status">{row.condition}</p>}
       <div className="flex flex-wrap gap-2">
         {row.burning && !row.defense && <Button size="sm" variant="outline" onClick={() => act(putOut())} aria-label={`${name} puts out the fire`}>Put out (Action)</Button>}
-        {!row.defeated && !row.defense && (['prone', 'unconscious'] as const).map((k) => (
+        {!row.defeated && !row.defense && (combatant.stasis ? [] : ['prone', 'unconscious'] as const).map((k) => (
           <Button
             key={k} size="sm" variant={row[k] ? 'secondary' : 'outline'} aria-pressed={row[k]}
             onClick={() => act(store.setCondition(campaignId, id, { [k]: !row[k] }))}
@@ -290,6 +291,7 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
         {!isPlayer && <Button size="sm" variant="outline" className="text-danger" onClick={() => act(store.removeNpc(campaignId, id), focusContacts)} aria-label={`Remove ${name}`}>Remove from the fight</Button>}
       </div>
 
+      {combatant.stasis && <InStasis campaignId={campaignId} stasis={combatant.stasis} name={name} patientId={id} />}
       {!row.defense && !row.defeated && <Hazards campaignId={campaignId} combatant={combatant} />}
       {!row.defense && !row.defeated && <FallForm campaignId={campaignId} name={name} combatantId={id} npc={!isPlayer} />}
       {!row.defense && !row.defeated && <DoseForm campaignId={campaignId} name={name} combatantId={id} drugged={combatant.drugged} />}

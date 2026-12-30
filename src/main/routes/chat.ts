@@ -1,4 +1,5 @@
 import { deathOf } from '../../shared/combat/dying.js';
+import { readStasis } from '../../shared/combat/stasis.js';
 import { readWorldContext } from '../services/world/worldQueries.js';
 import { cyberpsychosisForGM } from '../../shared/rules/cyberpsychosis.js';
 import { reputationForGM } from '../../shared/rules/reputation.js';
@@ -116,6 +117,8 @@ function turnSummary(
     }));
     // #539: NPCs only; the character's stand with the character
     const drugged = view.combatants.filter((c) => !c.defeated && drugEffects(c).length > 0).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), effects: drugEffects(c) }));
+    // #540: the character's stands with the character
+    const stasis = view.combatants.filter((c) => c.kind === 'npc' && !c.defeated && c.stasis).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), device: c.stasis!.name, device_hp: c.stasis!.hp }));
     const grapples = view.combatants.flatMap((c) => (c.grapple?.role === 'attacker' ? [{
       attacker: combatName(c.name), defender: combatName(byId.get(c.grapple.other)?.name ?? ''), ...(c.grapple.human_shield ? { human_shield: true as const } : {}),
     }] : []));
@@ -137,6 +140,7 @@ function turnSummary(
       ...(burning.length > 0 ? { on_fire: burning } : {}),
       ...(hazards.length > 0 ? { hazards } : {}),
       ...(drugged.length > 0 ? { drugged } : {}),
+      ...(stasis.length > 0 ? { in_stasis: stasis } : {}),
       ...(prone.length > 0 ? { prone } : {}),
       ...(out.length > 0 ? { unconscious: out } : {}),
       ...(dead.length > 0 ? { dead } : {}), // #531
@@ -570,6 +574,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
 
     const death = deathOf(character);
     const exposed = death === null ? readExposure(character?.exposed) : null; // #538
+    const stasis = death === null ? readStasis(character?.stasis) : null; // #540
     const drugs = death === null ? drugEffects({ drugged: readDrugged(character?.drugged) }) : [];
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
@@ -602,6 +607,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         // #538: rebuilt the same way (undefined: no key)
         exposed: exposed ? { hp_each_day: diceText(exposed) } : undefined,
         drugged: drugs.length > 0 ? drugs : undefined, // #539
+        stasis: stasis ? { device: stasis.name, device_hp: stasis.hp, ...(stasis.hours === undefined ? {} : { hours_left: stasis.hours }) } : undefined, // #540
         // #556: the drugs the character got clean of within a year (undefined: no key)
         addiction_recovery: recoveryView(character.addiction_recovery),
         // #557: how far the cyberpsychosis has gone, and who plays the character (undefined: no key)

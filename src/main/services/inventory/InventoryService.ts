@@ -1,4 +1,5 @@
 import { BARTER_ERRORS, tradeText, type Given, type Good } from '../../../shared/rules/barter.js';
+import { CHARGES_KEY, STASIS_BROKEN_KEY, STASIS_ERRORS, chargesLeft, isDeviceBroken, readStasisGear, type StasisGear, type StasisKind } from '../../../shared/combat/stasis.js';
 import { isBroken, listPrice, lotSize, saleName, SALE_ERRORS } from '../../../shared/rules/selling.js';
 import { TRANSACTION_TYPES, type TransactionType } from '../../../shared/types/ledger.js';
 import { readSenseGuard } from '../../../shared/combat/ammoEffects.js';
@@ -2127,6 +2128,90 @@ export class InventoryService {
   // ── Item repair (#495) ─────────────────────────────────────────────────────
 
   private static readonly DESTROYED = 'destroyed';
+
+  // ── #540 Stasis gear (Core PDF p.353-354) ────────────────────────────────
+
+  private gearOf(row: InventoryItem): StasisGear | null {
+    if (row.item_category !== 'gear') return null;
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    return hit?.catalogCategory === 'gear' ? readStasisGear(ownValue(hit.item, 'description')) : null;
+  }
+
+  /** The Cryopumps and Cryotanks of a character, with what their catalog text says. */
+  getStasisGear(characterId: string): { row: InventoryItem; gear: StasisGear }[] {
+    return this.getInventory(characterId).flatMap((row) => {
+      const gear = this.gearOf(row);
+      return gear ? [{ row, gear }] : [];
+    });
+  }
+
+  /** The first of its kind in the catalog, for an operator who brings their own. */
+  catalogStasisGear(kind: StasisKind): { gear: StasisGear; name: string } | null {
+    for (const item of this.gameDataService.getAll().gear as { name: string; description?: string; source?: string }[]) {
+      if (item.source === 'template') continue;
+      const gear = readStasisGear(item.description);
+      if (gear?.kind === kind) return { gear, name: item.name };
+    }
+    return null;
+  }
+
+  /** One device of the character's; a foreign or unknown row is a 404, another item a 409. */
+  stasisDevice(characterId: string, itemId: string): { row: InventoryItem; gear: StasisGear } {
+    const row = this.getInventory(characterId).find((r) => r.id === itemId);
+    if (!row) throw new NotFoundError('Inventory item');
+    const gear = this.gearOf(row);
+    if (!gear) throw new ConflictError(STASIS_ERRORS.NOT_GEAR);
+    return { row, gear };
+  }
+
+  /** One device in use: split off a stack, a Cryopump with a charge less. Answers its row. Inside the caller's transaction. */
+  useStasisDevice(characterId: string, row: InventoryItem, gear: StasisGear): string {
+    return this.markDevice(characterId, row, gear.kind === 'pump' ? { [CHARGES_KEY]: chargesLeft(row.item_data, gear) - 1 } : {});
+  }
+
+  /** Shot to pieces, or working again on the table's word: the book has no rule for its repair. */
+  setDeviceBroken(characterId: string, itemId: string, broken: boolean): void {
+    this.db.getDatabase().transaction(() => {
+      const row = this.getInventory(characterId).find((r) => r.id === itemId);
+      if (!row) return; // it left the inventory meanwhile
+      if (broken) this.markDevice(characterId, row, { [STASIS_BROKEN_KEY]: true });
+      else this.setItemData(characterId, row.id, withoutKey(row.item_data, STASIS_BROKEN_KEY));
+    })();
+  }
+
+  /** Charges for a Cryopump, paid at the price of its text; the new balance. */
+  refuelPump(characterId: string, itemId: string, charges: number): number {
+    return this.db.getDatabase().transaction(() => {
+      const { row, gear } = this.stasisDevice(characterId, itemId);
+      if (gear.kind !== 'pump') throw new ConflictError(STASIS_ERRORS.NOT_GEAR);
+      if (isDeviceBroken(row.item_data)) throw new ConflictError(STASIS_ERRORS.BROKEN);
+      const left = chargesLeft(row.item_data, gear);
+      if (left + charges > gear.charges) throw new ConflictError(STASIS_ERRORS.FULL);
+      const balance = this.adjustBalance(characterId, -gear.refuel_eb * charges, `Refuel: ${row.item_name}`, 'purchase');
+      this.markDevice(characterId, row, { [CHARGES_KEY]: left + charges });
+      return balance;
+    })();
+  }
+
+  private markDevice(characterId: string, row: InventoryItem, marks: Record<string, unknown>): string {
+    const stored = parseJsonObject(row.item_data) ?? {};
+    const whole = JSON.stringify({ ...stored, ...marks });
+    // Never a refusal, or a hit could not land: a row without room keeps the marks only, the rest is read from the catalog by its key
+    const kept = Object.fromEntries([CHARGES_KEY, STASIS_BROKEN_KEY].flatMap((k) => (Object.hasOwn(stored, k) ? [[k, stored[k]]] : [])));
+    const json = exceedsItemDataCap(whole) ? JSON.stringify({ ...kept, ...marks }) : whole;
+    if (row.quantity <= 1) {
+      this.setItemData(characterId, row.id, json);
+      return row.id;
+    }
+    const db = this.db.getDatabase();
+    db.prepare('UPDATE character_inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ?').run(row.id, characterId);
+    const id = uuidv4();
+    db.prepare(`INSERT INTO character_inventory
+      (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, NULL)`)
+      .run(id, characterId, row.item_key, row.item_name, row.item_category, json, row.purchase_price, row.acquired_at);
+    return id;
+  }
 
   /** What is wrong with an armor, shield or cyberware row (`damage` null: nothing); null for a row the app cannot repair. */
   private repairFacts(row: InventoryItem): { kind: RepairKind; damage: string | null } | null {

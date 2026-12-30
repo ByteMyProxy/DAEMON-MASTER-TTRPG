@@ -15,6 +15,7 @@ import { goButton, openChoices, pickOption } from '@/pages/__fixtures__/pickOpti
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
+import { useNpcStore } from '@/state/npcStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
 import { FACEDOWN_ERRORS } from '@shared/combat/facedown';
@@ -356,4 +357,39 @@ it('an ambush of a character the GM plays is refused, unless they are the victim
   await click(container.querySelector<HTMLElement>('[aria-label="[EXAMPLE] npc: Lie in ambush"]')!);
   await click(container.querySelector<HTMLElement>('[aria-label="[EXAMPLE] you: Are ambushed"]')!);
   expect(goButton(container).disabled).toBe(false);
+});
+
+describe('stasis (#540)', () => {
+  const PUMP = { item_id: 'p', name: 'Chill Case', kind: 'pump', quantity: 1, broken: false, occupied: false, charges: 1, max_charges: 1, refuel_eb: 40 };
+  const DOC = row('doc', { npc_id: 'n', stats: { REF: 6 } });
+  const npcs = (role: string) => act(async () => { useNpcStore.setState({ npcs: [{ id: 'n', campaign_id: CAMPAIGN, name: 'Doc', role, role_ability_rank: 4 }] as never, isLoading: false }); });
+  afterEach(() => { useNpcStore.setState({ npcs: [] }); });
+
+  it('is a card for a Medtech only', async () => {
+    await npcs('Solo');
+    await show(status({ stasis_gear: [PUMP] }), [YOU, NPC, DOC]);
+    expect(cardsNow()).not.toContain('Stasis'); // V is a Solo
+    await act(async () => { useCombatStore.getState().setActor('doc'); });
+    expect(cardsNow()).not.toContain('Stasis');
+    await npcs('Medtech');
+    expect(cardsNow()).toContain('Stasis');
+  });
+
+  it('an NPC puts the target in: with their word when they are awake, the numbers only for a roll', async () => {
+    await npcs('Medtech');
+    await show(status({ stasis_gear: [PUMP] }), [YOU, NPC, DOC]);
+    await act(async () => { useCombatStore.getState().setActor('doc'); useCombatStore.getState().setTarget('npc'); });
+    await more('Stasis');
+    expect(why()).toContain('awake');
+    await click(container.querySelector('[data-more="stasis"] [role="checkbox"]')!);
+    expect(why()).toBeFalsy();
+    await choose('stasis', 'Their own Cryotank');
+    expect(why()).toContain('TECH');
+    await type('stasis-tech', '6');
+    await type('stasis-level', '4');
+    api.post.mockResolvedValueOnce({ patient: 'npc', by: 'Doc', device: 'Chill Vat', kind: 'tank', success: true, roll: 15, dv: 12 });
+    await go();
+    expect(api.post).toHaveBeenCalledWith('/api/game/stasis', { campaign_id: CAMPAIGN, patient_id: 'npc', gear: 'tank', combatant_id: 'doc', actor_tech: 6, skill_level: 4, willing: true });
+    expect(logText()).toContain('Medical Tech 15 vs DV 12: in stasis');
+  });
 });

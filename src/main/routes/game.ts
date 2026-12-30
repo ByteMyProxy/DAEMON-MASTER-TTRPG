@@ -1,4 +1,5 @@
 import { FACEDOWN_ERRORS, readChoice, readFacedownRequest, readOver } from '../../shared/combat/facedown.js';
+import { STASIS_ERRORS, readStasisRequest } from '../../shared/combat/stasis.js';
 import { INVOLVES_ERROR, readInvolves } from '../../shared/combat/injuryEffects.js';
 import { INJURY_ERRORS, INJURY_SIDES, MOVED_MAX, type InjurySide } from '../../shared/combat/injuredParts.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, SPECIAL_MOVE_IDS, isStrike } from '../../shared/combat/specialMoves.js';
@@ -1227,6 +1228,50 @@ router.post('/stabilize', async (req: Request, res: Response, next: NextFunction
   } catch (error) {
     next(error);
   }
+});
+
+// #540 (Core PDF p.353-354): a Medtech puts somebody into a Cryopump or a Cryotank, an Action in a fight like first aid; out of it, new
+// charges and a device that works again are no Actions.
+router.post('/stasis', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readStasisRequest(req.body);
+    if (!request) throw new ValidationError(STASIS_ERRORS.INVALID);
+    const playerId = svc.encounterService.getActive(campaignId)?.combatants.find((c) => c.kind === 'player')?.id;
+    const own = request.treater === undefined && (request.combatant === undefined || request.combatant === playerId);
+    if (own) await checkByPlayer(svc, campaignId);
+    const act = () => svc.combatService.putInStasis(campaignId, request);
+    const result = await (own ? svc.netrunningService.meatAction(campaignId, act) : act());
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+router.post('/stasis/end', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, patient_id, ...rest } = req.body ?? {};
+    const campaignId = validateCampaignId(campaign_id);
+    if (Object.keys(rest).length > 0) throw new ValidationError(STASIS_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const result = await svc.combatService.endStasis(campaignId, patient_id === undefined ? undefined : validateUuidField(patient_id, 'patient_id'));
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+router.post('/stasis/refuel', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, item_id, charges, ...rest } = req.body ?? {};
+    const campaignId = validateCampaignId(campaign_id);
+    if (Object.keys(rest).length > 0) throw new ValidationError(STASIS_ERRORS.INVALID);
+    res.json(await (req as ServiceRequest).services.combatService.refuelPump(campaignId, validateInventoryId(item_id), validateIntIn(charges, 1, 20, STASIS_ERRORS.INVALID)));
+  } catch (error) { next(error); }
+});
+router.post('/stasis/mend', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, item_id, ...rest } = req.body ?? {};
+    const campaignId = validateCampaignId(campaign_id);
+    if (Object.keys(rest).length > 0) throw new ValidationError(STASIS_ERRORS.INVALID);
+    await (req as ServiceRequest).services.combatService.mendDevice(campaignId, validateInventoryId(item_id));
+    res.json({ broken: false });
+  } catch (error) { next(error); }
 });
 
 // 6. POST /repair - Start repairing one damaged item (#495, Core Rulebook PDF p.141-143): a TECH check against the DV of its Price

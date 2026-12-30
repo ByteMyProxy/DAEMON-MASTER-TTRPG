@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, campaignManager, combatService, db, gameDataService, inventoryService, netrunningService } from '../server.js';
+import { app, campaignManager, combatService, db, encounterService, gameDataService, inventoryService, netrunningService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import { writeJsonAtomic } from '../utils/json.js';
@@ -148,6 +148,17 @@ describe('a blast that hits', () => {
     expect(r.targets).toMatchObject([{ hp_after: 193 }, { hp_after: 200, cover: { hp: 13, left: 1 } }, { hp_after: 193, cover: { hp: 12, left: 0 } }]);
     expect(r.targets[1]).not.toHaveProperty('damage');
     expect((await s.row(behind)).armor.body.current).toBe(5);
+  });
+
+  it('meets the device of somebody in stasis first, as cover (#540)', async () => {
+    const s = await scene();
+    const other = await s.add('Thawed');
+    const stay = { kind: 'pump' as const, name: 'Chill Case', max: 13, hours: 24 };
+    encounterService.setStasis(s.id, s.npc, { ...stay, hp: 13 });
+    encounterService.setStasis(s.id, other, { ...stay, hp: 12 });
+    const r = await s.blast(s.armed(), at(s.npc, other), [5, 4, 4, 4]);
+    expect(r.targets).toMatchObject([{ hp_after: 200, shield: { hp_after: 1, destroyed: false } }, { hp_after: 193 }]);
+    expect([(await s.row(s.npc)).stasis?.hp, (await s.row(other)).stasis]).toEqual([1, null]);
   });
 
   it('gives each of them an injury of their own on two 6s, and does what the ammunition says', async () => {

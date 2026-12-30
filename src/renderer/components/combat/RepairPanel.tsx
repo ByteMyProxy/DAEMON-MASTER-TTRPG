@@ -85,7 +85,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
     return [
       `${hoursText(done.hours)} passed.`, ...done.repairs.map(repairDoneText),
       ...(ended > 0 ? [`${ended} Quick Fix${ended === 1 ? '' : 'es'} ended: the injury is back.`] : []),
-      ...(done.stopped || done.exposure || done.living?.length ? [passedText(done)] : []), // #618
+      ...(done.stopped || done.exposure || done.stasis_over || done.living?.length ? [passedText(done)] : []), // #618
     ].join(' ');
   });
 

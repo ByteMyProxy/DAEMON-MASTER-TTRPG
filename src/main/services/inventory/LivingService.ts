@@ -72,7 +72,7 @@ export class LivingService {
   }
 
   /** #618: the days that begin between two moments: bills, evictions, Death Saves. Inside the caller's transaction. */
-  passDays(characterId: string, from: string, to: string, save: (rolls: number) => DeathSaveRoll | null): { changed: boolean; events: LivingEvent[] } {
+  passDays(characterId: string, from: string, to: string, save: ((rolls: number) => DeathSaveRoll | null) | undefined): { changed: boolean; events: LivingEvent[] } {
     const start = this.read(characterId);
     if (!start || daysBegun(from, to).length === 0) return { changed: false, events: [] };
     const { living, charges, events } = settleDays(start, from, to, this.inventoryService.getBalance(characterId), this.inventoryService.economy(), save, new Date().toISOString());
@@ -118,9 +118,9 @@ export class LivingService {
   }
 
   /** #618: the first day in these hours the player has to do something about. */
-  firstStop(characterId: string, from: string, to: string): string | undefined {
+  firstStop(characterId: string, from: string, to: string, saves = true): string | undefined {
     const living = this.read(characterId);
-    return living && firstStop(living, from, to, this.inventoryService.getBalance(characterId), this.inventoryService.economy());
+    return living && firstStop(living, from, to, this.inventoryService.getBalance(characterId), this.inventoryService.economy(), saves);
   }
 
   /** #618: the date is about to be corrected: what is paid stays paid. */

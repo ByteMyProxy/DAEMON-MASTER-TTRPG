@@ -1,4 +1,5 @@
 import { STABILIZATION_LOST } from '../../../shared/combat/rules.js';
+import { deviceText } from '../../../shared/combat/stasis.js';
 import { COMBATANT_LIMITS } from '../../../shared/combat/combatants.js';
 import { deathOf } from '../../../shared/combat/dying.js';
 import { injuryTerms } from '../../../shared/combat/injuryEffects.js';
@@ -301,8 +302,9 @@ const TRAP_GM = 'The GM settles what it does';
 /** #584: what a trap did, one line for each; first those the GM has to settle. */
 function trapLines(hits: readonly TrapOutcome[], round: number | null): string[] {
   if (hits.length === 0) return ['nobody is caught'];
-  return [...hits.filter((h) => h.open), ...hits.filter((h) => !h.open)].map(({ name, open, check, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, injuries, stabilization_lost: worse }) => {
+  return [...hits.filter((h) => h.open), ...hits.filter((h) => !h.open)].map(({ name, open, check, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, injuries, stabilization_lost: worse, device }) => {
     const did: string[] = [];
+    if (device) did.push(deviceText(device)); // #540
     if (damage) did.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP${hp === 0 ? ', at 0 HP' : ''}`);
     if (wounds) did.push(woundsLine(wounds, fell));
     if (worse) did.push(STABILIZATION_LOST);

@@ -1,4 +1,5 @@
 /** #537: how the Combat window names and offers the hazards that hurt every Turn. Pure; the server decides. */
+import { deviceText } from '@shared/combat/stasis';
 import { isVacuumLoss, type HazardName } from '@shared/combat/hazards';
 import { STABILIZATION_LOST } from '@shared/combat/rules';
 import type { CombatantView, HazardResult } from '@shared/types/combat';
@@ -39,6 +40,6 @@ const BEGINS: Readonly<Record<HazardName, string>> = { fire: 'is on fire', elect
 
 export function hazardResultText({ name, hazard, hit }: HazardResult, ended: boolean): string {
   if (ended) return `${name}: ${ENDS[hazard].toLowerCase()}`;
-  const did = hit && `: ${hit.damage.raw_damage} damage, ${hit.damage.penetrating_damage} through armor, HP ${hit.hp_after}${hit.stabilization_lost ? `, ${STABILIZATION_LOST}` : ''}`;
+  const did = hit?.device ? `: ${deviceText(hit.device)}` : hit?.damage && `: ${hit.damage.raw_damage} damage, ${hit.damage.penetrating_damage} through armor, HP ${hit.hp_after}${hit.stabilization_lost ? `, ${STABILIZATION_LOST}` : ''}`;
   return `${name} ${BEGINS[hazard]}${did ?? ''}`;
 }

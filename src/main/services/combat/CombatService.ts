@@ -1,4 +1,6 @@
 import { MARKET_ERRORS } from '../../../shared/rules/market.js';
+import { STASIS_ERRORS, STASIS_SKILL, chargesLeft, deviceText, isDeviceBroken, readStasis, stasisIn, stasisLevel, type Stasis, type StasisRequest } from '../../../shared/combat/stasis.js';
+import type { StasisGearView, StasisResult } from '../../../shared/types/combat.js';
 import { npcAbilityRank, type NpcRole } from '../../../shared/data/npcRole.js';
 import {
   consignmentFee, consignmentRates, cutRange, lessCut, SALE_ERRORS, saleText, type Haggle, type HaggleSide, type SaleOrder, type SaleResult,
@@ -346,6 +348,8 @@ function manualHit(amount: number, location?: 'head' | 'body', attackKind?: Atta
 
 /** What a trap did to one target (#584). `open`: the GM settles it, nothing was rolled for it. */
 export interface TrapOutcome {
+  /** #540: what they are in took the hit. */
+  device?: NonNullable<CombatResult['shield']>;
   id: string; name: string; open?: true;
   check?: { skill: string; dv: number; total: number; passed: boolean; applied_modifiers?: RollModifier[] };
   damage?: DamageBreakdown; hp_after?: number; critical_injuries?: ActiveCriticalInjury[]; dropped_by_injury?: string[]; stabilization_lost?: boolean;
@@ -353,7 +357,7 @@ export interface TrapOutcome {
 }
 
 /** What a hit left, for a line of the log. */
-const leftText = (hit: { hp_after: number; stabilization_lost?: boolean }): string => `${hit.hp_after} left${hit.stabilization_lost ? `, ${STABILIZATION_LOST}` : ''}`;
+const leftText = (hit: { hp_after: number; stabilization_lost?: boolean; device?: Parameters<typeof deviceText>[0] }): string => hit.device ? deviceText(hit.device) : `${hit.hp_after} left${hit.stabilization_lost ? `, ${STABILIZATION_LOST}` : ''}`;
 
 /** What an area attack did to one combatant. */
 export interface AreaOutcome { name: string; resist: ResistOutcome; hp_after?: number; stabilization_lost?: boolean }
@@ -901,6 +905,8 @@ export class CombatService {
    * (#525); a person takes it on the body as anybody would (#526, Core PDF p.185).
    */
   private hitInTheWay(campaignId: string, state: WorldState, view: CombatantView, dice: { rolls: number[]; sides: number; times?: number; attackKind: AttackKind }, effect: AmmoEffect, rng?: RngFn): Pick<CombatResult, 'shield' | 'human_shield'> {
+    const inside = this.stasisOf(campaignId, state, view); // #540: whatever else they could hold in the way
+    if (inside) return { shield: this.hitDevice(campaignId, state, view, inside, effect.noDamage ? 0 : sum(dice.rolls) * (dice.times ?? 1)) };
     const held = this.shieldOf(campaignId, state, view)!;
     if (held.kind === 'human') {
       const person = this.inFight(campaignId, held.of!);
@@ -1333,7 +1339,7 @@ export class CombatService {
     const result: CombatResult = { ...r, hp_before: hpBefore, hp_after: hpBefore, death_save_required: false };
     if (!r.attack.hit) return result;
     const rolls = arm.effect.noDamage ? [] : rollDamage(count, sides, rng).rolls;
-    if (strike.interpose) return { ...result, ...this.hitInTheWay(campaignId, state, target, { rolls, sides, attackKind: arm.kind }, arm.effect, rng) };
+    if (strike.interpose || target.stasis) return { ...result, ...this.hitInTheWay(campaignId, state, target, { rolls, sides, attackKind: arm.kind }, arm.effect, rng) };
     return { ...result, ...this.landRound(campaignId, state, target, { rolls, sides, location, attackKind: arm.kind }, arm.effect, rng) };
   }
 
@@ -1537,7 +1543,7 @@ export class CombatService {
   private victim(campaignId: string, state: WorldState, who: HazardRequest['who'] | undefined): { row: CombatantView | null; target: CombatantView } {
     if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     const row = who === undefined ? this.playerRow(campaignId) ?? null : this.meant(campaignId, state, who);
-    return { row, target: row ?? { id: 'player', kind: 'player', name: capCodePoints(state.character.name ?? 'The character', 100), unconscious: state.character.unconscious !== undefined } as unknown as CombatantView };
+    return { row, target: row ?? { id: 'player', kind: 'player', name: capCodePoints(state.character.name ?? 'The character', 100), unconscious: CombatService.isOutOfIt(state.character) } as unknown as CombatantView };
   }
 
   /**
@@ -1593,6 +1599,195 @@ export class CombatService {
     else delete state.character!.drugged;
   }
 
+  // ── #540 Stasis: a Cryopump or a Cryotank (Core PDF p.353-354) ─────────
+
+  /** What somebody is in now, read again from where it is kept. */
+  private stasisOf(campaignId: string, state: WorldState, target: CombatantView): Stasis | null {
+    if (target.kind === 'player') return readStasis(state.character?.stasis);
+    return this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === target.id)?.stasis ?? null;
+  }
+
+  /** The one writer: the character's on the world state and their row, an NPC's on the row. `row` null: the character, wherever they are. */
+  private setStasis(campaignId: string, state: WorldState, row: CombatantView | null, stasis: Stasis | null, starts = false): void {
+    if ((row === null || row.kind === 'player') && state.character) {
+      if (stasis) state.character.stasis = stasis;
+      else delete state.character.stasis;
+    }
+    const id = row?.id ?? this.playerRow(campaignId)?.id;
+    if (id !== undefined && id !== 'player') this.encounters.setStasis(campaignId, id, stasis, starts);
+  }
+
+  /** The device takes the hit; what it cannot take is lost, and without HP it keeps nobody in stasis any more. */
+  private hitDevice(campaignId: string, state: WorldState, target: CombatantView, inside: Stasis, amount: number): NonNullable<CombatResult['shield']> {
+    const after = Math.max(0, inside.hp - amount);
+    this.setStasis(campaignId, state, target.kind === 'player' ? null : target, after > 0 ? { ...inside, hp: after } : null);
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (after === 0 && inside.item !== undefined && characterId !== null) this.inventoryService.setDeviceBroken(characterId, inside.item, true);
+    return { name: inside.name, hp_before: inside.hp, hp_after: after, hp_max: inside.max, absorbed: inside.hp - after, excess_lost: Math.max(0, amount - inside.hp), destroyed: after === 0 };
+  }
+
+  /** A hit somebody typed in, at whoever is in stasis; null: it is theirs. */
+  private manualDeviceHit(campaignId: string, state: WorldState, row: CombatantView | null, hit: HitInput): Pick<CombatResult, 'attack' | 'damage' | 'shield' | 'death_save_required'> | null {
+    if (hit.kind !== 'attack' || !('amount' in hit.damage) || (row?.kind !== 'npc' && !state.character)) return null;
+    const target = row ?? ({ id: 'player', kind: 'player' } as unknown as CombatantView);
+    const inside = this.stasisOf(campaignId, state, target);
+    if (!inside) return null;
+    const { amount } = hit.damage;
+    return {
+      attack: { hit: true, rollResult: 0, dv: 0, critical: false },
+      damage: { raw_damage: amount, armor_sp: 0, sp_after_ablation: 0, penetrating_damage: 0, location: hit.location },
+      shield: this.hitDevice(campaignId, state, target, inside, amount), death_save_required: false,
+    };
+  }
+
+  /** The devices of the character that somebody is in. */
+  private occupied(campaignId: string, state: WorldState): Set<string> {
+    const all = [readStasis(state.character?.stasis), ...(this.encounters.getActive(campaignId)?.combatants ?? []).map((c) => c.stasis)];
+    return new Set(all.flatMap((s) => (s?.item === undefined ? [] : [s.item])));
+  }
+
+  private stasisGear(characterId: string, occupied: ReadonlySet<string>): StasisGearView[] {
+    return this.inventoryService.getStasisGear(characterId).map(({ row, gear }) => ({
+      item_id: row.id, name: row.item_name, kind: gear.kind, quantity: row.quantity, broken: isDeviceBroken(row.item_data), occupied: occupied.has(row.id),
+      ...(gear.kind === 'pump' ? { charges: chargesLeft(row.item_data, gear), max_charges: gear.charges, refuel_eb: gear.refuel_eb } : { dv: gear.dv }),
+    }));
+  }
+
+  /** Who operates the device: a Medtech, awake, with the numbers stored for them; `tech` and `level` only where nobody stored one. The Action is not taken yet. */
+  private stasisOperator(campaignId: string, state: WorldState, req: StasisRequest, tank: boolean): { name: string; own: boolean; pool: { tech: number; level: number; terms: RollModifier[] } | null } {
+    const level = (stored: number | undefined, rank: number | null | undefined): number => {
+      const found = stasisLevel(stored, req.level, rank ?? undefined);
+      if (found === null) throw new ValidationError(STASIS_ERRORS.LEVEL);
+      return found;
+    };
+    const row = req.combatant === undefined ? undefined : this.inFight(campaignId, req.combatant);
+    if (req.treater !== undefined || row?.kind === 'npc') {
+      const record = row ? this.npcRole(campaignId, row.npc_id) : this.helperRecord(campaignId, req.treater!);
+      if (record?.role !== 'Medtech') throw new ConflictError(STASIS_ERRORS.MEDTECH);
+      const name = careName(row?.name ?? this.helperRecord(campaignId, req.treater!).name);
+      if (!tank) return { name, own: false, pool: null };
+      const stats = row ? row.stats : cleanCombatantStats((record as TreaterRecord).stats);
+      const skills = row ? row.skills : cleanCombatantSkills((record as TreaterRecord).skills);
+      const tech = stats.TECH ?? req.tech;
+      if (tech === undefined) throw new ValidationError(AID_ERRORS.THEIR_TECH);
+      return {
+        name, own: false,
+        pool: { tech, level: level(skillLookupFromMap(skills)(STASIS_SKILL), record.role_ability_rank), terms: row ? buildAppliedModifiers('skill_check', { combatant: row, wound: viewWound(row), skill: STASIS_SKILL }, []) : [] },
+      };
+    }
+    const me = state.character;
+    if (!me) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    if (me.role !== 'Medtech') throw new ConflictError(STASIS_ERRORS.MEDTECH);
+    if (req.item === undefined) throw new ValidationError(STASIS_ERRORS.DEVICE);
+    if (req.tech !== undefined) throw new ValidationError(AID_ERRORS.OWN_TECH);
+    const name = capCodePoints(me.name ?? 'The character', 60);
+    if (!tank) return { name, own: true, pool: null };
+    const known = level(skillLookupFromList(this.playerSkillList(campaignId, state))(STASIS_SKILL), me.role_ability_rank);
+    const hp = this.getCharacterHp(state);
+    return {
+      name, own: true,
+      pool: {
+        tech: this.actionTech(state), level: known,
+        terms: buildAppliedModifiers('skill_check', {
+          wound: woundState(hp.current, hp.max), grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill: STASIS_SKILL, ...this.ownGear(campaignId, STASIS_SKILL, known),
+        }, []),
+      },
+    };
+  }
+
+  /** The Role of the NPC record behind a row. */
+  private npcRole(campaignId: string, npcId: string | null): NpcRole | undefined {
+    return npcId === null ? undefined : this.db.getDatabase().prepare('SELECT role, role_ability_rank FROM npcs WHERE id = ? AND campaign_id = ?').get(npcId, campaignId) as NpcRole | undefined;
+  }
+
+  /**
+   * #540: a Medtech puts somebody who is willing or Unconscious into a Cryopump (a charge, no roll) or a Cryotank (a Medical Tech Check), an
+   * Action in a fight. The device is the character's own row, or one an NPC brings along, which the app does not count. Every refusal comes
+   * before the Action, the charge and the die. One write.
+   */
+  async putInStasis(campaignId: string, req: StasisRequest, rng?: RngFn): Promise<StasisResult> {
+    return this.inStasisWrite(campaignId, (state) => {
+      const row = req.patient === undefined ? this.playerRow(campaignId) ?? null : this.inFight(campaignId, req.patient);
+      const player = row === null || row.kind === 'player';
+      if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      if (player) this.assertAlive(state);
+      if (row && row.defense_spot !== null) throw new ConflictError(HAZARD_ERRORS.DEFENSE);
+      if (row?.defeated) throw new ConflictError(HAZARD_ERRORS.DOWN);
+      const self = row === null ? req.combatant === undefined && req.treater === undefined : (req.combatant ?? (req.treater === undefined ? this.playerRow(campaignId)?.id : undefined)) === row.id;
+      if (self) throw new ConflictError(STASIS_ERRORS.SELF);
+      if (player ? readStasis(state.character.stasis) : row.stasis) throw new ConflictError(STASIS_ERRORS.ALREADY);
+      const out = row ? row.unconscious || row.hp?.current === 0 : true;
+      if (!player && !out && !req.willing) throw new ConflictError(STASIS_ERRORS.AWAKE);
+
+      const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+      const own = req.item === undefined ? null : this.inventoryService.stasisDevice(characterId ?? '', req.item);
+      const found = own ? { gear: own.gear, name: own.row.item_name } : this.inventoryService.catalogStasisGear(req.gear!);
+      if (!found) throw new ConflictError(STASIS_ERRORS.NO_DATA);
+      const { gear, name } = found;
+      if (own) {
+        if (isDeviceBroken(own.row.item_data)) throw new ConflictError(STASIS_ERRORS.BROKEN);
+        if (this.occupied(campaignId, state).has(own.row.id)) throw new ConflictError(STASIS_ERRORS.OCCUPIED);
+        if (gear.kind === 'pump' && chargesLeft(own.row.item_data, gear) < 1) throw new ConflictError(STASIS_ERRORS.EMPTY);
+      }
+      const operator = this.stasisOperator(campaignId, state, req, gear.kind === 'tank');
+      const actor = req.combatant ?? (operator.own ? this.playerRow(campaignId)?.id : undefined);
+      if (actor !== undefined) this.encounters.takeAidAction(campaignId, actor);
+
+      const result: StasisResult = { patient: row?.name ?? capCodePoints(state.character.name ?? 'The character', 60), by: operator.name, device: name, kind: gear.kind, success: true };
+      if (gear.kind === 'tank') {
+        const { tech, level, terms } = operator.pool!;
+        const { total } = rollPool(tech, level, sumModifiers(terms), rng);
+        Object.assign(result, { roll: total, dv: gear.dv, success: checkAgainstDV(total, gear.dv), ...(terms.length > 0 ? { applied_modifiers: terms } : {}) });
+        if (!result.success) return result;
+      }
+      const item = own ? this.inventoryService.useStasisDevice(characterId!, own.row, gear) : undefined;
+      this.setStasis(campaignId, state, row, stasisIn(gear, name, item), true);
+      return result;
+    });
+  }
+
+  /** #540: out of the device, on the table's word: no Action. */
+  async endStasis(campaignId: string, patient?: string): Promise<{ patient: string; device: string }> {
+    return this.inStasisWrite(campaignId, (state) => {
+      const row = patient === undefined ? this.playerRow(campaignId) ?? null : this.inFight(campaignId, patient);
+      const inside = row === null || row.kind === 'player' ? readStasis(state.character?.stasis) : row.stasis;
+      if (!inside) throw new ConflictError(STASIS_ERRORS.NOT_IN);
+      this.setStasis(campaignId, state, row, null);
+      return { patient: row?.name ?? capCodePoints(state.character?.name ?? 'The character', 60), device: inside.name };
+    });
+  }
+
+  /** #540: new charges for a Cryopump of the character's, at the price its text names. Not in a fight or a run. */
+  async refuelPump(campaignId: string, itemId: string, charges: number): Promise<{ charges: number; balance: number }> {
+    return this.spendTime(campaignId, (state, characterId) => {
+      this.assertPlayerControls(characterId, state);
+      this.assertTimeCanPass(campaignId, state);
+      const balance = this.inventoryService.refuelPump(characterId, itemId, charges);
+      const { row, gear } = this.inventoryService.stasisDevice(characterId, itemId);
+      return { result: { charges: chargesLeft(row.item_data, gear), balance }, next: state };
+    });
+  }
+
+  /** #540: a device that was shot to pieces works again, on the table's word. */
+  async mendDevice(campaignId: string, itemId: string): Promise<void> {
+    await this.spendTime(campaignId, (state, characterId) => {
+      if (!isDeviceBroken(this.inventoryService.stasisDevice(characterId, itemId).row.item_data)) throw new ConflictError(STASIS_ERRORS.NOT_BROKEN);
+      this.inventoryService.setDeviceBroken(characterId, itemId, false);
+      return { result: undefined, next: state };
+    });
+  }
+
+  private async inStasisWrite<T>(campaignId: string, act: (state: WorldState) => T): Promise<T> {
+    await this.validateCampaign(campaignId);
+    let result!: T;
+    await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => this.db.getDatabase().transaction(() => {
+      this.encounters.assertNoReaction(campaignId); // #787
+      result = act(state);
+      return this.validateAndWrite(state);
+    })(), DEFAULT_WORLD_STATE, this.dataDir);
+    return result;
+  }
+
   /**
    * #538 (Core PDF p.182): somebody falls, on the table's word: no Action. First the one try to catch an edge, then the damage of the distance
    * through body armor, then the check against a Broken Leg, as they are after that damage. Every refusal comes before the dice. Outside a fight
@@ -1642,6 +1837,7 @@ export class CombatService {
 
     const amount = Math.min(MAX_HIT_AMOUNT, aside(`fall/${target.id}`, () => rollDice(times * dice.count, dice.sides, rng).total));
     const hit = this.land(campaignId, state, target, { kind: 'attack', damage: { amount }, location: 'body', attackKind: 'ranged', hazard: true }, rng);
+    if (hit.shield) return this.fell(state, { ...result, landing: 'device', device: hit.shield, hp_after: hit.hp_after }); // #540
     const check = awake ? roll(landing_dv) : undefined;
     const leg = check?.passed ? undefined : this.land(campaignId, state, target, { kind: 'direct', damage: { amount: 0 }, named: CombatService.injuryRecord(broken!) }, rng);
     return this.fell(state, {
@@ -1702,8 +1898,8 @@ export class CombatService {
   /** One hit of the current: body armor soaks and ablates as it does for a shot (p.181), but it is no Attack. */
   private electrocute(campaignId: string, state: WorldState, target: CombatantView, { count, sides }: { count: number; sides: number }, rng?: RngFn): NonNullable<HazardResult['hit']> {
     const { rolls } = aside(`hazard/electrocution/${target.id}`, () => rollDice(count, sides, rng));
-    const { damage, hp_after, stabilization_lost } = this.land(campaignId, state, target, { kind: 'attack', damage: { rolls, sides }, location: 'body', attackKind: 'ranged', hazard: true }, rng);
-    return { damage: damage!, hp_after, ...(stabilization_lost ? { stabilization_lost } : {}) };
+    const { damage, hp_after, stabilization_lost, shield } = this.land(campaignId, state, target, { kind: 'attack', damage: { rolls, sides }, location: 'body', attackKind: 'ranged', hazard: true }, rng);
+    return { ...(damage ? { damage } : {}), ...(shield ? { device: shield } : {}), hp_after, ...(stabilization_lost ? { stabilization_lost } : {}) };
   }
 
   /**
@@ -1813,13 +2009,13 @@ export class CombatService {
       const out: TrapOutcome = { ...who, ...(check && rolled ? { check: { ...check, ...rolled } } : {}) };
       if (rolled?.passed) return [out];
       if (dice) {
-        const { damage, hp_after, critical_injuries, dropped_by_injury, stabilization_lost } = this.land(campaignId, state, target, {
+        const { damage, hp_after, critical_injuries, dropped_by_injury, stabilization_lost, shield } = this.land(campaignId, state, target, {
           kind: 'attack', damage: { rolls: rollDice(dice.count, dice.sides, rng).rolls, sides: dice.sides }, location: 'body',
           ...(weapon ? { attackKind: 'melee' } : { attackKind: 'ranged', hazard: true, ...(trap.spares ? { ablate: 0 } : {}) }),
         }, rng);
-        Object.assign(out, { damage, hp_after, ...(critical_injuries ? { critical_injuries } : {}), ...(dropped_by_injury ? { dropped_by_injury } : {}), ...(stabilization_lost ? { stabilization_lost } : {}) });
+        Object.assign(out, { damage, hp_after, ...(shield ? { device: shield } : {}), ...(critical_injuries ? { critical_injuries } : {}), ...(dropped_by_injury ? { dropped_by_injury } : {}), ...(stabilization_lost ? { stabilization_lost } : {}) });
       }
-      if (rows.length > 0) out.injuries = this.sufferForAMinute(campaignId, state, id, rows);
+      if (rows.length > 0 && !target.stasis) out.injuries = this.sufferForAMinute(campaignId, state, id, rows);
       return [out];
     });
   }
@@ -2012,10 +2208,16 @@ export class CombatService {
     this.encounters.assertNoReaction(campaignId);
     const row = this.playerRow(campaignId);
     if (row?.death_save_due && this.getCharacterHp(state).current <= 0) throw new ConflictError(DYING_ERRORS.DUE);
+    if (row?.stasis || readStasis(state.character?.stasis)) throw new ConflictError(STASIS_ERRORS.OUT); // #540
     if (row ? row.unconscious : state.character?.unconscious !== undefined) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
   }
 
   // ── #531 Death Saves, death and being out for a minute (Core PDF p.189, p.223-224) ──
+
+  /** Outside a fight, where the row has nothing to say: out for a minute (#531) or in stasis (#540). */
+  private static isOutOfIt(character: WorldState['character']): boolean {
+    return character?.unconscious !== undefined || readStasis(character?.stasis) !== null;
+  }
 
   /** 409 for a dead character: nothing brings them back. */
   private assertAlive(state: WorldState): void {
@@ -2032,11 +2234,13 @@ export class CombatService {
     const dead = deathOf(state.character) !== null;
     if (dead && !row.dead) this.encounters.die(campaignId, row.id);
     else if (!dead && row.dead) this.encounters.comeBack(campaignId, row.id);
+    const inside = dead ? null : readStasis(state.character.stasis); // #540: the world state says it
+    if (JSON.stringify(inside) !== JSON.stringify(row.stasis)) this.encounters.setStasis(campaignId, row.id, inside);
     if (row.death_save_due && !this.dying(campaignId, state, row)) this.encounters.setSaveDue(campaignId, row.id, false);
     if (state.character.unconscious === undefined) return false;
     const { unconscious: _out, ...character } = state.character;
     state.character = character;
-    if (!dead && !row.unconscious) this.encounters.setUnconscious(campaignId, row.id, true);
+    if (!dead && !this.encounters.isOutForAMinute(campaignId, row.id)) this.encounters.setUnconscious(campaignId, row.id, true);
     return true;
   }
 
@@ -2058,7 +2262,7 @@ export class CombatService {
 
   /** Mortally Wounded with a BODY to roll under. A Defense has no Death Save; without a BODY the GM settles it (#252). */
   private dying(campaignId: string, state: WorldState, view: CombatantView): boolean {
-    if (view.defeated || view.defense_spot !== null) return false;
+    if (view.defeated || view.defense_spot !== null || this.stasisOf(campaignId, state, view)) return false; // #540
     if (view.kind === 'npc') return view.hp?.current === 0 && view.stats.BODY !== undefined;
     return state.character !== null && deathOf(state.character) === null && this.getCharacterHp(state).current <= 0 && this.deathSaveThreshold(campaignId, state) !== null;
   }
@@ -2187,6 +2391,11 @@ export class CombatService {
 
   /** One hit on any combatant, written at once: only inside a SQLite transaction that a later throw rolls back. */
   private land(campaignId: string, state: WorldState, target: CombatantView, hit: HitInput, rng?: RngFn): Partial<CombatResult> & { hp_after: number; death_save_required: boolean } {
+    const inside = hit.kind === 'attack' ? this.stasisOf(campaignId, state, target) : null;
+    if (inside && hit.kind === 'attack') { // #540: a trap, a fall or a current meets the device first
+      const amount = 'amount' in hit.damage ? hit.damage.amount : sum(hit.damage.rolls) * (hit.damage.times ?? 1);
+      return { shield: this.hitDevice(campaignId, state, target, inside, amount), hp_after: target.kind === 'player' ? this.getCharacterHp(state).current : target.hp?.current ?? 0, death_save_required: false };
+    }
     if (target.kind === 'player') {
       const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
       const fell = applied.finalize();
@@ -2442,7 +2651,7 @@ export class CombatService {
 
         let hit: HitInput | null;
         const coat = weaponRow?.coat ?? null;
-        if (req.interpose) { // #525: neither the poison nor what the round does gets past the shield
+        if (req.interpose || target.stasis) { // #525, #540: neither the poison nor what the round does gets past the shield
           const effect = coat !== null ? { noDamage: true as const } : ammo ?? {};
           const dice = { rolls: effect.noDamage ? [] : rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times, attackKind };
           return { result: { ...common, ...this.hitInTheWay(campaignId, state0, target, dice, effect, rng), hp_after: hpBefore, death_save_required: false } };
@@ -2520,7 +2729,7 @@ export class CombatService {
       }
 
       const { rolls } = rollDamage(dmg.count, dmg.sides, rng);
-      if (req.interpose) {
+      if (req.interpose || target.stasis) {
         result = {
           ...common, ...this.hitInTheWay(campaignId, state, target, { rolls, sides: dmg.sides, times: common.autofire?.times, attackKind }, {}, rng),
           hp_after: hp.current, death_save_required: false,
@@ -2667,12 +2876,13 @@ export class CombatService {
       const hp = view.kind === 'player' ? this.getCharacterHp(state).current : view.hp!.current;
       const who: AreaTargetResult = { target_id: view.id, target_kind: view.kind, name: view.name, hp_before: hp, hp_after: hp, death_save_required: false, ...(defense ? { defense } : {}) };
       if (defense && (mode === 'blast' ? defense.total! > total : defense.total! >= total)) return { ...who, dodged: true };
-      if ((coverHp !== undefined || (interpose && mode === 'blast')) && effect.noDamage) return { ...who, open: true };
+      const inside = view.stasis !== null; // #540
+      if ((coverHp !== undefined || ((interpose || inside) && mode === 'blast')) && effect.noDamage) return { ...who, open: true };
       if (interpose && mode === 'blast' && this.shieldOf(campaignId, state, view)?.kind === 'human') return { ...who, open: true }; // #526
-      const shield = interpose ? this.hitInTheWay(campaignId, state, view, { rolls, sides, attackKind }, effect, rng) : {};
-      if (shield.human_shield || (shield.shield && (mode !== 'blast' || !shield.shield.destroyed))) return { ...who, ...shield };
       const cover = coverHp === undefined ? {} : { cover: { hp: coverHp, left: coverLeft(coverHp, damage) } };
       if (cover.cover && cover.cover.left > 0) return { ...who, ...cover };
+      const shield = interpose || inside ? this.hitInTheWay(campaignId, state, view, { rolls, sides, attackKind }, effect, rng) : {};
+      if (shield.human_shield || (shield.shield && (mode !== 'blast' || !shield.shield.destroyed))) return { ...who, ...cover, ...shield };
       return { ...who, ...cover, ...shield, ...this.landRound(campaignId, state, view, { rolls, sides, location: 'body', attackKind }, effect, rng) };
     }) };
   }
@@ -2849,6 +3059,11 @@ export class CombatService {
       (state) => this.db.getDatabase().transaction(() => {
         refuse();
         const hpBefore = this.getCharacterHp(state).current;
+        const device = this.manualDeviceHit(campaignId, state, this.playerRow(campaignId) ?? null, hit); // #540
+        if (device) {
+          result = { ...device, hp_before: hpBefore, hp_after: hpBefore };
+          return this.validateAndWrite(state);
+        }
         const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
         result = {
           attack: { hit: true, rollResult: 0, dv: 0, critical: false },
@@ -2916,8 +3131,11 @@ export class CombatService {
   ): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
     const state = await this.worldState(campaignId);
-    return this.encounters.withActiveNpc(campaignId, combatantId, (target) => {
-      const { out, damage, update } = this.npcHit(target, manualHit(amount, location, attackKind), rng);
+    return this.encounters.withActiveNpc<CombatResult>(campaignId, combatantId, (target) => {
+      const hit = manualHit(amount, location, attackKind);
+      const device = this.manualDeviceHit(campaignId, state, target, hit); // #540
+      if (device) return { result: { ...device, target_id: target.id, target_kind: 'npc' as const, hp_before: target.hp?.current ?? 0, hp_after: target.hp?.current ?? 0 } };
+      const { out, damage, update } = this.npcHit(target, hit, rng);
       const result: CombatResult = {
         attack: { hit: true, rollResult: 0, dv: 0, critical: false },
         target_id: target.id,
@@ -3181,6 +3399,8 @@ export class CombatService {
         this.assertTimeCanPass(campaignId, state);
         this.settleShorted(campaignId, state, true); // #555: before the rest heals; it replaces `state.character`
         const character = state.character;
+        const inside = readStasis(character.stasis); // #540
+        if (pushed && inside) throw new ConflictError(STASIS_ERRORS.PUSHED);
 
         const hp = this.getCharacterHp(state);
         const hpBefore = hp.current;
@@ -3195,7 +3415,7 @@ export class CombatService {
           if (hpBefore < hp.max || carriedDamage(character.hp) > 0) {
             const body = this.playerBody(campaignId, state);
             if (body === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING); // #650
-            rate = body * (this.hasCyberware(campaignId, state, 'Enhanced Antibodies') ? 2 : 1);
+            rate = body * (this.hasCyberware(campaignId, state, 'Enhanced Antibodies') ? 2 : 1) * (inside?.healing ?? 1);
           }
           hpAfter = safeNumber(Math.max(hpBefore, Math.min(hp.max, hpBefore + rate)));
           if (hpAfter !== hpBefore) {
@@ -3210,8 +3430,8 @@ export class CombatService {
           if (!state.hospital) throw new ConflictError(HOSPITAL_ERRORS.NOT_THERE);
           state.hospital.nights = Math.min(HOSPITAL_LIMITS.nights, state.hospital.nights + 1);
         }
-        const { next, reverted, repairs, living, exposure } = this.hoursPass(campaignId, state, HOURS_PER_DAY, { indoors: inHospital }); // a day is over, pushed or not
-        result = { living, reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: exposure?.hp_after ?? hpAfter, reopened, armor_recovered: [], repairs, ...(exposure ? { exposure } : {}) };
+        const { next, reverted, repairs, living, exposure, stasis_over } = this.hoursPass(campaignId, state, HOURS_PER_DAY, { indoors: inHospital }); // a day is over, pushed or not
+        result = { living, reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: exposure?.hp_after ?? hpAfter, reopened, armor_recovered: [], repairs, ...(exposure ? { exposure } : {}), ...(stasis_over ? { stasis_over } : {}) };
         // Installed cyberware armor recovers 1 SP per day of rest (Core p.409); a pushed rest recovers none
         if (!pushed && !outside) {
           const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
@@ -3254,9 +3474,10 @@ export class CombatService {
 
   /** #567: the deck of a run and what is loaded on it cannot be sold before Jack Out. */
   async assertNotInRun(characterId: string, inventoryId: string): Promise<void> {
+    const campaignId = this.inventoryService.campaignOf(characterId);
     const run = await this.runOf(characterId);
-    if (!run) return;
-    if (run.deck === inventoryId || [...run.programs, ...(run.hardware ?? [])].some((p) => p.item_id === inventoryId)) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN);
+    if (run && (run.deck === inventoryId || [...run.programs, ...(run.hardware ?? [])].some((p) => p.item_id === inventoryId))) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN);
+    if (campaignId !== null && this.occupied(campaignId, await this.worldState(campaignId)).has(inventoryId)) throw new ConflictError(STASIS_ERRORS.OCCUPIED); // #540: read last
   }
 
   /** Neither an hour nor a day passes while jacked in, in combat (#567) or on fire (#569). */
@@ -3284,6 +3505,9 @@ export class CombatService {
     // Time passes in whole hours, and a Liche or Scorpion lowers a STAT for one (#570, Core PDF p.208)
     if (state.character) delete state.character.timed_penalties;
     if (state.character) delete state.character.unconscious; // #531
+    const inside = readStasis(state.character?.stasis); // #540: neither at work nor asked for a Death Save meanwhile
+    const over = inside?.hours !== undefined && inside.hours <= hours;
+    if (inside?.hours !== undefined) this.setStasis(campaignId, state, null, over ? null : { ...inside, hours: inside.hours - hours });
     if (state.speedware !== undefined) state.speedware = speedwareAfterHours(state.speedware, hours); // #548
     this.expireInjuries(campaignId, state); // no fight is on: every minute is over (#584)
     let exposure: ExposureDone | undefined;
@@ -3304,14 +3528,15 @@ export class CombatService {
     return this.db.getDatabase().transaction(() => {
       this.campaignManager.setGameTime(campaignId, time);
       const date = dateOf(time);
-      const weathered = exposure ? { exposure } : {};
+      const weathered = { ...(exposure ? { exposure } : {}), ...(over ? { stasis_over: inside!.name } : {}) };
+      const idle = busy || inside !== null;
       if (!characterId) return { next, reverted, date, living: [], deck_jobs: [], repairs: [], ...weathered };
       this.inventoryService.endCoats(characterId);
       this.inventoryService.gatherArrows(characterId);
-      const deck_jobs = busy ? [] : this.inventoryService.passDeckHours(characterId, hours);
-      const repairs = this.inventoryService.passRepairHours(characterId, busy ? 0 : hours - deck_jobs.length, hours);
+      const deck_jobs = idle ? [] : this.inventoryService.passDeckHours(characterId, hours);
+      const repairs = this.inventoryService.passRepairHours(characterId, idle ? 0 : hours - deck_jobs.length, hours);
       const recovering = this.inventoryService.passRecovery(characterId, hours); // #556
-      const living = this.livingService.passDays(characterId, before, time, (rolls) => this.rollHungerSave(campaignId, next, rolls)); // #618
+      const living = this.livingService.passDays(characterId, before, time, inside ? undefined : (rolls) => this.rollHungerSave(campaignId, next, rolls)); // #618
       // A repaired implant can move the maximum HP and the Death Save (#487)
       const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
       const data = parseJsonObject(row?.data);
@@ -3363,9 +3588,10 @@ export class CombatService {
         const now = this.campaignManager.gameTime(campaignId);
         if (from !== undefined && from !== dateOf(now)) throw new ConflictError(CLOCK_ERRORS.MOVED);
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-        const short = characterId ? this.livingService.firstStop(characterId, now, addHours(now, asked)) : undefined;
+        const inside = readStasis(state.character?.stasis); // #540: time stops when the charge of a Cryopump is used up
+        const short = characterId ? this.livingService.firstStop(characterId, now, addHours(now, asked), inside === null) : undefined;
         this.settleShorted(campaignId, state, true); // #555
-        const open = short === undefined ? asked : Math.min(asked, hoursUntil(now, short));
+        const open = Math.min(asked, inside?.hours ?? asked, short === undefined ? asked : hoursUntil(now, short));
         const weather = this.weather(state, open);
         const hours = weather?.hours ?? open; // #538: time stops where exposure brings the character down
         const { next, ...passed } = this.hoursPass(campaignId, state, hours, { weather });
@@ -3526,6 +3752,7 @@ export class CombatService {
       if (own !== characterId) throw new NotFoundError('Character');
       this.assertAlive(state); // #531
       this.assertTimeCanPass(campaignId, state);
+      if (this.occupied(campaignId, state).has(order.inventoryId)) throw new ConflictError(STASIS_ERRORS.OCCUPIED); // #540
       const fixer = this.db.getDatabase().prepare('SELECT id, name, role, role_ability_rank FROM npcs WHERE id = ? AND campaign_id = ?')
         .get(order.npc_id, campaignId) as Haggler | undefined;
       if (!fixer) throw new NotFoundError('NPC');
@@ -3601,6 +3828,7 @@ export class CombatService {
       (state) => this.db.getDatabase().transaction(() => {
         if (this.campaignManager.getCampaignCharacterId(campaignId) !== characterId) throw new NotFoundError('Character');
         this.assertAlive(state); // #531
+        if (readStasis(state.character?.stasis)) throw new ConflictError(STASIS_ERRORS.OUT); // #540
         this.assertTimeCanPass(campaignId, state);
         this.settleShorted(campaignId, state, true);
         const finish = this.inventoryService.prepareTherapy(characterId, order);
@@ -3931,7 +4159,10 @@ export class CombatService {
     const row = combatantId === undefined ? this.playerRow(campaignId) : this.inFight(campaignId, combatantId);
     const npc = row?.kind === 'npc' ? row : null;
     const die = (cause: DeathCause): void => {
-      if (!npc) state.character!.dead = { at: new Date().toISOString(), cause };
+      if (!npc) {
+        state.character!.dead = { at: new Date().toISOString(), cause };
+        delete state.character!.stasis; // #540
+      }
       if (row && !row.dead) this.encounters.die(campaignId, row.id);
     };
     if (forceFail) {
@@ -3943,6 +4174,7 @@ export class CombatService {
     else if (npc.defense_spot !== null) throw new ConflictError(DYING_ERRORS.DEFENSE);
     else if (npc.dead) throw new ConflictError(DYING_ERRORS.THEY_ARE_DEAD);
     const hp = npc ? npc.hp?.current : state.character.hp?.current;
+    if (npc ? npc.stasis : readStasis(state.character.stasis)) throw new ConflictError(STASIS_ERRORS.SAVE); // #540
     if (typeof hp !== 'number' || hp > 0) throw new ValidationError(DYING_ERRORS.HP);
     // #650: BODY, else a stored death_save (a legacy value can exceed BODY); neither -> 409, never an automatic failure
     const threshold = npc ? npc.stats.BODY ?? null : this.deathSaveThreshold(campaignId, state);
@@ -4184,6 +4416,8 @@ export class CombatService {
       hp: { current: hp.current, max: hp.max },
       exposed: readExposure(state.character?.exposed), // #538
       drugged: readDrugged(state.character?.drugged), // #539
+      stasis: readStasis(state.character?.stasis), // #540
+      stasis_gear: inventoryCharacterId ? this.stasisGear(inventoryCharacterId, this.occupied(campaignId, state)) : [],
       on_fire: isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number', // #773
       armor: {
         head_sp: head.sp,
@@ -4199,7 +4433,7 @@ export class CombatService {
       critical_injuries: this.withCyber(campaignId, this.getInjuries(state)),
       stabilized: state.character?.stabilized === true,
       dead: deathOf(state.character),
-      unconscious: this.playerRow(campaignId)?.unconscious ?? state.character.unconscious !== undefined,
+      unconscious: this.playerRow(campaignId)?.unconscious ?? CombatService.isOutOfIt(state.character),
       death_save_due: typeof this.encounters.getActive(campaignId)?.round === 'number' ? this.playerRow(campaignId)?.death_save_due === true && hp.current <= 0 : null,
       death_save_penalty: this.getDeathSavePenalty(state),
       inventory_character_id: inventoryCharacterId,
@@ -4537,6 +4771,7 @@ export class CombatService {
       }
       if (req.luck && attacker.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
       if (attacker.unconscious) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
+      if (target.stasis) throw new ConflictError(STASIS_ERRORS.INSIDE); // #540
       if (goal === 'hold' && (attacker.grapple || target.grapple)) throw new ConflictError(GRAPPLE_ERRORS.BUSY);
       if (goal === 'break' && target.grapple?.role !== 'attacker') throw new ConflictError(GRAPPLE_ERRORS.NOTHING_TO_BREAK);
       if (this.handsFor(campaignId, state, attacker) < 1) throw new ConflictError(GRAPPLE_ERRORS.NO_HAND);
@@ -4702,6 +4937,7 @@ export class CombatService {
       if (luck && me.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
       const { row, named } = this.moveReady(campaignId, state, me, target, { id: move, side: req.side });
       const body = move === 'counter_throw' ? this.bodyOf(campaignId, state, me) : 0;
+      if (target.stasis) throw new ConflictError(STASIS_ERRORS.INSIDE); // #540
       if (move !== 'armor_breaking') this.hpOrThrow(state, target);
       const pool = this.ownPool(campaignId, state, me, { stat: 'DEX', skill: formSkill(move) }, modifiers, [targetId]);
       if (pool === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);

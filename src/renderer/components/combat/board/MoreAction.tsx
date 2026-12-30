@@ -21,6 +21,7 @@ import { Chips, type ActionCard } from './Chips';
 import type { RollExtras } from './GrabAction';
 import { GrappleAction } from './GrappleAction';
 import { SpecialMoveAction } from './SpecialMoveAction';
+import { StasisAction } from './StasisAction';
 
 /** What every action besides an attack gets from "Your Action" (#786). */
 export interface MoreProps {
@@ -57,6 +58,7 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
   switch (which) {
     case 'shield': return <ShieldAction {...props} />;
     case 'reload': return <ReloadAction {...props} />;
+    case 'stasis': return <StasisAction key={props.actor.id} {...props} />;
     case 'first_aid': return <FirstAidAction key={props.actor.id} {...props} />;
     case 'grapple': return <GrappleAction {...props} />;
     case 'moves': return <SpecialMoveAction {...props} />;

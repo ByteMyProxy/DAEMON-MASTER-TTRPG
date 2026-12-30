@@ -7,6 +7,7 @@ import { HospitalNight } from '@/components/combat/HospitalNight';
 import { HospitalPanel } from '@/components/combat/HospitalPanel';
 import { RepairPanel } from '@/components/combat/RepairPanel';
 import { ReplacementPicker } from '@/components/combat/ReplacementPicker';
+import { StasisPanel } from '@/components/combat/Stasis';
 import { NO_TREATER, SELF, TreaterPicker, treaterBody, treaterProblem, useTreaters, type Treater } from '@/components/combat/TreaterPicker';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -28,6 +29,7 @@ import { useCombatStore, type CombatActionResult } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { exposureText } from '@shared/combat/exposure';
+import { stasisOverText } from '@shared/combat/stasis';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
 import { injurySide, injuryTitle } from '@shared/combat/injuredParts';
 import { CARE_TIME, askTreater, careOptions, knowsSkill, type CareSkill } from '@shared/combat/care';
@@ -242,6 +244,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
         parts.push(`armor SP recovered: ${formatArmorRecovered(result.armor_recovered)}`);
       }
       if (result.exposure) parts.push(exposureText(result.exposure));
+      if (result.stasis_over) parts.push(stasisOverText(result.stasis_over));
       parts.push(...(result.repairs ?? []).map(repairDoneText));
       setLastResult(result, `Rest (end of day): ${parts.join('; ')}`, campaignId);
       await timePassed(campaignId); // #495: a day of work may have finished a repair
@@ -319,6 +322,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               <TabsTrigger value="stabilize" className="flex-1">Stabilize</TabsTrigger>
               <TabsTrigger value="rest" className="flex-1">Rest</TabsTrigger>
               <TabsTrigger value="hospital" className="flex-1">Hospital</TabsTrigger>
+              <TabsTrigger value="stasis" className="flex-1">Stasis</TabsTrigger>
               <TabsTrigger value="hazards" className="flex-1">Fall, weather, poison</TabsTrigger>
             </TabsList>
 
@@ -491,6 +495,10 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               <ExposureSwitch campaignId={campaignId} exposed={status?.exposed} />
             </TabsContent>
 
+            <TabsContent value="stasis">
+              <StasisPanel campaignId={campaignId} characterName={characterName} status={status} inFight={fight !== undefined} />
+            </TabsContent>
+
             <TabsContent value="hospital">
               <HospitalPanel campaignId={campaignId} status={status} inFight={fight !== undefined} />
             </TabsContent>
@@ -520,6 +528,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                   ) : (
                     <p>Healed {restResult.healed} HP ({restResult.hp_before} → {restResult.hp_before + restResult.healed})</p>
                   )}
+                  {restResult.stasis_over && <p>{stasisOverText(restResult.stasis_over)}</p>}
                   {restResult.exposure && <p className="text-danger">{exposureText(restResult.exposure)}</p>}
                   {restResult.armor_recovered && restResult.armor_recovered.length > 0 && (
                     <p>Armor SP recovered: {formatArmorRecovered(restResult.armor_recovered)}</p>
