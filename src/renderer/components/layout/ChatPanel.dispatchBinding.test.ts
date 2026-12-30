@@ -213,6 +213,15 @@ describe('ChatPanel GM items (#498)', () => {
   });
 });
 
+describe('ChatPanel GM beats (#632)', () => {
+  it('BEAT_ADVANCE moves the chart of the message\'s own session once, and is not shown', async () => {
+    const writes = await run({ mode: 'success', gmText: '[EXAMPLE] Dawn breaks.\n<!--BEAT_ADVANCE\n{"to":2}\nBEAT_ADVANCE-->', browse: false, characters: { [A]: CHAR_A }, storeHolds: A, reloadAfter: true });
+    expect(writes).toEqual([`PATCH /api/sessions/${S_NOW}/beat-chart`]);
+    expect(shown).toContain('Dawn breaks.');
+    expect(shown).not.toContain('BEAT_ADVANCE');
+  });
+});
+
 describe('ChatPanel GM Reputation (#625)', () => {
   it.each([
     [{ field: 'reputation.award', level: 4, deed: '[EXAMPLE] Ran', negative: true }, ['POST /api/game/reputation'], ['reputation.award: Level 4 (negative) [EXAMPLE] Ran', 'Reputation stays 5']],

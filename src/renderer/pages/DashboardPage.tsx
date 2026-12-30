@@ -172,6 +172,7 @@ export function DashboardPage() {
               </Button>
             </div>
           )}
+          <Button size="sm" variant="outline" onClick={() => openWindow('sessionPlanner')}>Session Planner</Button>
           {currentSession && <SnapshotManager />}
         </div>
       )}

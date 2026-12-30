@@ -26,7 +26,7 @@ const HISTORY_CLOSE = '\n</conversation_history>';
 const PROTOCOL_FENCES = [
   'MECHANICS', 'NETRUN_ACTION', 'PLAYER_ROLL', 'ROLL_REQUEST', 'DIVE_LOG', 'LOOT_LOG',
   'NPC_MENTION', 'IP_MOMENT', 'NPC_UPDATE', 'GENERATE_ARCHITECTURE', 'SESSION_OUTCOME', 'SESSION_BEAT',
-  'HUMANITY_LOSS', 'HARVEST', 'NIGHT_MARKET', 'SERVICE', 'SALE', 'FACEDOWN',
+  'BEAT_ADVANCE', 'HUMANITY_LOSS', 'HARVEST', 'NIGHT_MARKET', 'SERVICE', 'SALE', 'FACEDOWN',
 ] as const;
 
 /** JSON for the prompt: nothing in it may look like a tag or a fence. It reads the same as JSON. */
@@ -288,7 +288,8 @@ export class ChatService {
       '<!--SESSION_BEAT\n{"type":"beat_resolved","description":"Escaped MaxTac pursuit via tunnels.","outcome":"success"}\nSESSION_BEAT-->\n' +
       'Emit only when the arc genuinely shifts — not for every message. ' +
       'Check session_beats in [WORLD STATE] to avoid re-emitting beats already logged this session. ' +
-      'This fence is invisible infrastructure — never mention beats or arc tracking to the player.',
+      'This fence is invisible infrastructure — never mention beats or arc tracking to the player. '
+      + 'It does not move the beat_chart: BEAT_ADVANCE does.',
       'When the player signals they want to end the session (e.g. "let\'s wrap up", "end here", "that\'s a good stopping point"), ' +
       'assess the session outcome using session_beats (primary) and session_moments in [WORLD STATE] ' +
       'and emit a SESSION_OUTCOME fence after your closing narrative:\n' +

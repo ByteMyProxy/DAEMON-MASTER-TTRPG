@@ -285,8 +285,12 @@ describe('SessionManager - snapshots', () => {
   it('round-trips beat_chart through save and restore', async () => {
     const session = await sessionManager.startSession(campaignId);
     const chart = JSON.stringify({
-      beats: [{ type: 'hook', subtype: 'ambush', summary: 'Gang hits the crew.', completed: false }],
-      current_index: 0,
+      beats: [
+        { type: 'hook', subtype: 'ambush', summary: 'Gang hits the crew.', completed: true },
+        { type: 'climax', subtype: 'showdown', summary: 'The last fight.', completed: false, kind: 'Final Battle' },
+        { type: 'resolution', subtype: 'aftermath', summary: 'Everybody gets home.', completed: false, kind: 'Happy Ending' },
+      ],
+      current_index: 1,
       session_start_iso: '2026-03-27T00:00:00.000Z',
     });
 
@@ -301,6 +305,11 @@ describe('SessionManager - snapshots', () => {
     rawDb.prepare('UPDATE sessions SET beat_chart = NULL WHERE id = ?').run(session.id);
     const cleared = rawDb.prepare('SELECT beat_chart FROM sessions WHERE id = ?').get(session.id) as { beat_chart: string | null };
     expect(cleared.beat_chart).toBeNull();
+
+    // #632: a file can hold anything; only what a chart may have comes back
+    const file = path.join(TEST_DIR, snapshot.data_path);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('\\"current_index\\":1', '\\"extra\\":\\"[EXAMPLE]\\",\\"current_index\\":1'));
+    expect(fs.readFileSync(file, 'utf8')).toContain('[EXAMPLE]');
 
     // Restore snapshot — beat_chart must be recovered
     await sessionManager.restoreSnapshot(snapshot.id, campaignId);

@@ -564,6 +564,40 @@ describe('Chat API - beat_chart RAG injection', () => {
     expect(calls[1][1]).toBe(2000);
   });
 
+  it('asks for the rules of the beat the session is at, also right after a move (#632)', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    await request(app).put(`/api/sessions/${sessionId}/beat-chart`)
+      .send({ beats: SHORT_CHART, current_index: 0, session_start_iso: new Date().toISOString() }).expect(200);
+    const gmContextSpy = vi.spyOn(ragSearch, 'getGMContext');
+    mockCompleteStream();
+    const beatQuery = async () => {
+      gmContextSpy.mockClear();
+      await request(app).post(`/api/chat/${campaignId}/message`).send({ session_id: sessionId, content: 'What happens next?' });
+      return gmContextSpy.mock.calls[1]?.[0].query;
+    };
+    const step = (to: number) => request(app).patch(`/api/sessions/${sessionId}/beat-chart`).send({ source: 'gm', current_index: to }).expect(200);
+    await step(1);
+    expect(await beatQuery()).toBe('climax final battle mission success failure');
+    await step(2);
+    expect(await beatQuery()).toBe('resolution aftermath consequences beat chart');
+  });
+
+  it('tells the GM nothing of a stored chart that breaks the rules, and cuts long texts (#632)', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    let state = '';
+    vi.spyOn(chatService, 'buildSystemPrompt').mockImplementation(async (_h, _c, _r, worldState) => { state = worldState; return 'prompt'; });
+    mockCompleteStream();
+    const told = async (beats: object[]) => {
+      db.getDatabase().prepare('UPDATE sessions SET beat_chart = ? WHERE id = ?').run(JSON.stringify({ beats, current_index: 0, session_start_iso: '2026-12-30T00:00:00.000Z' }), sessionId);
+      await request(app).post(`/api/chat/${campaignId}/message`).send({ session_id: sessionId, content: 'Hm?' });
+      return (JSON.parse(state) as { beat_chart?: { beats: { summary: string }[] } }).beat_chart;
+    };
+    expect(await told([{ ...SHORT_CHART[0], type: 'constructor' }, ...SHORT_CHART.slice(1)])).toBeUndefined();
+    expect((await told([{ ...SHORT_CHART[0], summary: 'x'.repeat(2000) }, ...SHORT_CHART.slice(1)]))?.beats[0].summary).toHaveLength(500);
+  });
+
   it('calls getGMContext once with full 4000 limit when no beat_chart', async () => {
     const campaignId = await createCampaign();
     const sessionId = await startSession(campaignId);

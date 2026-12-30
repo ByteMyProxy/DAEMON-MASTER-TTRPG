@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { GM_MARKDOWN_COMPONENTS, PLAYER_MARKDOWN_COMPONENTS, gmTransformLinkUri } from '@/lib/markdownComponents';
 import { getEntityCandidates, getWorldCandidates, tokenizeWithWorld } from '@/lib/entityTokenizer';
-import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft, TrendingUp } from 'lucide-react';
+import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft, ListTree, TrendingUp } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useCampaignStore } from '@/state/campaignStore';
@@ -14,6 +14,7 @@ import { useCharacterStore } from '@/state/characterStore';
 import { nightMarketChanged } from '@/lib/nightMarket';
 import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
+import { useBeatChartStore } from '@/state/beatChartStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { useNpcStore } from '@/state/npcStore';
 import { useWorldStore } from '@/state/worldStore';
@@ -39,6 +40,8 @@ import {
   stripSessionOutcomeFence,
   parseAllSessionBeatFences,
   stripSessionBeatFences,
+  parseBeatAdvanceFence,
+  stripBeatAdvanceFences,
   stripOfferFences,
 } from '@/lib/mechanicsDispatcher';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
@@ -219,6 +222,7 @@ function MessageBubble({
   if (!isPlayer) displayText = stripIpMomentFences(displayText);
   if (!isPlayer) displayText = stripSessionOutcomeFence(displayText);
   if (!isPlayer) displayText = stripSessionBeatFences(displayText);
+  if (!isPlayer) displayText = stripBeatAdvanceFences(displayText);
   const humanityEvent = isPlayer || undone ? null : readHumanityLossFence(fullContent);
   const harvest = isPlayer || undone ? null : readHarvestFence(fullContent);
   const marketOffer = isPlayer || undone ? null : readMarketOffer(fullContent);
@@ -539,7 +543,7 @@ function autoCreateMentionedNpc(campaignId: string, mention: NpcMentionFencePayl
   }).catch(() => { /* non-fatal — NPC creation is best-effort */ });
 }
 
-/** NPC_UPDATE, IP_MOMENT, SESSION_BEAT, SESSION_OUTCOME and GENERATE_ARCHITECTURE fences of a committed message. */
+/** NPC_UPDATE, IP_MOMENT, SESSION_BEAT, BEAT_ADVANCE, SESSION_OUTCOME and GENERATE_ARCHITECTURE fences of a committed message. */
 function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
   const currentSession = useSessionStore.getState().currentSession;
   // A4: NPC_UPDATE fence — GM updates existing NPC fields and logs interactions
@@ -639,6 +643,10 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
       }).catch(() => { /* best-effort */ });
     }
   }
+
+  // BEAT_ADVANCE fence (#632) — the story has moved on to the next beat, in the session the message belongs to
+  const nextBeat = parseBeatAdvanceFence(last.content);
+  if (nextBeat !== null) void useBeatChartStore.getState().gmAdvance(campaignId, last.session_id, nextBeat);
 
   // SESSION_OUTCOME fence — GM session outcome suggestion
   const sessionOutcome = parseSessionOutcomeFence(last.content);
@@ -1136,6 +1144,13 @@ export function ChatPanel() {
                     title="Player IP"
                   >
                     <TrendingUp className="w-4.5 h-4.5" />
+                  </button>
+                  <button
+                    onClick={() => useWindowManagerStore.getState().openWindow('sessionPlanner')}
+                    className="p-1 text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
+                    title="Session Planner"
+                  >
+                    <ListTree className="w-4.5 h-4.5" />
                   </button>
                   <button
                     onClick={() => void handleNewChat()}

@@ -25,6 +25,7 @@ import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/da
 import { clearHumanity, copyHumanity } from '../../../shared/rules/cyberpsychosis.js';
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { readFacedowns } from '../../../shared/combat/facedown.js';
+import { readStoredChart } from '../../../shared/rules/beatChart.js';
 import { settleReputation } from '../../../shared/rules/reputation.js';
 import { readLiving } from '../../../shared/rules/living.js';
 import { undated } from '../../../shared/rules/settlement.js';
@@ -193,17 +194,10 @@ function dedupeEquippedArmor(rows: RestoredItem[]): RestoredItem[] {
   return rows;
 }
 
-// Validate and re-serialize beat_chart from untrusted snapshot files before DB write.
-// Ensures valid JSON structure and strips unknown root properties.
+/** The chart of a snapshot, which can hold anything: rebuilt from what a chart may have, or none when it cannot be played (#632). */
 function sanitizeBeatChart(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as Record<string, unknown>).beats)) return null;
-    return JSON.stringify(parsed);
-  } catch {
-    return null;
-  }
+  const chart = readStoredChart(raw);
+  return chart && JSON.stringify(chart);
 }
 
 /** A damaged file is no object; the parser's message can hold a piece of it and is not passed on. */

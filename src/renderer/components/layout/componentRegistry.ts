@@ -25,6 +25,7 @@ import { NetrunningWindow } from '@/components/netrunning/NetrunningWindow'
 import { JournalWindow } from '@/components/journal/JournalWindow'
 import { NpcPage } from '@/pages/NpcPage'
 import { PlayerIpWindow } from '@/components/ip/PlayerIpWindow'
+import { SessionPlannerWindow } from '@/components/session/SessionPlannerWindow'
 
 export type ComponentKey =
   | 'chat'
@@ -52,6 +53,7 @@ export type ComponentKey =
   | 'journal'
   | 'npc'
   | 'playerIp'
+  | 'sessionPlanner'
 
 // Populated by registerComponents() — imported by WindowFrame
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -279,6 +281,14 @@ export function registerComponents() {
       minHeight: 400,
       allowedProps: [],
     },
+    sessionPlanner: {
+      title: 'Session Planner',
+      defaultWidth: 640,
+      defaultHeight: 640,
+      minWidth: 400,
+      minHeight: 400,
+      allowedProps: [],
+    },
   }
 
   // Populate COMPONENT_DEFAULTS (shared object in windowManagerStore)
@@ -312,6 +322,7 @@ export function registerComponents() {
     journal: JournalWindow,
     npc: NpcPage,
     playerIp: PlayerIpWindow,
+    sessionPlanner: SessionPlannerWindow,
   }
 
   for (const [key, component] of Object.entries(pages)) {

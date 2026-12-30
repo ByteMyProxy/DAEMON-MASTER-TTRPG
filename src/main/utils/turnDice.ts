@@ -87,9 +87,9 @@ export const turnDice = (area: string) => (req: Request, _res: Response, next: N
 
 /**
  * These wait for the model: an enemy's Turn checks its Turn again in every write, the generators and the host of a Night Market (#122) write when they have the answer (`underWay`
- * there), and an NPC record is not undone.
+ * there), an NPC record is not undone, and a Beat Chart (#632) is stored in one statement that checks what it replaces.
  */
-const WAITS = /^(?:game encounter ID enemy-turn(?: [a-z]+)?|campaigns ID npcs (?:generate|preview)|(?:netrunning|missions) generate ID|game night-market ID trade)$/;
+const WAITS = /^(?:game encounter ID enemy-turn(?: [a-z]+)?|campaigns ID npcs (?:generate|preview)|(?:netrunning|missions) generate ID|game night-market ID trade|sessions ID beat-chart generate)$/;
 
 /** These ask themselves whether anything is under way: an undo, and saving and restoring a snapshot (#812). */
 const ALONE = /^(?:game encounter ID undo|sessions snapshots(?: ID ID restore)?)$/;

@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
-import { app, db } from '../server.js';
-import { BEAT_CHART_ERRORS } from '../../shared/rules/beatChart.js';
+import { app, campaignManager, db, llmClient, missionService, ragSearch } from '../server.js';
+import { BEAT_CHART_ERRORS, validateBeatChart } from '../../shared/rules/beatChart.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -274,11 +274,165 @@ describe('Beat Chart API - PATCH of a stored chart', () => {
     expect(row(sessionId)).toBe(text);
   });
 
+  it('GET says of a damaged one that it has to be replaced', async () => {
+    const res = await request(app).get(`/api/sessions/${await stored('{"beats":[')}/beat-chart`);
+    expect([res.status, res.body.error]).toEqual([400, BEAT_CHART_ERRORS.STORED]);
+  });
+
+  it('GET gives nothing a chart does not have', async () => {
+    const sessionId = await stored(JSON.stringify({ ...VALID_CHART, extra: '[EXAMPLE]' }));
+    expect((await request(app).get(`/api/sessions/${sessionId}/beat-chart`)).body).toEqual(VALID_CHART);
+  });
+
   it('a wrong request changes nothing', async () => {
     const text = JSON.stringify(VALID_CHART);
     const sessionId = await stored(text);
     expect((await patch(sessionId, { current_index: 1, beat_index: 0 })).body.error).toBe('completed must be a boolean');
     expect(row(sessionId)).toBe(text);
+  });
+});
+
+// ── The GM's step (#632) ───────────────────────────────────────────────────────
+
+describe('Beat Chart API - PATCH of the GM', () => {
+  const start = async (current_index = 0): Promise<string> => {
+    const sessionId = await createSession(await createCampaign());
+    await request(app).put(`/api/sessions/${sessionId}/beat-chart`).send({ ...VALID_CHART, current_index }).expect(200);
+    return sessionId;
+  };
+  const step = (sessionId: string, body: object) => request(app).patch(`/api/sessions/${sessionId}/beat-chart`).send({ source: 'gm', ...body });
+  const read = async (sessionId: string) => (await request(app).get(`/api/sessions/${sessionId}/beat-chart`)).body;
+
+  it('moves one beat forward once; said again it changes nothing', async () => {
+    const sessionId = await start();
+    const first = await step(sessionId, { current_index: 1 });
+    expect([first.status, first.body.current_index, first.body.beats[0].completed]).toEqual([200, 1, true]);
+    const again = await step(sessionId, { current_index: 1 });
+    expect([again.status, again.body.error]).toEqual([409, BEAT_CHART_ERRORS.GM_STEP]);
+    expect(await read(sessionId)).toEqual(first.body);
+  });
+
+  it.each([[0, 2], [0, 3], [1, 0], [1, 1], [3, 4], [0, '1'], [0, undefined]])('from beat %j to %j is refused', async (from, to) => {
+    const sessionId = await start(from);
+    const before = await read(sessionId);
+    const res = await step(sessionId, { current_index: to });
+    expect([res.status, res.body.error]).toEqual([409, BEAT_CHART_ERRORS.GM_STEP]);
+    expect(await read(sessionId)).toEqual(before);
+  });
+
+  it('goes from the Climax to the Resolution', async () => {
+    expect((await step(await start(2), { current_index: 3 })).status).toBe(200);
+  });
+
+  it('may only say where to', async () => {
+    const sessionId = await start();
+    expect((await step(sessionId, { current_index: 1, beat_index: 1, completed: true })).status).toBe(400);
+    expect((await step(sessionId, { current_index: 1, completed: true })).status).toBe(400);
+    expect((await request(app).patch(`/api/sessions/${sessionId}/beat-chart`).send({ source: 'player', current_index: 1 })).status).toBe(400);
+    expect((await read(sessionId)).current_index).toBe(0);
+  });
+
+  it('does not touch a session that has ended', async () => {
+    const sessionId = await start();
+    await request(app).post(`/api/sessions/${sessionId}/end`).send({ end_reason: 'new_chat' }).expect(200);
+    const res = await step(sessionId, { current_index: 1 });
+    expect([res.status, res.body.error]).toEqual([409, BEAT_CHART_ERRORS.ENDED]);
+  });
+});
+
+// ── A chart without a mission (#632) ───────────────────────────────────────────
+
+describe('Beat Chart API - POST /:sessionId/beat-chart/generate', () => {
+  /** An answer of the model with `count` beats that follows the rules. */
+  const answer = (count: number) => JSON.stringify([
+    { type: 'hook', subtype: '[EXAMPLE] start', summary: '[EXAMPLE] hook' },
+    ...Array.from({ length: count - 3 }, (_, i) => ({ type: i % 2 ? 'cliffhanger' : 'development', subtype: `[EXAMPLE] ${i}`, summary: '[EXAMPLE] middle' })),
+    { type: 'climax', kind: 'Final Act', subtype: '[EXAMPLE] end', summary: '[EXAMPLE] climax' },
+    { type: 'resolution', kind: 'Happy Ending', subtype: '[EXAMPLE] after', summary: '[EXAMPLE] resolution' },
+  ]);
+  let asked: { system: string; user: string }[];
+  let reply: () => Promise<string>;
+  let campaignId: string;
+  let sessionId: string;
+  beforeEach(async () => {
+    asked = [];
+    reply = async () => answer(8);
+    vi.spyOn(ragSearch, 'getGMContext').mockResolvedValue('');
+    vi.spyOn(llmClient, 'complete').mockImplementation(async (system, user) => { asked.push({ system, user }); return { text: await reply() } as never; });
+    campaignId = await createCampaign();
+    sessionId = await createSession(campaignId);
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+  const generate = (body: object = {}, id = sessionId) => request(app).post(`/api/sessions/${id}/beat-chart/generate`).send(body);
+  const read = async () => (await request(app).get(`/api/sessions/${sessionId}/beat-chart`)).body;
+
+  it('stores a chart of two beats an hour that follows the rules', async () => {
+    const res = await generate({ hours: 4 });
+    expect([res.status, res.body.beats.length, res.body.current_index]).toEqual([201, 8, 0]);
+    expect(validateBeatChart(res.body.beats)).toEqual({ beats: res.body.beats });
+    expect(await read()).toEqual(res.body);
+    expect(asked[0].system).toContain('Exactly 8 beats');
+  });
+
+  it('tells the model the idea, the character and what is known of the missions under way', async () => {
+    const objective = (description: string, revealed: unknown) => ({ id: randomUUID(), description, status: 'pending', revealed });
+    vi.spyOn(missionService, 'getMissionStatus').mockResolvedValue({
+      active_missions: [{ name: '[EXAMPLE] Chip &amp; Run', type: 'datasteal', objectives: [objective('[EXAMPLE] get the chip', true), objective('[EXAMPLE] the betrayal', false), objective('[EXAMPLE] odd', 'yes')] }],
+      available_gigs: [], completed: [],
+    } as never);
+    vi.spyOn(campaignManager, 'exportCharacter').mockResolvedValue({ name: '[EXAMPLE] Vex', role: 'Solo' } as never);
+    expect((await generate({ idea: '[EXAMPLE] a quiet evening' })).status).toBe(201);
+    const { system, user } = asked[0];
+    for (const part of ['[EXAMPLE] a quiet evening', '[EXAMPLE] Chip & Run', '[EXAMPLE] get the chip', '[EXAMPLE] Vex', 'Solo']) expect(user).toContain(part);
+    expect(user).not.toMatch(/betrayal|odd/);
+    expect(system).not.toContain('quiet evening');
+  });
+
+  it('goes on without them when the campaign cannot be read', async () => {
+    vi.spyOn(missionService, 'getMissionStatus').mockRejectedValue(new Error('[EXAMPLE]'));
+    vi.spyOn(campaignManager, 'exportCharacter').mockRejectedValue(new Error('[EXAMPLE]'));
+    expect((await generate()).status).toBe(201);
+  });
+
+  it.each([
+    [{ hours: 1 }, BEAT_CHART_ERRORS.HOURS], [{ hours: '4' }, BEAT_CHART_ERRORS.HOURS], [{ hours: null }, BEAT_CHART_ERRORS.HOURS],
+    [{ idea: 7 }, BEAT_CHART_ERRORS.IDEA], [{ idea: 'x'.repeat(1001) }, BEAT_CHART_ERRORS.IDEA],
+  ])('%j is refused before the model is asked', async (body, error) => {
+    const res = await generate(body);
+    expect([res.status, res.body.error, asked.length]).toEqual([400, error, 0]);
+  });
+
+  it('refuses an unknown, a badly named and an ended session', async () => {
+    expect((await generate({}, UNKNOWN_UUID)).status).toBe(404);
+    expect((await generate({}, INVALID_UUID)).status).toBe(400);
+    await request(app).post(`/api/sessions/${sessionId}/end`).send({ end_reason: 'new_chat' }).expect(200);
+    const res = await generate();
+    expect([res.status, res.body.error, asked.length]).toEqual([409, BEAT_CHART_ERRORS.ENDED, 0]);
+  });
+
+  it('keeps what the player saved while the model wrote', async () => {
+    reply = async () => { await request(app).put(`/api/sessions/${sessionId}/beat-chart`).send(VALID_CHART).expect(200); return answer(8); };
+    const res = await generate();
+    expect([res.status, res.body.error]).toEqual([409, BEAT_CHART_ERRORS.CHANGED]);
+    expect(await read()).toEqual(VALID_CHART);
+  });
+
+  it('says so when the session ended while the model wrote', async () => {
+    reply = async () => { db.getDatabase().prepare("UPDATE sessions SET ended_at = '2026-12-30' WHERE id = ?").run(sessionId); return answer(8); };
+    const res = await generate();
+    expect([res.status, res.body.error]).toEqual([409, BEAT_CHART_ERRORS.ENDED]);
+  });
+
+  it.each([
+    ['fails', async () => { throw new Error('[EXAMPLE] secret detail'); }, 1],
+    ['breaks the rules twice', async () => answer(5).replace('secret', ''), 2],
+  ])('a model that %s leaves everything as it was', async (_name, says, times) => {
+    reply = says as () => Promise<string>;
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const res = await generate();
+    expect([res.status, res.body.error, asked.length]).toEqual([503, BEAT_CHART_ERRORS.GENERATE, times]);
+    expect(await read()).toBeNull();
+    expect(JSON.stringify(log.mock.calls)).not.toContain('[EXAMPLE]');
   });
 });
 

@@ -27,6 +27,7 @@ import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
 import type { BeatChart, BeatType, WorldState } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
+import { BEAT_LIMITS, readStoredChart } from '../../shared/rules/beatChart.js';
 import { currentLuck } from '../../shared/rules/luck.js';
 import { npcRoleForGM } from '../../shared/data/npcRole.js';
 import { roleAbilityName } from '../../shared/types/character.js';
@@ -305,15 +306,12 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     let beatChart: BeatChart | null = null;
     try {
       const session = await svc.sessionManager.getSession(sessionId);
-      if (session?.beat_chart) {
-        const parsed = JSON.parse(session.beat_chart) as BeatChart;
+      const stored = readStoredChart(session?.beat_chart); // a chart that breaks the rules is no chart (#632)
+      if (stored) {
+        const text = (value: string, max: number) => capCodePoints(stripHtml(value), max);
         beatChart = {
-          ...parsed,
-          beats: parsed.beats.map(b => ({
-            ...b,
-            subtype: stripHtml(b.subtype),
-            summary: stripHtml(b.summary),
-          })),
+          ...stored,
+          beats: stored.beats.map((b) => ({ ...b, subtype: text(b.subtype, BEAT_LIMITS.subtype), summary: text(b.summary, BEAT_LIMITS.summary) })),
         };
       }
     } catch {

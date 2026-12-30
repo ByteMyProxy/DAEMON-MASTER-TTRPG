@@ -5,8 +5,9 @@
  * A beat is half an hour of play. A chart opens with its one Hook and ends with its one Climax and its one Resolution;
  * between them Developments and Cliffhangers take turns, and either may come first. The texts of an error are fixed.
  */
-import type { BeatEntry, BeatType } from '../types/session.js';
-import { asObject, ownValue } from '../utils/rawObject.js';
+import type { BeatChart, BeatEntry, BeatType } from '../types/session.js';
+import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
+import { plainText } from './jobs.js';
 
 export const BEAT_TYPES: readonly BeatType[] = ['hook', 'development', 'cliffhanger', 'climax', 'resolution'];
 
@@ -25,8 +26,11 @@ const BEATS_PER_HOUR = 2;
 export const SESSION_HOURS = { min: 1.5, max: 12 } as const;
 export const MIN_BEATS = SESSION_HOURS.min * BEATS_PER_HOUR;
 export const MAX_BEATS = SESSION_HOURS.max * BEATS_PER_HOUR;
-/** Characters of a beat's texts (ours). */
-export const BEAT_LIMITS = { subtype: 200, summary: 500 } as const;
+/** Characters of a beat's texts (ours). `stored`: a chart from before #631 has longer ones, HTML-encoded. */
+export const BEAT_LIMITS = { subtype: 200, summary: 500, stored: 3000 } as const;
+/** What the player may say a session is about (ours). */
+export const IDEA_MAX = 1000;
+const START_MAX = 30;
 
 export const BEAT_CHART_ERRORS = {
   HOURS: `A session is ${SESSION_HOURS.min} to ${SESSION_HOURS.max} hours long, in steps of half an hour`,
@@ -47,6 +51,10 @@ export const BEAT_CHART_ERRORS = {
   STORED: 'The stored Beat Chart does not follow the rules: replace it with a new one',
   UNREADABLE: 'The answer was not a JSON array of beats',
   GENERATE: 'The Beat Chart could not be generated',
+  IDEA: `What the session is about has at most ${IDEA_MAX} characters`,
+  ENDED: 'This session has ended',
+  CHANGED: 'The Beat Chart was changed meanwhile, so the new one was not saved',
+  GM_STEP: 'The GM moves a Beat Chart one beat forward at a time',
 } as const;
 
 export function isSessionLength(value: unknown): value is number {
@@ -56,7 +64,7 @@ export function isSessionLength(value: unknown): value is number {
 export const beatsFor = (hours: number): number => hours * BEATS_PER_HOUR;
 
 const isText = (value: unknown, max: number, stored: boolean): value is string =>
-  typeof value === 'string' && (stored || (value.trim() !== '' && value.length <= max));
+  typeof value === 'string' && (stored ? value.length <= BEAT_LIMITS.stored : value.trim() !== '' && value.length <= max);
 
 type Checked<T> = T | { error: string };
 
@@ -89,7 +97,7 @@ function orderError(types: readonly BeatType[]): string | null {
 
 /**
  * The beats rebuilt from what they may hold, or the first rule they break. `stored`: a chart that was saved before the
- * kinds came (#631) may lack them and may have texts of any length, since nobody can change those any more.
+ * kinds came (#631) may lack them and may have longer texts (`BEAT_LIMITS.stored`).
  */
 export function validateBeatChart(beats: unknown, { stored = false }: { stored?: boolean } = {}): Checked<{ beats: BeatEntry[] }> {
   if (!Array.isArray(beats) || beats.length < MIN_BEATS || beats.length > MAX_BEATS) return { error: BEAT_CHART_ERRORS.COUNT };
@@ -107,4 +115,36 @@ export function validateBeatChart(beats: unknown, { stored = false }: { stored?:
     if (!kinds.includes(kind as string)) return { error: type === 'climax' ? BEAT_CHART_ERRORS.CLIMAX_KIND : BEAT_CHART_ERRORS.RESOLUTION_KIND };
   }
   return { beats: clean };
+}
+
+export const isIndexOf = (value: unknown, beats: readonly unknown[]): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < beats.length;
+
+export const isChartStart = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= START_MAX && !Number.isNaN(Date.parse(value));
+
+/**
+ * #632: the one reader of a chart that was saved, whoever saved it (a snapshot file is somebody's text): rebuilt from what
+ * a chart may hold, or null when it cannot be played and has to be replaced. The texts of a chart from before the kinds
+ * are HTML-encoded and are decoded here.
+ */
+export function readStoredChart(text: string | null | undefined): BeatChart | null {
+  const source = parseJsonObject(text);
+  const checked = validateBeatChart(ownValue(source, 'beats'), { stored: true });
+  if ('error' in checked) return null;
+  const [current_index, session_start_iso] = [ownValue(source, 'current_index'), ownValue(source, 'session_start_iso')];
+  if (!isIndexOf(current_index, checked.beats) || !isChartStart(session_start_iso)) return null;
+  const encoded = checked.beats.some((beat) => beat.type === 'climax' && beat.kind === undefined);
+  const beats = encoded ? checked.beats.map((beat) => ({ ...beat, subtype: plainText(beat.subtype), summary: plainText(beat.summary) })) : checked.beats;
+  return { beats, current_index, session_start_iso };
+}
+
+/**
+ * The GM moves on: one beat forward, and the one it leaves is done. `to` is the index it goes to, so an answer that comes
+ * twice or late moves nothing, and no beat is skipped. Null when it is anything but the next beat.
+ */
+export function gmStep(chart: BeatChart, to: unknown): BeatChart | null {
+  const from = chart.current_index;
+  if (to !== from + 1 || !isIndexOf(to, chart.beats)) return null;
+  return { ...chart, current_index: to, beats: chart.beats.map((beat, i) => (i === from ? { ...beat, completed: true } : beat)) };
 }

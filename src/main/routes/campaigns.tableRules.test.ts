@@ -91,6 +91,16 @@ describe('every other prompt that writes story text', () => {
     for (const system of systems) expect(system).toContain(tableRules(db, id));
   });
 
+  it('a beat chart without a mission, each time it is asked for', async () => {
+    const id = await campaign(LIMITS);
+    const sessionId = (await request(app).post('/api/sessions/start').send({ campaign_id: id })).body.id as string;
+    vi.spyOn(ragSearch, 'getGMContext').mockResolvedValue('');
+    const systems = listen();
+    expect((await request(app).post(`/api/sessions/${sessionId}/beat-chart/generate`).send({ campaign_id: randomUUID() })).status).toBe(503);
+    expect(systems).toHaveLength(2);
+    for (const system of systems) expect(system.endsWith(tableRules(db, id))).toBe(true);
+  });
+
   it('a NET Architecture', async () => {
     const id = await campaign(LIMITS);
     const systems = listen();

@@ -1,6 +1,6 @@
 // #631 (Core PDF p.396-408): the rules of a Beat Chart. Expected values come from the book; the texts are invented [EXAMPLE] data.
 import { describe, it, expect } from 'vitest';
-import { BEAT_CHART_ERRORS, BEAT_LIMITS, CLIMAX_KINDS, MAX_BEATS, RESOLUTION_KINDS, beatsFor, isSessionLength, validateBeatChart } from './beatChart.js';
+import { BEAT_CHART_ERRORS, BEAT_LIMITS, CLIMAX_KINDS, MAX_BEATS, RESOLUTION_KINDS, beatsFor, gmStep, isSessionLength, readStoredChart, validateBeatChart } from './beatChart.js';
 
 type Raw = Record<string, unknown>;
 const beat = (type: string, extra: Raw = {}): Raw => ({ type, subtype: '[EXAMPLE]', summary: '[EXAMPLE] Something happens.', completed: false, ...extra });
@@ -89,13 +89,52 @@ describe('a chart that breaks one', () => {
 
 describe('a chart that is already stored', () => {
   const stored = { stored: true } as const;
-  it('may lack the kinds and have texts of any length', () => {
+  it('may lack the kinds and have longer texts, up to a limit', () => {
     const beats = [beat('hook', { summary: 'x'.repeat(BEAT_LIMITS.summary + 1) }), beat('climax', { subtype: '' }), beat('resolution')];
     expect(errorOf(beats, stored)).toBeNull();
     expect(errorOf(beats)).not.toBeNull();
+    expect(errorOf([beat('hook', { summary: 'x'.repeat(BEAT_LIMITS.stored + 1) }), X(), R()], stored)).toBe(BEAT_CHART_ERRORS.SUMMARY);
   });
   it('has to keep the order, and no unknown kind', () => {
     expect(errorOf([H(), D(), D(), X(), R()], stored)).toBe(BEAT_CHART_ERRORS.ALTERNATE);
     expect(errorOf([H(), X('[EXAMPLE]'), R()], stored)).toBe(BEAT_CHART_ERRORS.CLIMAX_KIND);
+  });
+});
+
+describe('readStoredChart', () => {
+  const chart = { beats: [H(), D(), X(), R()], current_index: 1, session_start_iso: '2026-12-30T00:00:00.000Z' };
+  const read = (change: object = {}) => readStoredChart(JSON.stringify({ ...chart, ...change }));
+
+  it('gives the chart rebuilt from what it may hold', () => {
+    expect(read()).toEqual(chart);
+    expect(read({ extra: '[EXAMPLE]', beats: [{ ...H(), extra: 1 }, D(), X(), R()] })).toEqual(chart);
+  });
+  it.each([
+    ['nothing', null], ['no JSON', '{"beats":['], ['a list', '[]'], ['no beats', '{}'],
+    ['an index past the end', JSON.stringify({ ...chart, current_index: 4 })],
+    ['an index that is no whole number', JSON.stringify({ ...chart, current_index: 0.5 })],
+    ['a start that is no date', JSON.stringify({ ...chart, session_start_iso: '[EXAMPLE]' })],
+    ['a start that is too long', JSON.stringify({ ...chart, session_start_iso: `2026-12-30T00:00:00.000Z${' '.repeat(20)}` })],
+    ['a broken order', JSON.stringify({ ...chart, beats: [H(), D(), D(), X(), R()] })],
+  ])('%s is no chart', (_name, text) => expect(readStoredChart(text)).toBeNull());
+
+  it('decodes the texts of a chart from before the kinds, and leaves a newer one alone', () => {
+    const beats = (climax: object) => [beat('hook', { subtype: 'A &amp; B', summary: '&lt;run&gt;' }), climax, R()];
+    expect(read({ beats: beats(beat('climax')) })?.beats[0]).toMatchObject({ subtype: 'A & B', summary: '<run>' });
+    expect(read({ beats: beats(X()) })?.beats[0]).toMatchObject({ subtype: 'A &amp; B', summary: '&lt;run&gt;' });
+  });
+});
+
+describe('gmStep: the GM moves one beat forward', () => {
+  const at = (current_index: number) => ({ beats: [H(), D(), X(), R()], current_index, session_start_iso: '2026-12-30T00:00:00.000Z' });
+  it('to the next beat, and the one it leaves is done', () => {
+    const before = at(0);
+    const after = gmStep(before, 1);
+    expect([after?.current_index, after?.beats.map((b) => b.completed)]).toEqual([1, [true, false, false, false]]);
+    expect(before).toEqual(at(0)); // the chart it was given stays as it was
+    expect(gmStep(at(2), 3)?.current_index).toBe(3); // from the Climax to the Resolution
+  });
+  it.each([[0, 2], [0, 3], [0, 0], [1, 0], [3, 4], [0, '1'], [0, null], [0, NaN]])('from %j to %j is refused', (from, to) => {
+    expect(gmStep(at(from), to)).toBeNull();
   });
 });

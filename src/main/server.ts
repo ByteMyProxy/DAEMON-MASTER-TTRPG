@@ -720,6 +720,7 @@ app.post('/api/campaigns', writeRateLimit);
 app.patch('/api/campaigns/:id', writeRateLimit);
 app.delete('/api/campaigns/:id', writeRateLimit);
 app.post('/api/campaigns/:id/activate', writeRateLimit);
+app.post('/api/sessions/*/beat-chart/generate', llmRateLimit); // #632: asks the model
 app.post('/api/sessions/*', writeRateLimit);
 app.put('/api/sessions/*', writeRateLimit);
 app.patch('/api/sessions/*', writeRateLimit);

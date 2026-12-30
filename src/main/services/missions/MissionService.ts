@@ -29,7 +29,7 @@ import type {
 } from '../../../shared/types/mission.js';
 import type { RenderingContext, RenderedInfo } from '../../../shared/types/rendering.js';
 import { getDataDir } from '../../utils/dataDir.js';
-import { generateBeatChart, readStoredBeatChart, storeGeneratedChart } from './beatChartGenerator.js';
+import { generateSessionChart } from './beatChartGenerator.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -316,11 +316,10 @@ ${table}`;
     // Beat chart generation — non-fatal, runs after mission is saved to world-state
     if (sessionId) {
       try {
-        const before = readStoredBeatChart(this.db, sessionId);
         // The texts of a mission are stored HTML-encoded
         const story = plainText(`Mission: ${mission.name} (${mission.type})\nObjectives: ${mission.objectives.map((o) => o.description).join('; ')}`);
-        const chart = await generateBeatChart({ db: this.db, llm: this.llmClient, rag: this.ragSearch }, campaignId, sessionLengthHours, story);
-        if (storeGeneratedChart(this.db, { campaignId, sessionId, before, chart })) mission = { ...mission, beat_chart_generated: true };
+        const chart = await generateSessionChart({ db: this.db, llm: this.llmClient, rag: this.ragSearch }, { campaignId, sessionId, hours: sessionLengthHours, story });
+        if (chart) mission = { ...mission, beat_chart_generated: true };
       } catch (err) {
         console.warn('Beat chart generation failed (non-fatal):', err instanceof Error ? err.message : 'Unknown error');
       }

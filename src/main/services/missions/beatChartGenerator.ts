@@ -6,6 +6,8 @@ import type { DatabaseService } from '../database/sqlite.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import type { RAGSearchService } from '../rag/RAGSearchService.js';
 import type { BeatChart, BeatEntry } from '../../../shared/types/session.js';
+import type { Mission } from '../../../shared/types/mission.js';
+import { plainText } from '../../../shared/rules/jobs.js';
 import { BEAT_CHART_ERRORS, BEAT_TYPES, CLIMAX_KINDS, RESOLUTION_KINDS, beatsFor, validateBeatChart } from '../../../shared/rules/beatChart.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { asObject, ownValue } from '../../../shared/utils/rawObject.js';
@@ -92,18 +94,54 @@ export async function generateBeatChart({ db, llm, rag }: BeatChartDeps, campaig
   throw new Error(BEAT_CHART_ERRORS.GENERATE);
 }
 
-/** The chart of a session as it is stored; read it ahead of the first question to the model. */
-export function readStoredBeatChart(db: DatabaseService, sessionId: string): string | null {
+/** The chart of a session as it is stored. */
+function storedText(db: DatabaseService, sessionId: string): string | null {
   const row = db.getDatabase().prepare('SELECT beat_chart FROM sessions WHERE id = ?').get(sessionId) as { beat_chart: string | null } | undefined;
   return row?.beat_chart ?? null;
 }
 
 /** Stores the chart, unless the session has ended or its chart was changed while the model wrote. */
-export function storeGeneratedChart(
+function storeGeneratedChart(
   db: DatabaseService,
   { campaignId, sessionId, before, chart }: { campaignId: string; sessionId: string; before: string | null; chart: BeatChart }
 ): boolean {
   return db.getDatabase()
     .prepare('UPDATE sessions SET beat_chart = ? WHERE id = ? AND campaign_id = ? AND ended_at IS NULL AND beat_chart IS ?')
     .run(JSON.stringify(chart), sessionId, campaignId, before).changes === 1;
+}
+
+/** Asks for a chart and stores it for the session. Null when the session has ended or its chart was changed while the model wrote. */
+export async function generateSessionChart(
+  deps: BeatChartDeps,
+  { campaignId, sessionId, hours, story }: { campaignId: string; sessionId: string; hours: number; story: string }
+): Promise<BeatChart | null> {
+  const before = storedText(deps.db, sessionId);
+  const chart = await generateBeatChart(deps, campaignId, hours, story);
+  return storeGeneratedChart(deps.db, { campaignId, sessionId, before, chart }) ? chart : null;
+}
+
+/** How much of the campaign a chart without a mission is told about (ours). */
+const STORY_MAX = { missions: 3, objectives: 5, text: 300, name: 100 } as const;
+
+/**
+ * What a session is about when no mission is being written for it (#632): the player's idea, the missions under way and who
+ * is played. The player reads the chart, so an objective that is not revealed yet stays out.
+ */
+export function sessionStory({ idea, missions, character }: {
+  idea: string;
+  missions: readonly Pick<Mission, 'name' | 'type' | 'objectives'>[];
+  character: { name?: unknown; role?: unknown } | null;
+}): string {
+  const line = (value: unknown, max: number) => String(cleanText(typeof value === 'string' ? value : '', max));
+  // The texts of a mission are stored HTML-encoded
+  const decoded = (value: unknown, max: number) => line(typeof value === 'string' ? plainText(value) : '', max);
+  const lines: string[] = [];
+  if (idea.trim()) lines.push(`What the player wants of this session: ${line(idea, idea.length)}`);
+  const [name, role] = [line(character?.name, STORY_MAX.name), line(character?.role, STORY_MAX.name)];
+  if (name) lines.push(`The player's character: ${name}${role ? ` (${role})` : ''}`);
+  for (const mission of missions.slice(0, STORY_MAX.missions)) {
+    const known = (mission.objectives ?? []).filter((o) => o.revealed === true).slice(0, STORY_MAX.objectives).map((o) => decoded(o.description, STORY_MAX.text));
+    lines.push(`Mission under way: ${decoded(mission.name, STORY_MAX.name)} (${line(mission.type, STORY_MAX.name)})${known.length > 0 ? `. Objectives: ${known.join('; ')}` : ''}`);
+  }
+  return lines.length > 0 ? lines.join('\n') : 'Nothing is planned yet: start something new.';
 }

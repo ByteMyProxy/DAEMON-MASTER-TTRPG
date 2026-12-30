@@ -1,3 +1,4 @@
+import { MAX_BEATS } from '@shared/rules/beatChart';
 import { withoutFacedownCalls } from '@shared/combat/facedown';
 import { withoutSaleOffers } from '@shared/rules/selling';
 import { readNpcRole } from '@shared/data/npcRole';
@@ -10,6 +11,7 @@ import { withoutHumanityLossFences } from '@shared/rules/trauma';
 import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock, IpMomentFencePayload } from '@shared/types/chat';
 import { NET_RATINGS, type NetRating } from '@shared/types/netrun';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES, sanitizeGmModifiers, sumModifiers } from '@shared/dice/modifiers';
+import { fenceBodies, withoutFences } from '@shared/utils/chatFence';
 import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 import type { RollModifier } from '@shared/dice/modifiers';
 import { playerWinsOpposed, readGmOpposed, readOpposedBlock } from '@shared/dice/opposed';
@@ -105,10 +107,10 @@ export const mechanicsDispatcher = {
 
   /** Parse a mechanics fence from LLM response text. Returns null if not present or malformed. */
   parseFence: (text: string): MechanicsBlock | null => {
-    const match = text.match(/<!--MECHANICS[\s\n]+([\s\S]*?)[\s\n]+MECHANICS-->/);
-    if (!match?.[1]) return null;
+    const [body] = fenceBodies(text, 'MECHANICS');
+    if (body === undefined) return null;
     try {
-      return JSON.parse(match[1]) as MechanicsBlock;
+      return JSON.parse(body) as MechanicsBlock;
     } catch {
       return null;
     }
@@ -116,11 +118,9 @@ export const mechanicsDispatcher = {
 
   /** Strip the mechanics fence from display text. */
   stripFence: (text: string): string =>
-    text.replace(/<!--MECHANICS[\s\n]+[\s\S]*?[\s\n]+MECHANICS-->/g, '').trim(),
+    withoutFences(text, 'MECHANICS'),
 };
 
-const PLAYER_ROLL_RE = /<!--PLAYER_ROLL[\s\n]+([\s\S]*?)[\s\n]+PLAYER_ROLL-->/;
-const ROLL_REQUEST_RE = /<!--ROLL_REQUEST[\s\n]+([\s\S]*?)[\s\n]+ROLL_REQUEST-->/;
 
 /**
  * #468: a PLAYER_ROLL fence's `modifiers` go through sanitizeGmModifiers term by term (value, label), then each kept
@@ -159,10 +159,10 @@ const PLAYER_ROLL_PLAIN_FIELDS = [
 ];
 
 export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
-  const m = text.match(PLAYER_ROLL_RE);
-  if (!m) return null;
+  const [body] = fenceBodies(text, 'PLAYER_ROLL');
+  if (body === undefined) return null;
   try {
-    const parsed = JSON.parse(m[1]);
+    const parsed = JSON.parse(body);
     if (hasDangerousKeys(parsed)) return null;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
     // The card shows these as they are: an object there would break the whole window
@@ -192,7 +192,7 @@ export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
 }
 
 export function stripPlayerRollFence(text: string): string {
-  return text.replace(PLAYER_ROLL_RE, '').trim();
+  return withoutFences(text, 'PLAYER_ROLL');
 }
 
 const ROLL_REQUEST_LABEL_MAX = 100;
@@ -218,10 +218,10 @@ function normaliseRollRequestDice(raw: unknown): string {
  * (#493) through readGmOpposed; it goes before `dv` (planRollNow).
  */
 export function parseRollRequestFence(text: string): RollRequestBlock | null {
-  const m = text.match(ROLL_REQUEST_RE);
-  if (!m) return null;
+  const [body] = fenceBodies(text, 'ROLL_REQUEST');
+  if (body === undefined) return null;
   try {
-    const parsed: unknown = JSON.parse(m[1]);
+    const parsed: unknown = JSON.parse(body);
     if (hasDangerousKeys(parsed)) return null;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
     const p = parsed as Record<string, unknown>;
@@ -255,19 +255,18 @@ export function parseRollRequestFence(text: string): RollRequestBlock | null {
 }
 
 export function stripRollRequestFence(text: string): string {
-  return text.replace(ROLL_REQUEST_RE, '').trim();
+  return withoutFences(text, 'ROLL_REQUEST');
 }
 
-const NETRUN_ACTION_RE = /<!--NETRUN_ACTION[\s\n]+([\s\S]*?)[\s\n]+NETRUN_ACTION-->/;
 /** Every action of a NETRUN_ACTION fence: the one list, for the parser and for `dispatchNetrunAction`. */
 export const NETRUN_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability', 'password_known', 'virus_offer', 'virus_removed', 'operate_node', 'netrunner_enters', 'netrunner_leaves', 'defense_state'] as const;
 export type NetrunActionType = typeof NETRUN_ACTIONS[number];
 
 export function parseNetrunActionFence(text: string): { action: string; payload: Record<string, unknown> } | null {
-  const m = text.match(NETRUN_ACTION_RE);
-  if (!m) return null;
+  const [body] = fenceBodies(text, 'NETRUN_ACTION');
+  if (body === undefined) return null;
   try {
-    const parsed = JSON.parse(m[1]);
+    const parsed = JSON.parse(body);
     if (hasDangerousKeys(parsed)) return null;
     if (typeof parsed.action !== 'string') return null;
     if (!NETRUN_ACTIONS.includes(parsed.action as NetrunActionType)) return null;
@@ -278,12 +277,9 @@ export function parseNetrunActionFence(text: string): { action: string; payload:
 /** Parse ALL NETRUN_ACTION fences from a GM response — for batched multi-action turns. */
 export function parseAllNetrunActionFences(text: string): Array<{ action: string; payload: Record<string, unknown> }> {
   const results: Array<{ action: string; payload: Record<string, unknown> }> = [];
-  const re = /<!--NETRUN_ACTION[\s\n]+([\s\S]*?)[\s\n]+NETRUN_ACTION-->/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (!m[1]) continue;
+  for (const body of fenceBodies(text, 'NETRUN_ACTION')) {
     try {
-      const parsed = JSON.parse(m[1]);
+      const parsed = JSON.parse(body);
       if (hasDangerousKeys(parsed)) continue;
       if (typeof parsed.action !== 'string') continue;
       if (!NETRUN_ACTIONS.includes(parsed.action as NetrunActionType)) continue;
@@ -294,7 +290,7 @@ export function parseAllNetrunActionFences(text: string): Array<{ action: string
 }
 
 export function stripNetrunActionFence(text: string): string {
-  return text.replace(/<!--NETRUN_ACTION[\s\n]+([\s\S]*?)[\s\n]+NETRUN_ACTION-->/g, '').trim();
+  return withoutFences(text, 'NETRUN_ACTION');
 }
 
 export interface DiveLogFencePayload {
@@ -308,12 +304,9 @@ export interface DiveLogFencePayload {
 
 export function parseAllDiveLogFences(text: string): DiveLogFencePayload[] {
   const results: DiveLogFencePayload[] = [];
-  const re = /<!--DIVE_LOG[\s\n]+([\s\S]*?)[\s\n]+DIVE_LOG-->/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (!m[1]) continue;
+  for (const body of fenceBodies(text, 'DIVE_LOG')) {
     try {
-      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      const parsed = JSON.parse(body) as Record<string, unknown>;
       if (hasDangerousKeys(parsed)) continue;
       if (typeof parsed['type'] !== 'string') continue;
       results.push(parsed as unknown as DiveLogFencePayload);
@@ -323,7 +316,7 @@ export function parseAllDiveLogFences(text: string): DiveLogFencePayload[] {
 }
 
 export function stripDiveLogFence(text: string): string {
-  return text.replace(/<!--DIVE_LOG[\s\n]+([\s\S]*?)[\s\n]+DIVE_LOG-->/g, '').trim();
+  return withoutFences(text, 'DIVE_LOG');
 }
 
 export interface LootLogFencePayload {
@@ -338,12 +331,9 @@ export interface LootLogFencePayload {
 
 export function parseAllLootLogFences(text: string): LootLogFencePayload[] {
   const results: LootLogFencePayload[] = [];
-  const re = /<!--LOOT_LOG\s+([\s\S]*?)\s+LOOT_LOG-->/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (!m[1]) continue;
+  for (const body of fenceBodies(text, 'LOOT_LOG')) {
     try {
-      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      const parsed = JSON.parse(body) as Record<string, unknown>;
       if (hasDangerousKeys(parsed)) continue;
       if (typeof parsed['type'] !== 'string') continue;
       if (typeof parsed['target'] !== 'string') continue;
@@ -354,7 +344,7 @@ export function parseAllLootLogFences(text: string): LootLogFencePayload[] {
 }
 
 export function stripLootLogFence(text: string): string {
-  return text.replace(/<!--LOOT_LOG\s+[\s\S]*?\s+LOOT_LOG-->/g, '').trim();
+  return withoutFences(text, 'LOOT_LOG');
 }
 
 export interface NpcMentionFencePayload {
@@ -380,12 +370,9 @@ function npcRoleOf(role: unknown, rank: unknown): Pick<NpcMentionFencePayload, '
 
 export function parseAllNpcMentionFences(text: string): NpcMentionFencePayload[] {
   const results: NpcMentionFencePayload[] = [];
-  const re = /<!--NPC_MENTION\s+([\s\S]*?)\s+NPC_MENTION-->/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (!m[1]) continue;
+  for (const body of fenceBodies(text, 'NPC_MENTION')) {
     try {
-      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      const parsed = JSON.parse(body) as Record<string, unknown>;
       if (hasDangerousKeys(parsed)) continue;
       if (Object.keys(parsed).some((k) => !ALLOWED_MENTION_KEYS.has(k))) continue;
       if (typeof parsed['name'] !== 'string' || !parsed['name'].trim()) continue;
@@ -398,7 +385,7 @@ export function parseAllNpcMentionFences(text: string): NpcMentionFencePayload[]
 }
 
 export function stripNpcMentionFence(text: string): string {
-  return text.replace(/<!--NPC_MENTION\s+[\s\S]*?\s+NPC_MENTION-->/g, '').trim();
+  return withoutFences(text, 'NPC_MENTION');
 }
 
 // ── NPC_UPDATE fence ───────────────────────────────────────────────────────
@@ -429,12 +416,9 @@ const VALID_UPDATE_RELATIONSHIPS = new Set(['friendly', 'neutral', 'hostile', 'a
 
 export function parseAllNpcUpdateFences(text: string): NpcUpdateFencePayload[] {
   const results: NpcUpdateFencePayload[] = [];
-  const re = /<!--NPC_UPDATE\s+([\s\S]*?)\s+NPC_UPDATE-->/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (!m[1]) continue;
+  for (const body of fenceBodies(text, 'NPC_UPDATE')) {
     try {
-      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      const parsed = JSON.parse(body) as Record<string, unknown>;
       if (hasDangerousKeys(parsed)) continue;
       if (Object.keys(parsed).some((k) => !ALLOWED_UPDATE_KEYS.has(k))) continue;
       if (typeof parsed['name'] !== 'string' || !parsed['name'].trim()) continue;
@@ -513,7 +497,7 @@ export function parseAllNpcUpdateFences(text: string): NpcUpdateFencePayload[] {
 }
 
 export function stripNpcUpdateFence(text: string): string {
-  return text.replace(/<!--NPC_UPDATE\s+[\s\S]*?\s+NPC_UPDATE-->/g, '').trim();
+  return withoutFences(text, 'NPC_UPDATE');
 }
 
 // --- GENERATE_ARCHITECTURE fence ---
@@ -549,12 +533,10 @@ export function parseAllGenerateArchitectureFences(
   text: string,
 ): GenerateArchitectureFencePayload[] {
   const results: GenerateArchitectureFencePayload[] = [];
-  const re = /<!--GENERATE_ARCHITECTURE\s+([\s\S]*?)\s+GENERATE_ARCHITECTURE-->/g;
-  let m: RegExpExecArray | null;
-  while (results.length < MAX_ARCHITECTURES_PER_MESSAGE && (m = re.exec(text)) !== null) {
-    if (!m[1]) continue;
+  for (const body of fenceBodies(text, 'GENERATE_ARCHITECTURE')) {
+    if (results.length >= MAX_ARCHITECTURES_PER_MESSAGE) break;
     try {
-      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      const parsed = JSON.parse(body) as Record<string, unknown>;
       if (hasDangerousKeys(parsed)) continue;
       // Accept canonical fields or common GM aliases (node_name, security_tier).
       // Only canonical fields are forwarded to generateArchitecture(); extra keys are ignored.
@@ -623,9 +605,7 @@ export function parseAllGenerateArchitectureFences(
 }
 
 export function stripGenerateArchitectureFence(text: string): string {
-  return text
-    .replace(/<!--GENERATE_ARCHITECTURE\s+[\s\S]*?\s+GENERATE_ARCHITECTURE-->/g, '')
-    .trim();
+  return withoutFences(text, 'GENERATE_ARCHITECTURE');
 }
 
 /** The fences a button of the player answers: what the GM's text offers is shown there, never as text. */
@@ -638,12 +618,9 @@ const ALLOWED_IP_MOMENT_KEYS = new Set(['playstyle', 'tier', 'note']);
 
 export function parseAllIpMomentFences(text: string): IpMomentFencePayload[] {
   const results: IpMomentFencePayload[] = [];
-  const re = /<!--IP_MOMENT\s+([\s\S]*?)\s+IP_MOMENT-->/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (!m[1]) continue;
+  for (const body of fenceBodies(text, 'IP_MOMENT')) {
     try {
-      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      const parsed = JSON.parse(body) as Record<string, unknown>;
 
       // Security: reject objects with dangerous prototype keys
       if (hasDangerousKeys(parsed)) continue;
@@ -669,7 +646,7 @@ export function parseAllIpMomentFences(text: string): IpMomentFencePayload[] {
 }
 
 export function stripIpMomentFences(text: string): string {
-  return text.replace(/<!--IP_MOMENT\s+[\s\S]*?\s+IP_MOMENT-->/g, '').trim();
+  return withoutFences(text, 'IP_MOMENT');
 }
 
 // -- SESSION_BEAT fence -----------------------------------------------------
@@ -686,12 +663,9 @@ const ALLOWED_BEAT_KEYS = new Set(['type', 'description', 'outcome']);
 
 export function parseAllSessionBeatFences(text: string): SessionBeatFencePayload[] {
   const results: SessionBeatFencePayload[] = [];
-  const re = /<!--SESSION_BEAT\s+([\s\S]*?)\s+SESSION_BEAT-->/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (!m[1]) continue;
+  for (const body of fenceBodies(text, 'SESSION_BEAT')) {
     try {
-      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      const parsed = JSON.parse(body) as Record<string, unknown>;
       if (hasDangerousKeys(parsed)) continue;
       if (Object.keys(parsed).some(k => !ALLOWED_BEAT_KEYS.has(k))) continue;
       if (!VALID_BEAT_TYPES.has(parsed.type as string)) continue;
@@ -709,7 +683,27 @@ export function parseAllSessionBeatFences(text: string): SessionBeatFencePayload
 }
 
 export function stripSessionBeatFences(text: string): string {
-  return text.replace(/<!--SESSION_BEAT\s+[\s\S]*?\s+SESSION_BEAT-->/g, '').trim();
+  return withoutFences(text, 'SESSION_BEAT');
+}
+
+// -- BEAT_ADVANCE fence -----------------------------------------------------
+
+/** #632: the beat of the Beat Chart the GM goes on to, from the first fence of a message; the server checks the step. Null: none, or a wrong one. */
+export function parseBeatAdvanceFence(text: string): number | null {
+  const [body] = fenceBodies(text, 'BEAT_ADVANCE');
+  if (body === undefined) return null;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (typeof parsed !== 'object' || parsed === null || Object.keys(parsed).join() !== 'to') return null;
+    const { to } = parsed as { to: unknown };
+    return typeof to === 'number' && Number.isInteger(to) && to >= 1 && to < MAX_BEATS ? to : null;
+  } catch {
+    return null;
+  }
+}
+
+export function stripBeatAdvanceFences(text: string): string {
+  return withoutFences(text, 'BEAT_ADVANCE');
 }
 
 // -- SESSION_OUTCOME fence --------------------------------------------------
@@ -720,10 +714,10 @@ export interface SessionOutcomePayload {
 }
 
 export function parseSessionOutcomeFence(text: string): SessionOutcomePayload | null {
-  const match = /<!--SESSION_OUTCOME\s*([\s\S]*?)\s*SESSION_OUTCOME-->/.exec(text);
-  if (!match) return null;
+  const [body] = fenceBodies(text, 'SESSION_OUTCOME');
+  if (body === undefined) return null;
   try {
-    const parsed = JSON.parse(match[1]) as Record<string, unknown>;
+    const parsed = JSON.parse(body) as Record<string, unknown>;
     if (!isIpStep(parsed.tier)) return null;
     if (typeof parsed.rationale !== 'string' || !parsed.rationale.trim()) return null;
     return {
@@ -736,5 +730,5 @@ export function parseSessionOutcomeFence(text: string): SessionOutcomePayload | 
 }
 
 export function stripSessionOutcomeFence(text: string): string {
-  return text.replace(/<!--SESSION_OUTCOME[\s\S]*?SESSION_OUTCOME-->/g, '').trim();
+  return withoutFences(text, 'SESSION_OUTCOME');
 }
