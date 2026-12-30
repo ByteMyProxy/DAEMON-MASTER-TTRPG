@@ -12,6 +12,7 @@ import { INJURY_ERRORS } from '../../shared/combat/injuredParts.js';
 import { CRITICAL_BONUS_DAMAGE } from '../../shared/combat/rules.js';
 import type { AttackRequest } from '../services/combat/CombatService.js';
 import type { CombatStatus, EncounterView } from '../../shared/types/combat.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 const gun = (name: string, more: object = {}) => ({
   name, type: 'ranged', damage: '2d6', rof: 1, cost: 50, skill: 'Shoulder Arms', hands: 1, availability: 'costly', description: '[EXAMPLE] invented.', ...more,
@@ -361,7 +362,9 @@ it('a Treatment goes to the side that was named', async () => {
   const s = await scene();
   await s.mine(at('Broken Arm', 'left'), at('Broken Arm', 'right'));
   vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((buf) => { (buf as Uint8Array).fill(4); return buf; });
-  const treat = (more: object) => post('/api/game/treat-injury', { campaign_id: s.id, injury_name: 'Broken Arm', body_part: 'body', kind: 'treatment', skill: 'First Aid', skill_level: 6, actor_tech: 6, ...more });
+  ok(await post(`/api/game/encounter/${s.id}/end`));
+  const treater_id = helperNpc(db, s.id);
+  const treat = (more: object) => post('/api/game/treat-injury', { campaign_id: s.id, injury_name: 'Broken Arm', body_part: 'body', kind: 'treatment', skill: 'First Aid', skill_level: 6, treater_id, actor_tech: 6, ...more });
   expect(await said(treat({ side: 'both' }))).toEqual([400, INJURY_ERRORS.SIDE]);
   expect(ok(await treat({ side: 'right' })).body).toMatchObject({ success: true, injury: { side: 'right', treated: true } });
   expect((await s.status()).critical_injuries.map((i) => [i.side, i.treated])).toEqual([['left', false], ['right', true]]);

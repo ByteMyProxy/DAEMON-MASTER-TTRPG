@@ -122,7 +122,6 @@ import {
   hasEnhancedAntibodies,
   woundActionPenalty,
   initiativeRef,
-  HEAL_SKILLS,
   CRITICAL_BONUS_DAMAGE,
   ROUNDS_PER_MINUTE,
   STABILIZE_SKILLS,
@@ -130,7 +129,7 @@ import {
   npcWeaponKind,
   usesRange,
 } from '../../../shared/combat/rules.js';
-import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
+import type { AttackKind, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import { MAGAZINE_ERRORS, ammoName, isShell } from '../../../shared/data/magazine.js';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, type AreaMode } from '../../../shared/combat/fireModes.js';
 import { blastView, coverLeft, type Blast, type WaitingBlast } from '../../../shared/combat/blast.js';
@@ -139,6 +138,7 @@ import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, grabHurtHand, handsFree, isUnarmed, namedHurtHand, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
+import { CARE_DONE_MAX, CARE_ERRORS, CARE_SKILLS, CARE_TIME, careForGM, careOptions, knowsSkill, treaterNumbers, type CareDone, type CareSkill, careName, isInFight } from '../../../shared/combat/care.js';
 import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../../../shared/combat/dying.js';
 import { cannotDodge, headMultiplier, hurtByMoving, isSense, readInjuryEffects, stoppedByMoving, type Involves } from '../../../shared/combat/injuryEffects.js';
 import { INJURY_ERRORS, injurySide, injuryTitle, openSides, whatFalls, type Held, type InjurySide } from '../../../shared/combat/injuredParts.js';
@@ -146,7 +146,7 @@ import { canSuffer, isSuffered, withInjuries } from '../../../shared/combat/inju
 import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
-import { REPLACEMENT_ERRORS, SHORTED_ERRORS, lostPartFoundation, lostPartHasSide, readReplacement, settledShorted } from '../../../shared/data/cyberwareCondition.js';
+import { REPLACEMENT_ERRORS, SHORTED_ERRORS, injuredCyberware, lostPartFoundation, lostPartHasSide, readReplacement, settledShorted, type InjuredCyberware } from '../../../shared/data/cyberwareCondition.js';
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
 import { mirrorHumanity, mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
@@ -797,9 +797,9 @@ export class CombatService {
     return piece === 'Cyberarm' ? hasCyberarm(state.character) : hasEnhancedAntibodies(state.character);
   }
 
-  /** #650: the TECH of an action: another person's as given, else the character's own; missing -> 409. */
-  private actionTech(state: WorldState, actorTech: number | undefined): number {
-    const tech = actorTech ?? this.playerStat(state, 'TECH');
+  /** #650: the character's own TECH for an action; missing -> 409. */
+  private actionTech(state: WorldState): number {
+    const tech = this.playerStat(state, 'TECH');
     if (tech === null) throw new ConflictError(ACTION_STAT_ERRORS.TECH_MISSING);
     return tech;
   }
@@ -1656,6 +1656,7 @@ export class CombatService {
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
     return {
       therapy: therapyForGM(state.therapy_done, since),
+      treatments: careForGM(state.care_done, since), // #534
       trauma: traumaForGM(state.trauma_done, since),
       bodysculpting: sculptForGM(state.bodysculpt_done, since),
       hospital: hospitalView(state.hospital, this.inventoryService.economy()) ?? undefined, // #623: as long as the visit is not paid
@@ -2678,7 +2679,7 @@ export class CombatService {
   private injuryCare(
     campaignId: string, state: WorldState,
     { injuryName, bodyPart, side, kind, cybertech, replacement: wanted }: { injuryName: string; bodyPart: 'head' | 'body'; side?: InjurySide; kind: TreatmentKind; cybertech?: boolean; replacement?: unknown },
-  ): { injury: ActiveCriticalInjury; options: TreatmentOption[]; lasting: boolean; fit: (() => unknown) | null; finish: () => void } {
+  ): { injury: ActiveCriticalInjury; options: TreatmentOption[]; cyber: InjuredCyberware; lasting: boolean; fit: (() => unknown) | null; finish: () => void } {
     // #521: two Broken Legs are two records: a Quick Fix goes to the one that has none yet
     const open = this.getInjuries(state).filter((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated && !i.until && (side === undefined || injurySide(i) === side));
     const injury = (kind === 'quick_fix' ? open.find((i) => !i.quick_fixed) : undefined) ?? open[0];
@@ -2697,8 +2698,9 @@ export class CombatService {
     if (options === null) throw new ValidationError('Treatment text not machine-readable');
     if (kind === 'quick_fix' && injury.quick_fixed) throw new ValidationError('Injury already has a Quick Fix');
 
-    // #316: a Treatment of a lost part replaces it. An injured cyberware part is not lost flesh.
-    const lost = kind === 'treatment' && cybertech !== true ? lostPartFoundation(injury.name) : undefined;
+    // #316: a Treatment of a lost part replaces it. An injured cyberware part is not lost flesh (#534).
+    const cyber = this.injuredCyberware(campaignId)(injury);
+    const lost = kind === 'treatment' && cybertech !== true && cyber !== 'cyber' ? lostPartFoundation(injury.name) : undefined;
     if (wanted !== undefined && lost === undefined) throw new ValidationError(REPLACEMENT_ERRORS.NOT_LOST);
     // #533: it goes where the part was lost, when somebody noted that
     const place = lost !== undefined && lostPartHasSide(lost) ? injurySide(injury) : undefined;
@@ -2723,14 +2725,54 @@ export class CombatService {
       injury.replaced_by = replacement.part;
       if (replacement.side) injury.side = replacement.side;
     };
-    return { injury, options, lasting, fit: fitPart, finish };
+    return { injury, options, cyber, lasting, fit: fitPart, finish };
+  }
+
+  /** #534: whether that body part of the character is cyberware; nobody knows without a character row. */
+  private injuredCyberware(campaignId: string): (injury: ActiveCriticalInjury) => InjuredCyberware {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const installed = characterId ? this.inventoryService.installedCyberware(characterId) : [];
+    return (injury) => injuredCyberware(injury, installed);
+  }
+
+  /** The injuries as the client reads them; `cyber` is worked out here and never stored. */
+  private withCyber(campaignId: string, injuries: ActiveCriticalInjury[]): (ActiveCriticalInjury & { cyber?: InjuredCyberware })[] {
+    const cyberOf = this.injuredCyberware(campaignId);
+    return injuries.map((i) => { const cyber = cyberOf(i); return cyber ? { ...i, cyber } : i; });
   }
 
   /**
-   * Quick Fix (removes the Injury Effect until the end of the day; self allowed) or Treatment (removes it
-   * permanently; never self-performed, so the treater's TECH is required). Skill and DV come from the
-   * injury's table text (stored copy, else the catalog row); `cybertech` rolls Cybertech at the option's DV
-   * for a cyberware body part.
+   * #534: the numbers somebody treats or stabilizes the character with: their own stored ones (wounds, chip and cyberware count), or those of
+   * an NPC who is not in the fight. `actorTech` and `skillLevel` only fill in what nobody stored for the NPC.
+   */
+  private careRoll(
+    campaignId: string, state: WorldState, skill: CareSkill, who: { treaterId?: string; actorTech?: number; skillLevel?: number },
+  ): { tech: number; level: number; terms: RollModifier[]; by?: string } {
+    if (who.treaterId !== undefined) {
+      const npc = this.db.getDatabase().prepare('SELECT id, name, stats, skills, role, role_ability_rank FROM npcs WHERE id = ? AND campaign_id = ?')
+        .get(who.treaterId, campaignId) as ({ id: string; name: string; stats: string | null; skills: string | null } & NpcRole) | undefined;
+      if (!npc) throw new NotFoundError('Treater');
+      if (isInFight(npc, this.encounters.getActive(campaignId)?.combatants ?? [])) throw new ConflictError(CARE_ERRORS.IN_FIGHT);
+      const numbers = treaterNumbers({ ...npc, stats: parseJsonObject(npc.stats), skills: parseJsonObject(npc.skills) }, skill, { tech: who.actorTech, level: who.skillLevel });
+      if (typeof numbers === 'string') throw numbers === AID_ERRORS.THEIR_TECH ? new ValidationError(numbers) : new ConflictError(numbers);
+      return { ...numbers, terms: [], by: careName(npc.name) };
+    }
+    if (who.actorTech !== undefined) throw new ValidationError(AID_ERRORS.OWN_TECH);
+    const level = skillLookupFromList(this.playerSkillList(campaignId, state))(skill) ?? 0;
+    if (!knowsSkill(skill, level)) throw new ConflictError(CARE_ERRORS.SURGERY);
+    const hp = this.getCharacterHp(state);
+    return {
+      tech: this.actionTech(state), level,
+      terms: buildAppliedModifiers('skill_check', { // #470: their own wounds and all the rest
+        wound: woundState(hp.current, hp.max), grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill, ...this.ownGear(campaignId, skill, level),
+      }, []),
+    };
+  }
+
+  /**
+   * Quick Fix (a minute; removes the Injury Effect until the end of the day, self allowed) or Treatment (four hours, whether it works or not;
+   * removes it permanently, never on oneself). Skill and DV come from the injury's table text (stored copy, else the catalog row); Cybertech
+   * is one more way, at the lowest of those DVs, when the body part is cyberware (#534). Neither works in a fight or a run.
    */
   async treatInjury(
     campaignId: string,
@@ -2740,65 +2782,64 @@ export class CombatService {
       /** #533: of two injuries with one name. */
       side?: InjurySide;
       kind: TreatmentKind;
-      skill: HealSkill;
-      skillLevel: number;
+      skill: CareSkill;
+      /** An NPC of the campaign; absent: the character. */
+      treaterId?: string;
       actorTech?: number;
-      cybertech?: boolean;
+      skillLevel?: number;
       /** #316: what replaces a lost part (untrusted; `readReplacement`). Absent: a cloned part of the hospital visit. */
       replacement?: unknown;
     },
     rng?: RngFn,
   ): Promise<TreatInjuryResult> {
-    const { kind, skill, skillLevel, actorTech, cybertech } = opts;
+    const { kind, skill, treaterId } = opts;
     if (!TREATMENT_KINDS.includes(kind)) throw new ValidationError('Invalid treatment kind');
-    if (!HEAL_SKILLS.includes(skill)) throw new ValidationError('Invalid treatment skill');
-    if (kind === 'treatment' && actorTech === undefined) {
-      throw new ValidationError("Treatment requires the treater's TECH (it cannot be self-performed)");
-    }
+    if (!CARE_SKILLS.includes(skill)) throw new ValidationError('Invalid treatment skill');
+    if (kind === 'treatment' && treaterId === undefined) throw new ValidationError(CARE_ERRORS.OWN_TREATMENT);
     await this.validateCampaign(campaignId);
-    const wsPath = this.getWorldStatePath(campaignId);
 
     let treatResult: TreatInjuryResult | undefined;
 
     await updateJson<WorldState>(
-      wsPath,
-      (state) => {
+      this.getWorldStatePath(campaignId),
+      (state) => this.db.getDatabase().transaction(() => {
         this.encounters.assertNoReaction(campaignId); // #787
         if (!state.character) throw new ValidationError('No character in campaign');
         this.assertAlive(state); // #531
+        this.assertTimeCanPass(campaignId, state);
+        if (kind === 'treatment') this.settleShorted(campaignId, state, true); // #555: it replaces `state.character`
 
-        const { injury, options, fit: fitPart, finish } = this.injuryCare(campaignId, state, opts);
-        const option = options.find(o => o.skill === skill);
-        if (!option) throw new ValidationError('Skill is not an option for this injury');
-        const tech = this.actionTech(state, actorTech);
-        // #470: a self-performed Quick Fix takes the patient's wound term (Treatment always has a treater)
-        const hpNow = this.getCharacterHp(state);
-        const terms = actorTech === undefined
-          ? buildAppliedModifiers('skill_check', {
-            wound: woundState(hpNow.current, hpNow.max), grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill, ...this.ownGear(campaignId, cybertech ? 'Cybertech' : skill, skillLevel),
-          }, [])
-          : [];
+        const { injury, options, cyber, fit, finish } = this.injuryCare(campaignId, state, { ...opts, cybertech: skill === 'Cybertech' });
+        const option = careOptions(options, cyber).find((o) => o.skill === skill);
+        if (!option) throw skill === 'Cybertech' ? new ConflictError(CARE_ERRORS.NOT_CYBER) : new ValidationError('Skill is not an option for this injury');
+        const { tech, level, terms, by } = this.careRoll(campaignId, state, skill, opts);
         const modifier = sumModifiers(terms);
-        const poolResult = rollPool(tech, skillLevel, modifier, rng);
+        const poolResult = rollPool(tech, level, modifier, rng);
         const success = checkAgainstDV(poolResult.total, option.dv);
-
-        if (success) finish();
-
+        if (success) {
+          finish();
+          fit?.(); // the part is paid for and put in place only when the Treatment works
+        }
+        const treated = { ...injury };
+        const { next, living } = kind === 'treatment' ? this.hoursPass(campaignId, state, HOSPITAL_TREATMENT_HOURS, { busy: true }) : { next: state, living: [] };
         treatResult = {
           success,
           roll: poolResult.total,
           dv: option.dv,
           kind,
-          skill_used: cybertech ? 'Cybertech' : skill,
-          injury: { ...injury },
+          skill_used: skill,
+          injury: treated,
+          time: CARE_TIME[kind],
           modifier,
           applied_modifiers: terms,
+          ...(living.length > 0 ? { living } : {}),
         };
-
-        const next = this.validateAndWrite(state);
-        if (success) fitPart?.(); // the part is paid for and put in place only when the Treatment works
-        return next;
-      },
+        const done: CareDone = { injury: injuryTitle(treated), kind, ...(by !== undefined ? { by } : {}), skill, success, at: new Date().toISOString() };
+        next.care_done = [...(next.care_done ?? []), done].slice(-CARE_DONE_MAX);
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        if (characterId && kind === 'treatment') this.mirrorRow(characterId, next);
+        return this.validateAndWrite(next);
+      })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
@@ -3091,7 +3132,7 @@ export class CombatService {
       const kind = parseTreatmentOptions(text) === 'permanent' ? 'quick_fix' : 'treatment'; // where the Quick Fix is all it takes
       if (ownValue(care.replacement as object ?? null, 'bought') === true) throw new ValidationError(HOSPITAL_ERRORS.INCLUDED);
       const { injury, options, fit, finish } = this.injuryCare(campaignId, state, {
-        injuryName: care.injury_name, bodyPart: care.body_part, side: care.side, kind, cybertech: care.cybertech, replacement: care.replacement,
+        injuryName: care.injury_name, bodyPart: care.body_part, side: care.side, kind, replacement: care.replacement,
       });
       const dv = Math.min(...options.map((o) => o.dv));
       admit(injury.name, dv);
@@ -3311,7 +3352,7 @@ export class CombatService {
     return (level) => {
       const hp = this.getCharacterHp(state);
       const terms = buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max), grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill: 'Surgery', ...this.ownGear(campaignId, 'Surgery', level) }, []);
-      return { tech: this.actionTech(state, undefined), terms };
+      return { tech: this.actionTech(state), terms };
     };
   }
 
@@ -3422,11 +3463,11 @@ export class CombatService {
    * #526, #531) and resets the running Death Save Penalty to Base (the injury penalties).
    * `combatantId`: who does it, when they are in the fight (#786): it uses up their Action, and an NPC's own wounds and Grapple count.
    * What is stored counts (#531): the character's own TECH and level, an NPC's TECH and level of their row; `actorTech` and `skillLevel` are for
-   * what nobody entered there and for somebody who is not on the board.
+   * what nobody entered there. `treaterId`: an NPC of the campaign who is not on the board (#534). Without either it is the character.
    */
   async stabilize(
     campaignId: string,
-    opts: { skill: StabilizeSkill; skillLevel?: number; actorTech?: number; combatantId?: string },
+    opts: { skill: StabilizeSkill; skillLevel?: number; actorTech?: number; combatantId?: string; treaterId?: string },
     rng?: RngFn,
   ): Promise<StabilizeResult> {
     if (!STABILIZE_SKILLS.includes(opts.skill)) throw new ValidationError('Stabilization uses First Aid or Paramedic');
@@ -3449,14 +3490,7 @@ export class CombatService {
 
         const aider = opts.combatantId === undefined ? undefined : this.encounters.takeAidAction(campaignId, opts.combatantId);
         const npc = aider?.kind === 'npc' ? aider : undefined;
-        const own = npc === undefined && opts.actorTech === undefined;
-        const tech = npc ? npc.stats.TECH ?? opts.actorTech : this.actionTech(state, opts.actorTech);
-        if (tech === undefined) throw new ValidationError(AID_ERRORS.THEIR_TECH);
-        const level = (own ? skillLookupFromList(this.playerSkillList(campaignId, state))(opts.skill)
-          : (npc && skillLookupFromMap(npc.skills)(opts.skill)) ?? opts.skillLevel) ?? 0;
-        // #470: self-stabilization takes the patient's wound term
-        const terms = own ? buildAppliedModifiers('skill_check', { wound: ws, grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill: opts.skill, ...this.ownGear(campaignId, opts.skill, level) }, [])
-          : npc ? buildAppliedModifiers('skill_check', { combatant: npc, wound: viewWound(npc), skill: opts.skill }, []) : [];
+        const { tech, level, terms } = npc ? CombatService.npcAid(npc, opts) : this.careRoll(campaignId, state, opts.skill, opts);
         const modifier = sumModifiers(terms);
         const poolResult = rollPool(tech, level, modifier, rng);
         const success = checkAgainstDV(poolResult.total, dv);
@@ -3485,6 +3519,16 @@ export class CombatService {
     return result!;
   }
 
+  /** First aid by an NPC of the fight: the numbers of their row, with their own wounds. */
+  private static npcAid(npc: CombatantView, opts: { skill: StabilizeSkill; skillLevel?: number; actorTech?: number }): { tech: number; level: number; terms: RollModifier[] } {
+    const tech = npc.stats.TECH ?? opts.actorTech;
+    if (tech === undefined) throw new ValidationError(AID_ERRORS.THEIR_TECH);
+    return {
+      tech, level: skillLookupFromMap(npc.skills)(opts.skill) ?? opts.skillLevel ?? 0,
+      terms: buildAppliedModifiers('skill_check', { combatant: npc, wound: viewWound(npc), skill: opts.skill }, []),
+    };
+  }
+
   /**
    * #495: starts the repair of one damaged item (Core PDF p.141-143): TECH + the skill for that item + 1d10 against the DV of its
    * Price Category, rolled now; the hours then pass with `passTime` or a rest. `helper`: somebody else does the work with their
@@ -3506,7 +3550,7 @@ export class CombatService {
         const { view, rule, job, check } = this.inventoryService.startRepair(characterId, opts.inventoryId, opts.helper ? 'other' : 'self', ({ skill }, { dv }) => {
           if (opts.skill !== undefined && opts.skill !== skill) throw new ValidationError(REPAIR_ERRORS.WRONG_SKILL);
           if (opts.helper) return CombatService.repairCheck(opts.helper.tech, opts.helper.level, combineTerms(opts.terms), dv, rng);
-          const tech = this.actionTech(state, undefined);
+          const tech = this.actionTech(state);
           const level = skillLookupFromList(this.playerSkillList(campaignId, state))(skill) ?? 0;
           const hp = this.getCharacterHp(state);
           const terms = buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max), grappled: this.grappled(campaignId), injuries: this.getInjuries(state), skill, ...this.ownGear(campaignId, skill, level) }, opts.terms);
@@ -3821,7 +3865,7 @@ export class CombatService {
           }))
           : [],
       },
-      critical_injuries: this.getInjuries(state),
+      critical_injuries: this.withCyber(campaignId, this.getInjuries(state)),
       stabilized: state.character?.stabilized === true,
       dead: deathOf(state.character),
       unconscious: this.playerRow(campaignId)?.unconscious ?? state.character.unconscious !== undefined,

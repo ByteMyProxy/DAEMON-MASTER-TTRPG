@@ -14,6 +14,8 @@ import { DANGER_TIERS, SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js'
 import { SPEEDWARE_LIMITS } from '../data/speedware.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
 import { DEFENSE_ID_RE, DEFENSE_SAID_MAX, MAX_DEFENSES, MAX_DEFENSES_PER_NODE, MAX_DEFENSE_WEAPONS } from '../netrunning/defenses.js';
+import { CARE_DONE_MAX, CARE_SKILLS } from '../combat/care.js';
+import { TREATMENT_KINDS } from '../combat/rules.js';
 import { COVER_HP_MAX } from '../combat/blast.js';
 import { COMBATANT_LIMITS } from '../combat/combatants.js';
 import { DEFENSE_KINDS, DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS, RUNNER_ID_PATTERN } from '../types/netrun.js';
@@ -228,6 +230,23 @@ export const WorldStateSchema = {
         at: { type: 'string' as const, maxLength: 40 }
       },
       additionalProperties: false
+    },
+    care_done: { // #534
+      type: 'array' as const,
+      maxItems: CARE_DONE_MAX,
+      items: {
+        type: 'object' as const,
+        required: ['injury', 'kind', 'skill', 'success', 'at'] as const,
+        properties: {
+          injury: { type: 'string' as const, maxLength: 220 },
+          kind: { type: 'string' as const, enum: TREATMENT_KINDS },
+          by: { type: 'string' as const, maxLength: 100 },
+          skill: { type: 'string' as const, enum: CARE_SKILLS },
+          success: { type: 'boolean' as const },
+          at: { type: 'string' as const, maxLength: 40 }
+        },
+        additionalProperties: false
+      }
     },
     trauma_done: { // #557
       type: 'object' as const,

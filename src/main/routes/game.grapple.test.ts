@@ -22,6 +22,7 @@ import { LUCK_ERRORS } from '../../shared/rules/luck.js';
 import type { AreaAttackRequest, AreaTarget, AttackRequest, GrabRequest } from '../services/combat/CombatService.js';
 import type { AreaAttackResult, CombatResult, CombatStatus, EncounterView, GrabResult } from '../../shared/types/combat.js';
 import type { GrappleAct } from '../../shared/combat/grapple.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 const gun = (name: string, more: object = {}) => ({
   name, type: 'ranged', damage: '2d6', rof: 2, magazine: 25, cost: 50, skill: 'Shoulder Arms', hands: 1, ammo_type: 'bullet', availability: 'costly', description: '[EXAMPLE] invented.', ...more,
@@ -351,7 +352,7 @@ describe('Unconscious', () => {
     const aid = { campaign_id: s.id, skill: 'First Aid', skill_level: 5 };
     expect(await said(post('/api/game/stabilize', aid))).toEqual([409, GRAPPLE_ERRORS.UNCONSCIOUS]);
     expect(await said(post('/api/game/treat-injury', { ...aid, injury_name: '[EXAMPLE]', body_part: 'body', kind: 'quick_fix' }))).toEqual([409, GRAPPLE_ERRORS.UNCONSCIOUS]);
-    expect((await said(post('/api/game/stabilize', { ...aid, actor_tech: 5 })))[1]).not.toBe(GRAPPLE_ERRORS.UNCONSCIOUS); // somebody else can
+    expect((await said(post('/api/game/stabilize', { ...aid, actor_tech: 5, treater_id: helperNpc(db, s.id) })))[1]).not.toBe(GRAPPLE_ERRORS.UNCONSCIOUS); // somebody else can
     ok(await post(`${s.at}/end`));
     ok(await post('/api/game/encounter', { campaign_id: s.id }), 201);
     expect((await s.view()).combatants[0].unconscious).toBe(false); // it ends with the fight
@@ -534,7 +535,7 @@ describe('around it', () => {
     ok(await post('/api/game/damage', { campaign_id: s.id, amount: 40 }));
     // The server's dice come from crypto; a 4 is a 5 on a d10
     const random = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((buf) => { (buf as Uint8Array).fill(4); return buf; });
-    try { expect(ok(await post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 10, actor_tech: 10 })).body.success).toBe(true); } finally { random.mockRestore(); }
+    try { expect(ok(await post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 10, actor_tech: 10, treater_id: helperNpc(db, s.id) })).body.success).toBe(true); } finally { random.mockRestore(); }
     expect((await s.row(s.player)).unconscious).toBe(true);
   });
 

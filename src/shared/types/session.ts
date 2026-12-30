@@ -2,6 +2,7 @@ import type { HospitalVisit, ServiceDone } from '../rules/services.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { MarketDone, NightMarket } from '../rules/nightMarket.js';
 import type { SculptDone } from '../rules/bodysculpt.js';
+import type { CareDone } from '../combat/care.js';
 import type { TherapyDone } from '../rules/therapy.js';
 import type { TraumaDone } from '../rules/trauma.js';
 import type { ReputationEvent } from './reputation.js';
@@ -170,6 +171,8 @@ export interface WorldState {
   speedware?: SpeedwareState;
   /** The last therapy, for the GM to tell of once (#556). */
   therapy_done?: TherapyDone;
+  /** #534: the newest Quick Fixes and Treatments, for the GM to tell of once each. */
+  care_done?: CareDone[];
   /** The last Humanity Loss from an event (#557): told once, and one message costs Humanity once. */
   trauma_done?: TraumaDone;
   /** The last Bodysculpting, for the GM to tell of once (#557). */

@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ReplacementPicker } from '@/components/combat/ReplacementPicker';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { apiClient } from '@/lib/api';
 import { characterChanged, timePassed } from '@/lib/campaignCharacter';
 import { eventLines } from '@/lib/livingText';
@@ -20,7 +19,6 @@ export function HospitalPanel({ campaignId, status, inFight }: { campaignId: str
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot invalidates the catalog read
   const priced = useMemo(() => hospitalBill(getEconomy(), { dv: 1, nights: 0 }), [snapshot]);
   const [selected, setSelected] = useState('');
-  const [cybertech, setCybertech] = useState(false);
   const [replacement, setReplacement] = useState<PartReplacement>(INCLUDED_CLONE);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
@@ -53,13 +51,12 @@ export function HospitalPanel({ campaignId, status, inFight }: { campaignId: str
   });
   const treat = () => run(async () => {
     if (!injury) return '';
-    const part = replacementBody(injury, 'treatment', cybertech, { ...replacement, bought: false });
+    const part = replacementBody(injury, 'treatment', false, { ...replacement, bought: false });
     const done = await apiClient.post<HospitalCareResult>('/api/game/hospital', {
       campaign_id: campaignId, care: 'treat', injury_name: injury.name, body_part: injury.body_part, ...(injurySide(injury) ? { side: injurySide(injury) } : {}),
-      ...(cybertech ? { cybertech: true } : {}), ...(part ? { replacement: part } : {}),
+      ...(part ? { replacement: part } : {}),
     });
     setSelected('');
-    setCybertech(false);
     setReplacement(INCLUDED_CLONE);
     return [`${done.care} treated${done.injury ? replacedText(done.injury) : ''}, ${HOSPITAL_TREATMENT_HOURS} hours later.`, ...eventLines(done.living ?? [])].join(' ');
   });
@@ -86,11 +83,7 @@ export function HospitalPanel({ campaignId, status, inFight }: { campaignId: str
           </select>
           {injury && (
             <>
-              <div className="flex items-center gap-2">
-                <Checkbox id="hospital-cybertech" checked={cybertech} onCheckedChange={(v) => setCybertech(v === true)} />
-                <label htmlFor="hospital-cybertech" className="text-sm">Injured body part is cyberware</label>
-              </div>
-              {!cybertech && <ReplacementPicker injury={injury} value={replacement} onChange={setReplacement} included />}
+              {injury.cyber !== 'cyber' && <ReplacementPicker injury={injury} value={replacement} onChange={setReplacement} included />}
               <Button size="sm" disabled={off} onClick={() => void treat()}>Treat ({HOSPITAL_TREATMENT_HOURS} hours)</Button>
             </>
           )}

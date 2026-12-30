@@ -451,8 +451,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const repairs = svc.combatService.repairsForGM(campaignId); // #495
     const { jobs, ended: jobsEnded } = await svc.missionService.getMissionStatus(campaignId).then(jobsForGM).catch(() => ({ jobs: [], ended: [] })); // #622
     const nightMarket = await svc.nightMarketService.get(campaignId).catch(() => null); // #620
-    const { therapy, trauma, bodysculpting, harvest, hospital } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
-      .catch(() => ({ therapy: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined }));
+    const { therapy, treatments, trauma, bodysculpting, harvest, hospital } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
+      .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined }));
     const facedown = facedownForGM(svc.encounterService.facedowns.read(campaignId), lastSpoke); // #626
     const humanityEvents = inventoryCharId ? humanityEventsForGM(svc.gameDataService.getMedicalServices()) : undefined;
     const serviceList = inventoryCharId ? servicesForGM(svc.gameDataService.getEconomy()) : undefined; // #623
@@ -616,6 +616,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(defenses.length > 0           ? { defenses }                       : {}),
       ...(repairs.length > 0            ? { repairs }                        : {}),
       ...(therapy                       ? { therapy }                        : {}),
+      ...(treatments                    ? { treatments }                     : {}),
       ...(trauma                        ? { trauma }                         : {}),
       ...(bodysculpting                 ? { bodysculpting }                  : {}),
       ...(harvest                       ? { harvest }                        : {}),

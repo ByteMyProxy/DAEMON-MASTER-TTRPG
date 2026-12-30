@@ -12,6 +12,7 @@ import { GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
 import { freshDive, installKit } from '../services/netrunning/__fixtures__/dive.js';
 import type { CombatStatus, EncounterView } from '../../shared/types/combat.js';
 import type { WorldState } from '../../shared/types/session.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 beforeAll(() => {
   const skill = (name: string, stat: string) => ({ ...SYNTHETIC_CORE.skills[0] as object, name, stat });
@@ -94,7 +95,7 @@ describe('a Death Save in a fight', () => {
     expect(await s.status()).toMatchObject({ dead: 'death_save', death_save_due: false });
     expect((await world(s.id)).character!.dead).toMatchObject({ cause: 'death_save' });
     await no(s.httpSave(), DYING_ERRORS.DEAD);
-    await no(post('/api/game/stabilize', { campaign_id: s.id, skill: 'Paramedic', actor_tech: 8, skill_level: 6 }), DYING_ERRORS.DEAD);
+    await no(post('/api/game/stabilize', { campaign_id: s.id, skill: 'Paramedic', treater_id: helperNpc(db, s.id), actor_tech: 8, skill_level: 6 }), DYING_ERRORS.DEAD);
     await no(post('/api/game/heal', { campaign_id: s.id, amount: 5 }), DYING_ERRORS.DEAD);
     await no(s.punch(s.player, s.guard), DYING_ERRORS.DEAD);
     await no(s.patch(s.player, { defeated: false }), DYING_ERRORS.FINAL);
@@ -122,7 +123,7 @@ describe('a Death Save in a fight', () => {
   it('is not needed any more once somebody stabilized or healed them', async () => {
     for (const help of [
       (s: Awaited<ReturnType<typeof scene>>) => post('/api/game/heal', { campaign_id: s.id, amount: 3 }),
-      async (s: Awaited<ReturnType<typeof scene>>) => { const r = await combatService.stabilize(s.id, { skill: 'Paramedic', skillLevel: 8, actorTech: 8 }, one(9)); expect(r.success).toBe(true); },
+      async (s: Awaited<ReturnType<typeof scene>>) => { const r = await combatService.stabilize(s.id, { skill: 'Paramedic', treaterId: helperNpc(db, s.id), skillLevel: 8, actorTech: 8 }, one(9)); expect(r.success).toBe(true); },
     ]) {
       const s = await scene();
       await s.down();

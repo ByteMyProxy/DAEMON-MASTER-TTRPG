@@ -11,6 +11,7 @@ import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
 import { atDv, SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import type { WorldState } from '../../shared/types/session.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 const cw = (name: string, more: object = {}) => ({ name, type: 'neuralware', humanity_loss: '0', cost: 10, install: 'clinic', description: '[EXAMPLE] Invented.', ...more });
 const chip = { requires: 'Chipware Socket', chipware: true };
@@ -137,9 +138,9 @@ describe('Skill Checks', () => {
       campaign_id: s.id, injury_name: `[EXAMPLE] Cut ${n}`, body_part: 'body', kind: 'quick_fix', skill: 'Paramedic', skill_level: 0, ...more,
     })).body.applied_modifiers;
     expect(await fix(1, {})).toEqual([SERIOUS, term(LEVEL)]);
-    expect(await fix(2, { actor_tech: 5 })).toEqual([]);
+    expect(await fix(2, { actor_tech: 5, treater_id: helperNpc(db, s.id) })).toEqual([]);
     const aid = (more: object = {}) => post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 0, ...more });
-    expect(ok(await aid({ actor_tech: 5 })).body.applied_modifiers).toEqual([]);
+    expect(ok(await aid({ actor_tech: 5, treater_id: helperNpc(db, s.id) })).body.applied_modifiers).toEqual([]);
     expect(ok(await aid()).body.applied_modifiers).toEqual([SERIOUS, term(LEVEL)]);
     const vest = inventoryService.checkout(s.character, [{ itemKey: `armor:${SYN_BODY_ARMOR.name.toLowerCase()}`, quantity: 1 }], 'street').items[0].id;
     db.getDatabase().prepare("UPDATE character_inventory SET item_data = json_set(item_data, '$.current_sp', 1), equipped = 1, slot = 'body' WHERE id = ?").run(vest);

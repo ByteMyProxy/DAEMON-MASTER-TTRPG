@@ -15,6 +15,7 @@ import { ValidationError } from '../../../shared/errors.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter, ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type { RngFn } from '../../../shared/dice/index.js';
+import { helped } from './__fixtures__/helperNpc.js';
 
 let dir: string;
 let db: DatabaseService;
@@ -93,14 +94,14 @@ describe('CombatService.treatInjury with an empty catalog', () => {
   it("stored quick_fix 'Paramedic DV13', Paramedic 4, TECH 6, d10 4", async () => {
     const svc = new CombatService(db, campaignManager, stubCatalog([]), dir);
     const id = await setup({ critical_injuries: [brokenRibs({ quick_fix: 'Paramedic DV13' })] });
-    const r = await svc.treatInjury(id, paramedicQuickFix, seq([4]));
+    const r = await svc.treatInjury(id, helped(db, id, paramedicQuickFix), seq([4]));
     expect(r).toMatchObject({ success: true, roll: 14, dv: 13, kind: 'quick_fix', skill_used: 'Paramedic' });
   });
 
   it('no stored text and no catalog row', async () => {
     const svc = new CombatService(db, campaignManager, stubCatalog([]), dir);
     const id = await setup({ critical_injuries: [brokenRibs()] });
-    const err = await svc.treatInjury(id, paramedicQuickFix, seq([4])).then(() => null, (e: unknown) => e);
+    const err = await svc.treatInjury(id, helped(db, id, paramedicQuickFix), seq([4])).then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);
     expect((err as Error).message).toBe('Treatment text not machine-readable');
   });
@@ -110,7 +111,7 @@ describe('CombatService.treatInjury with an empty catalog', () => {
     const row = { name: 'Broken Ribs', location: 'body', roll: 5, effect: 'e', quick_fix: 'Paramedic DV13', treatment: 'Paramedic DV15 or Surgery DV13', death_save_penalty: 0 };
     const svc = new CombatService(db, campaignManager, stubCatalog([row]), dir);
     const id = await setup({ critical_injuries: [brokenRibs()] });
-    const r = await svc.treatInjury(id, paramedicQuickFix, seq([4]));
+    const r = await svc.treatInjury(id, helped(db, id, paramedicQuickFix), seq([4]));
     expect(r).toMatchObject({ kind: 'quick_fix', skill_used: 'Paramedic', dv: 13, roll: 14, success: true });
   });
 
@@ -146,7 +147,7 @@ describe('CombatService with a real GameDataService over empty dirs (#353)', () 
     const svc = new CombatService(db, campaignManager, emptyDirCatalog(), dir);
     const name = '[EXAMPLE] Sample Body Injury';
     const id = await setup({ critical_injuries: [{ name, effect: 'e', body_part: 'body', treated: false }] });
-    const err = await svc.treatInjury(id, { injuryName: name, bodyPart: 'body', kind: 'treatment', skill: 'Surgery', skillLevel: 4, actorTech: 6 }, seq([4]))
+    const err = await svc.treatInjury(id, helped(db, id, { injuryName: name, bodyPart: 'body', kind: 'treatment', skill: 'Surgery', skillLevel: 4, actorTech: 6 }), seq([4]))
       .then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);
     expect((err as Error).message).toBe('Treatment text not machine-readable');

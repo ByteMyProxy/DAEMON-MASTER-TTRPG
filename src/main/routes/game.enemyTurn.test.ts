@@ -12,6 +12,7 @@ import { SYNTHETIC_CORE, SYN_SHIELD, SYN_WEAPON_PISTOL, atDv, writeSyntheticCore
 import { ENEMY_TURN_ERRORS } from '../../shared/combat/enemyTurn.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 import type { EncounterView } from '../../shared/types/combat.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), { weapons: SYNTHETIC_CORE.weapons } as never);
@@ -311,9 +312,9 @@ describe('while somebody is being attacked', () => {
     ok(await post('/api/game/damage', { campaign_id: s.id, amount: 40 })); // by hand stays open
     const all = [
       await post(`${s.url}/blast`, { blast_id: v.id, targets: [] }),
-      await post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 4, actor_tech: 5 }),
+      await post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 4, actor_tech: 5, treater_id: helperNpc(db, s.id) }),
       await post('/api/game/death-save', { campaign_id: s.id }),
-      await post('/api/game/treat-injury', { campaign_id: s.id, injury_name: 'Shorn Arm', body_part: 'body', kind: 'quick_fix', skill: 'First Aid', skill_level: 4, actor_tech: 5 }),
+      await post('/api/game/treat-injury', { campaign_id: s.id, injury_name: 'Shorn Arm', body_part: 'body', kind: 'quick_fix', skill: 'First Aid', skill_level: 4, actor_tech: 5, treater_id: helperNpc(db, s.id) }),
       await post('/api/game/grapple', { campaign_id: s.id, combatant_id: me.id, act: 'release' }),
     ];
     for (const res of all) refused(res, ENEMY_TURN_ERRORS.OPEN);

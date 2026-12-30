@@ -9,6 +9,7 @@ import { getDataDir } from '../utils/dataDir.js';
 import { SKILL_BONUS_ERRORS } from '../../shared/data/skillBonus.js';
 import { SYNTHETIC_CORE, SYN_BODY_ARMOR, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { WorldState } from '../../shared/types/session.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 const cw = (name: string, description: string) => ({ name: `[EXAMPLE] ${name}`, type: 'external', humanity_loss: '0', cost: 10, install: 'clinic', description });
 const PIECES = {
@@ -115,13 +116,13 @@ describe('checks the server makes', () => {
     const fix = (n: number, more: object = {}) => post('/api/game/treat-injury', {
       campaign_id: s.id, injury_name: `[EXAMPLE] Cut ${n}`, body_part: 'body', kind: 'quick_fix', skill: 'Paramedic', skill_level: 0, ...more,
     });
-    // Paramedic is not in the piece's list; injured cyberware is fixed with Cybertech, which is
+    const doc = helperNpc(db, s.id);
+    // Paramedic is not in the piece's list
     expect(terms(await fix(1))).toEqual([expect.objectContaining({ source: 'wound' })]);
-    expect(terms(await fix(2, { cybertech: true }))).toEqual([expect.objectContaining({ source: 'wound' }), term('HAND')]);
-    expect(terms(await fix(3, { cybertech: true, actor_tech: 5 }))).toEqual([]);
+    expect(terms(await fix(3, { actor_tech: 5, treater_id: doc }))).toEqual([]);
     const stable = await post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 0 });
     expect(terms(stable)).toEqual([expect.objectContaining({ source: 'wound' }), term('HAND')]);
-    expect(terms(await post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 0, actor_tech: 5 }))).toEqual([]);
+    expect(terms(await post('/api/game/stabilize', { campaign_id: s.id, skill: 'First Aid', skill_level: 0, actor_tech: 5, treater_id: doc }))).toEqual([]);
     const vest = inventoryService.checkout(s.character, [{ itemKey: `armor:${SYN_BODY_ARMOR.name.toLowerCase()}`, quantity: 1 }], 'street').items[0].id;
     db.getDatabase().prepare("UPDATE character_inventory SET item_data = json_set(item_data, '$.current_sp', 1), equipped = 1, slot = 'body' WHERE id = ?").run(vest);
     const fixed = await post('/api/game/repair', { campaign_id: s.id, inventory_id: vest });

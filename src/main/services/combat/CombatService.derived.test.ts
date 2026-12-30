@@ -23,6 +23,7 @@ import type { RngFn } from '../../../shared/dice/index.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type { CombatantView } from '../../../shared/types/combat.js';
+import { helped } from './__fixtures__/helperNpc.js';
 
 const STD_PISTOL = {
   name: '[EXAMPLE] Plain Pistol', type: 'ranged', damage: '2d6', rof: 2, magazine: 8, cost: 50, skill: 'Handgun',
@@ -219,7 +220,7 @@ describe('wound terms (#470)', () => {
     expect(self).toMatchObject({ roll: 12, modifier: -2, wound_state: 'serious' });
     expect(self.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
     const id2 = await setup({ TECH: 5 }, [], { current: 10, max: 40 });
-    const other = await service.stabilize(id2, { skill: 'First Aid', skillLevel: 4, actorTech: 5 }, seq([5]));
+    const other = await service.stabilize(id2, helped(db, id2, { skill: 'First Aid', skillLevel: 4, actorTech: 5 }), seq([5]));
     expect(other).toMatchObject({ roll: 14, modifier: 0, applied_modifiers: [] });
   });
 });

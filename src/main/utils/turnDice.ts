@@ -62,7 +62,7 @@ const segments = (path: string): string[] => path.split('/').filter(Boolean).map
 function actorOf(area: string, route: string, fields: Record<string, unknown>): string | null {
   if (/^game\/encounter\/enemy-turn(?:\/[a-z]+)?$/.test(route)) return 'active';
   if (area === 'netrunning') return GM_NET.test(route) ? null : 'player';
-  if (route === 'game/stabilize' && fields.actor_tech === undefined) return 'player';
+  if (route === 'game/stabilize' && fields.combatant_id === undefined) return fields.treater_id === undefined ? 'player' : null; // #534: an NPC who is not in the fight
   const field = Object.hasOwn(ACTORS, route) ? ACTORS[route] : undefined;
   const id = field && fields[field];
   return typeof id === 'string' && isValidUUID(id) ? id.toLowerCase() : null;

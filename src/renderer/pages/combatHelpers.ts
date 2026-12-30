@@ -17,7 +17,7 @@ import {
   npcWeaponKind, usesRange,
 } from '@shared/combat/rules';
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
-import { lostPartFoundation, lostPartHasSide, type PartReplacement } from '@shared/data/cyberwareCondition';
+import { lostPartFoundation, lostPartHasSide, type InjuredCyberware, type PartReplacement } from '@shared/data/cyberwareCondition';
 import { modifierNote } from '@shared/dice/modifiers';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { COMBATANT_LIMITS, DODGE_MIN_REF, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
@@ -173,7 +173,7 @@ export function treatableChoices(injuries: readonly ActiveCriticalInjury[]): { k
 }
 
 /** The record a treatment of this kind goes to, as the server picks it: a Quick Fix takes one that has none yet. */
-export function treatableInjury(injuries: readonly ActiveCriticalInjury[], key: string, kind: TreatmentKind): ActiveCriticalInjury | undefined {
+export function treatableInjury<I extends ActiveCriticalInjury>(injuries: readonly I[], key: string, kind: TreatmentKind): I | undefined {
   const open = injuries.filter((i) => !i.treated && !i.until && injuryKey(i) === key);
   return (kind === 'quick_fix' ? open.find((i) => !i.quick_fixed) : undefined) ?? open[0];
 }
@@ -194,9 +194,9 @@ export function treatmentText(
 export const INCLUDED_CLONE: PartReplacement = { part: 'cloned', bought: false };
 
 /** The `replacement` of a treat-injury request; undefined when no natural part is replaced. */
-export function replacementBody(injury: { name: string; side?: unknown }, kind: TreatmentKind, cybertech: boolean, value: PartReplacement): PartReplacement | undefined {
+export function replacementBody(injury: { name: string; side?: unknown; cyber?: InjuredCyberware }, kind: TreatmentKind, cybertech: boolean, value: PartReplacement): PartReplacement | undefined {
   const foundation = lostPartFoundation(injury.name);
-  if (kind !== 'treatment' || cybertech || foundation === undefined) return undefined;
+  if (kind !== 'treatment' || cybertech || injury.cyber === 'cyber' || foundation === undefined) return undefined;
   const side = injurySide(injury) ?? value.side; // #533: it goes where the part was lost
   return { part: value.part, bought: value.bought, ...(side !== undefined && lostPartHasSide(foundation) && { side }) };
 }
@@ -236,7 +236,7 @@ export function treatmentChoice(
   return { ok: true, options: parsed };
 }
 
-export function formatTreatmentOptions(options: readonly TreatmentOption[]): string {
+export function formatTreatmentOptions(options: readonly { skill: string; dv: number }[]): string {
   return options.map((o) => `${o.skill} DV${o.dv}`).join(' / ');
 }
 

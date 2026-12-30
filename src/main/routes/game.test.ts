@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import request from 'supertest';
-import { app, gameDataService } from '../server.js';
+import { app, db, gameDataService } from '../server.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { getDataDir } from '../utils/dataDir.js';
@@ -8,6 +8,7 @@ import { atDv, synInjury, writeSyntheticCore } from '../../shared/data/__fixture
 import { REPUTATION_ERRORS } from '../../shared/rules/reputation.js';
 import { AIM_ERRORS } from '../../shared/combat/aimedShot.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -506,15 +507,15 @@ describe('Game API - treat injury', () => {
     expect((await treat({ kind: 'surgery' })).status).toBe(400);
   });
 
-  it('POST /api/game/treat-injury - rejects skill Cybertech', async () => {
-    expect((await treat({ skill: 'Cybertech' })).status).toBe(400);
+  it('POST /api/game/treat-injury - refuses Cybertech on flesh', async () => {
+    expect((await treat({ skill: 'Cybertech' })).status).toBe(409);
   });
 
   it('POST /api/game/treat-injury - rejects a missing body_part', async () => {
     expect((await treat({ body_part: undefined })).status).toBe(400);
   });
 
-  it('POST /api/game/treat-injury - rejects treatment without actor_tech', async () => {
+  it('POST /api/game/treat-injury - rejects a Treatment without a treater', async () => {
     expect((await treat({ kind: 'treatment', skill: 'Surgery' })).status).toBe(400);
   });
 
@@ -522,7 +523,8 @@ describe('Game API - treat injury', () => {
     expect((await treat({ skill_level: 2.5 })).status).toBe(400);
     expect((await treat({ skill_level: 11 })).status).toBe(400);
     expect((await treat({ actor_tech: 0 })).status).toBe(400);
-    expect((await treat({ cybertech: 'yes' })).status).toBe(400);
+    expect((await treat({ actor_tech: 7 })).status).toBe(400); // whose?
+    expect((await treat({ treater_id: 'x' })).status).toBe(400);
   });
 
   it('POST /api/game/treat-injury - rejects the removed medtech_skill-only body', async () => {
@@ -531,10 +533,10 @@ describe('Game API - treat injury', () => {
     expect(res.status).toBe(400);
   });
 
-  it('POST /api/game/treat-injury - Treatment with actor_tech', async () => {
-    const res = await treat({ kind: 'treatment', skill: 'Surgery', skill_level: 6, actor_tech: 7 });
+  it('POST /api/game/treat-injury - Treatment by an NPC', async () => {
+    const res = await treat({ kind: 'treatment', skill: 'Surgery', skill_level: 6, actor_tech: 7, treater_id: helperNpc(db, injuryCampaignId) });
     expect(res.status).toBe(200);
-    expect(res.body.dv).toBe(13);
+    expect(res.body).toMatchObject({ dv: 13, time: '4 hours' });
   });
 });
 
@@ -577,7 +579,7 @@ describe('Game API - rest and stabilize', () => {
   it('POST /api/game/stabilize - 200 when wounded', async () => {
     await setupCharacter(restCampaignId, { hp: { current: 0, max: 40 } });
     const res = await request(app).post('/api/game/stabilize')
-      .send({ campaign_id: restCampaignId, skill: 'Paramedic', skill_level: 6, actor_tech: 6 });
+      .send({ campaign_id: restCampaignId, skill: 'Paramedic', skill_level: 6, actor_tech: 6, treater_id: helperNpc(db, restCampaignId) });
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('success');
     expect(res.body).toHaveProperty('dv', 15);

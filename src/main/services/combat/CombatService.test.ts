@@ -1,3 +1,4 @@
+import { helped } from './__fixtures__/helperNpc.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { CombatService } from './CombatService.js';
 import { npcAttacksPlayer } from './__fixtures__/encounter.js';
@@ -179,11 +180,12 @@ describe('CombatService', () => {
       const attackResult = await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng1);
       expect(attackResult.critical_injuries![0].name).toBe(row.name);
 
-      // Quick Fix: d10=9, total = TECH 5 + Paramedic 6 + 9 = 20 vs DV13 => success
+      db.getDatabase().prepare("UPDATE encounters SET status = 'ended'").run(); // never during a fight (#534)
+      // Quick Fix: d10=9, a helper's TECH 5 + Paramedic 6 + 9 = 20 vs DV13 => success
       const rng2 = createSeededRng([9]);
-      const treatResult = await service.treatInjury(campaign.id, {
-        injuryName: row.name, bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 6,
-      }, rng2);
+      const treatResult = await service.treatInjury(campaign.id, helped(db, campaign.id, {
+        injuryName: row.name, bodyPart: 'body', kind: 'quick_fix' as const, skill: 'Paramedic' as const, actorTech: 5, skillLevel: 6,
+      }), rng2);
       expect(treatResult.success).toBe(true);
       expect(treatResult.dv).toBe(13);
       expect(treatResult.injury.quick_fixed).toBe(true);

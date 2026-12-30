@@ -23,7 +23,8 @@ export type StabilizeSkill = 'First Aid' | 'Paramedic';
 export const AID_ERRORS = {
   /** 400s */
   OWN_TECH: 'The character uses their own TECH',
-  THEIR_TECH: 'Say the TECH of whoever gives first aid',
+  THEIR_TECH: 'Nobody entered the TECH of whoever helps: say it',
+  ONE_HELPER: 'Name one helper',
   /** 409s */
   DEFENSE: 'A Defense gives no first aid',
   DEFEATED: 'That combatant is defeated',

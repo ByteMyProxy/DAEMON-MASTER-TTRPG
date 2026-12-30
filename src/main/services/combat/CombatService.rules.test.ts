@@ -16,6 +16,8 @@ import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter, ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import { SYN_INJURY_CRACKED_SKULL, synInjury, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { helped, helperNpc } from './__fixtures__/helperNpc.js';
+import { CARE_ERRORS } from '../../../shared/combat/care.js';
 
 let dir: string;
 let db: DatabaseService;
@@ -113,7 +115,7 @@ describe('treatInjury', () => {
 
   it('body roll 5 injury Quick Fix, Paramedic 4, TECH 6, d10 4 => 14 vs DV13 succeeds and sets quick_fixed', async () => {
     const id = await setup({ critical_injuries: [injury('ribs')] });
-    const r = await service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6), seq([4]));
+    const r = await service.treatInjury(id, helped(db, id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6)), seq([4]));
     expect(r).toMatchObject({ success: true, roll: 14, dv: 13, kind: 'quick_fix', skill_used: 'Paramedic' });
     const stored = (await character(id)).critical_injuries![0];
     expect(stored.quick_fixed).toBe(true);
@@ -122,20 +124,20 @@ describe('treatInjury', () => {
 
   it('d10 3 => 13 vs DV13 fails (the Defender wins ties)', async () => {
     const id = await setup({ critical_injuries: [injury('ribs')] });
-    const r = await service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6), seq([3]));
+    const r = await service.treatInjury(id, helped(db, id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6)), seq([3]));
     expect(r.success).toBe(false);
     expect((await character(id)).critical_injuries![0].quick_fixed).toBeUndefined();
   });
 
   it('First Aid is not an option for a body roll 5 injury Quick Fix => ValidationError', async () => {
     const id = await setup({ critical_injuries: [injury('ribs')] });
-    await expect(service.treatInjury(id, quickFix(RIBS.name, 'body', 'First Aid', 4, 6), seq([9])))
+    await expect(service.treatInjury(id, helped(db, id, quickFix(RIBS.name, 'body', 'First Aid', 4, 6)), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
   it('body roll 7 injury Quick Fix (First Aid) success sets treated (removes the effect permanently)', async () => {
     const id = await setup({ critical_injuries: [injury('foreign-body')] });
-    const r = await service.treatInjury(id, quickFix(FOREIGN.name, 'body', 'First Aid', 4, 6), seq([4]));
+    const r = await service.treatInjury(id, helped(db, id, quickFix(FOREIGN.name, 'body', 'First Aid', 4, 6)), seq([4]));
     expect(r.success).toBe(true);
     const stored = (await character(id)).critical_injuries![0];
     expect(stored.treated).toBe(true);
@@ -144,60 +146,60 @@ describe('treatInjury', () => {
 
   it('Treatment on body roll 7 injury => ValidationError', async () => {
     const id = await setup({ critical_injuries: [injury('foreign-body')] });
-    await expect(service.treatInjury(id, treatment(FOREIGN.name, 'body', 'Paramedic', 4, 6), seq([9])))
+    await expect(service.treatInjury(id, helped(db, id, treatment(FOREIGN.name, 'body', 'Paramedic', 4, 6)), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
   it('body roll 2 injury Quick Fix (N/A) => ValidationError', async () => {
     const id = await setup({ critical_injuries: [injury('arm')] });
-    await expect(service.treatInjury(id, quickFix(ARM.name, 'body', 'Paramedic', 4, 6), seq([9])))
+    await expect(service.treatInjury(id, helped(db, id, quickFix(ARM.name, 'body', 'Paramedic', 4, 6)), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
   it('body roll 2 injury Treatment Surgery DV17, TECH 8, level 6, d10 2 => 16 fails, injury unchanged', async () => {
     const id = await setup({ critical_injuries: [injury('arm')] });
-    const r = await service.treatInjury(id, treatment(ARM.name, 'body', 'Surgery', 6, 8), seq([2]));
+    const r = await service.treatInjury(id, helped(db, id, treatment(ARM.name, 'body', 'Surgery', 6, 8)), seq([2]));
     expect(r).toMatchObject({ success: false, roll: 16, dv: 17 });
     expect((await character(id)).critical_injuries![0]).toEqual(injury('arm'));
   });
 
-  it('Treatment without actorTech => ValidationError (cannot be self-performed)', async () => {
+  it('Treatment by the patient => ValidationError', async () => {
     const id = await setup({ critical_injuries: [injury('ribs')] });
-    await expect(service.treatInjury(id, treatment(RIBS.name, 'body', 'Surgery', 6), seq([9])))
+    await expect(service.treatInjury(id, helped(db, id, treatment(RIBS.name, 'body', 'Surgery', 6)), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
   it('Treatment success sets treated and clears quick_fixed', async () => {
     const id = await setup({ critical_injuries: [injury('ribs', { quick_fixed: true })] });
     // Paramedic DV15: TECH 6 + 5 + 5 = 16
-    const r = await service.treatInjury(id, treatment(RIBS.name, 'body', 'Paramedic', 5, 6), seq([5]));
+    const r = await service.treatInjury(id, helped(db, id, treatment(RIBS.name, 'body', 'Paramedic', 5, 6)), seq([5]));
     expect(r).toMatchObject({ success: true, dv: 15, kind: 'treatment' });
     const stored = (await character(id)).critical_injuries![0];
     expect(stored.treated).toBe(true);
     expect(stored).not.toHaveProperty('quick_fixed');
   });
 
-  it('cybertech: true with the Paramedic option uses DV15 and records skill_used Cybertech', async () => {
+  it('Cybertech on a body part that is no cyberware => ConflictError, before any roll', async () => {
     const id = await setup({ critical_injuries: [injury('ribs')] });
-    const r = await service.treatInjury(id, { ...treatment(RIBS.name, 'body', 'Paramedic', 4, 6), cybertech: true }, seq([6]));
-    expect(r).toMatchObject({ success: true, roll: 16, dv: 15, skill_used: 'Cybertech' });
+    await expect(service.treatInjury(id, { ...treatment(RIBS.name, 'body', 'Paramedic', 4, 6), skill: 'Cybertech', treaterId: helperNpc(db, id) }, () => { throw new Error('rolled'); }))
+      .rejects.toThrow(CARE_ERRORS.NOT_CYBER);
   });
 
   it('Quick Fix on an already quick-fixed injury => ValidationError', async () => {
     const id = await setup({ critical_injuries: [injury('ribs', { quick_fixed: true })] });
-    await expect(service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6), seq([9])))
+    await expect(service.treatInjury(id, helped(db, id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6)), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
   it('a treated injury is not found', async () => {
     const id = await setup({ critical_injuries: [injury('ribs', { treated: true })] });
-    await expect(service.treatInjury(id, treatment(RIBS.name, 'body', 'Paramedic', 4, 6), seq([9])))
+    await expect(service.treatInjury(id, helped(db, id, treatment(RIBS.name, 'body', 'Paramedic', 4, 6)), seq([9])))
       .rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('same name on head and body: only the given bodyPart changes', async () => {
     const id = await setup({ critical_injuries: [injury('foreign-body'), injury('foreign-head')] });
-    await service.treatInjury(id, quickFix(FOREIGN.name, 'head', 'Paramedic', 4, 6), seq([4]));
+    await service.treatInjury(id, helped(db, id, quickFix(FOREIGN.name, 'head', 'Paramedic', 4, 6)), seq([4]));
     const [bodyInj, headInj] = (await character(id)).critical_injuries!;
     expect(bodyInj.treated).toBe(false);
     expect(headInj.treated).toBe(true);
@@ -205,13 +207,13 @@ describe('treatInjury', () => {
 
   it('an old stored injury without table text resolves its options from the catalog', async () => {
     const id = await setup({ critical_injuries: [{ name: RIBS.name, effect: 'e', body_part: 'body', treated: false }] });
-    const r = await service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6), seq([4]));
+    const r = await service.treatInjury(id, helped(db, id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6)), seq([4]));
     expect(r).toMatchObject({ success: true, dv: 13 });
   });
 
-  it('Quick Fix without actorTech uses stats.TECH (TECH 7, level 3, d10 4 => 14 > 13)', async () => {
-    const id = await setup({ ...withStats({ TECH: 7 }), critical_injuries: [injury('ribs')] });
-    const r = await service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 3), seq([4]));
+  it("Quick Fix without a treater uses the character's own numbers (TECH 7, level 3, d10 4 => 14 > 13), not the request's", async () => {
+    const id = await setup({ ...withStats({ TECH: 7 }), skills: [{ name: 'Paramedic', level: 3 }], critical_injuries: [injury('ribs')] });
+    const r = await service.treatInjury(id, helped(db, id, quickFix(RIBS.name, 'body', 'Paramedic', 9)), seq([4]));
     expect(r).toMatchObject({ success: true, roll: 14 });
   });
 });
@@ -354,33 +356,33 @@ describe('stabilize', () => {
 
   it('full HP => ValidationError', async () => {
     const id = await setup();
-    await expect(service.stabilize(id, { skill: 'Paramedic', skillLevel: 6, actorTech: 6 }, seq([9])))
+    await expect(service.stabilize(id, helped(db, id, { skill: 'Paramedic', skillLevel: 6, actorTech: 6 }), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
   it.each([[39, 10, 'light'], [19, 13, 'serious'], [0, 15, 'mortal']])('HP %i/40 => DV %i (%s)', async (current, dv, ws) => {
     const id = await setup(hp(current));
-    const r = await service.stabilize(id, { skill: 'First Aid', skillLevel: 2, actorTech: 5 }, seq([3]));
+    const r = await service.stabilize(id, helped(db, id, { skill: 'First Aid', skillLevel: 2, actorTech: 5 }), seq([3]));
     expect(r.dv).toBe(dv);
     expect(r.wound_state).toBe(ws);
   });
 
   it('a total equal to the DV fails (5 + 2 + 3 = 10 vs DV10)', async () => {
     const id = await setup(hp(39));
-    const r = await service.stabilize(id, { skill: 'First Aid', skillLevel: 2, actorTech: 5 }, seq([3]));
+    const r = await service.stabilize(id, helped(db, id, { skill: 'First Aid', skillLevel: 2, actorTech: 5 }), seq([3]));
     expect(r.success).toBe(false);
     expect((await character(id)).stabilized).toBeUndefined();
   });
 
   it('a Cybertech skill is rejected', async () => {
     const id = await setup(hp(20));
-    await expect(service.stabilize(id, { skill: 'Cybertech' as never, skillLevel: 6, actorTech: 6 }, seq([9])))
+    await expect(service.stabilize(id, helped(db, id, { skill: 'Cybertech' as never, skillLevel: 6, actorTech: 6 }), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
   it('mortal success => HP 1, running penalty cleared, injury penalties remain, unconscious', async () => {
     const id = await setup({ ...hp(0), death_save_penalty: 4, critical_injuries: [injury('lung')] });
-    const r = await service.stabilize(id, { skill: 'Paramedic', skillLevel: 6, actorTech: 6 }, seq([5]));
+    const r = await service.stabilize(id, helped(db, id, { skill: 'Paramedic', skillLevel: 6, actorTech: 6 }), seq([5]));
     expect(r).toEqual({
       success: true, roll: 17, dv: 15, wound_state: 'mortal', hp_before: 0, hp_after: 1, unconscious: true, modifier: 0, applied_modifiers: [],
     });
@@ -394,7 +396,7 @@ describe('stabilize', () => {
   it('failure changes nothing', async () => {
     const id = await setup({ ...hp(0), death_save_penalty: 4 });
     const before = fs.readFileSync(wsPath(id), 'utf8');
-    const r = await service.stabilize(id, { skill: 'Paramedic', skillLevel: 6, actorTech: 6 }, seq([2]));
+    const r = await service.stabilize(id, helped(db, id, { skill: 'Paramedic', skillLevel: 6, actorTech: 6 }), seq([2]));
     expect(r.success).toBe(false);
     expect(r.unconscious).toBe(false);
     expect(JSON.parse(fs.readFileSync(wsPath(id), 'utf8'))).toEqual(JSON.parse(before));
@@ -402,20 +404,20 @@ describe('stabilize', () => {
 
   it('light success => HP unchanged', async () => {
     const id = await setup(hp(39));
-    const r = await service.stabilize(id, { skill: 'First Aid', skillLevel: 4, actorTech: 5 }, seq([5]));
+    const r = await service.stabilize(id, helped(db, id, { skill: 'First Aid', skillLevel: 4, actorTech: 5 }), seq([5]));
     expect(r).toMatchObject({ success: true, hp_before: 39, hp_after: 39, unconscious: false });
   });
 
   it('serious (19/40) success => HP 19, running penalty unchanged', async () => {
     const id = await setup({ ...hp(19), death_save_penalty: 2 });
-    const r = await service.stabilize(id, { skill: 'Paramedic', skillLevel: 4, actorTech: 5 }, seq([5]));
+    const r = await service.stabilize(id, helped(db, id, { skill: 'Paramedic', skillLevel: 4, actorTech: 5 }), seq([5]));
     expect(r).toMatchObject({ success: true, hp_after: 19 });
     expect((await character(id)).death_save_penalty).toBe(2);
   });
 
   it('without actorTech uses stats.TECH (self-stabilization allowed)', async () => {
     const id = await setup({ ...hp(39), ...withStats({ TECH: 7 }), skills: [{ name: 'First Aid', level: 1 }] });
-    const r = await service.stabilize(id, { skill: 'First Aid' }, seq([3]));
+    const r = await service.stabilize(id, helped(db, id, { skill: 'First Aid' }), seq([3]));
     expect(r).toMatchObject({ roll: 11, success: true });
   });
 });
@@ -487,10 +489,10 @@ describe('rest natural healing', () => {
 
   it('a successful Stabilize at 30/40 sets stabilized; a failed one does not', async () => {
     const ok = await setup({ hp: { current: 30, max: 40 } });
-    await service.stabilize(ok, { skill: 'First Aid', skillLevel: 4, actorTech: 5 }, seq([5]));
+    await service.stabilize(ok, helped(db, ok, { skill: 'First Aid', skillLevel: 4, actorTech: 5 }), seq([5]));
     expect((await character(ok)).stabilized).toBe(true);
     const fail = await setup({ hp: { current: 30, max: 40 } });
-    await service.stabilize(fail, { skill: 'First Aid', skillLevel: 2, actorTech: 5 }, seq([2]));
+    await service.stabilize(fail, helped(db, fail, { skill: 'First Aid', skillLevel: 2, actorTech: 5 }), seq([2]));
     expect((await character(fail)).stabilized).toBeUndefined();
   });
 });
@@ -516,23 +518,20 @@ describe('missing TECH or BODY (#650)', () => {
   describe.each([['absent', undefined], ['null', null], ['text', '7'], ['zero', 0], ['a fraction', 2.5], ['over 20', 21]])('TECH %s', (_label, value) => {
     it('refuses a self-stabilization', async () => {
       const id = await setup({ ...statsWith('TECH', value), hp: { current: 10, max: 40 } });
-      await refused(id, () => service.stabilize(id, { skill: 'First Aid', skillLevel: 4 }, noRoll), NO_TECH);
+      await refused(id, () => service.stabilize(id, helped(db, id, { skill: 'First Aid', skillLevel: 4 }), noRoll), NO_TECH);
     });
 
     it('refuses a self-performed Quick Fix', async () => {
       const id = await setup({ ...statsWith('TECH', value), critical_injuries: [injury('ribs')] });
-      await refused(id, () => service.treatInjury(
-        id, { injuryName: RIBS.name, bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 4 }, noRoll), NO_TECH);
+      await refused(id, () => service.treatInjury(id, helped(db, id, { injuryName: RIBS.name, bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 4 }), noRoll), NO_TECH);
     });
   });
 
   it("another person's TECH still works for a character without one", async () => {
     const id = await setup({ ...statsWith('TECH', undefined), hp: { current: 39, max: 40 }, critical_injuries: [injury('ribs')] });
     // TECH 6 + First Aid 2 + d10 5 = 13; TECH 6 + Paramedic 4 + d10 4 = 14
-    expect(await service.stabilize(id, { skill: 'First Aid', skillLevel: 2, actorTech: 6 }, seq([5]))).toMatchObject({ roll: 13 });
-    expect(await service.treatInjury(
-      id, { injuryName: RIBS.name, bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 4, actorTech: 6 }, seq([4]),
-    )).toMatchObject({ roll: 14 });
+    expect(await service.stabilize(id, helped(db, id, { skill: 'First Aid', skillLevel: 2, actorTech: 6 }), seq([5]))).toMatchObject({ roll: 13 });
+    expect(await service.treatInjury(id, helped(db, id, { injuryName: RIBS.name, bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 4, actorTech: 6 }), seq([4]))).toMatchObject({ roll: 14 });
   });
 
   it('refuses a Death Save without BODY and without a stored death_save; the running penalty does not grow', async () => {
