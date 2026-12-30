@@ -2223,7 +2223,7 @@ export class CombatService {
       doses: toldForGM(state.doses_done, since), // #539
       trauma: traumaForGM(state.trauma_done, since),
       bodysculpting: sculptForGM(state.bodysculpt_done, since),
-      hospital: hospitalView(state.hospital, this.inventoryService.economy()) ?? undefined, // #623: as long as the visit is not paid
+      hospital: this.visit(state) ?? undefined, // #623: as long as the visit is not paid
       harvest: harvestForGM(state.harvest), // #558: as long as that body is the last one
     };
   }
@@ -3552,11 +3552,17 @@ export class CombatService {
     if (campaignId !== null && this.occupied(campaignId, await this.worldState(campaignId)).has(inventoryId)) throw new ConflictError(STASIS_ERRORS.OCCUPIED); // #540: read last
   }
 
+  /** #623: the hospital visit under way. It ends with the character: the dead get no bill. */
+  private visit(state: WorldState): ReturnType<typeof hospitalView> {
+    return deathOf(state.character) === null ? hospitalView(state.hospital, this.inventoryService.economy()) : null;
+  }
+
   /** Neither an hour nor a day passes while jacked in, in combat (#567) or on fire (#569). */
   assertTimeCanPass(campaignId: string, state: WorldState): void {
     if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.TIME_IN_RUN);
     if (this.encounters.getActive(campaignId)) throw new ConflictError(DECK_ERRORS.TIME_IN_COMBAT);
-    if (isBurning(state.netrun_state, this.campaignManager.getCampaignCharacterId(campaignId))) throw new ConflictError(DECK_ERRORS.TIME_ON_FIRE);
+    // Nobody puts out the fire of a dead runner, and it holds nobody up
+    if (deathOf(state.character) === null && isBurning(state.netrun_state, this.campaignManager.getCampaignCharacterId(campaignId))) throw new ConflictError(DECK_ERRORS.TIME_ON_FIRE);
   }
 
   /**
@@ -4515,7 +4521,7 @@ export class CombatService {
       inventory_character_id: inventoryCharacterId,
       shields: inventoryCharacterId ? this.inventoryService.getShields(inventoryCharacterId) : [],
       in_cover: shieldUp(this.playerRow(campaignId)?.shield) || inventoryCharacterId !== null && shieldUp(this.inventoryService.shieldInHand(inventoryCharacterId, this.getInjuries(state))),
-      hospital: hospitalView(state.hospital, this.inventoryService.economy()),
+      hospital: this.visit(state),
       service_done: state.service_done?.message_id ?? null,
       repairs: inventoryCharacterId ? this.inventoryService.getRepairs(inventoryCharacterId) : [],
       armor_penalty: armorPenalty,

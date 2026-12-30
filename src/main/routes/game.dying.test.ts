@@ -199,6 +199,17 @@ describe('one Death Save a Turn', () => {
     expect([await s.active(), (await s.row(s.guard)).death_save_due]).toEqual([s.guard, true]); // the next one is due
   });
 
+  it('nor in the Turn of somebody else, when nobody was left to act in between', async () => {
+    const s = await scene();
+    await s.begin();
+    ok(await s.patch(s.guard, { hp_current: 0 }));
+    ok(await s.next());
+    for (const who of [s.player, s.thug, s.guard]) ok(await s.patch(who, { defeated: true }));
+    expect(await s.active()).toBeNull();
+    for (const who of [s.thug, s.guard]) ok(await s.patch(who, { defeated: false }));
+    expect([await s.active(), (await s.row(s.guard)).death_save_due]).toEqual([s.thug, false]);
+  });
+
   it('also when the tracker says defeated and takes it back', async () => {
     const s = await scene();
     await s.begin();

@@ -228,7 +228,7 @@ export function monthlyRent(home: CharacterHome, rows: readonly EconomyRow[]): n
 }
 
 /** As the GM reads it: the tier that is paid for now, with what it covers, and the home. */
-export function livingForGM(raw: unknown, rows: readonly EconomyRow[], since?: string): Record<string, unknown> | undefined {
+export function livingForGM(raw: unknown, rows: readonly EconomyRow[], since?: string, owes = true): Record<string, unknown> | undefined {
   const living = readLiving(raw);
   if (!living) return undefined;
   const { lifestyle, home, owned, left_corporation, hunger, hospital_debts, trauma_team: team } = living;
@@ -245,7 +245,7 @@ export function livingForGM(raw: unknown, rows: readonly EconomyRow[], since?: s
     ...(home ? { home: { name: home.name, tenure: home.tenure, ...(typeof rent === 'number' ? { monthly_rent: rent } : {}) } } : {}),
     ...(owned ? { owns_but_does_not_live_in: owned } : {}),
     ...(left_corporation ? { without_corporation: true } : {}),
-    ...(hospital_debts ? { owes_the_hospital: hospital_debts.map((d) => ({ eb: d.eb, due_month: d.due })) } : {}),
+    ...(owes && hospital_debts ? { owes_the_hospital: hospital_debts.map((d) => ({ eb: d.eb, due_month: d.due })) } : {}),
     ...(hunger ? { starving: hunger.failed ? 'died of it' : true } : {}),
     ...(events.length > 0 ? { just_happened: events.map((e) => ({ date: e.date, what: livingEventText(e) })) } : {}),
   };

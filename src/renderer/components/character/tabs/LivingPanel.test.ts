@@ -52,6 +52,15 @@ describe('LivingPanel', () => {
     expect(saved).not.toHaveBeenCalled();
   });
 
+  it('offers no bill of a dead character for payment', async () => {
+    const living = { lifestyle: { name: RATIONS, paid_through: '2045-01' }, hospital_debts: [{ eb: 240, due: '2045-02' }] };
+    const props = { character: sheet(living), characterId: 'c1', gameDate: '2045-02-03', onSaved: saved };
+    await render(props);
+    expect(box.textContent).toMatch(/Not paid this month/);
+    await render({ ...props, dead: true });
+    expect([/Not paid this month/.test(box.textContent!), [...box.querySelectorAll('button')].filter((b) => /pay/i.test(b.textContent!)).map((b) => b.textContent)]).toEqual([false, []]);
+  });
+
   it('read-only without a character id, and says so when the table is missing', async () => {
     await render({ character: sheet() });
     expect([select(), box.textContent]).toEqual([null, expect.stringContaining('HomeNone')]);

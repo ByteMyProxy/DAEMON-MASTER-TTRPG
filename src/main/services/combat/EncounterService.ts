@@ -1500,6 +1500,8 @@ export class EncounterService {
       updated_at = ? WHERE id = ? AND campaign_id = ? AND status = 'active' AND turn_version = ?`)
       .run(active, round, now(), state.id, state.campaign_id, state.version);
     if (result.changes === 0) throw new ConflictError(TURN_ERRORS.TURN_CHANGED);
+    // A Death Save belongs to the Turn that began with it: one that was never rolled (healed first) does not come back later
+    for (const { id, save_due } of this.saveMarks(state.id)) if (save_due !== undefined) this.writeConditions({ id, encounter_id: state.id }, { save_due: undefined });
     state.active = active;
     state.round = round;
     state.version += 1;
@@ -1530,8 +1532,6 @@ export class EncounterService {
   /** The Turn goes to `next`, in a new Round when the queue is through. Whoever comes with that Round (#542) stands on top of the queue and may be first. */
   private passTo(state: TurnState, next: { id: string | null; wrapped: boolean }, leavingId?: string): void {
     const round = (state.round ?? 1) + (next.wrapped ? 1 : 0);
-    // A Death Save belongs to the Turn that began with it: one that was never rolled (healed first) does not come back later
-    for (const { id, save_due } of this.saveMarks(state.id)) if (save_due !== undefined) this.writeConditions({ id, encounter_id: state.id }, { save_due: undefined });
     let first = next.id;
     if (next.wrapped && this.traumaArrives(state, round)) {
       const views = this.views(state);

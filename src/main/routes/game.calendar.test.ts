@@ -82,7 +82,7 @@ describe('monthly costs', () => {
     expect((await s.pass(24)).body.stopped).toBe(true);
     const file = `${getDataDir()}/campaigns/${s.campaignId}/world-state.json`;
     const w = s.world();
-    fs.writeFileSync(file, JSON.stringify({ ...w, character: { ...w.character, dead: { at: 'x', cause: 'death_save' } } }));
+    fs.writeFileSync(file, JSON.stringify({ ...w, netrun_state: { active: false, runner_id: s.id, current_floor: 0, floor_count: 1, floors: [], programs: [], interface_skill: 4, net_actions_remaining: 0, encounter_log: [], status_effects: [{ type: 'cyberdeck_fire', value: 2, source: 'p1' }] }, character: { ...w.character, dead: { at: 'x', cause: 'death_save' } } })); // nobody can put out their cyberdeck any more
     const before = s.living();
     const gone = await s.pass(24 * 20);
     expect([gone.status, gone.body.date, gone.body.stopped ?? false, gone.body.living ?? []]).toEqual([200, '2045-02-21', false, []]);

@@ -56,6 +56,7 @@ it('the hospital sends no bill to the dead', async () => {
   s.hurt({ dead: { at: 'x', cause: 'death_save' } });
   const out = await s.post('hospital/checkout', {});
   expect([out.status, out.body.error, s.money()]).toEqual([409, DYING_ERRORS.DEAD, 5000]);
+  expect((await s.status()).hospital).toBeNull(); // so no button that can only fail
 });
 
 describe('POST /api/game/service', () => {
@@ -227,6 +228,9 @@ describe('the hospital', () => {
     const after = await seen();
     expect([after.hospital, after.character.living.owes_the_hospital]).toEqual([undefined, [{ eb: 240, due_month: '2045-02' }]]);
     expect(JSON.stringify(after.character.living.just_happened)).toContain('Still owed: 240 eb');
+    s.hurt({ dead: { at: 'x', cause: 'death_save' } });
+    expect((await seen()).character.living.owes_the_hospital).toBeUndefined();
+    s.hurt({ dead: undefined });
     s.hurt({ critical_injuries: [CUT] });
     await s.post('hospital', treat(CUT));
     await campaignManager.unassignCharacter(s.campaignId);

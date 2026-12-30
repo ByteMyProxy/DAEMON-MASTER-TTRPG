@@ -17,11 +17,13 @@ interface LivingPanelProps {
   /** #618: the in-game day; null outside a campaign, where nothing falls due. */
   gameDate?: string | null;
   /** Absent = read-only. */
+  /** They owe nothing any more, whatever they died of. */
+  dead?: boolean;
   onSaved?: () => void | Promise<void>;
 }
 
 /** The home and the Lifestyle with what they cost each month (#616), and moving (#617, Core PDF p.154, p.378-381). */
-export function LivingPanel({ character, characterId, gameDate = null, onSaved }: LivingPanelProps) {
+export function LivingPanel({ character, characterId, gameDate = null, dead = false, onSaved }: LivingPanelProps) {
   const snapshot = useCatalogStore((s) => s.snapshotVersion);
   const rows = useMemo(() => getEconomy(), [snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
   const gmControlled = useGmControlledSheet(); // #557
@@ -35,7 +37,7 @@ export function LivingPanel({ character, characterId, gameDate = null, onSaved }
   const [picked, setPicked] = useState('');
   const home = homes.find((h) => h.name === picked);
   const off = busy || gmControlled;
-  const due = dueNow(living, gameDate, rows);
+  const due = dueNow(living, dead ? null : gameDate, rows);
   const events = eventLines(living?.events ?? []).reverse().slice(0, 5);
 
   async function send(request: (id: string) => Promise<unknown>, failed: string) {
@@ -65,7 +67,7 @@ export function LivingPanel({ character, characterId, gameDate = null, onSaved }
   const payFirst = (what: BillKind) => send((id) => apiClient.put(`/api/inventory/${id}/pay-first`, { what }), 'Could not change what is paid first');
   const setMember = (member: boolean) => send((id) => apiClient.put(`/api/inventory/${id}/corporation`, { member }), 'Could not change the Corporation');
 
-  const early = living?.hunger?.failed || due?.bills.some((b) => b.what === 'hospital') ? 0 : (living?.hospital_debts ?? []).reduce((sum, d) => sum + d.eb, 0); // #623: before it is due
+  const early = dead || living?.hunger?.failed || due?.bills.some((b) => b.what === 'hospital') ? 0 : (living?.hospital_debts ?? []).reduce((sum, d) => sum + d.eb, 0); // #623: before it is due
 
   return (
     <ScanPanel>
