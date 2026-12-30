@@ -802,6 +802,7 @@ app.post('/api/inventory/:characterId/humanity/therapy', writeRateLimit);
 app.post('/api/inventory/:characterId/bodysculpt', writeRateLimit);
 app.put('/api/inventory/:characterId/lifestyle', writeRateLimit);
 app.post('/api/inventory/:characterId/home', writeRateLimit);
+app.put('/api/inventory/:characterId/trauma-team', writeRateLimit);
 app.put('/api/inventory/:characterId/corporation', writeRateLimit);
 app.put('/api/inventory/:characterId/pay-first', writeRateLimit);
 app.post('/api/inventory/:characterId/pay-bill', writeRateLimit);

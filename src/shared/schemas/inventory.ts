@@ -1,4 +1,5 @@
 import { BILLS, MONTHLY_BILLS } from '../rules/livingEvents.js';
+import { TRAUMA_TIERS } from '../rules/traumaTeam.js';
 import { HOME_ACTS, LIVING_NAME_MAX } from '../rules/living.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
 import { WAYS_IN } from '../rules/nightMarket.js';
@@ -217,9 +218,13 @@ export const validateCorporation = ajv.compile({
 export const validatePayFirst = ajv.compile({
   type: 'object', required: ['what'], additionalProperties: false, properties: { what: { type: 'string', enum: [...MONTHLY_BILLS] } },
 });
+/** #541 */
+export const validateCoverage = ajv.compile({
+  type: 'object', required: ['tier'], additionalProperties: false, properties: { tier: { type: 'string', enum: [...TRAUMA_TIERS, 'none'] } },
+});
 /** Which bill that is due (#618, #623). */
 export const validateBill = ajv.compile({
-  type: 'object', required: ['what'], additionalProperties: false, properties: { what: { type: 'string', enum: [...BILLS] } },
+  type: 'object', required: ['what'], additionalProperties: false, properties: { what: { type: 'string', enum: BILLS.filter((b) => b !== 'trauma_team') } }, // #541: coverage lapses, it is never paid late
 });
 /** #555: shorted out, or working again. */
 export const validateShorted = validateCoat;

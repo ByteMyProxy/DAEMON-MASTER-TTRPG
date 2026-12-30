@@ -421,6 +421,16 @@ describe('GM [WORLD STATE].character.patron (#483)', () => {
   });
 });
 
+describe('GM [WORLD STATE].character.living.trauma_team (#541)', () => {
+  beforeEach(() => { vi.restoreAllMocks(); });
+
+  it('names the tier that is paid, and the prompt says what it means', async () => {
+    const { world, prompt } = await send(await createCampaign({ living: { trauma_team: { tier: 'executive', since: '2045-01-01', paid_through: '2045-01' } } }));
+    expect((world.character as { living: Record<string, unknown> }).living.trauma_team).toMatchObject({ tier: 'Executive' });
+    expect(prompt).toContain('"trauma_team" in character.living is the Trauma Team coverage paid for this month');
+  });
+});
+
 describe('GM [WORLD STATE].character.current_luck (#488)', () => {
   beforeEach(() => { vi.restoreAllMocks(); });
 

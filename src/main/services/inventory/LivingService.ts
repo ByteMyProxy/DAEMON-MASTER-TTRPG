@@ -8,6 +8,7 @@ import {
 import { CLOCK_ERRORS, dateOf, daysBegun, monthOf, nextMonth, readGameTime } from '../../../shared/rules/calendar.js';
 import { BILL_TEXT, LIVING_EVENTS_MAX, type BillKind, type LivingEvent } from '../../../shared/rules/livingEvents.js';
 import { BILL_ERRORS, dueBills, firstStop, payLate, settleDays, undated, type Bill, type DeathSaveRoll } from '../../../shared/rules/settlement.js';
+import { TIER_TEXT, changeCoverage, type TraumaTier } from '../../../shared/rules/traumaTeam.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 
@@ -45,6 +46,21 @@ export class LivingService {
       if (who.role !== 'Exec') throw new ConflictError(LIVING_ERRORS.NOT_EXEC);
       return withCorporation(living, member);
     });
+  }
+
+  /** #541: Trauma Team coverage: the month under way is paid now, a change comes with the next one. The money and the record change together. */
+  setCoverage(characterId: string, tier: TraumaTier | 'none'): { living: Living; balance: number } {
+    const db = this.db.getDatabase();
+    return db.transaction(() => {
+      const clock = db.prepare('SELECT g.game_time FROM characters c JOIN campaigns g ON g.id = c.campaign_id WHERE c.id = ?').get(characterId) as { game_time: string | null } | undefined;
+      const living = this.change(characterId, (now) => {
+        const done = changeCoverage(now, tier, clock ? dateOf(readGameTime(clock.game_time)) : null, this.inventoryService.economy());
+        if (typeof done === 'string') throw new ConflictError(done);
+        if (done.eb > 0 && tier !== 'none') this.inventoryService.adjustBalance(characterId, -done.eb, `Trauma Team, first month: ${TIER_TEXT[tier]}`, 'purchase');
+        return done.living;
+      });
+      return { living, balance: this.inventoryService.getBalance(characterId) };
+    })();
   }
 
   /** #618: what a player whose money does not cover both bills wants paid first. */

@@ -1,4 +1,5 @@
 import { BILLS, EVENT_NAME_MAX, LIVING_EVENTS_MAX, LIVING_EVENT_KINDS } from '../rules/livingEvents.js';
+import { TRAUMA_TIERS } from '../rules/traumaTeam.js';
 import { DEBT_MAX, HOSPITAL_DEBTS_MAX, HUNGER_SAVES_MAX, LIVING_NAME_MAX, MONTH_PATTERN, OWNED_HOMES_MAX, TENURES } from '../rules/living.js';
 import Ajv from 'ajv';
 import { DEATH_CAUSES } from '../combat/dying.js';
@@ -313,6 +314,13 @@ export const LibraryCharacterSchema = {
         owned: { type: 'array' as const, maxItems: OWNED_HOMES_MAX, items: { type: 'string' as const, maxLength: LIVING_NAME_MAX } },
         left_corporation: { type: 'boolean' as const },
         pay_first: { type: 'string' as const, enum: ['rent'] },
+        trauma_team: { // #541
+          type: 'object' as const, required: ['tier'] as const, additionalProperties: false,
+          properties: {
+            tier: { type: 'string' as const, enum: [...TRAUMA_TIERS] }, next: { type: 'string' as const, enum: [...TRAUMA_TIERS, 'none'] },
+            since: { type: 'string' as const, maxLength: 10 }, paid_through: { type: 'string' as const, pattern: MONTH_PATTERN },
+          },
+        },
         hospital_debts: { // #623
           type: 'array' as const, maxItems: HOSPITAL_DEBTS_MAX,
           items: {

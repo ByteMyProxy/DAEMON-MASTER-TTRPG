@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import request from 'supertest';
 import { app, db, gameDataService } from '../server.js';
 import fs from 'fs/promises';
@@ -448,6 +448,10 @@ describe('Game API - treat injury', () => {
       .post('/api/campaigns')
       .send({ name: 'Injury Test', tone: 'gritty' });
     injuryCampaignId = res.body.id;
+  });
+
+  // Each test has the injury fresh: a Quick Fix that works by chance would change the next answer
+  beforeEach(async () => {
     // Set up a character with an existing critical injury
     const wsDir = path.join(getDataDir(), 'campaigns', injuryCampaignId);
     await fs.mkdir(wsDir, { recursive: true });

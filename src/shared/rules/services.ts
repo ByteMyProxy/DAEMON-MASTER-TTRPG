@@ -17,7 +17,7 @@ export const SERVICE_ERRORS = Object.freeze({
   NO_TABLE: 'The list of services is not in the catalog: import the Core Rulebook first',
   UNKNOWN: 'That service is not in the catalog',
   QUANTITY: `quantity must be a whole number from 1 to ${SERVICE_QUANTITY_MAX}`,
-  ELSEWHERE: 'The app does this elsewhere: therapy, Bodysculpting and installations on the character sheet, hospital care under Care and repairs',
+  ELSEWHERE: 'The app does this elsewhere: therapy, Bodysculpting and installations on the character sheet, hospital care under Care and repairs, Trauma Team coverage under Status on the sheet',
   NO_CHARACTER: 'This campaign has no character with an inventory. Assign the character again.',
   NOT_NEWEST: 'Only the service in the newest message of the GM can be paid',
   NO_OFFER: 'This message offers no service',
@@ -25,7 +25,7 @@ export const SERVICE_ERRORS = Object.freeze({
 });
 
 /** Rows with a procedure of their own in the app; it charges them there. */
-const ELSEWHERE_RE = /^(?:Bodysculpting|Therapy|Found Cyberware Installation)\b/i;
+const ELSEWHERE_RE = /^(?:Bodysculpting|Therapy|Trauma ?Team|Found Cyberware Installation)\b/i;
 const isElsewhere = (r: ServiceRow): boolean => r.treatment_dv !== undefined || r.bed === true || ELSEWHERE_RE.test(r.name);
 
 const serviceRows = (rows: readonly EconomyRow[]): ServiceRow[] => rows.filter((r): r is ServiceRow => r.kind === 'service');

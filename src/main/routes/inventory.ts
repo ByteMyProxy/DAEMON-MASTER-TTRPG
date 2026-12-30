@@ -16,6 +16,7 @@ import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 import type { BillKind } from '../../shared/rules/livingEvents.js';
+import { TRAUMA_TEAM_ERRORS, type TraumaTier } from '../../shared/rules/traumaTeam.js';
 import { BILL_ERRORS } from '../../shared/rules/settlement.js';
 import { LIVING_ERRORS, type HomeAct } from '../../shared/rules/living.js';
 import {
@@ -33,7 +34,7 @@ import {
   validateHeldItem, validateReload,
   validateBodysculpt,
   validateHumanityTherapy,
-  validateLifestyle, validateHome, validateBill, validatePayFirst, validateCorporation,
+  validateLifestyle, validateHome, validateBill, validatePayFirst, validateCorporation, validateCoverage,
   validateCyberwareDestroy,
   validateCyberwareMedicalGrade,
   formatInventoryValidationErrors,
@@ -119,6 +120,18 @@ router.put('/:characterId/corporation', async (req: Request, res: Response, next
     const living = svc.livingService.setCorporation(req.params.characterId, (req.body as { member: boolean }).member);
     await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
     res.json({ living });
+  } catch (error) { next(error); }
+});
+
+// PUT /api/inventory/:characterId/trauma-team - buys, changes or ends Trauma Team coverage (#541, Core PDF p.224-225)
+router.put('/:characterId/trauma-team', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateCoverage(req.body)) throw new ValidationError(TRAUMA_TEAM_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const done = svc.livingService.setCoverage(req.params.characterId, (req.body as { tier: TraumaTier | 'none' }).tier);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json(done);
   } catch (error) { next(error); }
 });
 
