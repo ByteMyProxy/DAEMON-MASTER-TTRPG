@@ -1,16 +1,21 @@
 /** #786: everything somebody can do besides an attack or a Grab, as cards. Pure; the server decides. */
 import type { ActionCard } from '@/components/combat/board/Chips';
 import { grappleActs } from '@/lib/grapple';
+import { callProblem, isHurt } from '@shared/combat/traumaCall';
 import { speedwareReady } from '@shared/data/speedware';
+import { readLiving } from '@shared/rules/living';
+import { TIER_TEXT, type TraumaTier } from '@shared/rules/traumaTeam';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
 
-export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis';
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma';
 
 export const CARE_TARGET = 'Choose who it is for as the target.';
 
 export interface MoreFacts {
   /** #540: the actor is a Medtech, who alone operates stasis gear. */
   medtech?: boolean;
+  /** #542: the Trauma Team coverage of the player's character. */
+  coverage?: TraumaTier;
   encounter: EncounterView;
   status: CombatStatus | null;
   /** The character's weapons in hand; empty for anybody else. */
@@ -22,6 +27,9 @@ export interface MoreFacts {
   /** Defenses of NET Architectures in play; `due`: one waits for its attack or still hurts somebody. */
   defenses: { count: number; due: boolean };
 }
+
+/** The coverage of this month, from the sheet. */
+export const traumaTier = (character: object | null | undefined): TraumaTier | undefined => readLiving((character as { living?: unknown } | null | undefined)?.living)?.trauma_team?.tier;
 
 /** Something on the ground, or in the hands of whoever took it. */
 export interface Fallen { key: string; name: string; takenBy?: string }
@@ -76,6 +84,11 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   const wounded = hp !== undefined && hp.current < hp.max;
   if (!defense) add('first_aid', 'First aid', 'Stabilize', wounded ? undefined : player ? 'You are not wounded' : 'The player is not wounded');
   if (!defense && facts.medtech) add('stasis', 'Stasis', 'Cryopump or Cryotank', player && (status?.stasis_gear?.length ?? 0) === 0 ? 'You own none' : undefined);
+  const call = encounter.trauma_team;
+  if (!defense && (call || facts.coverage)) { // #542
+    add('trauma', 'Trauma Team', call ? (call.rounds_left === null ? 'Leave with them' : `Here in ${count(call.rounds_left, 'Round', 'Rounds')}`) : TIER_TEXT[facts.coverage!],
+      call?.rounds_left === null ? undefined : callProblem(facts.coverage, !status || isHurt(status.hp, status.critical_injuries ?? []), encounter.round, call) ?? undefined);
+  }
   const acts = grappleActs(actor).length;
   if (!defense) add('grapple', 'Grapple', count(acts, 'choice', 'choices'), acts > 0 ? undefined : actor.grapple ? 'Held: Grab to break free' : 'Nobody grabbed');
   if (facts.moves > 0) add('moves', 'Special Moves', count(facts.moves, 'move', 'moves'));

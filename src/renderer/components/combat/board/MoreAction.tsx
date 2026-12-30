@@ -22,6 +22,7 @@ import type { RollExtras } from './GrabAction';
 import { GrappleAction } from './GrappleAction';
 import { SpecialMoveAction } from './SpecialMoveAction';
 import { StasisAction } from './StasisAction';
+import { TraumaTeamAction } from './TraumaTeamAction';
 
 /** What every action besides an attack gets from "Your Action" (#786). */
 export interface MoreProps {
@@ -59,6 +60,7 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
     case 'shield': return <ShieldAction {...props} />;
     case 'reload': return <ReloadAction {...props} />;
     case 'stasis': return <StasisAction key={props.actor.id} {...props} />;
+    case 'trauma': return <TraumaTeamAction {...props} />;
     case 'first_aid': return <FirstAidAction key={props.actor.id} {...props} />;
     case 'grapple': return <GrappleAction {...props} />;
     case 'moves': return <SpecialMoveAction {...props} />;

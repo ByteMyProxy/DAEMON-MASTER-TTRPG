@@ -119,6 +119,13 @@ describe('HospitalPanel', () => {
     await press('Stabilize');
     expect(box.querySelector('[role=alert]')!.textContent).toBe(HOSPITAL_ERRORS.STABLE);
   });
+  it('says what Trauma Team pays for, and bills only the nights (#542)', async () => {
+    await panel({ hp: { current: 5, max: 40 }, hospital: { dv: 0, treated: ['Trauma Team (Silver)'], nights: 1, covered: 'silver', bill: { eb: 90, treatment: 0, bed: 90 } } });
+    expect(box.textContent).toContain('Trauma Team (Silver) pays for every treatment but Surgery, not for the nights.');
+    expect(button('Check out and pay 90 eb')).toBeDefined();
+    await panel({ hospital: { dv: 0, treated: ['Trauma Team (Executive)'], nights: 0, covered: 'executive', bill: { eb: 0, treatment: 0, bed: 0 } } });
+    expect(box.textContent).toContain('Trauma Team (Executive) pays for every treatment, not for the nights.');
+  });
   it('does not stabilize twice', async () => {
     await panel({ hp: { current: 5, max: 40 }, stabilized: true });
     expect([button('Stabilize')!.disabled, box.textContent!.includes('Stabilized already')]).toEqual([true, true]);

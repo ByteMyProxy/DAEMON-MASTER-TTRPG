@@ -71,8 +71,8 @@ const NET_TABLE_HEADER_RE = /^\|[^\n]{0,200}\b(?:Standard Difficulty|Lobby Floor
 const DEFENSE_TABLE_HEADER_RE = /^\|[ \t]{0,40}Type\b[^|\n]{0,200}\|[ \t]{0,40}Description\b[^|\n]{0,2000}\|[ \t]{0,40}Default Trigger\b/i;
 /** #495 document and chunk evidence: the sentence that ties a repair to the item's Price Category, up to its first DV (Core PDF p.141). Bounded. */
 const ITEM_REPAIR_RE = /\bPrice[ \t]{1,3}Category[ \t]{1,3}of[ \t]{1,3}the[ \t]{1,3}item[ \t]{0,3}:[^\n:]{1,60}:[ \t]{0,3}DV[ \t]{0,3}\d/i;
-/** #556 document and chunk evidence: the header of one of the medical tables (Core PDF p.227-232). Anchored, bounded. */
-const MEDICAL_TABLE_HEADER_RE = /^\|[ \t]{0,40}(?:Therapy|Typical Installation|Bodysculpting|Type of Trauma)[ \t]{0,200}\|[ \t]{0,40}(?:Description|Surgery DV|Installation|Example of Trauma)\b/i;
+/** #556 document and chunk evidence: the header of one of the medical tables (Core PDF p.225, p.227-232). Anchored, bounded. */
+const MEDICAL_TABLE_HEADER_RE = /^\|[ \t]{0,40}(?:Therapy|Typical Installation|Bodysculpting|Type of Trauma|Trauma Team Member)[ \t]{0,400}\|[ \t]{0,40}(?:Description|Surgery DV|Installation|Example of Trauma|Combat Number)\b/i;
 /** #519 document and chunk evidence: the header of a range table, a weapon type column and then ranges (Core PDF p.173-174). Anchored, bounded. */
 const RANGE_TABLE_HEADER_RE = /^\|[ \t]{0,40}Weapon[ \t]{1,3}Type[ \t]{0,200}\|[ \t]{0,40}\d{1,4}[ \t]{0,3}to[ \t]{0,3}\d{1,4}[ \t]{0,3}m\b/i;
 /** #527 document and chunk evidence: the heading above the Martial Arts forms (Core PDF p.179). Anchored, bounded. */

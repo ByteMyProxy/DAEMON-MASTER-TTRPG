@@ -1,12 +1,12 @@
 /**
  * #556: deterministic parser of the medical procedures the Core Rulebook prints as tables (PDF p.227-232): therapy, what
- * installing cyberware takes, bodysculpting and mental trauma. No LLM and no book data here: a table that cannot be read
- * completely gives no rows (#252).
+ * installing cyberware takes, bodysculpting, mental trauma and who comes when Trauma Team is called (#542, p.225). No LLM and no
+ * book data here: a table that cannot be read completely gives no rows (#252).
  */
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 import {
   INSTALL_VENUES, SCULPT_TYPES, THERAPY_KINDS, type InstallServiceRow, type InstallVenue, type MedicalServiceKind, type MedicalServiceRow,
-  type SculptServiceRow, type TherapyServiceRow, type TraumaServiceRow,
+  type SculptServiceRow, type TherapyServiceRow, type TraumaCallRow, type TraumaServiceRow, type TraumaTeamRow,
 } from '../../shared/types/gamedata.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
@@ -79,7 +79,36 @@ function traumaRow([name, description, loss]: readonly string[]): TraumaServiceR
   return dice === undefined ? undefined : { name, kind: 'trauma', description, humanity_loss: `${dice}d6` };
 }
 
+const TEAM_NAME_RE = /^(Trauma Team (?:Medical )?(?:[A-Z][a-z]+)(?: Officer)?) ?(?:\( ?x(\d) ?\) ?)?(?= )/;
+/** What stands between commas and `and`, without the article; a last piece the page cut off is not there. */
+const listed = (text: string): string[] => text.split(/,|\band\b/).map((w) => w.trim().replace(/^an? /i, '')).filter((w) => w !== '');
+
+/** #542 (p.225): what they carry stands after "wielding", the Skills their Combat Number is for after "these Skills:". */
+function teamRow([about, ...numbers]: readonly string[]): TraumaTeamRow | undefined {
+  const name = TEAM_NAME_RE.exec(about);
+  if (!name || !numbers.every((n) => /^\d{1,3}$/.test(n))) return undefined;
+  const text = about.slice(name[0].length);
+  const carried = /\bwielding ([^.]{1,200})\./i.exec(text);
+  if (!carried) return undefined;
+  const [combat_number, sp, hp, move] = numbers.map(Number);
+  return {
+    name: name[1], kind: 'team', count: Number(name[2] ?? 1), combat_number, sp, hp, move, body: move, ...(/^ ?A Medtech\b/i.test(text) ? { medtech: true as const } : {}),
+    // Several of them carry "Rifles"; what the text calls a Handgun is a Pistol in the weapon table
+    carries: listed(carried[1]).map((w) => w.replace(/\bHandgun\b/i, 'Pistol').replace(/(?<=[a-z])s$/, '')),
+    skills: listed(/\bthese Skills: ([^.]{1,300})/i.exec(text)?.[1] ?? ''),
+  };
+}
+
+/** #542 (p.225): the sentence that names the die. */
+const TEAM_CALL_RE = /\bcalling the Trauma Team, you roll a d(\d{1,2})\. The result is how many Rounds\b/i;
+function teamCall(lines: readonly string[]): TraumaCallRow[] {
+  const sides = new Set(lines.flatMap((l) => (l.length > MAX_EVIDENCE_LINE_CHARS ? [] : TEAM_CALL_RE.exec(l)?.[1] ?? [])));
+  const row: TraumaCallRow = { name: 'Trauma Team Arrival', kind: 'team-call', sides: Number([...sides][0]) };
+  return sides.size === 1 && CATALOG_VALIDATORS['medical-services'](row) ? [row] : [];
+}
+
 const TRAUMA_ROWS = 4;
+const TEAM_ROWS = 4;
 
 /** Header of each table (letters only), how many rows it has and how one is read. */
 const TABLES: ReadonlyMap<string, { kind: MedicalServiceKind; count: number; read: (cells: readonly string[]) => MedicalServiceRow | undefined }> = new Map([
@@ -87,10 +116,11 @@ const TABLES: ReadonlyMap<string, { kind: MedicalServiceKind; count: number; rea
   ['typicalinstallation|surgerydvmedtechonly|costtoinstallatahospital', { kind: 'install' as const, count: INSTALL_VENUES.length, read: installRow }],
   ['bodysculpting|installation|cost|humanityloss|surgerydvmedtechonly', { kind: 'bodysculpt' as const, count: SCULPT_TYPES.length, read: sculptRow }],
   ['typeoftrauma|exampleoftrauma|humanityloss', { kind: 'trauma' as const, count: TRAUMA_ROWS, read: traumaRow }],
+  ['traumateammember|combatnumber|sp|hp|movebody', { kind: 'team' as const, count: TEAM_ROWS, read: teamRow }],
 ]);
 
 /** What a whole Core Rulebook gives: every kind complete. */
-export const CORE_MEDICAL_ROW_COUNT = [...TABLES.values()].reduce((n, t) => n + t.count, 0);
+export const CORE_MEDICAL_ROW_COUNT = [...TABLES.values()].reduce((n, t) => n + t.count, 0) + 1; // the sentence of the call
 
 const MAX_TABLE_LINES = 12;
 
@@ -116,5 +146,5 @@ export function parseMedicalTables(markdown: string): MedicalServiceRow[] {
     i = end - 1;
     if (rows.length > 0 && !found.has(rows[0].kind)) found.set(rows[0].kind, rows);
   }
-  return [...TABLES.values()].flatMap((t) => found.get(t.kind) ?? []);
+  return [...[...TABLES.values()].flatMap((t) => found.get(t.kind) ?? []), ...teamCall(lines)];
 }

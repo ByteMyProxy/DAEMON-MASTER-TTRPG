@@ -238,6 +238,9 @@ export class DatabaseService {
     if (currentVersion < 66) {
       this.migrateToV66();
     }
+    if (currentVersion < 67) {
+      this.migrateToV67();
+    }
   }
 
   private migrateToV14(): void {
@@ -1791,6 +1794,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'game_time')) this.db.exec('ALTER TABLE campaigns ADD COLUMN game_time TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(60);
+    })();
+  }
+
+  /** #542: the call for Trauma Team of a fight (`shared/combat/traumaCall.ts`), JSON, server-only. */
+  private migrateToV67(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'trauma_team')) this.db.exec('ALTER TABLE encounters ADD COLUMN trauma_team TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(67);
     })();
   }
 

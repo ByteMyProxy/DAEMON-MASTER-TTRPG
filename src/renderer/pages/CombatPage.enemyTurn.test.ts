@@ -181,6 +181,15 @@ describe('an enemy at 0 HP (#531)', () => {
   });
 });
 
+it('a Trauma Team medic does not begin by itself, so that their first aid can be played by hand (#542)', async () => {
+  view = { ...view, combatants: view.combatants.map((c) => (c.id === 'ganger' ? { ...c, trauma_team: 'medic' } : c)), trauma_team: { tier: 'silver', rounds_left: null, medic: true } };
+  await open();
+  expect(container.textContent).toContain('Trauma Team is here');
+  await click(endTurn());
+  expect([asked('/enemy-turn').length, stage()]).toEqual([0, 'idle']);
+  expect(panel()!.textContent).toContain('Play them by hand for first aid or the Cryopump');
+});
+
 describe('an enemy attacks the player', () => {
   it('from End Turn to Continue: line, reaction, result, story, next enemy', async () => {
     await open();

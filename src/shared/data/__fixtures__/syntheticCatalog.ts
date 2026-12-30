@@ -362,6 +362,10 @@ export const SYN_MEDICAL: readonly MedicalServiceRow[] = [
   { name: '[EXAMPLE] standard bodysculpting', kind: 'bodysculpt', sculpt: 'standard', venue: 'clinic', cost: 440, dv: 12, materials: 80 },
   { name: '[EXAMPLE] exotic bodysculpting', kind: 'bodysculpt', sculpt: 'exotic', venue: 'hospital', cost: 940, dv: 14, materials: 440, humanity_loss: '3d6' },
   ...[1, 2, 3, 4].map((n): MedicalServiceRow => ({ name: `[EXAMPLE] trauma ${n}`, kind: 'trauma', description: '[EXAMPLE] a bad day', humanity_loss: `${n}d6` })),
+  // #542
+  { name: '[EXAMPLE] Team Doctor', kind: 'team', count: 1, combat_number: 9, sp: 6, hp: 17, move: 3, body: 3, medtech: true, carries: ['Cryopump', 'Riot Board'], skills: ['First Aid', 'Paramedic'] },
+  { name: '[EXAMPLE] Team Guard', kind: 'team', count: 2, combat_number: 12, sp: 9, hp: 27, move: 5, body: 5, carries: ['Training Sidearm'], skills: [] },
+  { name: '[EXAMPLE] arrival', kind: 'team-call', sides: 6 },
 ];
 
 /** #519: invented DVs, one band of 10 m/yds each, starting at 0; two bands out of reach at the end. */

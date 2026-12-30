@@ -1,4 +1,5 @@
 import { FACEDOWN_ERRORS, readChoice, readFacedownRequest, readOver } from '../../shared/combat/facedown.js';
+import { CALL_ERRORS } from '../../shared/combat/traumaCall.js';
 import { STASIS_ERRORS, readStasisRequest } from '../../shared/combat/stasis.js';
 import { INVOLVES_ERROR, readInvolves } from '../../shared/combat/injuryEffects.js';
 import { INJURY_ERRORS, INJURY_SIDES, MOVED_MAX, type InjurySide } from '../../shared/combat/injuredParts.js';
@@ -1228,6 +1229,31 @@ router.post('/stabilize', async (req: Request, res: Response, next: NextFunction
   } catch (error) {
     next(error);
   }
+});
+
+// #542 (Core PDF p.224-225): a call for Trauma Team, an Action in a fight, by the character or (`combatant_id`) somebody else in it; and the
+// team leaving with the character, on the table's word.
+router.post('/trauma-team', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, combatant_id, ...rest } = req.body ?? {};
+    const campaignId = validateCampaignId(campaign_id);
+    if (Object.keys(rest).length > 0) throw new ValidationError(CALL_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const callerId = combatant_id === undefined ? undefined : validateUuidField(combatant_id, 'combatant_id');
+    const own = callerId === undefined || callerId === svc.encounterService.getActive(campaignId)?.combatants.find((c) => c.kind === 'player')?.id;
+    if (own) await checkByPlayer(svc, campaignId);
+    const act = () => svc.combatService.callTraumaTeam(campaignId, callerId);
+    const result = await (own ? svc.netrunningService.meatAction(campaignId, act) : act());
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+router.post('/trauma-team/leave', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, ...rest } = req.body ?? {};
+    const campaignId = validateCampaignId(campaign_id);
+    if (Object.keys(rest).length > 0) throw new ValidationError(CALL_ERRORS.INVALID);
+    res.json({ event: await (req as ServiceRequest).services.netrunningService.leaveWithTraumaTeam(campaignId) });
+  } catch (error) { next(error); }
 });
 
 // #540 (Core PDF p.353-354): a Medtech puts somebody into a Cryopump or a Cryotank, an Action in a fight like first aid; out of it, new

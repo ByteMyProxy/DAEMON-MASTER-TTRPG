@@ -83,6 +83,7 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'DV', field: 'dv', tone: 'text' },
     { header: 'Materials', field: 'materials', tone: 'text' },
     { header: 'Humanity', field: 'dice', tone: 'text', text: rec => (typeof rec.dice === 'string' ? `+${rec.dice}` : typeof rec.humanity_loss === 'string' ? `-${rec.humanity_loss}` : '') },
+    { header: 'Trauma Team', field: 'combat_number', tone: 'text', text: rec => (rec.kind === 'team' ? `Combat Number ${rec.combat_number}, SP ${rec.sp}, HP ${rec.hp}` : rec.kind === 'team-call' ? `1d${rec.sides} Rounds` : '') },
   ]],
   ['range-table', [
     { header: 'Weapon type', field: 'weapon', tone: 'name' },

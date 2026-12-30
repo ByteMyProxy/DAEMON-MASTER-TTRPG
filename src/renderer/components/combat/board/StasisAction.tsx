@@ -19,7 +19,7 @@ export function StasisAction({ campaignId, status, sheet, actor, target, out, gm
   const [chosen, setChosen] = useState('');
   const [typed, setTyped] = useState({ tech: '', level: '' });
   const [willing, setWilling] = useState('');
-  const devices = deviceChoices(status?.stasis_gear ?? [], !own);
+  const devices = actor.trauma_team ? deviceChoices([], true, ['pump']) : deviceChoices(status?.stasis_gear ?? [], !own); // #542
   const device = devices.find((d) => d.value === chosen && d.off === undefined) ?? devices.find((d) => d.off === undefined);
   const sheetLevel = own ? skillLookupFromList(sheet.character?.skills)(STASIS_SKILL) ?? 0 : 0;
   const ask = !device ? { tech: false, level: false } : own ? { tech: false, level: device.kind === 'tank' && sheetLevel < 1 } : stasisAsk(device.kind, actor);

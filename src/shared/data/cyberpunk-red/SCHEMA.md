@@ -410,27 +410,33 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 
 ## Medical Services (`medical-services`, extracted, #556)
 
-**No rows ship.** The four medical tables of the Core Rulebook (PDF p.227-232: therapy, cyberware installation, bodysculpting, and what trauma costs in Humanity) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getMedicalServices()` in `GameDataService` (server) and `GameDataLoader` (renderer).
+**No rows ship.** The four medical tables of the Core Rulebook (PDF p.227-232: therapy, cyberware installation, bodysculpting, and what trauma costs in Humanity) and who comes when Trauma Team is called (p.225, #542) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getMedicalServices()` in `GameDataService` (server) and `GameDataLoader` (renderer).
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `name` | string | Yes | As printed, with the kind of therapy, venue or sculpting |
-| `kind` | string | Yes | `therapy`, `install`, `bodysculpt` or `trauma` |
+| `kind` | string | Yes | `therapy`, `install`, `bodysculpt`, `trauma`, `team` or `team-call` |
 | `therapy` | string | therapy | `addiction`, `standard` or `extreme` |
 | `venue` | string | install, bodysculpt | `mall`, `clinic` or `hospital` |
 | `sculpt` | string | bodysculpt | `standard` or `exotic` |
-| `dv` | integer | all but trauma | DV of the Medtech's check |
-| `cost` | number | all but trauma | Price of the bought service |
+| `dv` | integer | therapy, install, bodysculpt | DV of the Medtech's check |
+| `cost` | number | therapy, install, bodysculpt | Price of the bought service |
 | `materials` | number | therapy, bodysculpt | What a Medtech who does it needs |
 | `dice` | string | standard and extreme therapy | Humanity it gives back, `Nd6` |
 | `humanity_loss` | string | trauma, exotic sculpting | `Nd6` |
 | `description` | string | trauma | The printed examples |
+| `count` | integer | team | How many of them come |
+| `combat_number`, `sp`, `hp`, `move`, `body` | integer | team | As printed; MOVE and BODY are one number |
+| `medtech` | true | No | A Medtech: gives first aid and puts the client into a Cryopump |
+| `carries` | string[] | team | What they wield; a Handgun is named as the weapon table does (Pistol) |
+| `skills` | string[] | team | Skills their Combat Number also stands for |
+| `sides` | integer | team-call | The die for the Rounds until they arrive |
 | `source` | string | No | Set by `GameDataService` at load |
 
 - **No LLM**: `parseMedicalTables` (`src/main/services/medicalTables.ts`) takes each table by its header; a table with an unclear row is left out whole.
-- **Completeness (Core only)**: fewer than 12 rows gives `status: suspicious`.
+- **Completeness (Core only)**: fewer than 17 rows gives `status: suspicious`.
 - **Precedence**: the first source per `kind` and name wins (therapy: per `therapy`).
-- **Existing installs**: `UPGRADE_VERSION` 19 re-extracts this category for the Core Rulebook when its file has no `medical-services` metadata entry (no LLM call).
+- **Existing installs**: `UPGRADE_VERSION` 19 re-extracts this category for the Core Rulebook when its file has no `medical-services` metadata entry, 30 when it has rows but none of kind `team` (no LLM call).
 
 ## Range Table (`range-table`, extracted, #519)
 

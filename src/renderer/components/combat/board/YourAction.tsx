@@ -26,7 +26,7 @@ import {
 } from '@/lib/fireModes';
 import { luckChanged, luckToSpend, useLuckPoints, useLuckPoolOf } from '@/lib/luckPool';
 import { EMPTY_PICKER, buildRequestTerms, type ModifierPickerState } from '@/lib/modifierForm';
-import { moreCards, type MoreKey } from '@/lib/moreActions';
+import { moreCards, traumaTier, type MoreKey } from '@/lib/moreActions';
 import { knownMoves } from '@/lib/specialMoves';
 import {
   AREA_LABELS, ATTACK_KIND_LABELS, aimEffect, aimText, attackBody, attackBonusLine, attackStatName, blastBody,
@@ -430,12 +430,12 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     const able = guns.filter((w) => fireModes(w.facts).includes(m));
     return able.find((w) => w.key === selectedKey && !w.problem) ?? able.find((w) => !w.problem) ?? able[0];
   };
-  const isMedtech = (isPlayerAttacker ? (own?.character ?? character).role : record?.role) === 'Medtech'; // #540
+  const isMedtech = (isPlayerAttacker ? (own?.character ?? character).role : record?.role) === 'Medtech' || attacker?.trauma_team === 'medic'; // #540, #542
   const [suppressor, shotgun] = [firing('suppressive'), firing('shell')];
   const sheet = { character: own?.character ?? character, chips: own?.skillChips ?? [], status };
   const inHand = isPlayerAttacker ? invChoices ?? [] : [];
   const others: ActionCard[] = attacker ? moreCards(attacker, {
-    encounter, status, medtech: isMedtech, weapons: inHand, moves: knownMoves(attacker, sheet).length, fire: { suppressive: suppressor, shell: shotgun }, defenses: { count: defenses.length, due: defenses.some((d) => d.ready || d.on) },
+    encounter, status, medtech: isMedtech, coverage: traumaTier(sheet.character), weapons: inHand, moves: knownMoves(attacker, sheet).length, fire: { suppressive: suppressor, shell: shotgun }, defenses: { count: defenses.length, due: defenses.some((d) => d.ready || d.on) },
   }) : [];
   if (more !== '' && !others.some((c) => c.key === more)) setMore(''); // done with it, e.g. the one gun it was for is loaded
   const chooseMore = (key: string) => {

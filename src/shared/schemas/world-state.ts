@@ -1,3 +1,4 @@
+import { TRAUMA_TIERS } from '../rules/traumaTeam.js';
 import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
 import { COMPLETED_MISSIONS_MAX } from '../types/mission.js';
 import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
@@ -297,7 +298,8 @@ export const WorldStateSchema = {
       type: 'object' as const,
       required: ['dv', 'treated', 'nights'] as const,
       properties: {
-        dv: { type: 'integer' as const, minimum: 1, maximum: 30 },
+        dv: { type: 'integer' as const, minimum: 0, maximum: 30 }, // 0: only what Trauma Team covers (#542)
+        covered: { type: 'string' as const, enum: [...TRAUMA_TIERS] },
         treated: { type: 'array' as const, minItems: 1, maxItems: HOSPITAL_LIMITS.treated, items: { type: 'string' as const, maxLength: HOSPITAL_LIMITS.name } },
         nights: { type: 'integer' as const, minimum: 0, maximum: HOSPITAL_LIMITS.nights },
       },

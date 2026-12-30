@@ -5,7 +5,6 @@
 import type { EconomyRow, ServiceRow } from '../types/gamedata.js';
 import { monthOf } from './calendar.js';
 import type { Living } from './living.js';
-import { hospitalBill } from './services.js';
 
 export const TRAUMA_TIERS = ['silver', 'executive'] as const;
 export type TraumaTier = typeof TRAUMA_TIERS[number];
@@ -46,9 +45,12 @@ export function changeCoverage(living: Living | undefined, wanted: TraumaTier | 
 /** Both tiers bring the team; only Executive includes Treatments that need Surgery. */
 export const surgeryIncluded = (tier: TraumaTier): boolean => tier === 'executive';
 
-/** What a Treatment on a call costs on top of the month (#542): Surgery for Silver what a hospital takes for that DV; a string says why nobody knows. */
-export function traumaCharge(rows: readonly EconomyRow[], tier: TraumaTier, { surgery, dv }: { surgery: boolean; dv: number }): number | string {
-  if (!surgery || surgeryIncluded(tier)) return 0;
-  const bill = hospitalBill(rows, { dv, nights: 0 });
-  return typeof bill === 'string' ? bill : bill.treatment;
+/**
+ * #542: how the hospital treats somebody the team brought in, and the DV it charges for (0: the coverage pays). Silver pays for everything but
+ * Surgery, so another way is taken when there is one; without coverage it is the easiest way at its full price.
+ */
+export function chargedDv(tier: TraumaTier | undefined, options: readonly { skill: string; dv: number }[]): { dv: number; charged: number } {
+  const easiest = (list: readonly { dv: number }[]): number => Math.min(...list.map((o) => o.dv));
+  const free = tier === undefined ? [] : surgeryIncluded(tier) ? options : options.filter((o) => o.skill !== 'Surgery');
+  return free.length > 0 ? { dv: easiest(free), charged: 0 } : { dv: easiest(options), charged: easiest(options) };
 }

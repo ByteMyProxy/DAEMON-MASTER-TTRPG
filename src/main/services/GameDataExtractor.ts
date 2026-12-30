@@ -605,7 +605,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 29;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
+export const UPGRADE_VERSION = 30;  // 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1535,6 +1535,11 @@ const MEDICAL_SERVICE_SCHEMA = {
     dv: { type: 'integer', minimum: 1, maximum: MEDICAL_LIMITS.dvMax },
     dice: { type: 'string', pattern: '^(?:[1-9]|1[0-9]|20)d6$' },
     humanity_loss: { type: 'string', pattern: '^(?:[1-9]|1[0-9]|20)d6$' },
+    // #542
+    ...Object.fromEntries(Object.entries(MEDICAL_LIMITS.team).map(([k, maximum]) => [k, { type: 'integer', minimum: k === 'sp' ? 0 : 1, maximum }])),
+    medtech: { type: 'boolean', enum: [true] },
+    ...Object.fromEntries(['carries', 'skills'].map((k) => [k, { type: 'array', maxItems: MEDICAL_LIMITS.listMax, items: { type: 'string', minLength: 1, maxLength: MEDICAL_LIMITS.wordMax } }])),
+    sides: { type: 'integer', minimum: 2, maximum: MEDICAL_LIMITS.sidesMax },
   },
   additionalProperties: false,
 };
