@@ -31,6 +31,8 @@ import { npcRoleForGM } from '../../shared/data/npcRole.js';
 import { roleAbilityName } from '../../shared/types/character.js';
 import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
+import { readExposure } from '../../shared/combat/exposure.js';
+import { diceText } from '../../shared/combat/hazards.js';
 import { dateOf, dateText } from '../../shared/rules/calendar.js';
 import { unpaidForGM } from '../../shared/rules/settlement.js';
 import { livingForGM } from '../../shared/rules/living.js';
@@ -457,8 +459,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const repairs = svc.combatService.repairsForGM(campaignId); // #495
     const { jobs, ended: jobsEnded } = await svc.missionService.getMissionStatus(campaignId).then(jobsForGM).catch(() => ({ jobs: [], ended: [] })); // #622
     const nightMarket = await svc.nightMarketService.get(campaignId).catch(() => null); // #620
-    const { therapy, treatments, trauma, bodysculpting, harvest, hospital } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
-      .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined }));
+    const { therapy, treatments, trauma, bodysculpting, harvest, hospital, falls } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
+      .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined, falls: undefined }));
     const facedown = facedownForGM(svc.encounterService.facedowns.read(campaignId), lastSpoke); // #626
     const humanityEvents = inventoryCharId ? humanityEventsForGM(svc.gameDataService.getMedicalServices()) : undefined;
     const serviceList = inventoryCharId ? servicesForGM(svc.gameDataService.getEconomy()) : undefined; // #623
@@ -563,6 +565,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     }
 
     const death = deathOf(character);
+    const exposed = death === null ? readExposure(character?.exposed) : null; // #538
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
@@ -591,6 +594,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         unconscious: death === null && character.unconscious !== undefined ? 'for a minute' : undefined,
         // #570: rebuilt the same way (undefined: no key)
         timed_penalties: timedPenaltiesForGM(character.timed_penalties),
+        // #538: rebuilt the same way (undefined: no key)
+        exposed: exposed ? { hp_each_day: diceText(exposed) } : undefined,
         // #556: the drugs the character got clean of within a year (undefined: no key)
         addiction_recovery: recoveryView(character.addiction_recovery),
         // #557: how far the cyberpsychosis has gone, and who plays the character (undefined: no key)
@@ -623,6 +628,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(repairs.length > 0            ? { repairs }                        : {}),
       ...(therapy                       ? { therapy }                        : {}),
       ...(treatments                    ? { treatments }                     : {}),
+      ...(falls                         ? { falls }                          : {}), // #538
       ...(trauma                        ? { trauma }                         : {}),
       ...(bodysculpting                 ? { bodysculpting }                  : {}),
       ...(harvest                       ? { harvest }                        : {}),

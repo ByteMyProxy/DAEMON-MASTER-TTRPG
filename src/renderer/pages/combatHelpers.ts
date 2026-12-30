@@ -2,6 +2,7 @@
  * Pure CombatPage helpers (no React), so the page logic is testable without a component harness.
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
+import { exposedText } from '@shared/combat/exposure';
 import type { DeathSaveResult } from '@shared/types/combat';
 import { FACEDOWN_LIMITS } from '@shared/combat/facedown';
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
@@ -126,8 +127,10 @@ const WOUND_LABELS = {
 } as const;
 
 /** #535: what a day of rest would do; null when there is nothing to heal, and for the dead. At full HP `stabilized` is only kept while a lowered maximum hides damage (#487). */
-export function restState(status: Pick<CombatStatus, 'hp' | 'stabilized' | 'dead'> | null): { label: string; text: string } | null {
-  if (!status || status.dead || (status.hp.current >= status.hp.max && !status.stabilized)) return null;
+export function restState(status: (Pick<CombatStatus, 'hp' | 'stabilized' | 'dead'> & Partial<Pick<CombatStatus, 'exposed'>>) | null): { label: string; text: string } | null {
+  if (!status || status.dead) return null;
+  if (status.exposed) return { label: 'Exposed', text: exposedText(status.exposed) }; // #538
+  if (status.hp.current >= status.hp.max && !status.stabilized) return null;
   return status.stabilized ? { label: 'Stabilized', text: 'Stabilized: a full day of rest heals.' }
     : { label: 'Not stabilized', text: 'Not stabilized: a day of rest heals nothing until somebody stabilizes your character.' };
 }

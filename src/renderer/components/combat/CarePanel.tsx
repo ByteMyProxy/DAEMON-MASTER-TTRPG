@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { withoutTemplates } from '@/components/catalog/catalogAvailability';
 import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
+import { ExposureSwitch, FallForm } from '@/components/combat/Falling';
 import { HospitalNight } from '@/components/combat/HospitalNight';
 import { HospitalPanel } from '@/components/combat/HospitalPanel';
 import { RepairPanel } from '@/components/combat/RepairPanel';
@@ -25,6 +26,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore, type CombatActionResult } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
+import { exposureText } from '@shared/combat/exposure';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
 import { injurySide, injuryTitle } from '@shared/combat/injuredParts';
 import { CARE_TIME, askTreater, careOptions, knowsSkill, type CareSkill } from '@shared/combat/care';
@@ -234,10 +236,11 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
       setRestPushed(false);
       const parts = [`${result.reverted.length} injury effect${result.reverted.length === 1 ? '' : 's'} return`];
       if (result.reopened) parts.push('pushed it: wounds reopened, no healing');
-      else parts.push(`healed ${result.healed} HP (${result.hp_before} → ${result.hp_after})`);
+      else parts.push(`healed ${result.healed} HP (${result.hp_before} → ${result.hp_before + result.healed})`);
       if (result.armor_recovered && result.armor_recovered.length > 0) {
         parts.push(`armor SP recovered: ${formatArmorRecovered(result.armor_recovered)}`);
       }
+      if (result.exposure) parts.push(exposureText(result.exposure));
       parts.push(...(result.repairs ?? []).map(repairDoneText));
       setLastResult(result, `Rest (end of day): ${parts.join('; ')}`, campaignId);
       await timePassed(campaignId); // #495: a day of work may have finished a repair
@@ -315,6 +318,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               <TabsTrigger value="stabilize" className="flex-1">Stabilize</TabsTrigger>
               <TabsTrigger value="rest" className="flex-1">Rest</TabsTrigger>
               <TabsTrigger value="hospital" className="flex-1">Hospital</TabsTrigger>
+              <TabsTrigger value="hazards" className="flex-1">Fall and weather</TabsTrigger>
             </TabsList>
 
             <TabsContent value="damage" className="space-y-2">
@@ -476,6 +480,11 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               )}
             </TabsContent>
 
+            <TabsContent value="hazards" className="space-y-4">
+              {fight ? <p className="text-sm text-muted-foreground">In a fight a fall is in the details of whoever falls.</p> : <FallForm campaignId={campaignId} name="your character" />}
+              <ExposureSwitch campaignId={campaignId} exposed={status?.exposed} />
+            </TabsContent>
+
             <TabsContent value="hospital">
               <HospitalPanel campaignId={campaignId} status={status} inFight={fight !== undefined} />
             </TabsContent>
@@ -503,8 +512,9 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                   {restResult.reopened ? (
                     <p className="text-warning">Pushed it: wounds reopened, no healing. Stabilize again to heal.</p>
                   ) : (
-                    <p>Healed {restResult.healed} HP ({restResult.hp_before} → {restResult.hp_after})</p>
+                    <p>Healed {restResult.healed} HP ({restResult.hp_before} → {restResult.hp_before + restResult.healed})</p>
                   )}
+                  {restResult.exposure && <p className="text-danger">{exposureText(restResult.exposure)}</p>}
                   {restResult.armor_recovered && restResult.armor_recovered.length > 0 && (
                     <p>Armor SP recovered: {formatArmorRecovered(restResult.armor_recovered)}</p>
                   )}

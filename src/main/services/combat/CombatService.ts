@@ -51,7 +51,7 @@ import type {
   SkillRollResponse, OpponentRoll,
   NpcWeaponKind, NpcWeapons, ResistOutcome, AmbushResult, GrabResult, GrappleResult, SpecialMoveResult, ArmorSpChange, ShieldView,
   BlastView,
-  HazardResult,
+  FallCheck, FallResult, HazardResult,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
@@ -74,7 +74,10 @@ import { readAmmoEffect, readAmmoNeeds, type AmmoEffect, type Resisted, type Res
 import { CYBERWEAPON_ERRORS, classWeapon, namedWeapon } from '../../../shared/data/cyberweapon.js';
 import type { DefenseArm, TrapEffect } from '../../../shared/netrunning/defenseStats.js';
 import { defensePool } from '../../../shared/netrunning/defenses.js';
-import { breathUntil, diceText, fireDamage, hazardDice, HAZARD_ERRORS, vacuumKills, VACUUM_STATS, withoutVacuum, withVacuum, type HazardName, type HazardRequest } from '../../../shared/combat/hazards.js';
+import { breathUntil, diceText, fireDamage, hazardDice, HAZARD_ERRORS, readDice, vacuumKills, VACUUM_STATS, withoutVacuum, withVacuum, type HazardName, type HazardRequest } from '../../../shared/combat/hazards.js';
+import { FALL_ERRORS, FALL_SKILL, FALL_TEXT_MAX, FALLS_MAX, fallsForGM, fallText, fallTimes, type FallRequest } from '../../../shared/combat/falling.js';
+import { capCodePoints } from '../../../shared/utils/displayText.js';
+import { EXPOSURE_ERRORS, exposureDice, readExposure, weatherOf, type ExposureDone, type Weather } from '../../../shared/combat/exposure.js';
 import { readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { carriedDamage, effectiveBody, healCarried, type BodyEffect } from '../../../shared/rules/derived.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../../shared/combat/damageErrors.js';
@@ -1506,6 +1509,16 @@ export class CombatService {
 
   /** The combatant a hazard is about. A name nobody in the fight has can still be the character's, whose fight begins with it. */
   private exposed(campaignId: string, state: WorldState, who: HazardRequest['who']): CombatantView {
+    const found = this.meant(campaignId, state, who);
+    if (found) return found;
+    this.startFight(campaignId, state);
+    const me = this.playerRow(campaignId);
+    if (!me) throw new ConflictError(HAZARD_ERRORS.WHO);
+    return me;
+  }
+
+  /** The combatant somebody means, by id or by name; null: the character, who is not on the board. */
+  private meant(campaignId: string, state: WorldState, who: HazardRequest['who']): CombatantView | null {
     if ('id' in who) return this.inFight(campaignId, who.id);
     const key = dedupNameKey(who.name);
     const all = (this.encounters.getActive(campaignId)?.combatants ?? []).filter((c) => dedupNameKey(c.name) === key);
@@ -1515,10 +1528,97 @@ export class CombatService {
     if (found.length === 1) return found[0];
     if (!state.character || dedupNameKey(state.character.name ?? '') !== key) throw new ConflictError(HAZARD_ERRORS.WHO);
     this.assertAlive(state);
-    this.startFight(campaignId, state);
-    const me = this.playerRow(campaignId);
-    if (!me) throw new ConflictError(HAZARD_ERRORS.WHO);
-    return me;
+    return null;
+  }
+
+  /**
+   * #538 (Core PDF p.182): somebody falls, on the table's word: no Action. First the one try to catch an edge, then the damage of the distance
+   * through body armor, then the check against a Broken Leg, as they are after that damage. Every refusal comes before the dice. Outside a fight
+   * only the character, and no fight begins. Synchronous, inside the caller's transaction.
+   */
+  fall(campaignId: string, state: WorldState, req: FallRequest, rng?: RngFn): FallResult {
+    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    const row = req.who === undefined ? this.playerRow(campaignId) ?? null : this.meant(campaignId, state, req.who);
+    // Without a row the checks and hits of the character need no more of a view than whose it is
+    const target = row ?? { id: 'player', kind: 'player', name: capCodePoints(state.character.name ?? 'The character', 100), unconscious: state.character.unconscious !== undefined } as unknown as CombatantView;
+    const player = target.kind === 'player';
+    if (player) this.assertAlive(state);
+    if (row && row.defense_spot !== null) throw new ConflictError(HAZARD_ERRORS.DEFENSE);
+    if (row?.defeated) throw new ConflictError(HAZARD_ERRORS.DOWN);
+    this.hpOrThrow(state, target);
+    const rules = this.gameDataService.getHazards().flatMap((r) => (r.kind === 'fall' ? [r] : []))[0];
+    const dice = readDice(rules?.dice);
+    if (!rules || !dice) throw new ConflictError(FALL_ERRORS.NO_DATA);
+
+    const awake = !target.unconscious;
+    const characterId = player ? this.campaignManager.getCampaignCharacterId(campaignId) : null;
+    const own = characterId === null ? null : this.inventoryService.fallGear(characterId);
+    const line = req.grapple ?? own?.grapple ?? false;
+    const legs = (own ? own.cyberlegs : req.cyberlegs === true) && req.distance <= rules.cyberleg_limit;
+    const times = req.fatal ? 0 : fallTimes(rules, req.distance);
+    const hurts = times > 0 && !legs;
+    const { edge_dv, landing_dv } = rules;
+    const roll = (dv: number): FallCheck => {
+      const check = this.ownCheck(campaignId, state, row ? this.inFight(campaignId, row.id) : target, { dv, skill: FALL_SKILL }, rng);
+      if (check === null) throw new ConflictError(FALL_ERRORS.STAT);
+      return { dv, ...check };
+    };
+    const stat = CPR_STATS.find((s) => s === (this.gameDataService.getAll().skills as Skill[]).find((k) => k.name.toLowerCase() === FALL_SKILL.toLowerCase())?.stat);
+    if (awake && ((req.edge && !line) || hurts) && this.ownPool(campaignId, state, target, { stat, skill: FALL_SKILL }) === null) throw new ConflictError(FALL_ERRORS.STAT);
+    const broken = this.brokenLegRow();
+    if (hurts && !broken) throw new ConflictError(FALL_ERRORS.NO_INJURY);
+
+    const result: FallResult = { combatant_id: row?.id ?? null, name: target.name, distance: req.distance, landing: 'caught' };
+    if (req.edge) {
+      const check = awake && !line ? roll(edge_dv) : undefined;
+      result.edge = { caught: awake && (check?.passed ?? true), by: !awake ? 'out' : check ? 'check' : 'grapple', ...(check ? { check } : {}) };
+    }
+    if (result.edge?.caught) return this.fell(state, result);
+    if (req.fatal) {
+      if (player) this.rollDeathSave(campaignId, state, { forceFail: 'fall' });
+      else this.encounters.die(campaignId, target.id);
+      return this.fell(state, { ...result, landing: 'dead' });
+    }
+    if (!hurts) return this.fell(state, { ...result, landing: times === 0 ? 'short' : 'cyberlegs' });
+
+    const amount = Math.min(MAX_HIT_AMOUNT, aside(`fall/${target.id}`, () => rollDice(times * dice.count, dice.sides, rng).total));
+    const hit = this.land(campaignId, state, target, { kind: 'attack', damage: { amount }, location: 'body', attackKind: 'ranged', hazard: true }, rng);
+    const check = awake ? roll(landing_dv) : undefined;
+    const leg = check?.passed ? undefined : this.land(campaignId, state, target, { kind: 'direct', damage: { amount: 0 }, named: CombatService.injuryRecord(broken!) }, rng);
+    return this.fell(state, {
+      ...result, landing: 'hurt', damage: hit.damage, hp_after: leg?.hp_after ?? hit.hp_after, ...(check ? { check } : {}),
+      ...(leg?.aimed_injury ? { injury: leg.aimed_injury } : {}), ...(leg?.dropped_by_injury ? { dropped_by_injury: leg.dropped_by_injury } : {}),
+      ...(hit.stabilization_lost || leg?.stabilization_lost ? { stabilization_lost: true as const } : {}),
+    });
+  }
+
+  /** The GM hears of it with their next message. */
+  private fell(state: WorldState, result: FallResult): FallResult {
+    state.falls_done = [...(state.falls_done ?? []), { text: capCodePoints(fallText(result), FALL_TEXT_MAX), at: new Date().toISOString() }].slice(-FALLS_MAX);
+    return result;
+  }
+
+  /** #538: the character is out in extreme cold or heat, or safe from it again. Begins a day of its own. */
+  setExposed(campaignId: string, state: WorldState, on: boolean, name?: string): void {
+    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    if (name !== undefined && dedupNameKey(name) !== dedupNameKey(state.character.name ?? '')) throw new ConflictError(EXPOSURE_ERRORS.WHO);
+    const now = readExposure(state.character.exposed);
+    if (!on) {
+      if (!now) throw new ConflictError(EXPOSURE_ERRORS.NOT_ON);
+      delete state.character.exposed;
+      return;
+    }
+    this.assertAlive(state);
+    if (now) throw new ConflictError(EXPOSURE_ERRORS.ALREADY);
+    const dice = exposureDice(this.gameDataService.getHazards());
+    if (!dice) throw new ConflictError(EXPOSURE_ERRORS.NO_DATA);
+    state.character.exposed = { ...dice, hours: 0 };
+  }
+
+  /** #538: what `hours` outside bring, rolled once; null: not exposed, or dead. Changes nothing. */
+  private weather(state: WorldState, hours: number): Weather | null {
+    const exposed = deathOf(state.character) === null ? readExposure(state.character?.exposed) : null;
+    return exposed && weatherOf(exposed, this.getCharacterHp(state).current, hours, () => rollDice(exposed.count, exposed.sides).total);
   }
 
   private intOf(state: WorldState, view: CombatantView): number | null {
@@ -1806,6 +1906,7 @@ export class CombatService {
     return {
       therapy: therapyForGM(state.therapy_done, since),
       treatments: careForGM(state.care_done, since), // #534
+      falls: fallsForGM(state.falls_done, since), // #538
       trauma: traumaForGM(state.trauma_done, since),
       bodysculpting: sculptForGM(state.bodysculpt_done, since),
       hospital: hospitalView(state.hospital, this.inventoryService.economy()) ?? undefined, // #623: as long as the visit is not paid
@@ -3025,10 +3126,11 @@ export class CombatService {
         const hpBefore = hp.current;
         let hpAfter = hpBefore;
         let reopened = false;
+        const outside = !inHospital && readExposure(character.exposed) !== null; // #538: no natural healing
         if (pushed) {
           delete character.stabilized;
           reopened = true;
-        } else if (character.stabilized === true) {
+        } else if (character.stabilized === true && !outside) {
           let rate = 0;
           if (hpBefore < hp.max || carriedDamage(character.hp) > 0) {
             const body = this.playerBody(campaignId, state);
@@ -3048,10 +3150,10 @@ export class CombatService {
           if (!state.hospital) throw new ConflictError(HOSPITAL_ERRORS.NOT_THERE);
           state.hospital.nights = Math.min(HOSPITAL_LIMITS.nights, state.hospital.nights + 1);
         }
-        const { next, reverted, repairs, living } = this.hoursPass(campaignId, state, HOURS_PER_DAY); // a day is over, pushed or not
-        result = { living, reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [], repairs };
+        const { next, reverted, repairs, living, exposure } = this.hoursPass(campaignId, state, HOURS_PER_DAY, { indoors: inHospital }); // a day is over, pushed or not
+        result = { living, reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: exposure?.hp_after ?? hpAfter, reopened, armor_recovered: [], repairs, ...(exposure ? { exposure } : {}) };
         // Installed cyberware armor recovers 1 SP per day of rest (Core p.409); a pushed rest recovers none
-        if (!pushed) {
+        if (!pushed && !outside) {
           const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
           if (characterId) result.armor_recovered = this.inventoryService.recoverCyberwareArmor(characterId);
         }
@@ -3107,9 +3209,10 @@ export class CombatService {
   /**
    * What passing hours do. The one place for it: a rest (24 hours) and `passTime` come here. The caller writes `next`; it is
    * checked before the deck and repair hours pass, which are saved at once. An hour of work on the deck is no hour of the
-   * character's own repair (#495). `busy`: the character does neither in these hours (#556).
+   * character's own repair (#495). `busy`: the character does neither in these hours (#556), and is indoors (#538). `weather`: what these hours
+   * outside bring, when the caller had to know it first.
    */
-  private hoursPass(campaignId: string, state: WorldState, hours: number, { busy = false } = {}): Omit<PassTimeResult, 'hours'> & { next: WorldState } {
+  private hoursPass(campaignId: string, state: WorldState, hours: number, { busy = false, indoors = busy, weather = indoors ? null : this.weather(state, hours) }: { busy?: boolean; indoors?: boolean; weather?: Weather | null } = {}): Omit<PassTimeResult, 'hours'> & { next: WorldState } {
     const reverted: RestResult['reverted'] = [];
     if (hours >= HOURS_PER_DAY) { // a Quick Fix lasts for the rest of the day
       for (const injury of this.getInjuries(state)) {
@@ -3123,6 +3226,15 @@ export class CombatService {
     if (state.character) delete state.character.unconscious; // #531
     if (state.speedware !== undefined) state.speedware = speedwareAfterHours(state.speedware, hours); // #548
     this.expireInjuries(campaignId, state); // no fight is on: every minute is over (#584)
+    let exposure: ExposureDone | undefined;
+    if (weather && state.character) { // #538
+      state.character.exposed = { ...readExposure(state.character.exposed)!, hours: weather.left };
+      if (weather.rolls.length > 0) {
+        const hit = this.applyHitToPlayer(campaignId, state, { kind: 'direct', damage: { amount: Math.min(MAX_HIT_AMOUNT, weather.rolls.reduce((sum, r) => sum + r, 0)) } });
+        hit.finalize();
+        exposure = { days: weather.rolls.length, damage: hit.damage.raw_damage, hp_after: hit.outcome.hpAfter, ...(hit.stabilizationLost ? { stabilization_lost: true } : {}) };
+      }
+    }
     const before = this.campaignManager.gameTime(campaignId);
     const time = addHours(before, hours); // #618
     triggerByDate(state, dateOf(time));
@@ -3132,7 +3244,8 @@ export class CombatService {
     return this.db.getDatabase().transaction(() => {
       this.campaignManager.setGameTime(campaignId, time);
       const date = dateOf(time);
-      if (!characterId) return { next, reverted, date, living: [], deck_jobs: [], repairs: [] };
+      const weathered = exposure ? { exposure } : {};
+      if (!characterId) return { next, reverted, date, living: [], deck_jobs: [], repairs: [], ...weathered };
       this.inventoryService.endCoats(characterId);
       this.inventoryService.gatherArrows(characterId);
       const deck_jobs = busy ? [] : this.inventoryService.passDeckHours(characterId, hours);
@@ -3143,7 +3256,7 @@ export class CombatService {
       const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
       const data = parseJsonObject(row?.data);
       if ((repairs.length > 0 || recovering || living.changed) && data && next.character) mirrorVitals(data, next.character);
-      return { next, reverted, date, living: living.events, deck_jobs, repairs };
+      return { next, reverted, date, living: living.events, deck_jobs, repairs, ...weathered };
     })();
   }
 
@@ -3191,9 +3304,11 @@ export class CombatService {
         if (from !== undefined && from !== dateOf(now)) throw new ConflictError(CLOCK_ERRORS.MOVED);
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         const short = characterId ? this.livingService.firstStop(characterId, now, addHours(now, asked)) : undefined;
-        const hours = short === undefined ? asked : Math.min(asked, hoursUntil(now, short));
         this.settleShorted(campaignId, state, true); // #555
-        const { next, ...passed } = this.hoursPass(campaignId, state, hours);
+        const open = short === undefined ? asked : Math.min(asked, hoursUntil(now, short));
+        const weather = this.weather(state, open);
+        const hours = weather?.hours ?? open; // #538: time stops where exposure brings the character down
+        const { next, ...passed } = this.hoursPass(campaignId, state, hours, { weather });
         result = { hours, ...(hours < asked ? { stopped: true as const } : {}), ...passed };
         return next;
       })(),
@@ -4006,6 +4121,7 @@ export class CombatService {
       facedown: facedownView(this.encounters.facedowns.read(campaignId)),
       game_date: dateOf(this.campaignManager.gameTime(campaignId)),
       hp: { current: hp.current, max: hp.max },
+      exposed: readExposure(state.character?.exposed), // #538
       on_fire: isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number', // #773
       armor: {
         head_sp: head.sp,

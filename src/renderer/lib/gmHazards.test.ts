@@ -24,6 +24,20 @@ describe('GM hazards (#537)', () => {
     expect(out).toEqual([`${V} is on fire`, `${V} has no air`, `${V}: out of the hot zone`].map((text) => ({ kind: 'applied', text })));
   });
 
+  it('falls and exposure (#538)', async () => {
+    const post = vi.fn(async (url: string) => (url.endsWith('fall') ? { combatant_id: null, name: V, distance: 12, landing: 'short' } : {}));
+    const out = await applyGmHazards('camp', block(m('fall.12.edge.grapple', V), m('fall.fatal', V), m('hazard.exposure', V)), post);
+    expect(post.mock.calls).toEqual([
+      ['/api/game/fall', { campaign_id: 'camp', name: V, distance: 12, edge: true, grapple: true }], ['/api/game/fall', { campaign_id: 'camp', name: V, fatal: true }],
+      ['/api/game/exposure', { campaign_id: 'camp', name: V, on: true }],
+    ]);
+    expect(out.map((o) => o.text)).toEqual([`${V} falls 12 m/yds. Too short to hurt.`, `${V} falls 12 m/yds. Too short to hurt.`, `${V}: exposed to the elements`]);
+    post.mockClear();
+    expect((await applyGmHazards('camp', block(m('hazard.end.exposure', V), m('fall.high', V), m('fall.12.wings', V)), post)).map((o) => o.text)).toEqual([`${V}: no longer exposed to the elements`, E.INVALID, E.INVALID]);
+    expect(post.mock.calls).toEqual([['/api/game/exposure', { campaign_id: 'camp', name: V, on: false }]]);
+    expect((await applyGmHazards('camp', block(m('hazard.exposure.now', V), m('fall', V)), post)).map((o) => o.text)).toEqual([E.INVALID]);
+  });
+
   it('anything else is refused without a request, and only three are taken', async () => {
     const post = vi.fn();
     const bad = [m('hazard.lava', V), m('hazard.fire.mild', 5), m('hazard.fire.mild.more', V), m('hazard.vacuum', V)];

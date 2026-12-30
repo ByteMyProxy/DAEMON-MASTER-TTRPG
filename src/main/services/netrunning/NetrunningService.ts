@@ -5,6 +5,7 @@ import { injuryTerms } from '../../../shared/combat/injuryEffects.js';
 import { injuryTitle } from '../../../shared/combat/injuredParts.js';
 import { fellText } from '../../../shared/combat/injuries.js';
 import { HAZARD_ERRORS, withoutVacuum, type HazardRequest } from '../../../shared/combat/hazards.js';
+import type { FallRequest } from '../../../shared/combat/falling.js';
 import { GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
@@ -28,7 +29,7 @@ import { BLACK_ICE_DATA_MISSING_ERROR, DEMON_DATA_MISSING_ERROR, NET_TABLES_MISS
 import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, deriveActivePrograms } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, HazardResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
+import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, FallResult, HazardResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
 import type { Ammunition, NetDefenseRow, NetrunnerProgram, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isDemonId, isNetRating } from '../../../shared/types/netrun.js';
@@ -2661,6 +2662,26 @@ ${table}`;
       return true;
     }, rng);
     return result;
+  }
+
+  /** #538: somebody falls, on the table's word. */
+  async fall(campaignId: string, request: FallRequest, rng?: RngFn): Promise<FallResult> {
+    await this.validateCampaign(campaignId);
+    let result!: FallResult;
+    await this.changeWorld(campaignId, (state) => {
+      result = this.combatService.fall(campaignId, state, request, rng);
+      return true;
+    }, rng);
+    return result;
+  }
+
+  /** #538: the character is exposed to the elements, or safe from them again. */
+  async exposure(campaignId: string, on: boolean, name?: string): Promise<void> {
+    await this.validateCampaign(campaignId);
+    await this.changeWorld(campaignId, (state) => {
+      this.combatService.setExposed(campaignId, state, on, name);
+      return true;
+    });
   }
 
   /** The GM ends the fight. What it left on the Defenses and the Critical Injuries of a minute (#584) are settled in the same write. */

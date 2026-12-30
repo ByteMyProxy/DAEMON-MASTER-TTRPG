@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import path from 'path';
 import { app, llmClient, chatService, encounterService, netrunningService, combatService, campaignManager, inventoryService } from '../server.js';
-import { writeJsonAtomic } from '../utils/json.js';
+import { updateJson, writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
@@ -253,6 +253,20 @@ describe('GM [WORLD STATE].combat (#469)', () => {
       { name: '[EXAMPLE] Diver', drowning: { rounds_of_breath_left: 7 } },
     ]);
     expect(prompt).toContain('combat.hazards');
+  });
+
+  it('the character out in the elements, and a fall once (#538)', async () => {
+    const cId = await createCampaign();
+    const before = (await send(cId)).world;
+    expect([before.falls, (before.character as { exposed?: unknown }).exposed]).toEqual([undefined, undefined]);
+    await updateJson(path.join(getDataDir(), 'campaigns', cId, 'world-state.json'), (s) => ({ // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture ids
+      ...s, character: { ...(s as { character?: object }).character, exposed: { count: 1, sides: 4, hours: 3 } }, falls_done: [{ text: '[EXAMPLE] falls', at: new Date(Date.now() + 60_000).toISOString() }],
+    }), {}, getDataDir());
+    vi.restoreAllMocks();
+    const { world, prompt } = await send(cId);
+    expect((world.character as { exposed: unknown }).exposed).toEqual({ hp_each_day: '1d4' });
+    expect(world.falls).toEqual(['[EXAMPLE] falls']);
+    expect(prompt).toContain('[WORLD STATE].falls');
   });
 
   it('an ambush: both sides by clean names, who still attacks, who died at once (#528)', async () => {

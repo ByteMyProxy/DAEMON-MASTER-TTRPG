@@ -1,3 +1,4 @@
+import type { Exposure, ExposureDone } from '../combat/exposure.js';
 import type { HazardName } from '../combat/hazards.js';
 import type { HospitalView } from '../rules/services.js';
 import type { LivingEvent } from '../rules/livingEvents.js';
@@ -381,6 +382,24 @@ export interface ShieldView {
 /** #537: a hazard that began or ended; `hit`: what the current did at once. */
 export interface HazardResult { combatant_id: string; name: string; hazard: HazardName; hit?: { damage: DamageBreakdown; hp_after: number; stabilization_lost?: true } }
 
+/** #538: `POST /api/game/fall`. `edge`: the try to catch something; `landing`: what the ground did; `check`: the one against a Broken Leg. */
+export interface FallResult {
+  /** Null outside a fight. */
+  combatant_id: string | null;
+  name: string;
+  /** m/yds; 0 for a deadly fall. */
+  distance: number;
+  edge?: { caught: boolean; by: 'grapple' | 'check' | 'out'; check?: FallCheck };
+  landing: 'caught' | 'short' | 'cyberlegs' | 'hurt' | 'dead';
+  damage?: DamageBreakdown;
+  hp_after?: number;
+  check?: FallCheck;
+  injury?: ActiveCriticalInjury;
+  dropped_by_injury?: string[];
+  stabilization_lost?: true;
+}
+export interface FallCheck { total: number; dv: number; passed: boolean; applied_modifiers?: RollModifier[] }
+
 export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injuries' | 'dropped_by_injury' | 'resist' | 'ignited' | 'stabilization_lost'> {
   id: string;
   name: string;
@@ -548,11 +567,13 @@ export interface RestResult {
   repairs?: RepairDone[];
   /** #618: what the new days brought. */
   living?: LivingEvent[];
+  /** #538: the character spent the day exposed: no natural healing, and what it cost. */
+  exposure?: ExposureDone;
 }
 
 /** `POST /api/game/pass-time` (#567). */
 export interface PassTimeResult {
-  /** Fewer than asked for when time stopped on the day a bill could not be paid (#618, `stopped`). */
+  /** Fewer than asked for when time stopped (`stopped`): on the day a bill could not be paid (#618), or exposure brought the character to 0 HP (#538). */
   hours: number;
   stopped?: true;
   /** The in-game date now, and what the new days brought (#618). */
@@ -563,6 +584,7 @@ export interface PassTimeResult {
   repairs: RepairDone[];
   /** Quick Fixes that wore off: a day or more passed. */
   reverted: RestResult['reverted'];
+  exposure?: ExposureDone;
 }
 
 export interface StabilizeResult {
@@ -609,6 +631,8 @@ export interface CombatStatus {
   hp: { current: number; max: number };
   /** #569: a burning cyberdeck hurts at the end of each Turn, jacked in or not, until a Meat Action puts it out. */
   on_fire: boolean;
+  /** #538: out in extreme cold or heat, with what each day costs; null: not. */
+  exposed: Exposure | null;
   armor: {
     head_sp: { current: number; max: number };
     body_sp: { current: number; max: number };

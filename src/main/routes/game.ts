@@ -21,6 +21,8 @@ import { COVER_HP_MAX } from '../../shared/combat/blast.js';
 import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatService.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
+import { EXPOSURE_ERRORS } from '../../shared/combat/exposure.js';
+import { FALL_ERRORS, readFallRequest } from '../../shared/combat/falling.js';
 import { HAZARD_ERRORS, readHazardRequest } from '../../shared/combat/hazards.js';
 import { GRAB_GOALS, GRAPPLE_ACTS, GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
 import { ENEMY_REACTIONS, ENEMY_TURN_ERRORS } from '../../shared/combat/enemyTurn.js';
@@ -710,6 +712,29 @@ for (const end of [false, true]) {
     } catch (error) { next(error); }
   });
 }
+
+// #538 (Core PDF p.182): somebody falls: the edge, the damage and the Broken Leg in one go. No Action, no Turn.
+router.post('/fall', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readFallRequest(req.body, isValidUUID);
+    if (!request) throw new ValidationError(FALL_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const result = await svc.netrunningService.fall(campaignId, request);
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+
+// #538: the character is out in extreme cold or heat, or safe from it again. What that costs comes with the days that pass.
+router.post('/exposure', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, on, name, ...rest } = req.body ?? {};
+    const campaignId = validateCampaignId(campaign_id);
+    if (typeof on !== 'boolean' || (name !== undefined && (typeof name !== 'string' || name.length > 200)) || Object.keys(rest).length > 0) throw new ValidationError(EXPOSURE_ERRORS.INVALID);
+    await (req as ServiceRequest).services.netrunningService.exposure(campaignId, on, name);
+    res.json({ exposed: on });
+  } catch (error) { next(error); }
+});
 
 // #526: somebody goes down or out for a reason the app does not roll, or is awake again. What the table says, for the player's row too: no Action, no Turn.
 router.post('/encounter/:campaignId/combatants/:combatantId/condition', async (req: Request, res: Response, next: NextFunction) => {

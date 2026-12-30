@@ -2,7 +2,7 @@
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { readLiving } from '../rules/living.js';
 
-export const DEATH_CAUSES = ['death_save', 'silent_kill', 'vacuum'] as const;
+export const DEATH_CAUSES = ['death_save', 'silent_kill', 'vacuum', 'fall'] as const;
 export type DeathCause = (typeof DEATH_CAUSES)[number];
 
 /** Server-owned, on the world-state character: when they died and of what. A death of hunger is in the character's `living` (#618). */
@@ -34,5 +34,5 @@ export function deathOf(character: unknown): DeathCause | 'hunger' | null {
 }
 
 export const DEATH_TEXT: Record<DeathCause | 'hunger', string> = {
-  death_save: 'A Death Save failed.', silent_kill: 'Killed at once by a silent weapon.', hunger: 'Starved to death.', vacuum: 'Killed by the vacuum of space.',
+  death_save: 'A Death Save failed.', silent_kill: 'Killed at once by a silent weapon.', hunger: 'Starved to death.', vacuum: 'Killed by the vacuum of space.', fall: 'Killed by a fall.',
 };
