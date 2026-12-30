@@ -1,5 +1,6 @@
 // #584: Environmental Defenses: traps that hurt or injure whoever they catch (Core PDF p.216-217, p.375-376). Every name, layout and
 // number here is invented [EXAMPLE] data.
+import { DECK_ERRORS } from '../../../shared/netrunning/deck.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -524,7 +525,7 @@ describe('Critical Injuries for a minute', () => {
   it('cannot be treated, and an hour or a restored snapshot does not keep them', async () => {
     encounters.start(id, 'V');
     await set(FLASH, ['V'], {}, seq(2));
-    await refused(combat.treatInjury(id, { injuryName: 'Dull Eye', bodyPart: 'head', kind: 'quick_fix', skill: 'First Aid', skillLevel: 4, actorTech: 6 }, seq(9)), 'Injury not found', 404);
+    await refused(combat.treatInjury(id, { injuryName: 'Dull Eye', bodyPart: 'head', kind: 'quick_fix', skill: 'First Aid' }, seq(9)), DECK_ERRORS.TIME_IN_COMBAT, 409);
     encounters.end(id); // as a snapshot of the fight comes back after it
     await combat.passTime(id, 1);
     expect(await injuries()).toEqual([]);

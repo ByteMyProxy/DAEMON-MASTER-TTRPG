@@ -14,6 +14,7 @@ import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../shared/combat/combatants.
 import type { ActiveCriticalInjury } from '../../shared/types/character.js';
 import type { CombatResult, CombatStatus, EncounterView } from '../../shared/types/combat.js';
 import type { HitInput, HitTarget } from '../services/combat/CombatService.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 const weapon = (name: string, more: object = {}) => ({ name, type: 'melee', damage: '2d6', rof: 2, cost: 20, skill: 'Melee Weapon', concealable: true, availability: 'cheap', melee_class: 'light', description: '[EXAMPLE]', ...more });
 const seed = (over: object = {}) => {
@@ -131,7 +132,9 @@ describe('a leg in a fight', () => {
   it('two broken legs are two injuries: two Quick Fixes and two Treatments', async () => {
     const s = await scene();
     for (const _ of [1, 2]) await s.theirs([5, 9, 1, 2], { location: 'leg' });
-    const treat = (kind: 'quick_fix' | 'treatment') => combatService.treatInjury(s.id, { injuryName: 'Broken Leg', bodyPart: 'body', kind, skill: 'Paramedic', skillLevel: 10, actorTech: 10 }, seq(9));
+    ok(await post(`/api/game/encounter/${s.id}/end`));
+    const treaterId = helperNpc(db, s.id);
+    const treat = (kind: 'quick_fix' | 'treatment') => combatService.treatInjury(s.id, { injuryName: 'Broken Leg', bodyPart: 'body', kind, skill: 'Paramedic', treaterId, skillLevel: 10, actorTech: 10 }, seq(9));
     const state = async () => (await s.status()).critical_injuries.map((i) => (i.treated ? 'treated' : i.quick_fixed ? 'fixed' : 'open'));
     expect((await treat('quick_fix')).success).toBe(true);
     expect((await state()).sort()).toEqual(['fixed', 'open']);

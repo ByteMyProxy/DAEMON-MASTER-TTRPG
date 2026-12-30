@@ -1117,6 +1117,11 @@ export class InventoryService {
     return this.cyberwareStates(characterId).some((s) => s.working && !s.medicalGrade && canonicalCyberwareName(s.name) === wanted);
   }
 
+  /** #534: what is in the body, working or not. */
+  installedCyberware(characterId: string): { name: string; side: string | null; medicalGrade: boolean }[] {
+    return this.cyberwareStates(characterId).filter((s) => s.installed).map(({ name, side, medicalGrade }) => ({ name, side, medicalGrade }));
+  }
+
   /** The working Speedware in the body (#548), null without one; there is never a second (`readCyberware`). */
   workingSpeedware(characterId: string): { id: string; name: string; speedware: Speedware } | null {
     for (const { id, name, working, medicalGrade, rules } of this.cyberwareStates(characterId)) {

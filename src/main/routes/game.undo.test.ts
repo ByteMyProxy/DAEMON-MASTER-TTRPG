@@ -416,12 +416,13 @@ describe('streams of dice', () => {
     const of = (area: string, p: string, body: object = {}) => streamOf(area, p, body)?.stream;
     for (const p of ['/attack', '/area-attack', '/grab', '/special-move']) expect(of('game', p, { campaign_id: id, attacker_id: id, combatant_id: 'x' }), p).toBe(`action/${id}`);
     expect(of('game', '/stabilize', { campaign_id: id, combatant_id: id, actor_tech: 5 })).toBe(`action/${id}`);
+    expect(of('game', '/stabilize', { campaign_id: id, combatant_id: id })).toBe(`action/${id}`); // #534: a stored TECH is not sent along
     expect(of('game', '/stabilize', { campaign_id: id })).toBe('action/player');
     for (const p of ['/grapple', '/defense-attack']) expect(of('game', p, { campaign_id: id, combatant_id: id.toUpperCase() }), p).toBe(`action/${id}`);
     for (const p of [`/encounter/${id}/enemy-turn`, `/encounter/${id}/enemy-turn/react`]) expect(of('game', p), p).toBe('action/active');
     for (const at of [id, `%36${id.slice(1)}`]) expect(streamOf('netrunning', `/ice-action/${at}`, {})).toEqual({ owner: id, stream: 'action/player' });
     expect(of('game', `/encounter/${id}/blast`)).toBe('game/encounter/blast');
-    expect(of('game', '/stabilize', { campaign_id: id, actor_tech: 5 })).toBe('game/stabilize');
+    expect(of('game', '/stabilize', { campaign_id: id, treater_id: id })).toBe('game/stabilize');
     for (const p of ['/roll', '/death-save']) expect(of('game', p, { campaign_id: id })).toBe(`game${p}`);
     expect(of('netrunning', `/defense/${id}`)).toBe('netrunning/defense');
     expect(of('game', '/roll')).toBeUndefined();

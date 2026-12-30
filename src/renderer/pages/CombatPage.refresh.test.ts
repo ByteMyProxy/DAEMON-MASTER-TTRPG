@@ -86,15 +86,10 @@ describe('CombatPage status refresh (#495)', () => {
     })); });
     const stabilize = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((b) => b.textContent === 'Stabilize')!;
     await act(async () => { stabilize.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
-    const level = container.querySelector<HTMLInputElement>('[aria-label="Stabilization skill level"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(level, '4');
-      level.dispatchEvent(new Event('input', { bubbles: true }));
-    });
     api.get.mockClear();
     api.post.mockResolvedValue({ success: true, roll: 20, dv: 15, hp_before: 0, hp_after: 1, unconscious: true });
     await act(async () => { [...container.querySelectorAll('button')].filter((b) => b.textContent?.startsWith('Stabilize') && b.getAttribute('role') !== 'tab')[0].click(); });
-    expect(api.post).toHaveBeenCalledWith('/api/game/stabilize', expect.anything());
+    expect(api.post).toHaveBeenCalledWith('/api/game/stabilize', { campaign_id: A, skill: 'First Aid' });
     expect(api.get.mock.calls.map(([url]) => url)).toContain(`/api/game/encounter/${A}`);
   });
 

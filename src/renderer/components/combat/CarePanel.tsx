@@ -5,6 +5,7 @@ import { HospitalNight } from '@/components/combat/HospitalNight';
 import { HospitalPanel } from '@/components/combat/HospitalPanel';
 import { RepairPanel } from '@/components/combat/RepairPanel';
 import { ReplacementPicker } from '@/components/combat/ReplacementPicker';
+import { NO_TREATER, SELF, TreaterPicker, treaterBody, treaterProblem, useTreaters, type Treater } from '@/components/combat/TreaterPicker';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -12,7 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { apiClient } from '@/lib/api';
-import { timePassed } from '@/lib/campaignCharacter';
+import { timePassed, useCampaignCharacter } from '@/lib/campaignCharacter';
 import { DAMAGE_AMOUNT_ERROR, damageRequestBody, damageResultText, parseDamageAmount, type DamageTarget } from '@/lib/damageText';
 import { eventLines } from '@/lib/livingText';
 import { repairDoneText } from '@/lib/repairText';
@@ -26,19 +27,13 @@ import { useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
 import { injurySide, injuryTitle } from '@shared/combat/injuredParts';
-import { STABILIZE_SKILLS, type AttackKind, type HealSkill, type StabilizeSkill, type TreatmentKind } from '@shared/combat/rules';
+import { CARE_TIME, askTreater, careOptions, knowsSkill, type CareSkill } from '@shared/combat/care';
+import { skillLookupFromList } from '@shared/combat/combatants';
+import { STABILIZE_SKILLS, type AttackKind, type StabilizeSkill, type TreatmentKind } from '@shared/combat/rules';
 import type { PartReplacement } from '@shared/data/cyberwareCondition';
 import { getCriticalInjuries } from '@shared/data/GameDataLoader';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CombatResult, CombatStatus, HealResult, RestResult, StabilizeResult, TreatInjuryResult } from '@shared/types/combat';
-
-/** Integer in [min, max] parsed from a text input, or null. */
-function parseIntIn(value: string, min: number, max: number): number | null {
-  const t = value.trim();
-  if (t.length < 1 || t.length > 2 || ![...t].every((ch) => ch >= '0' && ch <= '9')) return null;
-  const n = parseInt(t, 10);
-  return n >= min && n <= max ? n : null;
-}
 
 const KIND_LABELS: Readonly<Record<TreatmentKind, string>> = { quick_fix: 'Quick Fix', treatment: 'Treatment' };
 
@@ -106,10 +101,10 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
 
   const [selectedInjury, setSelectedInjury] = useState(''); // injuryKey: `${body_part}:${name}`
   const [treatKind, setTreatKind] = useState<TreatmentKind>('quick_fix');
-  const [treatSkill, setTreatSkill] = useState<HealSkill | ''>('');
-  const [treatLevel, setTreatLevel] = useState('');
-  const [treatTech, setTreatTech] = useState('');
-  const [treatCybertech, setTreatCybertech] = useState(false);
+  const [treatSkill, setTreatSkill] = useState<CareSkill | ''>('');
+  const [treater, setTreater] = useState<Treater>({ ...NO_TREATER, id: SELF });
+  const treaters = useTreaters(campaignId);
+  const character = useCampaignCharacter(campaignId)?.character;
   const [replacement, setReplacement] = useState<PartReplacement>(INCLUDED_CLONE);
   const [treatLoading, setTreatLoading] = useState(false);
   const [treatError, setTreatError] = useState<string | null>(null);
@@ -122,8 +117,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
   const [restResult, setRestResult] = useState<RestResult | null>(null);
 
   const [stabSkill, setStabSkill] = useState<StabilizeSkill>('First Aid');
-  const [stabLevel, setStabLevel] = useState('');
-  const [stabTech, setStabTech] = useState('');
+  const [stabHelper, setStabHelper] = useState<Treater>({ ...NO_TREATER, id: SELF });
   const [stabLoading, setStabLoading] = useState(false);
   const [stabError, setStabError] = useState<string | null>(null);
   const [stabResult, setStabResult] = useState<StabilizeResult | null>(null);
@@ -188,21 +182,19 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
   const treatable = treatableChoices(status?.critical_injuries ?? []);
   const injury = treatableInjury(status?.critical_injuries ?? [], selectedInjury, treatKind);
   const choice = injury ? treatmentChoice(injury, treatKind, injuryCatalog) : null;
-  const treatOptions = choice?.ok ? choice.options : [];
+  const allOptions = choice?.ok ? careOptions(choice.options, injury?.cyber) : [];
+  // #534: nobody treats themselves for good, and Surgery is offered only to somebody who has it
+  const who = treatKind === 'treatment' && treater.id === SELF ? NO_TREATER : treater;
+  const treatNpc = treaters.find((n) => n.id === who.id);
+  const treatOptions = allOptions.filter((o) => (who.id === SELF ? knowsSkill(o.skill, skillLookupFromList(character?.skills)(o.skill)) : treatNpc ? !askTreater(treatNpc, o.skill).never : o.skill !== 'Surgery'));
   const activeTreatSkill = treatOptions.some((o) => o.skill === treatSkill) ? treatSkill : treatOptions[0]?.skill ?? '';
   const treatDv = treatOptions.find((o) => o.skill === activeTreatSkill)?.dv;
 
   const handleTreatInjury = async () => {
     if (!injury) { setTreatError('Select an injury to treat'); return; }
     if (!choice?.ok || activeTreatSkill === '') { setTreatError(choice && !choice.ok ? choice.reason : 'Select a skill'); return; }
-    const level = parseIntIn(treatLevel, 0, 10);
-    if (level === null) { setTreatError(`${treatCybertech ? 'Cybertech' : 'Skill'} level must be 0–10`); return; }
-    const tech = treatTech.trim() === '' ? null : parseIntIn(treatTech, 1, 10);
-    if (treatTech.trim() !== '' && tech === null) { setTreatError("Treater's TECH must be 1–10"); return; }
-    if (treatKind === 'treatment' && tech === null) {
-      setTreatError("A Treatment is performed by another actor: enter the treater's TECH");
-      return;
-    }
+    const problem = treaterProblem(who, treatNpc, activeTreatSkill);
+    if (problem) { setTreatError(problem); return; }
     setTreatError(null);
     setTreatLoading(true);
     try {
@@ -212,18 +204,16 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
         body_part: injury.body_part,
         kind: treatKind,
         skill: activeTreatSkill,
-        skill_level: level,
+        ...treaterBody(who, treatNpc, activeTreatSkill),
       };
       if (injurySide(injury)) body.side = injurySide(injury); // #533
-      if (tech !== null) body.actor_tech = tech;
-      if (treatCybertech) body.cybertech = true;
-      const part = replacementBody(injury, treatKind, treatCybertech, replacement);
+      const part = replacementBody(injury, treatKind, activeTreatSkill === 'Cybertech', replacement);
       if (part) body.replacement = part;
       const result = await apiClient.post<TreatInjuryResult>('/api/game/treat-injury', body);
       setTreatResult(result);
       setLastResult(
         result,
-        `${KIND_LABELS[result.kind]} "${injuryTitle(injury)}" (${injury.body_part}) with ${result.skill_used}: ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})${replacedText(result.injury)}`,
+        `${KIND_LABELS[result.kind]} "${injuryTitle(injury)}" (${injury.body_part}) with ${result.skill_used}: ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv}), ${result.time}${replacedText(result.injury)}`,
         campaignId,
       );
       if (result.success) setReplacement(INCLUDED_CLONE); // a failed one keeps the choice for the next try
@@ -260,16 +250,16 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
 
   const stabDv = status ? stabilizeDvFor(status.hp.current, status.hp.max) : null;
 
+  const stabWho = fight && stabHelper.id === SELF ? NO_TREATER : stabHelper; // in a fight it is a card on the board
+  const stabNpc = treaters.find((n) => n.id === stabWho.id);
+
   const handleStabilize = async () => {
-    const tech = stabTech.trim() === '' ? null : parseIntIn(stabTech, 1, 10);
-    const level = parseIntIn(stabLevel, 0, 10);
-    if (tech !== null && level === null) { setStabError(`${stabSkill} level must be 0–10`); return; }
-    if ((fight || stabTech.trim() !== '') && tech === null) { setStabError('TECH must be 1–10'); return; }
+    const problem = treaterProblem(stabWho, stabNpc, stabSkill);
+    if (problem) { setStabError(problem); return; }
     setStabError(null);
     setStabLoading(true);
     try {
-      const body: Record<string, unknown> = { campaign_id: campaignId, skill: stabSkill }; // the server knows the character's own numbers
-      if (tech !== null) Object.assign(body, { actor_tech: tech, skill_level: level });
+      const body = { campaign_id: campaignId, skill: stabSkill, ...treaterBody(stabWho, stabNpc, stabSkill) };
       const result = await apiClient.post<StabilizeResult>('/api/game/stabilize', body);
       setStabResult(result);
       setLastResult(
@@ -419,48 +409,25 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                     <>
                       <p className="text-xs text-muted-foreground">
                         Options: {formatTreatmentOptions(treatOptions)}
-                        {treatKind === 'treatment' && ". Treatment is performed by another actor (4 hours); it can't be done on yourself."}
+                        {`. An attempt takes ${CARE_TIME[treatKind]}, whether it works or not.`}
+                        {treatKind === 'treatment' && ' Nobody can do it on themselves.'}
                       </p>
-                      <div className="grid grid-cols-3 gap-2">
-                        <Select value={activeTreatSkill} onValueChange={(v) => setTreatSkill(v as HealSkill)}>
+                      <TreaterPicker npcs={treaters} value={who} onChange={(next) => { if (next.id !== who.id) setTreatSkill(''); setTreater(next); }} skill={activeTreatSkill || undefined} self={treatKind === 'quick_fix'} />
+                      {treatOptions.length > 0 ? (
+                        <Select value={activeTreatSkill} onValueChange={(v) => { setTreatSkill(v as CareSkill); setTreater({ ...who, level: '' }); }}>
                           <SelectTrigger aria-label="Treatment skill"><SelectValue placeholder="Skill" /></SelectTrigger>
                           <SelectContent>
-                            {treatOptions.map((o) => (
-                              <SelectItem key={o.skill} value={o.skill}>{o.skill} DV{o.dv}</SelectItem>
-                            ))}
+                            {treatOptions.map((o) => <SelectItem key={o.skill} value={o.skill}>{o.skill} DV{o.dv}</SelectItem>)}
                           </SelectContent>
                         </Select>
-                        <Input
-                          value={treatLevel}
-                          onChange={(e) => setTreatLevel(e.target.value)}
-                          placeholder={treatCybertech ? 'Cybertech (0-10)' : 'Skill level (0-10)'}
-                          aria-label={treatCybertech ? 'Cybertech level' : 'Skill level'}
-                        />
-                        <Input
-                          value={treatTech}
-                          onChange={(e) => setTreatTech(e.target.value)}
-                          placeholder={treatKind === 'treatment' ? "Treater's TECH *" : 'TECH (blank = yours)'}
-                          aria-label="Treater's TECH"
-                          aria-required={treatKind === 'treatment'}
-                        />
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Checkbox
-                          id="treat-cybertech"
-                          checked={treatCybertech}
-                          onCheckedChange={(v) => setTreatCybertech(v === true)}
-                        />
-                        <label htmlFor="treat-cybertech" className="text-sm">
-                          Injured body part is cyberware (roll Cybertech against the same DV)
-                        </label>
-                      </div>
-                      {injury && treatKind === 'treatment' && !treatCybertech && (
+                      ) : (
+                        <p className="text-sm text-warning" role="status">This injury needs Surgery, which only a Medtech has: choose one, or use the Hospital tab.</p>
+                      )}
+                      {injury && treatKind === 'treatment' && injury.cyber !== 'cyber' && activeTreatSkill !== 'Cybertech' && (
                         <ReplacementPicker injury={injury} value={replacement} onChange={setReplacement} />
                       )}
-                      {activeTreatSkill === 'Surgery' && !treatCybertech && (
-                        <p className="text-xs text-muted-foreground">Surgery: Medtech only (usually an NPC Medtech).</p>
-                      )}
-                      <Button onClick={handleTreatInjury} disabled={treatLoading}>
+                      {fight && <p className="text-sm text-warning" role="status">Not during a fight.</p>}
+                      <Button onClick={handleTreatInjury} disabled={treatLoading || fight !== undefined || activeTreatSkill === ''}>
                         {treatLoading ? '…' : `${KIND_LABELS[treatKind]}${treatDv !== undefined ? ` (DV${treatDv})` : ''}`}
                       </Button>
                     </>
@@ -471,8 +438,9 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               {treatResult && (
                 <p className={`text-sm ${treatResult.success ? 'text-neon-green' : 'text-danger'}`} aria-live="polite">
                   {KIND_LABELS[treatResult.kind]} {treatResult.success ? 'successful' : 'failed'} ({treatResult.skill_used}) — Roll{' '}
-                  {treatResult.roll} vs DV {treatResult.dv}
+                  {treatResult.roll} vs DV {treatResult.dv}, {treatResult.time}
                   {treatResult.success && (treatResult.injury.treated ? `: effect removed permanently${replacedText(treatResult.injury)}` : ': effect removed until Rest')}
+                  {treatResult.living && eventLines(treatResult.living).map((line, i) => <span key={`${i}-${line}`} className="block">{line}</span>)}
                 </p>
               )}
             </TabsContent>
@@ -484,30 +452,15 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                 <>
                   <p className="text-xs text-muted-foreground">
                     {status ? woundLabel(status.hp.current, status.hp.max) : ''}: TECH + {stabSkill} + 1d10 must beat DV {stabDv}.{' '}
-                    {fight ? 'For somebody who is not on the board; whoever is has the First aid card.' : 'You can stabilize yourself, by your sheet: leave both numbers blank.'}
+                    {fight ? 'For somebody who is not on the board; whoever is has the First aid card.' : 'You can stabilize yourself.'}
                   </p>
-                  <div className="grid grid-cols-3 gap-2">
-                    <Select value={stabSkill} onValueChange={(v) => setStabSkill(v as StabilizeSkill)}>
-                      <SelectTrigger aria-label="Stabilization skill"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {STABILIZE_SKILLS.map((sk) => (
-                          <SelectItem key={sk} value={sk}>{sk}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Input
-                      value={stabLevel}
-                      onChange={(e) => setStabLevel(e.target.value)}
-                      placeholder={fight ? 'Skill level (0-10)' : 'Skill level (blank = yours)'}
-                      aria-label="Stabilization skill level"
-                    />
-                    <Input
-                      value={stabTech}
-                      onChange={(e) => setStabTech(e.target.value)}
-                      placeholder={fight ? 'TECH (1-10)' : 'TECH (blank = yours)'}
-                      aria-label="Stabilizer's TECH"
-                    />
-                  </div>
+                  <TreaterPicker npcs={treaters} value={stabWho} onChange={setStabHelper} skill={stabSkill} self={!fight} />
+                  <Select value={stabSkill} onValueChange={(v) => { setStabSkill(v as StabilizeSkill); setStabHelper({ ...stabHelper, level: '' }); }}>
+                    <SelectTrigger aria-label="Stabilization skill"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {STABILIZE_SKILLS.map((sk) => <SelectItem key={sk} value={sk}>{sk}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
                   <Button onClick={handleStabilize} disabled={stabLoading}>
                     {stabLoading ? '…' : `Stabilize (DV${stabDv})`}
                   </Button>

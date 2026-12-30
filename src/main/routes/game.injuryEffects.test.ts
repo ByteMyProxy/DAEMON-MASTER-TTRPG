@@ -13,6 +13,8 @@ import { MOVE_ERRORS } from '../../shared/combat/specialMoves.js';
 import { problemOf } from '../../renderer/lib/specialMoves.js';
 import type { AreaAttackRequest, AttackRequest } from '../services/combat/CombatService.js';
 import type { CombatStatus, EncounterView, SuppressionResult } from '../../shared/types/combat.js';
+import { injuryTerms } from '../../shared/combat/injuryEffects.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 const gun = (name: string, more: object = {}) => ({
   name, type: 'ranged', damage: '1d6', rof: 1, magazine: undefined, cost: 50, skill: 'Shoulder Arms', hands: 1, availability: 'costly', description: '[EXAMPLE] invented.', ...more,
@@ -88,10 +90,11 @@ describe('an attack', () => {
     expect(await terms({ attackKind: 'brawling' })).toEqual(['Knuckles -3', 'Bruise -2']);
     vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((buf) => { (buf as Uint8Array).fill(4); return buf; });
     const treat = (i: { name: string; body_part?: unknown }, kind: string, more: object = {}) => post('/api/game/treat-injury', { campaign_id: s.id, injury_name: i.name, body_part: i.body_part, kind, skill: 'First Aid', skill_level: 4, ...more });
+    ok(await post(`${s.at}/end`));
     const fixed = ok(await treat(EYE as never, 'quick_fix'));
     expect([fixed.body.success, from(fixed.body)]).toEqual([true, ['Bruise -2']]); // the healer's own hand is not steady either
-    expect(ok(await treat(HEAD as never, 'treatment', { actor_tech: 6 })).body.success).toBe(true);
-    expect(await terms({ weaponInventoryId: gunRow })).toEqual([]);
+    expect(ok(await treat(HEAD as never, 'treatment', { treater_id: helperNpc(db, s.id), actor_tech: 6 })).body.success).toBe(true);
+    expect(injuryTerms((await s.status()).critical_injuries, { kind: 'attack', attackKind: 'ranged', skill: 'Shoulder Arms' })).toEqual([]);
   });
 
   it('of an NPC counts the injuries on its own row, and whoever defends theirs', async () => {

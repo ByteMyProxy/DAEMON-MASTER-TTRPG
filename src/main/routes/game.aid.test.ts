@@ -10,6 +10,7 @@ import { GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
 import { NETRUN_ERRORS } from '../../shared/netrunning/rules.js';
 import { AID_ERRORS } from '../../shared/combat/rules.js';
 import type { EncounterView } from '../../shared/types/combat.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 const post = (url: string, body: object = {}) => request(app).post(url).send(body);
 const said = async (res: PromiseLike<{ status: number; body: { error?: string } }>) => { const r = await res; return [r.status, r.body.error]; };
@@ -98,9 +99,9 @@ describe('POST /api/game/stabilize with combatant_id', () => {
     expect((await s.aid(undefined, { actor_tech: 12 })).status).toBe(400);
   });
 
-  it('without a combatant but with a TECH it is somebody who is not on the board: no Action', async () => {
+  it('an NPC of the campaign who is not on the board helps too: no Action (#534)', async () => {
     const s = await scene();
-    expect((await s.aid(undefined, { actor_tech: 7 })).body.modifier).toBe(0);
+    expect((await s.aid(undefined, { actor_tech: 7, treater_id: helperNpc(db, s.id) })).body.modifier).toBe(0);
     expect(await s.used(s.you)).toBe(false);
   });
 
@@ -110,7 +111,7 @@ describe('POST /api/game/stabilize with combatant_id', () => {
     const meat = vi.spyOn(netrunningService, 'meatAction');
     expect((await s.aid(undefined)).status).toBe(200);
     expect(meat).toHaveBeenCalledTimes(1);
-    expect((await s.aid(undefined, { actor_tech: 7 })).status).toBe(200);
+    expect((await s.aid(undefined, { actor_tech: 7, treater_id: helperNpc(db, s.id) })).status).toBe(200);
     expect(meat).toHaveBeenCalledTimes(1);
     meat.mockRestore();
   });

@@ -14,8 +14,8 @@ import { validateRequestModifiers, resolveSituational, ModifierError, MODIFIER_E
 import type { RollModifier, ValidateRequestOptions } from '../../shared/dice/modifiers.js';
 import { OPPOSED_ERRORS, readOpposed } from '../../shared/dice/opposed.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
-import { AID_ERRORS, ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS, usesRange } from '../../shared/combat/rules.js';
-import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
+import { AID_ERRORS, ATTACK_KINDS, STABILIZE_SKILLS, TREATMENT_KINDS, usesRange } from '../../shared/combat/rules.js';
+import type { AttackKind, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
 import { AREA_MODES, FIRE_ERRORS, type AreaMode } from '../../shared/combat/fireModes.js';
 import { COVER_HP_MAX } from '../../shared/combat/blast.js';
 import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatService.js';
@@ -36,6 +36,7 @@ import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/
 import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
 import { formatInventoryValidationErrors, validateHarvest, validateMarketEntry } from '../../shared/schemas/inventory.js';
 import { readAward } from '../../shared/rules/reputation.js';
+import { CARE_SKILLS, type CareSkill } from '../../shared/combat/care.js';
 import { HOSPITAL_ERRORS, SERVICE_ERRORS, SERVICE_QUANTITY_MAX } from '../../shared/rules/services.js';
 import { CLOCK_ERRORS, dateOf, isGameDate } from '../../shared/rules/calendar.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
@@ -893,34 +894,32 @@ router.post('/heal', async (req: Request, res: Response, next: NextFunction) => 
   }
 });
 
-// 5. POST /treat-injury - Quick Fix or Treatment of a Critical Injury (skill + DV from the injury table)
+// 5. POST /treat-injury - Quick Fix or Treatment of a Critical Injury (skill + DV from the injury table) by an NPC of the campaign
+// (`treater_id`, #534) or, a Quick Fix only, by the character. `actor_tech` and `skill_level` only count where nothing is stored for the NPC.
 router.post('/treat-injury', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, injury_name, body_part, kind, skill, skill_level, actor_tech, cybertech, replacement, side } = req.body as Record<string, unknown>;
+    const { campaign_id, injury_name, body_part, kind, skill, skill_level, actor_tech, treater_id, replacement, side } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validInjuryName = validateString(injury_name, 'injury_name', MAX_INJURY_NAME_LENGTH);
     const validBodyPart = validateOneOf(body_part, ['head', 'body'] as const, 'body_part must be "head" or "body"');
     const validKind: TreatmentKind = validateOneOf(kind, TREATMENT_KINDS, 'kind must be "quick_fix" or "treatment"');
-    const validSkill: HealSkill = validateOneOf(skill, HEAL_SKILLS, 'skill must be one of: First Aid, Paramedic, Surgery');
-    const validLevel = validateLevel(skill_level, 'skill_level');
-    const validTech = validateOptionalTech(actor_tech);
-    const validCybertech = validateOptionalBoolean(cybertech, 'cybertech');
-    if (validKind === 'treatment' && validTech === undefined) {
-      throw new ValidationError("actor_tech is required for a Treatment (it cannot be self-performed)");
-    }
+    const validSkill: CareSkill = validateOneOf(skill, CARE_SKILLS, `skill must be one of: ${CARE_SKILLS.join(', ')}`);
+    const treaterId = treater_id === undefined ? undefined : validateUuidField(treater_id, 'treater_id');
+    const validLevel = skill_level === undefined ? undefined : validateLevel(skill_level, 'skill_level');
+    const validTech = validateOptionalTech(actor_tech, 20);
 
-    if (validTech === undefined) await svc.combatService.checkPlayerAwake(validCampaignId); // #526
+    if (treaterId === undefined && validKind === 'quick_fix') await svc.combatService.checkPlayerAwake(validCampaignId); // #526
     const result = await svc.combatService.treatInjury(validCampaignId, {
       injuryName: validInjuryName,
       bodyPart: validBodyPart,
       side: readSide(side),
       kind: validKind,
       skill: validSkill,
+      treaterId,
       skillLevel: validLevel,
       actorTech: validTech,
-      cybertech: validCybertech,
       replacement, // #316: checked by `readReplacement` against the injury
     });
 
@@ -992,7 +991,7 @@ router.post('/service', async (req: Request, res: Response, next: NextFunction) 
 // POST /hospital - Hospital care (#623, Core Rulebook PDF p.226): `care` stabilize, or treat with the injury and what replaces a lost part
 router.post('/hospital', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { campaign_id, care, injury_name, body_part, cybertech, replacement, side } = req.body as Record<string, unknown>;
+    const { campaign_id, care, injury_name, body_part, replacement, side } = req.body as Record<string, unknown>;
     const campaignId = validateCampaignId(campaign_id);
     const what = validateOneOf(care, ['stabilize', 'treat'] as const, HOSPITAL_ERRORS.CARE);
     res.json(await (req as ServiceRequest).services.combatService.hospitalCare(campaignId, what === 'stabilize' ? { care: what } : {
@@ -1000,7 +999,6 @@ router.post('/hospital', async (req: Request, res: Response, next: NextFunction)
       injury_name: validateString(injury_name, 'injury_name', MAX_INJURY_NAME_LENGTH),
       body_part: validateOneOf(body_part, ['head', 'body'] as const, 'body_part must be "head" or "body"'),
       side: readSide(side),
-      cybertech: validateOptionalBoolean(cybertech, 'cybertech'),
       replacement, // #316: checked by `readReplacement` against the injury
     }));
   } catch (error) {
@@ -1141,25 +1139,27 @@ router.post('/harvest', async (req: Request, res: Response, next: NextFunction) 
 });
 
 // 5c. POST /stabilize - TECH + First Aid or Paramedic + 1d10 vs the Wound State DV. `combatant_id` (#786): who in the fight does it,
-// their Action. The numbers stored for them count (#531); `actor_tech` and `skill_level` are what the GM says where nothing is stored.
+// their Action; `treater_id` (#534): an NPC of the campaign who is not in it; neither: the character. The numbers stored for them count (#531);
+// `actor_tech` and `skill_level` are what the GM says where nothing is stored.
 router.post('/stabilize', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, skill, skill_level, actor_tech, combatant_id } = req.body as Record<string, unknown>;
+    const { campaign_id, skill, skill_level, actor_tech, combatant_id, treater_id } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validSkill: StabilizeSkill = validateOneOf(skill, STABILIZE_SKILLS, 'skill must be "First Aid" or "Paramedic"');
     const validLevel = skill_level === undefined ? undefined : validateLevel(skill_level, 'skill_level');
-    const validTech = validateOptionalTech(actor_tech, combatant_id === undefined ? 10 : 20);
+    const validTech = validateOptionalTech(actor_tech, 20);
+    const treaterId = treater_id === undefined ? undefined : validateUuidField(treater_id, 'treater_id');
+    if (treaterId !== undefined && combatant_id !== undefined) throw new ValidationError(AID_ERRORS.ONE_HELPER);
     const playerId = svc.encounterService.getActive(validCampaignId)?.combatants.find((c) => c.kind === 'player')?.id;
-    // Nobody named and no TECH: the character, whose Action it is in a fight too
-    const combatantId = combatant_id !== undefined ? validateUuidField(combatant_id, 'combatant_id') : validTech === undefined ? playerId : undefined;
+    // Nobody named: the character, whose Action it is in a fight too
+    const combatantId = combatant_id !== undefined ? validateUuidField(combatant_id, 'combatant_id') : treaterId === undefined ? playerId : undefined;
 
-    const own = combatantId === undefined ? validTech === undefined : combatantId === playerId; // in a run too it is the Meat Action of the Turn
+    const own = treaterId === undefined && combatantId === playerId; // in a run too it is the Meat Action of the Turn
     if (own && validTech !== undefined) throw new ValidationError(AID_ERRORS.OWN_TECH);
     if (own) await svc.combatService.checkPlayerAwake(validCampaignId); // #526
-    if (combatantId === undefined && !own) validateLevel(skill_level, 'skill_level'); // somebody nothing is stored about
-    const aid = () => svc.combatService.stabilize(validCampaignId, { skill: validSkill, skillLevel: validLevel, actorTech: validTech, combatantId });
+    const aid = () => svc.combatService.stabilize(validCampaignId, { skill: validSkill, skillLevel: validLevel, actorTech: validTech, combatantId, treaterId });
     res.json(await (own ? svc.netrunningService.meatAction(validCampaignId, aid) : aid()));
   } catch (error) {
     next(error);

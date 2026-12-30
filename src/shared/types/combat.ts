@@ -5,11 +5,13 @@ import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
 import type { AreaMode } from '../combat/fireModes.js';
 import type { DeathCause } from '../combat/dying.js';
+import type { CareSkill } from '../combat/care.js';
+import type { InjuredCyberware } from '../data/cyberwareCondition.js';
 import type { SpecialMoveId, TurnLog } from '../combat/specialMoves.js';
 import type { EnemyTurnView } from '../combat/enemyTurn.js';
 import type { FacedownView, FearPair } from '../combat/facedown.js';
 import type { AmbushState } from '../combat/ambush.js';
-import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
+import type { AttackKind, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
 import type { WeaponQuality } from '../combat/derivedStats.js';
 import type { TimedPenalty } from '../combat/timedPenalties.js';
@@ -513,8 +515,12 @@ export interface TreatInjuryResult {
   roll: number;
   dv: number;
   kind: TreatmentKind;
-  skill_used: HealSkill | 'Cybertech';
+  skill_used: CareSkill;
   injury: ActiveCriticalInjury;
+  /** #534: what the attempt took, whether it worked or not ("1 minute", "4 hours"). */
+  time: string;
+  /** What fell due in those hours (#618). */
+  living?: LivingEvent[];
   /** #470: sum of `applied_modifiers` (the wound term of a self-performed Quick Fix). */
   modifier: number;
   applied_modifiers: RollModifier[];
@@ -602,7 +608,8 @@ export interface CombatStatus {
     /** Every inventory armor source (#270); empty in world-state (legacy) mode. */
     sources?: ArmorSourceSummary[];
   };
-  critical_injuries: ActiveCriticalInjury[];
+  /** `cyber` (#534): the injured part is cyberware, or may be. */
+  critical_injuries: (ActiveCriticalInjury & { cyber?: InjuredCyberware })[];
   /** Natural healing applies on a rest. */
   stabilized: boolean;
   /** #531: what the character died of; null: alive. */

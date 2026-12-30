@@ -113,6 +113,25 @@ export function lostPartFoundation(injuryName: unknown): string | undefined {
   return typeof injuryName === 'string' && LOST_PARTS.has(canonicalCyberwareName(injuryName)) ? injuryEntry(injuryName)?.foundation : undefined;
 }
 
+/** #534: the injured part is cyberware, may be, or is flesh (null). */
+export type InjuredCyberware = 'cyber' | 'maybe' | null;
+
+/**
+ * #534: whether the injured body part is cyberware of the patient's: `cyber`, or `maybe` when only one side is and nobody
+ * noted which one was hurt. A Cyberaudio Suite serves both ears, a medical-grade ear is one.
+ * `installed`: their installed pieces, a destroyed, shorted or medical-grade one too; only natural sides are places an injury goes to.
+ */
+export function injuredCyberware(injury: { name?: unknown; side?: unknown }, installed: readonly { name: string; side: string | null; medicalGrade: boolean }[]): InjuredCyberware {
+  const foundation = injuryEntry(injury.name)?.foundation;
+  if (foundation === undefined) return null;
+  const here = installed.filter((p) => canonicalCyberwareName(p.name) === canonicalCyberwareName(foundation));
+  if (!lostPartHasSide(foundation)) return here.some((p) => !p.medicalGrade) || here.length > 1 ? 'cyber' : here.length === 1 ? 'maybe' : null;
+  const sides = new Set(here.flatMap((p) => (p.side === 'left' || p.side === 'right' ? [p.side] : [])));
+  const side = injurySide({ side: injury.side });
+  if (side) return sides.has(side) ? 'cyber' : null;
+  return sides.size === 2 ? 'cyber' : sides.size === 1 ? 'maybe' : null;
+}
+
 const REPLACEMENT_PARTS = ['cloned', 'medical_grade'] as const;
 export type ReplacementPart = (typeof REPLACEMENT_PARTS)[number];
 /** What replaces a lost part. `bought`: paid for by itself (50eb) instead of being included in a hospital visit. */
