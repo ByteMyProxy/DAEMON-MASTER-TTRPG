@@ -87,6 +87,7 @@ export class CampaignManager {
     const players = db.prepare("SELECT c.id FROM encounter_combatants c JOIN encounters e ON e.id = c.encounter_id WHERE e.campaign_id = ? AND e.status = 'active' AND c.kind = 'player'").all(campaignId) as { id: string }[];
     for (const { id } of players) leaveDefenses(state, id);
     db.prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0, conditions = NULL, turn_log = NULL, defeated = 0 WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
+    db.prepare('UPDATE encounters SET trauma_team = NULL WHERE campaign_id = ?').run(campaignId); // #542: they came for somebody else
     // #787: an attack that waits for a reaction was made at whoever was there before. The NPC still has their Action.
     db.prepare("UPDATE encounters SET enemy_turn = NULL WHERE campaign_id = ? AND json_valid(enemy_turn) AND json_extract(enemy_turn, '$.step') = 'reaction'").run(campaignId);
     const ambushes = db.prepare("SELECT e.id, e.ambush, e.blast, c.id AS player FROM encounters e JOIN encounter_combatants c ON c.encounter_id = e.id AND c.kind = 'player' WHERE e.campaign_id = ? AND e.ambush IS NOT NULL")

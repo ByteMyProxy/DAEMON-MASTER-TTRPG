@@ -7,12 +7,12 @@ import type { StasisGearView } from '@shared/types/combat';
 export interface DeviceChoice extends Chip<string> { kind: StasisKind }
 
 /** The character's devices, then (`theirs`) one the NPC brings along, which the app does not count. */
-export const deviceChoices = (gear: readonly StasisGearView[], theirs: boolean): DeviceChoice[] => [
+export const deviceChoices = (gear: readonly StasisGearView[], theirs: boolean, brings: readonly StasisKind[] = STASIS_KINDS): DeviceChoice[] => [
   ...gear.map((g): DeviceChoice => ({
     value: g.item_id, kind: g.kind, label: g.name, sub: g.kind === 'pump' ? `${g.charges}/${g.max_charges} charges, no roll` : `${STASIS_SKILL} DV ${g.dv}`,
     off: g.broken ? 'Broken' : g.occupied ? 'In use' : g.kind === 'pump' && (g.charges ?? 0) < 1 ? 'No charge left' : undefined,
   })),
-  ...(theirs ? STASIS_KINDS.map((k): DeviceChoice => ({ value: k, kind: k, label: `Their own Cryo${k}`, sub: k === 'pump' ? 'no roll' : STASIS_SKILL })) : []),
+  ...(theirs ? brings.map((k): DeviceChoice => ({ value: k, kind: k, label: `Their own Cryo${k}`, sub: k === 'pump' ? 'no roll' : STASIS_SKILL })) : []),
 ];
 
 export interface StasisAsk { tech: boolean; level: boolean }

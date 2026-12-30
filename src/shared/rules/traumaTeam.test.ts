@@ -4,9 +4,8 @@ import { SYN_ECONOMY } from '../data/__fixtures__/syntheticCatalog.js';
 import type { EconomyRow } from '../types/gamedata.js';
 import { livingForGM, readLiving, type Living } from './living.js';
 import { livingEventText } from './livingEvents.js';
-import { HOSPITAL_ERRORS } from './services.js';
 import { dueBills, firstStop, settleDays, undated, withoutMonths } from './settlement.js';
-import { TRAUMA_TEAM_ERRORS, changeCoverage, traumaCharge, traumaTeamRow } from './traumaTeam.js';
+import { TRAUMA_TEAM_ERRORS, changeCoverage, chargedDv, traumaTeamRow } from './traumaTeam.js';
 
 const ROWS = SYN_ECONOMY; // Silver 85, Executive 145
 const FOOD = '[EXAMPLE] Dry Rations'; // 70
@@ -91,8 +90,9 @@ describe('reading', () => {
   });
 });
 
-it('a call: Surgery costs Silver the hospital price of its DV, everything else is covered', () => {
-  expect([traumaCharge(ROWS, 'silver', { surgery: true, dv: 13 }), traumaCharge(ROWS, 'silver', { surgery: true, dv: 12 })]).toEqual([240, 60]);
-  expect([traumaCharge([], 'silver', { surgery: false, dv: 13 }), traumaCharge([], 'executive', { surgery: true, dv: 13 })]).toEqual([0, 0]);
-  expect(traumaCharge([], 'silver', { surgery: true, dv: 13 })).toBe(HOSPITAL_ERRORS.NO_TABLE);
+it('#542 a call: Silver takes a way without Surgery for free, and pays Surgery by its DV; Executive pays for all', () => {
+  const [both, surgery] = [[{ skill: 'Paramedic', dv: 15 }, { skill: 'Surgery', dv: 13 }], [{ skill: 'Surgery', dv: 17 }]];
+  expect([chargedDv('silver', both), chargedDv('silver', surgery)]).toEqual([{ dv: 15, charged: 0 }, { dv: 17, charged: 17 }]);
+  expect([chargedDv('executive', both), chargedDv('executive', surgery)]).toEqual([{ dv: 13, charged: 0 }, { dv: 17, charged: 0 }]);
+  expect(chargedDv(undefined, both)).toEqual({ dv: 13, charged: 13 });
 });

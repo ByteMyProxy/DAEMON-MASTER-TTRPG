@@ -47,6 +47,15 @@ describe('what an NPC can do', () => {
     expect(enemyOptions(view('X', { weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false, dropped: true, taken_by: 'B' } } }), [view('B')], ARMS, { ...known, taken: (by) => by === 'B' }).dropped).toEqual([]);
   });
 
+  it('Trauma Team goes for neither their client nor each other, with nothing but what they carry (#542)', () => {
+    const armed = (ranged: object) => view('X', { trauma_team: 'crew', weapons: { ranged: { quality: 'standard', jammed: false, ...ranged }, melee: { quality: 'standard', jammed: false } } });
+    const others = [view('B', { kind: 'player' }), view('C', { trauma_team: 'medic' }), view('D')];
+    const mine = options(armed({ name: '[EXAMPLE] Pistol' }), others);
+    expect([mine.targets.map((t) => t.id), mine.kinds.ranged?.map((w) => w.name), mine.kinds.melee]).toEqual([['D'], ['[EXAMPLE] Pistol'], undefined]);
+    expect(options(armed({}), others).kinds.ranged).toBeUndefined();
+    expect(options(view('X'), others).targets).toHaveLength(3);
+  });
+
   it('goes by the arms an injury leaves (#533)', () => {
     const names = (arms: number) => enemyOptions(view('X'), [view('B')], ARMS, { ...known, arms }).kinds.ranged?.map((w) => w.name);
     expect([names(2), names(1), names(0)]).toEqual([['[EXAMPLE] Pistol', '[EXAMPLE] Rifle'], ['[EXAMPLE] Pistol'], undefined]);

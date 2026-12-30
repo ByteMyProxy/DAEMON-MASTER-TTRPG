@@ -8,6 +8,7 @@ import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { ownValue } from '../utils/rawObject.js';
 import type { ActiveCriticalInjury } from '../types/character.js';
 import type { LivingEvent } from './livingEvents.js';
+import type { TraumaTier } from './traumaTeam.js';
 
 /** Invented cap: drinks, hours, nights, months or jobs of one purchase. */
 export const SERVICE_QUANTITY_MAX = 99;
@@ -82,8 +83,11 @@ export const HOSPITAL_ERRORS = Object.freeze({
   CARE: 'care must be "stabilize" or "treat"',
 });
 
-/** World state `hospital`: the visit under way. `dv`: the highest one that was needed so far. */
-export interface HospitalVisit { dv: number; treated: string[]; nights: number }
+/**
+ * World state `hospital`: the visit under way. `dv`: the highest one that has to be paid so far, 0 for none. `covered`: Trauma Team brought the
+ * character (#542), and what this tier pays for from then on is not in `dv`.
+ */
+export interface HospitalVisit { dv: number; treated: string[]; nights: number; covered?: TraumaTier }
 
 export interface HospitalBill { eb: number; treatment: number; bed: number }
 /** Only the hardest treatment of the visit is charged, and the nights in bed (PDF p.226); a string says why there is no bill. */
@@ -93,13 +97,14 @@ export function hospitalBill(rows: readonly EconomyRow[], { dv, nights }: Pick<H
   const step = steps.find((r) => r.treatment_dv! >= dv) ?? steps.at(-1); // the last one is for its DV "or higher"
   const bed = listed.find((r) => r.bed)?.cost;
   if (!step || bed === undefined) return HOSPITAL_ERRORS.NO_TABLE;
-  return { eb: step.cost + nights * bed, treatment: step.cost, bed: nights * bed };
+  const treatment = dv === 0 ? 0 : step.cost;
+  return { eb: treatment + nights * bed, treatment, bed: nights * bed };
 }
 
-/** The visit after one more treatment. */
+/** The visit after one more treatment; `dv`: the one to be paid, 0 when Trauma Team pays it (`chargedDv`). */
 export function afterCare(visit: HospitalVisit | undefined, what: string, dv: number): HospitalVisit | string {
   const treated = [...(visit?.treated ?? []), capCodePoints(what, HOSPITAL_LIMITS.name)];
-  return treated.length > HOSPITAL_LIMITS.treated ? HOSPITAL_ERRORS.FULL : { dv: Math.max(dv, visit?.dv ?? 0), treated, nights: visit?.nights ?? 0 };
+  return treated.length > HOSPITAL_LIMITS.treated ? HOSPITAL_ERRORS.FULL : { ...visit, dv: Math.max(dv, visit?.dv ?? 0), treated, nights: visit?.nights ?? 0 };
 }
 
 /** The visit with its bill so far, for the combat status and the GM. */

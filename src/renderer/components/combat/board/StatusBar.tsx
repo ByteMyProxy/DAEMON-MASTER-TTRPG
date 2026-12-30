@@ -63,6 +63,7 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
       {status?.dead ? <b className="text-danger">DEAD</b> : wound && <b className={wound.cls}>{wound.label}</b>}
       {restState(status) && <span className="text-muted-foreground">{restState(status)!.label}</span>}
       {!encounter && status?.unconscious && !status.dead && <b className="text-warning">{status.stasis ? 'In stasis' : 'Unconscious'}</b>}
+      {encounter?.trauma_team && <b className="text-neon-cyan">Trauma Team {encounter.trauma_team.rounds_left === null ? 'is here' : `in ${encounter.trauma_team.rounds_left} ${encounter.trauma_team.rounds_left === 1 ? 'Round' : 'Rounds'}`}</b>}
       {conditions && <b className="text-warning">{conditions}</b>}
       {injuries > 0 && <b className="text-danger">{injuries} Critical {injuries === 1 ? 'Injury' : 'Injuries'}</b>}
       <span className="ml-auto flex items-center gap-2">

@@ -16,6 +16,7 @@
  * campaign inside that transaction and bumps `turn_version` in the same statement. `rng` is always a method parameter
  * (default CSPRNG), never request data or module state.
  */
+import { callView, readCall, teamRole, type TraumaCall } from '../../../shared/combat/traumaCall.js';
 import type { Stasis } from '../../../shared/combat/stasis.js';
 import { DYING_ERRORS } from '../../../shared/combat/dying.js';
 import { INJURY_ERRORS } from '../../../shared/combat/injuredParts.js';
@@ -25,7 +26,7 @@ import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
 import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { DatabaseService } from '../database/sqlite.js';
-import { ConflictError, NotFoundError, ValidationError } from '../../../shared/errors.js';
+import { AppError, ConflictError, NotFoundError, ValidationError } from '../../../shared/errors.js';
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { stripInvisible, capCodePoints } from '../../../shared/utils/displayText.js';
 import {
@@ -99,6 +100,7 @@ interface CombatantRow {
   /** Of the encounter. */
   grapples: unknown;
   round: unknown;
+  trauma_team: unknown;
 }
 
 /** The active encounter's turn state as stored (`active` raw, possibly naming no row). */
@@ -312,6 +314,7 @@ function toView(row: CombatantRow): CombatantView {
   const dying = row.kind === 'player' || (hp?.current === 0 && stats.BODY !== undefined);
   const [prone, held] = [conditions.prone === true, grapple?.role === 'defender'];
   const injuries = readInjuries(row.critical_injuries);
+  const team = row.kind === 'npc' && row.trauma_team !== null ? teamRole(readCall(row.trauma_team), row.id) : undefined; // #542
   const [noAction, noMove] = [losesAction(conditions, round), round !== null && conditions.no_move === round]; // #533
   return {
     id: row.id,
@@ -346,6 +349,7 @@ function toView(row: CombatantRow): CombatantView {
     electric: conditions.electric ? diceText(conditions.electric) : null,
     drugged: conditions.drugged ?? [], // #539: the character's are not kept here
     stasis,
+    ...(team ? { trauma_team: team } : {}),
     unconscious,
     dead: conditions.dead === true,
     death_save_due: dying && stasis === null && round !== null && row.defeated !== 1 && conditions.save_due === round,
@@ -406,7 +410,7 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
   c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty, c.timed_penalties,
-  c.defense_spot, c.turn_action, c.take_cover, c.shield, c.conditions, c.turn_log, c.reputation, e.grapples, e.round`;
+  c.defense_spot, c.turn_action, c.take_cover, c.shield, c.conditions, c.turn_log, c.reputation, e.grapples, e.round, e.trauma_team`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -518,6 +522,7 @@ export class EncounterService {
       ambush: this.ambushOf(state.id),
       fears: fearPairs(this.facedowns.read(campaignId).fears, combatants.find((c) => c.kind === 'player')?.id, new Set(combatants.map((c) => c.id))),
       enemy_turn: this.enemyTurnOf(state),
+      trauma_team: callView(this.traumaCall(campaignId), state.round, combatants),
       undo: state.active !== null && this.db.prepare('SELECT 1 FROM turn_undo WHERE campaign_id = ? AND turn = ? AND restoring = 0').get(campaignId, `${state.id}/${state.round}/${state.active}`) !== undefined,
     };
   }
@@ -771,6 +776,29 @@ export class EncounterService {
    * needs a re-roll of an invalid player record refuses 409 INITIATIVE_REF_MISSING (rolled back). Then `ensureActive`.
    */
   addNpc(campaignId: string, input: unknown, rng: RngFn = defaultRng, registry: ModifierRegistry = MODIFIER_PROVIDERS): CombatantView {
+    const [encounterId, id] = this.db.transaction((): [string, string] => {
+      const encId = this.requireActiveEncounterId(campaignId);
+      const id = this.insertNpc(campaignId, encId, input);
+      const state = this.requireTurnState(campaignId);
+      if (state.round !== null) {
+        const row = this.combatantRow(campaignId, encId, id) as CombatantRow;
+        const ref = npcRef(toView(row));
+        if (ref !== null) {
+          this.rollOne(state, row, ref, [], rng, registry, readArmorPenalty(row.armor_penalty));
+          this.settleAndWrite(state, (cid) => {
+            const v = this.views(state).find((x) => x.id === cid);
+            return v !== undefined && v.kind === 'npc' ? npcRef(v) : null;
+          }, rng);
+        }
+        this.ensureActive(state);
+      }
+      return [encId, id];
+    })();
+    return this.getCombatant(campaignId, encounterId, id);
+  }
+
+  /** The row of a new NPC, checked; no Initiative. Inside the caller's transaction. */
+  private insertNpc(campaignId: string, encId: string, input: unknown, weapons = readWeapons(null)): string {
     if (!validateNewCombatant(input)) throw new ValidationError(INVALID);
     const name = cleanName(input.name);
     if (!name) throw new ValidationError(INVALID);
@@ -786,38 +814,21 @@ export class EncounterService {
     const armor = mergeArmor({ head: ZERO_SP(), body: ZERO_SP() }, input.armor);
 
     const id = randomUUID();
-    const encounterId = this.db.transaction((): string => {
-      const encId = this.requireActiveEncounterId(campaignId);
-      if (input.npc_id !== undefined
-        && !this.db.prepare('SELECT 1 FROM npcs WHERE id = ? AND campaign_id = ?').get(input.npc_id, campaignId)) {
-        throw new NotFoundError('NPC');
-      }
-      const { n, top } = this.db.prepare('SELECT COUNT(*) AS n, MAX(sort) AS top FROM encounter_combatants WHERE encounter_id = ?')
-        .get(encId) as { n: number; top: number | null };
-      if (n >= COMBATANT_LIMITS.combatants) throw new ConflictError(ENCOUNTER_ERRORS.ENCOUNTER_FULL);
-      this.db.prepare(`INSERT INTO encounter_combatants (id, encounter_id, kind, name, npc_id, stats, skills, hp_current, hp_max,
-        armor, critical_injuries, death_save_penalty, defeated, sort, created_at, weapons, armor_penalty, shield, reputation)
-        VALUES (?, ?, 'npc', ?, ?, ?, ?, ?, ?, ?, '[]', 0, 0, ?, ?, ?, ?, ?, ?)`).run(
-        id, encId, name, input.npc_id ?? null, mapJson(input.stats), mapJson(input.skills), hpCurrent, hpMax,
-        JSON.stringify(armor), (top ?? 0) + 1, now(), JSON.stringify(mergeWeapons(readWeapons(null), input.weapon_quality)),
-        input.armor_penalty ?? 0, shieldJson(null, input.shield ?? null), input.reputation ?? null);
-      this.facedowns.comesIn(campaignId, { row: id, npc_id: input.npc_id, name }, this.rowIds(encId));
-      const state = this.requireTurnState(campaignId);
-      if (state.round !== null) {
-        const row = this.combatantRow(campaignId, encId, id) as CombatantRow;
-        const ref = npcRef(toView(row));
-        if (ref !== null) {
-          this.rollOne(state, row, ref, [], rng, registry, readArmorPenalty(row.armor_penalty));
-          this.settleAndWrite(state, (cid) => {
-            const v = this.views(state).find((x) => x.id === cid);
-            return v !== undefined && v.kind === 'npc' ? npcRef(v) : null;
-          }, rng);
-        }
-        this.ensureActive(state);
-      }
-      return encId;
-    })();
-    return this.getCombatant(campaignId, encounterId, id);
+    if (input.npc_id !== undefined
+      && !this.db.prepare('SELECT 1 FROM npcs WHERE id = ? AND campaign_id = ?').get(input.npc_id, campaignId)) {
+      throw new NotFoundError('NPC');
+    }
+    const { n, top } = this.db.prepare('SELECT COUNT(*) AS n, MAX(sort) AS top FROM encounter_combatants WHERE encounter_id = ?')
+      .get(encId) as { n: number; top: number | null };
+    if (n >= COMBATANT_LIMITS.combatants) throw new ConflictError(ENCOUNTER_ERRORS.ENCOUNTER_FULL);
+    this.db.prepare(`INSERT INTO encounter_combatants (id, encounter_id, kind, name, npc_id, stats, skills, hp_current, hp_max,
+      armor, critical_injuries, death_save_penalty, defeated, sort, created_at, weapons, armor_penalty, shield, reputation)
+      VALUES (?, ?, 'npc', ?, ?, ?, ?, ?, ?, ?, '[]', 0, 0, ?, ?, ?, ?, ?, ?)`).run(
+      id, encId, name, input.npc_id ?? null, mapJson(input.stats), mapJson(input.skills), hpCurrent, hpMax,
+      JSON.stringify(armor), (top ?? 0) + 1, now(), JSON.stringify(mergeWeapons(weapons, input.weapon_quality)),
+      input.armor_penalty ?? 0, shieldJson(null, input.shield ?? null), input.reputation ?? null);
+    this.facedowns.comesIn(campaignId, { row: id, npc_id: input.npc_id, name }, this.rowIds(encId));
+    return id;
   }
 
   /**
@@ -1493,7 +1504,7 @@ export class EncounterService {
     const next = nextInQueue(orderOf(views), eligibleIds(views), liveActive(state, views));
     if (next.id === null) return false;
     this.turnEnded(state);
-    this.writeTurn(state, next.id, (state.round ?? 1) + (next.wrapped ? 1 : 0));
+    this.passTo(state, next);
     return true;
   }
 
@@ -1507,7 +1518,56 @@ export class EncounterService {
     const next = nextInQueue(orderOf(views), eligibleIds(views, leavingId), leavingId);
     this.turnEnded(state);
     if (next.id === null) this.writeTurn(state, null, state.round);
-    else this.writeTurn(state, next.id, (state.round ?? 1) + (next.wrapped ? 1 : 0));
+    else this.passTo(state, next, leavingId);
+  }
+
+  /** The Turn goes to `next`, in a new Round when the queue is through. Whoever comes with that Round (#542) stands on top of the queue and may be first. */
+  private passTo(state: TurnState, next: { id: string | null; wrapped: boolean }, leavingId?: string): void {
+    const round = (state.round ?? 1) + (next.wrapped ? 1 : 0);
+    let first = next.id;
+    if (next.wrapped && this.traumaArrives(state, round)) {
+      const views = this.views(state);
+      first = nextInQueue(orderOf(views), eligibleIds(views, leavingId), null).id;
+    }
+    this.writeTurn(state, first, round);
+  }
+
+  // ── #542 Trauma Team ─────────────────────────────────────────────────────
+
+  traumaCall(campaignId: string): TraumaCall | null {
+    return readCall(this.db.prepare("SELECT trauma_team FROM encounters WHERE campaign_id = ? AND status = 'active'").pluck().get(campaignId));
+  }
+
+  /** Inside the caller's transaction. */
+  setTraumaCall(campaignId: string, call: TraumaCall): void {
+    this.db.prepare("UPDATE encounters SET trauma_team = ? WHERE campaign_id = ? AND status = 'active'").run(JSON.stringify(call), campaignId);
+  }
+
+  /** The team comes with this Round, on top of the Initiative queue (Core PDF p.225), as many as the tracker has room for. No dice. A stored row that cannot be used stays away: it must never stop the queue. */
+  private traumaArrives(state: TurnState, round: number): boolean {
+    const call = this.traumaCall(state.campaign_id);
+    if (!call || call.here || round < call.round) return false;
+    const views = this.views(state);
+    const team = call.team.slice(0, Math.max(0, COMBATANT_LIMITS.combatants - views.length));
+    if (team.length === 0 && call.team.length > 0) return false; // no room: they come with the first Round that has some
+    const top = Math.max(0, ...views.flatMap((v) => v.initiative ?? []));
+    const here = team.flatMap(({ medic, weapon, row }, i) => {
+      const weapons = readWeapons(null);
+      if (weapon) weapons[weapon.kind].name = weapon.name;
+      let id: string;
+      try {
+        id = this.insertNpc(state.campaign_id, state.id, row, weapons);
+      } catch (err) {
+        if (!(err instanceof AppError)) throw err;
+        console.warn('[encounter] a stored Trauma Team member cannot be used');
+        return [];
+      }
+      this.db.prepare('UPDATE encounter_combatants SET initiative = ? WHERE id = ? AND encounter_id = ?')
+        .run(Math.min(INITIATIVE_LIMITS.value[1], top + team.length - i), id, state.id);
+      return [{ id, medic }];
+    });
+    this.setTraumaCall(state.campaign_id, { tier: call.tier, round: call.round, team: [], here });
+    return here.length > 0;
   }
 
   /** A8: with Initiative rolled and no live active row, the first eligible row in queue order becomes active (round unchanged). */

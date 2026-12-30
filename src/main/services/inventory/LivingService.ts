@@ -114,6 +114,11 @@ export class LivingService {
     return this.note(characterId, { date, kind: 'sale', name: text, eb });
   }
 
+  /** #542: out of a fight with Trauma Team. Inside the caller's transaction. */
+  rescued(characterId: string, date: string, tier: string): LivingEvent {
+    return this.note(characterId, { date, kind: 'rescued', name: tier });
+  }
+
   /** #122: gear for gear. Inside the caller's transaction. */
   bartered(characterId: string, date: string, text: string): LivingEvent {
     return this.note(characterId, { date, kind: 'barter', name: text });

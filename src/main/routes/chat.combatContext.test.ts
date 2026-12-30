@@ -283,6 +283,17 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect(prompt).toContain('Stasis (Core Rulebook PDF p.353-354)');
   });
 
+  it.each([
+    [undefined, undefined], [{ tier: 'silver' as const, round: 3, team: [] }, { arrives_in_rounds: 3 }], [{ tier: 'silver' as const, round: 3, team: [], here: [] }, 'here'],
+  ])('Trauma Team on the way and here (#542) %#', async (call, told) => {
+    const cId = await createCampaign();
+    expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);
+    if (call) encounterService.setTraumaCall(cId, call);
+    const { world, prompt } = await send(cId);
+    expect((world.combat as { trauma_team?: unknown }).trauma_team).toEqual(told);
+    expect(prompt).toContain('combat.trauma_team');
+  });
+
   it('a drug as long as it lasts, for the character and for an NPC, and a dose once (#539)', async () => {
     const cId = await createCampaign();
     expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);

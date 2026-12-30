@@ -26,6 +26,7 @@ export const STASIS_ERRORS = {
   ALREADY: 'They are in stasis already',
   NOT_IN: 'They are not in stasis',
   AWAKE: 'They are awake: it takes somebody willing or Unconscious',
+  TEAM: 'The team brings a Cryopump',
   EMPTY: 'The Cryopump has no charge left: refuel it',
   FULL: 'The Cryopump does not take that many charges',
   OCCUPIED: 'Somebody is in it',

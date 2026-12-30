@@ -33,12 +33,21 @@ const TRAUMA = [
   '| Type of Trauma | Example of Trauma | Humanity Loss |', sep(3),
   ...[1, 2, 3, 4].map((n) => `| [EXAMPLE] trauma ${n} | [EXAMPLE] a bad day | ${n}d6 |`),
 ];
+const row5 = (about: string, cn = 9, sp = 6, hp = 17, move = 3) => `| ${about} | ${cn} | ${sp} | ${hp} | ${move} |`;
+const TEAM = [ // #542; the last Skills are cut off in the book's conversion
+  '| Trauma Team Member | Combat Number | SP | HP | MOVE & BODY |', sep(5),
+  row5('Trauma Team Doctor A Medtech in [EXAMPLE] clothes, wielding a Cryopump and a Heavy Handgun. Uses their Combat Number for these Skills: First Aid, Paramedic, Surgery, and'),
+  row5('Trauma Team Medical Assistant A Medtech in [EXAMPLE] clothes, wielding a Cryopump and an [EXAMPLE] Board. Uses their Combat Number for these Skills: First Aid and Medical Tech.'),
+  row5('Trauma Team Pilot An [EXAMPLE] flier, wielding a Handgun. Uses their Combat Number for these Skills: Pilot Air Vehicle.'),
+  row5('Trauma Team Security Officer (x3) They are [EXAMPLE], wielding [EXAMPLE] Rifles.', 12, 9, 27, 5),
+];
+const CALL = 'After [EXAMPLE] calling the Trauma Team, you roll a d6. The result is how many Rounds it takes.';
 const md = (...tables: string[][]) => tables.map((t) => `## [EXAMPLE] heading\n\n${t.join('\n')}`).join('\n\n');
 const swap = (t: string[], i: number, line: string) => t.map((l, k) => (k === i ? line : l));
 
 describe('parseMedicalTables', () => {
   it('reads the four tables, wherever Docling put a cell', () => {
-    const rows = parseMedicalTables(md(TRAUMA, SCULPT, INSTALL, THERAPY));
+    const rows = parseMedicalTables(md(TRAUMA, SCULPT, INSTALL, THERAPY, TEAM, [CALL]));
     expect(rows).toHaveLength(CORE_MEDICAL_ROW_COUNT);
     expect(rows.every(CATALOG_VALIDATORS[CAT])).toBe(true);
     expect(rows.slice(0, 3)).toEqual([
@@ -52,6 +61,20 @@ describe('parseMedicalTables', () => {
       { name: 'Bodysculpting (Exotic)', kind: 'bodysculpt', sculpt: 'exotic', venue: 'hospital', cost: 940, dv: 14, materials: 440, humanity_loss: '3d6' },
     ]);
     expect(rows[11]).toEqual({ name: '[EXAMPLE] trauma 4', kind: 'trauma', description: '[EXAMPLE] a bad day', humanity_loss: '4d6' });
+  });
+
+  it('Trauma Team: who comes, what they carry and are good at, and the die (#542)', () => {
+    const rows = parseMedicalTables(md(TEAM, [CALL]));
+    expect(rows).toEqual([
+      { name: 'Trauma Team Doctor', kind: 'team', count: 1, combat_number: 9, sp: 6, hp: 17, move: 3, body: 3, medtech: true, carries: ['Cryopump', 'Heavy Pistol'], skills: ['First Aid', 'Paramedic', 'Surgery'] },
+      { name: 'Trauma Team Medical Assistant', kind: 'team', count: 1, combat_number: 9, sp: 6, hp: 17, move: 3, body: 3, medtech: true, carries: ['Cryopump', '[EXAMPLE] Board'], skills: ['First Aid', 'Medical Tech'] },
+      { name: 'Trauma Team Pilot', kind: 'team', count: 1, combat_number: 9, sp: 6, hp: 17, move: 3, body: 3, carries: ['Pistol'], skills: ['Pilot Air Vehicle'] },
+      { name: 'Trauma Team Security Officer', kind: 'team', count: 3, combat_number: 12, sp: 9, hp: 27, move: 5, body: 5, carries: ['[EXAMPLE] Rifle'], skills: [] },
+      { name: 'Trauma Team Arrival', kind: 'team-call', sides: 6 },
+    ]);
+    // One unclear row, and nobody is known; two different dice, and none is
+    expect(parseMedicalTables(md(swap(TEAM, 4, row5('Trauma Team Pilot An [EXAMPLE] flier.'))))).toEqual([]);
+    expect(parseMedicalTables(md([CALL], [CALL.replace('d6', 'd10')]))).toEqual([]);
   });
 
   it('a second copy is used when the first cannot be read; the other kinds are not touched', () => {
@@ -122,8 +145,8 @@ describe('medical-services extraction', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
   it('no LLM call; the Core without all four tables is suspicious with fixed public texts, another book is not', async () => {
-    const all = md(THERAPY, INSTALL, SCULPT, TRAUMA);
-    for (const table of [THERAPY, INSTALL, SCULPT, TRAUMA]) expect(chunkHasEvidence(CAT, table[0])).toBe(true);
+    const all = md(THERAPY, INSTALL, SCULPT, TRAUMA, TEAM, [CALL]);
+    for (const table of [THERAPY, INSTALL, SCULPT, TRAUMA, TEAM]) expect(chunkHasEvidence(CAT, table[0])).toBe(true);
     expect(chunkHasEvidence(CAT, '| Therapy (Addiction) | 910eb |')).toBe(false);
     const out = await extract('cyberpunk-red', all);
     expect(out[CAT]).toHaveLength(CORE_MEDICAL_ROW_COUNT);
@@ -138,8 +161,15 @@ describe('medical-services extraction', () => {
 
   it('an admin row the guard refuses gets a fixed text', () => {
     const v = extractor();
-    expect(v.validateItem(CAT, SYN_MEDICAL[0]).valid).toBe(true);
+    expect(SYN_MEDICAL.every((r) => v.validateItem(CAT, r).valid)).toBe(true);
     expect(v.validateItem(CAT, { ...SYN_MEDICAL[0], dice: '2d6' }).errors).toEqual([MEDICAL_GUARD_ERROR]);
+  });
+
+  it('UPGRADE_VERSION 30 re-extracts it for a Core file from before the Trauma Team rows (#542)', () => {
+    const file = (rows: unknown[]) => ({ [CAT]: rows, extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, [CAT]: {}, upgrade_version: 29 } });
+    expect(upgradeCategories(file([SYN_MEDICAL[0]]), 30, 'cyberpunk-red')).toEqual([CAT]);
+    expect(upgradeCategories(file([...SYN_MEDICAL]), 30, 'cyberpunk-red')).toEqual([]);
+    expect(upgradeCategories(file([SYN_MEDICAL[0]]), 30, 'example-supplement')).toEqual([]);
   });
 
   it('UPGRADE_VERSION 19 re-extracts only this category, for a Core file without its entry', () => {

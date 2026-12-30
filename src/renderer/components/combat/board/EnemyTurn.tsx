@@ -16,7 +16,7 @@ import { Panel } from './Panel';
 
 /**
  * #788: lets the GM play the Turn of every enemy that comes up while the board is open. A Turn that was already going on when it was opened
- * waits for the button, and so does the one a restored snapshot is in: neither asks the GM anything. True while the panel below stands in place of "Your Action".
+ * waits for the button, and so do the one a restored snapshot is in and that of a Trauma Team medic (#542): none asks the GM anything. True while the panel below stands in place of "Your Action".
  */
 export function useEnemyTurns(campaignId: string | undefined, encounter: EncounterView | null): boolean {
   const { byHand, begin, story, moveOn } = useEnemyTurnStore();
@@ -32,7 +32,7 @@ export function useEnemyTurns(campaignId: string | undefined, encounter: Encount
     const { revision } = useRestoreRevisionStore.getState();
     seen.current = { fight: encounter.id, key, revision };
     if (before?.fight !== encounter.id || before.key === key || before.revision !== revision) return;
-    if (enemy && canBegin(encounter, enemy)) void begin(campaignId);
+    if (enemy && enemy.trauma_team !== 'medic' && canBegin(encounter, enemy)) void begin(campaignId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per Turn
   }, [campaignId, encounter?.id, key]);
 
@@ -113,6 +113,7 @@ export function EnemyTurn({ campaignId, encounter, status }: { campaignId: strin
             </div>
           )}
           {!turn && busy !== 'thinking' && <Big>{out || (enemy?.death_save_due && `${name} is dying: a Death Save comes first.`) || `It is the Turn of ${name}.`}</Big>}
+          {!turn && !out && busy !== 'thinking' && enemy?.trauma_team === 'medic' && <p className="text-sm text-text-secondary">Play them by hand for first aid or the Cryopump (More actions), then leave with them.</p>}
 
           {turn && !asks && (
             <div className="space-y-3" role="status">

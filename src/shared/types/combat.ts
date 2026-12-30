@@ -1,3 +1,4 @@
+import type { TraumaTier } from '../rules/traumaTeam.js';
 import type { HazardIntensity } from './gamedata.js';
 import type { DoseKind, Drugged } from '../combat/doses.js';
 import type { Exposure, ExposureDone } from '../combat/exposure.js';
@@ -267,6 +268,8 @@ export interface CombatantView {
   drugged: Drugged[];
   /** #540 */
   stasis: Stasis | null;
+  /** #542: came with Trauma Team; `medic`: a Medtech with a Cryopump. */
+  trauma_team?: 'medic' | 'crew';
   /** #537: in a hot zone: the same loss each Turn, but nothing puts it out before they leave; null: not. */
   hot_zone: number | null;
   /** #537: without air. `rounds_left` 0: they drown. `vacuum`: what each Turn then also takes from INT, REF and DEX. */
@@ -330,7 +333,12 @@ export interface EncounterView {
   enemy_turn: EnemyTurnView | null;
   /** #789: this Turn can be taken back to its beginning. */
   undo: boolean;
+  /** #542: Trauma Team was called in this fight. */
+  trauma_team?: TraumaCallView | null;
 }
+
+/** #542: `rounds_left` null: they are here. `medic`: one of their medics is on their feet. */
+export interface TraumaCallView { tier: TraumaTier; rounds_left: number | null; medic: boolean }
 
 /** #528: `POST .../ambush`: everybody's own roll. An Unconscious victim has none and notices nothing. */
 export interface AmbushResult {

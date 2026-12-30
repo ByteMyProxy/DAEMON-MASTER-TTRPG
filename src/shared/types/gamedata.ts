@@ -499,7 +499,7 @@ export interface ItemRepairRow {
 }
 
 /** #556: the medical procedures the book prints as tables (Core Rulebook PDF p.227-232), by `kind`. */
-export const MEDICAL_SERVICE_KINDS = ['therapy', 'install', 'bodysculpt', 'trauma'] as const;
+export const MEDICAL_SERVICE_KINDS = ['therapy', 'install', 'bodysculpt', 'trauma', 'team', 'team-call'] as const;
 export type MedicalServiceKind = typeof MEDICAL_SERVICE_KINDS[number];
 export const THERAPY_KINDS = ['addiction', 'standard', 'extreme'] as const;
 export type TherapyKind = typeof THERAPY_KINDS[number];
@@ -513,6 +513,10 @@ export interface TherapyServiceRow { name: string; kind: 'therapy'; therapy: The
 export interface InstallServiceRow { name: string; kind: 'install'; venue: InstallVenue; cost: number; dv: number; source?: string }
 export interface SculptServiceRow { name: string; kind: 'bodysculpt'; sculpt: SculptType; venue: InstallVenue; cost: number; dv: number; materials: number; humanity_loss?: string; source?: string }
 export interface TraumaServiceRow { name: string; kind: 'trauma'; description: string; humanity_loss: string; source?: string }
+/** #542: who comes when Trauma Team is called (Core Rulebook PDF p.225). `carries` and `skills` as printed; one SP for head and body. */
+export interface TraumaTeamRow { name: string; kind: 'team'; count: number; combat_number: number; sp: number; hp: number; move: number; body: number; medtech?: true; carries: string[]; skills: string[]; source?: string }
+/** The die that says in how many Rounds they come. */
+export interface TraumaCallRow { name: string; kind: 'team-call'; sides: number; source?: string }
 /** #519: the two range tables (Core Rulebook PDF p.173-174). */
 export const RANGE_MODES = ['single', 'autofire'] as const;
 export type RangeMode = typeof RANGE_MODES[number];
@@ -589,7 +593,7 @@ export interface PoisonHazardRow { name: string; kind: 'poison'; intensity: Haza
 export interface DrugHazardRow { name: string; kind: 'drug'; intensity: HazardIntensity; dv: number; effect: string; source?: string }
 export type HazardRow = FireHazardRow | DiceHazardRow | RadiationHazardRow | FallHazardRow | PoisonHazardRow | DrugHazardRow;
 
-export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow;
+export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow | TraumaTeamRow | TraumaCallRow;
 
 export interface CatalogItemMap {
   weapons: Weapon;

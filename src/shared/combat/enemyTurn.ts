@@ -174,20 +174,22 @@ export interface EnemyOptions {
 const WOUNDS = { full: 'unhurt', light: 'lightly wounded', serious: 'seriously wounded', mortal: 'mortally wounded' } as const;
 
 function noteOf(c: CombatantView): string {
-  const notes = [c.hp ? WOUNDS[woundState(c.hp.current, c.hp.max)] : '', c.prone ? 'prone' : '', c.stasis ? 'in a stasis device that takes the hits' : c.unconscious ? 'unconscious' : '', c.grapple ? (c.grapple.role === 'attacker' ? 'holds somebody' : 'is held') : '', ...drugEffects(c).map((e) => `drugged: ${e}`), c.burning !== null ? 'on fire' : '', c.hot_zone !== null ? 'in a radiation hot zone' : '', c.breath ? (c.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', c.electric ? 'being electrocuted' : '', c.must_take_cover ? 'must take cover' : '', c.defense_spot !== null ? 'a machine' : ''];
+  const notes = [c.hp ? WOUNDS[woundState(c.hp.current, c.hp.max)] : '', c.prone ? 'prone' : '', c.stasis ? 'in a stasis device that takes the hits' : c.unconscious ? 'unconscious' : '', c.grapple ? (c.grapple.role === 'attacker' ? 'holds somebody' : 'is held') : '', ...drugEffects(c).map((e) => `drugged: ${e}`), c.burning !== null ? 'on fire' : '', c.hot_zone !== null ? 'in a radiation hot zone' : '', c.breath ? (c.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', c.electric ? 'being electrocuted' : '', c.must_take_cover ? 'must take cover' : '', c.defense_spot !== null ? 'a machine' : '', c.trauma_team ? 'of Trauma Team' : ''];
   return notes.filter((n) => n !== '').join(', ');
 }
 
 /** What the active NPC can do now. `handFree`, `taken`: what the server knows about their hands and about what somebody took from them. */
 export function enemyOptions(me: CombatantView, others: readonly CombatantView[], weapons: readonly EnemyWeapon[], known: { handFree: boolean; /** #533: the ones there are, whatever they hold. */ arms: number; taken: (by: string | undefined) => boolean }): EnemyOptions {
   const arms = me.weapons;
-  const listed = others.filter((c) => c.id !== me.id && !c.defeated && c.hp !== null);
+  // #542: Trauma Team goes for neither their client nor each other
+  const listed = others.filter((c) => c.id !== me.id && !c.defeated && c.hp !== null && !(me.trauma_team && (c.kind === 'player' || c.trauma_team)));
   const targets = listed.map((c): EnemyTarget => ({ id: c.id, name: c.name, legs: c.defense_spot === null && hasWholeLeg(c.critical_injuries), player: c.kind === 'player', note: noteOf(c) }));
   const kinds: EnemyOptions['kinds'] = {};
   const armed = (kind: NpcWeaponKind): EnemyWeapon[] => {
     if (!arms || arms[kind].jammed || arms[kind].dropped) return [];
     const usable = weapons.filter((w) => w.kind === kind && canHold(w, Math.min(known.arms, me.grapple === null ? 2 : 1), me.stats.BODY ?? null));
     const own = arms[kind].name;
+    if (me.trauma_team && own === undefined) return []; // what they carry is known
     return weapons.some((w) => w.kind === kind && w.name === own) ? usable.filter((w) => w.name === own) : usable;
   };
   if (targets.length > 0) {

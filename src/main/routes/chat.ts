@@ -133,6 +133,7 @@ function turnSummary(
       active_combatant: active ? combatName(active.name) : null,
       queue,
       ...(view.enemy_turn && active ? { enemy_turn: { who: combatName(active.name), step: view.enemy_turn.step } } : {}), // #787
+      ...(view.trauma_team ? { trauma_team: view.trauma_team.rounds_left === null ? 'here' : { arrives_in_rounds: view.trauma_team.rounds_left } } : {}), // #542
       ...(ambush ? { ambush } : {}),
       ...(kept.length > 0 ? { must_take_cover: kept } : {}),
       ...(shielded.length > 0 ? { behind_shield: shielded } : {}),

@@ -50,7 +50,7 @@ export const asOpponent = <T>(who: string, fn: () => T): T => aside(`other/${who
 /** The Actions of `game`, and the field of the body that says who acts. A blast that is placed is no Action: it has its own dice. */
 const ACTORS: Record<string, 'attacker_id' | 'combatant_id'> = {
   'game/attack': 'attacker_id', 'game/area-attack': 'attacker_id', 'game/grab': 'attacker_id', 'game/special-move': 'attacker_id',
-  'game/grapple': 'combatant_id', 'game/defense-attack': 'combatant_id', 'game/stabilize': 'combatant_id', 'game/stasis': 'combatant_id',
+  'game/grapple': 'combatant_id', 'game/defense-attack': 'combatant_id', 'game/stabilize': 'combatant_id', 'game/stasis': 'combatant_id', 'game/trauma-team': 'combatant_id',
 };
 /** Of the netrunning routes the GM's own words, which are no Action. */
 const GM_NET = /^netrunning\/(?:generate|import|defense|netrunner|pursuit)$/;
@@ -62,7 +62,7 @@ const segments = (path: string): string[] => path.split('/').filter(Boolean).map
 function actorOf(area: string, route: string, fields: Record<string, unknown>): string | null {
   if (/^game\/encounter\/enemy-turn(?:\/[a-z]+)?$/.test(route)) return 'active';
   if (area === 'netrunning') return GM_NET.test(route) ? null : 'player';
-  if ((route === 'game/stabilize' || route === 'game/stasis') && fields.combatant_id === undefined) return fields.treater_id === undefined ? 'player' : null; // #534: an NPC who is not in the fight
+  if (['game/stabilize', 'game/stasis', 'game/trauma-team'].includes(route) && fields.combatant_id === undefined) return fields.treater_id === undefined ? 'player' : null; // #534: an NPC who is not in the fight
   const field = Object.hasOwn(ACTORS, route) ? ACTORS[route] : undefined;
   const id = field && fields[field];
   return typeof id === 'string' && isValidUUID(id) ? id.toLowerCase() : null;

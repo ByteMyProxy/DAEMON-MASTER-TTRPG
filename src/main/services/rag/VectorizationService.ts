@@ -1119,11 +1119,14 @@ export class VectorizationService {
       if (want('medical-services')) {
         const rows = real('medical-services') as unknown as MedicalServiceRow[];
         const line = (r: MedicalServiceRow): string => (r.kind === 'trauma' ? `${r.name}: Humanity Loss ${r.humanity_loss}. ${r.description}`
+          : r.kind === 'team-call' ? `${r.name}: 1d${r.sides} Rounds after the call`
+          : r.kind === 'team' ? `${r.name}${r.count > 1 ? ` (x${r.count})` : ''}: Combat Number ${r.combat_number}, SP ${r.sp}, HP ${r.hp}, MOVE ${r.move}, BODY ${r.body}; carries ${r.carries.join(', ')}${r.skills.length > 0 ? `; Combat Number also for ${r.skills.join(', ')}` : ''}`
           : `${r.name}: ${r.cost}eb${'venue' in r ? ` at a ${r.venue}` : ''}, or a Medtech's check against DV${r.dv}${'materials' in r ? ` with materials for ${r.materials}eb` : ''}`
             + `${r.kind === 'therapy' && r.dice ? `; gives back ${r.dice} Humanity` : ''}${r.kind === 'bodysculpt' && r.humanity_loss ? `; Humanity Loss ${r.humanity_loss}` : ''}`);
         const titles: Record<MedicalServiceKind, string> = {
           therapy: 'Therapy: price, DV and effect', install: 'Installing cyberware: price and surgery DV by place',
           bodysculpt: 'Bodysculpting: price, surgery DV and Humanity Loss', trauma: 'Mental trauma: Humanity Loss',
+          team: 'Trauma Team members', 'team-call': 'Trauma Team: when they arrive',
         };
         cats.push({ name: 'medical-services', items: MEDICAL_SERVICE_KINDS.flatMap((kind) => {
           const lines = rows.filter((r) => r.kind === kind).map(line);

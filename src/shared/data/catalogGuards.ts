@@ -534,13 +534,15 @@ function isItemRepairRow(i: unknown): i is CatalogItemMap['item-repair'] {
 }
 
 /** #556: caps of a medical procedure row (invented; the book's values stay well inside them). */
-export const MEDICAL_LIMITS = { dvMax: 40, costMax: 1_000_000, textMax: 2000 } as const;
+export const MEDICAL_LIMITS = { dvMax: 40, costMax: 1_000_000, textMax: 2000, team: { count: 5, combat_number: 30, sp: 50, hp: 200, move: 20, body: 20 }, listMax: 10, wordMax: 60, sidesMax: 20 } as const;
 const D6_RE = /^(?:[1-9]|1\d|20)d6$/;
 const MEDICAL_KEYS: ReadonlyMap<unknown, ReadonlySet<string>> = new Map([
   ['therapy', new Set(['therapy', 'cost', 'dv', 'materials', 'dice'])],
   ['install', new Set(['venue', 'cost', 'dv'])],
   ['bodysculpt', new Set(['sculpt', 'venue', 'cost', 'dv', 'materials', 'humanity_loss'])],
   ['trauma', new Set(['description', 'humanity_loss'])],
+  ['team', new Set([...Object.keys(MEDICAL_LIMITS.team), 'medtech', 'carries', 'skills'])],
+  ['team-call', new Set(['sides'])],
 ]);
 
 function isMedicalServiceRow(i: unknown): i is CatalogItemMap['medical-services'] {
@@ -552,6 +554,11 @@ function isMedicalServiceRow(i: unknown): i is CatalogItemMap['medical-services'
   const d6 = (v: unknown): boolean => typeof v === 'string' && D6_RE.test(v);
   const oneOf = (list: readonly string[], v: unknown): boolean => (list as readonly unknown[]).includes(v);
   if (i.kind === 'trauma') return keyStr(i.description, L.textMax) && d6(i.humanity_loss);
+  if (i.kind === 'team-call') return intIn(i.sides, 2, L.sidesMax);
+  if (i.kind === 'team') {
+    const words = (v: unknown): boolean => Array.isArray(v) && v.length <= L.listMax && v.every((w) => keyStr(w, L.wordMax));
+    return Object.entries(L.team).every(([k, max]) => intIn(i[k], k === 'sp' ? 0 : 1, max)) && (i.medtech === undefined || i.medtech === true) && words(i.carries) && words(i.skills);
+  }
   if (!intIn(i.cost, 1, L.costMax) || !intIn(i.dv, 1, L.dvMax)) return false;
   if (i.kind === 'install') return oneOf(INSTALL_VENUES, i.venue);
   if (!intIn(i.materials, 1, L.costMax)) return false;

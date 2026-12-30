@@ -11,6 +11,7 @@ import type { PartReplacement } from '@shared/data/cyberwareCondition';
 import { getEconomy } from '@shared/data/GameDataLoader';
 import { livingEventText } from '@shared/rules/livingEvents';
 import { HOSPITAL_TREATMENT_HOURS, hospitalBill, type HospitalCareResult, type HospitalCheckout } from '@shared/rules/services';
+import { surgeryIncluded, TIER_TEXT } from '@shared/rules/traumaTeam';
 import type { CombatStatus } from '@shared/types/combat';
 
 /** #623: hospital care (Core PDF p.226): it works without a roll, and one bill by the hardest treatment ends the visit. */
@@ -92,6 +93,7 @@ export function HospitalPanel({ campaignId, status, inFight }: { campaignId: str
       {visit && (
         <div className="border border-border px-3 py-2 space-y-2 text-sm">
           <p className="break-words">In the hospital: {visit.treated.join(', ')}{visit.nights > 0 ? `; ${visit.nights} ${visit.nights === 1 ? 'night' : 'nights'} in bed` : ''}</p>
+          {visit.covered && <p className="text-xs text-muted-foreground">Trauma Team ({TIER_TEXT[visit.covered]}) pays for {surgeryIncluded(visit.covered) ? 'every treatment' : 'every treatment but Surgery'}, not for the nights.</p>}
           <Button size="sm" disabled={off || visit.bill === null} onClick={() => void checkout()}>
             {visit.bill ? `Check out and pay ${visit.bill.eb.toLocaleString()} eb` : 'The bill is not in the catalog'}
           </Button>

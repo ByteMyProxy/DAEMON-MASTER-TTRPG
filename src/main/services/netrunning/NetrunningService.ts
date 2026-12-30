@@ -1,3 +1,4 @@
+import type { LivingEvent } from '../../../shared/rules/livingEvents.js';
 import { STABILIZATION_LOST } from '../../../shared/combat/rules.js';
 import { deviceText } from '../../../shared/combat/stasis.js';
 import { COMBATANT_LIMITS } from '../../../shared/combat/combatants.js';
@@ -2711,12 +2712,26 @@ ${table}`;
 
   /** The GM ends the fight. What it left on the Defenses and the Critical Injuries of a minute (#584) are settled in the same write. */
   async endFight(campaignId: string): Promise<void> {
+    await this.changeWorld(campaignId, (state) => this.fightOver(campaignId, state));
+  }
+
+  private fightOver(campaignId: string, state: WorldState): boolean {
+    const settled = this.combatService.settleShorted(campaignId, state); // #555: an outage from before the fight ends with it too
+    this.encounters.end(campaignId);
+    this.combatService.gatherArrows(campaignId);
+    return this.combatService.breatheAgain(state) || settled; // #537: hazards end with the fight
+  }
+
+  /** #542: Trauma Team leaves with the character, and with them the fight is over for the app. */
+  async leaveWithTraumaTeam(campaignId: string): Promise<LivingEvent | null> {
+    await this.validateCampaign(campaignId);
+    let event: LivingEvent | null = null;
     await this.changeWorld(campaignId, (state) => {
-      const settled = this.combatService.settleShorted(campaignId, state); // #555: an outage from before the fight ends with it too
-      this.encounters.end(campaignId);
-      this.combatService.gatherArrows(campaignId);
-      return this.combatService.breatheAgain(state) || settled; // #537: hazards end with the fight
+      event = this.combatService.leaveWithTraumaTeam(campaignId, state);
+      this.fightOver(campaignId, state);
+      return true;
     });
+    return event;
   }
 
   /** #531: a dead runner's run is over. Nothing hits them on the way out. */

@@ -393,3 +393,57 @@ describe('stasis (#540)', () => {
     expect(logText()).toContain('Medical Tech 15 vs DV 12: in stasis');
   });
 });
+
+describe('Trauma Team (#542)', () => {
+  const covered = (tier: string | null) => { api.get.mockResolvedValue({ character: { name: 'V', skills: [], ...(tier ? { living: { trauma_team: { tier } } } : {}) }, encounter: null, state: null }); };
+  const HURT = { hp: { current: 5, max: 40 }, critical_injuries: [], stabilized: false, stasis: null };
+  const callIs = (trauma_team: object | null) => act(async () => {
+    const encounter = { id: 'e', campaign_id: CAMPAIGN, round: 2, active_combatant_id: null, turn_version: 0, order: [], combatants: [YOU, NPC], blast: null, ambush: null, trauma_team } as unknown as EncounterView;
+    root.render(inFight(createElement(YourAction, { campaignId: CAMPAIGN, character: { name: 'V', role: 'Solo' } as CyberpunkCharacter, encounter, setLastResult: () => undefined, onAttacked: done, status: status(HURT) })));
+  });
+
+  it('is a card for a character with coverage only', async () => {
+    covered(null);
+    await show(status(HURT), [YOU, NPC], 2);
+    expect(cardsNow()).not.toContain('Trauma Team');
+  });
+
+  it('is called by whoever acts, in a fight with Rounds, for somebody hurt', async () => {
+    covered('silver');
+    await show(status({ ...HURT, hp: { current: 40, max: 40 } }), [YOU, NPC], 2);
+    await more('Trauma Team');
+    expect(why()).toContain('injured');
+    await show(status(HURT), [YOU, NPC]);
+    expect(why()).toContain('Roll Initiative first');
+    await show(status(HURT), [YOU, NPC], 2);
+    expect([why(), text()]).toEqual([undefined, expect.stringContaining('All treatment but Surgery is paid for')]);
+    api.post.mockResolvedValueOnce({ tier: 'silver', roll: 3, sides: 6, by: '[EXAMPLE] you' });
+    await go();
+    expect(api.post).toHaveBeenCalledWith('/api/game/trauma-team', { campaign_id: CAMPAIGN, combatant_id: 'you' });
+    expect(logText()).toContain('they come in 3 Rounds (1d6)');
+  });
+
+  it('says when they come, and leaves with a character who is stable', async () => {
+    covered('executive');
+    await callIs({ tier: 'executive', rounds_left: 2, medic: false });
+    await more('Trauma Team');
+    expect([goButton(container).textContent, why()]).toEqual(['Call Trauma Team (Action)', expect.stringContaining('called in this fight already')]);
+    await callIs({ tier: 'executive', rounds_left: null, medic: true });
+    expect([goButton(container).textContent, why()]).toEqual(['Leave with Trauma Team', expect.stringContaining('stabilized or in stasis')]);
+    HURT.stabilized = true;
+    await callIs({ tier: 'executive', rounds_left: null, medic: true });
+    HURT.stabilized = false;
+    api.post.mockResolvedValueOnce({ event: null });
+    await go();
+    expect(api.post).toHaveBeenCalledWith('/api/game/trauma-team/leave', { campaign_id: CAMPAIGN });
+    expect(logText()).toContain('left with the character');
+  });
+
+  it('their medic has a Cryopump of their own, and no Cryotank', async () => {
+    covered('silver');
+    await show(status({ ...HURT, stasis_gear: [] }), [YOU, NPC, row('doc', { trauma_team: 'medic' })], 2);
+    await act(async () => { useCombatStore.getState().setActor('doc'); });
+    await more('Stasis');
+    expect([text().includes('Their own Cryopump'), text().includes('Their own Cryotank')]).toEqual([true, false]);
+  });
+});

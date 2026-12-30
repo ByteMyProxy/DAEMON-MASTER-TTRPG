@@ -29,7 +29,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { updateJson, readJson } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { Skill, Weapon } from '../../../shared/types/gamedata.js';
+import type { Armor, Skill, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { NetrunState } from '../../../shared/types/netrun.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
@@ -60,6 +60,8 @@ import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSou
 import { safeNumber } from '../../../shared/utils/math.js';
 import { LivingService } from '../inventory/LivingService.js';
 import { readLiving } from '../../../shared/rules/living.js';
+import { chargedDv, TIER_TEXT } from '../../../shared/rules/traumaTeam.js';
+import { CALL_ERRORS, callProblem, isHurt, leaveProblem, traumaTeam, type TraumaCallResult } from '../../../shared/combat/traumaCall.js';
 import { marketAfterHours } from '../../../shared/rules/nightMarket.js';
 import { triggerByDate } from '../consequences/ConsequenceService.js';
 import { addHours, CLOCK_ERRORS, dateOf, hoursUntil } from '../../../shared/rules/calendar.js';
@@ -1170,6 +1172,7 @@ export class CombatService {
     character.hp.current = out.hpAfter;
     const stabilizationLost = out.damaged && character.stabilized === true;
     if (out.damaged && character.stabilized !== undefined) delete character.stabilized;
+    if (out.damaged || added.length > 0) this.endCovered(state);
 
     const damage: DamageBreakdown = {
       ...out.damage,
@@ -1662,7 +1665,8 @@ export class CombatService {
     };
     const row = req.combatant === undefined ? undefined : this.inFight(campaignId, req.combatant);
     if (req.treater !== undefined || row?.kind === 'npc') {
-      const record = row ? this.npcRole(campaignId, row.npc_id) : this.helperRecord(campaignId, req.treater!);
+      if (row?.trauma_team === 'medic' && (req.item !== undefined || tank)) throw new ConflictError(STASIS_ERRORS.TEAM); // #542: a Cryopump is what they carry
+      const record = row?.trauma_team === 'medic' ? { role: 'Medtech', role_ability_rank: null } : row ? this.npcRole(campaignId, row.npc_id) : this.helperRecord(campaignId, req.treater!);
       if (record?.role !== 'Medtech') throw new ConflictError(STASIS_ERRORS.MEDTECH);
       const name = careName(row?.name ?? this.helperRecord(campaignId, req.treater!).name);
       if (!tank) return { name, own: false, pool: null };
@@ -1706,7 +1710,7 @@ export class CombatService {
    * before the Action, the charge and the die. One write.
    */
   async putInStasis(campaignId: string, req: StasisRequest, rng?: RngFn): Promise<StasisResult> {
-    return this.inStasisWrite(campaignId, (state) => {
+    return this.inCareWrite(campaignId, (state) => {
       const row = req.patient === undefined ? this.playerRow(campaignId) ?? null : this.inFight(campaignId, req.patient);
       const player = row === null || row.kind === 'player';
       if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
@@ -1748,7 +1752,7 @@ export class CombatService {
 
   /** #540: out of the device, on the table's word: no Action. */
   async endStasis(campaignId: string, patient?: string): Promise<{ patient: string; device: string }> {
-    return this.inStasisWrite(campaignId, (state) => {
+    return this.inCareWrite(campaignId, (state) => {
       const row = patient === undefined ? this.playerRow(campaignId) ?? null : this.inFight(campaignId, patient);
       const inside = row === null || row.kind === 'player' ? readStasis(state.character?.stasis) : row.stasis;
       if (!inside) throw new ConflictError(STASIS_ERRORS.NOT_IN);
@@ -1777,7 +1781,60 @@ export class CombatService {
     });
   }
 
-  private async inStasisWrite<T>(campaignId: string, act: (state: WorldState) => T): Promise<T> {
+  /**
+   * #542 (Core PDF p.224-225): somebody in the fight calls Trauma Team for the character, their Action; a die says how many Rounds later the team
+   * is there. `callerId`: a combatant; absent: the character. Every refusal comes before the Action and the die.
+   */
+  async callTraumaTeam(campaignId: string, callerId?: string, rng?: RngFn): Promise<TraumaCallResult> {
+    return this.inCareWrite(campaignId, (state) => {
+      if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      this.assertAlive(state);
+      const fight = this.encounters.getActive(campaignId);
+      const tier = readLiving(state.character.living)?.trauma_team?.tier;
+      const problem = callProblem(tier, isHurt(this.getCharacterHp(state), this.getInjuries(state)), fight?.round ?? null, fight?.trauma_team);
+      if (problem !== null) throw new ConflictError(problem);
+      const { weapons, armor } = this.gameDataService.getAll();
+      const found = traumaTeam(this.gameDataService.getMedicalServices(), weapons as Weapon[], armor as Armor[]);
+      if (!found) throw new ConflictError(CALL_ERRORS.NO_DATA);
+      const caller = this.encounters.takeAidAction(campaignId, callerId ?? this.playerRow(campaignId)!.id);
+      const roll = rollDice(1, found.sides, rng).total;
+      this.encounters.setTraumaCall(campaignId, { tier: tier!, round: fight!.round! + roll, team: found.team });
+      return { tier: tier!, roll, sides: found.sides, by: caller.name };
+    });
+  }
+
+  /**
+   * #542: the team takes the character along, on the table's word: out of the device, stabilized, and in a hospital where the coverage pays its
+   * part. The caller ends the fight in the same write. Synchronous, inside the caller's transaction.
+   */
+  leaveWithTraumaTeam(campaignId: string, state: WorldState): LivingEvent | null {
+    this.encounters.assertNoReaction(campaignId);
+    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    this.assertAlive(state);
+    const hp = this.getCharacterHp(state);
+    const wound = woundState(hp.current, hp.max);
+    const stasis = readStasis(state.character.stasis) !== null;
+    const problem = leaveProblem(this.encounters.getActive(campaignId)?.trauma_team, {
+      hp, stabilized: state.character.stabilized === true, stasis, held: this.playerRow(campaignId)?.grapple?.role === 'defender', jackedIn: state.netrun_state?.active === true,
+    });
+    if (problem !== null) throw new ConflictError(problem);
+    const { tier } = this.encounters.traumaCall(campaignId)!;
+    const visit = afterCare(state.hospital, `Trauma Team (${TIER_TEXT[tier]})`, 0);
+    if (typeof visit === 'string') throw new ConflictError(visit);
+    state.hospital = { ...visit, covered: tier };
+    if (stasis) {
+      this.setStasis(campaignId, state, null, null);
+      if (wound !== 'full') this.markStabilized(campaignId, state, wound === 'mortal'); // what the ambulance did not have to roll for, the hospital does
+    }
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (characterId === null) return null;
+    const event = this.livingService.rescued(characterId, dateOf(this.campaignManager.gameTime(campaignId)), TIER_TEXT[tier]);
+    this.mirrorRow(characterId, state);
+    return event;
+  }
+
+  /** One write of the world state and the rows, not while an attack waits for a reaction. */
+  private async inCareWrite<T>(campaignId: string, act: (state: WorldState) => T): Promise<T> {
     await this.validateCampaign(campaignId);
     let result!: T;
     await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => this.db.getDatabase().transaction(() => {
@@ -2257,7 +2314,15 @@ export class CombatService {
     const { created, encounter } = this.encounters.start(campaignId, state.character?.name);
     if (!created) return { created, encounter };
     this.settleDying(campaignId, state);
+    this.endCovered(state);
     return { created, encounter: this.encounters.getActive(campaignId)! };
+  }
+
+  /** #542: what happens to the character from now on is no part of the rescue that Trauma Team's coverage pays for. */
+  private endCovered(state: WorldState): void {
+    if (!state.hospital?.covered) return;
+    const { covered: _covered, ...visit } = state.hospital;
+    state.hospital = visit;
   }
 
   /** Mortally Wounded with a BODY to roll under. A Defense has no Death Save; without a BODY the GM settles it (#252). */
@@ -3678,7 +3743,7 @@ export class CombatService {
         const wound = woundState(hp.current, hp.max);
         if (wound === 'full') throw new ValidationError('Not wounded');
         if (state.character!.stabilized) throw new ConflictError(HOSPITAL_ERRORS.STABLE);
-        admit('Stabilization', stabilizationDv[wound]);
+        admit('Stabilization', state.hospital?.covered ? 0 : stabilizationDv[wound]);
         this.markStabilized(campaignId, state, wound === 'mortal');
         return { result: { care: 'Stabilization', dv: stabilizationDv[wound] }, next: state };
       }
@@ -3690,8 +3755,8 @@ export class CombatService {
       const { injury, options, fit, finish } = this.injuryCare(campaignId, state, {
         injuryName: care.injury_name, bodyPart: care.body_part, side: care.side, kind, replacement: care.replacement,
       });
-      const dv = Math.min(...options.map((o) => o.dv));
-      admit(injury.name, dv);
+      const { dv, charged } = chargedDv(state.hospital?.covered, options);
+      admit(injury.name, charged);
       finish();
       fit?.();
       const { next, living } = this.hoursPass(campaignId, state, HOSPITAL_TREATMENT_HOURS, { busy: true });
@@ -3706,7 +3771,7 @@ export class CombatService {
       const { nights, dv } = state.hospital;
       const bill = hospitalBill(this.inventoryService.economy(), state.hospital);
       if (typeof bill === 'string') throw new ConflictError(bill);
-      const text = `DV${dv} treatment${nights === 0 ? '' : `, ${nights} ${nights === 1 ? 'night' : 'nights'} in bed`}`;
+      const text = `${dv === 0 ? 'treatment by Trauma Team' : `DV${dv} treatment`}${nights === 0 ? '' : `, ${nights} ${nights === 1 ? 'night' : 'nights'} in bed`}`;
       const event = this.livingService.payHospital(characterId, dateOf(this.campaignManager.gameTime(campaignId)), text, bill.eb);
       delete state.hospital;
       return { result: { bill, event, balance: this.inventoryService.getBalance(characterId) }, next: state };
@@ -4378,7 +4443,7 @@ export class CombatService {
       if (!stored.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
       const state = { ...stored };
       ({ created } = this.startFight(campaignId, state));
-      return state.character === stored.character ? stored : this.validateAndWrite(state);
+      return state.character === stored.character && state.hospital === stored.hospital ? stored : this.validateAndWrite(state);
     })(), DEFAULT_WORLD_STATE, this.dataDir);
     return { created, encounter: await this.getEncounterView(campaignId) };
   }
