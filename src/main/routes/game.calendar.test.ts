@@ -8,6 +8,7 @@ import { app, db, gameDataService, campaignManager, sessionManager } from '../se
 import { getDataDir } from '../utils/dataDir.js';
 import { SYN_ECONOMY, SYN_MEDICAL } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { DYING_ERRORS } from '../../shared/combat/dying.js';
 import { CLOCK_ERRORS } from '../../shared/rules/calendar.js';
 import { BILL_ERRORS } from '../../shared/rules/settlement.js';
 import { SERVICE_ERRORS } from '../../shared/rules/services.js';
@@ -75,6 +76,24 @@ describe('the in-game date', () => {
 });
 
 describe('monthly costs', () => {
+  it('end with the character, whatever they died of: no bill, no eviction, no hunger, and the date can be corrected', async () => {
+    const s = await scene(100);
+    await s.setDate('2045-01-31');
+    expect((await s.pass(24)).body.stopped).toBe(true);
+    const file = `${getDataDir()}/campaigns/${s.campaignId}/world-state.json`;
+    const w = s.world();
+    fs.writeFileSync(file, JSON.stringify({ ...w, netrun_state: { active: false, runner_id: s.id, current_floor: 0, floor_count: 1, floors: [], programs: [], interface_skill: 4, net_actions_remaining: 0, encounter_log: [], status_effects: [{ type: 'cyberdeck_fire', value: 2, source: 'p1' }] }, character: { ...w.character, dead: { at: 'x', cause: 'death_save' } } })); // nobody can put out their cyberdeck any more
+    expect((await request(app).get(`/api/game/combat-status/${s.campaignId}`)).body.on_fire).toBe(false); // so nobody is offered to
+    const before = s.living();
+    const gone = await s.pass(24 * 20);
+    expect([gone.status, gone.body.date, gone.body.stopped ?? false, gone.body.living ?? []]).toEqual([200, '2045-02-21', false, []]);
+    expect([s.living(), s.money()]).toEqual([before, 30]); // the Lifestyle of February was paid while they lived
+    sql().prepare('UPDATE character_money SET balance = 5000 WHERE character_id = ?').run(s.id);
+    const pay = await s.pay('rent');
+    expect([pay.status, pay.body.error, s.money()]).toEqual([409, DYING_ERRORS.DEAD, 5000]);
+    expect((await s.setDate('2045-03-10')).status).toBe(200);
+  });
+
   it('are charged once, reach the world state, and stop time on the first day they cannot be paid', async () => {
     const s = await scene(800);
     const first = await s.pass(24 * 90);

@@ -2223,7 +2223,7 @@ export class CombatService {
       doses: toldForGM(state.doses_done, since), // #539
       trauma: traumaForGM(state.trauma_done, since),
       bodysculpting: sculptForGM(state.bodysculpt_done, since),
-      hospital: hospitalView(state.hospital, this.inventoryService.economy()) ?? undefined, // #623: as long as the visit is not paid
+      hospital: this.visit(state) ?? undefined, // #623: as long as the visit is not paid
       harvest: harvestForGM(state.harvest), // #558: as long as that body is the last one
     };
   }
@@ -2246,6 +2246,12 @@ export class CombatService {
     const state = await this.worldState(campaignId);
     this.assertPlayerControls(this.campaignManager.getCampaignCharacterId(campaignId), state);
     this.assertPlayerAwake(campaignId, state);
+  }
+
+  /** 409 for a dead character, for a route. A library character is nobody's in play. */
+  async checkAlive(characterId: string): Promise<void> {
+    const campaignId = this.inventoryService.campaignOf(characterId);
+    if (campaignId !== null) this.assertAlive(await this.worldState(campaignId));
   }
 
   /** `assertPlayerAwake` for a route. */
@@ -2337,8 +2343,7 @@ export class CombatService {
   beginTurn(campaignId: string, state: WorldState, id: string): boolean {
     const view = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === id);
     if (!view || !this.dying(campaignId, state, view)) return false;
-    this.encounters.setSaveDue(campaignId, id, true);
-    return true;
+    return this.encounters.setSaveDue(campaignId, id, true);
   }
 
   /** A minute has passed without a fight: the character comes round. */
@@ -3405,7 +3410,8 @@ export class CombatService {
       (state) => this.db.getDatabase().transaction(() => {
         this.encounters.assertNoReaction(campaignId); // #787
         if (!state.character) throw new ValidationError('No character in campaign');
-        this.assertAlive(state); // #531
+        if (treaterId === undefined) this.assertPlayerAwake(campaignId, state); // #526
+        else this.assertAlive(state); // #531
         this.assertTimeCanPass(campaignId, state);
         if (kind === 'treatment') this.settleShorted(campaignId, state, true); // #555: it replaces `state.character`
 
@@ -3546,11 +3552,17 @@ export class CombatService {
     if (campaignId !== null && this.occupied(campaignId, await this.worldState(campaignId)).has(inventoryId)) throw new ConflictError(STASIS_ERRORS.OCCUPIED); // #540: read last
   }
 
+  /** #623: the hospital visit under way. It ends with the character: the dead get no bill. */
+  private visit(state: WorldState): ReturnType<typeof hospitalView> {
+    return deathOf(state.character) === null ? hospitalView(state.hospital, this.inventoryService.economy()) : null;
+  }
+
   /** Neither an hour nor a day passes while jacked in, in combat (#567) or on fire (#569). */
   assertTimeCanPass(campaignId: string, state: WorldState): void {
     if (state.netrun_state?.active) throw new ConflictError(DECK_ERRORS.TIME_IN_RUN);
     if (this.encounters.getActive(campaignId)) throw new ConflictError(DECK_ERRORS.TIME_IN_COMBAT);
-    if (isBurning(state.netrun_state, this.campaignManager.getCampaignCharacterId(campaignId))) throw new ConflictError(DECK_ERRORS.TIME_ON_FIRE);
+    // Nobody puts out the fire of a dead runner, and it holds nobody up
+    if (deathOf(state.character) === null && isBurning(state.netrun_state, this.campaignManager.getCampaignCharacterId(campaignId))) throw new ConflictError(DECK_ERRORS.TIME_ON_FIRE);
   }
 
   /**
@@ -3602,7 +3614,8 @@ export class CombatService {
       const deck_jobs = idle ? [] : this.inventoryService.passDeckHours(characterId, hours);
       const repairs = this.inventoryService.passRepairHours(characterId, idle ? 0 : hours - deck_jobs.length, hours);
       const recovering = this.inventoryService.passRecovery(characterId, hours); // #556
-      const living = this.livingService.passDays(characterId, before, time, inside ? undefined : (rolls) => this.rollHungerSave(campaignId, next, rolls)); // #618
+      // Whoever is dead owes nothing and does not starve, whatever they died of
+      const living = deathOf(next.character) !== null ? { changed: false, events: [] } : this.livingService.passDays(characterId, before, time, inside ? undefined : (rolls) => this.rollHungerSave(campaignId, next, rolls)); // #618
       // A repaired implant can move the maximum HP and the Death Save (#487)
       const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
       const data = parseJsonObject(row?.data);
@@ -3628,7 +3641,7 @@ export class CombatService {
       (state) => this.db.getDatabase().transaction(() => {
         this.assertTimeCanPass(campaignId, state);
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-        if (characterId) this.livingService.redate(characterId, dateOf(this.campaignManager.gameTime(campaignId)), date);
+        if (characterId) this.livingService.redate(characterId, dateOf(this.campaignManager.gameTime(campaignId)), date, deathOf(state.character) === null);
         this.campaignManager.setGameTime(campaignId, `${date}T08`);
         triggerByDate(state, date);
         if (characterId) this.mirrorRow(characterId, state);
@@ -3655,7 +3668,7 @@ export class CombatService {
         if (from !== undefined && from !== dateOf(now)) throw new ConflictError(CLOCK_ERRORS.MOVED);
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         const inside = readStasis(state.character?.stasis); // #540: time stops when the charge of a Cryopump is used up
-        const short = characterId ? this.livingService.firstStop(characterId, now, addHours(now, asked), inside === null) : undefined;
+        const short = characterId && deathOf(state.character) === null ? this.livingService.firstStop(characterId, now, addHours(now, asked), inside === null) : undefined;
         this.settleShorted(campaignId, state, true); // #555
         const open = Math.min(asked, inside?.hours ?? asked, short === undefined ? asked : hoursUntil(now, short));
         const weather = this.weather(state, open);
@@ -3768,6 +3781,7 @@ export class CombatService {
   /** #623: the visit ends with its bill; what the money does not cover is due when the next month begins. */
   async hospitalCheckout(campaignId: string): Promise<HospitalCheckout> {
     return this.spendTime(campaignId, (state, characterId) => {
+      this.assertAlive(state); // the dead are billed for nothing
       if (!state.hospital) throw new ConflictError(HOSPITAL_ERRORS.NOT_THERE);
       const { nights, dv } = state.hospital;
       const bill = hospitalBill(this.inventoryService.economy(), state.hospital);
@@ -4105,7 +4119,8 @@ export class CombatService {
       (state) => this.db.getDatabase().transaction(() => {
         this.encounters.assertNoReaction(campaignId); // #787
         if (!state.character) throw new ValidationError('No character in campaign');
-        this.assertAlive(state); // #531
+        if (opts.combatantId === undefined && opts.treaterId === undefined) this.assertPlayerAwake(campaignId, state); // #526
+        else this.assertAlive(state); // #531
 
         const hp = this.getCharacterHp(state);
         const ws = woundState(hp.current, hp.max);
@@ -4171,6 +4186,7 @@ export class CombatService {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         if (!characterId) throw new NotFoundError('Inventory item');
         this.assertTimeCanPass(campaignId, state);
+        if (!opts.helper) this.assertPlayerControls(characterId, state);
         const npc = opts.helper ? this.helperRecord(campaignId, opts.helper.treaterId) : null;
         const { view, rule, job, check } = this.inventoryService.startRepair(characterId, opts.inventoryId, npc && { id: npc.id, name: careName(npc.name) }, ({ skill }, { dv }) => {
           if (opts.skill !== undefined && opts.skill !== skill) throw new ValidationError(REPAIR_ERRORS.WRONG_SKILL);
@@ -4484,7 +4500,7 @@ export class CombatService {
       drugged: readDrugged(state.character?.drugged), // #539
       stasis: readStasis(state.character?.stasis), // #540
       stasis_gear: inventoryCharacterId ? this.stasisGear(inventoryCharacterId, this.occupied(campaignId, state)) : [],
-      on_fire: isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number', // #773
+      on_fire: deathOf(state.character) === null && (isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number'), // #773
       armor: {
         head_sp: head.sp,
         body_sp: body.sp,
@@ -4505,7 +4521,7 @@ export class CombatService {
       inventory_character_id: inventoryCharacterId,
       shields: inventoryCharacterId ? this.inventoryService.getShields(inventoryCharacterId) : [],
       in_cover: shieldUp(this.playerRow(campaignId)?.shield) || inventoryCharacterId !== null && shieldUp(this.inventoryService.shieldInHand(inventoryCharacterId, this.getInjuries(state))),
-      hospital: hospitalView(state.hospital, this.inventoryService.economy()),
+      hospital: this.visit(state),
       service_done: state.service_done?.message_id ?? null,
       repairs: inventoryCharacterId ? this.inventoryService.getRepairs(inventoryCharacterId) : [],
       armor_penalty: armorPenalty,

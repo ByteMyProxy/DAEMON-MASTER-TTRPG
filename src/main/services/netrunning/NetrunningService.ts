@@ -2742,6 +2742,12 @@ ${table}`;
     return true;
   }
 
+  /** A silent kill (#528) is saved before the run ends: a request in between, or after a crash, ends it and does nothing else to the dead. */
+  private overAlready(campaignId: string, state: WorldState, netrun: NetrunState): NetrunState | null {
+    state.netrun_state = netrun;
+    return this.flatline(campaignId, state) ? state.netrun_state : null;
+  }
+
   /** #531: a Death Save in play. An enemy Netrunner who lives through theirs then has their Turn. */
   async deathSave(campaignId: string, combatantId?: string, rng?: RngFn): Promise<DeathSaveResult> {
     await this.validateCampaign(campaignId);
@@ -3738,6 +3744,8 @@ ${table}`;
   /** Leaving without a Jack Out costs nothing and is unsafe. */
   async jackOutUnsafe(campaignId: string, rng?: RngFn): Promise<NetrunState> {
     return this.change(campaignId, (netrun, state) => {
+      const over = this.overAlready(campaignId, state, netrun);
+      if (over) return over;
       this.encounters.assertNoReaction(campaignId); // #787
       return this.leaveUnsafely(campaignId, state, netrun, rng);
     }, 'unsafe', rng);
@@ -3746,6 +3754,8 @@ ${table}`;
   /** Ends the runner's Turn. In combat it passes to the next combatant; else the run's own next Turn starts. */
   async endTurn(campaignId: string, rng?: RngFn): Promise<NetrunState> {
     return this.change(campaignId, (netrun, state) => {
+      const over = this.overAlready(campaignId, state, netrun);
+      if (over) return over;
       const turn = this.turnPoint(campaignId);
       if (turn === null) {
         const player = this.encounters.getActive(campaignId)?.combatants.find((c) => c.kind === 'player')?.id ?? null;

@@ -6,7 +6,7 @@ import { app, netrunningService } from '../server.js';
 import { FLOOR_ABILITIES } from '../../shared/netrunning/abilities.js';
 
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
-const CHECK = 'playerRoll must be a whole number between -40 and 60';
+const CHECK = 'playerRoll must be a whole number between -104 and 131';
 const RESULT = { success: true, log: '', iceRoll: 0, playerTotal: 0 };
 const RUN = { active: true } as never;
 
@@ -129,7 +129,7 @@ describe('netrunning playerRoll bounds (#652)', () => {
     expect(importing).not.toHaveBeenCalled();
   });
 
-  it.each([-41, 61, 2.5, null, '7'])('a check total of %j is refused', async (playerRoll) => {
+  it.each([-105, 132, 2.5, null, '7'])('a check total of %j is refused', async (playerRoll) => {
     for (const [path, extra] of [['abilities/interface_check', { targetRoll: 5 }]] as const) {
       const res = await post(path, { ...extra, playerRoll });
       expect(res.status).toBe(400);
@@ -161,9 +161,10 @@ describe('netrunning playerRoll bounds (#652)', () => {
   it('an Interface Check of the GM takes a negative total; a bad targetRoll is refused', async () => {
     expect((await post('abilities/interface_check', { playerRoll: -3, targetRoll: 12 })).status).toBe(200);
     expect(ability).toHaveBeenLastCalledWith(CAMPAIGN, -3, 12);
-    const bad = await post('abilities/interface_check', { playerRoll: 5, targetRoll: 61 });
+    expect((await post('abilities/interface_check', { playerRoll: -45, targetRoll: 12 })).status).toBe(200); // wounds and injuries of a Netrunner
+    const bad = await post('abilities/interface_check', { playerRoll: 5, targetRoll: 132 });
     expect(bad.status).toBe(400);
-    expect(bad.body).toEqual({ error: 'targetRoll must be a whole number between -40 and 60' });
+    expect(bad.body).toEqual({ error: 'targetRoll must be a whole number between -104 and 131' });
   });
 });
 

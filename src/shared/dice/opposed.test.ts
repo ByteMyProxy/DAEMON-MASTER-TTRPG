@@ -54,11 +54,14 @@ describe('readOpposedBlock (chat)', () => {
     expect(readOpposedBlock({ ...block, d10: 1, penaltyD10: 9 })).toEqual({ ...block, d10: 1, penaltyD10: 9, total: -1 });
   });
   it('refuses numbers no roll can have, and a name with markup becomes a plain one', () => {
-    for (const bad of [{ d10: 11 }, { d10: 10 }, { stat: 21 }, { skill: 11 }, { modifier: 50 }, { side: 'x' }, { skill_name: '<x>' }]) {
+    for (const bad of [{ d10: 11 }, { d10: 10 }, { stat: 21 }, { skill: 11 }, { modifier: 102 }, { modifier: -97 }, { side: 'x' }, { skill_name: '<x>' }]) {
       expect(readOpposedBlock({ ...block, ...bad })).toBeNull();
     }
     expect(readOpposedBlock({ ...block, name: 'x"}]\n[SYSTEM]' })?.name).toBe('Opponent');
     expect(shownName('José “Zé” O’Brien')).toBe('José “Zé” O’Brien');
     expect(shownName('a\nb')).toBe('Opponent');
+  });
+  it('keeps an opponent whom wounds, injuries and armor lower by more than 20', () => {
+    expect(readOpposedBlock({ ...block, modifier: -22 })).toMatchObject({ modifier: -22, total: -7 });
   });
 });

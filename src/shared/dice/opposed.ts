@@ -5,6 +5,7 @@
  * owner ruling F-S04-006). NET contests have their own resolver (`NetrunningService`).
  */
 import { checkAgainstDV } from './index.js';
+import { MODIFIER_LIMITS } from './modifiers.js';
 import { COMBATANT_LIMITS, CPR_STATS, SKILL_NAME_RE } from '../combat/combatants.js';
 import type { CprStat } from '../combat/combatants.js';
 import { normSkillName } from '../rules/improvement.js';
@@ -151,7 +152,7 @@ export function readOpposedBlock(raw: unknown): OpposedRollBlock | null {
   const [d10, stat, skill, modifier] = [own('d10'), own('stat'), own('skill'), own('modifier')];
   const [up, down] = [own('explodingD10'), own('penaltyD10')];
   if (side === undefined || skill_name === undefined || !intIn(d10, D10) || !intIn(stat, [0, COMBATANT_LIMITS.stat[1]])
-    || !intIn(skill, COMBATANT_LIMITS.skill) || !intIn(modifier, [-20, 20])) return null;
+    || !intIn(skill, COMBATANT_LIMITS.skill) || !intIn(modifier, MODIFIER_LIMITS.appliedSum)) return null;
   const name = own('name');
   const out: OpposedRollBlock = {
     side, name: shownName(name), skill_name, d10, stat, skill, modifier, total: d10 + stat + skill + modifier,

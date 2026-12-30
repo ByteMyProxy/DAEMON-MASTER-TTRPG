@@ -1133,10 +1133,16 @@ export class EncounterService {
 
   // ── #531 Death Saves and death ───────────────────────────────────────────
 
-  /** This Turn begins at 0 HP: a Death Save comes first. `due: false` takes that back. Synchronous, inside the caller's transaction. */
-  setSaveDue(campaignId: string, id: string, due: boolean): void {
+  /**
+   * This Turn begins at 0 HP: a Death Save comes first. `due: false` takes that back. False when none is due: one a Round, also when a Turn
+   * comes back in the same Round. Synchronous, inside the caller's transaction.
+   */
+  setSaveDue(campaignId: string, id: string, due: boolean): boolean {
     const row = this.requireCombatantRow(campaignId, id);
-    this.writeConditions(row, { save_due: due ? this.requireTurnState(campaignId).round ?? undefined : undefined });
+    const round = this.requireTurnState(campaignId).round ?? undefined;
+    const isDue = due && round !== undefined && readConditions(row.conditions).saved_in !== round;
+    this.writeConditions(row, { save_due: isDue ? round : undefined });
+    return isDue;
   }
 
   /**
@@ -1167,7 +1173,7 @@ export class EncounterService {
   /** #531: a Death Save was rolled; an NPC's running penalty is on the row. */
   saved(campaignId: string, id: string, penalty: number | null): void {
     const row = this.requireCombatantRow(campaignId, id);
-    this.writeConditions(row, { save_due: undefined });
+    this.writeConditions(row, { save_due: undefined, saved_in: this.turnState(campaignId)?.round ?? undefined });
     if (penalty !== null) this.db.prepare("UPDATE encounter_combatants SET death_save_penalty = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(penalty, row.id, row.encounter_id);
   }
 
@@ -1494,6 +1500,8 @@ export class EncounterService {
       updated_at = ? WHERE id = ? AND campaign_id = ? AND status = 'active' AND turn_version = ?`)
       .run(active, round, now(), state.id, state.campaign_id, state.version);
     if (result.changes === 0) throw new ConflictError(TURN_ERRORS.TURN_CHANGED);
+    // A Death Save belongs to the Turn that began with it: one that was never rolled (healed first) does not come back later
+    for (const { id, save_due } of this.saveMarks(state.id)) if (save_due !== undefined) this.writeConditions({ id, encounter_id: state.id }, { save_due: undefined });
     state.active = active;
     state.round = round;
     state.version += 1;
@@ -1530,6 +1538,11 @@ export class EncounterService {
       first = nextInQueue(orderOf(views), eligibleIds(views, leavingId), null).id;
     }
     this.writeTurn(state, first, round);
+  }
+
+  private saveMarks(encounterId: string): { id: string; save_due?: number }[] {
+    const rows = this.db.prepare('SELECT id, conditions FROM encounter_combatants WHERE encounter_id = ? AND conditions IS NOT NULL').all(encounterId) as { id: string; conditions: unknown }[];
+    return rows.map(({ id, conditions }) => ({ id, save_due: readConditions(conditions).save_due }));
   }
 
   // ── #542 Trauma Team ─────────────────────────────────────────────────────

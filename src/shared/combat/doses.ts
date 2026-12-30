@@ -78,10 +78,12 @@ export function readDrugged(raw: unknown): Drugged[] {
 export const drugEffects = (c: { drugged?: readonly Drugged[] }): string[] => (c.drugged ?? []).map((d) => d.effect);
 export const druggedText = (drugged: readonly Drugged[] | undefined): string | null => (drugged?.length ? `Drugged: ${drugEffects({ drugged }).join(', ')}` : null);
 
+/** So that the outcome after them still fits into what the GM is told (`TOLD_TEXT_MAX`). */
+const TERMS_MAX = 200;
 const signed = (n: number): string => (n < 0 ? `−${-n}` : `+${n}`);
 /** What happened, for the card, the log and the GM. */
 export function doseText({ name, kind, intensity, check, damage, hp_after, effect, stabilization_lost }: DoseResult): string {
-  const terms = check.applied_modifiers?.map((m) => `${signed(m.value)} ${m.label}`).join(', ');
+  const terms = capCodePoints(check.applied_modifiers?.map((m) => `${signed(m.value)} ${m.label}`).join(', ') ?? '', TERMS_MAX);
   const start = `${name} gets a ${intensity} ${kind}: ${RESIST_SKILL} ${check.total}${terms ? ` (${terms})` : ''} vs DV ${check.dv}`;
   if (check.passed) return `${start}, resisted. No effect.`;
   if (kind === 'drug') return `${start}, not resisted. Effect: ${effect}.`;

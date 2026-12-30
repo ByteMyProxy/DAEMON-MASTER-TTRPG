@@ -453,7 +453,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       encounter_log: netrunState.encounter_log.slice(-20),
       ...(archHistory ? { dive_history: archHistory } : {}),
       };
-    })() : isBurning(netrunState, inventoryCharId)
+    })() : deathOf(character) === null && isBurning(netrunState, inventoryCharId)
       ? { active: false, status_effects: netrunState!.status_effects.filter((e) => e.type === 'cyberdeck_fire') } // #569
       : null;
     // #568: what happened in a run that ended since the GM last spoke, once
@@ -614,8 +614,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         // #557: how far the cyberpsychosis has gone, and who plays the character (undefined: no key)
         gm_controlled: undefined,
         // #616: the paid Lifestyle and the home, with what the catalog says about them (undefined: no key)
-        living: livingForGM(character.living, svc.gameDataService.getEconomy(), lastSpoke),
-        unpaid_this_month: unpaidForGM(character.living, dateOf(svc.campaignManager.gameTime(campaignId)), svc.gameDataService.getEconomy()), // #618
+        living: livingForGM(character.living, svc.gameDataService.getEconomy(), lastSpoke, death === null),
+        unpaid_this_month: death !== null ? undefined : unpaidForGM(character.living, dateOf(svc.campaignManager.gameTime(campaignId)), svc.gameDataService.getEconomy()), // #618
         cyberpsychosis: cyberpsychosisForGM(character, inventoryCharId !== null),
         // #548: what the character's Speedware does now (undefined: no key)
         speedware: speedware ?? undefined,

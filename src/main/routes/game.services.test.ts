@@ -9,6 +9,7 @@ import { getDataDir } from '../utils/dataDir.js';
 import { SYN_ECONOMY } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 import { CONTROL_ERRORS } from '../../shared/rules/cyberpsychosis.js';
+import { DYING_ERRORS } from '../../shared/combat/dying.js';
 import { HOSPITAL_ERRORS, SERVICE_ERRORS } from '../../shared/rules/services.js';
 import type { EconomyRow } from '../../shared/types/gamedata.js';
 
@@ -47,6 +48,16 @@ async function scene(eb: number) {
     ledger: () => sql().prepare("SELECT amount, description FROM character_transactions WHERE character_id = ? AND type = 'purchase' ORDER BY rowid DESC LIMIT 1").get(id),
   };
 }
+
+it('the hospital sends no bill to the dead', async () => {
+  const s = await scene(5000);
+  s.hurt({ critical_injuries: [CUT] });
+  expect((await s.post('hospital', treat(CUT))).status).toBe(200);
+  s.hurt({ dead: { at: 'x', cause: 'death_save' } });
+  const out = await s.post('hospital/checkout', {});
+  expect([out.status, out.body.error, s.money()]).toEqual([409, DYING_ERRORS.DEAD, 5000]);
+  expect((await s.status()).hospital).toBeNull(); // so no button that can only fail
+});
 
 describe('POST /api/game/service', () => {
   it('charges the price of the row, times the hours, as one ledger entry', async () => {
@@ -217,6 +228,9 @@ describe('the hospital', () => {
     const after = await seen();
     expect([after.hospital, after.character.living.owes_the_hospital]).toEqual([undefined, [{ eb: 240, due_month: '2045-02' }]]);
     expect(JSON.stringify(after.character.living.just_happened)).toContain('Still owed: 240 eb');
+    s.hurt({ dead: { at: 'x', cause: 'death_save' } });
+    expect((await seen()).character.living.owes_the_hospital).toBeUndefined();
+    s.hurt({ dead: undefined });
     s.hurt({ critical_injuries: [CUT] });
     await s.post('hospital', treat(CUT));
     await campaignManager.unassignCharacter(s.campaignId);

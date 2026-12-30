@@ -9,6 +9,7 @@ import type { NpcService } from '../npc/NpcService.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
+import { DYING_ERRORS, deathOf } from '../../../shared/combat/dying.js';
 import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
 import { isMarketContact, marketPast, NIGHT_MARKET_ERRORS, readMarketOffer, rollShelves, type MarketWay, type NightMarket, type WayIn } from '../../../shared/rules/nightMarket.js';
 import { isUuidShaped } from '../../../shared/utils/uuid.js';
@@ -80,6 +81,7 @@ export class NightMarketService {
     await this.change(campaignId, (state) => {
       const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
       if (characterId === null) throw new ConflictError(NIGHT_MARKET_ERRORS.NO_CHARACTER);
+      if (deathOf(state.character) !== null) throw new ConflictError(DYING_ERRORS.DEAD);
       const message = newestGmMessage(this.db.getDatabase(), campaignId);
       if (message?.id !== messageId) throw new ConflictError(NIGHT_MARKET_ERRORS.NOT_NEWEST);
       const offer = readMarketOffer(message.content);

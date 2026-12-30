@@ -5,6 +5,7 @@ import { ValidationError } from '../../shared/errors.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import { ICE_ID_RE, isFoeId, isNetRating, isRunnerId } from '../../shared/types/netrun.js';
 import { INTERFACE_RANK_MAX, MAX_PROGRAMS, MAX_RUNNER_HARDWARE } from '../../shared/netrunning/rules.js';
+import { MODIFIER_LIMITS } from '../../shared/dice/modifiers.js';
 import { COMBATANT_LIMITS } from '../../shared/combat/combatants.js';
 import { COVER_HP_MAX } from '../../shared/combat/blast.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
@@ -26,8 +27,8 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   }
 
-  // #652: invented bounds for a player-reported total. A check can fall below 0 (fumble, wound term, penalties).
-  const CHECK_TOTAL: readonly [number, number] = [-40, 60];
+  // #652: a player-reported total, as far as the Interface rank, the dice (1d10, less or plus another one) and the terms can take it.
+  const CHECK_TOTAL: readonly [number, number] = [1 + 1 - 10 + MODIFIER_LIMITS.appliedSum[0], INTERFACE_RANK_MAX + 20 + MODIFIER_LIMITS.appliedSum[1]];
 
   function validateTotal(value: unknown, name: 'playerRoll' | 'targetRoll', [min, max]: readonly [number, number]): number {
     if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
