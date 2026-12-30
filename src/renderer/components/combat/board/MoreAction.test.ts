@@ -32,7 +32,7 @@ const row = (id: string, extra: object = {}) => ({
   id, kind: 'npc', name: `[EXAMPLE] ${id}`, npc_id: null, sort: 1, hp: { current: 20, max: 20 }, armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } },
   stats: { REF: 6, DEX: 5, BODY: 5 }, skills: {}, critical_injuries: [], death_save_penalty: 0, armor_penalty: 0, timed_penalties: [], shield: null, turn_action: null,
   weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } }, must_take_cover: false, defeated: false, can_dodge: false,
-  defense_spot: null, initiative: null, initiative_roll: null, grapple: null, prone: false, unconscious: false, burning: null, can_move: true, ...extra,
+  defense_spot: null, initiative: null, initiative_roll: null, grapple: null, prone: false, unconscious: false, burning: null, hot_zone: null, breath: null, electric: null, can_move: true, ...extra,
 }) as unknown as CombatantView;
 const YOU = row('you', { kind: 'player', weapons: null });
 const NPC = row('npc');

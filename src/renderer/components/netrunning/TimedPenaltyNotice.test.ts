@@ -46,6 +46,15 @@ describe('TimedPenaltyNotice', () => {
     expect(host.textContent).toBe('');
   });
 
+  it('leaves out what the vacuum took: no hour gives that back (#537)', async () => {
+    const vacuum = { stat: 'INT', value: 4, source: 'vacuum/0', label: 'Vacuum' };
+    await act(async () => { useCombatStore.setState({ status: { timed_penalties: [...LOWERED.timed_penalties, vacuum] } } as never); });
+    expect(host.textContent).toContain('REF -3');
+    expect(host.textContent).not.toContain('Vacuum');
+    await act(async () => { useCombatStore.setState({ status: { timed_penalties: [vacuum] } } as never); });
+    expect(host.textContent).toBe('');
+  });
+
   it('says why no time can pass', async () => {
     post.mockRejectedValue(new Error('End the combat before time can pass'));
     await press();

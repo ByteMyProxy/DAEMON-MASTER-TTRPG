@@ -15,6 +15,7 @@ import { GM_COMBAT_ERRORS, hasGmCombat } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { hasGmGrant } from '@/lib/gmGrant';
 import { hasGmFacedown } from '@/lib/gmFacedown';
+import { hasGmHazard } from '@/lib/gmHazards';
 import { hasGmReputation } from '@/lib/gmReputation';
 import { restoredSince } from '@/state/restoreRevisionStore';
 
@@ -50,7 +51,9 @@ export interface ChatDispatchDeps {
   awardReputation: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
   /** What the GM says about Facedowns (#626), for the message's own campaign; it never rejects. */
   changeFacedowns: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
-  /** Adds lines to the message's card; called once each for combat, items, Reputation and Facedowns. */
+  /** Hazards the GM starts or ends (#537), for the message's own campaign; it never rejects. */
+  changeHazards: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
+  /** Adds lines to the message's card; called once each for combat, items, Reputation, Facedowns and hazards. */
   onCombatOutcomes: (messageId: string, outcomes: GmCombatOutcome[]) => void;
   netrunAction: (campaignId: string, action: NetrunActionFence) => Promise<void>;
   /** DIVE_LOG / LOOT_LOG writes (best-effort). */
@@ -93,6 +96,9 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
     }
     if (hasGmFacedown(validBlock)) {
       pending.push(deps.changeFacedowns(campaignId, validBlock).then((out) => deps.onCombatOutcomes(last.id, out)));
+    }
+    if (hasGmHazard(validBlock)) {
+      pending.push(deps.changeHazards(campaignId, validBlock).then((out) => deps.onCombatOutcomes(last.id, out)));
     }
   }
 

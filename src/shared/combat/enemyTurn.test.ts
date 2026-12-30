@@ -7,7 +7,7 @@ import type { RangeTableRow, Weapon } from '../types/gamedata.js';
 const view = (id: string, more: object = {}): CombatantView => ({
   id, kind: 'npc', name: `[EXAMPLE] ${id}`, hp: { current: 30, max: 30 }, stats: { REF: 6, DEX: 6, BODY: 6 }, skills: {}, critical_injuries: [], defeated: false, defense_spot: null,
   weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } }, shield: null, turn_action: null, grapple: null,
-  prone: false, burning: null, unconscious: false, must_take_cover: false, ...more,
+  prone: false, burning: null, hot_zone: null, breath: null, electric: null, unconscious: false, must_take_cover: false, ...more,
 } as unknown as CombatantView);
 const RANGES = [
   { name: 'p', mode: 'single', weapon: 'Pistol', bands: [{ from: 0, to: 6, dv: 13 }, { from: 7, to: 50, dv: 15 }, { from: 51, to: 100, dv: null }] },

@@ -51,6 +51,7 @@ import type {
   SkillRollResponse, OpponentRoll,
   NpcWeaponKind, NpcWeapons, ResistOutcome, AmbushResult, GrabResult, GrappleResult, SpecialMoveResult, ArmorSpChange, ShieldView,
   BlastView,
+  HazardResult,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
@@ -73,6 +74,7 @@ import { readAmmoEffect, readAmmoNeeds, type AmmoEffect, type Resisted, type Res
 import { CYBERWEAPON_ERRORS, classWeapon, namedWeapon } from '../../../shared/data/cyberweapon.js';
 import type { DefenseArm, TrapEffect } from '../../../shared/netrunning/defenseStats.js';
 import { defensePool } from '../../../shared/netrunning/defenses.js';
+import { breathUntil, diceText, fireDamage, hazardDice, HAZARD_ERRORS, vacuumKills, VACUUM_STATS, withoutVacuum, withVacuum, type HazardName, type HazardRequest } from '../../../shared/combat/hazards.js';
 import { readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { carriedDamage, effectiveBody, healCarried, type BodyEffect } from '../../../shared/rules/derived.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../../shared/combat/damageErrors.js';
@@ -1429,14 +1431,159 @@ export class CombatService {
   burn(campaignId: string, state: WorldState, { ended, newRound }: { ended: string | null; newRound: boolean }, already: (view: CombatantView) => number): string[] {
     const lines: string[] = [];
     for (const c of this.encounters.getActive(campaignId)?.combatants ?? []) {
-      if (c.burning === null || c.defeated || !(c.id === ended || (newRound && c.defense_spot === ''))) continue;
+      const fire = Math.max(c.burning ?? 0, c.hot_zone ?? 0); // #537: a hot zone is a fire, and only the worst one counts
+      if (fire === 0 || c.defeated || !(c.id === ended || (newRound && c.defense_spot === ''))) continue;
       if (c.kind === 'player' ? !state.character : c.hp === null) continue;
-      const amount = c.burning - already(c);
+      const amount = fire - already(c);
       if (amount <= 0) continue;
       const hit = this.land(campaignId, state, c, { kind: 'direct', damage: { amount } });
-      lines.push(`${c.name.slice(0, 60)} is on fire: ${amount} straight to HP (${leftText(hit)})`);
+      lines.push(`${c.name.slice(0, 60)} ${c.hot_zone !== null && c.hot_zone >= (c.burning ?? 0) ? 'is in a hot zone' : 'is on fire'}: ${amount} straight to HP (${leftText(hit)})`);
     }
     return lines;
+  }
+
+  // ── #537 Hazards (Core PDF p.181-182) ────────────────────────────────────
+
+  /**
+   * A hazard begins for somebody in the fight, on the table's word: no Action, never the Turn. Named by the GM while no fight is on, the
+   * character's own starts one, since only a fight counts Turns. Electricity hits at once. Every refusal comes before any change.
+   * Changes `state`; synchronous, inside the caller's transaction.
+   */
+  startHazard(campaignId: string, state: WorldState, { who, hazard, level, now }: HazardRequest, rng?: RngFn): HazardResult {
+    const target = this.exposed(campaignId, state, who);
+    if (target.defense_spot !== null) throw new ConflictError(HAZARD_ERRORS.DEFENSE);
+    if (target.defeated) throw new ConflictError(HAZARD_ERRORS.DOWN);
+    this.hpOrThrow(state, target);
+    const { id } = target;
+    const rows = this.gameDataService.getHazards();
+    const on = this.encounters.hazardsOf(campaignId, id);
+    const result: HazardResult = { combatant_id: id, name: target.name, hazard };
+    const { round, active_combatant_id: active } = this.encounters.getActive(campaignId)!;
+    if (hazard === 'fire' || hazard === 'radiation') {
+      const damage = fireDamage(rows, hazard, level);
+      if (damage === null) throw new ConflictError(HAZARD_ERRORS.NO_DATA);
+      if (hazard === 'fire' ? damage <= (on.burning ?? 0) : damage === on.hot_zone) throw new ConflictError(HAZARD_ERRORS.ALREADY);
+      if (hazard === 'fire') this.encounters.ignite(campaignId, id, damage);
+      else this.encounters.setHazard(campaignId, id, { hot_zone: damage });
+      return result;
+    }
+    if (hazard === 'electrocution') {
+      const dice = hazardDice(rows, hazard);
+      if (!dice) throw new ConflictError(HAZARD_ERRORS.NO_DATA);
+      if (on.electric) throw new ConflictError(HAZARD_ERRORS.ALREADY);
+      // In their own Turn it begins again with the next one
+      this.encounters.setHazard(campaignId, id, { electric: { ...dice, ...(round !== null && active === id ? { skip: true as const } : {}) } });
+      return { ...result, hit: this.electrocute(campaignId, state, target, dice, rng) };
+    }
+    const body = this.bodyOf(campaignId, state, target);
+    const vacuum = hazard === 'vacuum' ? hazardDice(rows, hazard) : null;
+    if (hazard === 'vacuum' && !vacuum) throw new ConflictError(HAZARD_ERRORS.NO_DATA);
+    if (hazard === 'vacuum' && this.intOf(state, target) === null) throw new ConflictError(HAZARD_ERRORS.INT);
+    // Said again, the breath they hold goes on: it can only get shorter
+    const until = Math.min(on.breath?.until ?? Infinity, breathUntil(round, body, now));
+    if (on.breath && (vacuum !== null) === (on.breath.vacuum !== undefined) && until === on.breath.until) throw new ConflictError(HAZARD_ERRORS.ALREADY);
+    this.setBreath(campaignId, state, target, { until, ...(vacuum ? { vacuum } : {}) });
+    return result;
+  }
+
+  /** It is over: the fire is out, they left the zone, breathe again (which gives back what the vacuum took) or are away from the source. */
+  endHazard(campaignId: string, state: WorldState, { who, hazard }: HazardRequest): HazardResult {
+    const target = this.exposed(campaignId, state, who);
+    const { id } = target;
+    const on = this.encounters.hazardsOf(campaignId, id);
+    const there: Record<HazardName, boolean> = {
+      fire: on.burning !== undefined, radiation: on.hot_zone !== undefined, electrocution: on.electric !== undefined,
+      drowning: on.breath !== undefined && !on.breath.vacuum, vacuum: on.breath?.vacuum !== undefined,
+    };
+    if (!there[hazard]) throw new ConflictError(HAZARD_ERRORS.NOT_ON);
+    if (hazard === 'fire' && there.radiation) throw new ConflictError(HAZARD_ERRORS.HOT_ZONE);
+    if (hazard === 'fire') this.encounters.smother(campaignId, id);
+    else if (hazard === 'radiation') this.encounters.setHazard(campaignId, id, { hot_zone: undefined });
+    else if (hazard === 'electrocution') this.encounters.setHazard(campaignId, id, { electric: undefined });
+    else this.setBreath(campaignId, state, target, undefined);
+    return { combatant_id: id, name: target.name, hazard };
+  }
+
+  /** The combatant a hazard is about. A name nobody in the fight has can still be the character's, whose fight begins with it. */
+  private exposed(campaignId: string, state: WorldState, who: HazardRequest['who']): CombatantView {
+    if ('id' in who) return this.inFight(campaignId, who.id);
+    const key = dedupNameKey(who.name);
+    const all = (this.encounters.getActive(campaignId)?.combatants ?? []).filter((c) => dedupNameKey(c.name) === key);
+    const up = all.filter((c) => !c.defeated);
+    const found = up.length > 0 ? up : all;
+    if (found.length > 1) throw new ConflictError(HAZARD_ERRORS.WHICH);
+    if (found.length === 1) return found[0];
+    if (!state.character || dedupNameKey(state.character.name ?? '') !== key) throw new ConflictError(HAZARD_ERRORS.WHO);
+    this.assertAlive(state);
+    this.startFight(campaignId, state);
+    const me = this.playerRow(campaignId);
+    if (!me) throw new ConflictError(HAZARD_ERRORS.WHO);
+    return me;
+  }
+
+  private intOf(state: WorldState, view: CombatantView): number | null {
+    return view.kind === 'player' ? this.playerStat(state, 'INT') : view.stats.INT ?? null;
+  }
+
+  private setBreath(campaignId: string, state: WorldState, target: CombatantView, breath: { until: number; vacuum?: { count: number; sides: number } } | undefined): void {
+    this.encounters.setHazard(campaignId, target.id, { breath });
+    if (target.kind === 'player' && !breath?.vacuum) this.breatheAgain(state);
+  }
+
+  /** The character has air: the STATs the vacuum took are back (p.181). True when there were any. */
+  breatheAgain(state: WorldState): boolean {
+    const before = readTimedPenalties(state.character?.timed_penalties);
+    const left = withoutVacuum(before);
+    if (!state.character || left.length === before.length) return false;
+    if (left.length > 0) state.character.timed_penalties = left;
+    else delete state.character.timed_penalties;
+    return true;
+  }
+
+  /** One hit of the current: body armor soaks and ablates as it does for a shot (p.181), but it is no Attack. */
+  private electrocute(campaignId: string, state: WorldState, target: CombatantView, { count, sides }: { count: number; sides: number }, rng?: RngFn): NonNullable<HazardResult['hit']> {
+    const { rolls } = aside(`hazard/electrocution/${target.id}`, () => rollDice(count, sides, rng));
+    const { damage, hp_after, stabilization_lost } = this.land(campaignId, state, target, { kind: 'attack', damage: { rolls, sides }, location: 'body', attackKind: 'ranged', hazard: true }, rng);
+    return { damage: damage!, hp_after, ...(stabilization_lost ? { stabilization_lost } : {}) };
+  }
+
+  /**
+   * The end of a Turn: the current hits again, and space takes from the STATs of whoever has no breath left. `newRound`: the Round
+   * counts one more than in the Turn that ended. A gap in what is known is no refusal here: the Turns go on. Changes `state`; a line for each.
+   */
+  endOfTurnHazards(campaignId: string, state: WorldState, { ended, newRound }: { ended: string | null; newRound: boolean }, rng?: RngFn): string[] {
+    const lines: string[] = [];
+    const now = () => this.encounters.getActive(campaignId)?.combatants.find((o) => o.id === ended);
+    const c = now();
+    if (!c || c.defeated || (c.kind === 'player' ? !state.character : c.hp === null)) return lines;
+    const name = c.name.slice(0, 60);
+    const { electric, breath } = this.encounters.hazardsOf(campaignId, c.id);
+    if (electric?.skip) this.encounters.setHazard(campaignId, c.id, { electric: { count: electric.count, sides: electric.sides } });
+    else if (electric) lines.push(`${name} is still electrocuted: ${leftText(this.electrocute(campaignId, state, c, electric, rng))}`);
+    const round = (this.encounters.getActive(campaignId)?.round ?? 1) - (newRound ? 1 : 0);
+    const int = this.intOf(state, c);
+    if (!breath?.vacuum || round <= breath.until || int === null || now()?.defeated) return lines;
+    const { count, sides } = breath.vacuum;
+    const loss = aside(`hazard/vacuum/${c.id}`, () => rollDice(count, sides, rng)).total;
+    let lowered: readonly TimedPenalty[];
+    if (c.kind === 'player') lowered = state.character!.timed_penalties = withVacuum(state.character!.timed_penalties, loss);
+    else lowered = this.encounters.loseToVacuum(campaignId, c.id, loss);
+    lines.push(`${name} is in the vacuum: ${VACUUM_STATS.join(', ')} -${loss} (${diceText(breath.vacuum)})`);
+    if (!vacuumKills(int, lowered)) return lines;
+    if (c.kind === 'player') this.rollDeathSave(campaignId, state, { forceFail: 'vacuum' });
+    else this.encounters.die(campaignId, c.id);
+    lines.push(`${name} is dead: INT is at 0`);
+    return lines;
+  }
+
+  /** The beginning of a Turn, before the Death Save it may bring: whoever has no breath left drowns, BODY straight to HP. */
+  drown(campaignId: string, state: WorldState, reached: string | null): string[] {
+    const c = this.encounters.getActive(campaignId)?.combatants.find((o) => o.id === reached);
+    if (!c?.breath || c.breath.rounds_left > 0 || c.defeated || (c.kind === 'player' ? !state.character : c.hp === null)) return [];
+    const body = c.kind === 'player' ? this.playerBody(campaignId, state) : c.stats.BODY ?? null;
+    if (body === null) return [];
+    const hit = this.land(campaignId, state, c, { kind: 'direct', damage: { amount: body } });
+    return [`${c.name.slice(0, 60)} has no air: ${body} straight to HP (${leftText(hit)})`];
   }
 
   /**

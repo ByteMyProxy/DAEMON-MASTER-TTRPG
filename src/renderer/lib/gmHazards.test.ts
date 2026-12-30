@@ -1,0 +1,53 @@
+// #537: what a GM message says about hazards. Invented names.
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/lib/api';
+import { applyGmHazards, hasGmHazard, hazardLabel } from '@/lib/gmHazards';
+import { GM_COMBAT_ERRORS } from '@/lib/gmCombat';
+import { activeHazards, HAZARD_CHOICES, hazardResultText } from '@/lib/hazards';
+import { HAZARD_ERRORS as E, readHazardRequest } from '@shared/combat/hazards';
+import type { StateMutation } from '@shared/types/chat';
+import type { HazardResult } from '@shared/types/combat';
+
+const block = (...state_mutations: StateMutation[]) => ({ state_mutations });
+const m = (field: string, value: unknown) => ({ field, value }) as StateMutation;
+const V = '[EXAMPLE] V';
+
+describe('GM hazards (#537)', () => {
+  it('go to the server as they are meant, and the card says what they did', async () => {
+    const post = vi.fn(async (_url: string, body: unknown) => ({ combatant_id: 'x', name: V, hazard: (body as { hazard: string }).hazard }));
+    const out = await applyGmHazards('camp', block(m('hazard.fire.mild', V), m('hazard.drowning.now', V), m('hazard.end.radiation', V)), post);
+    expect(post.mock.calls).toEqual([
+      ['/api/game/hazard', { campaign_id: 'camp', name: V, hazard: 'fire', level: 'mild' }],
+      ['/api/game/hazard', { campaign_id: 'camp', name: V, hazard: 'drowning', out_of_breath: true }],
+      ['/api/game/hazard/end', { campaign_id: 'camp', name: V, hazard: 'radiation' }],
+    ]);
+    expect(out).toEqual([`${V} is on fire`, `${V} has no air`, `${V}: out of the hot zone`].map((text) => ({ kind: 'applied', text })));
+  });
+
+  it('anything else is refused without a request, and only three are taken', async () => {
+    const post = vi.fn();
+    const bad = [m('hazard.lava', V), m('hazard.fire.mild', 5), m('hazard.fire.mild.more', V), m('hazard.vacuum', V)];
+    expect(await applyGmHazards('camp', block(...bad), post)).toEqual([E.INVALID, E.INVALID, E.INVALID, E.TOO_MANY].map((text) => ({ kind: 'refused', text })));
+    expect(post).not.toHaveBeenCalled();
+    expect([hazardLabel(bad[0]), hazardLabel(bad[1])]).toEqual([V, '?']);
+    expect([hasGmHazard(block(m('combat.hp', 1))), hasGmHazard({})]).toEqual([false, false]);
+  });
+
+  it('shows only the texts it knows, and stops at the rate limit', async () => {
+    const post = vi.fn().mockRejectedValueOnce(new ApiError(409, E.WHO)).mockRejectedValueOnce(new ApiError(500, 'secret')).mockRejectedValueOnce(new ApiError(429, 'slow'));
+    const fire = m('hazard.fire.mild', V);
+    expect((await applyGmHazards('camp', block(fire, fire, fire), post)).map((o) => o.text)).toEqual([E.WHO, E.FAILED, GM_COMBAT_ERRORS.RATE_LIMITED]);
+  });
+});
+
+describe('the window (#537)', () => {
+  it('every choice is a request the server takes', () => {
+    for (const { body } of HAZARD_CHOICES) expect(readHazardRequest({ campaign_id: 'c', combatant_id: 'x', ...body }, () => true)).not.toBeNull();
+  });
+  it('says what a hit of the current did, and how much breath is left', () => {
+    const hit = { damage: { raw_damage: 16, penetrating_damage: 12 }, hp_after: 8, stabilization_lost: true };
+    expect(hazardResultText({ combatant_id: 'x', name: V, hazard: 'electrocution', hit } as unknown as HazardResult, false)).toMatch(/is electrocuted: 16 damage, 12 through armor, HP 8, /);
+    expect(activeHazards({ breath: { rounds_left: 9, vacuum: null } })).toEqual([{ hazard: 'drowning', text: 'Under water: 9 Rounds of breath left', end: 'Has air again' }]);
+    expect(activeHazards({})).toEqual([]);
+  });
+});

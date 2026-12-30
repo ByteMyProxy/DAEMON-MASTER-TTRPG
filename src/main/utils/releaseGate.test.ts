@@ -14,7 +14,7 @@ import {
   dumpAllowed, evaluateRun, guardMessage, otherBookIds, parseAllowlist, parseManifest, parseTargets, probeSettings, staleRegressions,
   validateCorrectionsDump, type EvaluateInput, type TableColumn,
 } from '../../../scripts/release-gate.js';
-import { SYN_ECONOMY, SYN_ITEM_REPAIR, SYN_MEDICAL, SYN_NET_ARCHITECTURE, SYN_RANGE_TABLE, SYN_SPECIAL_MOVES, SYN_ROLE_TEMPLATES } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_ECONOMY, SYN_HAZARDS, SYN_ITEM_REPAIR, SYN_MEDICAL, SYN_NET_ARCHITECTURE, SYN_RANGE_TABLE, SYN_SPECIAL_MOVES, SYN_ROLE_TEMPLATES } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 const repoFile = (rel: string): string => fileURLToPath(new URL(`../../../${rel}`, import.meta.url));
 const readJson = (rel: string): unknown => JSON.parse(fs.readFileSync(repoFile(rel), 'utf-8'));
@@ -30,6 +30,7 @@ function goodRow(cat: CatalogCategory): Record<string, unknown> {
   if (cat === 'range-table') return { ...SYN_RANGE_TABLE[0] }; // #519: no template file
   if (cat === 'special-moves') return { ...SYN_SPECIAL_MOVES[0] }; // #527: likewise
   if (cat === 'economy') return { ...SYN_ECONOMY[0] }; // #616: likewise
+  if (cat === 'hazards') return { ...SYN_HAZARDS[0] }; // #537: likewise
   if (cat === 'lifepath') {
     return { table: 'cultural_origins', table_label: 'Cultural Origins', die: 10, roll_min: 1, roll_max: 1, result: 'North American' };
   }
@@ -77,7 +78,7 @@ describe('release gate: tracked inputs', () => {
   it('targets.json parses to the owner baseline counts', () => {
     expect(parseTargets(readJson('scripts/release-gate/targets.json'))).toEqual({
       weapons: 29, armor: 9, cyberware: 96, gear: 56, fashion: 90, programs: 39, vehicles: 14, skills: 66,
-      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522, 'situational-modifiers': 10, 'role-templates': 20, 'net-architecture': 74, 'item-repair': 8, 'medical-services': 12, 'range-table': 10, 'special-moves': 6, economy: 85,
+      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522, 'situational-modifiers': 10, 'role-templates': 20, 'net-architecture': 74, 'item-repair': 8, 'medical-services': 12, 'range-table': 10, 'special-moves': 6, economy: 85, hazards: 15,
     });
   });
 

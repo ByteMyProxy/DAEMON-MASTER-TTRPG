@@ -48,6 +48,7 @@ import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { GM_DAYS_MAX } from '@shared/rules/calendar';
 import { applyGmReputation, awardLabel, isAward, isGmReputation } from '@/lib/gmReputation';
 import { applyGmFacedowns, facedownLabel, isGmFacedown } from '@/lib/gmFacedown';
+import { applyGmHazards, hazardLabel, isGmHazard } from '@/lib/gmHazards';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
@@ -139,7 +140,7 @@ function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: 
           <span className="text-text-muted">Mutations: </span>
           {block.state_mutations.map((m, i) => (
             <span key={i} className="block text-xs pl-2">
-              {m.field}: {isGrant(m) ? grantLabel(m) : isAward(m) ? awardLabel(m) : isGmFacedown(m) ? facedownLabel(m) : m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
+              {m.field}: {isGrant(m) ? grantLabel(m) : isAward(m) ? awardLabel(m) : isGmFacedown(m) ? facedownLabel(m) : isGmHazard(m) ? hazardLabel(m) : m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
             </span>
           ))}
         </div>
@@ -843,6 +844,11 @@ export function ChatPanel() {
       },
       changeFacedowns: async (campaignId, block) => {
         const out = await applyGmFacedowns(campaignId, block, (path, body) => apiClient.post(path, body));
+        void useCombatStore.getState().refreshFight(campaignId);
+        return out;
+      },
+      changeHazards: async (campaignId, block) => {
+        const out = await applyGmHazards(campaignId, block, (path, body) => apiClient.post(path, body));
         void useCombatStore.getState().refreshFight(campaignId);
         return out;
       },

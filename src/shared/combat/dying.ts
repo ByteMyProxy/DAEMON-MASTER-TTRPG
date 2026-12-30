@@ -2,7 +2,7 @@
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { readLiving } from '../rules/living.js';
 
-export const DEATH_CAUSES = ['death_save', 'silent_kill'] as const;
+export const DEATH_CAUSES = ['death_save', 'silent_kill', 'vacuum'] as const;
 export type DeathCause = (typeof DEATH_CAUSES)[number];
 
 /** Server-owned, on the world-state character: when they died and of what. A death of hunger is in the character's `living` (#618). */
@@ -16,7 +16,7 @@ export const UNCONSCIOUS_MINUTES = 1;
 export const DYING_ERRORS = {
   DEAD: 'The character is dead',
   THEY_ARE_DEAD: 'This combatant is dead',
-  FINAL: 'The character is dead: only undoing the Turn or restoring a snapshot takes that back',
+  FINAL: 'The character is dead: only undoing the Turn it happened in or restoring a snapshot takes that back',
   DUE: 'A Death Save comes first: it is rolled at the start of the Turn',
   NOT_NOW: 'In a fight a Death Save is rolled once, at the start of the own Turn',
   HP: 'Death save requires 0 HP',
@@ -34,5 +34,5 @@ export function deathOf(character: unknown): DeathCause | 'hunger' | null {
 }
 
 export const DEATH_TEXT: Record<DeathCause | 'hunger', string> = {
-  death_save: 'A Death Save failed.', silent_kill: 'Killed at once by a silent weapon.', hunger: 'Starved to death.',
+  death_save: 'A Death Save failed.', silent_kill: 'Killed at once by a silent weapon.', hunger: 'Starved to death.', vacuum: 'Killed by the vacuum of space.',
 };

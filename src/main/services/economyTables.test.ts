@@ -305,11 +305,11 @@ describe('economy extraction', () => {
 
   it('UPGRADE_VERSION 23 re-extracts only this category, for a Core file without its entry', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(23);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, upgrade_version: 22 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, hazards: {}, upgrade_version: 22 };
     expect(upgradeCategories({ extraction_metadata: meta }, 23, 'cyberpunk-red')).toEqual(['economy']);
     expect(upgradeCategories({ extraction_metadata: meta }, 23, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, economy: {} } }, 23, 'cyberpunk-red')).toEqual([]);
-    const entry = { ...meta, economy: {}, upgrade_version: 23 };
+    const entry = { ...meta, economy: {}, hazards: {}, upgrade_version: 23 };
     expect(upgradeCategories({ economy: SYN_ECONOMY.slice(0, 11), extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual(['economy']); // #617
     expect(upgradeCategories({ economy: SYN_ECONOMY, extraction_metadata: entry }, 24, 'cyberpunk-red')).toEqual([]);
     for (const kind of ['operator', 'market-stock', 'job-pay', 'hustle', 'service']) { // #619, #620, #622, #623

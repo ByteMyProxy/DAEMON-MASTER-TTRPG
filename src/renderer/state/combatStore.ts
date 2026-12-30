@@ -3,6 +3,7 @@ import { luckChanged, withLuck } from '@/lib/luckPool';
 import { create } from 'zustand';
 import { ApiError, apiClient } from '@/lib/api';
 import type {
+  HazardResult,
   AreaAttackResult, SuppressionResult, CombatStatus, CombatResult, CombatantView, EncounterView, HealResult, RepairResult, DeathSaveResult,
   TreatInjuryResult, RestResult, StabilizeResult, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
@@ -10,6 +11,7 @@ import { conditionLine } from '@/lib/grapple';
 import { turnKey } from '@/lib/enemyTurn';
 import { KEY as LOG_KEY, LOG_MAX, readLog, resultTag, writeLog, type LogLine } from '@/lib/combatLog';
 import { initiativeRef } from '@shared/combat/rules';
+import { isVacuumLoss, type HazardName } from '@shared/combat/hazards';
 import { timedPenaltyLines } from '@shared/combat/timedPenalties';
 import { TURN_ERRORS } from '@shared/combat/combatants';
 import { ENEMY_TURN_ERRORS } from '@shared/combat/enemyTurn';
@@ -134,14 +136,14 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     isActive: c.id === view.active_combatant_id,
     refMissing: c.defense_spot == null && c.initiative === null && initiativeRef(c.stats) === null,
     defense: c.defense_spot != null,
-    lowered: timedPenaltyLines(c.timed_penalties ?? []),
+    lowered: timedPenaltyLines((c.timed_penalties ?? []).filter((p) => !isVacuumLoss(p))),
     mustTakeCover: c.must_take_cover === true && !c.defeated,
     shield: c.shield ?? null,
     condition: c.dead ? 'Dead' : c.defeated ? '' : conditionLine(c, (id) => byId.get(id)?.name ?? '?'),
     prone: c.prone === true,
     unconscious: c.unconscious === true,
     dead: c.dead === true,
-    burning: typeof c.burning === 'number' && !c.defeated,
+    burning: typeof c.burning === 'number' && c.hot_zone == null && !c.defeated,
   });
   const out: QueueRow[] = [];
   const seen = new Set<string>();
@@ -219,6 +221,8 @@ interface CombatState {
   setCondition: (campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean }) => Promise<void>;
   /** #773: the fire on oneself is out, an Action (the player's Meat Action). Rejects on a refusal. */
   putOut: (campaignId: string, id: string) => Promise<void>;
+  /** #537: a hazard begins or ends for a combatant, on the table's word. */
+  changeHazard: (campaignId: string, id: string, hazard: { hazard: HazardName; level?: string; out_of_breath?: true }, end?: boolean) => Promise<HazardResult>;
   /**
    * #655: a GM-entered hit on an NPC through the server's hit function (SP, ablation, injuries), then a re-read of the
    * encounter (skipped when another campaign became active meanwhile). Rejects on a refusal (the caller shows it).
@@ -472,6 +476,14 @@ export const useCombatStore = create<CombatState>((set, get) => {
   putOut: async (campaignId, id) => {
     try {
       await apiClient.post(`${combatantPath(campaignId, id)}/put-out`);
+    } finally {
+      await get().refreshFight(campaignId);
+    }
+  },
+
+  changeHazard: async (campaignId, id, hazard, end = false) => {
+    try {
+      return await apiClient.post<HazardResult>(end ? '/api/game/hazard/end' : '/api/game/hazard', { campaign_id: campaignId, combatant_id: id, ...hazard });
     } finally {
       await get().refreshFight(campaignId);
     }

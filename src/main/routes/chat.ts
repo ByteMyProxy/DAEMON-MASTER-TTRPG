@@ -106,6 +106,11 @@ function turnSummary(
     const dead = view.combatants.filter((c) => c.dead).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     // #773: who burns, and what it costs them each Turn
     const burning = view.combatants.filter((c) => c.burning !== null && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), hp_each_turn: c.burning }));
+    // #537: the other hazards, by the names the GM ends them with
+    const hazards = view.combatants.filter((c) => !c.defeated && (c.hot_zone !== null || c.breath || c.electric)).slice(0, COMBAT_QUEUE_MAX).map((c) => ({
+      name: combatName(c.name), ...(c.hot_zone === null ? {} : { radiation: { hp_each_turn: c.hot_zone } }), ...(c.electric ? { electrocution: { damage_each_turn: c.electric } } : {}),
+      ...(c.breath ? { [c.breath.vacuum ? 'vacuum' : 'drowning']: c.breath.rounds_left > 0 ? { rounds_of_breath_left: c.breath.rounds_left } : { out_of_breath: true } } : {}),
+    }));
     const grapples = view.combatants.flatMap((c) => (c.grapple?.role === 'attacker' ? [{
       attacker: combatName(c.name), defender: combatName(byId.get(c.grapple.other)?.name ?? ''), ...(c.grapple.human_shield ? { human_shield: true as const } : {}),
     }] : []));
@@ -125,6 +130,7 @@ function turnSummary(
       ...(shielded.length > 0 ? { behind_shield: shielded } : {}),
       ...(grapples.length > 0 ? { grapples } : {}),
       ...(burning.length > 0 ? { on_fire: burning } : {}),
+      ...(hazards.length > 0 ? { hazards } : {}),
       ...(prone.length > 0 ? { prone } : {}),
       ...(out.length > 0 ? { unconscious: out } : {}),
       ...(dead.length > 0 ? { dead } : {}), // #531

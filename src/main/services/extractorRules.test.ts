@@ -55,7 +55,7 @@ describe('category sets', () => {
     expect([...COSTED_CATEGORIES].sort()).toEqual(
       ['ammunition', 'armor', 'cyberware', 'fashion', 'gear', 'programs', 'vehicles', 'weapon-attachments', 'weapons'],
     );
-    expect([...EVIDENCE_CATEGORIES].sort()).toEqual(['critical-injuries', 'economy', 'item-repair', 'lifepath', 'medical-services', 'net-architecture', 'range-table', 'role-templates', 'situational-modifiers', 'skills', 'special-moves']);
+    expect([...EVIDENCE_CATEGORIES].sort()).toEqual(['critical-injuries', 'economy', 'hazards', 'item-repair', 'lifepath', 'medical-services', 'net-architecture', 'range-table', 'role-templates', 'situational-modifiers', 'skills', 'special-moves']);
   });
 });
 
