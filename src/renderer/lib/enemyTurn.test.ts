@@ -102,7 +102,7 @@ describe('what came of it', () => {
     expect([said({}), said({}, 'none', 'Rook'), said(miss), said(miss, 'dodge'), said(miss, 'dodge', 'Rook')]).toEqual(['You lose 4 HP', 'Rook loses 4 HP', 'Missed you', 'You dodge it', 'Rook dodges it']);
     expect(said({ hp_after: 30, damage: { kind: 'attack', location: 'body', raw_damage: 5, armor_sp: 11, penetrating_damage: 0 } })).toBe('The armor held');
     expect(said({ hp_before: 0, hp_after: 0 })).toBe('You are hit');
-    expect([said({ shield: { destroyed: false } }), said({ shield: { destroyed: true } })]).toEqual(['The shield took it', 'The shield is destroyed']);
+    expect([said({ shield: { name: '[EXAMPLE] Buckler', destroyed: false } }), said({ shield: { name: '[EXAMPLE] Chill Vat', destroyed: true } })]).toEqual(['[EXAMPLE] Buckler took it', '[EXAMPLE] Chill Vat is destroyed']);
   });
 
   it('logs each roll once, mechanics only', () => {

@@ -1822,6 +1822,7 @@ export class CombatService {
     const visit = afterCare(state.hospital, `Trauma Team (${TIER_TEXT[tier]})`, 0);
     if (typeof visit === 'string') throw new ConflictError(visit);
     state.hospital = { ...visit, covered: tier };
+    delete state.character.exposed; // #538: a hospital is no place out in the weather
     if (stasis) {
       this.setStasis(campaignId, state, null, null);
       if (wound !== 'full') this.markStabilized(campaignId, state, wound === 'mortal'); // what the ambulance did not have to roll for, the hospital does

@@ -234,6 +234,16 @@ describe('with them', () => {
     expect([c.stasis, c.stabilized, c.hp!.current, c.unconscious]).toEqual([undefined, true, 1, undefined]);
   });
 
+  it('nobody is out in the weather any more: the hours after it hurt nobody and keep the coverage (#538)', async () => {
+    const s = await scene({ over: { stabilized: true, exposed: { count: 1, sides: 6, hours: 16 } } });
+    await s.arrive();
+    ok(await s.leave());
+    const { hp } = (await world(s.id)).character!;
+    ok(await post('/api/game/pass-time', { campaign_id: s.id, hours: 8 }));
+    const w = await world(s.id);
+    expect([w.character!.exposed, w.character!.hp, w.character!.stabilized, w.hospital!.covered]).toEqual([undefined, hp, true, 'silver']);
+  });
+
   it('needs a medic on their feet, and a client nobody holds, who is not dead', async () => {
     const s = await scene({ over: { stabilized: true } });
     await s.arrive();

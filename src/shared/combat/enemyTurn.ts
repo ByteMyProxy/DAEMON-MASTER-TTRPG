@@ -293,7 +293,7 @@ function shotFacts({ reaction, result: r }: EnemyShot, intent: EnemyIntent, targ
   const tried = reaction === 'dodge' ? `, ${target} tried to dodge` : reaction === 'shield' ? `, ${target} held something in the way` : '';
   const out: string[] = [];
   if (!r.attack.hit) out.push(reaction === 'dodge' ? 'it missed: they got out of the way' : 'it missed');
-  else if (r.shield) out.push(`it hit the shield${r.shield.destroyed ? ', which is destroyed' : ''}, nobody was hurt`);
+  else if (r.shield) out.push(`it hit what was in the way (${plainLine(r.shield.name, 100)})${r.shield.destroyed ? ', which is destroyed' : ''}, nobody was hurt`);
   else if (r.human_shield) out.push('it hit the person held in the way');
   else if (r.damage && r.damage.penetrating_damage + (r.damage.bonus_damage ?? 0) > 0) out.push(`it hit and hurt: ${r.hp_before} HP to ${r.hp_after} HP`);
   else out.push('it hit, and the armor stopped it');
