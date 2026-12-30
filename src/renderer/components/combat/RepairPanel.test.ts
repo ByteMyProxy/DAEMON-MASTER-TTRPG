@@ -21,6 +21,7 @@ import { REPAIR_ERRORS } from '@shared/data/itemRepair';
 import type { RepairView } from '@shared/data/itemRepair';
 import type { CombatStatus } from '@shared/types/combat';
 import { useCombatStore } from '@/state/combatStore';
+import { useNpcStore } from '@/state/npcStore';
 import { RepairPanel } from './RepairPanel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -75,6 +76,28 @@ describe('RepairPanel', () => {
     expect(setLastResult).toHaveBeenCalledTimes(1);
     expect(fetchStatus).toHaveBeenCalledWith(A);
     expect(container.querySelector<HTMLInputElement>('[aria-label="Luck to spend on this roll"]')!.value).toBe('0');
+  });
+
+  it('an NPC repairs it: no Luck, and only what nobody entered is asked for', async () => {
+    (window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView ??= () => {};
+    const npc = (id: string, name: string, more: object) => ({ id, campaign_id: A, name, role: null, role_ability_rank: null, stats: {}, skills: {}, ...more });
+    useNpcStore.setState({ npcs: [npc('n1', '[EXAMPLE] Bo', { stats: { TECH: 5 } }), npc('n2', '[EXAMPLE] Fix', { role: 'Tech', stats: { TECH: 7 }, skills: { 'Basic Tech': 6 } })] as never, isLoading: false });
+    try {
+      api.post.mockResolvedValue({ ...ANSWER, job: { hours: 26, by: 'other', helper: { id: 'n1', name: '[EXAMPLE] Bo' } } });
+      await panel([vest(), vest({ inventory_id: 'x', job: { hours: 5, by: 'other', helper: { id: 'n2', name: '[EXAMPLE] Fix' } } })]);
+      expect(container.textContent).toContain('5 hours of work left, by [EXAMPLE] Fix');
+      const key = (el: Element) => act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+      await key(container.querySelector('[aria-label="Who helps"]')!);
+      const options = [...document.querySelectorAll('[role="option"]')];
+      expect(options.map((o) => o.textContent!.split(',')[0])).toEqual(['Yourself', '[EXAMPLE] Fix', '[EXAMPLE] Bo']); // Techs first
+      await key(options[2]);
+      expect(button('Roll the repair check')!.disabled).toBe(true);
+      expect(container.querySelector('[aria-label="Luck to spend on this roll"]')).toBeNull();
+      await type('Their Basic Tech level', '4');
+      await click('Roll the repair check');
+      expect(api.post).toHaveBeenCalledWith('/api/game/repair', { campaign_id: A, inventory_id: 'vest', skill: 'Basic Tech', treater_id: 'n1', skill_level: 4 });
+      expect([...container.querySelectorAll('[role="status"]')].at(-1)!.textContent).toContain('[EXAMPLE] Vest: [EXAMPLE] Bo, Basic Tech 14');
+    } finally { useNpcStore.setState({ npcs: [] }); }
   });
 
   it('a refusal is shown and the status read again', async () => {

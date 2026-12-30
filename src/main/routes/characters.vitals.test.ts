@@ -231,7 +231,7 @@ describe('BODY implants after creation', () => {
     expect(stored(id)).toMatchObject({ hp: { current: 45, max: 45 }, death_save: 8, stats: { BODY: 6 } });
     await act(id, mesh, 'destroy');
     expect(stored(id)).toMatchObject({ hp: { current: 45, max: 45 }, death_save: 6 });
-    inventoryService.startRepair(id, mesh, 'self', () => ({ success: true }));
+    inventoryService.startRepair(id, mesh, null, () => ({ success: true }));
     inventoryService.passRepairHours(id, 10_000, 10_000);
     expect(stored(id)).toMatchObject({ hp: { max: 45 }, death_save: 8 });
     await act(id, mesh, 'uninstall');

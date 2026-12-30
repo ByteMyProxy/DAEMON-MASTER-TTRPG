@@ -236,7 +236,7 @@ describe('markCyberwareDestroyed (#293)', () => {
 
 /** #495: a repair whose check succeeds, with all its hours passed. */
 function repaired(c: string, id: string): void {
-  svc.startRepair(c, id, 'self', () => ({ success: true }));
+  svc.startRepair(c, id, null, () => ({ success: true }));
   svc.passRepairHours(c, 10_000, 10_000);
 }
 
@@ -244,7 +244,7 @@ describe('repairing cyberware (#293, #495)', () => {
   it('clears the flag only when the hours are over', () => {
     const c = insertCharacter();
     const eye = insertRow(c, { row: CYBEREYE, equipped: 1, slot: 'left', extra: { destroyed: true } });
-    const { rule } = svc.startRepair(c, eye, 'self', () => ({ success: true }));
+    const { rule } = svc.startRepair(c, eye, null, () => ({ success: true }));
     svc.passRepairHours(c, rule.hours - 1, 0);
     expect(dataOf(eye)).toMatchObject({ destroyed: true, repair_job: { hours: 1, by: 'self' } });
     svc.passRepairHours(c, 1, 0);
@@ -256,7 +256,7 @@ describe('repairing cyberware (#293, #495)', () => {
     const c = insertCharacter();
     const eye = insertRow(c, { row: CYBEREYE, equipped: 1, slot: 'left' });
     const check = vi.fn(() => ({ success: true }));
-    expect(() => svc.startRepair(c, eye, 'self', check)).toThrow(REPAIR_ERRORS.NOT_DAMAGED);
+    expect(() => svc.startRepair(c, eye, null, check)).toThrow(REPAIR_ERRORS.NOT_DAMAGED);
     expect(check).not.toHaveBeenCalled();
   });
 

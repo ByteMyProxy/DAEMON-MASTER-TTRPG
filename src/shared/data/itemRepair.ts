@@ -7,6 +7,7 @@
  * by the server only). Hours pass only when the player says so or rests.
  */
 import type { ItemRepairRow } from '../types/gamedata.js';
+import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { validCost } from './catalogGuards.js';
 import { MEDICAL_GRADE_COST, isMedicalGradeRow } from './cyberwareCondition.js';
@@ -30,11 +31,15 @@ export interface RepairRule {
   source?: string;
 }
 
+export interface RepairHelper { id: string; name: string }
+
 export interface RepairJob {
   /** Hours left. */
   hours: number;
   /** Whose time it takes: the character works on one item at a time. */
   by: 'self' | 'other';
+  /** #536: the NPC who does it; absent for the character, and on jobs from before. */
+  helper?: RepairHelper;
   /** The check failed: when the hours are over the item is still damaged. */
   failed?: true;
 }
@@ -60,8 +65,10 @@ export const REPAIR_ERRORS = Object.freeze({
   NOT_DAMAGED: 'This item is not damaged',
   UNDER_WAY: 'This item is already being repaired',
   BUSY: 'The character is already repairing something',
+  HELPER_BUSY: 'They are already repairing something',
+  REPAIRS_ITSELF: 'Cyberware armor repairs itself with every day of rest, while it is installed and working',
   WRONG_SKILL: 'This item is repaired with another skill',
-  HELPER: 'actor_tech (1-20) and skill_level (0-10) go together',
+  HELPER: 'Choose who repairs it: an NPC of the campaign (treater_id), whose TECH (1-20) and level (0-10) count',
   HELPER_LUCK: 'Luck goes only into the character\'s own repair',
   NO_JOB: 'This item is not being repaired',
   FAILED: 'The check failed: its hours have to pass before a new try',
@@ -83,7 +90,10 @@ export function readRepairJob(itemData: unknown): RepairJob | null {
   const by = ownValue(job, 'by');
   if (typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > REPAIR_HOURS_MAX) return null;
   if (by !== 'self' && by !== 'other') return null;
-  return { hours, by, ...(ownValue(job, 'failed') === true ? { failed: true as const } : {}) };
+  const who = asObject(ownValue(job, 'helper'));
+  const [id, name] = [ownValue(who, 'id'), ownValue(who, 'name')];
+  const known = by === 'other' && typeof id === 'string' && id.length <= 100 && typeof name === 'string';
+  return { hours, by, ...(known ? { helper: { id, name: capCodePoints(stripInvisible(name), 60) } } : {}), ...(ownValue(job, 'failed') === true ? { failed: true as const } : {}) };
 }
 
 /** The price that sets the repair: medical-grade cyberware 50eb, else the catalog's, the stored one, what was paid. */
@@ -106,8 +116,9 @@ export function repairRule(cost: number | null, table: readonly ItemRepairRow[])
 }
 
 /** The job a check starts: the whole time, or half of it when the check failed. */
-export function repairJob(rule: RepairRule, by: RepairJob['by'], success: boolean): RepairJob {
-  return success ? { hours: rule.hours, by } : { hours: Math.ceil(rule.hours / 2), by, failed: true };
+export function repairJob(rule: RepairRule, helper: RepairHelper | null, success: boolean): RepairJob {
+  const who = helper ? { by: 'other' as const, helper } : { by: 'self' as const };
+  return success ? { hours: rule.hours, ...who } : { hours: Math.ceil(rule.hours / 2), ...who, failed: true };
 }
 
 /** Hours in words: `5 hours`, `1 day`, `2 weeks`, `9 days 4 hours`. */

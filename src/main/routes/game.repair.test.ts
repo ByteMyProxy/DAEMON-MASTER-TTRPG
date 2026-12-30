@@ -8,7 +8,9 @@ import { randomUUID } from 'crypto';
 import { app, db, campaignManager, combatService, gameDataService, inventoryService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_SHIELD, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { AID_ERRORS } from '../../shared/combat/rules.js';
 import { REPAIR_ERRORS } from '../../shared/data/itemRepair.js';
 import type { RepairView } from '../../shared/data/itemRepair.js';
 import { DECK_ERRORS } from '../../shared/netrunning/deck.js';
@@ -75,12 +77,12 @@ describe('POST /repair', () => {
     expect(c.data(vest)).not.toHaveProperty('repair_job');
   });
 
-  it('a shield (Basic Tech) and cyberware, destroyed or with worn armor (Cybertech)', async () => {
+  it('a shield (Basic Tech) and destroyed cyberware, cyberware armor too (Cybertech)', async () => {
     const c = await played();
     const rows: [string, string, string][] = [
       [c.own('armor', SYN_SHIELD, { current_hp: 0 }, 1, 'shield', 110), 'Basic Tech', 'HP 0/10'],
       [c.own('cyberware', EYE, { destroyed: true }, 1, 'left'), 'Cybertech', 'destroyed'],
-      [c.own('cyberware', SKIN, { current_sp: 2 }), 'Cybertech', 'SP 2/7'],
+      [c.own('cyberware', SKIN, { current_sp: 2, destroyed: true }), 'Cybertech', 'destroyed'],
     ];
     for (const [item, skill, state] of rows) {
       expect((await c.list()).find((r) => r.inventory_id === item)).toMatchObject({ skill, state });
@@ -122,7 +124,7 @@ describe('POST /repair', () => {
     expect(failed(await c.repair(vest))).toEqual([409, REPAIR_ERRORS.UNDER_WAY]);
     const eye = c.own('cyberware', EYE, { destroyed: true }, 1, 'left');
     expect(failed(await c.repair(eye))).toEqual([409, REPAIR_ERRORS.BUSY]);
-    expect((await c.repair(eye, { ...SURE, actor_tech: 6, skill_level: 4 })).status).toBe(200); // somebody else can work meanwhile
+    expect((await c.repair(eye, { ...SURE, treater_id: helperNpc(db, c.id), actor_tech: 6, skill_level: 4 })).status).toBe(200); // somebody else can work meanwhile
     expect((await c.pass(8)).body.repairs).toHaveLength(2);
   });
 
@@ -162,19 +164,50 @@ describe('who repairs', () => {
     expect(c.world().character.current_luck).toBe(3);
     expect(failed(await c.repair(vest, { luck_spent: 1 }))).toEqual([409, REPAIR_ERRORS.UNDER_WAY]);
     expect(c.stored().current_luck).toBe(3); // a refused one costs nothing
-    const theirs = await c.repair(c.vest(), { actor_tech: 7, skill_level: 5 });
-    expect(theirs.body).toMatchObject({ job: { by: 'other' }, check: { stat: 7, skill: 5, modifier: 0 } });
+    const id = helperNpc(db, c.id, { name: '[EXAMPLE] Fix', role: 'Tech', stats: { TECH: 7 }, skills: { 'Basic Tech': 5 } });
+    const theirs = await c.repair(c.vest(), { treater_id: id, actor_tech: 20, skill_level: 10 }); // what is stored wins
+    expect(theirs.body).toMatchObject({ job: { by: 'other', helper: { id, name: '[EXAMPLE] Fix' } }, check: { stat: 7, skill: 5, modifier: 0 } });
+    expect(combatService.repairsForGM(c.id).map((r) => r.by).sort()).toEqual(['[EXAMPLE] Fix', 'the character']);
   });
 
-  it.each([[{ actor_tech: 5 }], [{ skill_level: 5 }], [{ actor_tech: 0, skill_level: 5 }], [{ actor_tech: 5, skill_level: 11 }], [{ actor_tech: '5', skill_level: 5 }]])('helper numbers %j are refused', async (body) => {
+  it('a helper is an NPC of this campaign, works on one thing at a time, and is asked only for what nobody entered', async () => {
+    const [c, other] = [await played(), await played()];
+    const vest = c.vest();
+    const bare = helperNpc(db, c.id, { stats: { TECH: 5 } });
+    expect((await c.repair(vest, { treater_id: helperNpc(db, other.id), actor_tech: 5 })).status).toBe(404);
+    expect((await c.repair(vest, { treater_id: 'x' })).status).toBe(400);
+    expect(failed(await c.repair(vest, { treater_id: helperNpc(db, c.id) }))).toEqual([400, AID_ERRORS.THEIR_TECH]);
+    expect(c.data(vest)).not.toHaveProperty('repair_job');
+    expect((await c.repair(vest, { ...SURE, treater_id: bare })).body.check).toMatchObject({ stat: 5, skill: 0, modifier: 20 });
+    const second = c.vest();
+    expect(failed(await c.repair(second, { treater_id: bare }))).toEqual([409, REPAIR_ERRORS.HELPER_BUSY]);
+    expect((await c.repair(second, { ...SURE, treater_id: helperNpc(db, c.id), actor_tech: 5 })).status).toBe(200);
+    db.getDatabase().prepare('DELETE FROM npcs WHERE id = ?').run(bare); // the work goes on
+    expect((await c.pass(8)).body.repairs).toHaveLength(2);
+  });
+
+  it('cyberware armor is never repaired by a check: a day of rest brings it back; work from before goes on', async () => {
     const c = await played();
-    expect(failed(await c.repair(c.vest(), body))).toEqual([400, REPAIR_ERRORS.HELPER]);
+    const skin = c.own('cyberware', SKIN, { current_sp: 5 });
+    const loose = c.own('cyberware', SKIN, { current_sp: 2 }, 0);
+    for (const item of [skin, loose]) for (const who of [{}, { treater_id: helperNpc(db, c.id), actor_tech: 8 }]) expect(failed(await c.repair(item, { ...SURE, ...who }))).toEqual([409, REPAIR_ERRORS.REPAIRS_ITSELF]);
+    expect((await c.list())[0]).toMatchObject({ rule: null, problem: REPAIR_ERRORS.REPAIRS_ITSELF });
+    expect((await post('/api/game/rest', { campaign_id: c.id, pushed: false })).status).toBe(200);
+    expect([c.data(skin).current_sp, c.data(loose).current_sp]).toEqual([6, 2]);
+    const begun = c.own('cyberware', SKIN, { current_sp: 0, repair_job: { hours: 5, by: 'other' } }, 0);
+    expect((await c.pass(5)).body.repairs).toEqual([{ name: SKIN.name, success: true }]);
+    expect(c.data(begun)).not.toHaveProperty('current_sp');
+  });
+
+  it.each([[{ actor_tech: 5 }], [{ skill_level: 5 }], [{ actor_tech: 5, skill_level: 5 }], [{ who: true, actor_tech: 0 }], [{ who: true, actor_tech: 5, skill_level: 11 }], [{ who: true, actor_tech: '5' }]])('helper numbers %j are refused', async ({ who, ...body }: { who?: boolean; actor_tech?: unknown; skill_level?: unknown }) => {
+    const c = await played();
+    expect(failed(await c.repair(c.vest(), { ...body, ...(who ? { treater_id: helperNpc(db, c.id) } : {}) }))).toEqual([400, REPAIR_ERRORS.HELPER]);
   });
 
   it('no Luck on a helper, and no more than is left', async () => {
     const c = await played();
     const vest = c.vest();
-    expect(failed(await c.repair(vest, { actor_tech: 5, skill_level: 5, luck_spent: 1 }))).toEqual([400, REPAIR_ERRORS.HELPER_LUCK]);
+    expect(failed(await c.repair(vest, { treater_id: helperNpc(db, c.id), actor_tech: 5, luck_spent: 1 }))).toEqual([400, REPAIR_ERRORS.HELPER_LUCK]);
     expect(failed(await c.repair(vest, { luck_spent: 7 }))).toEqual([400, LUCK_ERRORS.TOO_MUCH]);
     expect(c.data(vest)).not.toHaveProperty('repair_job');
   });
@@ -205,28 +238,22 @@ describe('time', () => {
   it('cyberware destroyed during its repair needs a new check; a failed one still owes its hours', async () => {
     const c = await played();
     const destroy = (item: string) => post(`/api/inventory/${c.character}/cyberware/${item}/destroy`, {});
-    const skin = c.own('cyberware', SKIN, { current_sp: 2 });
-    await c.repair(skin);
+    const skin = c.own('cyberware', SKIN, { current_sp: 2, repair_job: { hours: 6, by: 'self' } }); // begun before #536
     expect((await destroy(skin)).status).toBe(200);
     expect(c.data(skin)).not.toHaveProperty('repair_job');
     expect((await c.pass(24)).body.repairs).toEqual([]);
     expect(c.data(skin).destroyed).toBe(true);
-    const mesh = c.own('cyberware', SKIN, { current_sp: 0 });
-    expect((await c.repair(mesh, NEVER)).status).toBe(200);
+    const mesh = c.own('cyberware', SKIN, { current_sp: 0, repair_job: { hours: 3, by: 'self', failed: true } });
     await destroy(mesh);
     expect(c.data(mesh).repair_job.failed).toBe(true);
   });
 
   it('cyberware armor that a rest makes whole keeps no repair open', async () => {
     const c = await played();
-    const skin = c.own('cyberware', SKIN, { current_sp: 6 });
-    const table = vi.spyOn(gameDataService, 'getItemRepair').mockReturnValue([{ name: '[EXAMPLE]', category: 'costly', dv: 10, hours: 100 }, { name: '[EXAMPLE] 2', category: 'premium', dv: 10, hours: 100 }] as never);
-    try {
-      expect((await c.repair(skin)).status).toBe(200);
-      expect((await post('/api/game/rest', { campaign_id: c.id, pushed: false })).status).toBe(200);
-      expect(c.data(skin).current_sp).toBe(7);
-      expect(c.data(skin)).not.toHaveProperty('repair_job');
-    } finally { table.mockRestore(); }
+    const skin = c.own('cyberware', SKIN, { current_sp: 6, repair_job: { hours: 100, by: 'self' } });
+    expect((await post('/api/game/rest', { campaign_id: c.id, pushed: false })).status).toBe(200);
+    expect(c.data(skin).current_sp).toBe(7);
+    expect(c.data(skin)).not.toHaveProperty('repair_job');
   });
 
   it('selling the item ends its repair', async () => {

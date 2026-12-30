@@ -13,6 +13,8 @@ import { AID_ERRORS, HEAL_SKILLS, TREATMENT_KINDS, type HealSkill, type Treatmen
 
 /** Cybertech treats injuries to cyberware that replaced a body part; it stabilizes nobody. */
 export type CareSkill = HealSkill | 'Cybertech';
+/** What a helper can be asked for: care, or the repair of armor (#536). */
+export type HelperSkill = CareSkill | 'Basic Tech';
 export const CARE_SKILLS: readonly CareSkill[] = [...HEAL_SKILLS, 'Cybertech'];
 
 export const CARE_ERRORS = {
@@ -40,13 +42,13 @@ export const isInFight = (npc: { id: string; name: string }, rows: readonly { ki
 export const careName = (name: string): string => capCodePoints(stripInvisible(name).trim(), 60) || 'an NPC';
 
 /** Whether that level makes the Skill usable; Surgery is only learned, never tried at level 0. */
-export const knowsSkill = (skill: CareSkill, level: number | undefined): boolean => skill !== 'Surgery' || (level ?? 0) >= 1;
+export const knowsSkill = (skill: HelperSkill, level: number | undefined): boolean => skill !== 'Surgery' || (level ?? 0) >= 1;
 
 /**
  * The numbers an NPC rolls with, else the fixed text of what is missing. Surgery nobody entered is the GM's word for a Medtech only, at
  * most twice their rank (Medicine is a Role Ability, p.149-150).
  */
-export function treaterNumbers(npc: TreaterRecord, skill: CareSkill, typed: TypedNumbers): { tech: number; level: number } | string {
+export function treaterNumbers(npc: TreaterRecord, skill: HelperSkill, typed: TypedNumbers): { tech: number; level: number } | string {
   const stored = skillLookupFromMap(cleanCombatantSkills(npc.skills))(skill);
   const level = stored ?? typed.level ?? 0;
   const theirWord = stored === undefined && npc.role === 'Medtech' && inRange(typed.level, Math.min(10, 2 * (npc.role_ability_rank ?? 10)));
@@ -56,7 +58,7 @@ export function treaterNumbers(npc: TreaterRecord, skill: CareSkill, typed: Type
 }
 
 /** What has to be asked about this NPC: numbers nobody stored. `never`: they cannot use the Skill at all. */
-export function askTreater(npc: TreaterRecord, skill: CareSkill): { tech: boolean; level: boolean; never: boolean } {
+export function askTreater(npc: TreaterRecord, skill: HelperSkill): { tech: boolean; level: boolean; never: boolean } {
   const stored = skillLookupFromMap(cleanCombatantSkills(npc.skills))(skill);
   const never = !knowsSkill(skill, stored) && (stored !== undefined || npc.role !== 'Medtech');
   return { tech: cleanCombatantStats(npc.stats).TECH === undefined, level: stored === undefined, never };
