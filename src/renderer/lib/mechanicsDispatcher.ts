@@ -13,6 +13,7 @@ import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES, sanitizeGmModifiers, sumModifie
 import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 import type { RollModifier } from '@shared/dice/modifiers';
 import { playerWinsOpposed, readGmOpposed, readOpposedBlock } from '@shared/dice/opposed';
+import { INVOLVES } from '@shared/combat/injuryEffects';
 import { CPR_STATS } from '@shared/combat/combatants';
 import { MAX_SPECIALISED_NAME } from '@shared/rules/improvement';
 
@@ -246,6 +247,9 @@ export function parseRollRequestFence(text: string): RollRequestBlock | null {
     block.modifiers = sanitizeGmModifiers(own('modifiers'));
     const opposed = readGmOpposed(own('opposed'));
     if (opposed !== null) block.opposed = opposed;
+    const said = own('involves');
+    const involves = Array.isArray(said) ? INVOLVES.filter((i) => said.includes(i)) : [];
+    if (involves.length > 0) block.involves = involves;
     return block;
   } catch { return null; }
 }

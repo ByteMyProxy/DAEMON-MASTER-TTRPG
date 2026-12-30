@@ -1,4 +1,5 @@
 import type { OpposedRequest, OpposedRollBlock } from '../dice/opposed.js';
+import type { Involves } from '../combat/injuryEffects.js';
 import type { RollModifier } from '../dice/modifiers.js';
 import type { AttackKind } from '../combat/rules.js';
 
@@ -92,6 +93,8 @@ export interface RollRequestBlock {
   modifiers?: RollModifier[];
   /** #493: against a person, in place of `dv` (readGmOpposed). */
   opposed?: OpposedRequest;
+  /** #532: what the check involves, for the Critical Injuries that only count then. */
+  involves?: Involves[];
 }
 
 export interface IpMomentFencePayload {

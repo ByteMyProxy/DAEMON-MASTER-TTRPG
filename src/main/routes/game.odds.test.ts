@@ -2,8 +2,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, campaignManager, combatService, gameDataService, inventoryService } from '../server.js';
+import { app, campaignManager, combatService, db, gameDataService, inventoryService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { updateJson } from '../utils/json.js';
 import { SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_WEAPON_PISTOL, atDv, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { attackOdds, grabOdds, type OddsAttack, type OwnFacts } from '../../renderer/lib/attackOdds.js';
 import { attackSkillLevel, skillLookupFromMap } from '../../shared/combat/combatants.js';
@@ -136,6 +137,35 @@ describe('the chance and the roll have the same numbers', () => {
     for (const by of ['npc', 'you'] as const) {
       const held = await s.compare(by, { attackKind: 'brawling' }, {});
       for (const side of [held.attack, held.defense]) expect(side.applied_modifiers!.map((t) => t.source)).toContain('grapple');
+    }
+  });
+
+  it('Critical Injuries on both sides (#532)', async () => {
+    const s = await scene();
+    const injury = (name: string, effect: string) => ({ name, effect, treated: false, body_part: 'head', roll: 4, quick_fix: 'N/A', treatment: 'N/A', death_save_penalty: 0 });
+    const both = [injury('Eye', '-4 to Ranged Attacks & Perception Checks involving vision.'), injury('Bruise', '-2 to all Actions.'), injury('Knuckles', '-3 to Melee Attacks.')];
+    await updateJson<{ character?: object }>(path.join(getDataDir(), 'campaigns', s.id, 'world-state.json'), (w) => ({ ...w, character: { ...w.character!, critical_injuries: both } }), {}, getDataDir());
+    db.getDatabase().prepare('UPDATE encounter_combatants SET critical_injuries = ? WHERE id = ?').run(JSON.stringify(both), (await s.read()).npc.id);
+    const shot = { attackKind: 'ranged' as const, skill: 'Handgun', quality: 'excellent' as const, distance: atDv(13), dv: 13 };
+    const names = (side: Side) => side.applied_modifiers!.filter((t) => t.source === 'injury').map((t) => t.label);
+    for (const [by, body] of [['you', {}], ['npc', NPC_GUN]] as const) {
+      const res = await s.compare(by, { ...shot, dodge: by === 'you' }, body);
+      expect(names(res.attack)).toEqual(['Eye', 'Bruise']);
+      const blow = await s.compare(by, { attackKind: 'brawling' }, {});
+      expect([names(blow.attack), names(blow.defense)]).toEqual([['Bruise', 'Knuckles'], ['Bruise']]);
+    }
+    // The last good hand is gone: a Grab needs the one that is hurt, for the character and for an NPC
+    const hands = [injury('Fingers', '-4 to all Actions involving that hand.'), injury('Dismembered Hand', 'The Left Hand is gone.')];
+    await updateJson<{ character?: object }>(path.join(getDataDir(), 'campaigns', s.id, 'world-state.json'), (w) => ({ ...w, character: { ...w.character!, critical_injuries: hands } }), {}, getDataDir());
+    db.getDatabase().prepare('UPDATE encounter_combatants SET critical_injuries = ? WHERE id = ?').run(JSON.stringify(hands), (await s.read()).npc.id);
+    for (const by of ['you', 'npc'] as const) {
+      const now = await s.read();
+      const [a, t] = by === 'you' ? [now.you, now.npc] : [now.npc, now.you];
+      const shown = grabOdds(a, t, { unseen: false, afraid: false, modifiers: [] }, now.facts);
+      const res = await combatService.grab(s.id, { attackerId: a.id, targetId: t.id, goal: 'hold', modifiers: [] }, () => 5);
+      expect(names(res.roll as Side)).toEqual(['Fingers']);
+      expect(shown).toMatchObject({ bonus: bonusOf(res.roll as Side), against: { bonus: bonusOf(res.opponent as Side) } });
+      if (res.won) break;
     }
   });
 });

@@ -15,7 +15,9 @@ import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, WOUND_ACTION_PENALTY }
 import type { AttackKind, WoundState } from './rules.js';
 import { fearTerm } from './facedown.js';
 import { GRAPPLE_PENALTY } from './grapple.js';
+import { injuryTerms, type InjuredRoll } from './injuryEffects.js';
 import type { WeaponQuality } from './derivedStats.js';
+import type { ActiveCriticalInjury } from '../types/character.js';
 import type { CombatantView, GrappleView } from '../types/combat.js';
 
 export type RollKind = 'attack' | 'defense' | 'skill_check' | 'initiative';
@@ -43,6 +45,11 @@ export interface ModifierContext {
   grappled?: GrappleView['role'];
   /** #626: the roll is for an Action against somebody the roller lost a Facedown to. Only the caller knows whom it is against. */
   afraid?: boolean;
+  /** #532: the roller's Critical Injuries. The character's always come from the caller, since their row has none on the server; an NPC's are on the row. */
+  injuries?: readonly ActiveCriticalInjury[];
+  /** #532: the Skill that is rolled, and what the roll involves. */
+  skill?: string;
+  involves?: InjuredRoll['involves'];
 }
 
 export type ModifierProvider = (ctx: ModifierContext) => RollModifier[];
@@ -92,10 +99,19 @@ export const grappleProvider: ModifierProvider = (ctx) => {
 /** Facedown (#626, Core Rulebook PDF p.195): the loser's own Actions against that opponent, never a defense. */
 export const fearProvider: ModifierProvider = (ctx) => (ctx.afraid ? [fearTerm()] : []);
 
+/**
+ * Critical Injuries (#532, Core Rulebook PDF p.187-189, FAQ p.2): on attacks, defenses and checks like the wound penalty, never on Initiative.
+ * A Defense (#582) has no body: only the injuries of the character who runs it count, which the caller gives.
+ */
+const injuryProvider = (kind: InjuredRoll['kind']): ModifierProvider => (ctx) => {
+  const row = ctx.combatant?.kind === 'npc' && ctx.combatant.defense_spot === null ? ctx.combatant.critical_injuries : undefined;
+  return injuryTerms(ctx.injuries ?? row, { kind, attackKind: ctx.attackKind, skill: ctx.skill, involves: ctx.involves });
+};
+
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
-  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider, fearProvider]),
-  defense: Object.freeze([woundProvider, chipProvider, grappleProvider]),
-  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, chipProvider, grappleProvider, fearProvider]),
+  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider, fearProvider, injuryProvider('attack')]),
+  defense: Object.freeze([woundProvider, chipProvider, grappleProvider, injuryProvider('defense')]),
+  skill_check: Object.freeze([woundProvider, cyberwareSkillProvider, chipProvider, grappleProvider, fearProvider, injuryProvider('skill_check')]),
   initiative: Object.freeze([speedwareProvider]),
 });
 

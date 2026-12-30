@@ -332,6 +332,17 @@ describe('their Turn', () => {
     expect(said(s!).at(-1)).toContain('is Unconscious and does nothing');
   });
 
+  it('a Critical Injury costs them on every roll while it is untreated (#532)', async () => {
+    const id = await dive();
+    const vex = fight(id, 'player');
+    await service.placeRunner(id, { name: VEX });
+    const injury = { name: '[EXAMPLE] Bruise', effect: '-2 to all Actions.', treated: false, body_part: 'head', roll: 5, quick_fix: 'N/A', treatment: 'N/A', death_save_penalty: 0 } as const;
+    encounters.setInjuries(id, vex, [injury]);
+    const before = await hpOf(id);
+    await next(id, seq(2, 6, 2, 6)); // the dice of the Grapple above
+    expect(await hpOf(id)).toBe(before);
+  });
+
   it('acting first in Round 1 they can already cost the runner a NET Action of that Round', async () => {
     const id = await dive();
     const vex = fight(id, 'vex');

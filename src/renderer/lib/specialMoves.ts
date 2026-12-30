@@ -27,7 +27,7 @@ function statNow(stat: 'WILL' | 'MOVE', actor: CombatantView, sheet: OwnSheet): 
   if (actor.kind === 'player') return (stat === 'MOVE' ? sheet.status?.effective_stats.MOVE : sheet.character?.stats?.WILL) ?? null;
   const base = actor.stats[stat];
   if (base === undefined) return null;
-  return effectiveStat(stat, base, { armorPenalty: actor.armor_penalty, timed: actor.timed_penalties, wound: actor.hp ? woundState(actor.hp.current, actor.hp.max) : null });
+  return effectiveStat(stat, base, { armorPenalty: actor.armor_penalty, timed: actor.timed_penalties, injuries: actor.critical_injuries, wound: actor.hp ? woundState(actor.hp.current, actor.hp.max) : null });
 }
 
 /** Why the move cannot be tried on this target now; null: it can. */

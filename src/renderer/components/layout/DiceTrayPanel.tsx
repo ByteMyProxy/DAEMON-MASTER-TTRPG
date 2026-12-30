@@ -20,7 +20,10 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { linkedStat, statDisplay, statDisplayText } from '@/lib/statDisplay';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
+import { InjuryPicker } from '@/components/dice/InjuryPicker';
 import { SkillBonusPicker } from '@/components/dice/SkillBonusPicker';
+import { involvedAtFirst, involvesToSend } from '@/lib/involves';
+import { openPenalties, type Involves } from '@shared/combat/injuryEffects';
 import { bonusesFor, claimedNow } from '@shared/data/skillBonus';
 import { luckChanged, luckToSpend, useLuckPoints, useLuckPool, withLuck } from '@/lib/luckPool';
 import { roleLuckRoll } from '@shared/rules/luck';
@@ -116,6 +119,10 @@ function DiceTray() {
   const skillBonuses = serverStat ? bonusesFor(own?.skillBonuses ?? [], selectedSkillName) : [];
   const chip = serverStat ? chipTerm(own?.skillChips ?? [], selectedSkillName, Number(skill) || 0) : null;
   const [claimed, setClaimed] = useState<string[]>([]);
+  // #532: the Critical Injuries that only count for some checks; what was ticked belongs to one Skill
+  const open = serverStat || (isRole && activeCampaign?.id) ? openPenalties(activeChar?.critical_injuries, selectedSkillName) : [];
+  const [involved, setInvolved] = useState<{ of: string | undefined; ticked: Involves[] } | null>(null);
+  const ticked = involved?.of === selectedSkillName ? involved.ticked : null;
   const pool = useLuckPool(activeCampaign?.id);
   const luckPool = pool && (isRole ? roleLuckRoll(pool.role) !== null : serverStat) ? pool : null;
 
@@ -146,10 +153,10 @@ function DiceTray() {
       setLoading(true);
       try {
         const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', withLuck(isRole
-          ? roleRollBody({ campaignId: activeCampaign?.id, rank: skillN, dv: dvN, terms: built.terms })
+          ? roleRollBody({ campaignId: activeCampaign?.id, rank: skillN, dv: dvN, terms: built.terms, involves: involvesToSend(open, ticked, undefined) })
           : diceTrayRollBody({
             campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
-            skillName: selectedSkillName, cyberware: claimedNow(skillBonuses, claimed),
+            skillName: selectedSkillName, cyberware: claimedNow(skillBonuses, claimed), involves: involvesToSend(open, ticked, undefined),
           }), spend));
         if (campaignId && isOtherCampaign(campaignId)) return;
         // #470: the chat block shows the STAT the server rolled (armor penalty / Humanity applied), never the typed one
@@ -338,6 +345,7 @@ function DiceTray() {
               <ModifierPicker state={picker} onChange={setPicker} />
               {chip && <div className="text-xs text-text-muted">{modifierNote([chip]).trim()}</div>}
               <SkillBonusPicker bonuses={skillBonuses} claimed={claimed} onChange={setClaimed} disabled={loading} />
+              <InjuryPicker open={open} ticked={ticked ?? involvedAtFirst(undefined)} onChange={(t) => setInvolved({ of: selectedSkillName, ticked: t })} disabled={loading} />
               <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={loading} />
               <div className="grid grid-cols-2 gap-2">
                 <div>

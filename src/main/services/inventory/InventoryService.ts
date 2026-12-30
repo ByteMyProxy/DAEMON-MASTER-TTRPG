@@ -75,7 +75,8 @@ import { isInvitation, NIGHT_MARKET_ERRORS, stockKey } from '../../../shared/rul
 import { MARKET_ERRORS, canBuy, marketAccess, type MarketAccess } from '../../../shared/rules/market.js';
 import type { NpcRole } from '../../../shared/data/npcRole.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
-import { CLOSE_ERRORS, canHold, handsFree, type WeaponHold } from '../../../shared/combat/closeCombat.js';
+import { hurtHands } from '../../../shared/combat/injuryEffects.js';
+import { CLOSE_ERRORS, canHold, handsFree, needsHurtHand, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
 import { inventoryArmorPenalty, weaponRowFacts, wornArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import { CPR_STATS, WEAPON_ERRORS, type CprStat } from '../../../shared/combat/combatants.js';
@@ -2357,7 +2358,7 @@ export class InventoryService {
    * quantity >= 1, else 404 `Inventory item`; not equipped, or its implant is not working -> 409. Returns the row, its facts and whether it is jammed (the caller
    * refuses a jammed weapon). Synchronous: the attack unit re-reads through it.
    */
-  attackWeapon(characterId: string, inventoryId: string, hold: WeaponHold, arrowId?: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[]; builtIn: boolean } {
+  attackWeapon(characterId: string, inventoryId: string, hold: WeaponHold, arrowId?: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean; coat: string | null; round: InventoryItem | null; rangeNames: string[]; builtIn: boolean; /** #532 */ hurtHand: boolean } {
     const grip = this.grip(characterId, hold);
     const held = (facts: WeaponRowFacts, by?: CyberwareState) => {
       const problem = InventoryService.gripProblem(grip, facts, by);
@@ -2372,7 +2373,7 @@ export class InventoryService {
     if (arrowId !== undefined && !isWeapon(row)) throw new ValidationError(MAGAZINE_ERRORS.NO_CHOICE);
     if (row.item_category === 'ammunition') {
       if (!this.isGrenade(characterId, row)) throw new NotFoundError('Inventory item');
-      return { row, facts: held(this.grenadeFacts()), jammed: false, coat: null, round: row, rangeNames: [], builtIn: false };
+      return { row, facts: held(this.grenadeFacts()), jammed: false, coat: null, round: row, rangeNames: [], builtIn: false, hurtHand: needsHurtHand(this.grenadeFacts(), grip.arms, grip.body, hold.injuries) };
     }
     const implant = row.item_category === 'cyberware' ? row : this.holderOf(characterId, row);
     let by: CyberwareState | undefined;
@@ -2383,16 +2384,16 @@ export class InventoryService {
       if (implant === row) {
         const round = this.isLoadable(characterId, row.id) ? this.roundIn(characterId, row.id) : null;
         if (round === undefined) throw new ConflictError(WEAPON_ERRORS.EMPTY);
-        return { row, facts: held(this.cyberweaponFacts(state.rules.cyberweapon!), by), jammed: false, coat: coatedWith(row.item_data), round, rangeNames: this.rangeNames(row, state.rules.cyberweapon), builtIn: true };
+        return { row, facts: held(this.cyberweaponFacts(state.rules.cyberweapon!), by), jammed: false, coat: coatedWith(row.item_data), round, rangeNames: this.rangeNames(row, state.rules.cyberweapon), builtIn: true, hurtHand: false };
       }
     } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
     const facts = held(this.weaponFacts(row), by);
-    return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: null, round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined };
+    return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: null, round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined, hurtHand: implant === undefined && needsHurtHand(facts, grip.arms, grip.body, hold.injuries) };
   }
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
   private grip(characterId: string, hold: WeaponHold): {
-    free: number; /** Without the shield. */ shieldless: number; armless: boolean; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
+    free: number; /** #532: whatever they hold. */ arms: number; /** Without the shield. */ shieldless: number; armless: boolean; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
   } {
     const fighter = this.fighterOf(characterId);
     const busy = fighter ? handsBusy(fighter) : 0;
@@ -2407,6 +2408,7 @@ export class InventoryService {
     const arms = handsFree(states, false, hold.injuries, off);
     return {
       free: Math.max(0, handsFree(states, shield !== undefined, hold.injuries, off) - busy),
+      arms,
       shieldless: Math.max(0, arms - busy),
       armless: arms === 0,
       grappling: fighter?.grapple != null,
@@ -2423,6 +2425,11 @@ export class InventoryService {
     }
     if (grip.grappling && !canHold(facts, 1, grip.body)) return GRAPPLE_ERRORS.TWO_HANDED;
     return canHold(facts, grip.free, grip.body) ? null : CLOSE_ERRORS.HANDS;
+  }
+
+  /** #532: the hands there are, whatever they hold. */
+  arms(characterId: string, injuries: WeaponHold['injuries']): number {
+    return this.grip(characterId, { injuries, body: null }).arms;
   }
 
   /** #526: hands that hold nothing the app knows to take one: a shield, the other side of a Grapple, a body. A weapon can be let go. */
@@ -2761,6 +2768,7 @@ export class InventoryService {
       if (!feed || feed.size === null) return { ...(feed ? { arrows: fitting(feed) } : { untracked: true as const }), ...(rounds.count > 0 ? { rounds, ...loaded } : {}) };
       return { rounds, loads: fitting(feed), ...loaded, ...(rounds.count === 0 ? { empty: true as const } : {}) };
     };
+    const handHurt = hurtHands(hold.injuries) > 0;
     return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable }) => {
       const own = row.item_category === 'cyberware';
       const grenade = row.item_category === 'ammunition';
@@ -2784,6 +2792,7 @@ export class InventoryService {
       if (!own && !grenade && facts.kind === 'ranged') Object.assign(out, magazine(row));
       const problem = usable ? InventoryService.gripProblem(grip, facts, implant) : null;
       if (problem !== null) out.hands_problem = problem;
+      if (handHurt && !implant && needsHurtHand(facts, grip.arms, grip.body, hold.injuries)) out.hurt_hand = true;
       if (facts.damage !== undefined) out.damage = facts.damage;
       if (facts.damage_missing) out.damage_missing = true;
       if (facts.skill !== undefined) out.skill = facts.skill;

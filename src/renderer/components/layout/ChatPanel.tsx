@@ -51,13 +51,17 @@ import { applyGmFacedowns, facedownLabel, isGmFacedown } from '@/lib/gmFacedown'
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
+import { InjuryPicker } from '@/components/dice/InjuryPicker';
 import { SkillBonusPicker } from '@/components/dice/SkillBonusPicker';
+import { involvedAtFirst, involvesToSend } from '@/lib/involves';
+import { openPenalties, type Involves } from '@shared/combat/injuryEffects';
+import type { ActiveCriticalInjury } from '@shared/types/character';
 import { bonusesFor, claimedNow } from '@shared/data/skillBonus';
 import type { SkillBonusView } from '@shared/data/skillBonus';
 import { characterChanged, readCampaignCharacter, timePassed, useCampaignCharacter } from '@/lib/campaignCharacter';
 import { luckChanged, luckToSpend, takesLuck, useLuckPoolOf, withLuck } from '@/lib/luckPool';
 import type { LuckPool } from '@/lib/luckPool';
-import { opposedOf, planRollNow, rollNowBody, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
+import { isDeathSave, opposedOf, planRollNow, rollNowBody, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
 import type { RollNowPlan } from '@/lib/rollNow';
 import { playerRollFromServer } from '@/lib/diceTrayRoll';
 import type { ServerRollResponse } from '@/lib/diceTrayRoll';
@@ -162,6 +166,7 @@ function MessageBubble({
   onRollRequest,
   luck: pool = null,
   skillBonuses = [],
+  injuries,
   rollDisabled = false,
   combatOutcomes,
   newest = false,
@@ -173,11 +178,13 @@ function MessageBubble({
   combatOutcomes?: GmCombatOutcome[];
   campaignId: string;
   onFeedback: (messageId: string, type: 'up' | 'down' | 'regen') => void;
-  onRollRequest?: (request: RollRequestBlock, luck: number, cyberware: string[]) => void;
+  onRollRequest?: (request: RollRequestBlock, luck: number, cyberware: string[], involves: Involves[] | undefined) => void;
   /** The Luck the player can put into a check (#494). */
   luck?: LuckPool | null;
   /** What the character's cyberware adds to Skills (#549). */
   skillBonuses?: readonly SkillBonusView[];
+  /** #532: the character's Critical Injuries. */
+  injuries?: readonly ActiveCriticalInjury[];
   /** #471: a Roll Now is in flight. */
   rollDisabled?: boolean;
 }) {
@@ -192,6 +199,8 @@ function MessageBubble({
   const [luck, setLuck] = useState(0);
   const [claimed, setClaimed] = useState<string[]>([]);
   const bonuses = rollRequest?.dice === '1d10' && rollRequest.skill ? bonusesFor(skillBonuses, rollRequest.skill) : [];
+  const [involved, setInvolved] = useState<Involves[] | null>(null);
+  const open = rollRequest?.dice === '1d10' && !isDeathSave(rollRequest) ? openPenalties(injuries, rollRequest.skill) : [];
   const luckPool = rollRequest && pool && takesLuck(rollRequest, pool.role) ? pool : null;
   const rollAgainst = rollRequest ? opposedOf(rollRequest) : undefined;
   const hasGenArchFence = !isPlayer && /<!--GENERATE_ARCHITECTURE/.test(fullContent);
@@ -296,7 +305,7 @@ function MessageBubble({
         {rollRequest && onRollRequest && (
           <div className="mt-2 flex flex-wrap items-center gap-3">
           <button
-            onClick={() => { setLuck(0); setClaimed([]); onRollRequest(rollRequest, luckToSpend(luck, luckPool), claimedNow(bonuses, claimed)); }}
+            onClick={() => { setLuck(0); setClaimed([]); setInvolved(null); onRollRequest(rollRequest, luckToSpend(luck, luckPool), claimedNow(bonuses, claimed), involvesToSend(open, involved, rollRequest.involves)); }}
             disabled={rollDisabled}
             className="px-3 py-1.5 text-xs border border-neon-green/50 text-neon-green hover:bg-neon-green/10 transition-colors font-mono disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -308,6 +317,7 @@ function MessageBubble({
           </button>
           <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={rollDisabled} />
           <SkillBonusPicker bonuses={bonuses} claimed={claimed} onChange={setClaimed} disabled={rollDisabled} />
+          <InjuryPicker open={open} ticked={involved ?? involvedAtFirst(rollRequest.involves)} onChange={setInvolved} disabled={rollDisabled} />
           </div>
         )}
 
@@ -927,7 +937,7 @@ export function ChatPanel() {
     return () => { mountedRef.current = false; };
   }, []);
 
-  const handleRollNow = useCallback(async (request: RollRequestBlock, luck: number, cyberware: string[]) => {
+  const handleRollNow = useCallback(async (request: RollRequestBlock, luck: number, cyberware: string[], involves: Involves[] | undefined) => {
     if (rollNowBusyRef.current) return;
     setRollNowNote(null);
     const campaignId = useCampaignStore.getState().activeCampaign?.id ?? '';
@@ -960,7 +970,7 @@ export function ChatPanel() {
         return;
       }
       if (plan.kind !== 'server' && plan.kind !== 'role') return; // dice plans never need a character
-      const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', withLuck(rollNowBody(plan, campaignId, cyberware), luck));
+      const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', withLuck(rollNowBody(plan, campaignId, cyberware, involves), luck));
       if (!stillCurrent()) return;
       const level = plan.kind === 'role' ? plan.rank : plan.skillLevel;
       setPendingRoll(playerRollFromServer(resp, plan.label, level, plan.dv).block);
@@ -1179,7 +1189,8 @@ export function ChatPanel() {
                 message={msg}
                 campaignId={activeCampaign?.id ?? ''}
                 onFeedback={handleFeedback}
-                onRollRequest={(r, luck, cyberware) => { void handleRollNow(r, luck, cyberware); }}
+                onRollRequest={(r, luck, cyberware, involves) => { void handleRollNow(r, luck, cyberware, involves); }}
+                injuries={own?.character?.critical_injuries}
                 skillBonuses={own?.skillBonuses}
                 luck={luckPool}
                 rollDisabled={rollNowBusy}

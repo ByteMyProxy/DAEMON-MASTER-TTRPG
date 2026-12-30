@@ -10,6 +10,7 @@ import { MODIFIER_PROVIDERS, rollTerms, type ModifierContext, type ModifierRegis
 
 export * from '../../../shared/combat/rollTerms.js';
 
+const INJURIES_MISSING = '[modifiers] the injuries of the character are missing';
 const PROVIDER_TERM_DROPPED = '[modifiers] provider term out of bounds dropped';
 
 /**
@@ -22,6 +23,8 @@ export function buildAppliedModifiers(
   resolvedRequestTerms: readonly RollModifier[],
   registry: ModifierRegistry = MODIFIER_PROVIDERS,
 ): RollModifier[] {
+  // #532: the character's row carries no injuries, so a caller that forgets them would drop their penalties without a word
+  if (process.env.NODE_ENV === 'test' && kind !== 'initiative' && ctx.combatant?.kind === 'player' && ctx.injuries === undefined) throw new Error(INJURIES_MISSING);
   return rollTerms(kind, ctx, resolvedRequestTerms, registry, () => {
     if (process.env.NODE_ENV === 'test') throw new Error(PROVIDER_TERM_DROPPED);
     console.warn(PROVIDER_TERM_DROPPED);

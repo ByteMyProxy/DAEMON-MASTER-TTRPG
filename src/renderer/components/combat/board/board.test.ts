@@ -14,6 +14,7 @@ import { CombatPage } from '@/pages/CombatPage';
 import { resetBoard } from '@/pages/__fixtures__/board';
 import { useCampaignStore } from '@/state/campaignStore';
 import { queueRows, useCombatStore } from '@/state/combatStore';
+import { INJURY_UNREAD } from '@shared/combat/injuryEffects';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
 import { CROWDED_FROM, contactOrder } from './ContactCards';
 import { actionLeft } from './StatusBar';
@@ -95,6 +96,19 @@ describe('the board', () => {
     await board(view([YOU, npc('a', { critical_injuries: [wound('Old Cut', true), wound('Bruise', false)] as never }), npc('b', { critical_injuries: [wound('Old Cut', true)] as never })]));
     expect(card('] a').textContent).toContain('Injured: Bruise');
     expect(card('] b').textContent).not.toContain('Injured');
+  });
+
+  it('the details say what of a Critical Injury the app applies, and what not (#532)', async () => {
+    const injury = (name: string, effect: string, more: object = {}) => ({ name, effect, treated: false, body_part: 'body', ...more });
+    await board(view([YOU, npc('a', { critical_injuries: [
+      injury('[EXAMPLE] Limp', '-4 to MOVE (minimum 1). You cannot dodge attacks.'), injury('[EXAMPLE] Odd', 'You glow in the dark.'), injury('[EXAMPLE] Old', '-2 to all Actions.', { quick_fixed: true }),
+    ] as never })]));
+    await click(labelled('Details of [EXAMPLE] a'));
+    const text = document.body.textContent!;
+    expect(text).toContain('Applied: -4 to MOVE (at least 1).');
+    expect(text).toContain('Not applied by the app: no dodging.');
+    expect(text.split(INJURY_UNREAD)).toHaveLength(2);
+    expect(text).not.toContain('Applied: -2 to all Actions');
   });
 
   it('a defeated one is no target, but its details stay open to the GM', async () => {

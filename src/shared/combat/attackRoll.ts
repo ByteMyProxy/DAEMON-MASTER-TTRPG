@@ -9,6 +9,7 @@ import { isAimed, type AttackArea } from './aimedShot.js';
 import { attackStatName, defenseMode, evasionLevel, skillLookupFromMap, type SkillLookup } from './combatants.js';
 import { effectiveStat, type WeaponQuality } from './derivedStats.js';
 import { isHumanShield } from './grapple.js';
+import type { ActiveCriticalInjury } from '../types/character.js';
 import { rollTerms, type ModifierContext, type RollKind } from './rollTerms.js';
 import { usesRange, woundState, type AttackKind, type WoundState } from './rules.js';
 
@@ -16,6 +17,8 @@ export interface AttackerSide {
   /** `runBy`: the row of the character who runs this Defense (#626). */
   view: CombatantView; runBy?: string; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality;
   chip?: RollModifier | null; painless?: boolean; attackGear?: readonly RollModifier[]; grappled?: ModifierContext['grappled'];
+  /** #532: the character's Critical Injuries, also when they run a Defense; an NPC's are on `view`. `hurtHand`: the weapon needs the hurt one. */
+  injuries?: readonly ActiveCriticalInjury[]; hurtHand?: boolean;
 }
 
 /** `combatNumber`: a drone a Demon runs; `helpless`: a drone nobody runs, or a fixed weapon (#582, #583). */
@@ -33,6 +36,8 @@ export interface DefenderSide {
   painless?: boolean;
   /** #526: the Grapple of the character who runs a Defense, which has none itself. */
   grappled?: ModifierContext['grappled'];
+  /** #532: likewise. */
+  injuries?: readonly ActiveCriticalInjury[];
 }
 
 /** The wound state of an encounter row (#470): from its HP; null when the row has none. */
@@ -86,6 +91,7 @@ export function defensePlan(defender: DefenderSide, attack: { aimed: boolean; at
     stat, skill,
     terms: terms('defense', {
       combatant: defender.view, ...attack, wound: defender.wound, chip: chipTerm(defender.chips ?? [], 'Evasion', skill), painless: defender.painless, grappled: defender.grappled,
+      injuries: defender.injuries, skill: 'Evasion',
     }, []),
   };
 }
@@ -98,6 +104,7 @@ export function attackPool(attacker: AttackerSide, req: Pick<AttackRoll, 'attack
     terms: terms('attack', {
       combatant: attacker.view, aimed: isAimed(req.location), attackKind: req.attackKind, wound: attacker.wound, weaponQuality: attacker.quality,
       chip: attacker.chip, painless: attacker.painless, attackGear: attacker.attackGear, grappled: attacker.grappled, afraid: req.afraid,
+      injuries: attacker.injuries, ...(attacker.hurtHand ? { involves: ['hand'] as const } : {}),
     }, req.modifiers ?? []),
   };
 }

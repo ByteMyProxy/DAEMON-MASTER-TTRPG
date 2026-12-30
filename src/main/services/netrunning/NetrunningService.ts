@@ -1,5 +1,6 @@
 import { COMBATANT_LIMITS } from '../../../shared/combat/combatants.js';
 import { deathOf } from '../../../shared/combat/dying.js';
+import { injuryTerms } from '../../../shared/combat/injuryEffects.js';
 import { GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
@@ -2185,10 +2186,11 @@ ${table}`;
     return (combatant && this.encounters.npcOf(campaignId, combatant.encounter, combatant.id)?.npc) || null;
   }
 
-  /** Interface + 1d10 of an enemy Netrunner with their wounds, as any character rolls it (FAQ p.2), and what a Grapple takes (#526). */
+  /** Interface + 1d10 of an enemy Netrunner with their wounds, as any character rolls it (FAQ p.2), and what a Grapple (#526) and their Critical Injuries (#532) take. */
   private runnerRoll(campaignId: string, runner: EnemyRunner, atk: number, rng?: RngFn): number {
-    const grapple = this.fighterOf(campaignId, runner)?.grapple ? GRAPPLE_PENALTY : 0;
-    return rollPool(0, runner.interface, atk + sumModifiers(this.combatService.woundTermsFor(runner.hp)) + grapple, rng).total;
+    const row = this.fighterOf(campaignId, runner);
+    const terms = [...this.combatService.woundTermsFor(runner.hp), ...injuryTerms(row?.critical_injuries, { kind: 'skill_check' })];
+    return rollPool(0, runner.interface, atk + sumModifiers(terms) + (row?.grapple ? GRAPPLE_PENALTY : 0), rng).total;
   }
 
   private asOpponentOf(runner: EnemyRunner): Opponent {

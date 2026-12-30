@@ -247,7 +247,7 @@ describe('CombatService encounter attacks (#272)', () => {
     const { id: enc, player } = encounterOf(id);
     const npc = ganger(id, { armor: { head: { current: 4, max: 4 }, body: { current: 0, max: 0 } } });
     db.getDatabase().prepare('UPDATE encounter_combatants SET critical_injuries = ? WHERE id = ?')
-      .run(JSON.stringify([{ name: 'Cracked Skull', effect: 'e', body_part: 'head', treated: false }]), npc.id);
+      .run(JSON.stringify([{ name: 'Cracked Skull', effect: 'Aimed Shots to your head multiply the damage of this example by 3 instead of 2.', body_part: 'head', treated: false }]), npc.id);
 
     // 8 + 6 + 9 - 8 = 15 > 13; 3d6 = 9 - SP 4 = 5, x3 = 15
     const r = await service.resolveAttack(id, req(enc, player.id, npc.id, { weaponDamage: '3d6', location: 'head' }), seq([9, 4, 3, 2]));

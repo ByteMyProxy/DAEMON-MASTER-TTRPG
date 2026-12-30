@@ -1,4 +1,5 @@
 import { FACEDOWN_ERRORS, readChoice, readFacedownRequest, readOver } from '../../shared/combat/facedown.js';
+import { INVOLVES_ERROR, readInvolves } from '../../shared/combat/injuryEffects.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, SPECIAL_MOVE_IDS, isStrike } from '../../shared/combat/specialMoves.js';
 import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
 import { INTERFACE_ABILITIES } from '../../shared/netrunning/programEffects.js';
@@ -281,10 +282,12 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     const resolved = parseModifiers(body, svc, { allowGm: true });
     const luck = parseLuck(body);
     const own = readRolledSkill(body, statName !== undefined);
+    const involves = readInvolves(body.involves);
+    if (involves === null || (involves && !hasCampaign)) throw new ValidationError(INVOLVES_ERROR);
 
     if (campaignId !== undefined) {
       const rolled = await svc.combatService.characterRoll(campaignId, {
-        ...(statName !== undefined ? { statName, ...own } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved, opposed, luck,
+        ...(statName !== undefined ? { statName, ...own } : { roleAbility: true, interfaceAbility }), skill: validSkill, dv: validDv, terms: resolved, opposed, luck, involves,
       });
       if (luck > 0) await mirrorSheet(svc, campaignId);
       res.json(rolled);

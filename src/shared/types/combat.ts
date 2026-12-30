@@ -479,6 +479,8 @@ export interface InventoryWeaponStatus {
   suppressive?: true;
   /** #520: why it cannot be used now (`CLOSE_ERRORS`): not enough free hands, or its arm is busy. */
   hands_problem?: string;
+  /** #532: it needs the hand a Critical Injury has hurt. */
+  hurt_hand?: true;
   /** Of a gun with a magazine, or an empty built-in one: the owned loose rounds that fit, one entry per ammunition. */
   loads?: { item_id: string; name: string; rounds?: number }[];
 }
@@ -621,6 +623,8 @@ export interface CombatStatus {
   wound_penalty: number;
   /** #550: Seriously Wounded, but a Pain Editor makes the character ignore it (`wound_penalty` is 0). */
   wound_ignored: boolean;
+  /** #532: a Grab needs the hand a Critical Injury has hurt. */
+  hurt_hand: boolean;
   /** #570: STATs a Liche or a Scorpion lowered, until an hour passes. */
   timed_penalties: TimedPenalty[];
   /** #548: the character's working Speedware, null without one (or without a character row). */

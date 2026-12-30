@@ -7,6 +7,7 @@ import { FACEDOWN_LIMITS } from '@shared/combat/facedown';
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
 import { NPC_SHIELD_HP } from '@shared/combat/shield';
 import { GRAPPLE_PENALTY } from '@shared/combat/grapple';
+import { headMultiplier, moveInjuries } from '@shared/combat/injuryEffects';
 import { isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import {
   hasCyberarm, injuryEffectActive, parseTreatmentOptions,
@@ -111,12 +112,6 @@ export function bodyDamageDice(
   kind: AttackKind, character: CyberpunkCharacter, status?: Pick<CombatStatus, 'effective_stats' | 'cyberarm'> | null,
 ): string | null {
   return unarmedDice(kind, status?.effective_stats?.BODY ?? character.stats?.BODY, status?.cyberarm ?? hasCyberarm(character));
-}
-
-export function hasActiveCrackedSkull(injuries: readonly ActiveCriticalInjury[]): boolean {
-  return injuries.some(
-    (i) => i.body_part === 'head' && typeof i.name === 'string' && i.name.toLowerCase() === 'cracked skull' && injuryEffectActive(i),
-  );
 }
 
 // ── Wounds ──────────────────────────────────────────────────────────────────
@@ -390,7 +385,10 @@ export function heldItems(target: CombatantView | undefined, status: Pick<Combat
 /** What an Aimed Shot does when damage gets through the armor. */
 export function aimEffect(area: AttackArea, target: CombatantView | undefined): string {
   const injuries = target?.critical_injuries ?? [];
-  if (area === 'head') return `Damage through head SP is doubled${hasActiveCrackedSkull(injuries) ? ' (tripled: the target has an active Cracked Skull).' : '; an active Cracked Skull makes it x3.'}`;
+  if (area === 'head') {
+    const times = headMultiplier(injuries);
+    return times > 2 ? `Damage through head SP is multiplied by ${times}, because of a Critical Injury.` : 'Damage through head SP is doubled.';
+  }
   if (area === 'leg') return hasWholeLeg(injuries) ? 'Any damage through body SP breaks a leg: a Critical Injury with its 5 Bonus Damage.' : 'Both legs are broken or gone already: only the normal damage.';
   if (area === 'held_item') return 'Any damage through body SP makes the target drop the item. Picking it up takes an Action.';
   return '';
@@ -464,7 +462,7 @@ export const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], s
  * to Actions`. A STAT equal to its base prints alone; a missing effective STAT is left out.
  */
 export function effectiveStatLine(
-  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties' | 'wound_ignored'>>,
+  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties' | 'wound_ignored' | 'critical_injuries'>>,
   base: Readonly<Partial<Record<'REF' | 'DEX' | 'MOVE', number>>>,
 ): string {
   const parts: string[] = [];
@@ -476,6 +474,7 @@ export function effectiveStatLine(
     const why = (status.timed_penalties ?? []).filter((p) => p.stat === name).map((p) => `${p.label} -${p.value}`);
     if (status.armor_penalty !== 0) why.push(`armor ${status.armor_penalty}`);
     if (name === 'MOVE' && status.wound_state === 'mortal') why.push('Mortally Wounded');
+    if (name === 'MOVE') why.push(...moveInjuries(status.critical_injuries)); // #532
     parts.push(b !== undefined && b !== eff ? `${name} ${eff} (${b}, ${why.join(', ')})` : `${name} ${eff}`);
   }
   const label = status.wound_state === 'serious' ? 'Seriously Wounded' : status.wound_state === 'mortal' ? 'Mortally Wounded' : null;

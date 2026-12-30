@@ -91,7 +91,10 @@ export const SYN_INJURY_HEAD_6 = inj('head', 6, 'Shattered Nose', 'Paramedic DV1
 export const SYN_INJURY_HEAD_7 = inj('head', 7, 'Lodged Shrapnel', 'First Aid or Paramedic DV13', 'Quick Fix removes Injury Effect permanently', 0);
 export const SYN_INJURY_HEAD_8 = inj('head', 8, 'Neck Strain', 'Paramedic DV13', 'Paramedic or Surgery DV13', 1);
 /** Real name on purpose: CombatService's aimed-shot x3 rule matches 'cracked skull' (#259). */
-export const SYN_INJURY_CRACKED_SKULL = inj('head', 9, 'Cracked Skull', 'Paramedic DV15', 'Paramedic or Surgery DV15', 1);
+// #532: the multiplier is read from the text, so this one is in the form the app reads
+export const SYN_INJURY_CRACKED_SKULL: Injury = {
+  ...inj('head', 9, 'Cracked Skull', 'Paramedic DV15', 'Paramedic or Surgery DV15', 1), effect: 'Aimed Shots to your head multiply the damage of this example by 3 instead of 2.',
+};
 export const SYN_INJURY_HEAD_10 = inj('head', 10, 'Damaged Eardrum', 'Paramedic DV13', 'Surgery DV13', 1);
 export const SYN_INJURY_HEAD_11 = inj('head', 11, 'Torn Scalp', 'First Aid DV10', 'First Aid DV10', 0);
 export const SYN_INJURY_HEAD_12 = inj('head', 12, 'Clipped Ear', 'N/A', 'Surgery DV17', 1);

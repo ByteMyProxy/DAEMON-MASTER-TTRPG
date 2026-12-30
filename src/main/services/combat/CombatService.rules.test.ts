@@ -48,7 +48,7 @@ const TABLE: Record<string, { name: string; location: 'body' | 'head'; roll: num
 
 function injury(key: keyof typeof TABLE & string, extra: Partial<ActiveCriticalInjury> = {}): ActiveCriticalInjury {
   const { name, location, roll, quick_fix, treatment, death_save_penalty } = TABLE[key];
-  return { name, effect: 'e', body_part: location, treated: false, roll, quick_fix, treatment, death_save_penalty, ...extra };
+  return { name, effect: key === 'skull' ? SKULL.effect : 'e', body_part: location, treated: false, roll, quick_fix, treatment, death_save_penalty, ...extra };
 }
 
 const wsPath = (id: string) => {

@@ -186,7 +186,7 @@ describe('applyDamage through applyHitToPlayer (#472 Phase 2)', () => {
     expect(r).toMatchObject({ hp_after: 28 });
     expect(r.damage!.multiplier).toBe(2);
 
-    id = await setup({ critical_injuries: [{ name: 'Cracked Skull', effect: 'e', body_part: 'head', treated: false }] });
+    id = await setup({ critical_injuries: [{ name: 'Cracked Skull', effect: 'Aimed Shots to your head multiply the damage of this example by 3 instead of 2.', body_part: 'head', treated: false }] });
     r = await service.applyDamage(id, 6, 'head');
     expect(r).toMatchObject({ hp_after: 22 });
     expect(r.damage!.multiplier).toBe(3);

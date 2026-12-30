@@ -67,6 +67,25 @@ describe('Roll Now: role ability (#652)', () => {
     expect(useDiceStore.getState().pendingRoll).toMatchObject({ total: 7, stat: 0, skill: 4, dv: 13, hit: false, modifiers: [WOUND] });
   });
 
+  it('asks about an injury that only counts for some checks, ticked as the GM said (#532)', async () => {
+    const jaw = { name: '[EXAMPLE] Jaw', effect: '-3 to all Actions involving speech.', treated: false, body_part: 'head' };
+    api.get.mockImplementation(async (url: string) => (url === `/api/game/character/${A}`
+      ? { character: { role: 'Solo', role_ability_rank: 4, stats: {}, skills: [], critical_injuries: [jaw] }, campaign_character_id: 'c-1' } : {}));
+    const [message] = useChatStore.getState().messages;
+    await act(async () => { root.unmount(); });
+    useChatStore.setState({ messages: [{ ...message, content: message.content.replace('"dv":13', '"dv":13,"involves":["speech"]') }] as never });
+    root = createRoot(container);
+    await act(async () => { root.render(createElement(ChatPanel)); });
+    api.post.mockResolvedValue(ANSWER);
+    const box = container.querySelector<HTMLInputElement>('[aria-label="Critical Injuries"] input')!;
+    expect([box.checked, box.closest('label')!.textContent]).toEqual([true, '-3 [EXAMPLE] Jaw: this check needs speech']);
+    await act(async () => { rollNow().click(); });
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/roll', { role_ability: true, skill: 4, campaign_id: A, dv: 13, involves: ['speech'] });
+    await act(async () => { container.querySelector<HTMLInputElement>('[aria-label="Critical Injuries"] input')!.click(); });
+    await act(async () => { rollNow().click(); });
+    expect(api.post).toHaveBeenLastCalledWith('/api/game/roll', { role_ability: true, skill: 4, campaign_id: A, dv: 13, involves: [] });
+  });
+
   it('drops an answer that arrives after a campaign switch', async () => {
     let answer!: (v: unknown) => void;
     api.post.mockReturnValue(new Promise((r) => { answer = r; }));

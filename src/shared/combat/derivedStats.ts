@@ -17,6 +17,7 @@ import { asObject, ownValue } from '../utils/rawObject.js';
 import { loweredEmp } from '../rules/humanity.js';
 import { effectiveBody, type BodyEffect } from '../rules/derived.js';
 import { lowerStat, type TimedPenalty } from './timedPenalties.js';
+import { injuredMove } from './injuryEffects.js';
 import { MORTAL_MOVE_MIN, MORTAL_MOVE_PENALTY } from './rules.js';
 import type { AttackKind, WoundState } from './rules.js';
 import type { WornRowInput } from './armorSources.js';
@@ -92,11 +93,13 @@ export interface EffectiveStatContext {
   body?: readonly BodyEffect[];
   /** STATs lowered for an hour (#570, an NPC's #580). */
   timed?: readonly TimedPenalty[];
+  /** #532: Critical Injuries, for MOVE. */
+  injuries?: Parameters<typeof injuredMove>[1];
 }
 
 /**
  * One STAT after the derived input changes: INT/REF/DEX/MOVE first lowered by `timed` (minimum 1); REF/DEX `max(0, base + penalty)`; MOVE `max(0, base + penalty)`, then
- * when Mortally Wounded `max(min(v, 1), v - 6)`; EMP lowered by Humanity when known; BODY raised by cyberware; every other STAT unchanged.
+ * when Mortally Wounded `max(min(v, 1), v - 6)` and the same for each Critical Injury that lowers it; EMP lowered by Humanity when known; BODY raised by cyberware; every other STAT unchanged.
  */
 export function effectiveStat(name: string, base: number, ctx: EffectiveStatContext): number {
   const penalty = readPenalty(ctx.armorPenalty);
@@ -108,7 +111,7 @@ export function effectiveStat(name: string, base: number, ctx: EffectiveStatCont
       return Math.max(0, lowerStat(name, base, ctx.timed ?? []) + penalty);
     case 'MOVE': {
       const v = Math.max(0, lowerStat(name, base, ctx.timed ?? []) + penalty);
-      return ctx.wound === 'mortal' ? Math.max(Math.min(v, MORTAL_MOVE_MIN), v + MORTAL_MOVE_PENALTY) : v;
+      return injuredMove(ctx.wound === 'mortal' ? Math.max(Math.min(v, MORTAL_MOVE_MIN), v + MORTAL_MOVE_PENALTY) : v, ctx.injuries);
     }
     case 'BODY':
       return effectiveBody(base, ctx.body ?? []);

@@ -16,6 +16,7 @@ import type { SkillCatalogMap } from '@shared/rules/improvement';
 import type { InterfaceAbility } from '@shared/netrunning/programEffects';
 import { readOpposedBlock } from '@shared/dice/opposed';
 import type { SkillRollResponse } from '@shared/types/combat';
+import type { Involves } from '@shared/combat/injuryEffects';
 import type { BodyEffect } from '@shared/rules/derived';
 import { linkedStat, statDisplay } from './statDisplay';
 
@@ -31,6 +32,8 @@ export interface DiceTrayRollInput {
   /** #549: the Skill, for the cyberware that adds to it, and the pieces whose condition the player ticked. */
   skillName?: string;
   cyberware?: readonly string[];
+  /** #532: what the check involves; only a campaign roll says it. */
+  involves?: readonly Involves[];
 }
 
 /** The name the server takes for a Skill: a specialty it cannot ("Language (Español)") goes by its base, which has the bonuses anyway. */
@@ -54,6 +57,7 @@ export function diceTrayRollBody(i: DiceTrayRollInput): Record<string, unknown> 
   if (i.campaignId && statName !== undefined) {
     body.campaign_id = i.campaignId;
     body.stat_name = statName;
+    if (i.involves) body.involves = [...i.involves];
     const skillName = sentSkillName(i.skillName);
     if (skillName !== undefined) {
       body.skill_name = skillName;
@@ -73,10 +77,12 @@ export function roleRollBody(i: {
   campaignId: string | null | undefined; rank: number; dv?: number; terms: readonly RequestTerm[];
   /** #564: the server adds this ability's Rezzed Boosters (a campaign roll only). */
   ability?: InterfaceAbility;
+  involves?: readonly Involves[];
 }): Record<string, unknown> {
   const body: Record<string, unknown> = { role_ability: true, skill: i.rank };
   if (i.campaignId) {
     body.campaign_id = i.campaignId;
+    if (i.involves) body.involves = [...i.involves];
     if (i.ability !== undefined) body.interface_ability = i.ability;
   }
   if (validDv(i.dv)) body.dv = i.dv;
