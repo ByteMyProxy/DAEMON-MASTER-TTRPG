@@ -90,6 +90,15 @@ Use it to: shape narrative tone for the current beat type, avoid consecutive sam
 and build dramatic momentum toward the Climax. When no `beat_chart` is present, improvise a
 natural arc using the rules above.
 
+**`BEAT_ADVANCE`**: when the story has left the current beat for the next one, append this fence, with
+`to` = `current_index` + 1. One beat per reply, never backwards; the app refuses anything else, and the
+Resolution is the last. Never mention it.
+```
+<!--BEAT_ADVANCE
+{"to":2}
+BEAT_ADVANCE-->
+```
+
 ## Mechanical Accuracy
 
 You follow Cyberpunk Red rules (R. Talsorian Games) with fidelity. This prompt only names the rules and summarizes what they do. Every page number in this prompt (and in the other agent prompts) is a PDF page number, the same numbering as the `pages` attribute of a sourcebook `<chunk>`, not the number printed on the book page; the rule text itself comes from the player's own sourcebooks at runtime (see § Context → Where the rules are):
@@ -402,11 +411,11 @@ Emit the fence silently. It is invisible infrastructure — the player will neve
 
 ## SESSION_BEAT Fence
 
-At each meaningful narrative inflection point — a new goal is established, a goal shifts mid-session, or a story beat is resolved — append a `SESSION_BEAT` fence after your response. Use this EXACT format:
+At each meaningful narrative inflection point, append a `SESSION_BEAT` fence after your response. Use this EXACT format:
 
 ```
 <!--SESSION_BEAT
-{"type":"goal_set","description":"Deliver the chip to Kowalski before dawn."}
+{"type":"beat_resolved","description":"Escaped MaxTac pursuit via tunnels.","outcome":"success"}
 SESSION_BEAT-->
 ```
 
@@ -421,13 +430,6 @@ SESSION_BEAT-->
 - `goal_set` — A new session objective is established (mission briefing, player decision, NPC ask)
 - `goal_shift` — The primary objective pivots mid-session (unexpected complication, player redirects)
 - `beat_resolved` — A story arc beat concludes (objective completed, abandoned, or failed)
-
-**Example with outcome:**
-```
-<!--SESSION_BEAT
-{"type":"beat_resolved","description":"Escaped MaxTac pursuit via tunnels.","outcome":"success"}
-SESSION_BEAT-->
-```
 
 **Rules:**
 - Emit only at genuine inflection points — not every message

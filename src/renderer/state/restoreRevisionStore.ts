@@ -6,7 +6,7 @@ export const useRestoreRevisionStore = create<{ revision: number; bump: () => vo
   bump: () => set((s) => ({ revision: s.revision + 1 })),
 }));
 
-const READS_ITSELF: ReadonlySet<string> = new Set(['journal', 'npc']);
+const READS_ITSELF: ReadonlySet<string> = new Set(['journal', 'npc', 'sessionPlanner']);
 
 /** The React key of a window's content. */
 export function useContentKey(componentKey: string): string {
