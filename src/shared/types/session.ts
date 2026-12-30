@@ -205,6 +205,8 @@ export type BeatType = 'hook' | 'development' | 'cliffhanger' | 'climax' | 'reso
 
 export interface BeatEntry {
   type: BeatType;
+  /** #631: which Climax or Resolution of the book it is (`BEAT_KINDS`); absent on other beats and on charts from before. */
+  kind?: string;
   subtype: string;
   summary: string;
   completed: boolean;

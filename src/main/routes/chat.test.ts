@@ -466,6 +466,13 @@ describe('Chat API - pursuing ICE summary (#395)', () => {
   });
 });
 
+/** The shortest chart the rules allow (#631). */
+const SHORT_CHART = [
+  { type: 'hook', subtype: 'Ambush', summary: 'Attacked leaving the bar', completed: false },
+  { type: 'climax', kind: 'Final Battle', subtype: 'Showdown', summary: 'The last fight', completed: false },
+  { type: 'resolution', kind: 'Happy Ending', subtype: 'Aftermath', summary: 'Everybody gets home', completed: false },
+];
+
 // ── beat_chart world state injection ───────────────────────────────────────
 
 describe('Chat API - beat_chart world state injection', () => {
@@ -476,7 +483,7 @@ describe('Chat API - beat_chart world state injection', () => {
     const sessionId = await startSession(campaignId);
 
     const beatChart = {
-      beats: [{ type: 'hook', subtype: 'Ambush', summary: 'Attacked leaving the bar', completed: false }],
+      beats: SHORT_CHART,
       current_index: 0,
       session_start_iso: new Date().toISOString(),
     };
@@ -532,7 +539,7 @@ describe('Chat API - beat_chart RAG injection', () => {
     const sessionId = await startSession(campaignId);
 
     const beatChart = {
-      beats: [{ type: 'hook', subtype: 'Ambush', summary: 'Attacked leaving the bar', completed: false }],
+      beats: SHORT_CHART,
       current_index: 0,
       session_start_iso: new Date().toISOString(),
     };
@@ -578,7 +585,7 @@ describe('Chat API - beat_chart RAG injection', () => {
     await request(app)
       .put(`/api/sessions/${sessionId}/beat-chart`)
       .send({
-        beats: [{ type: 'hook', subtype: 'Ambush', summary: 'Attacked leaving the bar', completed: false }],
+        beats: SHORT_CHART,
         current_index: 0,
         session_start_iso: new Date().toISOString(),
       })

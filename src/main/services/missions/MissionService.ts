@@ -15,7 +15,7 @@ import type { DangerTier } from '../../../shared/types/gamedata.js';
 import type { GameDataService } from '../GameDataService.js';
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { WorldState, BeatChart, BeatType } from '../../../shared/types/session.js';
+import type { WorldState } from '../../../shared/types/session.js';
 import { COMPLETED_MISSIONS_MAX } from '../../../shared/types/mission.js';
 import type {
   Mission,
@@ -29,6 +29,7 @@ import type {
 } from '../../../shared/types/mission.js';
 import type { RenderingContext, RenderedInfo } from '../../../shared/types/rendering.js';
 import { getDataDir } from '../../utils/dataDir.js';
+import { generateBeatChart, readStoredBeatChart, storeGeneratedChart } from './beatChartGenerator.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -315,69 +316,11 @@ ${table}`;
     // Beat chart generation — non-fatal, runs after mission is saved to world-state
     if (sessionId) {
       try {
-        const ragContext = await this.ragSearch.getGMContext(
-          { query: 'beat chart hook development cliffhanger climax resolution adventure structure' },
-          2000
-        ).catch(() => '');
-
-        const beatCount = Math.max(4, Math.round(sessionLengthHours * 2));
-        const beatSystemPrompt = `You are a Cyberpunk Red GM assistant. Generate a Beat Chart for this mission.
-Return a JSON array of beat objects. Each beat must have:
-- type: one of "hook" | "development" | "cliffhanger" | "climax" | "resolution"
-- subtype: string (short scene label, max 100 chars)
-- summary: string (one sentence, max 200 chars)
-- completed: false
-
-Rules:
-1. First beat MUST be type "hook"
-2. Last two beats MUST be "climax" then "resolution" in that order
-3. Middle beats MUST alternate "development" and "cliffhanger"
-4. Total beats: ${beatCount}
-
-Return ONLY the JSON array, no markdown fences.${ragContext ? `\n\n<rulebook_context>${ragContext}</rulebook_context>` : ''}
-
-${tableRules(this.db, campaignId)}`;
-
-        const missionSummary = `Mission: ${mission.name} (${mission.type})\nObjectives: ${mission.objectives.map((o) => o.description).join('; ')}`;
-        const beatResponse = await this.llmClient.complete(beatSystemPrompt, missionSummary);
-        const beatsParsed = this.llmClient.parseJSON(beatResponse.text) as Array<{ type: string; subtype: string; summary: string; completed: boolean }>;
-
-        // Validate structure
-        const VALID_BEAT_TYPES = new Set<string>(['hook', 'development', 'cliffhanger', 'climax', 'resolution']);
-        if (!Array.isArray(beatsParsed) || beatsParsed.length < 4 || beatsParsed.length > 20) {
-          throw new Error('Invalid beat chart structure from LLM');
-        }
-        for (const b of beatsParsed) {
-          if (!VALID_BEAT_TYPES.has(b.type) || typeof b.subtype !== 'string' || typeof b.summary !== 'string') {
-            throw new Error('Invalid beat entry in LLM response');
-          }
-        }
-        if (beatsParsed[0].type !== 'hook') {
-          throw new Error('First beat must be hook');
-        }
-        if (
-          beatsParsed[beatsParsed.length - 2].type !== 'climax' ||
-          beatsParsed[beatsParsed.length - 1].type !== 'resolution'
-        ) {
-          throw new Error('Last two beats must be climax then resolution');
-        }
-
-        const chart: BeatChart = {
-          beats: beatsParsed.map((b) => ({
-            type: b.type as BeatType,
-            subtype: htmlEncode(b.subtype.slice(0, 100)),
-            summary: htmlEncode(b.summary.slice(0, 200)),
-            completed: false,
-          })),
-          current_index: 0,
-          session_start_iso: new Date().toISOString(),
-        };
-
-        this.db.getDatabase()
-          .prepare('UPDATE sessions SET beat_chart = ? WHERE id = ?')
-          .run(JSON.stringify(chart), sessionId);
-
-        mission = { ...mission, beat_chart_generated: true };
+        const before = readStoredBeatChart(this.db, sessionId);
+        // The texts of a mission are stored HTML-encoded
+        const story = plainText(`Mission: ${mission.name} (${mission.type})\nObjectives: ${mission.objectives.map((o) => o.description).join('; ')}`);
+        const chart = await generateBeatChart({ db: this.db, llm: this.llmClient, rag: this.ragSearch }, campaignId, sessionLengthHours, story);
+        if (storeGeneratedChart(this.db, { campaignId, sessionId, before, chart })) mission = { ...mission, beat_chart_generated: true };
       } catch (err) {
         console.warn('Beat chart generation failed (non-fatal):', err instanceof Error ? err.message : 'Unknown error');
       }
