@@ -18,7 +18,8 @@ import { getDataDir } from '../../utils/dataDir.js';
 export const CLI_MODEL = 'claude-sonnet-5-5';
 const DEFAULT_CLI_TIMEOUT = 180000; // 3 min — netrunning + combat + NPC context can be large
 const DEFAULT_MAX_RETRIES = 3;
-export const DEFAULT_MAX_PROMPT_BYTES = 200 * 1024; // 200KB — system prompt can be large with history + RAG + netrun state
+// The system prompt can be large with history + RAG + netrun state. Below twice CLI_ARG_MAX_BYTES: it goes to the CLI in two arguments.
+export const DEFAULT_MAX_PROMPT_BYTES = 224 * 1024;
 const RATE_LIMIT_WINDOW_MS = 60000;
 const RATE_LIMIT_MAX_REQUESTS = 10;
 /** A request over the per-minute limit waits (FIFO) for a slot at most this long before the fixed error. */

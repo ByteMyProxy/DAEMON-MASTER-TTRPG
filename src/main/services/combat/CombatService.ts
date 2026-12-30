@@ -78,7 +78,7 @@ import { carriedDamage, effectiveBody, healCarried, type BodyEffect } from '../.
 import { DAMAGE_ROUTE_ERRORS } from '../../../shared/combat/damageErrors.js';
 import type { WeaponQuality, WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import type { CprStat, DefenseMode, SkillLookup } from '../../../shared/combat/combatants.js';
-import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
+import { asObject, parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
 import { ENEMY_TURN_ERRORS, type EnemyTurn, type EnemyTurnView } from '../../../shared/combat/enemyTurn.js';
 import { newestGmMessage } from '../chat/gmReply.js';
@@ -91,7 +91,7 @@ import {
   type ChoiceRequest, type Facedown, type FacedownCall, type FacedownRequest, type FacedownRoll, type FacedownSide, type FacedownState, type FacedownView, type Opponent, type OverRequest,
 } from '../../../shared/combat/facedown.js';
 import { readReputation } from '../../../shared/rules/reputation.js';
-import { asOpponent, diceStream } from '../../utils/turnDice.js';
+import { asOpponent, aside, diceStream } from '../../utils/turnDice.js';
 import type { NpcHitUpdate, TurnKey } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll, type ModifierContext } from '../rolls/modifierPipeline.js';
 import type { SkillRollResult } from '../rolls/modifierPipeline.js';
@@ -123,6 +123,7 @@ import {
   woundActionPenalty,
   initiativeRef,
   HEAL_SKILLS,
+  CRITICAL_BONUS_DAMAGE,
   ROUNDS_PER_MINUTE,
   STABILIZE_SKILLS,
   TREATMENT_KINDS,
@@ -139,12 +140,13 @@ import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, movePro
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, grabHurtHand, handsFree, isUnarmed, namedHurtHand, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../../../shared/combat/dying.js';
-import { headMultiplier, isSense, type Involves } from '../../../shared/combat/injuryEffects.js';
+import { cannotDodge, headMultiplier, hurtByMoving, isSense, readInjuryEffects, stoppedByMoving, type Involves } from '../../../shared/combat/injuryEffects.js';
+import { INJURY_ERRORS, injurySide, injuryTitle, openSides, whatFalls, type Held, type InjurySide } from '../../../shared/combat/injuredParts.js';
 import { canSuffer, isSuffered, withInjuries } from '../../../shared/combat/injuries.js';
 import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
-import { REPLACEMENT_ERRORS, SHORTED_ERRORS, lostPartFoundation, readReplacement, settledShorted } from '../../../shared/data/cyberwareCondition.js';
+import { REPLACEMENT_ERRORS, SHORTED_ERRORS, lostPartFoundation, lostPartHasSide, readReplacement, settledShorted } from '../../../shared/data/cyberwareCondition.js';
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
 import { mirrorHumanity, mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
@@ -166,7 +168,6 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 
 const HOURS_PER_DAY = 24;
 const MAX_INJURY_SAMPLES = 1000;
-const CRITICAL_BONUS_DAMAGE = 5;
 /** Upper bound of a fixed `{ amount }` hit (invented cap, not a rule; guards #472 callers). */
 const MAX_HIT_AMOUNT = 1000;
 
@@ -240,6 +241,8 @@ interface OwnPool { stat: number; skill: number; terms: RollModifier[] }
 export interface SpecialMoveRequest extends Pick<AttackRequest, 'attackerId' | 'targetId' | 'interpose' | 'modifiers' | 'luck'> {
   move: SpecialMoveId;
   head?: boolean;
+  /** #533: which arm a Grab Escape breaks; absent: rolled. */
+  side?: InjurySide;
   moved?: boolean;
 }
 /** #528: ids of both sides, without repeats. */
@@ -339,7 +342,7 @@ function manualHit(amount: number, location?: 'head' | 'body', attackKind?: Atta
 export interface TrapOutcome {
   id: string; name: string; open?: true;
   check?: { skill: string; dv: number; total: number; passed: boolean; applied_modifiers?: RollModifier[] };
-  damage?: DamageBreakdown; hp_after?: number; critical_injuries?: ActiveCriticalInjury[];
+  damage?: DamageBreakdown; hp_after?: number; critical_injuries?: ActiveCriticalInjury[]; dropped_by_injury?: string[];
   injuries?: string[];
 }
 
@@ -375,6 +378,8 @@ export interface HitTarget {
   injuries: ActiveCriticalInjury[];
   /** Running Death Save Penalty (0-50). */
   deathSavePenalty: number;
+  /** #533: whose die says which side an injury is on. */
+  id: string;
 }
 
 /**
@@ -429,9 +434,9 @@ export interface PlayerHit {
   /**
    * Call exactly once, inside the same `updateJson` updater, right after its final `validateAndWrite` and before
    * `return`. Inventory-mode attack hits ablate there (a validation throw ablates nothing); a no-op otherwise. A strike of a
-   * Defense (#582) calls it at once: it runs in a SQLite transaction that a throw rolls back.
+   * Defense (#582) calls it at once: it runs in a SQLite transaction that a throw rolls back. Gives what fell because of an injury (#533).
    */
-  finalize: () => void;
+  finalize: () => Pick<CombatResult, 'dropped_by_injury'>;
 }
 
 export interface CombatServiceOptions {
@@ -462,6 +467,9 @@ const newInjuries = ({ injuries, aimedInjury }: HitOutcome): ActiveCriticalInjur
 
 /** #530: the injuries of a hit as its answer lists them; absent without any. */
 const injuriesSaid = ({ injuries }: HitOutcome): Pick<CombatResult, 'critical_injuries'> => (injuries.length > 0 ? { critical_injuries: injuries.map((i) => ({ ...i })) } : {});
+
+/** #533: absent when nothing fell. */
+const droppedSaid = (names: string[]): Pick<CombatResult, 'dropped_by_injury'> => (names.length > 0 ? { dropped_by_injury: names } : {});
 
 function isIntIn(value: unknown, lo: number, hi: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= lo && value <= hi;
@@ -667,6 +675,77 @@ export class CombatService {
     return row && canSuffer(injuries) && hasWholeLeg(injuries) ? CombatService.injuryRecord(row) : undefined;
   }
 
+  /**
+   * #533: the injury with its side, when it is to a part there are two of: one that is still there, rolled with a die of its own. With none
+   * left the injury was rolled all the same and is on either.
+   */
+  private static sided(injury: ActiveCriticalInjury, injuries: readonly ActiveCriticalInjury[], id: string): ActiveCriticalInjury {
+    if (injurySide(injury) || openSides(injury.name, []).length === 0) return injury;
+    const open = openSides(injury.name, injuries);
+    const sides = open.length > 0 ? open : openSides(injury.name, []);
+    return { ...injury, side: sides.length === 1 ? sides[0] : sides[aside(`injury-side/${id}`, () => rollDice(1, sides.length).total) - 1] };
+  }
+
+  /** #527: the injury a strike or a Grab Escape names, unless the target has it already: on the same side, or on one nobody noted. */
+  private static namedInjury(named: ActiveCriticalInjury | undefined, injuries: readonly ActiveCriticalInjury[], id: string): ActiveCriticalInjury | undefined {
+    if (!named || !canSuffer(injuries)) return undefined;
+    const same = injuries.filter((i) => isSuffered(i) && i.body_part === named.body_part && typeof i.name === 'string' && i.name.toLowerCase() === named.name.toLowerCase());
+    if (openSides(named.name, []).length === 0) return same.length === 0 ? named : undefined;
+    const open = openSides(named.name, injuries);
+    if (same.some((i) => !injurySide(i)) || open.length === 0 || (named.side && !open.includes(named.side))) return undefined;
+    return CombatService.sided(named, injuries, id);
+  }
+
+  /**
+   * #533: what new Critical Injuries cost at once, next to their numbers: the Action of the next Turn, what the hand held, and the hold on
+   * somebody when no hand is left. `before`: the injuries they had. A fight is needed only for what belongs to it. Synchronous, inside the
+   * SQLite transaction of the hit; changes no `state`. Gives the names of what fell.
+   */
+  private loseParts(campaignId: string, state: WorldState, id: string | undefined, before: readonly ActiveCriticalInjury[], added: readonly ActiveCriticalInjury[]): string[] {
+    const row = id === undefined ? undefined : this.inFight(campaignId, id); // as it is now: an Aimed Shot may have taken something already
+    if (row && row.defense_spot !== null) return [];
+    const effects = added.map((injury) => ({ injury, does: readInjuryEffects(injury.effect) }));
+    if (row && effects.some(({ does }) => does?.noNextAction)) this.encounters.loseAction(campaignId, row.id);
+    const characterId = row?.kind === 'npc' ? null : this.campaignManager.getCampaignCharacterId(campaignId);
+    const armsWith = (injuries: readonly ActiveCriticalInjury[]) => (characterId !== null ? this.inventoryService.arms(characterId, injuries) : handsFree([], false, injuries));
+    const fell: string[] = [];
+    let known = [...before];
+    for (const { injury, does } of effects) {
+      const had = armsWith(known);
+      known = [...known, injury];
+      const arms = armsWith(known);
+      if (!does?.drops || arms === had) continue; // that hand was out of use before
+      const side = injurySide(injury);
+      if (characterId !== null) fell.push(...this.inventoryService.dropFromHand(characterId, { injuries: known, body: this.playerBody(campaignId, state) }, side));
+      else if (row?.kind === 'npc') fell.push(...this.npcDrops(campaignId, row.id, side, arms));
+      if (arms > 0 || !row) continue;
+      if (row.grapple?.role === 'attacker') this.encounters.endGrapple(campaignId, row.id);
+      if (row.shield?.kind === 'corpse') this.encounters.dropCorpse(campaignId, row.id);
+    }
+    return fell;
+  }
+
+  /** What falls out of an NPC's hands: a shield, and weapons the app knows by name (#252: of any other nobody can say in which hand it is). */
+  private npcDrops(campaignId: string, id: string, side: InjurySide | undefined, arms: number): string[] {
+    const me = this.inFight(campaignId, id);
+    const catalog = this.gameDataService.getAll().weapons as Weapon[];
+    const names = new Map<string, string>();
+    const held = (['ranged', 'melee'] as const).flatMap((kind): Held[] => {
+      const { name, dropped } = me.weapons?.[kind] ?? {};
+      const found = name === undefined || dropped ? undefined : namedWeapon(catalog, name);
+      if (!found) return [];
+      const facts = weaponRowFacts(null, found as unknown as Record<string, unknown>);
+      names.set(kind, name!);
+      return [{ id: kind, oneHanded: canHold(facts, 1, me.stats.BODY ?? null), holdable: canHold(facts, arms, me.stats.BODY ?? null) }];
+    });
+    if (me.shield?.in_hand && !me.shield.kind) names.set('shield', me.shield.name);
+    return whatFalls(held, names.has('shield') ? 'shield' : undefined, side, arms).map((what) => {
+      if (what === 'shield') this.encounters.dropShield(campaignId, id);
+      else this.encounters.markNpcDropped(campaignId, this.encounters.getActive(campaignId)!.id, id, what as NpcWeaponKind);
+      return names.get(what)!;
+    });
+  }
+
   private static injuryRecord(row: InjuryRow): ActiveCriticalInjury {
     const record: ActiveCriticalInjury = {
       name: row.name.slice(0, 200),
@@ -817,10 +896,10 @@ export class CombatService {
     if (held.kind === 'human') {
       const person = this.inFight(campaignId, held.of!);
       const hp = person.kind === 'player' ? this.getCharacterHp(state).current : person.hp!.current;
-      const { damage, hp_after, critical_injuries, resist, ignited, stabilization_lost, death_save_required } = this.landRound(campaignId, state, person, { ...dice, location: 'body' }, effect, rng);
+      const { damage, hp_after, critical_injuries, dropped_by_injury, resist, ignited, stabilization_lost, death_save_required } = this.landRound(campaignId, state, person, { ...dice, location: 'body' }, effect, rng);
       return { human_shield: {
         id: person.id, name: person.name, hp_before: hp, hp_after: hp_after ?? hp, death_save_required: death_save_required ?? false,
-        ...(damage ? { damage } : {}), ...(critical_injuries ? { critical_injuries } : {}), ...(resist ? { resist } : {}), ...(ignited ? { ignited } : {}), ...(stabilization_lost ? { stabilization_lost } : {}),
+        ...(damage ? { damage } : {}), ...(critical_injuries ? { critical_injuries } : {}), ...(dropped_by_injury ? { dropped_by_injury } : {}), ...(resist ? { resist } : {}), ...(ignited ? { ignited } : {}), ...(stabilization_lost ? { stabilization_lost } : {}),
       } };
     }
     const amount = effect.noDamage ? 0 : sum(dice.rolls) * (dice.times ?? 1);
@@ -861,15 +940,19 @@ export class CombatService {
   }
 
   /**
+   * #533: nor anybody with an arm out of use one that needs both, or any without a hand left.
    * #526: nobody in a Grapple uses a weapon that needs two hands. For one without an inventory row (that one is checked with its row), known by
    * its catalog name or the type somebody typed; what the catalog does not know stays unchecked.
    */
-  private checkGrappled(campaignId: string, state: WorldState, view: CombatantView, { weaponName, weaponType }: Pick<AttackRequest, 'weaponName' | 'weaponType'>): void {
+  private checkGrappled(campaignId: string, state: WorldState, view: CombatantView, { weaponName, weaponType, attackKind }: Pick<AttackRequest, 'weaponName' | 'weaponType'> & { attackKind?: AttackKind }): void {
     const name = weaponName ?? weaponType;
-    if (view.grapple === null || name === undefined) return;
+    // The character's own row was checked with what is in it; a Defense has no hands
+    const arms = view.kind === 'player' || view.defense_spot !== null ? 2 : handsFree([], false, view.critical_injuries);
+    if (arms === 0 && npcWeaponKind(attackKind ?? 'ranged') !== null) throw new ConflictError(CLOSE_ERRORS.HANDS);
+    if ((view.grapple === null && arms >= 2) || name === undefined) return;
     const found = namedWeapon(this.gameDataService.getAll().weapons as Weapon[], name);
     const body = view.kind === 'player' ? this.playerBody(campaignId, state) : view.stats.BODY ?? null;
-    if (found && !canHold(weaponRowFacts(null, found as unknown as Record<string, unknown>), 1, body)) throw new ConflictError(GRAPPLE_ERRORS.TWO_HANDED);
+    if (found && !canHold(weaponRowFacts(null, found as unknown as Record<string, unknown>), 1, body)) throw new ConflictError(view.grapple ? GRAPPLE_ERRORS.TWO_HANDED : CLOSE_ERRORS.HANDS);
   }
 
   /** #519: the entry of the range table for a ranged attack (Core PDF p.173-174). The weapon says its type, else the client does; a throw has its own (#497). */
@@ -937,8 +1020,7 @@ export class CombatService {
     }
 
     const hpBefore = target.hp.current;
-    const named = hit.named && canSuffer(target.injuries)
-      && !target.injuries.some((i) => isSuffered(i) && i.body_part === hit.named!.body_part && typeof i.name === 'string' && i.name.toLowerCase() === hit.named!.name.toLowerCase()) ? hit.named : undefined;
+    const named = CombatService.namedInjury(hit.named, target.injuries, target.id);
     const namedBonus = named ? CRITICAL_BONUS_DAMAGE : 0;
     if (hit.kind !== 'attack') {
       return {
@@ -985,8 +1067,9 @@ export class CombatService {
     let suffered = named ? [...target.injuries, named] : target.injuries;
     const injuries: ActiveCriticalInjury[] = [];
     const suffer = (): void => {
-      const injury = this.rollUnheldInjury(location, suffered, rng);
-      if (!injury) return;
+      const rolled = this.rollUnheldInjury(location, suffered, rng);
+      if (!rolled) return;
+      const injury = CombatService.sided(rolled, suffered, target.id);
       injuries.push(injury);
       suffered = [...suffered, injury];
     };
@@ -995,7 +1078,8 @@ export class CombatService {
     if (mortal && !hit.spares && !hit.noInjury) suffer();
     // Every Critical Injury deals its Bonus Damage (A8), the double sixes also when the table has nothing left to give
     let bonus = CRITICAL_BONUS_DAMAGE * ((critical ? 1 : 0) + injuries.length - rolled);
-    const aimedInjury = named ?? (hit.aim === 'leg' && penetrating > 0 && !hit.spares ? this.brokenLeg(suffered) : undefined);
+    const leg = !named && hit.aim === 'leg' && penetrating > 0 && !hit.spares ? this.brokenLeg(suffered) : undefined;
+    const aimedInjury = named ?? (leg && CombatService.sided(leg, suffered, target.id));
     if (aimedInjury) bonus += CRITICAL_BONUS_DAMAGE;
     const left = hpBefore - penetrating - bonus;
     const hpAfter = safeNumber(hit.spares && hpBefore > 1 && left < 0 ? 1 : Math.max(0, left));
@@ -1040,9 +1124,10 @@ export class CombatService {
       ? this.armorSources(campaignId, state)
       : { characterId: null, sources: [] as ArmorSource[] };
     const inventoryCharacterId = armor.characterId;
+    const before = this.getInjuries(state);
     const running = clampInt(character.death_save_penalty, 0, MAX_RUNNING_PENALTY);
     const out = this.applyHit(
-      { hp, sources: armor.sources, injuries: this.getInjuries(state), deathSavePenalty: running },
+      { hp, sources: armor.sources, injuries: before, deathSavePenalty: running, id: 'player' },
       hit,
       rng,
     );
@@ -1077,8 +1162,8 @@ export class CombatService {
       ablated: [],
     };
     let finalized = false;
-    const finalize = (): void => {
-      if (finalized) return;
+    const finalize = (): Pick<CombatResult, 'dropped_by_injury'> => {
+      if (finalized) return {};
       finalized = true;
       // Inventory mode: ablate after validation; synchronous, no await since the sources were read. Every covering
       // source with SP left loses 1 (or the hit's `ablate`).
@@ -1086,6 +1171,7 @@ export class CombatService {
         damage.ablated = this.inventoryService.ablateArmor(inventoryCharacterId, location, hit.kind === 'attack' ? hit.ablate : undefined);
         damage.sp_after_ablation = effectiveArmorSp(this.inventoryService.getArmorSources(inventoryCharacterId), location).current;
       }
+      return droppedSaid(added.length > 0 ? this.loseParts(campaignId, state, this.playerRow(campaignId)?.id, before, added) : []);
     };
     return { outcome: out, damage, stabilizationLost, finalize };
   }
@@ -1132,6 +1218,7 @@ export class CombatService {
   /** Whether a combatant can dodge a shot now, so somebody has to say if they do (REF 8, a drone as whoever runs it). */
   canDodge(campaignId: string, state: WorldState, view: CombatantView): boolean {
     if (view.unconscious || isHumanShield(view)) return false; // #526
+    if (view.defense_spot === null && cannotDodge(view.kind === 'player' ? this.getInjuries(state) : view.critical_injuries)) return false; // #533
     const side = view.kind === 'player' ? this.characterSide(campaignId, state, view) : this.npcDefender(campaignId, state, view);
     return !side.helpless && (side.combatNumber !== undefined || (side.ref ?? 0) >= DODGE_MIN_REF);
   }
@@ -1146,7 +1233,8 @@ export class CombatService {
     return {
       ...turn,
       reactions: {
-        dodge: !usesRange(kind) ? ENEMY_TURN_ERRORS.OPPOSED : this.canDodge(campaignId, state, target) || ENEMY_TURN_ERRORS.NO_DODGE,
+        dodge: target.defense_spot === null && cannotDodge(target.kind === 'player' ? this.getInjuries(state) : target.critical_injuries) ? ENEMY_TURN_ERRORS.HURT // #533
+          : !usesRange(kind) ? ENEMY_TURN_ERRORS.OPPOSED : this.canDodge(campaignId, state, target) || ENEMY_TURN_ERRORS.NO_DODGE,
         shield: this.canInterpose(campaignId, state, target, attack) || (shieldUp(shield) && shieldProblem(shield, attack)) || SHIELD_ERRORS.NONE,
       },
     };
@@ -1350,6 +1438,30 @@ export class CombatService {
   }
 
   /**
+   * #533 (Core PDF p.187-189): the end of a Turn in which somebody went far on foot: an injury that says so deals its Bonus Damage again,
+   * straight to HP, or costs the Move Action of the next Turn. The distance is what somebody entered (no map). Changes `state`; a line for each.
+   */
+  afterMoving(campaignId: string, state: WorldState, ended: string | null): string[] {
+    const moved = ended === null ? null : this.encounters.takeMoved(campaignId, ended);
+    const c = moved && this.encounters.getActive(campaignId)?.combatants.find((o) => o.id === ended);
+    if (!c || c.defeated || (c.kind === 'player' ? !state.character : false)) return [];
+    const injuries = c.kind === 'player' ? this.getInjuries(state) : c.critical_injuries;
+    const name = c.name.slice(0, 60);
+    const lines: string[] = [];
+    const [hurt, stopped] = [hurtByMoving(injuries, moved.m), stoppedByMoving(injuries, moved.m)];
+    if (hurt.length > 0 && (c.kind === 'player' || c.hp !== null)) {
+      const amount = Math.min(CRITICAL_BONUS_DAMAGE * hurt.length, MAX_HIT_AMOUNT);
+      const { hp_after } = this.land(campaignId, state, c, { kind: 'direct', damage: { amount } });
+      lines.push(`${name} went ${moved.m} m/yds with ${hurt.join(', ')}: ${amount} straight to HP (${hp_after} left)`);
+    }
+    if (stopped.length > 0) {
+      this.encounters.loseMove(campaignId, c.id, moved.round + 1);
+      lines.push(`${name} went ${moved.m} m/yds with ${stopped.join(', ')}: no Move Action in the next Turn`);
+    }
+    return lines;
+  }
+
+  /**
    * One attack on everybody of flesh in an area (#583, Core PDF p.215): each makes their own check or takes the dice straight to HP, armor
    * neither helps nor suffers. One whose sheet cannot say how is left to the GM (`resist` without a total), the others go on.
    * Synchronous, under the same terms as `defenseStrike`.
@@ -1393,11 +1505,11 @@ export class CombatService {
       const out: TrapOutcome = { ...who, ...(check && rolled ? { check: { ...check, ...rolled } } : {}) };
       if (rolled?.passed) return [out];
       if (dice) {
-        const { damage, hp_after, critical_injuries } = this.land(campaignId, state, target, {
+        const { damage, hp_after, critical_injuries, dropped_by_injury } = this.land(campaignId, state, target, {
           kind: 'attack', damage: { rolls: rollDice(dice.count, dice.sides, rng).rolls, sides: dice.sides }, location: 'body',
           ...(weapon ? { attackKind: 'melee' } : { attackKind: 'ranged', hazard: true, ...(trap.spares ? { ablate: 0 } : {}) }),
         }, rng);
-        Object.assign(out, { damage, hp_after, ...(critical_injuries ? { critical_injuries } : {}) });
+        Object.assign(out, { damage, hp_after, ...(critical_injuries ? { critical_injuries } : {}), ...(dropped_by_injury ? { dropped_by_injury } : {}) });
       }
       if (rows.length > 0) out.injuries = this.sufferForAMinute(campaignId, state, id, rows);
       return [out];
@@ -1409,18 +1521,25 @@ export class CombatService {
     const view = this.encounters.getActive(campaignId)!;
     const target = view.combatants.find((c) => c.id === id)!;
     const until = { encounter: view.id, round: (view.round ?? 1) + ROUNDS_PER_MINUTE };
-    let list = target.kind === 'player' ? this.getInjuries(state) : target.critical_injuries;
+    const before = target.kind === 'player' ? this.getInjuries(state) : target.critical_injuries;
+    let list = before;
+    const added: ActiveCriticalInjury[] = [];
     const said = rows.map((row) => {
       const same = (i: ActiveCriticalInjury) => i.body_part === row.location && i.name === row.name.slice(0, 200);
       if (list.some((i) => same(i) && !i.until && injuryEffectActive(i))) return `${row.name} already`;
       list = list.filter((i) => !(same(i) && i.until)); // a new minute begins
       if (!canSuffer(list)) return `${row.name}: no more injuries can be noted`;
-      list = withInjuries(list, [{ ...CombatService.injuryRecord(row), until }]);
-      return row.name;
+      // The same trap hurts the same arm again (#533)
+      const again = before.find((i) => same(i) && i.until && injurySide(i));
+      const injury = { ...(again ? { ...CombatService.injuryRecord(row), side: injurySide(again) } : CombatService.sided(CombatService.injuryRecord(row), list, id)), until };
+      list = withInjuries(list, [injury]);
+      added.push(injury);
+      return injuryTitle(injury);
     });
     if (target.kind === 'player') state.character = { ...state.character!, critical_injuries: list };
     else this.encounters.setInjuries(campaignId, id, list);
-    return said;
+    const fell = added.length > 0 ? this.loseParts(campaignId, state, id, before, added) : [];
+    return fell.length > 0 ? said.map((s) => (s === injuryTitle(added[0]) ? `${s} (drops ${fell.join(', ')})` : s)) : said;
   }
 
   /** The minute is over, or the fight it was counted in: those Critical Injuries are gone. Changes `state`; true when anybody lost one. */
@@ -1749,19 +1868,25 @@ export class CombatService {
     return { stat, skill, total, d10Roll, explodingD10, penaltyD10, applied_modifiers: terms };
   }
 
+  /** `loseParts` for a hit on an NPC, whose new injuries are not written yet. */
+  private npcLosesParts(campaignId: string, state: WorldState, row: CombatantView, out: HitOutcome): Pick<CombatResult, 'dropped_by_injury'> {
+    const added = newInjuries(out);
+    return droppedSaid(added.length > 0 ? this.loseParts(campaignId, state, row.id, row.critical_injuries, added) : []);
+  }
+
   /** One hit on any combatant, written at once: only inside a SQLite transaction that a later throw rolls back. */
   private land(campaignId: string, state: WorldState, target: CombatantView, hit: HitInput, rng?: RngFn): Partial<CombatResult> & { hp_after: number; death_save_required: boolean } {
     if (target.kind === 'player') {
       const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
-      applied.finalize();
+      const fell = applied.finalize();
       return {
-        damage: applied.damage, hp_after: applied.outcome.hpAfter, ...injuriesSaid(applied.outcome), aimed_injury: applied.outcome.aimedInjury,
+        ...fell, damage: applied.damage, hp_after: applied.outcome.hpAfter, ...injuriesSaid(applied.outcome), aimed_injury: applied.outcome.aimedInjury,
         death_save_required: applied.outcome.hpAfter <= 0, ...(applied.stabilizationLost ? { stabilization_lost: true } : {}),
       };
     }
     return this.encounters.withActiveNpc(campaignId, target.id, (row) => {
       const { out, damage, update } = this.npcHit(row, hit, rng);
-      return { result: { damage, hp_after: out.hpAfter, ...injuriesSaid(out), aimed_injury: out.aimedInjury, death_save_required: out.hpAfter <= 0 }, update };
+      return { result: { damage, hp_after: out.hpAfter, ...injuriesSaid(out), ...this.npcLosesParts(campaignId, state, row, out), aimed_injury: out.aimedInjury, death_save_required: out.hpAfter <= 0 }, update };
     });
   }
 
@@ -2032,6 +2157,7 @@ export class CombatService {
         if (silentKill(unseen, hpBefore, applied.out.hpAfter, weaponRow?.weapon.skill ?? skill0)) Object.assign(result, { death_save_required: false, death_save_failed: true });
         if (req.move?.id === 'flying_kick') { this.encounters.setProne(campaignId, targetId, true); result.prone = true; }
         if (drop && hit.kind === 'attack' && applied.damage.penetrating_damage > 0) result.dropped = drop();
+        Object.assign(result, this.npcLosesParts(campaignId, state0, target, applied.out)); // #533: of what is still in hand
         return { result, update: applied.update };
       }, this.beforeUnit ? () => this.beforeUnit?.('npc') : undefined);
       const unit = () => this.db.getDatabase().transaction(() => {
@@ -2112,7 +2238,7 @@ export class CombatService {
       const next = this.validateAndWrite(state);
       if (drop && applied.damage.penetrating_damage > 0) result.dropped = drop();
       if (jamNpc(side, r.attack)) result.weapon_jammed = true;
-      applied.finalize();
+      Object.assign(result, applied.finalize());
       return next;
     };
     await updateJson<WorldState>(
@@ -2409,7 +2535,7 @@ export class CombatService {
 
     await updateJson<WorldState>(
       wsPath,
-      (state) => {
+      (state) => this.db.getDatabase().transaction(() => {
         refuse();
         const hpBefore = this.getCharacterHp(state).current;
         const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
@@ -2424,9 +2550,9 @@ export class CombatService {
         if (applied.stabilizationLost) result.stabilization_lost = true;
 
         const next = this.validateAndWrite(state);
-        applied.finalize();
+        Object.assign(result, applied.finalize());
         return next;
-      },
+      })(),
       DEFAULT_WORLD_STATE,
       this.dataDir,
     );
@@ -2443,7 +2569,7 @@ export class CombatService {
     const out = this.applyHit(
       {
         hp: target.hp, sources: npcArmorSources(target.armor), injuries: target.critical_injuries,
-        deathSavePenalty: target.death_save_penalty,
+        deathSavePenalty: target.death_save_penalty, id: target.id,
       },
       hit,
       rng,
@@ -2478,6 +2604,7 @@ export class CombatService {
     campaignId: string, combatantId: string, amount: number, location?: 'head' | 'body', attackKind?: AttackKind, rng?: RngFn,
   ): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
+    const state = await this.worldState(campaignId);
     return this.encounters.withActiveNpc(campaignId, combatantId, (target) => {
       const { out, damage, update } = this.npcHit(target, manualHit(amount, location, attackKind), rng);
       const result: CombatResult = {
@@ -2488,6 +2615,7 @@ export class CombatService {
         hp_before: target.hp?.current ?? 0,
         hp_after: out.hpAfter,
         ...injuriesSaid(out),
+        ...this.npcLosesParts(campaignId, state, target, out),
         death_save_required: out.hpAfter <= 0,
       };
       return { result, update };
@@ -2549,10 +2677,10 @@ export class CombatService {
    */
   private injuryCare(
     campaignId: string, state: WorldState,
-    { injuryName, bodyPart, kind, cybertech, replacement: wanted }: { injuryName: string; bodyPart: 'head' | 'body'; kind: TreatmentKind; cybertech?: boolean; replacement?: unknown },
+    { injuryName, bodyPart, side, kind, cybertech, replacement: wanted }: { injuryName: string; bodyPart: 'head' | 'body'; side?: InjurySide; kind: TreatmentKind; cybertech?: boolean; replacement?: unknown },
   ): { injury: ActiveCriticalInjury; options: TreatmentOption[]; lasting: boolean; fit: (() => unknown) | null; finish: () => void } {
     // #521: two Broken Legs are two records: a Quick Fix goes to the one that has none yet
-    const open = this.getInjuries(state).filter((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated && !i.until);
+    const open = this.getInjuries(state).filter((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated && !i.until && (side === undefined || injurySide(i) === side));
     const injury = (kind === 'quick_fix' ? open.find((i) => !i.quick_fixed) : undefined) ?? open[0];
     if (!injury) throw new NotFoundError('Injury');
 
@@ -2572,7 +2700,11 @@ export class CombatService {
     // #316: a Treatment of a lost part replaces it. An injured cyberware part is not lost flesh.
     const lost = kind === 'treatment' && cybertech !== true ? lostPartFoundation(injury.name) : undefined;
     if (wanted !== undefined && lost === undefined) throw new ValidationError(REPLACEMENT_ERRORS.NOT_LOST);
-    const replacement = lost === undefined ? undefined : readReplacement(wanted === undefined ? { part: 'cloned' } : wanted, injury.name);
+    // #533: it goes where the part was lost, when somebody noted that
+    const place = lost !== undefined && lostPartHasSide(lost) ? injurySide(injury) : undefined;
+    const asked = asObject(wanted === undefined ? { part: 'cloned' } : wanted);
+    if (place && ownValue(asked, 'side') !== undefined && ownValue(asked, 'side') !== place) throw new ValidationError(REPLACEMENT_ERRORS.OTHER_SIDE);
+    const replacement = lost === undefined ? undefined : readReplacement(asked && place ? { ...asked, side: place } : asked, injury.name);
     if (typeof replacement === 'string') throw new ValidationError(replacement);
     let fitPart: (() => unknown) | null = null;
     if (lost !== undefined && replacement && (replacement.part === 'medical_grade' || replacement.bought)) {
@@ -2605,6 +2737,8 @@ export class CombatService {
     opts: {
       injuryName: string;
       bodyPart: 'head' | 'body';
+      /** #533: of two injuries with one name. */
+      side?: InjurySide;
       kind: TreatmentKind;
       skill: HealSkill;
       skillLevel: number;
@@ -2952,12 +3086,12 @@ export class CombatService {
         return { result: { care: 'Stabilization', dv: stabilizationDv[wound] }, next: state };
       }
       this.settleShorted(campaignId, state, true);
-      const [text] = this.getInjuries(state).filter((i) => i.name === care.injury_name && i.body_part === care.body_part && !i.treated && !i.until)
+      const [text] = this.getInjuries(state).filter((i) => i.name === care.injury_name && i.body_part === care.body_part && !i.treated && !i.until && (care.side === undefined || injurySide(i) === care.side))
         .map((i) => (typeof i.treatment === 'string' ? i.treatment : this.catalogInjury(i.body_part, i.name)?.treatment));
       const kind = parseTreatmentOptions(text) === 'permanent' ? 'quick_fix' : 'treatment'; // where the Quick Fix is all it takes
       if (ownValue(care.replacement as object ?? null, 'bought') === true) throw new ValidationError(HOSPITAL_ERRORS.INCLUDED);
       const { injury, options, fit, finish } = this.injuryCare(campaignId, state, {
-        injuryName: care.injury_name, bodyPart: care.body_part, kind, cybertech: care.cybertech, replacement: care.replacement,
+        injuryName: care.injury_name, bodyPart: care.body_part, side: care.side, kind, cybertech: care.cybertech, replacement: care.replacement,
       });
       const dv = Math.min(...options.map((o) => o.dv));
       admit(injury.name, dv);
@@ -3545,7 +3679,7 @@ export class CombatService {
         armor_penalty: status.armor_penalty,
         weapons: null,
         shield: this.shieldOf(campaignId, state, c),
-        can_dodge: !c.unconscious && !isHumanShield(c) && status.effective_stats.REF !== null && status.effective_stats.REF >= DODGE_MIN_REF,
+        can_dodge: !c.unconscious && !isHumanShield(c) && !cannotDodge(status.critical_injuries) && status.effective_stats.REF !== null && status.effective_stats.REF >= DODGE_MIN_REF,
         // #519: any other Action of the Round counts too
         turn_action: actionNow(c.turn_action, view.round) ?? (view.round !== null && actionTaken(state, `${view.id}:${view.round}`) ? OTHER_ACTION(view.round) : null),
       }),
@@ -4117,11 +4251,11 @@ export class CombatService {
   /** A hit without an attack roll, and what is said of it. Same terms as `land`. */
   private takes(campaignId: string, state: WorldState, target: CombatantView, hit: Extract<HitInput, { kind: 'direct' | 'brain' }>, rng?: RngFn): { took: NonNullable<GrappleResult['target']>; injury?: ActiveCriticalInjury } {
     const before = this.hpOrThrow(state, target);
-    const { hp_after, death_save_required, stabilization_lost, damage, aimed_injury } = this.land(campaignId, state, target, hit, rng);
+    const { hp_after, death_save_required, stabilization_lost, damage, aimed_injury, dropped_by_injury } = this.land(campaignId, state, target, hit, rng);
     return {
       took: {
         id: target.id, name: target.name, damage: hit.damage.amount + (damage?.bonus_damage ?? 0), hp_before: before, hp_after, death_save_required,
-        ...(stabilization_lost ? { stabilization_lost: true as const } : {}),
+        ...(stabilization_lost ? { stabilization_lost: true as const } : {}), ...(dropped_by_injury ? { dropped_by_injury } : {}),
       },
       injury: aimed_injury,
     };
@@ -4137,7 +4271,7 @@ export class CombatService {
   // ── Martial Arts Special Moves (#527, Core PDF p.179-181, FAQ p.4-5) ──
 
   /** Refuses a Special Move that cannot be tried (`moveProblem`), else its catalog row and the injury it gives. Changes nothing. */
-  private moveReady(campaignId: string, state: WorldState, me: CombatantView, target: CombatantView, { id, moved, head }: { id: SpecialMoveId; moved?: boolean; head?: boolean }): { row: SpecialMoveRow; named?: ActiveCriticalInjury } {
+  private moveReady(campaignId: string, state: WorldState, me: CombatantView, target: CombatantView, { id, moved, head, side }: { id: SpecialMoveId; moved?: boolean; head?: boolean; side?: InjurySide }): { row: SpecialMoveRow; named?: ActiveCriticalInjury } {
     if (me.defense_spot !== null) throw new ConflictError(MOVE_ERRORS.BY_DEFENSE);
     const row = this.gameDataService.getSpecialMoves().find((r) => r.move === id);
     const form = formSkill(id);
@@ -4155,7 +4289,9 @@ export class CombatService {
     if (name === undefined) return { row: row! };
     const injury = this.injuryRows().find((r) => r.location === (head ? 'head' : 'body') && r.name.toLowerCase() === name.toLowerCase());
     if (!injury) throw new ConflictError(MOVE_ERRORS.NO_INJURY);
-    return { row: row!, named: CombatService.injuryRecord(injury) };
+    const suffered = target.kind === 'player' ? this.getInjuries(state) : target.critical_injuries;
+    if (side && !openSides(injury.name, suffered).includes(side)) throw new ConflictError(INJURY_ERRORS.SIDE_TAKEN); // #533
+    return { row: row!, named: { ...CombatService.injuryRecord(injury), ...(side ? { side } : {}) } };
   }
 
   /** What a strike adds to the attack; also its last check, on the rows of the atomic unit. */
@@ -4189,7 +4325,7 @@ export class CombatService {
         if (c.kind === 'player' && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
       }
       if (luck && me.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
-      const { row, named } = this.moveReady(campaignId, state, me, target, { id: move });
+      const { row, named } = this.moveReady(campaignId, state, me, target, { id: move, side: req.side });
       const body = move === 'counter_throw' ? this.bodyOf(campaignId, state, me) : 0;
       if (move !== 'armor_breaking') this.hpOrThrow(state, target);
       const pool = this.ownPool(campaignId, state, me, { stat: 'DEX', skill: formSkill(move) }, modifiers, [targetId]);

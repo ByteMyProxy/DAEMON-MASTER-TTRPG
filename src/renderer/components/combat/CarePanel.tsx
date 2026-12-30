@@ -25,6 +25,7 @@ import { useCombatStore, type CombatActionResult } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
+import { injurySide, injuryTitle } from '@shared/combat/injuredParts';
 import { STABILIZE_SKILLS, type AttackKind, type HealSkill, type StabilizeSkill, type TreatmentKind } from '@shared/combat/rules';
 import type { PartReplacement } from '@shared/data/cyberwareCondition';
 import { getCriticalInjuries } from '@shared/data/GameDataLoader';
@@ -213,15 +214,16 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
         skill: activeTreatSkill,
         skill_level: level,
       };
+      if (injurySide(injury)) body.side = injurySide(injury); // #533
       if (tech !== null) body.actor_tech = tech;
       if (treatCybertech) body.cybertech = true;
-      const part = replacementBody(injury.name, treatKind, treatCybertech, replacement);
+      const part = replacementBody(injury, treatKind, treatCybertech, replacement);
       if (part) body.replacement = part;
       const result = await apiClient.post<TreatInjuryResult>('/api/game/treat-injury', body);
       setTreatResult(result);
       setLastResult(
         result,
-        `${KIND_LABELS[result.kind]} "${injury.name}" (${injury.body_part}) with ${result.skill_used}: ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})${replacedText(result.injury)}`,
+        `${KIND_LABELS[result.kind]} "${injuryTitle(injury)}" (${injury.body_part}) with ${result.skill_used}: ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})${replacedText(result.injury)}`,
         campaignId,
       );
       if (result.success) setReplacement(INCLUDED_CLONE); // a failed one keeps the choice for the next try
@@ -453,7 +455,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                         </label>
                       </div>
                       {injury && treatKind === 'treatment' && !treatCybertech && (
-                        <ReplacementPicker injuryName={injury.name} value={replacement} onChange={setReplacement} />
+                        <ReplacementPicker injury={injury} value={replacement} onChange={setReplacement} />
                       )}
                       {activeTreatSkill === 'Surgery' && !treatCybertech && (
                         <p className="text-xs text-muted-foreground">Surgery: Medtech only (usually an NPC Medtech).</p>

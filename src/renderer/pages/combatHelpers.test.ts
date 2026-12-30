@@ -537,11 +537,12 @@ describe('legacyWeaponFacts (#663)', () => {
 describe('replacement part of a Treatment (#316)', () => {
   it('is sent only for a lost natural part, with a side only where there is one', () => {
     const value = { part: 'medical_grade', side: 'left', bought: true } as const;
-    expect(replacementBody('Lost Eye', 'treatment', false, value)).toEqual(value);
-    expect(replacementBody('Lost Ear', 'treatment', false, value)).toEqual({ part: 'medical_grade', bought: true });
-    expect(replacementBody('Lost Eye', 'quick_fix', false, value)).toBeUndefined();
-    expect(replacementBody('Lost Eye', 'treatment', true, value)).toBeUndefined();
-    expect(replacementBody('Broken Arm', 'treatment', false, value)).toBeUndefined();
+    expect(replacementBody({ name: 'Lost Eye' }, 'treatment', false, value)).toEqual(value);
+    expect(replacementBody({ name: 'Lost Ear' }, 'treatment', false, value)).toEqual({ part: 'medical_grade', bought: true });
+    expect(replacementBody({ name: 'Lost Eye' }, 'quick_fix', false, value)).toBeUndefined();
+    expect(replacementBody({ name: 'Lost Eye' }, 'treatment', true, value)).toBeUndefined();
+    expect(replacementBody({ name: 'Broken Arm' }, 'treatment', false, value)).toBeUndefined();
+    expect(replacementBody({ name: 'Lost Eye', side: 'right' }, 'treatment', false, { part: 'cloned', bought: false })).toEqual({ part: 'cloned', bought: false, side: 'right' }); // #533
   });
   it('says what replaced the part', () => {
     const inj = { name: 'Lost Eye', effect: 'x', body_part: 'head', treated: true } as const;
@@ -564,6 +565,12 @@ describe('Aimed Shots (#521)', () => {
     expect(treatableChoices([fixed])[0].label).toBe('Broken Leg (body, quick-fixed)');
   });
 
+  it('injuries of two sides are two choices (#533)', () => {
+    const list = [leg({ side: 'left' }), leg({ side: 'right' })];
+    expect(treatableChoices(list).map((c) => c.label)).toEqual(['Broken Leg (left) (body)', 'Broken Leg (right) (body)']);
+    expect(treatableInjury(list, injuryKey(list[1]), 'treatment')).toBe(list[1]);
+  });
+
   it('nothing that is part of an arm, and no grenade, is a held item', () => {
     const you = { kind: 'player', defense_spot: null } as CombatantView;
     const w = { equipped: true, inventory_id: 'a', name: 'Blade' };
@@ -576,5 +583,6 @@ describe('Aimed Shots (#521)', () => {
     expect([aimText('body'), aimText('held_item')]).toEqual(['', ' (Aimed Shot, held item)']);
     expect(aimedText({})).toBe('');
     expect(aimedText({ aimed_injury: leg(), dropped: { name: 'Blade' } })).toBe('Critical Injury: Broken Leg (Aimed Shot); Dropped: Blade. Picking it up takes an Action');
+    expect(aimedText({ dropped_by_injury: ['Gun', 'Shield'] })).toBe('Drops: Gun, Shield');
   });
 });

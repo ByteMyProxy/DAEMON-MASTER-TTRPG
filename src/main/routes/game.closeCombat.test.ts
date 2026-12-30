@@ -181,6 +181,18 @@ describe('hands', () => {
     ok(await s.hit('melee', { weapon_inventory_id: same }));
   });
 
+  it('a popup shield in an arm that an injury put out of use takes no second hand (#533)', async () => {
+    const s = await scene({ parts: [['Cyberarm', 'left'], ['Lid Arm', 'left']] });
+    const [stick, pole] = [await s.own('weapons:any stick'), await s.own('weapons:long pole')];
+    ok(await s.equip((await s.status()).shields.find((x) => x.held_in)!.inventory_id));
+    const broken = (side: string) => s.world((ws) => { ws.character!.critical_injuries = [{ name: 'Broken Arm', side, body_part: 'body', effect: '[EXAMPLE]', quick_fix: 'N/A', treatment: 'N/A', death_save_penalty: 0, treated: false }] as never; });
+    await broken('left');
+    ok(await s.hit('melee', { weapon_inventory_id: stick }));
+    expect(await said(s.hit('melee', { weapon_inventory_id: pole }))).toEqual([409, CLOSE_ERRORS.HANDS]);
+    await broken('right');
+    expect(await said(s.hit('melee', { weapon_inventory_id: stick }))).toEqual([409, CLOSE_ERRORS.HANDS]);
+  });
+
   it('without an arm there is no blade in it either; an arm taken off is no hand (p.366)', async () => {
     const s = await scene({ parts: [['Cyberarm', 'left'], ['Quick Change Mount', 'left'], ['Cyberarm', 'right'], ['Spoons', 'right']] });
     const pole = await s.own('weapons:long pole');

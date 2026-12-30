@@ -18,6 +18,7 @@ import type { EncounterService } from './EncounterService.js';
 import { tableRules } from '../campaign/tableRules.js';
 import { AppError, ConflictError, NotFoundError, ServiceUnavailableError } from '../../../shared/errors.js';
 import { TURN_ERRORS } from '../../../shared/combat/combatants.js';
+import { handsFree } from '../../../shared/combat/closeCombat.js';
 import { npcHands } from '../../../shared/combat/grapple.js';
 import { usesRange, type AttackKind } from '../../../shared/combat/rules.js';
 import {
@@ -207,7 +208,7 @@ export class EnemyTurnService {
 
   private options(view: EncounterView, me: CombatantView): EnemyOptions {
     const weapons = enemyWeapons(this.gameData.getAll().weapons as Weapon[], this.gameData.getRangeTables());
-    return enemyOptions(me, view.combatants, weapons, { handFree: npcHands(me) >= 1, taken: (by) => this.encounters.holds(view.campaign_id, by) });
+    return enemyOptions(me, view.combatants, weapons, { handFree: npcHands(me) >= 1, arms: handsFree([], false, me.critical_injuries), taken: (by) => this.encounters.holds(view.campaign_id, by) });
   }
 
   /** Rolls what waits as long as the target has no choice in it. */

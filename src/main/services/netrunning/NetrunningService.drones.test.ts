@@ -368,6 +368,18 @@ describe('a Defense that hits an area (#773)', () => {
     expect(line).toContain(`Critical Injury: ${names.join(', ')}`);
   });
 
+  it('says the side of an injury and what fell because of it (#533)', async () => {
+    const all = gds.getAll();
+    vi.spyOn(gds, 'getAll').mockReturnValue({ ...all, 'critical-injuries': (all['critical-injuries'] as object[]).map((i) => ({ ...i, name: 'Broken Arm', effect: "The Broken Arm cannot be used. You drop any items in that arm's hand immediately." })) } as never);
+    await ready(LOBBER.name, grenades(), { targets: [{ name: 'Guard', interpose: false }], dv: 13 });
+    encounters.patch(id, row('Guard')!.id, { shield: { current: 5, max: 5 } });
+    encounters.setShield(id, row('Guard')!.id, true);
+    vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((buf) => { (buf as Uint8Array).fill(0); return buf; });
+    const { said: line } = (await its(LOBBER.name, seq(5, 6, 6, 1, 1, 2)))!;
+    expect(line).toContain(`Critical Injury: Broken Arm (left) (Drops: ${row('Guard')!.shield!.name})`);
+    expect(row('Guard')!.shield).toMatchObject({ in_hand: false });
+  });
+
   it('asks who is there before each attack, the DV of the square, and what each does about it', async () => {
     await ready(LOBBER.name, grenades(), {});
     expect((await its(LOBBER.name, seq())).said).toBe('Its attack is due: say who is in its area');

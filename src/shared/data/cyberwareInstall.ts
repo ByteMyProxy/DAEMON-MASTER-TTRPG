@@ -15,7 +15,7 @@ import {
 import type { CprStat } from '../combat/combatants.js';
 import { meaningNameKey } from '../types/gamedata.js';
 import { ownValue } from '../utils/rawObject.js';
-import { activeInjuryFoundations, isMedicalGradeRow, readCyberwareCondition, readEmpShield, readShorted } from './cyberwareCondition.js';
+import { injuryKeepsOut, isMedicalGradeRow, readCyberwareCondition, readEmpShield, readShorted } from './cyberwareCondition.js';
 import {
   limbKindOf, makeNameResolver, parseRequires, RESOLVER_BUDGET_SPENT, REQUIRES_MAX_RESOLVER_CALLS,
   type CatalogNameResolver, type LimbKind, type NameResolver, type NeedEntry, type ResolvedName, type StatMin,
@@ -1093,10 +1093,12 @@ export function validateInstall(
   const r = t.rules;
   // C4: before the side checks, so the answer is the same whatever side is given.
   if (r.requires_unreadable === true) return { ok: false, reason: 'requirement_unreadable' };
-  // #315: no side is stored with an injury, so it counts for both. Before the host checks: treat it first, then buy the foundation.
-  const injured = new Set([...activeInjuryFoundations(opts.injuries).keys()].map(canon));
+  // #315: before the host checks: treat it first, then buy the foundation. #533: only on the side that is hurt, or on either for a pair.
+  const keepsOut = injuryKeepsOut(opts.injuries);
+  const pair = r.paired === true && r.natural_limb === undefined;
+  const injured = (foundation: string, at: Side | null) => keepsOut(foundation, at, pair && (at === null || isNaturalSide(at)));
   const related = relatedFoundations(r, opts.host);
-  if (related.length > 0 && related.every(f => injured.has(f))) return { ok: false, reason: 'injury_active' };
+  if (related.length > 0 && related.every(f => injured(f, side ?? null))) return { ok: false, reason: 'injury_active' };
   if (r.speedware && !t.medicalGrade && hasSpeedware(states)) return { ok: false, reason: 'speedware_limit' };
   const name = canon(t.name);
   const insts = instancesByCanonKey(states);
@@ -1157,7 +1159,7 @@ export function validateInstall(
     // A medical-grade host has no option slots; a natural-limb option is placed as on a natural limb.
     if (present.length > 0 && !natural) return { ok: false, reason: 'parent_medical_grade' };
     if (!natural) return { ok: false, reason: 'parent_missing' };
-    if (injured.has(LIMB_FOUNDATIONS[r.natural_limb as LimbKind])) return { ok: false, reason: 'injury_active' };
+    if (injured(LIMB_FOUNDATIONS[r.natural_limb as LimbKind], want)) return { ok: false, reason: 'injury_active' };
     const pieces = states.filter(s => s.id !== t.id && isValidInstalled(s) && s.parentKey === null && s.side === want
       && s.rules.natural_limb === r.natural_limb && s.rules.requires_unreadable !== true);
     if (pieces.some(p => canon(p.name) === name)) {
@@ -1167,7 +1169,7 @@ export function validateInstall(
       return { ok: false, reason: 'natural_limb_taken' };
     }
   } else {
-    if (injured.has(canon(inst.name))) return { ok: false, reason: 'injury_active' };
+    if (injured(inst.name, inst.side ?? want)) return { ok: false, reason: 'injury_active' };
     if (inst.destroyed) return { ok: false, reason: 'parent_destroyed' };
     // R-A8: a paired option needs usable instances of the RESOLVED host on two sides.
     const usableOn = (which: Side) => {
@@ -1189,7 +1191,7 @@ export function validateInstall(
 
   for (const crossName of r.cross_slots ?? []) {
     const crossKey = canon(crossName);
-    if (injured.has(crossKey)) return { ok: false, reason: 'injury_active' };
+    if (injured(crossKey, want)) return { ok: false, reason: 'injury_active' };
     const cross = (want ? insts.get(sideKey(crossKey, want)) : undefined) ?? insts.get(crossKey);
     const needed = cross === inst ? costOf(r) + 1 : 1;
     if (!cross || cross.free < needed) return { ok: false, reason: 'cross_slot_missing' };

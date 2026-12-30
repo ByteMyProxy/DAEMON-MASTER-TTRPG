@@ -1,5 +1,6 @@
 import { FACEDOWN_ERRORS, readChoice, readFacedownRequest, readOver } from '../../shared/combat/facedown.js';
 import { INVOLVES_ERROR, readInvolves } from '../../shared/combat/injuryEffects.js';
+import { INJURY_ERRORS, INJURY_SIDES, MOVED_MAX, type InjurySide } from '../../shared/combat/injuredParts.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, SPECIAL_MOVE_IDS, isStrike } from '../../shared/combat/specialMoves.js';
 import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
 import { INTERFACE_ABILITIES } from '../../shared/netrunning/programEffects.js';
@@ -491,6 +492,14 @@ router.post('/grab', async (req: Request, res: Response, next: NextFunction) => 
   } catch (error) { next(error); }
 });
 
+/** #533: the side of an injury, where one can be said; absent: rolled, or whichever there is. */
+function readSide(raw: unknown, allowed = true): InjurySide | undefined {
+  if (raw === undefined) return undefined;
+  const side = INJURY_SIDES.find((s) => s === raw);
+  if (!side || !allowed) throw new ValidationError(INJURY_ERRORS.SIDE);
+  return side;
+}
+
 // #527 (p.179-181): the Special Moves of Martial Arts. The strikes are attacks, Counter Throw is an Action, the others take none.
 router.post('/special-move', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -504,10 +513,11 @@ router.post('/special-move', async (req: Request, res: Response, next: NextFunct
     if (!body.in_reach) throw new ConflictError(CLOSE_ERRORS.OUT_OF_REACH);
     if (body.moved !== undefined && (move !== 'flying_kick' || typeof body.moved !== 'boolean')) throw new ValidationError(MOVE_ERRORS.MOVED);
     const head = validateOptionalBoolean(body.head, 'head');
+    const side = readSide(body.side, move === 'grab_escape'); // #533
     const interpose = validateOptionalBoolean(body.interpose, 'interpose');
     const luck = parseLuck(req.body);
     const modifiers = parseModifiers(body, svc);
-    const act = () => svc.combatService.specialMove(campaignId, { attackerId, targetId, move, head, moved: body.moved as boolean | undefined, interpose, modifiers, luck });
+    const act = () => svc.combatService.specialMove(campaignId, { attackerId, targetId, move, head, side, moved: body.moved as boolean | undefined, interpose, modifiers, luck });
     const result = await rowAction(svc, campaignId, attackerId, act, SPECIAL_MOVES[move].kind === 'combo', isStrike(move));
     await afterSilentKill(svc, campaignId, result.strike ?? {});
     if (luck > 0) await mirrorSheet(svc, campaignId);
@@ -646,6 +656,18 @@ router.post('/encounter/:campaignId/combatants/:combatantId/cover', async (req: 
     if (typeof must !== 'boolean') throw new ValidationError('must must be true or false');
     svc.encounterService.setCover(campaignId, combatantId, must);
     res.json({ must_take_cover: must });
+  } catch (error) { next(error); }
+});
+
+// #533 (Core PDF p.187-189): how far this combatant went on foot in this Turn, all of it, for the injuries that ask. No Action, never the Turn.
+router.post('/encounter/:campaignId/combatants/:combatantId/moved', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const distance = ownValue(asObject(req.body), 'distance');
+    if (typeof distance !== 'number' || !Number.isInteger(distance) || distance < 0 || distance > MOVED_MAX) throw new ValidationError(INJURY_ERRORS.DISTANCE);
+    res.json({ moved: svc.encounterService.setMoved(campaignId, combatantId, distance).moved });
   } catch (error) { next(error); }
 });
 
@@ -875,7 +897,7 @@ router.post('/heal', async (req: Request, res: Response, next: NextFunction) => 
 router.post('/treat-injury', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, injury_name, body_part, kind, skill, skill_level, actor_tech, cybertech, replacement } = req.body as Record<string, unknown>;
+    const { campaign_id, injury_name, body_part, kind, skill, skill_level, actor_tech, cybertech, replacement, side } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validInjuryName = validateString(injury_name, 'injury_name', MAX_INJURY_NAME_LENGTH);
@@ -893,6 +915,7 @@ router.post('/treat-injury', async (req: Request, res: Response, next: NextFunct
     const result = await svc.combatService.treatInjury(validCampaignId, {
       injuryName: validInjuryName,
       bodyPart: validBodyPart,
+      side: readSide(side),
       kind: validKind,
       skill: validSkill,
       skillLevel: validLevel,
@@ -969,13 +992,14 @@ router.post('/service', async (req: Request, res: Response, next: NextFunction) 
 // POST /hospital - Hospital care (#623, Core Rulebook PDF p.226): `care` stabilize, or treat with the injury and what replaces a lost part
 router.post('/hospital', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { campaign_id, care, injury_name, body_part, cybertech, replacement } = req.body as Record<string, unknown>;
+    const { campaign_id, care, injury_name, body_part, cybertech, replacement, side } = req.body as Record<string, unknown>;
     const campaignId = validateCampaignId(campaign_id);
     const what = validateOneOf(care, ['stabilize', 'treat'] as const, HOSPITAL_ERRORS.CARE);
     res.json(await (req as ServiceRequest).services.combatService.hospitalCare(campaignId, what === 'stabilize' ? { care: what } : {
       care: what,
       injury_name: validateString(injury_name, 'injury_name', MAX_INJURY_NAME_LENGTH),
       body_part: validateOneOf(body_part, ['head', 'body'] as const, 'body_part must be "head" or "body"'),
+      side: readSide(side),
       cybertech: validateOptionalBoolean(cybertech, 'cybertech'),
       replacement, // #316: checked by `readReplacement` against the injury
     }));

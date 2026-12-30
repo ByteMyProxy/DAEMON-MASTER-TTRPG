@@ -41,9 +41,11 @@ import { isAfraid } from '@shared/combat/facedown';
 import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
 import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
-import { CLOSE_ERRORS, canHold, isUnarmed, namedHurtHand, unarmedDice } from '@shared/combat/closeCombat';
+import { CLOSE_ERRORS, canHold, handsFree, isUnarmed, namedHurtHand, unarmedDice } from '@shared/combat/closeCombat';
 import { RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import { effectiveStat } from '@shared/combat/derivedStats';
+import { INJURY_ERRORS } from '@shared/combat/injuredParts';
+import { cannotDodge } from '@shared/combat/injuryEffects';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
 import { GRAPPLE_ERRORS, GRAPPLE_PENALTY, shieldProblem } from '@shared/combat/grapple';
 import { throwRow } from '@shared/combat/rangeTable';
@@ -315,9 +317,13 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const arrows = isPlayerAttacker && activeKind === 'ranged' ? invWeapon?.arrows : undefined;
   const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
   // #520; #526: an NPC in a Grapple has one hand for a weapon the catalog knows
-  const npcHands = !isPlayerAttacker && !usesBody && attacker?.grapple && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker.stats.BODY ?? null) ? GRAPPLE_ERRORS.TWO_HANDED : undefined;
+  // #533: or fewer arms, because of an injury
+  const armsLeft = !isPlayerAttacker && !usesBody && attacker ? handsFree([], false, attacker.critical_injuries) : 2;
+  const npcHands = armsLeft === 0 || (armsLeft === 1 && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker?.stats.BODY ?? null)) ? CLOSE_ERRORS.HANDS
+    : !isPlayerAttacker && !usesBody && attacker?.grapple && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker.stats.BODY ?? null) ? GRAPPLE_ERRORS.TWO_HANDED : undefined;
   const handsProblem = isPlayerAttacker ? (usesBody ? undefined : invWeapon?.hands_problem) : npcHands;
-  const helpless = target?.unconscious === true || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
+  const lamed = target !== undefined && target.defense_spot === null && cannotDodge(target.critical_injuries); // #533
+  const helpless = target?.unconscious === true || lamed || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
     : status ? effectiveStatLine(status, character.stats ?? {}) : '';
@@ -329,6 +335,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   /** The first reason why the button is off. */
   const why = stops || [
     ambushed && `${ambushed}.`,
+    attacker?.no_action && `${INJURY_ERRORS.NO_ACTION}.`, // #533
     action.blocked && action.text,
     noDamage && 'This weapon has no damage dice in the catalog, so it cannot attack.',
     jammed && 'The weapon is jammed.',
@@ -577,7 +584,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
       if (result.thrown) setKind(''); // #497: the next weapon in the list is not thrown unless somebody says so
       setLastResult(result, attackLogText(result, attacker.name, target.name, attackLabel, aimText(location)), campaignId, encounter.id);
       await onAttacked();
-      if (result.ammo || result.thrown || result.dropped) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
+      if (result.ammo || result.thrown || result.dropped || result.dropped_by_injury) await refreshInventoryOf(status?.inventory_character_id); // the round is gone, or something left the hand
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Attack failed');
       // A refusal (e.g. a jam or an unequip elsewhere) may mean the weapon list changed
@@ -803,6 +810,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {shells && <p>A shell cannot be aimed. One roll; everybody it hits takes the same damage on the body.</p>}
           {suppress && <p>REF + Autofire against the WILL + Concentration of each of them. Nobody is hurt; whoever loses has to get to cover.</p>}
           {blast && <p>Aimed at a place, never at a person. One roll of the damage for everybody in it, on the body; cover holds unless the damage destroys it. A miss still goes off, where the GM says.</p>}
+          {lamed && !surprised && <p role="status">An injury keeps {target?.name} from dodging{closeUp ? ': a Melee Attack lands' : ''}.</p>}
           {closeUp && !interpose && !surprised && !helpless && <p>The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>}
           {(activeKind === 'melee' || activeKind === 'martial_arts') && <p>Melee Weapon and Martial Arts attacks ignore half the target&apos;s SP (rounded up).</p>}
         </div>

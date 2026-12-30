@@ -2,6 +2,7 @@
 import { hitDamageText } from '@/lib/combatLog';
 import { againstText, aimText, defenseLogText, poolBreakdown, resistText, shieldText, aimedText } from '@/pages/combatHelpers';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS, formSkill, moveProblem, type SpecialMoveId } from '@shared/combat/specialMoves';
+import { fellText, injuryNames } from '@shared/combat/injuries';
 import { effectiveStat } from '@shared/combat/derivedStats';
 import { skillLookupFromList, skillLookupFromMap } from '@shared/combat/combatants';
 import { woundState } from '@shared/combat/rules';
@@ -74,7 +75,7 @@ export function moveResultText(r: SpecialMoveResult, head: boolean, attacker: st
   return [
     `${title}: works (${roll})`,
     r.ablated && (r.ablated.length > 0 ? r.ablated.map((a) => `${a.name} SP ${a.sp_before} → ${a.sp_after}`).join(', ') : 'no worn armor to wear down'),
-    r.move === 'grab_escape' && 'out of the Grapple', r.injury && `Critical Injury: ${r.injury.name}`,
+    r.move === 'grab_escape' && 'out of the Grapple', r.injury && `Critical Injury: ${injuryNames([r.injury])}`, fellText(t?.dropped_by_injury),
     t && t.damage > 0 && `${t.damage} straight to HP (${t.hp_before} → ${t.hp_after})`, r.move === 'counter_throw' && 'Prone',
     t?.death_save_required && 'Death Save required', t?.stabilization_lost && 'no longer stabilized',
   ].filter(Boolean).join('; ');

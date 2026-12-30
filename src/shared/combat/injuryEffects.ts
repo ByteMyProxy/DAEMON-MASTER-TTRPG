@@ -6,7 +6,8 @@
  */
 import type { ActiveCriticalInjury } from '../types/character.js';
 import { cleanModifierLabel, type RollModifier } from '../dice/modifiers.js';
-import { INJURY_TERMS, injuryEffectActive, usesRange, type AttackKind } from './rules.js';
+import { deadArms, injuryPart, injurySide } from './injuredParts.js';
+import { CRITICAL_BONUS_DAMAGE, INJURY_TERMS, injuryEffectActive, usesRange, type AttackKind } from './rules.js';
 
 /** What a check can involve, which the app cannot know by itself. */
 export const INVOLVES = ['vision', 'hearing', 'speech', 'hand'] as const;
@@ -30,7 +31,7 @@ export interface InjuryEffects {
   move?: { value: number; min: number };
   /** Aimed Shots to the head multiply the damage that got through by this. */
   headMultiplier?: number;
-  /** Said by the text, applied nowhere yet (#533) or the GM's. */
+  /** #533: what else the text costs. That somebody cannot speak is the GM's. */
   noDodge?: true;
   noNextAction?: true;
   mute?: true;
@@ -115,14 +116,14 @@ export function readInjuryEffects(text: unknown): InjuryEffects | null {
   return out;
 }
 
-type Record_ = { name?: unknown; effect?: unknown; treated?: unknown; quick_fixed?: unknown };
+type Record_ = { name?: unknown; effect?: unknown; treated?: unknown; quick_fixed?: unknown; side?: unknown; until?: unknown };
 
 /** The injuries whose effect is active now and readable: a Quick Fix suspends it, a Treatment ends it. */
-function inEffect(injuries: readonly Record_[] | undefined): { name: string; effects: InjuryEffects }[] {
+function inEffect(injuries: readonly Record_[] | undefined): { name: string; effects: InjuryEffects; injury: Record_ }[] {
   // The window reads the stored list as it is: a damaged save gives no effect instead of an error
   return (Array.isArray(injuries) ? injuries as readonly Record_[] : []).filter((i) => typeof i === 'object' && i !== null && injuryEffectActive(i)).flatMap((i) => {
     const effects = readInjuryEffects(i.effect);
-    return effects ? [{ name: cleanModifierLabel(i.name) ?? 'Critical Injury', effects }] : [];
+    return effects ? [{ name: cleanModifierLabel(i.name) ?? 'Critical Injury', effects, injury: i }] : [];
   });
 }
 
@@ -160,9 +161,30 @@ export const moveInjuries = (injuries: readonly Record_[] | undefined): string[]
 /** What the damage of an Aimed Shot to the head is multiplied by: 2, or more with an injury that says so. */
 export const headMultiplier = (injuries: readonly Record_[] | undefined): number => Math.max(2, ...inEffect(injuries).map(({ effects }) => effects.headMultiplier ?? 0));
 
-/** Hands that are hurt, so that Actions with them are harder. */
-export const hurtHands = (injuries: readonly Record_[] | undefined): number =>
-  inEffect(injuries).filter(({ effects }) => effects.penalties.some((p) => p.on === 'actions' && p.involves === 'hand')).length;
+/** Hands that are hurt, so that Actions with them are harder. One on an arm that holds nothing any more does not count (#533). */
+export function hurtHands(injuries: readonly Record_[] | undefined): number {
+  const hurt = inEffect(injuries).filter(({ effects }) => effects.penalties.some((p) => p.on === 'actions' && p.involves === 'hand'));
+  if (hurt.length === 0) return 0;
+  const { sides } = deadArms(inEffect(injuries).map((i) => i.injury));
+  return hurt.filter(({ injury }) => !sides.has(injurySide(injury)!)).length;
+}
+
+/** #533: "You cannot dodge attacks", neither a shot nor a Melee Attack (the book calls the Evasion against one a dodge too, p.180). */
+export const cannotDodge = (injuries: readonly Record_[] | undefined): boolean => inEffect(injuries).some(({ effects }) => effects.noDodge);
+
+/** #533: names of the injuries that hurt again after this distance on foot in a Turn. One of a minute had no Bonus Damage, so none comes back. */
+export const hurtByMoving = (injuries: readonly Record_[] | undefined, moved: number): string[] =>
+  inEffect(injuries).filter(({ effects, injury }) => !injury.until && effects.hurtsAfter !== undefined && moved > effects.hurtsAfter).map(({ name }) => name);
+
+/** #533: names of the injuries that cost the next Move Action after this distance. */
+export const stoppedByMoving = (injuries: readonly Record_[] | undefined, moved: number): string[] =>
+  inEffect(injuries).filter(({ effects }) => effects.noMoveAfter !== undefined && moved > effects.noMoveAfter).map(({ name }) => name);
+
+/** #533: what a distance on foot would cost, for whoever has to say how far they went; none: nobody asks. */
+export const movingCosts = (injuries: readonly Record_[] | undefined): string[] => inEffect(injuries).flatMap(({ name, effects, injury }) => [
+  ...(effects.hurtsAfter !== undefined && !injury.until ? [`${name}: more than ${effects.hurtsAfter} m/yds deals ${CRITICAL_BONUS_DAMAGE} damage at the end of the Turn`] : []),
+  ...(effects.noMoveAfter !== undefined ? [`${name}: more than ${effects.noMoveAfter} m/yds costs the next Move Action`] : []),
+]);
 
 /** The penalties that only the player or the GM can say apply to a check with this Skill (undefined: none). */
 export function openPenalties(injuries: readonly Record_[] | undefined, skill: string | undefined): { involves: Involves; text: string }[] {
@@ -179,19 +201,22 @@ const onText = ({ on, involves }: InjuryPenalty): string =>
   `${on === 'actions' ? 'all Actions' : on === 'ranged' ? 'Ranged Attacks' : on === 'melee' ? 'Melee Attacks' : `${on.skill} Checks`}${involves ? ` ${ONLY_WHEN[involves]}` : ''}`;
 
 /** What of an injury the app applies, and what it says besides; null when it cannot be read. */
-export function injuryEffectText(injury: Pick<ActiveCriticalInjury, 'effect' | 'death_save_penalty'>): { applied: string[]; rest: string[] } | null {
+export function injuryEffectText(injury: Pick<ActiveCriticalInjury, 'effect' | 'death_save_penalty'> & { name?: string; side?: unknown; until?: unknown }): { applied: string[]; rest: string[] } | null {
   const e = readInjuryEffects(injury.effect);
   if (e === null) return null;
-  const rest: [unknown, string][] = [
-    [e.gone, 'the part is gone'], [e.unusable, 'the part cannot be used'], [e.drops, 'what the hand held falls'], [e.noDodge, 'no dodging'], [e.noNextAction, 'no Action in the next Turn'],
-    [e.mute, 'no speech'], [e.hurtsAfter, `the Bonus Damage again after more than ${e.hurtsAfter} m/yds on foot`], [e.noMoveAfter, `no Move Action after more than ${e.noMoveAfter} m/yds on foot`],
+  const part = [injurySide(injury), injuryPart(injury.name) ?? 'part'].filter(Boolean).join(' ');
+  const costs: [unknown, string][] = [
+    [e.gone, `the ${part} is gone`], [e.unusable, `the ${part} cannot be used`], [e.drops, 'what that hand held fell'], [e.noDodge, 'no dodging'], [e.noNextAction, 'the Action of the next Turn is lost'],
+    [injury.until ? undefined : e.hurtsAfter, `${CRITICAL_BONUS_DAMAGE} damage at the end of a Turn with more than ${e.hurtsAfter} m/yds on foot`],
+    [e.noMoveAfter, `no Move Action after a Turn with more than ${e.noMoveAfter} m/yds on foot`],
   ];
   return {
     applied: [
       ...e.penalties.map((p) => `${p.value} to ${onText(p)}`), ...(e.move ? [`${e.move.value} to MOVE${e.move.min > 0 ? ` (at least ${e.move.min})` : ''}`] : []),
       ...(e.headMultiplier !== undefined ? [`Aimed Shots at the head x${e.headMultiplier}`] : []), ...(injury.death_save_penalty ? [`Death Saves +${injury.death_save_penalty}`] : []),
+      ...costs.filter(([said]) => said !== undefined).map(([, text]) => text),
     ],
-    rest: rest.filter(([said]) => said !== undefined).map(([, text]) => text),
+    rest: e.mute ? ['no speech'] : [],
   };
 }
 

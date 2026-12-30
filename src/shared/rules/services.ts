@@ -111,6 +111,6 @@ export function hospitalView(visit: HospitalVisit | undefined, rows: readonly Ec
 }
 
 export type HospitalCare = { care: 'stabilize' }
-  | { care: 'treat'; injury_name: string; body_part: 'head' | 'body'; cybertech?: boolean; replacement?: unknown };
+  | { care: 'treat'; injury_name: string; body_part: 'head' | 'body'; /** #533: of two injuries with one name. */ side?: 'left' | 'right'; cybertech?: boolean; replacement?: unknown };
 export interface HospitalCareResult { care: string; dv: number; injury?: ActiveCriticalInjury; living?: LivingEvent[] }
 export interface HospitalCheckout { bill: HospitalBill; event: LivingEvent; balance: number }

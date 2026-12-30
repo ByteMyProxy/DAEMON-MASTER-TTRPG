@@ -7,6 +7,7 @@ import { characterChanged, timePassed } from '@/lib/campaignCharacter';
 import { eventLines } from '@/lib/livingText';
 import { INCLUDED_CLONE, replacedText, replacementBody, stabilizeDvFor, treatableChoices, treatableInjury } from '@/pages/combatHelpers';
 import { useCatalogStore } from '@/state/catalogStore';
+import { injurySide } from '@shared/combat/injuredParts';
 import type { PartReplacement } from '@shared/data/cyberwareCondition';
 import { getEconomy } from '@shared/data/GameDataLoader';
 import { livingEventText } from '@shared/rules/livingEvents';
@@ -52,9 +53,9 @@ export function HospitalPanel({ campaignId, status, inFight }: { campaignId: str
   });
   const treat = () => run(async () => {
     if (!injury) return '';
-    const part = replacementBody(injury.name, 'treatment', cybertech, { ...replacement, bought: false });
+    const part = replacementBody(injury, 'treatment', cybertech, { ...replacement, bought: false });
     const done = await apiClient.post<HospitalCareResult>('/api/game/hospital', {
-      campaign_id: campaignId, care: 'treat', injury_name: injury.name, body_part: injury.body_part,
+      campaign_id: campaignId, care: 'treat', injury_name: injury.name, body_part: injury.body_part, ...(injurySide(injury) ? { side: injurySide(injury) } : {}),
       ...(cybertech ? { cybertech: true } : {}), ...(part ? { replacement: part } : {}),
     });
     setSelected('');
@@ -89,7 +90,7 @@ export function HospitalPanel({ campaignId, status, inFight }: { campaignId: str
                 <Checkbox id="hospital-cybertech" checked={cybertech} onCheckedChange={(v) => setCybertech(v === true)} />
                 <label htmlFor="hospital-cybertech" className="text-sm">Injured body part is cyberware</label>
               </div>
-              {!cybertech && <ReplacementPicker injuryName={injury.name} value={replacement} onChange={setReplacement} included />}
+              {!cybertech && <ReplacementPicker injury={injury} value={replacement} onChange={setReplacement} included />}
               <Button size="sm" disabled={off} onClick={() => void treat()}>Treat ({HOSPITAL_TREATMENT_HOURS} hours)</Button>
             </>
           )}

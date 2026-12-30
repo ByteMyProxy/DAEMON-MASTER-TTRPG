@@ -93,6 +93,8 @@ export interface CombatResult {
   prone?: true;
   /** #521: what the target lost hold of. */
   dropped?: { name: string };
+  /** #533: what fell because of a Critical Injury to the hand or arm. */
+  dropped_by_injury?: string[];
   death_save_required: boolean;
   /** #528: a silent weapon from a perfect ambush: the Death Save fails at once. */
   death_save_failed?: true;
@@ -131,7 +133,7 @@ export interface CombatResult {
 }
 
 /** #271: what an area attack did to one combatant. */
-export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'ignited' | 'critical_injuries' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
+export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'ignited' | 'critical_injuries' | 'dropped_by_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
   target_id: string;
   target_kind: CombatantKind;
   name: string;
@@ -262,8 +264,14 @@ export interface CombatantView {
   dead: boolean;
   /** #531: their Turn began at 0 HP: a Death Save comes before anything else they do, and before the Turn ends. */
   death_save_due: boolean;
-  /** #526: false while held, Prone or Unconscious. The app counts no Move Actions: shown, and told to the GM. */
+  /** #526: false while held, Prone or Unconscious, and in a Turn whose Move Action an injury costs (#533). The app counts no Move Actions: shown, and told to the GM. */
   can_move: boolean;
+  /** #533: a Critical Injury costs the Action of this Round; `turn_action` says used then. */
+  no_action: boolean;
+  /** #533: a Critical Injury costs the Move Action of this Round. */
+  no_move: boolean;
+  /** #533: m/yds on foot in this Turn, as somebody entered them. */
+  moved: number;
 }
 
 /** #526: one side of a Grapple. `chokes`: successive Rounds the attacker has Choked. */
@@ -361,7 +369,7 @@ export interface ShieldView {
 }
 
 /** #526: what the person held as a Human Shield took (Core PDF p.185). */
-export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injuries' | 'resist' | 'ignited' | 'stabilization_lost'> {
+export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injuries' | 'dropped_by_injury' | 'resist' | 'ignited' | 'stabilization_lost'> {
   id: string;
   name: string;
 }
@@ -383,7 +391,7 @@ export interface GrappleResult {
   combatant_id: string;
   act: 'choke' | 'throw' | 'human_shield' | 'release' | 'drop_body';
   /** Choke and Throw: what the target took, straight off HP. */
-  target?: { id: string; name: string; damage: number; hp_before: number; hp_after: number; death_save_required: boolean; stabilization_lost?: true };
+  target?: { id: string; name: string; damage: number; hp_before: number; hp_after: number; death_save_required: boolean; stabilization_lost?: true; dropped_by_injury?: string[] };
   /** Successive Rounds of Choking; 0 before Initiative. */
   chokes?: number;
   unconscious?: true;

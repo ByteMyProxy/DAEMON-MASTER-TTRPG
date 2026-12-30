@@ -34,14 +34,10 @@ export const hitLocation = (area: AttackArea): 'head' | 'body' => (area === 'hea
 export const isAreaWeapon = (kind: AttackKind, weapon: string): boolean => kind === 'ranged' && /grenade|rocket/i.test(weapon);
 
 export const BROKEN_LEG = 'Broken Leg';
-const LEG_GONE: ReadonlySet<string> = new Set([BROKEN_LEG, 'Dismembered Leg'].map(canonicalCyberwareName));
 
 export const isBrokenLeg = (name: unknown): boolean => typeof name === 'string' && canonicalCyberwareName(name) === canonicalCyberwareName(BROKEN_LEG);
 
-/** Whether a leg is left to break. A Quick Fix does not mend one: it only holds until the end of the day. */
-export function hasWholeLeg(injuries: readonly { name?: unknown; treated?: unknown }[]): boolean {
-  return injuries.filter((i) => i.treated !== true && typeof i.name === 'string' && LEG_GONE.has(canonicalCyberwareName(i.name))).length < 2;
-}
+export { hasWholeLeg } from './injuredParts.js';
 
 /** `item_data` key of a weapon or shield that was shot out of the hand, or thrown; server-only. */
 export const DROPPED_KEY = 'dropped';

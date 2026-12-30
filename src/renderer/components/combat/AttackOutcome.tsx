@@ -1,4 +1,5 @@
 import type { CombatResult } from '@shared/types/combat';
+import { injuryTitle } from '@shared/combat/injuredParts';
 import { rangeText } from '@/lib/attackRange';
 import { burstText } from '@/lib/fireModes';
 import { humanShieldText } from '@/lib/grapple';
@@ -56,7 +57,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
         </>
       )}
       {result.critical_injuries?.map((injury, i) => (
-        <div key={i} className="text-warning">Critical Injury: {injury.name}</div>
+        <div key={i} className="text-warning">Critical Injury: {injuryTitle(injury)}</div>
       ))}
       {aimed && <div className="text-warning">{aimed}</div>}
       {result.death_save_failed && <div className="text-danger font-semibold">A silent weapon from an unnoticed ambush: the Death Save fails at once.</div>}

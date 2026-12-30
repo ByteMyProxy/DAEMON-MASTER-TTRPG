@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { currentPair, woundLabel } from '@/pages/combatHelpers';
 import { queueRows, useCombatStore, type QueueRow } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
-import { isSuffered } from '@shared/combat/injuries';
+import { injuryNames, isSuffered } from '@shared/combat/injuries';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
 import { AddNpc } from './AddNpc';
 import { CONTACTS_ID, DetailsButton } from './CombatantDetails';
@@ -51,7 +51,7 @@ function notes(row: QueueRow, c: CombatantView, ambush: boolean, fears: Encounte
     ...(fears?.some((f) => f.of === c.id) ? ['You fear them: -2'] : []), ...(fears?.some((f) => f.by === c.id) ? ['Fears you: -2'] : []), // #626
     ...(ambush ? ['Attack from the ambush'] : []), ...(row.refMissing ? ['REF needed'] : []), ...(row.condition ? [row.condition] : []), ...(row.mustTakeCover ? ['Has to get to cover'] : []),
     ...(shield && !shield.kind ? [shield.current === 0 ? `${shield.name} destroyed` : `${shield.name} HP ${shield.current}/${shield.max} ${shield.in_hand ? 'in hand' : 'not in hand'}`] : []),
-    ...(injuries.length > 0 ? [`Injured: ${injuries.map((i) => i.name).join(', ')}`] : []), ...weapon('jammed', (w) => w.jammed), ...weapon('not in hand', (w) => w.dropped),
+    ...(injuries.length > 0 ? [`Injured: ${injuryNames(injuries)}`] : []), ...weapon('jammed', (w) => w.jammed), ...weapon('not in hand', (w) => w.dropped),
   ];
 }
 

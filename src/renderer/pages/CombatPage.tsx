@@ -29,6 +29,7 @@ import { FacedownChoice } from '@/components/combat/FacedownChoice';
 import { DeathSave } from '@/components/combat/DeathSave';
 import { SpeedwareLine } from '@/components/combat/SpeedwareLine';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { injuryTitle } from '@shared/combat/injuredParts';
 import { woundLabel } from './combatHelpers';
 
 const CONTROLS = 'button, input, select, textarea, label, [role="option"]';
@@ -80,7 +81,7 @@ export function CombatPage() {
       woundState: woundLabel(hp.current, hp.max),
       armorHead: { current: armor.head_sp.current, max: armor.head_sp.max },
       armorBody: { current: armor.body_sp.current, max: armor.body_sp.max },
-      activeInjuries: critical_injuries.map(i => ({ name: i.name, treated: i.treated, quick_fixed: i.quick_fixed === true })),
+      activeInjuries: critical_injuries.map(i => ({ name: injuryTitle(i), treated: i.treated, quick_fixed: i.quick_fixed === true })),
       deathSaveActive: hp.current <= 0 && !status.dead,
       dead: !!status.dead,
       deathSavePenaltyTotal: death_save_penalty,

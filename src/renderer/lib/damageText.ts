@@ -1,5 +1,7 @@
 // #472: the Combat page Damage tab request body and result line, and the injury-name cleaner GM chat shares.
 import type { AttackKind } from '@shared/combat/rules';
+import { injuryTitle } from '@shared/combat/injuredParts';
+import { fellText } from '@shared/combat/injuries';
 import type { CombatResult } from '@shared/types/combat';
 import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 
@@ -53,8 +55,9 @@ export function damageSummary(result: CombatResult): string {
     text = `${d?.raw_damage ?? Math.max(0, result.hp_before - result.hp_after)} direct: ${hp}`;
   }
   if (d?.bonus_damage) text += ` (+${d.bonus_damage} Critical Injury bonus)`;
-  const injury = (result.critical_injuries ?? []).map((i) => injuryNameText(i.name)).filter(Boolean).join(', ');
+  const injury = (result.critical_injuries ?? []).map((i) => injuryNameText(injuryTitle(i))).filter(Boolean).join(', ');
   if (injury) text += `, Critical Injury: ${injury}`;
+  if (result.dropped_by_injury) text += `, ${fellText(result.dropped_by_injury)}`; // #533
   return text;
 }
 

@@ -140,9 +140,9 @@ describe('LLMClient - CLI Provider', () => {
     await expect(promise).rejects.toThrow('CLI process error');
   });
 
-  it('rejects prompt exceeding 200KB limit', async () => {
+  it('rejects prompt over the default limit', async () => {
     const client = new LLMClient({ maxRetries: 0 });
-    const largePrompt = 'x'.repeat(201 * 1024);
+    const largePrompt = 'x'.repeat(225 * 1024);
 
     await expect(client.complete('system', largePrompt)).rejects.toThrow(
       'Prompt exceeds maximum size'
@@ -430,7 +430,7 @@ describe('sanitizePrompt', () => {
   });
 
   it('throws on oversized prompt', () => {
-    const large = 'x'.repeat(201 * 1024);
+    const large = 'x'.repeat(225 * 1024);
     expect(() => sanitizePrompt(large)).toThrow('Prompt exceeds maximum size');
   });
 });

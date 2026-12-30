@@ -17,6 +17,8 @@
  * (default CSPRNG), never request data or module state.
  */
 import { DYING_ERRORS } from '../../../shared/combat/dying.js';
+import { INJURY_ERRORS } from '../../../shared/combat/injuredParts.js';
+import { cannotDodge } from '../../../shared/combat/injuryEffects.js';
 import { spendLuck } from '../rolls/luckPool.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
 import { randomUUID } from 'crypto';
@@ -56,7 +58,7 @@ import type { ArmorSpChange, CombatantArmor, CombatantView, EncounterView, Initi
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 import { NPC_SHIELD_HP, SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import {
-  GRAPPLE_ERRORS, grappleOf, heldBody, isOut, nextChoke, readConditions, readGrapples, type StoredConditions, type StoredGrapple,
+  GRAPPLE_ERRORS, grappleOf, heldBody, isOut, losesAction, nextChoke, readConditions, readGrapples, type StoredConditions, type StoredGrapple,
 } from '../../../shared/combat/grapple.js';
 
 /** Ended encounters kept per campaign; older ones are deleted (cascade) when a new encounter starts. */
@@ -305,6 +307,8 @@ function toView(row: CombatantRow): CombatantView {
   // #531: the player's HP and BODY are in the world state, which clears the flag (`CombatService.settleDying`)
   const dying = row.kind === 'player' || (hp?.current === 0 && stats.BODY !== undefined);
   const [prone, held] = [conditions.prone === true, grapple?.role === 'defender'];
+  const injuries = readInjuries(row.critical_injuries);
+  const [noAction, noMove] = [losesAction(conditions, round), round !== null && conditions.no_move === round]; // #533
   return {
     id: row.id,
     kind: row.kind === 'player' ? 'player' : 'npc',
@@ -315,18 +319,18 @@ function toView(row: CombatantRow): CombatantView {
     armor: readArmor(row.armor),
     stats,
     skills: cleanCombatantSkills(parseJsonObject(row.skills)),
-    critical_injuries: readInjuries(row.critical_injuries),
+    critical_injuries: injuries,
     death_save_penalty: clampInt(row.death_save_penalty, 0, MAX_RUNNING_PENALTY),
     defeated: row.defeated === 1,
     armor_penalty: armorPenalty,
     timed_penalties: timed,
     weapons: row.kind === 'player' ? null : readWeapons(row.weapons),
     shield: typeof row.defense_spot === 'string' ? null : heldBody(grapples, conditions, row.id) ?? readShield(row.shield),
-    can_dodge: !unconscious && !(held && grapple?.human_shield) && ref !== undefined && effectiveStat('REF', ref, { armorPenalty, timed }) >= DODGE_MIN_REF,
+    can_dodge: !unconscious && !cannotDodge(injuries) && !(held && grapple?.human_shield) && ref !== undefined && effectiveStat('REF', ref, { armorPenalty, timed }) >= DODGE_MIN_REF,
     initiative: isInitiativeValue(row.initiative) ? row.initiative : null,
     defense_spot: row.kind === 'npc' && typeof row.defense_spot === 'string' ? row.defense_spot : null,
     initiative_roll: readInitiativeRoll(row.initiative_roll),
-    turn_action: readTurnAction(row.turn_action),
+    turn_action: noAction ? actionNow(readTurnAction(row.turn_action), round) ?? OTHER_ACTION(round!) : readTurnAction(row.turn_action),
     must_take_cover: isIntIn(row.take_cover, 1, 2),
     turn_log: round === null ? null : readTurnLog(row.turn_log, round),
     reputation: row.kind === 'npc' && isIntIn(row.reputation, ...FACEDOWN_LIMITS.reputation) ? row.reputation : null,
@@ -336,7 +340,10 @@ function toView(row: CombatantRow): CombatantView {
     unconscious,
     dead: conditions.dead === true,
     death_save_due: dying && round !== null && row.defeated !== 1 && conditions.save_due === round,
-    can_move: !held && !prone && !unconscious,
+    can_move: !held && !prone && !unconscious && !noMove,
+    no_action: noAction,
+    no_move: noMove,
+    moved: round !== null && conditions.moved?.round === round ? conditions.moved.m : 0,
   };
 }
 
@@ -844,6 +851,7 @@ export class EncounterService {
     this.assertAwake(row);
     this.useHeld(campaignId, row, attack.at);
     if (round === null) return;
+    EncounterService.assertAction(row, round);
     const next = nextAttack(actionNow(readTurnAction(row.turn_action), round), round, attack);
     if ('refused' in next) throw new ConflictError(next.refused);
     this.writeAction(row, next);
@@ -1003,6 +1011,59 @@ export class EncounterService {
     if (unconscious) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
   }
 
+  // ── #533 What a Critical Injury costs ────────────────────────────────────
+
+  /** 409 in the Round whose Action an injury costs. */
+  private static assertAction(row: CombatantRow, round: number | null): void {
+    if (losesAction(readConditions(row.conditions), round)) throw new ConflictError(INJURY_ERRORS.NO_ACTION);
+  }
+
+  /** The same for the player's row, for what takes an Action without going through `useAction`. */
+  assertPlayerAction(campaignId: string): void {
+    const view = this.getActive(campaignId);
+    if (view?.combatants.some((c) => c.kind === 'player' && c.no_action)) throw new ConflictError(INJURY_ERRORS.NO_ACTION);
+  }
+
+  /** The Action of the next Turn is lost: the one of this Round while it is still to come, before Initiative the first. Inside the caller's transaction. */
+  loseAction(campaignId: string, id: string): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    const state = this.requireTurnState(campaignId);
+    const order = orderOf(this.views(state));
+    const toCome = state.round === null || (state.active !== null && order.indexOf(id) > order.indexOf(state.active));
+    const lost = (state.round ?? 1) + (toCome ? 0 : 1);
+    // Hurt again in a Turn whose Action is lost already: both stay lost
+    if (losesAction(readConditions(row.conditions), lost - 1)) this.writeConditions(row, { no_action: lost - 1, no_action_next: true });
+    else this.writeConditions(row, { no_action: lost, no_action_next: undefined });
+  }
+
+  /** How far somebody went on foot in the Turn that is going on, all of it. Takes no Action and never moves the Turn. */
+  setMoved(campaignId: string, id: string, distance: number): CombatantView {
+    return this.db.transaction(() => {
+      const row = this.requireCombatantRow(campaignId, id);
+      if (typeof row.defense_spot === 'string') throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
+      const { round, active } = this.requireTurnState(campaignId);
+      if (round === null || active !== row.id) throw new ConflictError(INJURY_ERRORS.NOT_THEIR_TURN);
+      if (distance > 0 && readConditions(row.conditions).no_move === round) throw new ConflictError(INJURY_ERRORS.NO_MOVE);
+      this.writeConditions(row, { moved: distance > 0 ? { m: distance, round } : undefined });
+      return this.getCombatant(campaignId, row.encounter_id, row.id);
+    })();
+  }
+
+  /** The distance of the Turn that has ended, which is used up by asking; null: none, or they are gone. Inside the caller's transaction. */
+  takeMoved(campaignId: string, id: string): { m: number; round: number } | null {
+    const encounterId = this.activeEncounterId(campaignId);
+    const row = encounterId === null ? undefined : this.combatantRow(campaignId, encounterId, id);
+    const moved = row && readConditions(row.conditions).moved;
+    if (!row || !moved) return null;
+    this.writeConditions(row, { moved: undefined });
+    return moved;
+  }
+
+  /** No Move Action in this Round. */
+  loseMove(campaignId: string, id: string, round: number): void {
+    this.writeConditions(this.requireCombatantRow(campaignId, id), { no_move: round });
+  }
+
   // ── #531 Death Saves and death ───────────────────────────────────────────
 
   /** This Turn begins at 0 HP: a Death Save comes first. `due: false` takes that back. Synchronous, inside the caller's transaction. */
@@ -1056,6 +1117,7 @@ export class EncounterService {
     this.assertNoReaction(campaignId, turn);
     this.assertAwake(row);
     const round = this.requireTurnState(campaignId).round;
+    EncounterService.assertAction(row, round);
     if (actionNow(readTurnAction(row.turn_action), round) !== null) throw new ConflictError(ATTACK_ERRORS.USED);
     if (round !== null) this.writeAction(row, OTHER_ACTION(round));
   }

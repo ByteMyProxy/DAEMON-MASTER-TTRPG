@@ -1,6 +1,8 @@
 import { COMBATANT_LIMITS } from '../../../shared/combat/combatants.js';
 import { deathOf } from '../../../shared/combat/dying.js';
 import { injuryTerms } from '../../../shared/combat/injuryEffects.js';
+import { injuryTitle } from '../../../shared/combat/injuredParts.js';
+import { fellText } from '../../../shared/combat/injuries.js';
 import { GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
@@ -237,14 +239,16 @@ function resistNote({ dv, skill, dice, injuries, flash, immune, total, passed, d
   if (total === undefined) return `${skill} DV ${dv} or ${dice ? `${dice.count}d${dice.sides} straight to HP` : `${list} for a minute`}: yours to settle`;
   return `${skill} ${total}${termNote(applied_modifiers)} vs DV ${dv}: ${passed ? 'RESISTED' : damage !== undefined ? `${damage} straight to HP` : `${list} for a minute`}`;
 }
-const woundsLine = (list: readonly { name: string }[]): string => `Critical Injury: ${list.map((i) => plainText(i.name, 60)).join(', ')}`;
+/** With the side of each and what fell because of them (#533). */
+const woundsLine = (list: readonly { name: string; side?: unknown }[], fell: readonly string[] = []): string =>
+  `Critical Injury: ${list.map((i) => plainText(injuryTitle(i), 70)).join(', ')}${fell.length > 0 ? ` (${fellText(fell.map((n) => plainText(n, 60) || 'something'))})` : ''}`;
 /** #582: what an attack of a drone did, for the log, the player and the GM. */
-function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injuries: wounds, resist, ignited, shield, human_shield: body }: CombatResult, left?: number): string {
+function strikeLine(target: string, arm: DefenseArm, { attack, defense, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, resist, ignited, shield, human_shield: body }: CombatResult, left?: number): string {
   const said: string[] = [];
   if (shield) said.push(`${plainText(shield.name, 60)} takes ${shield.absorbed}${shield.destroyed ? ' and is destroyed' : ` (${shield.hp_after} HP left)`}`);
   if (body) said.push(`${plainText(body.name, 60)} is held in the way and takes it${body.hp_after === 0 ? ', at 0 HP' : ''}`);
   if (damage && damage.kind === 'attack') said.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP`);
-  if (wounds) said.push(woundsLine(wounds));
+  if (wounds) said.push(woundsLine(wounds, fell));
   if (resist) said.push(resistNote(resist));
   if (ignited) said.push(`on fire: ${ignited} straight to HP at the end of each of their Turns`);
   // #525: a round the shield stopped does nothing more
@@ -266,7 +270,7 @@ function areaStrikeLine(arm: DefenseArm, { attack, targets, waiting, ammo }: Are
       if (t.shield) did.push(`${plainText(t.shield.name, 60)}${t.shield.destroyed ? ' is destroyed' : ' holds'}`);
       if (t.human_shield) did.push(`${plainText(t.human_shield.name, 60)} is held in the way and takes it`);
       if (t.damage && !t.resist) did.push(`${t.damage.penetrating_damage + (t.damage.bonus_damage ?? 0)} to HP`);
-      if (t.critical_injuries) did.push(woundsLine(t.critical_injuries));
+      if (t.critical_injuries) did.push(woundsLine(t.critical_injuries, t.dropped_by_injury));
       if (t.resist) did.push(resistNote(t.resist));
       if (t.ignited) did.push(`on fire (${t.ignited} each Turn)`);
       if (t.hp_after === 0) did.push('at 0 HP');
@@ -291,10 +295,10 @@ const TRAP_GM = 'The GM settles what it does';
 /** #584: what a trap did, one line for each; first those the GM has to settle. */
 function trapLines(hits: readonly TrapOutcome[], round: number | null): string[] {
   if (hits.length === 0) return ['nobody is caught'];
-  return [...hits.filter((h) => h.open), ...hits.filter((h) => !h.open)].map(({ name, open, check, damage, hp_after: hp, critical_injuries: wounds, injuries }) => {
+  return [...hits.filter((h) => h.open), ...hits.filter((h) => !h.open)].map(({ name, open, check, damage, hp_after: hp, critical_injuries: wounds, dropped_by_injury: fell, injuries }) => {
     const did: string[] = [];
     if (damage) did.push(`${damage.raw_damage} damage, ${damage.penetrating_damage + (damage.bonus_damage ?? 0)} to HP${hp === 0 ? ', at 0 HP' : ''}`);
-    if (wounds) did.push(woundsLine(wounds));
+    if (wounds) did.push(woundsLine(wounds, fell));
     if (injuries) did.push(`${injuries.map((i) => plainText(i, 60)).join(', ')} for a minute (until Round ${(round ?? 1) + ROUNDS_PER_MINUTE})`);
     const rolled = check ? `${check.skill} ${check.total}${termNote(check.applied_modifiers)} vs DV ${check.dv}: ${check.passed ? 'SAFE' : 'CAUGHT'}` : '';
     const effect = check?.passed ? '' : did.length > 0 ? did.join(' | ') : 'no damage';
@@ -1922,6 +1926,7 @@ ${table}`;
   private spend(campaignId: string, state: WorldState, netrun: NetrunState, cost = 1): Pick<NetrunState, 'net_actions_remaining' | 'turn_action'> {
     this.assertTurn(campaignId);
     this.combatService.assertPlayerAwake(campaignId, state);
+    this.encounters.assertPlayerAction(campaignId); // #533
     if (netrun.turn_action === 'meat') throw new ConflictError(NETRUN_ERRORS.MEAT_TAKEN);
     const left = spendNetActions(netrun.net_actions_remaining, cost);
     if (left === null) throw new ConflictError(NETRUN_ERRORS.NO_NET_ACTIONS);
@@ -2222,12 +2227,14 @@ ${table}`;
     if (first.hp.current === 0 && this.fighterOf(campaignId, first)?.stats.BODY === undefined) next = note(next, 'is Mortally Wounded: without a known BODY the GM settles their Death Save');
     const useless = first.programs.filter((p) => p.type === 'attacker' && !attackerReadable(this.program(p.name))).map((p) => p.name);
     if (useless.length > 0) next = note(next, `cannot run ${useless.join(', ')}: the data is missing from the catalog`);
-    if (lasting.some(isFire) && first.hp.current > 0 && this.combatService.woundTermsFor(first.hp).length > 0) {
+    const lost = this.fighterOf(campaignId, first)?.no_action === true; // #533
+    if (lost) next = note(next, 'loses the Action of this Turn to a Critical Injury');
+    if (!lost && lasting.some(isFire) && first.hp.current > 0 && this.combatService.woundTermsFor(first.hp).length > 0) {
       return note(this.withRunner(next, id, { status_effects: lasting.filter((e) => !isFire(e)) }), 'puts out their burning cyberdeck (Meat Action)');
     }
-    if (fewer > 0) next = note(next, `has ${fewer} NET Action${fewer > 1 ? 's' : ''} fewer this Turn (min 2)`);
+    if (!lost && fewer > 0) next = note(next, `has ${fewer} NET Action${fewer > 1 ? 's' : ''} fewer this Turn (min 2)`);
     const nextTurn = this.nextTurnAfter(campaignId, next, first);
-    for (let i = 0; i < Math.max(2, netActionsForRank(first.interface) - fewer) && next.active; i++) {
+    for (let i = 0; i < (lost ? 0 : Math.max(2, netActionsForRank(first.interface) - fewer)) && next.active; i++) {
       const now = me(next);
       if (!now) break;
       const defender = i > 0 ? undefined : now.programs.find((p) => {
@@ -2532,6 +2539,8 @@ ${table}`;
     if (turnEnded) next = this.finishTurn(campaignId, state, next);
     const burnt = this.burnBodies(campaignId, state, next, { ended, newRound, turnEnded });
     if (burnt.length > 0) next = { ...this.withRows(campaignId, next), encounter_log: [...next.encounter_log, ...burnt.map((l) => `FIRE: ${plainText(l, 200)}`)] };
+    const strained = this.combatService.afterMoving(campaignId, state, ended); // #533
+    if (strained.length > 0) next = { ...this.withRows(campaignId, next), encounter_log: [...next.encounter_log, ...strained.map((l) => `INJURY: ${plainText(l, 300)}`)] };
     next = this.shock(campaignId, state, next, { ended, first }, rng) ?? next;
     this.combatService.settleShorted(campaignId, state); // #555: over before anybody acts in the new Round
     if (newRound) next = this.startRound(campaignId, state, next, rng);
@@ -2591,6 +2600,7 @@ ${table}`;
     const burning = turnEnded ? this.burningRun(campaignId, state) : null;
     if (burning) state.netrun_state = this.closeTurn(campaignId, state, burning);
     const burnt = this.burnBodies(campaignId, state, burning, { ended, newRound, turnEnded });
+    const strained = this.combatService.afterMoving(campaignId, state, ended); // #533
     const were = state.defenses;
     this.shock(campaignId, state, null, { ended, first }, rng);
     const shocked = state.defenses !== were;
@@ -2598,7 +2608,7 @@ ${table}`;
     if (reached !== null) this.combatService.beginTurn(campaignId, state, reached); // #531
     const defense = NetrunningService.actingDefense(state, reached);
     if (defense) this.fire(campaignId, state, null, defense, rng);
-    return { result, reached, changed: burning !== null || burnt.length > 0 || shocked || settled || defense !== undefined };
+    return { result, reached, changed: burning !== null || burnt.length > 0 || strained.length > 0 || shocked || settled || defense !== undefined };
   }
 
   /** #773: who is on fire in Meatspace loses HP at the end of their Turn. A burning cyberdeck is the same fire: only the worse one hurts. */
@@ -3433,6 +3443,7 @@ ${table}`;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => {
+        this.encounters.assertPlayerAction(campaignId); // #533
         const run = state.netrun_state;
         const turn = this.turnPoint(campaignId);
         if (run?.active) {
@@ -3490,6 +3501,7 @@ ${table}`;
   async takeMeatAction(campaignId: string): Promise<NetrunState> {
     return this.oneMeatAction(campaignId, () => this.change(campaignId, (netrun) => {
       this.assertTurn(campaignId);
+      this.encounters.assertPlayerAction(campaignId); // #533
       this.assertMeatAction(netrun);
       return netrun.turn_action === 'meat' ? netrun : NetrunningService.meatTaken(netrun, MEAT_LOG);
     }));
@@ -3547,6 +3559,7 @@ ${table}`;
         const { runnerId, rank, owned, seesMeatspace } = this.runner(campaignId, state, wantedDeck || undefined);
         const netActions = netActionsForRank(rank);
         this.assertTurn(campaignId);
+        this.encounters.assertPlayerAction(campaignId); // #533
         // Back in within one combat Turn: what that Turn has spent stays spent
         const key = this.turnPoint(campaignId)?.key;
         const sameTurn = key !== undefined && state.netrun_state?.turn_key === key ? state.netrun_state : undefined;
@@ -3667,6 +3680,7 @@ ${table}`;
   private takeOwnMeatAction(campaignId: string, state: WorldState): Pick<WorldState, 'meat_turn_key'> {
     this.assertTurn(campaignId);
     this.combatService.assertPlayerAwake(campaignId, state);
+    this.encounters.assertPlayerAction(campaignId); // #533
     const run = state.netrun_state;
     const key = this.turnPoint(campaignId)?.key;
     if (run?.active) this.assertMeatAction(run);

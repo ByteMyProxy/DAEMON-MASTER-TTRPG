@@ -109,8 +109,9 @@ it('what the player has to say is asked for the Skill it can matter to', () => {
 
 it('says what it applies and what it does not', () => {
   expect(injuryEffectText({ effect: '-4 to MOVE (minimum 1). You cannot dodge attacks. -2 to all Actions involving speech.', death_save_penalty: 1 } as never))
-    .toEqual({ applied: ['-2 to all Actions that need speech', '-4 to MOVE (at least 1)', 'Death Saves +1'], rest: ['no dodging'] });
-  expect(injuryEffectText({ effect: 'The Left Arm is gone.' } as never)).toEqual({ applied: [], rest: ['the part is gone'] });
+    .toEqual({ applied: ['-2 to all Actions that need speech', '-4 to MOVE (at least 1)', 'Death Saves +1', 'no dodging'], rest: [] });
+  expect(injuryEffectText({ effect: 'The Left Arm is gone.' } as never)).toEqual({ applied: ['the part is gone'], rest: [] });
+  expect(injuryEffectText({ name: 'Dismembered Arm', side: 'left', effect: 'The Left Arm is gone.' } as never)?.applied).toEqual(['the left arm is gone']);
 });
 
 it.each<[unknown, unknown]>([

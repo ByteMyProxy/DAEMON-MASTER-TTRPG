@@ -24,7 +24,7 @@ const WEAPONS = [
   { name: '[EXAMPLE] No Dice', type: 'melee', melee_class: 'light' },
 ] as unknown as Weapon[];
 const ARMS = enemyWeapons(WEAPONS, RANGES);
-const known = { handFree: true, taken: () => false };
+const known = { handFree: true, arms: 2, taken: () => false };
 const options = (me: CombatantView, others = [view('B')]) => enemyOptions(me, [me, ...others], ARMS, known);
 const LETTERS = new Map([['A', 'B']]);
 const read = (raw: unknown, me = view('X'), others?: CombatantView[]) => readIntent(raw, LETTERS, options(me, others), 'X');
@@ -45,6 +45,11 @@ describe('what an NPC can do', () => {
     expect(hurt.acts).toEqual(['attack', 'grab', 'get_up', 'clear_jam', 'pick_up', 'put_out', 'shield', 'other']);
     expect(Object.keys(hurt.kinds)).toEqual(['brawling']);
     expect(enemyOptions(view('X', { weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false, dropped: true, taken_by: 'B' } } }), [view('B')], ARMS, { ...known, taken: (by) => by === 'B' }).dropped).toEqual([]);
+  });
+
+  it('goes by the arms an injury leaves (#533)', () => {
+    const names = (arms: number) => enemyOptions(view('X'), [view('B')], ARMS, { ...known, arms }).kinds.ranged?.map((w) => w.name);
+    expect([names(2), names(1), names(0)]).toEqual([['[EXAMPLE] Pistol', '[EXAMPLE] Rifle'], ['[EXAMPLE] Pistol'], undefined]);
   });
 
   it('keeps the weapon the NPC was seen with, and leaves out two-handed ones in a Grapple', () => {

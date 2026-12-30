@@ -12,13 +12,16 @@ import { FIRE_ERRORS } from '@shared/combat/fireModes';
 import { injuryEffectActive } from '@shared/combat/rules';
 import type { CombatStatus, EncounterView } from '@shared/types/combat';
 import { DetailsButton } from './CombatantDetails';
+import { MovedField } from './MovedField';
 import { HpBar } from './Panel';
 import { UndoTurn } from './UndoTurn';
 
 /** What is left of the character's Action in this Round. */
 export function actionLeft(encounter: EncounterView | null): string {
   if (!encounter || encounter.round === null) return '—';
-  const used = actionNow(encounter.combatants.find((c) => c.kind === 'player')?.turn_action ?? null, encounter.round);
+  const own = encounter.combatants.find((c) => c.kind === 'player');
+  if (own?.no_action) return 'lost to an injury'; // #533
+  const used = actionNow(own?.turn_action ?? null, encounter.round);
   return used === null ? '1 left' : used.more ? '1 more attack' : 'used';
 }
 
@@ -69,6 +72,7 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
           <Button variant="outline" data-end-turn="true" className="border-primary text-neon-cyan" onClick={() => { void nextTurn(campaignId); }} disabled={round === null || blast || waiting || thinking || due}>End Turn</Button>
         )}
       </span>
+      {active && <MovedField key={`${key}/${active.moved}`} campaignId={campaignId} active={active} />}
       {waiting && <p className="w-full text-xs text-warning" role="status">{ENEMY_TURN_ERRORS.OPEN}.</p>}
       {due && <p className="w-full text-xs text-warning" role="status">{DYING_ERRORS.DUE}.</p>}
       {blast && <p className="w-full text-xs text-warning" role="status">{FIRE_ERRORS.BLAST_WAITS}.</p>}

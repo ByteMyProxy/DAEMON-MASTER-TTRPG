@@ -210,6 +210,8 @@ interface CombatState {
   pickUpNpcWeapon: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
   /** #523 */
   setCover: (campaignId: string, id: string, must: boolean) => Promise<void>;
+  /** #533: m/yds on foot in this Turn, for an injury that goes by it; it takes no Action. */
+  setMoved: (campaignId: string, id: string, distance: number) => Promise<void>;
   /** #525: an NPC takes its shield in hand or drops it, an Action. */
   setNpcShield: (campaignId: string, id: string, inHand: boolean) => Promise<void>;
   /** #526: what the table says; it takes no Action. */
@@ -279,8 +281,8 @@ export const useCombatStore = create<CombatState>((set, get) => {
       const status = await apiClient.get<CombatStatus>(`/api/game/combat-status/${encodeURIComponent(campaignId)}`);
       const { status: before, statusFor } = get();
       set(isOtherCampaign(campaignId) ? { loading: false } : { status, statusFor: campaignId, loading: false });
-      // #555, #525: an outage ended, or armor or a shield took a hit: the rows say it too, so an open sheet reads them again
-      const inRows = (s: CombatStatus) => JSON.stringify([s.shorted, s.shields, s.armor?.sources]);
+      // #555, #525, #533: an outage ended, armor or a shield took a hit, or a hurt hand let go of something: the rows say it too, so an open sheet reads them again
+      const inRows = (s: CombatStatus) => JSON.stringify([s.shorted, s.shields, s.armor?.sources, s.weapons?.filter((w) => w.dropped).map((w) => w.inventory_id)]);
       if (get().status === status && before && statusFor === campaignId && inRows(before) !== inRows(status)) {
         void refreshInventoryOf(status.inventory_character_id);
       }
@@ -437,6 +439,14 @@ export const useCombatStore = create<CombatState>((set, get) => {
   setCover: async (campaignId, id, must) => {
     try {
       await apiClient.post(`${combatantPath(campaignId, id)}/cover`, { must });
+    } finally {
+      await get().fetchEncounter(campaignId);
+    }
+  },
+
+  setMoved: async (campaignId, id, distance) => {
+    try {
+      await apiClient.post(`${combatantPath(campaignId, id)}/moved`, { distance });
     } finally {
       await get().fetchEncounter(campaignId);
     }

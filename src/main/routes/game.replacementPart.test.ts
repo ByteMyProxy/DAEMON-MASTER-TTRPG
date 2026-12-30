@@ -70,6 +70,14 @@ describe('Treatment of a lost part', () => {
       () => { throw new Error('rolled'); })).rejects.toThrow('Insufficient funds');
   });
 
+  it('goes to the side where the part was lost (#533)', async () => {
+    setInjuries({ ...injury('Lost Eye'), side: 'left' });
+    const other = await treat(body('Lost Eye', { part: 'medical_grade', side: 'right' }));
+    expect([other.status, other.body.error]).toEqual([400, REPLACEMENT_ERRORS.OTHER_SIDE]);
+    expect((await rolled('Lost Eye', { part: 'medical_grade' }, 9)).injury).toMatchObject({ side: 'left', replaced_by: 'medical_grade' });
+    expect(cyberware()).toMatchObject([{ item_name: 'Cybereye', slot: 'left' }]);
+  });
+
   it('a cloned part is no item; nothing said means cloned', async () => {
     expect((await rolled('Lost Eye', undefined, 9)).injury).toMatchObject({ treated: true, replaced_by: 'cloned' });
     expect(cyberware()).toEqual([]);

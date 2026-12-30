@@ -69,6 +69,7 @@ import { limbKindOf } from '../../../shared/data/cyberwarePrereqs.js';
 import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, ammoChoices, ammoKey, ammoName, feedOf, inWeapon, isFired, isLoose, isShell, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
 import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimedShot.js';
 import { GRAPPLE_ERRORS, handsBusy } from '../../../shared/combat/grapple.js';
+import { deadArms, whatFalls, type InjurySide } from '../../../shared/combat/injuredParts.js';
 import type { CombatantView } from '../../../shared/types/combat.js';
 import { EncounterService } from '../combat/EncounterService.js';
 import { isInvitation, NIGHT_MARKET_ERRORS, stockKey } from '../../../shared/rules/nightMarket.js';
@@ -2074,7 +2075,10 @@ export class InventoryService {
     const shield = this.equippedShield(characterId);
     if (!shield) return null;
     const { row, hp } = shield;
-    const in_hand = this.holderOf(characterId, row) !== undefined || this.grip(characterId, { injuries, body: null }).shieldless > 0;
+    const grip = this.grip(characterId, { injuries, body: null });
+    const option = this.holderOf(characterId, row);
+    const state = option && this.cyberwareStates(characterId).find((s) => s.id === option.id);
+    const in_hand = option ? !(state && InventoryService.inDeadArm(grip, state)) : grip.shieldless > 0;
     return { name: InventoryService.weaponName(row.item_name), current: hp.current, max: hp.max, in_hand };
   }
 
@@ -2393,7 +2397,7 @@ export class InventoryService {
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
   private grip(characterId: string, hold: WeaponHold): {
-    free: number; /** #532: whatever they hold. */ arms: number; /** Without the shield. */ shieldless: number; armless: boolean; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
+    free: number; /** #533: the sides whose arm is out of use because of an injury. */ dead: ReadonlySet<Side>; /** #532: whatever they hold. */ arms: number; /** Without the shield. */ shieldless: number; armless: boolean; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
   } {
     const fighter = this.fighterOf(characterId);
     const busy = fighter ? handsBusy(fighter) : 0;
@@ -2406,20 +2410,30 @@ export class InventoryService {
       return link?.arm === r.id && !states.some((s) => s.installed && s.side === link.side && limbKindOf(s.name) === 'arm') ? [link.side] : [];
     });
     const arms = handsFree(states, false, hold.injuries, off);
+    const dead = deadArms(hold.injuries).sides;
+    const holder = option && states.find((s) => s.id === option);
+    const inTheWay = shield !== undefined && !(holder && InventoryService.inDeadArm({ dead }, holder)); // #533: that arm counts once
     return {
-      free: Math.max(0, handsFree(states, shield !== undefined, hold.injuries, off) - busy),
+      free: Math.max(0, handsFree(states, inTheWay, hold.injuries, off) - busy),
+      dead,
       arms,
       shieldless: Math.max(0, arms - busy),
       armless: arms === 0,
       grappling: fighter?.grapple != null,
-      shieldArm: (option && states.find((s) => s.id === option)?.parentKey) || null,
+      shieldArm: (holder && holder.parentKey) || null,
       body: hold.body,
     };
   }
 
+  /** #533: built into an arm that an injury put out of use. */
+  private static inDeadArm({ dead }: { dead: ReadonlySet<Side> }, { side, rules }: Pick<CyberwareState, 'rules' | 'side'>): boolean {
+    return side !== null && dead.has(side) && rules.hosts?.some((h) => limbKindOf(h) === 'arm') === true;
+  }
+
   /** Why the character cannot use this weapon as things are; `implant`: what it is built into or held by. */
-  private static gripProblem(grip: ReturnType<InventoryService['grip']>, facts: WeaponRowFacts, implant: Pick<CyberwareState, 'parentKey' | 'rules'> | undefined): string | null {
+  private static gripProblem(grip: ReturnType<InventoryService['grip']>, facts: WeaponRowFacts, implant: Pick<CyberwareState, 'parentKey' | 'rules' | 'side'> | undefined): string | null {
     if (implant) {
+      if (InventoryService.inDeadArm(grip, implant)) return CLOSE_ERRORS.HANDS;
       if (grip.shieldArm !== null && implant.parentKey === grip.shieldArm) return CLOSE_ERRORS.SHIELD_ARM;
       return grip.armless && implant.rules.hosts?.some((h) => limbKindOf(h) === 'arm') ? CLOSE_ERRORS.HANDS : null;
     }
@@ -2641,6 +2655,19 @@ export class InventoryService {
     if (!row) throw new ConflictError(AIM_ERRORS.NOT_HELD);
     this.throwWeapon(characterId, row, taker);
     return InventoryService.weaponName(row.item_name);
+  }
+
+  /** #533: what falls when the hand on this side is lost to an injury, which is in `hold` already; their names. Inside the unit of the hit. */
+  dropFromHand(characterId: string, hold: WeaponHold, side: InjurySide | undefined): string[] {
+    const arms = this.grip(characterId, hold).arms;
+    // In the order of `getWeaponStatus`, so that the first weapon is the first one the player sees
+    const held = (this.db.getDatabase().prepare('SELECT * FROM character_inventory WHERE character_id = ? AND equipped = 1 ORDER BY acquired_at, id').all(characterId) as InventoryItem[])
+      .filter((r) => this.isHeld(characterId, r.id));
+    const weapons = held.filter(isWeapon).map((r) => {
+      const facts = this.weaponFacts(r);
+      return { id: r.id, oneHanded: canHold(facts, 1, hold.body), holdable: canHold(facts, arms, hold.body) };
+    });
+    return whatFalls(weapons, held.find((r) => shieldRowHp(r) !== null)?.id, side, arms).map((id) => this.dropHeld(characterId, id));
   }
 
   /** #526: the character's own item, in the hands of `taker`. */
