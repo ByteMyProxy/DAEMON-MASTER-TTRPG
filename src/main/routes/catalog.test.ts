@@ -234,7 +234,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     // d10=8 (hit), damage 3d6=[6,6,6]=18 -> HP 0; two+ 6s => critical, but the empty catalog yields no record
     const result = await npcAttacksPlayer(service, campaignId, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seededRng([8, 6, 6, 6, 1, 2]));
     expect(result.hp_after).toBe(0);
-    expect(result.critical_injury).toBeUndefined();
+    expect(result.critical_injuries).toBeUndefined();
     expect(warn).toHaveBeenCalled();
   });
 
@@ -243,7 +243,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     const { service, campaignId } = await combatHarness(svc);
     // d10=8 (hit), damage 3d6=[6,6,6] => critical; injury 2d6=[1,2]=3 => body roll 3
     const result = await npcAttacksPlayer(service, campaignId, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seededRng([8, 6, 6, 6, 1, 2]));
-    expect(result.critical_injury).toEqual({
+    expect(result.critical_injuries![0]).toEqual({
       name: 'Test Fracture', effect: 'test effect', body_part: 'body', treated: false,
       roll: 3, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 1,
     });

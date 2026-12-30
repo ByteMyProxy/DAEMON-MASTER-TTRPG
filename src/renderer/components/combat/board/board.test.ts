@@ -90,6 +90,13 @@ describe('the board', () => {
     expect(container.querySelector('[aria-labelledby="attack-target-label"]')!.textContent).toBe('[EXAMPLE] b');
   });
 
+  it('a card names the injuries somebody suffers, not those that are healed (#530)', async () => {
+    const wound = (name: string, treated: boolean) => ({ name, effect: '', body_part: 'body', treated });
+    await board(view([YOU, npc('a', { critical_injuries: [wound('Old Cut', true), wound('Bruise', false)] as never }), npc('b', { critical_injuries: [wound('Old Cut', true)] as never })]));
+    expect(card('] a').textContent).toContain('Injured: Bruise');
+    expect(card('] b').textContent).not.toContain('Injured');
+  });
+
   it('a defeated one is no target, but its details stay open to the GM', async () => {
     await board(view([YOU, npc('a'), npc('b', { sort: 2, defeated: true })]));
     expect(card('b').disabled).toBe(true);

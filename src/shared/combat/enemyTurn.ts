@@ -10,6 +10,7 @@ import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 import { hasWholeLeg, isAreaWeapon, isAimed } from './aimedShot.js';
 import { ATTACK_ERRORS, actionNow, attackRof, type Rof } from './attackAction.js';
 import { canHold } from './closeCombat.js';
+import { injuryNames } from './injuries.js';
 import { attackSkillLevel, skillLookupFromMap } from './combatants.js';
 import { weaponRowFacts } from './derivedStats.js';
 import { GRAPPLE_ERRORS } from './grapple.js';
@@ -292,7 +293,7 @@ function shotFacts({ reaction, result: r }: EnemyShot, intent: EnemyIntent, targ
   else if (r.human_shield) out.push('it hit the person held in the way');
   else if (r.damage && r.damage.penetrating_damage + (r.damage.bonus_damage ?? 0) > 0) out.push(`it hit and hurt: ${r.hp_before} HP to ${r.hp_after} HP`);
   else out.push('it hit, and the armor stopped it');
-  if (r.critical_injury) out.push(`Critical Injury: ${r.critical_injury.name}`);
+  if (r.critical_injuries) out.push(`Critical Injury: ${injuryNames(r.critical_injuries)}`);
   if (r.aimed_injury) out.push(`Critical Injury: ${r.aimed_injury.name}`);
   if (r.attack.hit && r.hp_before > 0 && r.hp_after <= 0) out.push(`${target} is Mortally Wounded at 0 HP, but not dead`);
   if (r.weapon_jammed) out.push('the weapon jammed');

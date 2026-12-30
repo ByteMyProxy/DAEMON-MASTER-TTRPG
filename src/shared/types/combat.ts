@@ -83,7 +83,8 @@ export interface CombatResult {
   damage?: DamageBreakdown;
   hp_before: number;
   hp_after: number;
-  critical_injury?: ActiveCriticalInjury;
+  /** Rolled on the Injury Table; two when double sixes hit somebody Mortally Wounded (#530). Absent without any. */
+  critical_injuries?: ActiveCriticalInjury[];
   /** #521: the leg an Aimed Shot broke; #527: the injury a strike of Martial Arts always gives. */
   aimed_injury?: ActiveCriticalInjury;
   /** #527: which Special Move this attack was, and that it put the target Prone. */
@@ -129,7 +130,7 @@ export interface CombatResult {
 }
 
 /** #271: what an area attack did to one combatant. */
-export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'ignited' | 'critical_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
+export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'ignited' | 'critical_injuries' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
   target_id: string;
   target_kind: CombatantKind;
   name: string;
@@ -355,7 +356,7 @@ export interface ShieldView {
 }
 
 /** #526: what the person held as a Human Shield took (Core PDF p.185). */
-export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injury' | 'resist' | 'ignited' | 'stabilization_lost'> {
+export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injuries' | 'resist' | 'ignited' | 'stabilization_lost'> {
   id: string;
   name: string;
 }

@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { currentPair, woundLabel } from '@/pages/combatHelpers';
 import { queueRows, useCombatStore, type QueueRow } from '@/state/combatStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
+import { isSuffered } from '@shared/combat/injuries';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
 import { AddNpc } from './AddNpc';
 import { CONTACTS_ID, DetailsButton } from './CombatantDetails';
@@ -42,7 +43,8 @@ const spText = ({ head, body }: CombatantView['armor']) => (
 
 /** What stands out about somebody, the most pressing first. */
 function notes(row: QueueRow, c: CombatantView, ambush: boolean, fears: EncounterView['fears']): string[] {
-  const { shield, critical_injuries: injuries } = c;
+  const { shield } = c;
+  const injuries = c.critical_injuries.filter(isSuffered);
   const weapon = (word: string, has: (w: NonNullable<CombatantView['weapons']>['melee']) => boolean | undefined) => (['ranged', 'melee'] as const)
     .filter((k) => c.weapons && has(c.weapons[k])).map((k) => `${k} weapon ${word}`);
   return [

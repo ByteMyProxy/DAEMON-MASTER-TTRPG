@@ -140,11 +140,11 @@ describe('applyNpcDamage (#655)', () => {
     await service.applyNpcDamage(campaignId, npcId, 1000);
     expect(row(campaignId, npcId)).toMatchObject({ hp: { current: 0 }, defeated: false, critical_injuries: [], death_save_penalty: 0 });
     const res = await service.applyNpcDamage(campaignId, npcId, 15, 'body', 'ranged', seq([3, 4]));
-    expect(res.critical_injury?.name).toEqual(expect.any(String));
+    expect(res.critical_injuries?.[0].name).toEqual(expect.any(String));
     expect(res.death_save_required).toBe(true);
     const after = row(campaignId, npcId);
     expect(after.critical_injuries).toHaveLength(1);
-    expect(after.critical_injuries[0].name).toBe(res.critical_injury!.name);
+    expect(after.critical_injuries[0].name).toBe(res.critical_injuries![0].name);
     expect(after).toMatchObject({ hp: { current: 0 }, defeated: false, death_save_penalty: 1 });
   });
 

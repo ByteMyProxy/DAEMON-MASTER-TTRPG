@@ -133,7 +133,7 @@ describe('the record', () => {
     expect(said(result({ attack: { hit: false } }), 'dodge')).toContain('B tried to dodge: it missed: they got out of the way');
     expect(said(result({ damage: undefined, shield: { destroyed: true } }), 'shield')).toContain('it hit the shield, which is destroyed, nobody was hurt');
     expect(said(result({ damage: { penetrating_damage: 0 } }))).toContain('the armor stopped it');
-    expect(said(result({ hp_after: 0, critical_injury: { name: '[EXAMPLE] Cut' } }))).toMatch(/Critical Injury: \[EXAMPLE\] Cut; B is Mortally Wounded at 0 HP, but not dead/);
+    expect(said(result({ hp_after: 0, critical_injuries: [{ name: '[EXAMPLE] Cut' }, { name: '[EXAMPLE] Bruise' }] }))).toMatch(/Critical Injury: \[EXAMPLE\] Cut, \[EXAMPLE\] Bruise; B is Mortally Wounded at 0 HP, but not dead/);
     expect(turnFacts({ ...TURN, shots: [{ reaction: 'none', result: result() }, { reaction: 'none', result: result() }] }, 'X', 'B')).toMatch(/Attack 1: .*Attack 2: .* HP\.$/);
     expect(turnFacts({ ...TURN, grab: { won: true } as never }, 'X', 'B')).toBe('X grabbed for B: B is held now.');
   });

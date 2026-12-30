@@ -1,6 +1,7 @@
 /** #526: how the Combat window shows and offers a Grab, a Grapple and a Human Shield. Pure; the server decides. */
 import { fireText, poolBreakdown, resistText } from '@/pages/combatHelpers';
 import type { GrabGoal, GrappleAct } from '@shared/combat/grapple';
+import { injuryNames } from '@shared/combat/injuries';
 import type { CombatStatus, CombatantView, GrabResult, GrappleResult, HumanShieldHit } from '@shared/types/combat';
 import { heldItems } from '@/pages/combatHelpers';
 
@@ -78,7 +79,7 @@ export function humanShieldText(h: HumanShieldHit | undefined): string {
     `${h.name} is in the way and takes the hit${h.damage && !resisted ? `: ${h.damage.raw_damage} against SP ${h.damage.armor_sp}` : ''}`,
     ...(resisted ? [resisted] : []),
     `HP ${h.hp_before} → ${h.hp_after}`,
-    ...(h.critical_injury ? [`Critical Injury: ${h.critical_injury.name}`] : []),
+    ...(h.critical_injuries ? [`Critical Injury: ${injuryNames(h.critical_injuries)}`] : []),
     ...(h.ignited ? [fireText(h.ignited)] : []),
     ...(h.death_save_required ? ['Death Save required'] : []),
     ...(h.stabilization_lost ? ['no longer stabilized'] : []),

@@ -27,6 +27,7 @@ import { stripInvisible, capCodePoints } from '../../../shared/utils/displayText
 import {
   COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, INITIATIVE_LIMITS, TURN_ERRORS, cleanCombatantSkills, cleanCombatantStats,
 } from '../../../shared/combat/combatants.js';
+import { MAX_STORED_INJURIES } from '../../../shared/combat/injuries.js';
 import { AID_ERRORS, initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
@@ -59,7 +60,6 @@ import {
 
 /** Ended encounters kept per campaign; older ones are deleted (cascade) when a new encounter starts. */
 const ENDED_KEEP = 20;
-const MAX_STORED_INJURIES = 22;
 const MAX_RUNNING_PENALTY = 50;
 const INVALID = 'Invalid combatant';
 

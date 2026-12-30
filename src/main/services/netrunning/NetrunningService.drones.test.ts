@@ -359,6 +359,15 @@ describe('a Defense that hits an area (#773)', () => {
     expect(blast()).toBeNull();
   });
 
+  it('names both injuries of somebody Mortally Wounded that double sixes hit (#530)', async () => {
+    await ready(LOBBER.name, grenades(), { targets: ['Guard'], dv: 13 });
+    encounters.patch(id, row('Guard')!.id, { hp_current: 0 });
+    const { said: line } = (await its(LOBBER.name, seq(5, 6, 6, 1, 1, 1, 1, 2)))!;
+    const names = row('Guard')!.critical_injuries.map((i) => i.name);
+    expect(names).toHaveLength(2);
+    expect(line).toContain(`Critical Injury: ${names.join(', ')}`);
+  });
+
   it('asks who is there before each attack, the DV of the square, and what each does about it', async () => {
     await ready(LOBBER.name, grenades(), {});
     expect((await its(LOBBER.name, seq())).said).toBe('Its attack is due: say who is in its area');

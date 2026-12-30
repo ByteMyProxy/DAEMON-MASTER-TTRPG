@@ -99,7 +99,7 @@ describe('a strike', () => {
   it('never gives the same injury twice, and two sixes give another one next to it', async () => {
     const s = await scene();
     const double = await s.move(s.player, s.guard, 'bone_breaking', [2, 9, 6, 6, 1, 1, 3, 3]); // the table says the ribs first, which they have by now
-    expect(double.strike).toMatchObject({ damage: { penetrating_damage: 10, bonus_damage: 10 }, hp_after: 0, aimed_injury: { name: RIBS }, critical_injury: { roll: 6 } });
+    expect(double.strike).toMatchObject({ damage: { penetrating_damage: 10, bonus_damage: 10 }, hp_after: 0, aimed_injury: { name: RIBS }, critical_injuries: [{ roll: 6 }] });
     await s.patch(s.guard, { hp_current: 20 });
     const again = (await s.move(s.player, s.guard, 'bone_breaking', [2, 9, 1, 1])).strike!;
     expect(again).toMatchObject({ damage: { bonus_damage: 0 }, hp_after: 20 });
@@ -129,9 +129,9 @@ describe('a strike', () => {
   it('hurts a Mortally Wounded target although armor stops the damage', async () => {
     const s = await scene();
     await s.patch(s.guard, { hp_current: 0 });
-    const { strike } = await s.move(s.player, s.guard, 'pressure_point', [2, 9, 1, 1]); // no second injury: this is the one
-    expect(strike).toMatchObject({ aimed_injury: { name: SPINE }, death_save_required: true });
-    expect(await s.row(s.guard)).toMatchObject({ death_save_penalty: 1, critical_injuries: [{ name: SPINE }] });
+    const { strike } = await s.move(s.player, s.guard, 'pressure_point', [2, 9, 1, 1, 3, 3]); // #530: the strike's own injury hurts them, so they suffer another one
+    expect(strike).toMatchObject({ aimed_injury: { name: SPINE }, critical_injuries: [{ roll: 6 }], death_save_required: true });
+    expect(await s.row(s.guard)).toMatchObject({ death_save_penalty: 1, critical_injuries: [{ roll: 6 }, { name: SPINE }] });
   });
 
   it('works on the player, and something in the way takes the hit and nothing else happens', async () => {

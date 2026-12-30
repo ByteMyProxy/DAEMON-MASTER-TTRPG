@@ -141,8 +141,8 @@ const num = (v: unknown): string => (typeof v === 'number' && Number.isFinite(v)
 function appliedText(res: unknown): string {
   const r = (res ?? {}) as Partial<CombatResult & HealResult>;
   let text = `HP ${num(r.hp_before)} → ${num(r.hp_after)}`;
-  const injury = r.critical_injury && typeof r.critical_injury.name === 'string'
-    ? injuryNameText(r.critical_injury.name) : '';
+  const injury = (Array.isArray(r.critical_injuries) ? r.critical_injuries : [])
+    .flatMap((i) => (typeof i?.name === 'string' ? injuryNameText(i.name) || [] : [])).join(', ');
   if (injury) text += `, Critical Injury: ${injury}`;
   return text;
 }

@@ -7,6 +7,7 @@ import { useReputationStore } from '@/state/reputationStore';
 import { useBalance, useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ReputationEvent } from '@shared/types/reputation';
+import { isSuffered } from '@shared/combat/injuries';
 import { deathSavePenalty } from '@shared/combat/rules';
 import { inventoryBodyEffects } from '@shared/data/bodyEffects';
 import { eventText } from '@shared/rules/reputation';
@@ -37,6 +38,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
   const balance = useBalance(characterId);
   const openWindow = useWindowManagerStore((s) => s.openWindow);
   const injuries = character.critical_injuries;
+  const suffered = injuries?.filter(isSuffered).length ?? 0;
   const wounds = character.wounds;
   const conditions = character.conditions;
 
@@ -71,7 +73,7 @@ export function StatusTab({ character, characterId, campaignId, onSheetSaved }: 
       <ScanPanel>
         <SectionLabel
           label="Critical Injuries"
-          sub={injuries && injuries.length > 0 ? `${injuries.length} active` : undefined}
+          sub={suffered > 0 ? `${suffered} active` : undefined}
         />
         <div className="px-3 py-2 space-y-1.5">
           {!injuries || injuries.length === 0 ? (

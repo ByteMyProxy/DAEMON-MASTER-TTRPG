@@ -259,6 +259,17 @@ describe('CombatService encounter attacks (#272)', () => {
     expect(JSON.parse(row.armor).head).toEqual({ current: 3, max: 4 });
   });
 
+  it('E: double sixes on a Mortally Wounded NPC give two different injuries and one step of the penalty (#530)', async () => {
+    const id = await setup({ skills: [skill('Handgun', 5)] });
+    const { id: enc, player } = encounterOf(id);
+    const npc = ganger(id, { hp_current: 0 });
+    const r = await service.resolveAttack(id, req(enc, player.id, npc.id), seq([4, 6, 6, 2, 3, 2, 3, 3, 3])); // 5, then 5 again and 6
+    const both = [synInjury('body', 5).name, synInjury('body', 6).name];
+    expect(r.critical_injuries!.map((i) => i.name)).toEqual(both);
+    const row = npcRow(npc.id);
+    expect([row.death_save_penalty, JSON.parse(row.critical_injuries).map((i: { name: string }) => i.name)]).toEqual([1, both]);
+  });
+
   it('E: a Mortally Wounded NPC that is damaged gets an injury and +1 penalty, and is not defeated', async () => {
     const id = await setup({ skills: [skill('Handgun', 5)] });
     const { id: enc, player } = encounterOf(id);
@@ -266,7 +277,7 @@ describe('CombatService encounter attacks (#272)', () => {
 
     // 16 > 13; 2d6 = 9 through SP 0; injury 2d6 = 2 + 3 = 5
     const r = await service.resolveAttack(id, req(enc, player.id, npc.id), seq([4, 5, 4, 2, 3]));
-    expect(r.critical_injury!.name).toBe(synInjury('body', 5).name);
+    expect(r.critical_injuries![0].name).toBe(synInjury('body', 5).name);
     expect(r.hp_after).toBe(0);
     const row = npcRow(npc.id);
     expect(row.death_save_penalty).toBe(1);
@@ -401,12 +412,12 @@ describe('CombatService encounter attacks (#272)', () => {
 
     it('{ amount } never crits; { rolls } with two 6s crits', () => {
       const a = service.applyHit(target(), { kind: 'attack', damage: { amount: 10 }, location: 'body', attackKind: 'ranged' }, seq([]));
-      expect(a).toMatchObject({ hpAfter: 34, injury: undefined, ablate: true });
+      expect(a).toMatchObject({ hpAfter: 34, injuries: [], ablate: true });
       expect(a.damage).toMatchObject({ raw_damage: 10, bonus_damage: 0, sp_after_ablation: 3 });
 
       const b = service.applyHit(target(), { kind: 'attack', damage: { rolls: [6, 6, 1], sides: 6 }, location: 'body', attackKind: 'ranged' }, seq([2, 3]));
       expect(b.damage.bonus_damage).toBe(5);
-      expect(b.injury!.name).toBe(synInjury('body', 5).name);
+      expect(b.injuries[0].name).toBe(synInjury('body', 5).name);
       expect(b.hpAfter).toBe(40 - 9 - 5);
     });
 

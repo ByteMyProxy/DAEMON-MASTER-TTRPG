@@ -427,7 +427,7 @@ describe('a Human Shield', () => {
     expect(r).not.toHaveProperty('damage');
     expect(await s.row(s.thug)).toMatchObject({ hp: { current: 11 }, armor: { body: { current: 3 } } });
     const crit = await s.shot(s.guard, s.player, [5, 6, 6, 1, 3, 4], { interpose: true });
-    expect(crit.human_shield?.critical_injury).toBeDefined();
+    expect(crit.human_shield?.critical_injuries).toBeDefined();
     expect((await s.status()).critical_injuries).toEqual([]);
     expect((await s.row(s.thug)).critical_injuries).toHaveLength(1);
   });
