@@ -118,7 +118,7 @@ export function shotHeadline({ reaction, result: r }: EnemyShot, target: string)
   const you = target === 'you';
   const Name = you ? 'You' : target;
   if (!r.attack.hit) return reaction === 'dodge' ? `${Name} ${you ? 'dodge' : 'dodges'} it` : `Missed ${target}`;
-  if (r.shield) return r.shield.destroyed ? 'The shield is destroyed' : 'The shield took it';
+  if (r.shield) return `${r.shield.name} ${r.shield.destroyed ? 'is destroyed' : 'took it'}`; // a stasis device too (#540)
   if (r.human_shield) return `${r.human_shield.name} took it`;
   const lost = r.hp_before - r.hp_after;
   if (lost > 0) return `${Name} ${you ? 'lose' : 'loses'} ${lost} HP`;
