@@ -37,13 +37,14 @@ minutes of real-world play.
 1. **Always begin with a Hook Beat.** Action or mystery that immediately involves the player.
 2. **Always end: Climax → Resolution.** Climax is the big finale. Resolution is the aftermath.
 3. **Alternate Developments and Cliffhangers.** Never two in a row of the same type. If the Hook
-   was action-heavy, follow with a Development; if cerebral, follow with a Cliffhanger.
+   was action-heavy, follow with a Development; if cerebral, follow with a Cliffhanger. Lead into a
+   Climax of action with a Development, into a Climax of the mind with a Cliffhanger.
 
 ### Pacing Formula
 
 `1 Beat ≈ 30 min` · Hook + Climax + Resolution = 90 min fixed · Remaining ÷ 30 = D/C slots
 
-Example: 4-hour session → 150 min remaining → ~5 Development/Cliffhanger slots
+Example: 4-hour session → 150 min remaining → ~5 Development/Cliffhanger slots; 90 minutes is the shortest
 
 ### Beat Types and Subtypes
 
@@ -60,9 +61,13 @@ Example: 4-hour session → 150 min remaining → ~5 Development/Cliffhanger slo
 - Battle, Pursuit, Chase, Dogfight, Race, Fist Fight, Trap, Contest
 - Confrontation *(verbal — opposition holds overwhelming advantage but holds back)*
 
-**Climax** — final battle, murderer revealed, mission success/failure determination.
+**Climax** — *Final Battle* (one last fight), *Final Revelation* (the truth comes out) or *Final Act* (the
+crew's plan comes together; fights are a side matter).
 
-**Resolution** — tag-line aftermath: what happens as result of the Climax.
+**Resolution** — a brief aftermath that may overturn the Climax: *Antagonist Escapes*, *Antagonist Is
+Killed*, *Antagonist Toppled* (alive, this threat over), *Edgerunners Captured*, *Edgerunners Escape* (a
+losing crew gets a way out; rare), *Ending Cliffhanger* (new trouble as they celebrate), *Greater Threat*
+(somebody bigger was behind it), *Happy Ending*, *Pyrrhic Victory* (won at a painful price).
 
 ### Losing the Beat (Improvisation)
 
@@ -77,7 +82,8 @@ When a beat falls apart (missed clue, lost fight, unexpected path):
 ### Using `beat_chart` from Session Context
 
 When `beat_chart` is present in `[WORLD STATE]`, it contains the planned adventure arc:
-- `beats[]` — full sequence of planned beats (`type`, `subtype`, `summary`, `completed`)
+- `beats[]` — full sequence of planned beats (`type`, `subtype`, `summary`, `completed`;
+  Climax and Resolution also `kind`)
 - `current_index` — index of the currently active beat
 
 Use it to: shape narrative tone for the current beat type, avoid consecutive same-type beats,

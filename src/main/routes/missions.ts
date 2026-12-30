@@ -4,6 +4,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import type { MissionType } from '../../shared/types/mission.js';
 import { JOB_ERRORS, JOB_PAY_MAX, isDanger } from '../../shared/rules/jobs.js';
+import { BEAT_CHART_ERRORS, isSessionLength } from '../../shared/rules/beatChart.js';
 
 const router = Router();
 
@@ -18,7 +19,7 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
       throw new ValidationError('Invalid campaign_id format');
     }
 
-    const body = req.body as { type?: MissionType; danger?: unknown; context?: string; characterId?: string; sessionLengthHours?: number };
+    const body = req.body as { type?: MissionType; danger?: unknown; context?: string; characterId?: string; sessionLengthHours?: unknown };
 
     // Validate type
     if (!body.type || !['datasteal', 'extraction', 'sabotage'].includes(body.type)) {
@@ -43,15 +44,9 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
       throw new ValidationError('characterId must be a valid UUID');
     }
 
-    // Validate sessionLengthHours (optional)
-    if (body.sessionLengthHours !== undefined) {
-      if (typeof body.sessionLengthHours !== 'number' || !Number.isInteger(body.sessionLengthHours)) {
-        throw new ValidationError('sessionLengthHours must be an integer');
-      }
-      if (body.sessionLengthHours < 1 || body.sessionLengthHours > 12) {
-        throw new ValidationError('sessionLengthHours must be between 1 and 12');
-      }
-    }
+    // How long the session is, for its Beat Chart (optional, #631)
+    const { sessionLengthHours = 4 } = body;
+    if (!isSessionLength(sessionLengthHours)) throw new ValidationError(BEAT_CHART_ERRORS.HOURS);
 
     let effectiveContext = body.context ?? '';
 
@@ -79,7 +74,7 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
       body.danger,
       effectiveContext || undefined,
       activeSession?.id,
-      body.sessionLengthHours ?? 4
+      sessionLengthHours
     );
 
     res.json(mission);

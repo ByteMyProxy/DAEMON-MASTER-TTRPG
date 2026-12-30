@@ -82,12 +82,12 @@ describe('every other prompt that writes story text', () => {
     return systems;
   };
 
-  it('a mission and its beat chart', async () => {
+  it('a mission, its beat chart and the second question for the chart', async () => {
     const id = await campaign(LIMITS);
     vi.spyOn(ragSearch, 'getGMContext').mockResolvedValue('');
     const systems = listen();
     await missionService.generateMission(id, 'datasteal', 'typical', undefined, randomUUID());
-    expect(systems).toHaveLength(2);
+    expect(systems).toHaveLength(3);
     for (const system of systems) expect(system).toContain(tableRules(db, id));
   });
 
