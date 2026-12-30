@@ -38,6 +38,20 @@ describe('GM hazards (#537)', () => {
     expect((await applyGmHazards('camp', block(m('hazard.exposure.now', V), m('fall', V)), post)).map((o) => o.text)).toEqual([E.INVALID]);
   });
 
+  it('poisons and drugs (#539)', async () => {
+    const post = vi.fn(async (url: string) => (url.endsWith('end') ? { name: V, ended: [{ intensity: 'mild', effect: 'Giggles' }] } : { combatant_id: null, name: V, kind: 'poison', intensity: 'strong', check: { total: 14, dv: 12, passed: true } }));
+    const out = await applyGmHazards('camp', block(m('dose.poison.strong', V), m('dose.end', V), m('dose.end.mild', V)), post);
+    expect(post.mock.calls).toEqual([
+      ['/api/game/dose', { campaign_id: 'camp', name: V, kind: 'poison', intensity: 'strong' }],
+      ['/api/game/dose/end', { campaign_id: 'camp', name: V }], ['/api/game/dose/end', { campaign_id: 'camp', name: V, intensity: 'mild' }],
+    ]);
+    expect(out[0].text).toContain('14 vs DV 12, resisted');
+    expect(out[1].text).toContain('no longer under the effect of a drug (Giggles)');
+    post.mockClear();
+    expect((await applyGmHazards('camp', block(m('dose.poison.strong.now', V), m('dose.drug.mild', '')), post)).map((o) => o.text)).toEqual([E.INVALID, E.INVALID]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('anything else is refused without a request, and only three are taken', async () => {
     const post = vi.fn();
     const bad = [m('hazard.lava', V), m('hazard.fire.mild', 5), m('hazard.fire.mild.more', V), m('hazard.vacuum', V)];

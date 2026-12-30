@@ -21,6 +21,7 @@ import { COVER_HP_MAX } from '../../shared/combat/blast.js';
 import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatService.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
+import { DOSE_ERRORS, readDoseRequest, readDrugEnd } from '../../shared/combat/doses.js';
 import { EXPOSURE_ERRORS } from '../../shared/combat/exposure.js';
 import { FALL_ERRORS, readFallRequest } from '../../shared/combat/falling.js';
 import { HAZARD_ERRORS, readHazardRequest } from '../../shared/combat/hazards.js';
@@ -721,6 +722,28 @@ router.post('/fall', async (req: Request, res: Response, next: NextFunction) => 
     if (!request) throw new ValidationError(FALL_ERRORS.INVALID);
     const svc = (req as ServiceRequest).services;
     const result = await svc.netrunningService.fall(campaignId, request);
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+
+// #539 (Core PDF p.182): somebody gets a poison or a drug and has to resist it, or a drug is over. No Action, no Turn.
+router.post('/dose', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readDoseRequest(req.body, isValidUUID);
+    if (!request) throw new ValidationError(DOSE_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const result = await svc.netrunningService.dose(campaignId, request);
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+router.post('/dose/end', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readDrugEnd(req.body, isValidUUID);
+    if (!request) throw new ValidationError(DOSE_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const result = await svc.netrunningService.endDrug(campaignId, request);
     res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
   } catch (error) { next(error); }
 });

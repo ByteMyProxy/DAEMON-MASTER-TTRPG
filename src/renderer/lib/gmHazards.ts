@@ -3,9 +3,10 @@ import type { MechanicsBlock, StateMutation } from '@shared/types/chat';
 import { HAZARD_ERRORS, HAZARD_NAMES, HAZARD_REFUSALS, type HazardName } from '@shared/combat/hazards';
 import { GRAPPLE_ERRORS } from '@shared/combat/grapple';
 import { DYING_ERRORS } from '@shared/combat/dying';
+import { DOSE_ERRORS, doseText, drugEndText } from '@shared/combat/doses';
 import { EXPOSURE_ERRORS } from '@shared/combat/exposure';
 import { FALL_ERRORS, fallText } from '@shared/combat/falling';
-import type { FallResult, HazardResult } from '@shared/types/combat';
+import type { DoseResult, DrugEndResult, FallResult, HazardResult } from '@shared/types/combat';
 import { ApiError } from '@/lib/api';
 import { GM_COMBAT_ERRORS, type GmCombatOutcome, type GmPost } from '@/lib/gmCombat';
 import { hazardResultText } from '@/lib/hazards';
@@ -13,9 +14,9 @@ import { restoredSince } from '@/state/restoreRevisionStore';
 
 /** Invented cap for one message. */
 export const MAX_GM_HAZARDS = 3;
-const REFUSALS: ReadonlySet<string> = new Set<string>([...HAZARD_REFUSALS, ...Object.values(FALL_ERRORS), ...Object.values(EXPOSURE_ERRORS), GRAPPLE_ERRORS.NO_BODY, DYING_ERRORS.DEAD]);
+const REFUSALS: ReadonlySet<string> = new Set<string>([...HAZARD_REFUSALS, ...Object.values(FALL_ERRORS), ...Object.values(EXPOSURE_ERRORS), ...Object.values(DOSE_ERRORS), GRAPPLE_ERRORS.NO_BODY, DYING_ERRORS.DEAD]);
 
-export const isGmHazard = (m: StateMutation): boolean => /^(?:hazard|fall)\./i.test(m.field);
+export const isGmHazard = (m: StateMutation): boolean => /^(?:hazard|fall|dose)\./i.test(m.field);
 export const hasGmHazard = (block: MechanicsBlock): boolean => (block.state_mutations ?? []).some(isGmHazard);
 /** What the card shows for the mutation itself; stored model text can have any shape. */
 export const hazardLabel = (m: StateMutation): string => (typeof m.value === 'string' ? m.value : '?');
@@ -23,7 +24,8 @@ export const hazardLabel = (m: StateMutation): string => (typeof m.value === 'st
 interface Step { path: string; body: Record<string, unknown>; text: (result: unknown) => string }
 const FALL_WORDS = ['edge', 'grapple', 'cyberlegs'];
 
-/** `fall.<m/yds>` or `fall.fatal`, each with what helps; `hazard.<name>[.<level>|.now]`; `hazard.end.<name>`. The server checks the values. */
+/** `fall.<m/yds>` or `fall.fatal`, each with what helps; `hazard.<name>[.<level>|.now]`; `hazard.end.<name>`; `dose.<kind>.<intensity>`,
+ * `dose.end[.<intensity>]` (#539). The server checks the values. */
 function stepOf({ field, value }: StateMutation): Step | null {
   if (typeof value !== 'string' || value.trim() === '') return null;
   const [kind, first, second, ...more] = field.toLowerCase().split('.');
@@ -33,6 +35,12 @@ function stepOf({ field, value }: StateMutation): Step | null {
     return { path: 'fall', body: { name: value, ...(first === 'fatal' ? { fatal: true } : { distance: Number(first) }), ...Object.fromEntries(words.map((w) => [w, true])) }, text: (r) => fallText(r as FallResult) };
   }
   const end = first === 'end';
+  if (kind === 'dose') {
+    if (more.length > 0) return null;
+    return end
+      ? { path: 'dose/end', body: { name: value, ...(second === undefined ? {} : { intensity: second }) }, text: (r) => drugEndText((r as DrugEndResult).name, (r as DrugEndResult).ended) }
+      : { path: 'dose', body: { name: value, kind: first, intensity: second }, text: (r) => doseText(r as DoseResult) };
+  }
   if ((end ? second : first) === 'exposure') {
     if (more.length > 0 || (!end && second !== undefined)) return null;
     return { path: 'exposure', body: { name: value, on: !end }, text: () => `${value}: ${end ? 'no longer exposed to the elements' : 'exposed to the elements'}` };

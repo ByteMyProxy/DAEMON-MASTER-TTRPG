@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { withoutTemplates } from '@/components/catalog/catalogAvailability';
 import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
+import { DoseForm } from '@/components/combat/Doses';
 import { ExposureSwitch, FallForm } from '@/components/combat/Falling';
 import { HospitalNight } from '@/components/combat/HospitalNight';
 import { HospitalPanel } from '@/components/combat/HospitalPanel';
@@ -318,7 +319,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
               <TabsTrigger value="stabilize" className="flex-1">Stabilize</TabsTrigger>
               <TabsTrigger value="rest" className="flex-1">Rest</TabsTrigger>
               <TabsTrigger value="hospital" className="flex-1">Hospital</TabsTrigger>
-              <TabsTrigger value="hazards" className="flex-1">Fall and weather</TabsTrigger>
+              <TabsTrigger value="hazards" className="flex-1">Fall, weather, poison</TabsTrigger>
             </TabsList>
 
             <TabsContent value="damage" className="space-y-2">
@@ -481,7 +482,12 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
             </TabsContent>
 
             <TabsContent value="hazards" className="space-y-4">
-              {fight ? <p className="text-sm text-muted-foreground">In a fight a fall is in the details of whoever falls.</p> : <FallForm campaignId={campaignId} name="your character" />}
+              {fight ? <p className="text-sm text-muted-foreground">In a fight, falls, poisons and drugs are in the details of whoever gets them.</p> : (
+                <>
+                  <FallForm campaignId={campaignId} name="your character" />
+                  <DoseForm campaignId={campaignId} name="your character" drugged={status?.drugged} />
+                </>
+              )}
               <ExposureSwitch campaignId={campaignId} exposed={status?.exposed} />
             </TabsContent>
 

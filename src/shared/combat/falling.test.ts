@@ -1,7 +1,8 @@
 // #538: the pure rules of falling and exposure. Invented [EXAMPLE] numbers.
 import { describe, expect, it } from 'vitest';
 import { exposedText, exposureText, readExposure, weatherOf } from './exposure.js';
-import { fallText, fallTimes, fallsForGM } from './falling.js';
+import { toldForGM } from '../utils/toldOnce.js';
+import { fallText, fallTimes } from './falling.js';
 
 describe('falling', () => {
   it('rolls once for every full stretch, from the shortest fall that hurts', () => {
@@ -20,8 +21,8 @@ describe('falling', () => {
 
   it('tells the GM only of what is new, and drops what is no fall', () => {
     const at = (h: number) => `2026-01-01T0${h}:00:00.000Z`;
-    expect(fallsForGM([{ text: 'a', at: at(1) }, { text: 5, at: at(3) }, null, { text: 'b', at: at(3) }], at(2))).toEqual(['b']);
-    expect([fallsForGM(undefined, undefined), fallsForGM([{ text: 'a', at: 'x' }], at(1))]).toEqual([undefined, undefined]);
+    expect(toldForGM([{ text: 'a', at: at(1) }, { text: 5, at: at(3) }, null, { text: 'b', at: at(3) }], at(2))).toEqual(['b']);
+    expect([toldForGM(undefined, undefined), toldForGM([{ text: 'a', at: 'x' }], at(1))]).toEqual([undefined, undefined]);
   });
 });
 

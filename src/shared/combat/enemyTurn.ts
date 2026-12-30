@@ -10,6 +10,7 @@ import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 import { hasWholeLeg, isAreaWeapon, isAimed } from './aimedShot.js';
 import { ATTACK_ERRORS, actionNow, attackRof, type Rof } from './attackAction.js';
 import { canHold } from './closeCombat.js';
+import { drugEffects } from './doses.js';
 import { fellText, injuryNames } from './injuries.js';
 import { attackSkillLevel, skillLookupFromMap } from './combatants.js';
 import { weaponRowFacts } from './derivedStats.js';
@@ -173,7 +174,7 @@ export interface EnemyOptions {
 const WOUNDS = { full: 'unhurt', light: 'lightly wounded', serious: 'seriously wounded', mortal: 'mortally wounded' } as const;
 
 function noteOf(c: CombatantView): string {
-  const notes = [c.hp ? WOUNDS[woundState(c.hp.current, c.hp.max)] : '', c.prone ? 'prone' : '', c.unconscious ? 'unconscious' : '', c.grapple ? (c.grapple.role === 'attacker' ? 'holds somebody' : 'is held') : '', c.burning !== null ? 'on fire' : '', c.hot_zone !== null ? 'in a radiation hot zone' : '', c.breath ? (c.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', c.electric ? 'being electrocuted' : '', c.must_take_cover ? 'must take cover' : '', c.defense_spot !== null ? 'a machine' : ''];
+  const notes = [c.hp ? WOUNDS[woundState(c.hp.current, c.hp.max)] : '', c.prone ? 'prone' : '', c.unconscious ? 'unconscious' : '', c.grapple ? (c.grapple.role === 'attacker' ? 'holds somebody' : 'is held') : '', ...drugEffects(c).map((e) => `drugged: ${e}`), c.burning !== null ? 'on fire' : '', c.hot_zone !== null ? 'in a radiation hot zone' : '', c.breath ? (c.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', c.electric ? 'being electrocuted' : '', c.must_take_cover ? 'must take cover' : '', c.defense_spot !== null ? 'a machine' : ''];
   return notes.filter((n) => n !== '').join(', ');
 }
 

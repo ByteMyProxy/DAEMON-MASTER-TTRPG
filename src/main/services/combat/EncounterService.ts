@@ -45,6 +45,7 @@ import { ATTACK_ERRORS, OTHER_ACTION, actionNow, nextAttack, readTurnAction, typ
 import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
 import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
+import type { Drugged } from '../../../shared/combat/doses.js';
 import { breathLeft, diceText, HAZARD_ERRORS, withoutVacuum, withVacuum } from '../../../shared/combat/hazards.js';
 import { addTimedPenalties, readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { defaultRng, rollPool } from '../../../shared/dice/index.js';
@@ -341,6 +342,7 @@ function toView(row: CombatantRow): CombatantView {
     hot_zone: conditions.hot_zone ?? null,
     breath: conditions.breath ? { rounds_left: breathLeft(conditions.breath.until, round), vacuum: conditions.breath.vacuum ? diceText(conditions.breath.vacuum) : null } : null,
     electric: conditions.electric ? diceText(conditions.electric) : null,
+    drugged: conditions.drugged ?? [], // #539: the character's are not kept here
     unconscious,
     dead: conditions.dead === true,
     death_save_due: dying && round !== null && row.defeated !== 1 && conditions.save_due === round,
@@ -644,6 +646,11 @@ export class EncounterService {
     const row = this.requireCombatantRow(campaignId, id);
     this.writeConditions(row, change);
     if ('breath' in change && !change.breath?.vacuum && row.kind === 'npc') this.writeTimed(row, withoutVacuum(readTimed(row.timed_penalties)));
+  }
+
+  /** #539: the drugs in an NPC. Inside the caller's transaction. */
+  setDrugs(campaignId: string, id: string, drugged: Drugged[]): void {
+    this.writeConditions(this.requireCombatantRow(campaignId, id), { drugged: drugged.length > 0 ? drugged : undefined });
   }
 
   /** One more Turn in the vacuum; answers everything that lowers this NPC's STATs now. */

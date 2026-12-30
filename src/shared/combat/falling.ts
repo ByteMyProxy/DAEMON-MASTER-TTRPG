@@ -65,17 +65,3 @@ export function fallText(r: FallResult): string {
   const legs = r.check?.passed ? `${check(r.check)}: lands well` : `${r.check ? `${check(r.check)}: ` : ''}${r.injury ? injuryTitle(r.injury) : 'no whole leg left to break'}`;
   return `${start}. ${r.damage!.raw_damage} damage, ${r.damage!.penetrating_damage} through armor. ${legs}. HP ${r.hp_after}${r.stabilization_lost ? `, ${STABILIZATION_LOST}` : ''}.${r.dropped_by_injury ? ` Dropped: ${r.dropped_by_injury.join(', ')}.` : ''}`;
 }
-
-/** World-state `falls_done`: the newest falls, each told to the GM once (whether an edge was caught shows nowhere else). */
-export interface FallDone { text: string; /** ISO time of the request. */ at: string }
-export const FALLS_MAX = 5;
-export const FALL_TEXT_MAX = 600;
-
-export function fallsForGM(raw: unknown, since: string | undefined): string[] | undefined {
-  const list = (Array.isArray(raw) ? raw : []).slice(-FALLS_MAX).flatMap((entry) => {
-    const [text, at] = ['text', 'at'].map((k) => ownValue(asObject(entry), k));
-    if (typeof text !== 'string' || typeof at !== 'string' || (since !== undefined && !(Date.parse(at) > Date.parse(since)))) return [];
-    return [text];
-  });
-  return list.length > 0 ? list : undefined;
-}

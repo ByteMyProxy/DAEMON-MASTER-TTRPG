@@ -69,7 +69,7 @@ export function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
       const mut = m as Record<string, unknown>;
       if (typeof mut.field !== 'string') return false;
       // #498: a bad item, award, Facedown, hazard or fall is refused by itself, so it does not cost the message its other changes
-      if (mut.field === 'inventory.add' || mut.field === 'reputation.award' || /^(?:facedown|hazard|fall)\./i.test(mut.field)) continue;
+      if (mut.field === 'inventory.add' || mut.field === 'reputation.award' || /^(?:facedown|hazard|fall|dose)\./i.test(mut.field)) continue;
       if (mut.delta !== undefined && (typeof mut.delta !== 'number' || !Number.isFinite(mut.delta as number))) return false;
       if (mut.value !== undefined && !['string', 'number', 'boolean'].includes(typeof mut.value) && mut.value !== null) return false;
     }

@@ -1,3 +1,5 @@
+import type { HazardIntensity } from './gamedata.js';
+import type { DoseKind, Drugged } from '../combat/doses.js';
 import type { Exposure, ExposureDone } from '../combat/exposure.js';
 import type { HazardName } from '../combat/hazards.js';
 import type { HospitalView } from '../rules/services.js';
@@ -260,6 +262,8 @@ export interface CombatantView {
   prone: boolean;
   /** #773: on fire: what they lose straight to HP at the end of each of their Turns, until an Action puts it out; null: not. */
   burning: number | null;
+  /** #539 */
+  drugged: Drugged[];
   /** #537: in a hot zone: the same loss each Turn, but nothing puts it out before they leave; null: not. */
   hot_zone: number | null;
   /** #537: without air. `rounds_left` 0: they drown. `vacuum`: what each Turn then also takes from INT, REF and DEX. */
@@ -398,6 +402,20 @@ export interface FallResult {
   dropped_by_injury?: string[];
   stabilization_lost?: true;
 }
+/** #539: `POST /api/game/dose`. `effect`: of a drug that was not resisted; `damage`: of a poison, straight to HP. */
+export interface DoseResult {
+  /** Null outside a fight. */
+  combatant_id: string | null;
+  name: string;
+  kind: DoseKind;
+  intensity: HazardIntensity;
+  check: FallCheck;
+  damage?: number;
+  hp_after?: number;
+  effect?: string;
+  stabilization_lost?: true;
+}
+export interface DrugEndResult { combatant_id: string | null; name: string; ended: Drugged[] }
 export interface FallCheck { total: number; dv: number; passed: boolean; applied_modifiers?: RollModifier[] }
 
 export interface HumanShieldHit extends Pick<CombatResult, 'hp_before' | 'hp_after' | 'death_save_required' | 'damage' | 'critical_injuries' | 'dropped_by_injury' | 'resist' | 'ignited' | 'stabilization_lost'> {
@@ -633,6 +651,8 @@ export interface CombatStatus {
   on_fire: boolean;
   /** #538: out in extreme cold or heat, with what each day costs; null: not. */
   exposed: Exposure | null;
+  /** #539: the drugs in the character, until the table ends them. */
+  drugged: Drugged[];
   armor: {
     head_sp: { current: number; max: number };
     body_sp: { current: number; max: number };

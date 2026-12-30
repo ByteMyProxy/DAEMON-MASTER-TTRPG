@@ -7,6 +7,7 @@ import path from 'path';
 import { app, campaignManager, chatService, combatService, db, encounterService, enemyTurnService, gameDataService, inventoryService, netrunningService } from '../server.js';
 import { EnemyTurnService } from '../services/combat/EnemyTurnService.js';
 import { tableRules } from '../services/campaign/tableRules.js';
+import { updateJson } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_SHIELD, SYN_WEAPON_PISTOL, atDv, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { ENEMY_TURN_ERRORS } from '../../shared/combat/enemyTurn.js';
@@ -117,6 +118,17 @@ describe('a shot', () => {
     expect(question).toContain('REF 6, DEX 6, BODY 6, Handgun 4, Brawling 4');
     expect(question).not.toMatch(/\bDV\b/);
     for (const c of (await s.view()).combatants) expect(question).not.toContain(c.id);
+  });
+
+  it('tells the model which drug is in the NPC and in the others (#539)', async () => {
+    const s = await scene();
+    const drugged = [{ intensity: 'mild' as const, effect: '[EXAMPLE] Giggles' }];
+    encounterService.setDrugs(s.id, (await s.who('Ganger')).id, drugged);
+    await updateJson(path.join(getDataDir(), 'campaigns', s.id, 'world-state.json'), (w) => ({ ...w, character: { ...(w as { character?: object }).character, drugged: [{ intensity: 'strong', effect: '[EXAMPLE] Tells secrets' }] } }), {}, getDataDir()); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture ids
+    aims('V');
+    ok(await s.begin());
+    expect(complete.mock.calls[0][1]).toMatch(/\[EXAMPLE\] Ganger \([^)]*drugged: \[EXAMPLE\] Giggles/);
+    expect(complete.mock.calls[0][1]).toMatch(/\[EXAMPLE\] V \(the player's character\), .*drugged: \[EXAMPLE\] Tells secrets/);
   });
 
   it('tells the model whom the NPC fears after a Facedown, and whether they backed down (#626)', async () => {

@@ -31,6 +31,7 @@ import { npcRoleForGM } from '../../shared/data/npcRole.js';
 import { roleAbilityName } from '../../shared/types/character.js';
 import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
+import { drugEffects, readDrugged } from '../../shared/combat/doses.js';
 import { readExposure } from '../../shared/combat/exposure.js';
 import { diceText } from '../../shared/combat/hazards.js';
 import { dateOf, dateText } from '../../shared/rules/calendar.js';
@@ -113,6 +114,8 @@ function turnSummary(
       name: combatName(c.name), ...(c.hot_zone === null ? {} : { radiation: { hp_each_turn: c.hot_zone } }), ...(c.electric ? { electrocution: { damage_each_turn: c.electric } } : {}),
       ...(c.breath ? { [c.breath.vacuum ? 'vacuum' : 'drowning']: c.breath.rounds_left > 0 ? { rounds_of_breath_left: c.breath.rounds_left } : { out_of_breath: true } } : {}),
     }));
+    // #539: NPCs only; the character's stand with the character
+    const drugged = view.combatants.filter((c) => !c.defeated && drugEffects(c).length > 0).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), effects: drugEffects(c) }));
     const grapples = view.combatants.flatMap((c) => (c.grapple?.role === 'attacker' ? [{
       attacker: combatName(c.name), defender: combatName(byId.get(c.grapple.other)?.name ?? ''), ...(c.grapple.human_shield ? { human_shield: true as const } : {}),
     }] : []));
@@ -133,6 +136,7 @@ function turnSummary(
       ...(grapples.length > 0 ? { grapples } : {}),
       ...(burning.length > 0 ? { on_fire: burning } : {}),
       ...(hazards.length > 0 ? { hazards } : {}),
+      ...(drugged.length > 0 ? { drugged } : {}),
       ...(prone.length > 0 ? { prone } : {}),
       ...(out.length > 0 ? { unconscious: out } : {}),
       ...(dead.length > 0 ? { dead } : {}), // #531
@@ -459,8 +463,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const repairs = svc.combatService.repairsForGM(campaignId); // #495
     const { jobs, ended: jobsEnded } = await svc.missionService.getMissionStatus(campaignId).then(jobsForGM).catch(() => ({ jobs: [], ended: [] })); // #622
     const nightMarket = await svc.nightMarketService.get(campaignId).catch(() => null); // #620
-    const { therapy, treatments, trauma, bodysculpting, harvest, hospital, falls } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
-      .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined, falls: undefined }));
+    const { therapy, treatments, trauma, bodysculpting, harvest, hospital, falls, doses } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
+      .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined, falls: undefined, doses: undefined }));
     const facedown = facedownForGM(svc.encounterService.facedowns.read(campaignId), lastSpoke); // #626
     const humanityEvents = inventoryCharId ? humanityEventsForGM(svc.gameDataService.getMedicalServices()) : undefined;
     const serviceList = inventoryCharId ? servicesForGM(svc.gameDataService.getEconomy()) : undefined; // #623
@@ -566,6 +570,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
 
     const death = deathOf(character);
     const exposed = death === null ? readExposure(character?.exposed) : null; // #538
+    const drugs = death === null ? drugEffects({ drugged: readDrugged(character?.drugged) }) : [];
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
@@ -596,6 +601,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         timed_penalties: timedPenaltiesForGM(character.timed_penalties),
         // #538: rebuilt the same way (undefined: no key)
         exposed: exposed ? { hp_each_day: diceText(exposed) } : undefined,
+        drugged: drugs.length > 0 ? drugs : undefined, // #539
         // #556: the drugs the character got clean of within a year (undefined: no key)
         addiction_recovery: recoveryView(character.addiction_recovery),
         // #557: how far the cyberpsychosis has gone, and who plays the character (undefined: no key)
@@ -629,6 +635,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(therapy                       ? { therapy }                        : {}),
       ...(treatments                    ? { treatments }                     : {}),
       ...(falls                         ? { falls }                          : {}), // #538
+      ...(doses                         ? { doses }                          : {}), // #539
       ...(trauma                        ? { trauma }                         : {}),
       ...(bodysculpting                 ? { bodysculpting }                  : {}),
       ...(harvest                       ? { harvest }                        : {}),
