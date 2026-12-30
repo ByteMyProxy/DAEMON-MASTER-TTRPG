@@ -3,6 +3,7 @@
  * it is a Fixer who buys it: directly, after an opposed COOL + Trading check, or on consignment for a fee. What the Fixer takes is the
  * GM's; the app holds it to what the rows of the player's import allow. Trading gear for gear is barter (#122).
  */
+import { isDeviceBroken } from '../combat/stasis.js';
 import { isDropped } from '../combat/aimedShot.js';
 import type { EconomyRow, ServiceRow } from '../types/gamedata.js';
 import { ammoHoldingText, ammoRoundsPerPurchase, isLotRounds } from '../data/ammoUnit.js';
@@ -70,7 +71,7 @@ export function lotSize(row: Pick<SaleRow, 'item_category' | 'item_data'>): numb
 /** Destroyed cyberware (PDF p.227) and a shield without HP (PDF p.184) do not work any more. */
 export function isBroken(row: Pick<SaleRow, 'item_category' | 'item_data'>): boolean {
   if (row.item_category === 'cyberware') return readCyberwareCondition(row.item_data).destroyed;
-  return shieldRowHp(row)?.destroyed ?? false;
+  return isDeviceBroken(row.item_data) || (shieldRowHp(row)?.destroyed ?? false);
 }
 
 /** Whether a row can leave the inventory as it is: nothing loaded, held by an implant, on the ground or installed. The server checks the rest. */

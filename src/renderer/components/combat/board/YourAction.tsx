@@ -7,6 +7,7 @@ import { DefenseAttack, droneWeapon } from '@/components/combat/DefenseAttack';
 import { InTheWay } from '@/components/combat/InTheWay';
 import { LoadGun } from '@/components/combat/LoadGun';
 import { MagazineLine } from '@/components/combat/MagazineLine';
+import { useNpcRecord } from '@/components/combat/Stasis';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -167,6 +168,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const showResult = useCombatStore((s) => s.setLastResult);
 
   const { live, attacker, targets, target } = currentPair(encounter, actorId, targetId, defenses);
+  const record = useNpcRecord(campaignId, attacker?.kind === 'npc' ? attacker.npc_id : null);
   if (chosenFor !== attacker?.id) { // another attacker, maybe picked in another part of the board: their usual attack
     setChosenFor(attacker?.id);
     setKind('');
@@ -322,6 +324,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const npcHands = armsLeft === 0 || (armsLeft === 1 && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker?.stats.BODY ?? null)) ? CLOSE_ERRORS.HANDS
     : !isPlayerAttacker && !usesBody && attacker?.grapple && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker.stats.BODY ?? null) ? GRAPPLE_ERRORS.TWO_HANDED : undefined;
   const handsProblem = isPlayerAttacker ? (usesBody ? undefined : invWeapon?.hands_problem) : npcHands;
+  const inStasis = target?.stasis ?? null; // #540
   const lamed = target !== undefined && target.defense_spot === null && cannotDodge(target.critical_injuries); // #533
   const helpless = target?.unconscious === true || lamed || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
   const derivedLine = !isPlayerAttacker
@@ -427,11 +430,12 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     const able = guns.filter((w) => fireModes(w.facts).includes(m));
     return able.find((w) => w.key === selectedKey && !w.problem) ?? able.find((w) => !w.problem) ?? able[0];
   };
+  const isMedtech = (isPlayerAttacker ? (own?.character ?? character).role : record?.role) === 'Medtech'; // #540
   const [suppressor, shotgun] = [firing('suppressive'), firing('shell')];
   const sheet = { character: own?.character ?? character, chips: own?.skillChips ?? [], status };
   const inHand = isPlayerAttacker ? invChoices ?? [] : [];
   const others: ActionCard[] = attacker ? moreCards(attacker, {
-    encounter, status, weapons: inHand, moves: knownMoves(attacker, sheet).length, fire: { suppressive: suppressor, shell: shotgun }, defenses: { count: defenses.length, due: defenses.some((d) => d.ready || d.on) },
+    encounter, status, medtech: isMedtech, weapons: inHand, moves: knownMoves(attacker, sheet).length, fire: { suppressive: suppressor, shell: shotgun }, defenses: { count: defenses.length, due: defenses.some((d) => d.ready || d.on) },
   }) : [];
   if (more !== '' && !others.some((c) => c.key === more)) setMore(''); // done with it, e.g. the one gun it was for is loaded
   const chooseMore = (key: string) => {
@@ -811,6 +815,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {suppress && <p>REF + Autofire against the WILL + Concentration of each of them. Nobody is hurt; whoever loses has to get to cover.</p>}
           {blast && <p>Aimed at a place, never at a person. One roll of the damage for everybody in it, on the body; cover holds unless the damage destroys it. A miss still goes off, where the GM says.</p>}
           {lamed && !surprised && <p role="status">An injury keeps {target?.name} from dodging{closeUp ? ': a Melee Attack lands' : ''}.</p>}
+          {inStasis && <p>In stasis: the {inStasis.name} (HP {inStasis.hp}/{inStasis.max}) takes the hit.</p>}
           {closeUp && !interpose && !surprised && !helpless && <p>The target defends with DEX + Evasion + 1d10; ties go to the defender.</p>}
           {(activeKind === 'melee' || activeKind === 'martial_arts') && <p>Melee Weapon and Martial Arts attacks ignore half the target&apos;s SP (rounded up).</p>}
         </div>

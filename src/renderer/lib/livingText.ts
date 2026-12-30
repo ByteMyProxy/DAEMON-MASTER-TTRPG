@@ -1,4 +1,5 @@
 /** Texts of the home and the Lifestyle (#616). Pure. */
+import { stasisOverText } from '@shared/combat/stasis';
 import { corporateHomes, housingRows, lifestyleRow, monthlyRent, moveHome, LIVING_ERRORS, type HomeAct, type Living, type Resident } from '@shared/rules/living';
 import { dateText, monthOf } from '@shared/rules/calendar';
 import { livingEventText, type LivingEvent } from '@shared/rules/livingEvents';
@@ -46,8 +47,8 @@ export function homeChoices(living: Living | undefined, who: Resident, rows: rea
 export const eventLines = (events: readonly LivingEvent[]): string[] => events.map((e) => `${dateText(e.date)}: ${livingEventText(e)}`);
 
 /** #618: the answer of `pass-time`. */
-export function passedText(done: Pick<PassTimeResult, 'date' | 'living' | 'stopped' | 'exposure'>): string {
-  return [`It is ${dateText(done.date)}.`, ...(done.living ?? []).map(livingEventText), ...(done.exposure ? [exposureText(done.exposure)] : []), ...(done.stopped ? ['Time stopped here, so that you can do something about it.'] : [])].join(' ');
+export function passedText(done: Pick<PassTimeResult, 'date' | 'living' | 'stopped' | 'exposure' | 'stasis_over'>): string {
+  return [`It is ${dateText(done.date)}.`, ...(done.living ?? []).map(livingEventText), ...(done.exposure ? [exposureText(done.exposure)] : []), ...(done.stasis_over ? [stasisOverText(done.stasis_over)] : []), ...(done.stopped ? ['Time stopped here, so that you can do something about it.'] : [])].join(' ');
 }
 
 /** #618: what is due and what comes of it, null when nothing is. */

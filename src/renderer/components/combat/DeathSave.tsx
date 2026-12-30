@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { InStasis } from '@/components/combat/Stasis';
 import { Button } from '@/components/ui/button';
 import { apiClient } from '@/lib/api';
 import { deathSaveText } from '@/pages/combatHelpers';
@@ -66,6 +67,13 @@ export function DeathSave({ campaignId, status, encounter = null, onDone }: {
       <Notice label="Death" title="YOUR CHARACTER IS DEAD">
         <p className="text-muted-foreground">{DEATH_TEXT[status.dead]} Undo the Turn or restore a snapshot to take that back, or go on with another character.</p>
         {outcome}
+      </Notice>
+    );
+  }
+  if (status?.stasis) { // #540
+    return encounter ? (result || error ? <div className="text-sm">{outcome}</div> : null) : (
+      <Notice label="Stasis" title="IN STASIS">
+        <InStasis campaignId={campaignId} stasis={status.stasis} name="your character" />
       </Notice>
     );
   }

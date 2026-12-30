@@ -70,10 +70,10 @@ export interface Settled { living: Living; charges: { bill: Bill; date: string; 
 
 /**
  * The days that begin after `from`, up to `to`. `save(rolls)` rolls a Death Save after so many earlier ones for hunger, null when nobody
- * knows the BODY. Whoever died of hunger is billed no more.
+ * knows the BODY; without `save` nobody is asked for one (#540: in stasis). Whoever died of hunger is billed no more.
  */
 export function settleDays(
-  start: Living, from: string, to: string, balance: number, rows: readonly EconomyRow[], save: (rolls: number) => DeathSaveRoll | null, at: string,
+  start: Living, from: string, to: string, balance: number, rows: readonly EconomyRow[], save: ((rolls: number) => DeathSaveRoll | null) | undefined, at: string,
 ): Settled {
   let living = stamped(start, monthOf(from));
   let left = balance;
@@ -106,7 +106,7 @@ export function settleDays(
       living = rest;
     }
     const since = hungrySince(living, month);
-    if (since === null || daysBetween(since, date) < GRACE_DAYS) continue;
+    if (since === null || daysBetween(since, date) < GRACE_DAYS || !save) continue;
     const saves = living.hunger?.saves ?? 0;
     const rolled = save(saves);
     events.push({ date, kind: 'death_save', ...(rolled ?? {}), at });
@@ -116,8 +116,8 @@ export function settleDays(
 }
 
 /** The first day something cannot be paid or hunger asks for a Death Save: time stops there, so that the player can do something about it. */
-export function firstStop(living: Living, from: string, to: string, balance: number, rows: readonly EconomyRow[]): string | undefined {
-  return settleDays(living, from, to, balance, rows, () => null, '').events.find((e) => e.kind === 'unpaid' || e.kind === 'death_save')?.date;
+export function firstStop(living: Living, from: string, to: string, balance: number, rows: readonly EconomyRow[], saves = true): string | undefined {
+  return settleDays(living, from, to, balance, rows, saves ? () => null : undefined, '').events.find((e) => e.kind === 'unpaid' || e.kind === 'death_save')?.date;
 }
 
 /** Pays late, for the month under way (months without food are no debt), or says why not. */

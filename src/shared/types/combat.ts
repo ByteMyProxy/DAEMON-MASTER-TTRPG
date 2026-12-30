@@ -1,6 +1,7 @@
 import type { HazardIntensity } from './gamedata.js';
 import type { DoseKind, Drugged } from '../combat/doses.js';
 import type { Exposure, ExposureDone } from '../combat/exposure.js';
+import type { Stasis, StasisKind } from '../combat/stasis.js';
 import type { HazardName } from '../combat/hazards.js';
 import type { HospitalView } from '../rules/services.js';
 import type { LivingEvent } from '../rules/livingEvents.js';
@@ -264,6 +265,8 @@ export interface CombatantView {
   burning: number | null;
   /** #539 */
   drugged: Drugged[];
+  /** #540 */
+  stasis: Stasis | null;
   /** #537: in a hot zone: the same loss each Turn, but nothing puts it out before they leave; null: not. */
   hot_zone: number | null;
   /** #537: without air. `rounds_left` 0: they drown. `vacuum`: what each Turn then also takes from INT, REF and DEX. */
@@ -384,7 +387,7 @@ export interface ShieldView {
 
 /** #526: what the person held as a Human Shield took (Core PDF p.185). */
 /** #537: a hazard that began or ended; `hit`: what the current did at once. */
-export interface HazardResult { combatant_id: string; name: string; hazard: HazardName; hit?: { damage: DamageBreakdown; hp_after: number; stabilization_lost?: true } }
+export interface HazardResult { combatant_id: string; name: string; hazard: HazardName; hit?: { damage?: DamageBreakdown; /** #540: what they are in took it. */ device?: ShieldInterposeResult; hp_after: number; stabilization_lost?: true } }
 
 /** #538: `POST /api/game/fall`. `edge`: the try to catch something; `landing`: what the ground did; `check`: the one against a Broken Leg. */
 export interface FallResult {
@@ -394,7 +397,9 @@ export interface FallResult {
   /** m/yds; 0 for a deadly fall. */
   distance: number;
   edge?: { caught: boolean; by: 'grapple' | 'check' | 'out'; check?: FallCheck };
-  landing: 'caught' | 'short' | 'cyberlegs' | 'hurt' | 'dead';
+  landing: 'caught' | 'short' | 'cyberlegs' | 'hurt' | 'dead' | 'device';
+  /** #540: what they are in took the fall. */
+  device?: ShieldInterposeResult;
   damage?: DamageBreakdown;
   hp_after?: number;
   check?: FallCheck;
@@ -402,6 +407,23 @@ export interface FallResult {
   dropped_by_injury?: string[];
   stabilization_lost?: true;
 }
+/** #540: a Cryopump or Cryotank of the character's. */
+export interface StasisGearView {
+  item_id: string;
+  name: string;
+  kind: StasisKind;
+  quantity: number;
+  broken: boolean;
+  /** Somebody is in it. */
+  occupied: boolean;
+  charges?: number;
+  max_charges?: number;
+  refuel_eb?: number;
+  dv?: number;
+}
+/** `POST /api/game/stasis`. A Cryopump has no roll. */
+export interface StasisResult { patient: string; by: string; device: string; kind: StasisKind; success: boolean; roll?: number; dv?: number; applied_modifiers?: RollModifier[] }
+
 /** #539: `POST /api/game/dose`. `effect`: of a drug that was not resisted; `damage`: of a poison, straight to HP. */
 export interface DoseResult {
   /** Null outside a fight. */
@@ -587,6 +609,8 @@ export interface RestResult {
   living?: LivingEvent[];
   /** #538: the character spent the day exposed: no natural healing, and what it cost. */
   exposure?: ExposureDone;
+  /** #540: the charge of this Cryopump is used up, and nobody is in stasis any more. */
+  stasis_over?: string;
 }
 
 /** `POST /api/game/pass-time` (#567). */
@@ -603,6 +627,7 @@ export interface PassTimeResult {
   /** Quick Fixes that wore off: a day or more passed. */
   reverted: RestResult['reverted'];
   exposure?: ExposureDone;
+  stasis_over?: string;
 }
 
 export interface StabilizeResult {
@@ -653,6 +678,9 @@ export interface CombatStatus {
   exposed: Exposure | null;
   /** #539: the drugs in the character, until the table ends them. */
   drugged: Drugged[];
+  /** #540: what the character is in, and the devices they own. */
+  stasis: Stasis | null;
+  stasis_gear: StasisGearView[];
   armor: {
     head_sp: { current: number; max: number };
     body_sp: { current: number; max: number };

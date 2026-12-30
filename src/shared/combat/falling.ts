@@ -4,6 +4,7 @@
  * survives is common sense in the book, not a number: the table says so (`fatal`). A fall is no Attack: no other Critical Injury, and
  * nothing more for somebody Mortally Wounded.
  */
+import { deviceText } from './stasis.js';
 import type { FallHazardRow } from '../types/gamedata.js';
 import type { FallResult } from '../types/combat.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
@@ -61,6 +62,7 @@ export function fallText(r: FallResult): string {
   const start = `${name} falls${r.distance > 0 ? ` ${r.distance} m/yds` : ''}${grabbed && `: ${grabbed}`}`;
   if (r.landing === 'dead') return `${start}. Nobody survives that: ${name} is dead.`;
   if (r.landing === 'short') return `${start}. Too short to hurt.`;
+  if (r.landing === 'device') return `${start}. ${deviceText(r.device!)}`;
   if (r.landing === 'cyberlegs') return `${start}. Two Cyberlegs take the landing: no damage.`;
   const legs = r.check?.passed ? `${check(r.check)}: lands well` : `${r.check ? `${check(r.check)}: ` : ''}${r.injury ? injuryTitle(r.injury) : 'no whole leg left to break'}`;
   return `${start}. ${r.damage!.raw_damage} damage, ${r.damage!.penetrating_damage} through armor. ${legs}. HP ${r.hp_after}${r.stabilization_lost ? `, ${STABILIZATION_LOST}` : ''}.${r.dropped_by_injury ? ` Dropped: ${r.dropped_by_injury.join(', ')}.` : ''}`;

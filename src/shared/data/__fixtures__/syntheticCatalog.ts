@@ -549,3 +549,12 @@ export function writeSyntheticCore(expansionsDir: string, overrides: Partial<Rec
   fs.writeFileSync(file, JSON.stringify({ extraction_metadata: meta, ...data }), { flag: 'wx' });
   return file;
 }
+/** #540: for test overrides only. Invented numbers in the shape of the printed texts. */
+export const SYN_PUMP = {
+  name: 'Chill Case', category: 'Medical', cost: 900, availability: 'very_expensive',
+  description: '[EXAMPLE] Targets no longer roll any Death Saves for up to a day. Whoever is in it is considered to be behind a piece of cover that has 9 HP. It has only 2 charges. Refueling a Chill Case costs 40eb (Example) per charge. Somebody who is not a Medtech cannot operate it.',
+};
+export const SYN_TANK = {
+  name: 'Chill Vat', category: 'Medical', cost: 900, availability: 'very_expensive',
+  description: '[EXAMPLE] With a DV12 Medical Tech Check it holds one person. They heal at double the normal rate. Whoever is in it is considered to be behind a piece of cover that has 20 HP. Somebody who is not a Medtech cannot operate it.',
+};

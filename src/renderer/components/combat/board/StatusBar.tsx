@@ -62,7 +62,7 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
       <Fact label="Body SP" value={status ? `${status.armor.body_sp.current}/${status.armor.body_sp.max}` : '—'} />
       {status?.dead ? <b className="text-danger">DEAD</b> : wound && <b className={wound.cls}>{wound.label}</b>}
       {restState(status) && <span className="text-muted-foreground">{restState(status)!.label}</span>}
-      {!encounter && status?.unconscious && !status.dead && <b className="text-warning">Unconscious</b>}
+      {!encounter && status?.unconscious && !status.dead && <b className="text-warning">{status.stasis ? 'In stasis' : 'Unconscious'}</b>}
       {conditions && <b className="text-warning">{conditions}</b>}
       {injuries > 0 && <b className="text-danger">{injuries} Critical {injuries === 1 ? 'Injury' : 'Injuries'}</b>}
       <span className="ml-auto flex items-center gap-2">

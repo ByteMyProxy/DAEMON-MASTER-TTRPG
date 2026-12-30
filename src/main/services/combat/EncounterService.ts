@@ -16,6 +16,7 @@
  * campaign inside that transaction and bumps `turn_version` in the same statement. `rng` is always a method parameter
  * (default CSPRNG), never request data or module state.
  */
+import type { Stasis } from '../../../shared/combat/stasis.js';
 import { DYING_ERRORS } from '../../../shared/combat/dying.js';
 import { INJURY_ERRORS } from '../../../shared/combat/injuredParts.js';
 import { cannotDodge } from '../../../shared/combat/injuryEffects.js';
@@ -304,7 +305,8 @@ function toView(row: CombatantRow): CombatantView {
   const [grapples, conditions] = [readGrapples(row.grapples), readConditions(row.conditions)];
   const grapple = grappleOf(grapples, row.id);
   const round = isIntIn(row.round, 1, Number.MAX_SAFE_INTEGER) ? row.round : null;
-  const unconscious = isOut(conditions, round);
+  const stasis = conditions.stasis ?? null;
+  const unconscious = stasis !== null || isOut(conditions, round);
   const hp = readHp(row);
   // #531: the player's HP and BODY are in the world state, which clears the flag (`CombatService.settleDying`)
   const dying = row.kind === 'player' || (hp?.current === 0 && stats.BODY !== undefined);
@@ -343,9 +345,10 @@ function toView(row: CombatantRow): CombatantView {
     breath: conditions.breath ? { rounds_left: breathLeft(conditions.breath.until, round), vacuum: conditions.breath.vacuum ? diceText(conditions.breath.vacuum) : null } : null,
     electric: conditions.electric ? diceText(conditions.electric) : null,
     drugged: conditions.drugged ?? [], // #539: the character's are not kept here
+    stasis,
     unconscious,
     dead: conditions.dead === true,
-    death_save_due: dying && round !== null && row.defeated !== 1 && conditions.save_due === round,
+    death_save_due: dying && stasis === null && round !== null && row.defeated !== 1 && conditions.save_due === round,
     can_move: !held && !prone && !unconscious && !noMove,
     no_action: noAction,
     no_move: noMove,
@@ -651,6 +654,19 @@ export class EncounterService {
   /** #539: the drugs in an NPC. Inside the caller's transaction. */
   setDrugs(campaignId: string, id: string, drugged: Drugged[]): void {
     this.writeConditions(this.requireCombatantRow(campaignId, id), { drugged: drugged.length > 0 ? drugged : undefined });
+  }
+
+  /** #540: into a device or out of it. Whoever goes in lets go and is let go of, and has no Death Save to roll. */
+  setStasis(campaignId: string, id: string, stasis: Stasis | null, starts = false): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    this.writeConditions(row, stasis === null ? { stasis: undefined } : { stasis, save_due: undefined, ...(starts ? { corpse: undefined } : {}) });
+    if (starts) this.endGrapplesOf({ id: row.encounter_id }, id);
+  }
+
+  /** Whether somebody is out for a minute, with or without the stasis they are in. */
+  isOutForAMinute(campaignId: string, id: string): boolean {
+    const row = this.requireCombatantRow(campaignId, id);
+    return isOut(readConditions(row.conditions), this.requireTurnState(campaignId).round);
   }
 
   /** One more Turn in the vacuum; answers everything that lowers this NPC's STATs now. */
@@ -1132,7 +1148,7 @@ export class EncounterService {
    */
   die(campaignId: string, id: string): void {
     const row = this.requireCombatantRow(campaignId, id);
-    this.writeConditions(row, { dead: true, save_due: undefined });
+    this.writeConditions(row, { dead: true, save_due: undefined, stasis: undefined });
     this.db.prepare('UPDATE encounter_combatants SET defeated = 1 WHERE id = ? AND encounter_id = ?').run(row.id, row.encounter_id);
     this.afterDefeatChange(campaignId, row, true, true);
   }
@@ -1390,7 +1406,7 @@ export class EncounterService {
         const ambush = this.ambushOf(state.id);
         if (ambush) this.writeAmbush(state.id, { ...ambush, held: [] }); // #528: whoever has not attacked by now acts in the queue
         // #526: whoever is out already is out for a minute from now
-        for (const v of this.views(state)) if (v.unconscious) this.writeConditions({ id: v.id, encounter_id: state.id }, { unconscious: 1 + ROUNDS_PER_MINUTE });
+        for (const v of this.views(state)) if (v.unconscious && this.isOutForAMinute(campaignId, v.id)) this.writeConditions({ id: v.id, encounter_id: state.id }, { unconscious: 1 + ROUNDS_PER_MINUTE });
       }
       this.ensureActive(state);
     })();
