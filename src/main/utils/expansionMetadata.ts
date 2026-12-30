@@ -24,8 +24,9 @@ export const SUSPICIOUS_REASON_MEDICAL = 'Core Rulebook medical procedure tables
 export const SUSPICIOUS_REASON_RANGES = 'Core Rulebook range tables missing or incomplete';
 /** #527: not all of the Core Rulebook's Martial Arts Special Moves that the app knows were read. */
 export const SUSPICIOUS_REASON_MOVES = 'Core Rulebook Special Moves missing or incomplete';
-/** #616: the Core Rulebook's Lifestyle and housing tables and the starting ones were not all read. */
+/** #537: not all of the Core Rulebook's hazard rules were read. */
 export const SUSPICIOUS_REASON_HAZARDS = 'Core Rulebook hazards missing or incomplete';
+/** #616: the Core Rulebook's Lifestyle and housing tables and the starting ones were not all read. */
 export const SUSPICIOUS_REASON_ECONOMY = 'Core Rulebook economy tables missing or incomplete';
 /** #415: every LLM chunk of the category failed, but table rows were found (suspicious, never success). */
 export const SUSPICIOUS_REASON_LLM_FAILED = 'LLM extraction failed for every chunk; only table rows were kept';
