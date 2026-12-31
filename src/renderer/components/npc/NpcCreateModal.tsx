@@ -7,8 +7,11 @@ import { NpcAICreateFlow } from './NpcAICreateFlow';
 import { RoleInput } from './RoleInput';
 import { NpcRoleAbilityInput } from './NpcRoleAbilityInput';
 import type { NpcRole } from '@shared/data/npcRole';
+import { BlockFacts } from './BlockFacts';
+import { StatBlockPicker } from './StatBlockPicker';
+import { useStatBlocks } from '@/lib/statBlocks';
 import { NPC_ARCHETYPES } from '@/data/npcArchetypes';
-import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
+import type { NpcRow, NpcCreatePayload, NpcFromBlock } from '@shared/types/npc';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
 
 const RELATIONSHIP_OPTIONS = ['allied', 'friendly', 'neutral', 'hostile', 'enemy'] as const;
@@ -41,19 +44,37 @@ function ManualForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
+  const [picked, setPicked] = useState(prefill !== undefined);
+  const { templates, availability } = useStatBlocks();
+  const [blockName, setBlockName] = useState('');
+  const block = templates.find((t) => t.name === blockName);
+
+  const fillIn = (from: Partial<NpcCreatePayload>) => {
+    setPicked(true);
+    setRelationship(from.relationship ?? 'neutral');
+    setOrg(from.organization ?? '');
+    setPosition(from.position ?? '');
+    setBackstory(from.backstory ?? '');
+  };
+
+  /** #634: the name follows the block until somebody types one. */
+  const chooseBlock = (next: string) => {
+    if (name === '' || name === blockName) setName(next);
+    if (next !== '' && blockName === '' && prefill === undefined) setRelationship('hostile');
+    setBlockName(next);
+  };
 
   async function handleSubmit() {
     if (!name.trim()) return;
     setSaving(true);
     setError(null);
     try {
-      const payload: NpcCreatePayload = {
+      const told: Omit<NpcCreatePayload, 'stats' | 'skills'> = {
         name: name.trim(),
         relationship,
         attitude_score: 0,
         organization: org.trim() || null,
         position: position.trim() || null,
-        ...role,
         first_met: today,
         last_interaction: null,
         backstory: backstory.trim() || null,
@@ -61,12 +82,12 @@ function ManualForm({
         plot_hooks: null,
         favors_owed: 0,
         notes: notes.trim() || null,
-        stats: null,
-        skills: null,
         created_by: 'manual',
         tags: null,
         pinned: false,
       };
+      // The numbers of a block are the server's to look up
+      const payload: NpcCreatePayload | NpcFromBlock = block ? { ...told, from_block: block.name } : { ...told, ...role, stats: null, skills: null };
       const npc = await createNpc(campaignId, payload);
       onCreated(npc);
     } catch (e) {
@@ -78,7 +99,10 @@ function ManualForm({
 
   return (
     <div className="space-y-3">
+      {!picked && !block && <ArchetypePicker onSelect={fillIn} />}
       <div className="space-y-2">
+        <StatBlockPicker templates={templates} availability={availability} value={block ? blockName : ''} onChange={chooseBlock} none="No stat block (enter by hand)" />
+        {block && <BlockFacts block={block.keep} who={block} unread={block.unread} />}
         <input
           className={`w-full bg-muted border px-3 py-1.5 text-sm text-text-primary focus:outline-none rounded-sm ${
             nameTouched && !name.trim()
@@ -114,7 +138,7 @@ function ManualForm({
           />
         </div>
         <RoleInput value={position} onChange={(v) => setPosition(v ?? '')} />
-        <NpcRoleAbilityInput value={role} onChange={setRole} />
+        {!block && <NpcRoleAbilityInput value={role} onChange={setRole} />}
         <textarea
           className="w-full bg-muted border border-border px-3 py-2 text-xs text-text-muted focus:outline-none focus:border-neon-cyan/40 rounded-sm resize-none"
           placeholder="Backstory (optional)"
@@ -195,9 +219,6 @@ export function NpcCreateModal({
   const campaignId = useCampaignStore.getState().activeCampaign?.id ?? '';
   const [mode, setMode] = useState<CreateMode>('manual');
   const [aiReviewing, setAiReviewing] = useState(false);
-  const [selectedPrefill, setSelectedPrefill] = useState<Partial<NpcCreatePayload>>(
-    prefill ?? {}
-  );
 
   function handleCreated(npc: NpcRow) {
     useNpcStore.getState().addNpc(npc);
@@ -244,17 +265,12 @@ export function NpcCreateModal({
               onReviewChange={setAiReviewing}
             />
           ) : (
-            <>
-              {!prefill && Object.keys(selectedPrefill).length === 0 && (
-                <ArchetypePicker onSelect={setSelectedPrefill} />
-              )}
-              <ManualForm
-                campaignId={campaignId}
-                prefill={selectedPrefill}
-                onCreated={handleCreated}
-                onCancel={onClose}
-              />
-            </>
+            <ManualForm
+              campaignId={campaignId}
+              prefill={prefill}
+              onCreated={handleCreated}
+              onCancel={onClose}
+            />
           )}
         </div>
       </div>

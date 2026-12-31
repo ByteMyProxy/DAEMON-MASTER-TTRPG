@@ -2,9 +2,12 @@ import { randomUUID } from 'crypto';
 import type { DatabaseService } from '../database/sqlite.js';
 import { withoutMarkdownFence, type LLMClient } from '../llm/LLMClient.js';
 import { tableRules } from '../campaign/tableRules.js';
-import { ValidationError, NotFoundError, ServiceUnavailableError } from '../../../shared/errors.js';
+import type { GameDataService } from '../GameDataService.js';
+import { ConflictError, ValidationError, NotFoundError, ServiceUnavailableError } from '../../../shared/errors.js';
 import { validateNpcCreate, validateNpcUpdate, validateNpcRelation, validateNpcRelationUpdate, formatNpcValidationErrors } from './npc-schema.js';
 import { CYBERPUNK_ROLES } from '../../../shared/types/character.js';
+import { blockCatalog } from '../blockCatalog.js';
+import { STAT_BLOCK_ERRORS, npcTemplates, readNpcBlock, templateNamed, type NpcBlock } from '../../../shared/combat/statBlocks.js';
 import { NPC_ROLE_ERRORS, npcRoleForGM, readNpcRole, type NpcRole } from '../../../shared/data/npcRole.js';
 
 export interface NpcRow extends NpcRole {
@@ -28,6 +31,8 @@ export interface NpcRow extends NpcRole {
   ai_generated_at: string | null;
   tags: string[];
   pinned: boolean;
+  /** #634: what is kept of the stat block they were made from. */
+  stat_block: NpcBlock | null;
   created_at: string;
 }
 
@@ -80,6 +85,7 @@ function rowToNpc(row: Record<string, unknown>): NpcRow {
     stats: parseJsonField(row.stats as string | null, null),
     skills: parseJsonField(row.skills as string | null, null),
     pinned: (row.pinned as number) === 1,
+    stat_block: readNpcBlock(row.stat_block),
   } as unknown as NpcRow;
 }
 
@@ -91,6 +97,7 @@ export class NpcService {
   constructor(
     private db: DatabaseService,
     private llmClient?: LLMClient,
+    private gameDataService?: GameDataService,
   ) {}
 
   list(campaignId: string, opts?: {
@@ -147,7 +154,9 @@ export class NpcService {
     if (!validateNpcCreate(data)) {
       throw new ValidationError(formatNpcValidationErrors(validateNpcCreate.errors));
     }
+    const block = data.from_block === undefined ? null : this.fromBlock(data);
     if (data.role_ability_rank != null && data.role == null) throw new ValidationError(NPC_ROLE_ERRORS.NO_ROLE);
+    const own = block ? { stats: block.row.stats, skills: block.row.skills, role: block.role, role_ability_rank: block.role_ability_rank } : data;
     const id = randomUUID();
     const now = new Date().toISOString();
     // Strip HTML from all user-supplied text fields before persisting (defense against stored XSS)
@@ -164,8 +173,8 @@ export class NpcService {
       INSERT INTO npcs (
         id, campaign_id, name, relationship, attitude_score, organization, position,
         first_met, last_interaction, backstory, personality_traits, plot_hooks,
-        favors_owed, notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        favors_owed, notes, stats, skills, created_by, ai_generated_at, tags, pinned, role, role_ability_rank, stat_block, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, campaignId,
       data.name,
@@ -180,18 +189,27 @@ export class NpcService {
       JSON.stringify(data.plot_hooks ?? []),
       data.favors_owed ?? 0,
       data.notes ?? null,
-      JSON.stringify(data.stats ?? {}),
-      JSON.stringify(data.skills ?? {}),
+      JSON.stringify(own.stats ?? {}),
+      JSON.stringify(own.skills ?? {}),
       data.created_by ?? 'manual',
       data.created_by === 'ai' ? now : null,
       JSON.stringify(data.tags ?? []),
       data.pinned ? 1 : 0,
-      data.role ?? null,
-      data.role_ability_rank ?? null,
+      own.role ?? null,
+      own.role_ability_rank ?? null,
+      block && JSON.stringify(block.keep),
       now,
       now,
     );
     return this.get(campaignId, id);
+  }
+
+  /** #634: the stat block a new NPC is made from; its numbers are the only ones. */
+  private fromBlock(data: Record<string, unknown>) {
+    if ([data.stats, data.skills, data.role, data.role_ability_rank].some((v) => v != null)) throw new ValidationError(STAT_BLOCK_ERRORS.TYPED);
+    const block = this.gameDataService && templateNamed(npcTemplates(blockCatalog(this.gameDataService)), data.from_block as string);
+    if (!block) throw new ConflictError(STAT_BLOCK_ERRORS.UNKNOWN);
+    return block;
   }
 
   update(campaignId: string, npcId: string, data: Record<string, unknown>): NpcRow {

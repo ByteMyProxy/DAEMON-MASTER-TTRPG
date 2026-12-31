@@ -2,10 +2,10 @@
  * Column definitions for SourcebookCatalogPage's generic record table (the #259 categories and lifepath).
  * Pure module (no React): cells are plain strings, rendered by the page as React text only.
  */
-import type { CatalogCategory, RangeBand, SpecialMoveRow } from '@shared/types/gamedata';
+import type { CatalogCategory, NpcStatBlockRow, RangeBand, SpecialMoveRow } from '@shared/types/gamedata';
 import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves' | 'economy' | 'hazards';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves' | 'economy' | 'hazards' | 'npc-stat-blocks';
 
 export type RecordColumn = {
   header: string;
@@ -102,6 +102,13 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'DV', field: 'dv', tone: 'mono', text: rec => [rec.dv, rec.edge_dv, rec.landing_dv].filter((x) => typeof x === 'number').join(' / ') },
     { header: 'Damage', field: 'dice', tone: 'mono', text: rec => String(rec.dice ?? rec.damage ?? '') },
     { header: 'Effect', field: 'effect', tone: 'text', text: rec => (typeof rec.effect === 'string' ? rec.effect : typeof rec.as === 'string' ? `like a ${rec.as} fire` : typeof rec.per === 'number' ? `per ${rec.per} m/yds from ${String(rec.from)} m/yds` : '') },
+  ]],
+  ['npc-stat-blocks', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Tier', field: 'tier', tone: 'text', text: rec => (typeof rec.tier === 'string' ? rec.tier.replace('_', ' ') : '') },
+    { header: 'HP', field: 'hp', tone: 'mono' },
+    { header: 'SP head / body', field: 'armor', tone: 'mono', text: rec => { const a = rec.armor as NpcStatBlockRow['armor']; return `${a.head} / ${a.body}`; } },
+    { header: 'Weapons', field: 'weapons', tone: 'text', text: rec => (rec.weapons as NpcStatBlockRow['weapons']).map((w) => `${w.name} ${w.damage}`).join(', ') },
   ]],
   ['economy', [
     { header: 'Name', field: 'name', tone: 'name' },

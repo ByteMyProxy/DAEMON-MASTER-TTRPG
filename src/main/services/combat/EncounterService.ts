@@ -184,17 +184,17 @@ function readWeapons(json: unknown): NpcWeapons {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { quality: 'standard', jammed: false };
     const stored = ownValue(raw, 'quality');
     const quality = WEAPON_QUALITIES.find((q) => q === stored) ?? 'standard';
-    return { quality, jammed: quality === 'poor' && ownValue(raw, 'jammed') === true, ...(ownValue(raw, 'dropped') === true ? { dropped: true as const, ...takenBy(raw) } : {}), ...weaponNameOf(raw) };
+    return { quality, jammed: quality === 'poor' && ownValue(raw, 'jammed') === true, ...(ownValue(raw, 'dropped') === true ? { dropped: true as const, ...takenBy(raw) } : {}), ...(ownValue(raw, 'none') === true ? { none: true as const } : {}), ...weaponNameOf(raw) };
   };
   return { ranged: read('ranged'), melee: read('melee') };
 }
 
-/** Weapons after an input: a given kind takes its quality, and a changed quality (another weapon) clears that jam. Named for one on the ground (#521), it is another weapon too. */
+/** Weapons after an input: a given kind takes its quality, and a changed quality (another weapon) clears that jam. Named for one on the ground (#521), it is another weapon too, and so it is for somebody who had none (#634). */
 function mergeWeapons(stored: NpcWeapons, input: Partial<Record<NpcWeaponKind, WeaponQuality>> | undefined): NpcWeapons {
   const out: NpcWeapons = { ranged: { ...stored.ranged }, melee: { ...stored.melee } };
   for (const kind of WEAPON_KINDS) {
     const quality = input?.[kind];
-    if (quality !== undefined && (quality !== out[kind].quality || out[kind].dropped)) out[kind] = { quality, jammed: false };
+    if (quality !== undefined && (quality !== out[kind].quality || out[kind].dropped || out[kind].none)) out[kind] = { quality, jammed: false };
   }
   return out;
 }
@@ -775,10 +775,10 @@ export class EncounterService {
    * unchanged. Tie re-rolls of other rows use their stored record; the player's REF is not read here, so a tie that
    * needs a re-roll of an invalid player record refuses 409 INITIATIVE_REF_MISSING (rolled back). Then `ensureActive`.
    */
-  addNpc(campaignId: string, input: unknown, rng: RngFn = defaultRng, registry: ModifierRegistry = MODIFIER_PROVIDERS): CombatantView {
+  addNpc(campaignId: string, input: unknown, rng: RngFn = defaultRng, registry: ModifierRegistry = MODIFIER_PROVIDERS, weapons?: NpcWeapons): CombatantView {
     const [encounterId, id] = this.db.transaction((): [string, string] => {
       const encId = this.requireActiveEncounterId(campaignId);
-      const id = this.insertNpc(campaignId, encId, input);
+      const id = this.insertNpc(campaignId, encId, input, weapons);
       const state = this.requireTurnState(campaignId);
       if (state.round !== null) {
         const row = this.combatantRow(campaignId, encId, id) as CombatantRow;
@@ -1362,7 +1362,10 @@ export class EncounterService {
   /** `row` must come from a campaign-scoped read in the caller's transaction (`combatantRow`, `requireCombatantRow`). */
   private writeWeapon(row: CombatantRow, kind: NpcWeaponKind, change: { jammed?: boolean; dropped?: boolean; taken_by?: string; name?: string }): void {
     const weapons = readWeapons(row.weapons);
-    if (change.name !== undefined) weapons[kind].name = change.name;
+    if (change.name !== undefined) {
+      weapons[kind].name = change.name;
+      delete weapons[kind].none; // #634
+    }
     if (change.jammed !== undefined) weapons[kind].jammed = change.jammed;
     if (change.dropped !== undefined) {
       delete weapons[kind].dropped;

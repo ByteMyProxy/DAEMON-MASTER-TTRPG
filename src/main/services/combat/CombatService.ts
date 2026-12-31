@@ -1,4 +1,6 @@
 import { MARKET_ERRORS } from '../../../shared/rules/market.js';
+import { STAT_BLOCK_ERRORS, freeName, fromRecord, npcTemplates, templateNamed, type BlockRequest, type NpcTemplate } from '../../../shared/combat/statBlocks.js';
+import { blockCatalog } from '../blockCatalog.js';
 import { STASIS_ERRORS, STASIS_SKILL, chargesLeft, deviceText, isDeviceBroken, readStasis, stasisIn, stasisLevel, type Stasis, type StasisRequest } from '../../../shared/combat/stasis.js';
 import type { StasisGearView, StasisResult } from '../../../shared/types/combat.js';
 import { npcAbilityRank, type NpcRole } from '../../../shared/data/npcRole.js';
@@ -854,7 +856,7 @@ export class CombatService {
         };
       }
       if (kind !== 'ranged' && kind !== 'melee') throw new ValidationError(AIM_ERRORS.ITEM_REQUIRED);
-      if (!target.weapons || target.weapons[kind].dropped) throw new ConflictError(AIM_ERRORS.NOT_HELD);
+      if (!target.weapons || target.weapons[kind].dropped || target.weapons[kind].none) throw new ConflictError(AIM_ERRORS.NOT_HELD);
       return () => {
         this.encounters.markNpcDropped(campaignId, req.encounterId, target.id, kind);
         return { name: kind === 'ranged' ? 'Ranged weapon' : 'Melee weapon' };
@@ -3349,6 +3351,27 @@ export class CombatService {
     return { ...npc, stats: parseJsonObject(npc.stats), skills: parseJsonObject(npc.skills) };
   }
 
+  /** #634: somebody from a stat block joins the fight, or an NPC of the campaign who was made from one. Synchronous; `unread` is what the block says and the board cannot hold. */
+  addFromBlock(campaignId: string, who: BlockRequest, rng?: RngFn): { combatant: CombatantView; unread: string[] } {
+    const rows = this.encounters.getActive(campaignId)?.combatants ?? [];
+    const catalog = blockCatalog(this.gameDataService);
+    let made: Pick<NpcTemplate, 'row' | 'weapons' | 'unread'>;
+    if ('npc_id' in who) {
+      const npc = this.db.getDatabase().prepare('SELECT id, name, stats, skills, stat_block FROM npcs WHERE id = ? AND campaign_id = ?')
+        .get(who.npc_id, campaignId) as { id: string; name: string; stats: string | null; skills: string | null; stat_block: string | null } | undefined;
+      if (!npc) throw new NotFoundError('NPC');
+      const own = fromRecord({ name: npc.name, stats: parseJsonObject(npc.stats), skills: parseJsonObject(npc.skills), stat_block: npc.stat_block }, catalog);
+      if (!own) throw new ConflictError(STAT_BLOCK_ERRORS.NO_BLOCK);
+      if (isInFight(npc, rows.filter((c) => !c.defeated))) throw new ConflictError(STAT_BLOCK_ERRORS.IN_FIGHT);
+      made = { ...own, row: { ...own.row, npc_id: npc.id } };
+    } else {
+      const block = templateNamed(npcTemplates(catalog), who.block);
+      if (!block) throw new ConflictError(STAT_BLOCK_ERRORS.UNKNOWN);
+      made = { ...block, row: { ...block.row, name: who.name ?? freeName(block.name, rows.map((c) => c.name)) } };
+    }
+    return { combatant: this.encounters.addNpc(campaignId, made.row, rng, undefined, made.weapons), unread: made.unread };
+  }
+
   /**
    * #534: the numbers somebody treats or stabilizes the character with: their own stored ones (wounds, chip and cyberware count), or those of
    * an NPC who is not in the fight. `actorTech` and `skillLevel` only fill in what nobody stored for the NPC.
@@ -4817,7 +4840,7 @@ export class CombatService {
       const owner = own ? attacker : target;
       if (owner.kind !== 'npc') throw gone();
       const held = kind === 'shield' ? owner.shield : owner.weapons?.[kind];
-      if (own ? held?.taken_by !== target.id : !held || (kind === 'shield' ? owner.shield!.kind !== undefined || !owner.shield!.in_hand : owner.weapons![kind].dropped)) throw gone();
+      if (own ? held?.taken_by !== target.id : !held || (kind === 'shield' ? owner.shield!.kind !== undefined || !owner.shield!.in_hand : owner.weapons![kind].dropped || owner.weapons![kind].none)) throw gone();
       if (own && kind === 'shield' && owner.shield?.kind) throw new ConflictError(GRAPPLE_ERRORS.SHIELD);
       return () => {
         this.encounters.moveNpcItem(campaignId, owner.id, kind, own ? null : attacker.id);

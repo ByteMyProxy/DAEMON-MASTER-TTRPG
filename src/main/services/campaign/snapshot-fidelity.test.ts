@@ -432,6 +432,33 @@ describe('snapshot cyberware install state (#288)', () => {
     expect(read()).toEqual({ name: '[EXAMPLE] A', role: 'Nomad', role_ability_rank: 3 });
   });
 
+  it('brings back what an NPC keeps of a stat block; one from before v68 leaves it, a broken one is dropped (#634)', async () => {
+    const raw = db.getDatabase();
+    const read = () => (raw.prepare("SELECT stat_block FROM npcs WHERE id = 'n1'").get() as { stat_block: string | null }).stat_block;
+    const block = (hp: number) => JSON.stringify({ block: '[EXAMPLE] Dock Rowdy', hp, armor: { name: 'Padded Vest', head: 0, body: 7 }, weapons: [{ name: 'Practice Baton', damage: '2d6' }] });
+    const set = (json: string | null) => raw.prepare('UPDATE npcs SET stat_block = ?').run(json);
+    raw.prepare("INSERT INTO npcs (id, campaign_id, name, relationship, first_met, created_at, updated_at) VALUES ('n1', ?, '[EXAMPLE] A', 'neutral', 'here', 'now', 'now')").run(campaignId);
+    set(block(26));
+    const snap = await sessionManager.saveSnapshot(campaignId, 'blocks');
+    const file = path.join(TEST_DIR, snap.data_path);
+    set(null);
+    await sessionManager.restoreSnapshot(snap.id, campaignId);
+    expect(JSON.parse(read()!)).toEqual(JSON.parse(block(26)));
+
+    const env = JSON.parse(await fsp.readFile(file, 'utf8')) as { npc_state: { npcs: Record<string, unknown>[] } };
+    const { stat_block: _block, ...older } = env.npc_state.npcs[0];
+    env.npc_state.npcs = [older];
+    await fsp.writeFile(file, JSON.stringify(env));
+    set(block(31));
+    await sessionManager.restoreSnapshot(snap.id, campaignId);
+    expect(JSON.parse(read()!)).toEqual(JSON.parse(block(31)));
+
+    env.npc_state.npcs = [{ ...older, stat_block: '{"hp":"lots"}' }];
+    await fsp.writeFile(file, JSON.stringify(env));
+    await sessionManager.restoreSnapshot(snap.id, campaignId);
+    expect(read()).toBeNull();
+  });
+
   it('a snapshot whose session id is a session of another campaign changes nothing there', async () => {
     const other = (await campaignManager.create({ name: 'Other', tone: 'gritty' })).id;
     const theirs = await sessionManager.startSession(other);

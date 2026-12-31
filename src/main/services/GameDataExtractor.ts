@@ -18,19 +18,19 @@ import type {
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
-import { CORE_SLUG, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, MEDICAL_SERVICE_KINDS, SCULPT_TYPES, THERAPY_KINDS, RANGE_MODES, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
-import type { LifepathEntry } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, MEDICAL_SERVICE_KINDS, SCULPT_TYPES, THERAPY_KINDS, RANGE_MODES, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
+import type { LifepathEntry, NpcStatBlockRow } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import { NET_RATINGS } from '../../shared/types/netrun.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import {
   AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, ECONOMY_LIMITS, HAZARD_DICE_RE, HAZARD_LIMITS, ITEM_REPAIR_LIMITS, MEDICAL_LIMITS, RANGE_LIMITS, SPECIAL_MOVE_LIMITS, NET_ARCHITECTURE_LIMITS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_KIT, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
-  SKILL_CATEGORIES, stripProtoKeys, DEMON_STAT_LIMITS, VEHICLE_LIMITS,
+  SKILL_CATEGORIES, NPC_BLOCK_DICE_RE, NPC_BLOCK_LIMITS, stripProtoKeys, DEMON_STAT_LIMITS, VEHICLE_LIMITS,
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
   reconcileExpansionMetadata, isSnapshotShaped, CATEGORY_EXTRACTION_FAILED, SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED,
-  SUSPICIOUS_REASON_LIFEPATH, SUSPICIOUS_REASON_ECONOMY, INCOMPLETE_ECONOMY, SUSPICIOUS_REASON_HAZARDS, INCOMPLETE_HAZARDS, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, SUSPICIOUS_REASON_ROLE_TEMPLATES, INCOMPLETE_NET_TABLES, SUSPICIOUS_REASON_NET_TABLES, SUSPICIOUS_REASON_MEDICAL, SUSPICIOUS_REASON_RANGES, INCOMPLETE_MOVES, SUSPICIOUS_REASON_MOVES, INCOMPLETE_RANGES, INCOMPLETE_MEDICAL, SUSPICIOUS_REASON_ITEM_REPAIR, INCOMPLETE_ITEM_REPAIR, incompleteReason,
+  SUSPICIOUS_REASON_LIFEPATH, SUSPICIOUS_REASON_ECONOMY, INCOMPLETE_ECONOMY, SUSPICIOUS_REASON_HAZARDS, INCOMPLETE_HAZARDS, SUSPICIOUS_REASON_STAT_BLOCKS, SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD, INCOMPLETE_STAT_BLOCKS, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, INCOMPLETE_ROLE_TEMPLATES, SUSPICIOUS_REASON_ROLE_TEMPLATES, INCOMPLETE_NET_TABLES, SUSPICIOUS_REASON_NET_TABLES, SUSPICIOUS_REASON_MEDICAL, SUSPICIOUS_REASON_RANGES, INCOMPLETE_MOVES, SUSPICIOUS_REASON_MOVES, INCOMPLETE_RANGES, INCOMPLETE_MEDICAL, SUSPICIOUS_REASON_ITEM_REPAIR, INCOMPLETE_ITEM_REPAIR, incompleteReason,
   SUSPICIOUS_REASON_LLM_FAILED, SUSPICIOUS_REASON_SITUATIONAL, OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE, gameDataMessageUpdate,
 } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
@@ -94,6 +94,7 @@ import { CORE_MEDICAL_ROW_COUNT, parseMedicalTables } from './medicalTables.js';
 import { CORE_RANGE_ROW_COUNT, parseRangeTables } from './rangeTables.js';
 import { CORE_SPECIAL_MOVE_COUNT, parseSpecialMoves } from './martialArts.js';
 import { CORE_HAZARD_ROW_COUNT, parseHazards } from './hazardTables.js';
+import { CORE_STAT_BLOCK_COUNT, parseStatBlocks } from './statBlocks.js';
 import { CORE_ECONOMY_ROW_COUNT, parseEconomyTables } from './economyTables.js';
 import { SKILL_TEXT_MAX_CHARS, parseSkillTexts, skillTextKey } from './skillText.js';
 import { parseCyberwareTexts } from './cyberwareText.js';
@@ -111,7 +112,7 @@ export type ValidCategory = CatalogCategory;
 export const VALID_CATEGORIES: ValidCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
   'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates',
-  'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards',
+  'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks',
 ];
 
 /**
@@ -119,10 +120,10 @@ export const VALID_CATEGORIES: ValidCategory[] = [
  * situational-modifiers, #484 role-templates, #573 net-architecture, #495 item-repair, #556 medical-services, #519 range-table, #527 special-moves, #616 economy): a missing entry is not partial (outageKeptStatus), and the final merge gives a book without
  * the category's evidence `success`/0 instead of `failed` (T1-A1).
  */
-export const LATE_EVIDENCE_CATEGORIES: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards']);
+export const LATE_EVIDENCE_CATEGORIES: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks']);
 
 /** Printed tables read by a parser only: a table it cannot read is left out, never asked from the LLM (#484, #573, #495, #556, #519, #527, #616). */
-const PARSED_ONLY: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards']);
+const PARSED_ONLY: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks']);
 
 // 25KB per chunk: validated against core rulebook (1.6MB, 415 pages) where game data
 // concentrates in ~4 consecutive chunks (229–314KB). At 200KB the filter produced 9→9
@@ -171,6 +172,7 @@ const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
   'medical-services': 'therapy bodysculpting cyberware installation surgery DV materials trauma humanity loss table',
   'range-table': 'single shot autofire DV based on range weapon type m/yds table',
   'special-moves': 'Martial Arts forms special moves requirement resolution DV',
+  'npc-stat-blocks': 'stock opponents mooks lieutenants mini bosses Skill Bases',
   hazards: 'being on fire drowning asphyxiation electrocution radiation poisons drugs falling',
   economy: 'Lifestyle monthly cost housing real estate rent buy',
 };
@@ -605,7 +607,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 30;  // 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
+export const UPGRADE_VERSION = 31;  // 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -644,6 +646,7 @@ const CATEGORY_SECTION_KEYWORDS: Record<ValidCategory, string[]> = {
   'medical-services': ['therapy'], // evidence category (#556), never sent to the LLM
   'range-table': ['range'], // evidence category (#519), never sent to the LLM
   'special-moves': ['martial'], // evidence category (#527), never sent to the LLM
+  'npc-stat-blocks': ['mooks'], // evidence category (#634), never sent to the LLM
   hazards: ['electrocution'], // evidence category (#537), never sent to the LLM
   economy: ['lifestyle'], // evidence category (#616), never sent to the LLM
 };
@@ -1612,6 +1615,39 @@ const HAZARD_SCHEMA = {
   additionalProperties: false,
 };
 
+// #634: stock opponents (Core Rulebook PDF p.413-417). Same bounds as CATALOG_VALIDATORS['npc-stat-blocks'], which `passesSchema` also runs.
+const blockText = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength });
+const blockInt = (minimum: number, maximum: number) => ({ type: 'integer', minimum, maximum });
+const NPC_STAT_BLOCK_SCHEMA = {
+  type: 'object',
+  required: ['name', 'stats', 'skill_bases', 'hp', 'armor', 'weapons'],
+  properties: {
+    name: blockText(NPC_BLOCK_LIMITS.name),
+    tier: { type: 'string', enum: [...NPC_TIERS] },
+    stats: { type: 'object', required: [...NPC_BLOCK_STATS], properties: Object.fromEntries(NPC_BLOCK_STATS.map((s) => [s, blockInt(0, NPC_BLOCK_LIMITS.stat)])), additionalProperties: false },
+    armor_penalty: blockInt(NPC_BLOCK_LIMITS.penalty, -1),
+    skill_bases: {
+      type: 'array', minItems: 1, maxItems: NPC_BLOCK_LIMITS.skillBases,
+      items: { type: 'object', required: ['name', 'base'], properties: { name: blockText(NPC_BLOCK_LIMITS.skillName), base: blockInt(0, NPC_BLOCK_LIMITS.base) }, additionalProperties: false },
+    },
+    hp: blockInt(1, NPC_BLOCK_LIMITS.hp),
+    armor: {
+      type: 'object', required: ['name', 'head', 'body'], additionalProperties: false,
+      properties: { name: blockText(NPC_BLOCK_LIMITS.armorName), head: blockInt(0, NPC_BLOCK_LIMITS.sp), body: blockInt(0, NPC_BLOCK_LIMITS.sp) },
+    },
+    weapons: {
+      type: 'array', minItems: 1, maxItems: NPC_BLOCK_LIMITS.weapons,
+      items: { type: 'object', required: ['name', 'damage'], properties: { name: blockText(NPC_BLOCK_LIMITS.weaponName), damage: { type: 'string', pattern: NPC_BLOCK_DICE_RE.source } }, additionalProperties: false },
+    },
+    shield_hp: blockInt(1, NPC_BLOCK_LIMITS.shield),
+    gear: blockText(NPC_BLOCK_LIMITS.gear),
+    programs: { type: 'array', minItems: 1, maxItems: NPC_BLOCK_LIMITS.programs, items: blockText(NPC_BLOCK_LIMITS.programName) },
+    role: { type: 'string', enum: [...CYBERPUNK_ROLES] },
+    role_ability_rank: blockInt(1, NPC_BLOCK_LIMITS.rank),
+  },
+  additionalProperties: false,
+};
+
 // #616: Lifestyles, housing and starting situation (Core Rulebook PDF p.106, p.378-379). Same bounds as CATALOG_VALIDATORS.economy,
 // which `passesSchema` also runs (one kind's fields only).
 const ECONOMY_SCHEMA = {
@@ -1945,6 +1981,7 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
   'range-table': ajv.compile(RANGE_TABLE_SCHEMA),
   'special-moves': ajv.compile(SPECIAL_MOVE_SCHEMA),
   hazards: ajv.compile(HAZARD_SCHEMA),
+  'npc-stat-blocks': ajv.compile(NPC_STAT_BLOCK_SCHEMA),
   economy: ajv.compile(ECONOMY_SCHEMA),
 };
 
@@ -1976,6 +2013,9 @@ export const SPECIAL_MOVE_GUARD_ERROR = '/ special move fields do not match its 
 /** Fixed validateItem error for a hazard row the shared guard refuses (#537). */
 export const HAZARD_GUARD_ERROR = '/ hazard fields do not match its kind';
 
+/** Fixed validateItem error for a stat block the shared guard refuses (#634). */
+export const NPC_BLOCK_GUARD_ERROR = '/ stat block fields are not usable';
+
 /** Fixed validateItem error for an economy row the shared guard refuses (#616). */
 export const ECONOMY_GUARD_ERROR = '/ economy fields do not match its kind';
 
@@ -1994,6 +2034,7 @@ function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (category === 'special-moves') return CATALOG_VALIDATORS['special-moves'](item);
   if (category === 'economy') return CATALOG_VALIDATORS.economy(item);
   if (category === 'hazards') return CATALOG_VALIDATORS.hazards(item);
+  if (category === 'npc-stat-blocks') return CATALOG_VALIDATORS['npc-stat-blocks'](item);
   return true;
 }
 
@@ -2179,6 +2220,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   'range-table': '', // #519: read by parseRangeTables only, never sent to the LLM
   'special-moves': '', // #527: read by parseSpecialMoves only, never sent to the LLM
   hazards: '', // #537: read by parseHazards only, never sent to the LLM
+  'npc-stat-blocks': '', // #634: read by parseStatBlocks only, never sent to the LLM
   economy: '', // #616: read by parseEconomyTables only, never sent to the LLM
 };
 
@@ -2250,6 +2292,7 @@ Ignore rules text, examples, and any table that is not a situational modifier ta
   'range-table': '', // #519: read by parseRangeTables only, never sent to the LLM
   'special-moves': '', // #527: read by parseSpecialMoves only, never sent to the LLM
   hazards: '', // #537: read by parseHazards only, never sent to the LLM
+  'npc-stat-blocks': '', // #634: read by parseStatBlocks only, never sent to the LLM
   economy: '', // #616: read by parseEconomyTables only, never sent to the LLM
 };
 
@@ -2555,7 +2598,24 @@ export class GameDataExtractor {
     private llmClient: LLMClient,
     private vectorService?: VectorizationService,
     private gameDataService?: GameDataService,
+    /** #634: the pages with stat blocks of a document's kept PDF; null without one, null for a page and a throw for all when they could not be read this time. */
+    private readers: { statBlockPages?: (documentId: string) => Promise<(string | null)[] | null> } = {},
   ) {}
+
+  /** #634: the stat blocks of the Core Rulebook's PDF; the pages are opened only for a book with their heading. */
+  private async readStatBlocks(documentId: string, sourceName: string, markdown: string): Promise<{ rows: NpcStatBlockRow[]; unread: boolean }> {
+    if (sourceName !== CORE_SLUG || !hasEvidence('npc-stat-blocks', markdown)) return { rows: [], unread: false };
+    let pages: (string | null)[] | null;
+    try {
+      pages = await this.readers.statBlockPages?.(documentId) ?? null;
+    } catch {
+      console.warn('[GameDataExtractor] The stat block pages could not be read this time');
+      return { rows: [], unread: true };
+    }
+    const rows = parseStatBlocks((pages ?? []).filter((p) => p !== null));
+    // An unread page matters only while a block is missing: it may be on it
+    return { rows, unread: pages !== null && pages.includes(null) && rows.length < CORE_STAT_BLOCK_COUNT };
+  }
 
   /** Returns known core-rulebook item names for a category from the injected runtime catalog.
    *  Used to seed the RAG query with concrete names so semantic search is more precise.
@@ -2678,6 +2738,7 @@ export class GameDataExtractor {
       const checkpointBase = snapshot ?? (targetCategories ? null : await readExpansionSnapshot(outputPath, sourceName).catch(() => null));
       // #358: a run category that failed (whole or some chunks), or came back empty, over a non-empty snapshot keeps the
       // snapshot's items and metadata in upgrade runs; the same rule in every checkpoint and the final merge.
+      const isUnread = (r: CategoryResult | undefined): boolean => r?.metadata.suspicious_reason === SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD;
       const failedResult = (r: CategoryResult): boolean => r.metadata.status === 'failed' || (r.metadata.failed_chunks ?? 0) > 0;
       // Epic #361 (C1/C2): the decision is taken from the category's OWN answer when the worker (or the auto-retry)
       // records it, i.e. before gear dedup and routing touch catResults, so a row routed in from gear never makes a
@@ -2686,7 +2747,8 @@ export class GameDataExtractor {
       const recordOutcome = (cat: ValidCategory, r: CategoryResult): void => {
         const failed = failedResult(r);
         ownOutcome.set(cat, {
-          keep: !!options?.keepSnapshotOnFailure && (failed || r.items.length === 0) && (snapshot?.items[cat]?.length ?? 0) > 0,
+          // #634: pages that could not be read this time never cost the rows of an earlier run, in no kind of run.
+          keep: (isUnread(r) || (!!options?.keepSnapshotOnFailure && (failed || r.items.length === 0))) && (snapshot?.items[cat]?.length ?? 0) > 0,
           failed,
         });
       };
@@ -2780,7 +2842,9 @@ export class GameDataExtractor {
       const categoryWorker = async () => {
         for (const cat of catIter) {
           try {
-            const result = await this.extractCategory(cat, normalized, sourceName, capFor(cat), markdown, llmRun);
+            const statBlocks = cat === 'npc-stat-blocks' ? await this.readStatBlocks(sourcebookId, sourceName, normalized) : undefined;
+            const result = await this.extractCategory(cat, normalized, sourceName, capFor(cat), markdown, llmRun,
+              undefined, undefined, undefined, undefined, undefined, undefined, statBlocks);
             try {
               // #415 (B2): validation calls are not counted by llmRun, so they run only once the run is stably not an
               // outage (an outage would spend one CLI spawn per checked field). A category finishing before the run's
@@ -2836,7 +2900,8 @@ export class GameDataExtractor {
 
       // Auto-retry suspicious categories with Cost:/evidence-narrowed markdown (one pass, no recursion).
       const suspiciousCategories = (Object.entries(catResults) as [ValidCategory, CategoryResult][])
-        .filter(([, r]) => r.metadata.status === 'suspicious')
+        // #634: stat blocks come from the PDF, so another look at the markdown finds nothing.
+        .filter(([cat, r]) => r.metadata.status === 'suspicious' && cat !== 'npc-stat-blocks')
         .map(([cat]) => cat);
 
       if (suspiciousCategories.length > 0) {
@@ -3208,7 +3273,9 @@ export class GameDataExtractor {
 
       // #358: stamp only when this run covers what the file still needed (snapshot.needs, without the attempt cap, #376)
       // and none of it was kept because it failed (the next boot retries that); otherwise keep the file's own value.
-      const stamped = !targetCategories || (!upgradeCarriedForFailure && (snapshot?.needs ?? []).every(c => runCategories.has(c)));
+      // #634: neither is a file stamped whose stat block pages could not be read and that has none from before.
+      const unread = isUnread(catResults['npc-stat-blocks']) && !keepsSnapshot('npc-stat-blocks');
+      const stamped = !unread && (!targetCategories || (!upgradeCarriedForFailure && (snapshot?.needs ?? []).every(c => runCategories.has(c))));
       const coversAll = !targetCategories || VALID_CATEGORIES.every(c => runCategories.has(c));
       // Epic #361 (C3): a run whose stamp is withheld for a failure counts one attempt at this UPGRADE_VERSION (an
       // older version's count restarts at 1); upgradeCategories stops automatic runs at UPGRADE_MAX_ATTEMPTS.
@@ -3222,7 +3289,7 @@ export class GameDataExtractor {
       }
       const prevAttempts = snapshot?.upgradeAttempts;
       const upgradeAttempts = stamped ? undefined
-        : upgradeCarriedForFailure && !llmOutage
+        : (upgradeCarriedForFailure || unread) && !llmOutage
           ? { version: UPGRADE_VERSION, count: (prevAttempts?.version === UPGRADE_VERSION ? prevAttempts.count : 0) + 1 }
           : prevAttempts && { ...prevAttempts };
       // normalization_version and normalization_warnings are written unconditionally here,
@@ -3233,7 +3300,7 @@ export class GameDataExtractor {
         normalization_version: NORMALIZATION_VERSION,
         ...(stamped
           ? { upgrade_version: UPGRADE_VERSION }
-          : snapshot?.upgradeVersion !== undefined ? { upgrade_version: snapshot.upgradeVersion } : {}),
+          : snapshot?.upgradeVersion !== undefined && !(unread && snapshot.upgradeVersion >= UPGRADE_VERSION) ? { upgrade_version: snapshot.upgradeVersion } : {}),
         ...(upgradeAttempts ? { upgrade_attempts: upgradeAttempts } : {}),
         // #464 (A2): a run covering every category (kept-for-failure ones included) records this md; a subset run
         // carries the previous file's value.
@@ -3958,6 +4025,8 @@ export class GameDataExtractor {
     cyberwareTextsIn?: ReadonlyMap<string, string>,
     // #773: and what the exotic weapons' texts say.
     weaponFactsIn?: ReadonlyMap<string, WeaponFacts>,
+    // #634: the stat blocks of the PDF's pages, read by extract(); `unread` when the pages could not be read this time.
+    statBlocks?: { rows: NpcStatBlockRow[]; unread: boolean },
   ): Promise<CategoryResult> {
     // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
     const evidenceCategory = isEvidenceCategory(category);
@@ -3990,6 +4059,7 @@ export class GameDataExtractor {
       : category === 'special-moves' ? (evidence ? parseSpecialMoves(markdown) : [])
       : category === 'economy' ? (evidence ? parseEconomyTables(markdown) : [])
       : category === 'hazards' ? (evidence ? parseHazards(markdown) : [])
+      : category === 'npc-stat-blocks' ? (statBlocks?.rows ?? [])
       : fashionMatrix ? (fashionMatrix.complete ? fashionMatrix.rows : [])
       : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category, undefined, servicesDrops);
     // #261: programs keep one table row per name (the book prints its program tables twice, plus recovered copies)
@@ -4276,6 +4346,10 @@ export class GameDataExtractor {
       incomplete_reason = incompleteReason(valid.length, CORE_HAZARD_ROW_COUNT, INCOMPLETE_HAZARDS);
       status = 'suspicious';
       suspicious_reason = SUSPICIOUS_REASON_HAZARDS;
+    } else if (category === 'npc-stat-blocks' && sourceName === CORE_SLUG && valid.length < CORE_STAT_BLOCK_COUNT) {
+      incomplete_reason = incompleteReason(valid.length, CORE_STAT_BLOCK_COUNT, INCOMPLETE_STAT_BLOCKS);
+      status = 'suspicious';
+      suspicious_reason = statBlocks?.unread ? SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD : SUSPICIOUS_REASON_STAT_BLOCKS;
     }
 
     const metadata: ExtractionCategoryMetadata = {
@@ -4439,6 +4513,7 @@ Rules:
         : category === 'range-table' ? RANGE_TABLE_GUARD_ERROR
         : category === 'special-moves' ? SPECIAL_MOVE_GUARD_ERROR
         : category === 'hazards' ? HAZARD_GUARD_ERROR
+        : category === 'npc-stat-blocks' ? NPC_BLOCK_GUARD_ERROR
         : category === 'economy' ? ECONOMY_GUARD_ERROR : LIFEPATH_GUARD_ERROR;
       return { valid: false, errors: [guardError] };
     }

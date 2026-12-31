@@ -98,12 +98,12 @@ afterEach(async () => {
 
 describe('GameDataExtractor situational-modifiers (#468)', () => {
   it('is the 13th category, followed by role-templates (#484)', () => {
-    expect(CATALOG_CATEGORIES).toHaveLength(21);
+    expect(CATALOG_CATEGORIES).toHaveLength(22);
     expect(CATALOG_CATEGORIES[12]).toBe(CAT);
     expect(VALID_CATEGORIES[12]).toBe(CAT);
     expect(VALID_CATEGORIES[13]).toBe('role-templates');
     expect([...VALID_CATEGORIES].sort()).toEqual([...CATALOG_CATEGORIES].sort());
-    expect(UPGRADE_VERSION).toBe(30);
+    expect(UPGRADE_VERSION).toBe(31);
   });
 
   it('a full extraction writes the table rows with 0 LLM calls for the category and its metadata entry', async () => {

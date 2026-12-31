@@ -23,7 +23,7 @@ export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
 export const NO_ROUTING_TARGET = 'none';
 
 /** Categories gated on a bounded evidence regex: no LLM call without evidence. */
-export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards'] as const;
+export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks'] as const;
 export type EvidenceCategory = typeof EVIDENCE_CATEGORIES[number];
 
 export function isEvidenceCategory(category: CatalogCategory): category is EvidenceCategory {
@@ -81,6 +81,8 @@ const SPECIAL_MOVES_HEADING_RE = /^#{1,6}[ \t]{1,3}[^\w\n]{0,10}Forms[ \t]{1,3}a
 const ECONOMY_TABLE_HEADER_RE = /^\|[ \t]{0,40}(?:Lifestyle[ \t]{0,200}\|[ \t]{0,40}What it Entails|Real Estate[ \t]{0,200}\|[ \t]{0,40}Cost to Rent)\b/i;
 /** #537 document and chunk evidence: a heading of the pages on other ways to get hurt (Core PDF p.181). Anchored, bounded. */
 const HAZARDS_HEADING_RE = /^#{1,6}[ \t]{1,3}[^\w\n]{0,10}(?:Being[ \t]{1,3}on[ \t]{1,3}Fire|Electrocution|Drowning[ \t]{1,3}and[ \t]{1,3}Asphyxiation)\b/i;
+/** #634 document evidence: the heading of the stock opponents (Core PDF p.413), whose big first letter stands apart. Anchored, bounded. */
+const STAT_BLOCKS_HEADING_RE = /^(?:#{1,6}[ \t]{1,3})?M[ \t]?ooks[ \t]{1,3}and[ \t]{1,3}grunts\b/i;
 /** #468 a signed integer cell; U+2212 minus and U+2013 en dash count as minus. */
 const SIGNED_INT_RE = /^[+\-\u2212\u2013]?\d{1,2}$/;
 const ROLE_BY_LOWER: ReadonlyMap<string, string> = new Map(CYBERPUNK_ROLES.map(r => [r.toLowerCase(), r]));
@@ -106,6 +108,7 @@ const DOCUMENT_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] }
   'special-moves': [SPECIAL_MOVES_HEADING_RE],
   economy: [ECONOMY_TABLE_HEADER_RE],
   hazards: [HAZARDS_HEADING_RE],
+  'npc-stat-blocks': [STAT_BLOCKS_HEADING_RE],
 };
 /** Chunk evidence (chunk filter and retry anchors): lifepath also accepts a Roll 1d6/1d10 line. */
 const CHUNK_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] } = {

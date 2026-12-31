@@ -106,7 +106,7 @@ describe('pagetext child (#423)', () => {
 
   it('collectPages: 1 of 2 pages throwing -> ok with that page empty; 3 of 10 throwing -> rejected', () => {
     const r = collectPages(2, (i) => { if (i === 1) throw new Error('bad page'); return 'one'; }, 1000);
-    expect(r).toEqual({ status: 'ok', pages: [{ page: 1, text: 'one' }, { page: 2, text: '' }] });
+    expect(r).toEqual({ status: 'ok', pages: [{ page: 1, text: 'one' }, { page: 2, text: '', failed: true }] });
     const bad = new Set([2, 5, 7]);
     expect(collectPages(10, (i) => { if (bad.has(i)) throw new Error('bad'); return 'p'; }, 1000)).toEqual({ status: 'rejected' });
   });

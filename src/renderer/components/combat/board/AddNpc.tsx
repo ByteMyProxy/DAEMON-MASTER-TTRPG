@@ -1,4 +1,9 @@
 import { useState } from 'react';
+import { BlockFacts } from '@/components/npc/BlockFacts';
+import { StatBlockPicker } from '@/components/npc/StatBlockPicker';
+import { useTreaters } from '@/components/combat/TreaterPicker';
+import { useStatBlocks } from '@/lib/statBlocks';
+import { fromRecord } from '@shared/combat/statBlocks';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -41,6 +46,49 @@ const NPC_DIALOG_QUALITY_FIELDS: ReadonlyArray<{ key: 'rangedQuality' | 'meleeQu
   { key: 'meleeQuality', label: 'Melee weapon quality' },
 ];
 
+const OWN = 'npc:';
+
+/** #634: somebody from a stat block, or an NPC of the campaign who was made from one; the server looks the numbers up. */
+function AddFromBlock({ campaignId }: { campaignId: string }) {
+  const addFromBlock = useCombatStore((s) => s.addFromBlock);
+  const { templates, availability, catalog } = useStatBlocks();
+  const own = useTreaters(campaignId).filter((n) => n.stat_block);
+  const [value, setValue] = useState('');
+  const [name, setName] = useState('');
+  const [said, setSaid] = useState<{ text: string; bad?: true } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const npc = own.find((n) => `${OWN}${n.id}` === value);
+  const block = templates.find((t) => t.name === value);
+  const record = npc?.stat_block ? fromRecord(npc, catalog) : null;
+
+  const add = async () => {
+    if (!npc && !block) return;
+    setBusy(true);
+    const came = await addFromBlock(campaignId, npc ? { npc_id: npc.id } : { block: block!.name, ...(name.trim() ? { name: name.trim() } : {}) });
+    setBusy(false);
+    setSaid(came === null ? { text: 'The NPC was not added', bad: true } : { text: `${came} is in the fight` });
+    if (came !== null) { setName(''); if (npc) setValue(''); }
+  };
+
+  return (
+    <section className="space-y-2 border-b border-border pb-3" aria-label="From a stat block">
+      <h3 className="text-sm text-text-primary">From a stat block</h3>
+      <StatBlockPicker
+        templates={templates} availability={availability} value={npc || block ? value : ''} none="Choose..."
+        onChange={(v) => { setValue(v); setSaid(null); }}
+        also={{ label: 'NPCs of this campaign', options: own.map((n) => ({ value: `${OWN}${n.id}`, label: n.name })) }}
+      />
+      {npc?.stat_block && <BlockFacts block={npc.stat_block} unread={record?.unread} />}
+      {block && <BlockFacts block={block.keep} who={block} unread={block.unread} />}
+      {block && <Input aria-label="Name in the fight" value={name} onChange={(e) => setName(e.target.value)} maxLength={COMBATANT_LIMITS.name} placeholder={`Name (blank: ${block.name}, numbered)`} />}
+      <div className="flex items-center gap-3">
+        <Button size="sm" onClick={() => { void add(); }} disabled={busy || (!npc && !block)}>Add to the fight</Button>
+        {said && <p role={said.bad ? 'alert' : 'status'} className={said.bad ? 'text-danger text-sm' : 'text-sm text-text-muted'}>{said.text}</p>}
+      </div>
+    </section>
+  );
+}
+
 /** Somebody the GM brings into the fight. */
 export function AddNpc({ campaignId }: { campaignId: string }) {
   const addNpc = useCombatStore((s) => s.addNpc);
@@ -73,6 +121,7 @@ export function AddNpc({ campaignId }: { campaignId: string }) {
         <DialogHeader>
           <DialogTitle>Add NPC Combatant</DialogTitle>
         </DialogHeader>
+        <AddFromBlock campaignId={campaignId} />
         <div className="space-y-3">
           <div>
             <label className="text-sm text-muted-foreground" htmlFor="npc-name">Name *</label>

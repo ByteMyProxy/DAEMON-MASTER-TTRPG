@@ -37,6 +37,7 @@ import { MissionService } from './services/missions/MissionService.js';
 import { GameDataService } from './services/GameDataService.js';
 import { CorrectionStoreService } from './services/CorrectionStoreService.js';
 import { GameDataExtractor, NORMALIZATION_VERSION, UPGRADE_VERSION } from './services/GameDataExtractor.js';
+import { statBlockPages } from './services/sourcebooks/statBlockPages.js';
 import { CATEGORY_ERROR, type CatalogCategory } from '../shared/types/gamedata.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
 import { LivingService } from './services/inventory/LivingService.js';
@@ -380,7 +381,7 @@ for (const id of sessionManager.resumeRestores()) { // #812: likewise a restore
   await afterRestore(id, { campaignManager, combatService, encounterService, inventoryService }).catch(() => { console.error('[session] the work after a finished restore failed'); });
 }
 setDiceSource(turnUndoService.roll);
-const npcService = new NpcService(db, llmClient);
+const npcService = new NpcService(db, llmClient, gameDataService);
 const nightMarketService = new NightMarketService(db, campaignManager, gameDataService, inventoryService, npcService);
 // #122: the host's answer is waited for, like an enemy's Turn
 const barterService = new BarterService(combatService, inventoryService, livingService, npcService, new LLMClient({ maxRetries: 0, cliTimeout: 60_000, rateLimitMaxRequests: 20 }), (id) => tableRules(db, id));
@@ -395,7 +396,8 @@ const sessionBeatService = new SessionBeatService(db);
 const missionService = new MissionService(db, campaignManager, llmClient, gameDataService, inventoryService);
 // gameDataService is optional in the constructor signature but REQUIRED here: without it the extractor
 // silently seeds no catalog names into its RAG retry queries (#250).
-const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService, gameDataService);
+const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService, gameDataService,
+  { statBlockPages: (id) => statBlockPages(db, id) }); // #634
 
 // #273 (O9, plan §5.6): the startup recovery deps; Phase S runs synchronously in `bootSequence` at the end of this
 // module, then the IIFE below (forceRebuild rebuilds first, Phase A..C, #333 Phase D re-conversions, then Phase R

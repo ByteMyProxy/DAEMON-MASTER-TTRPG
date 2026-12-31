@@ -1,5 +1,6 @@
 import Ajv from 'ajv';
 import { CYBERPUNK_ROLES } from '../../../shared/types/character.js';
+import { NPC_BLOCK_LIMITS } from '../../../shared/data/catalogGuards.js';
 import { NPC_RANK_MAX, NPC_RANK_MIN } from '../../../shared/data/npcRole.js';
 
 export const npcCreateSchema = {
@@ -22,12 +23,15 @@ export const npcCreateSchema = {
     favors_owed:        { type: 'integer', minimum: -99, maximum: 99 },
     notes:              { type: ['string', 'null'], maxLength: 2000 },
     stats:              { type: ['object', 'null'], additionalProperties: { type: 'number' }, maxProperties: 20 },
-    skills:             { type: ['object', 'null'], additionalProperties: { type: 'number' }, maxProperties: 20 },
+    skills:             { type: ['object', 'null'], additionalProperties: { type: 'number' }, maxProperties: 40 },
     created_by:         { type: 'string', enum: ['ai','player','manual'] },
     tags:               { type: ['array', 'null'], items: { type: 'string', maxLength: 50 }, maxItems: 20 },
     pinned:             { type: 'boolean' },
   },
 } as const;
+
+/** #634: a stat block by name, only when the NPC is made; the server looks the numbers up. */
+const npcFromBlockSchema = { ...npcCreateSchema, properties: { ...npcCreateSchema.properties, from_block: { type: 'string', minLength: 1, maxLength: NPC_BLOCK_LIMITS.name } } } as const;
 
 // All fields optional on PATCH
 export const npcUpdateSchema = { ...npcCreateSchema, required: [] as const } as const;
@@ -50,7 +54,7 @@ export const npcRelationSchema = {
 export const npcRelationUpdateSchema = { ...npcRelationSchema, required: [] as const } as const;
 
 const ajv = new Ajv();
-export const validateNpcCreate = ajv.compile(npcCreateSchema);
+export const validateNpcCreate = ajv.compile(npcFromBlockSchema);
 export const validateNpcUpdate = ajv.compile(npcUpdateSchema);
 export const validateNpcRelation = ajv.compile(npcRelationSchema);
 export const validateNpcRelationUpdate = ajv.compile(npcRelationUpdateSchema);

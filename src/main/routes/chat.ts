@@ -6,6 +6,8 @@ import { reputationForGM } from '../../shared/rules/reputation.js';
 import { recoveryView } from '../../shared/rules/therapy.js';
 import { facedownForGM } from '../../shared/combat/facedown.js';
 import { humanityEventsForGM } from '../../shared/rules/trauma.js';
+import { npcTemplates, statBlocksForGM } from '../../shared/combat/statBlocks.js';
+import { blockCatalog } from '../services/blockCatalog.js';
 import { servicesForGM } from '../../shared/rules/services.js';
 import { sellingForGM } from '../../shared/rules/selling.js';
 import { activeRunners, iceQueue, isBurning, isLocked, passwordCloses, unrolledRunners } from '../../shared/netrunning/rules.js';
@@ -545,6 +547,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       // Non-fatal — chat proceeds without active NPC enrichment
     }
 
+    // #634: a stock opponent only when the message is about one
+    const statBlocks = statBlocksForGM(content, npcTemplates(blockCatalog(svc.gameDataService)));
+
     // O2: GM-relevant inventory fields only (see projectInventoryForGM).
     const inventoryCompact = projectInventoryForGM(inventory, cachedCyberwareLookup(svc.gameDataService.getCyberware()), (row) => svc.inventoryService.magazineSize(row));
 
@@ -651,6 +656,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(harvest                       ? { harvest }                        : {}),
       ...(hospital                      ? { hospital }                       : {}),
       ...(serviceList                   ? { services: serviceList }          : {}),
+      ...(statBlocks                    ? { stat_blocks: statBlocks }        : {}), // #634
       ...(selling                       ? { selling }                        : {}),
       ...(jobs.length > 0               ? { jobs }                           : {}),
       ...(jobsEnded.length > 0          ? { jobs_ended: jobsEnded }          : {}),

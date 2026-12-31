@@ -1,4 +1,4 @@
-import type { NpcRow, NpcCreatePayload, NpcRelationRow, NpcInteractionRow, IntelRow, IntelCreatePayload } from '@shared/types/npc';
+import type { NpcRow, NpcCreatePayload, NpcFromBlock, NpcRelationRow, NpcInteractionRow, IntelRow, IntelCreatePayload } from '@shared/types/npc';
 import type { MapDetail, MapListResponse } from '@shared/types/maps';
 import type { WorldEntry, WorldListResponse, WorldName, WorldSearchResponse, WorldType } from '@shared/world/entries';
 import { isHex64, isValidUUID } from '@shared/utils/uuid';
@@ -213,7 +213,7 @@ export function listNpcs(campaignId: string, params?: {
   );
 }
 
-export function createNpc(campaignId: string, data: NpcCreatePayload): Promise<NpcRow> {
+export function createNpc(campaignId: string, data: NpcCreatePayload | NpcFromBlock): Promise<NpcRow> {
   return apiClient.post<NpcRow>(`/api/campaigns/${enc(campaignId)}/npcs`, data);
 }
 

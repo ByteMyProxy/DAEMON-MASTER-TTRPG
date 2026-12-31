@@ -44,6 +44,8 @@ export interface PageTextRequest {
 export interface PageText {
   page: number;
   text: string;
+  /** The page could not be read (its text is ''). */
+  failed?: true;
 }
 
 export type PageTextResponse =
@@ -96,15 +98,17 @@ export function collectPages(count: number, read: (index: number) => string, max
   let bytes = 0;
   for (let i = 0; i < count; i++) {
     let text = '';
+    let unread = false;
     try {
       text = cleanPageText(read(i));
     } catch {
       failed++;
+      unread = true;
       if (failed > allowed) return REJECTED;
     }
     bytes += Buffer.byteLength(text, 'utf8');
     if (bytes > maxTextBytes) return { status: 'over_cap', reason: 'text' };
-    pages.push({ page: i + 1, text });
+    pages.push({ page: i + 1, text, ...(unread ? { failed: true as const } : {}) });
   }
   return { status: 'ok', pages };
 }
