@@ -39,7 +39,7 @@ import { diceText } from '../../shared/combat/hazards.js';
 import { dateOf, dateText } from '../../shared/rules/calendar.js';
 import { unpaidForGM } from '../../shared/rules/settlement.js';
 import { livingForGM } from '../../shared/rules/living.js';
-import { jobsForGM } from '../../shared/rules/jobs.js';
+import { jobsForGM, readingForGM } from '../../shared/rules/missions.js';
 import { nightMarketForGM } from '../../shared/rules/nightMarket.js';
 import { patronForGM } from '../../shared/data/patron.js';
 import { accessRangeM } from '../../shared/netrunning/hardware.js';
@@ -201,7 +201,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     content = ChatService.validateContent(body.content);
     // Allowlisted window types — prevents unbounded map and prompt-injection via crafted keys
     const ALLOWED_CONTEXT_KEYS = new Set([
-      'combat', 'character', 'inventory', 'netrunning', 'session', 'roll', 'reputation', 'world',
+      'combat', 'character', 'inventory', 'netrunning', 'session', 'roll', 'reputation', 'world', 'missions',
     ]);
 
     function isContextMap(v: unknown): v is Record<string, Record<string, unknown>> {
@@ -212,18 +212,20 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     }
 
     let gmContextSlice: Record<string, Record<string, unknown>> = {};
+    let openMission: string | undefined; // #24: what the player reads on the Mission Board, by id
     if (isContextMap(body.gm_context)) {
       const filtered = Object.fromEntries(
         Object.entries(body.gm_context).filter(([k]) => ALLOWED_CONTEXT_KEYS.has(k)),
       );
       // Cap total serialized size to prevent system prompt stuffing
-      const { roll, world, ...windows } = filtered;
+      const { roll, world, missions, ...windows } = filtered;
       if (JSON.stringify(windows).length <= 4096) gmContextSlice = windows;
       // #493: open windows never push the roll out; without it the GM would make up the outcome
       if (roll !== undefined && JSON.stringify(roll).length <= 4096) gmContextSlice = { ...gmContextSlice, roll };
       // #25: built from the stored entry and bounded there, so it never pushes a window out either
       const reading = world === undefined ? null : readWorldContext(svc.db, world);
       if (reading) gmContextSlice = { ...gmContextSlice, world: reading };
+      if (missions && Object.hasOwn(missions, 'reading') && typeof missions.reading === 'string' && isValidUUID(missions.reading)) openMission = missions.reading.toLowerCase();
     }
 
     // Server-side roll context sanitization — player-controlled field that flows into GM system prompt.
@@ -464,7 +466,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ? await svc.netrunningService.endedSince(campaignId, netrunState, lastSpoke).catch(() => null)
       : null;
     const repairs = svc.combatService.repairsForGM(campaignId); // #495
-    const { jobs, ended: jobsEnded } = await svc.missionService.getMissionStatus(campaignId).then(jobsForGM).catch(() => ({ jobs: [], ended: [] })); // #622
+    // #622, #24: the whole job, what the player does not know yet included; the one they have open first when space is short
+    const { jobs, ended: jobsEnded, openGig } = await svc.missionService.getMissionStatus(campaignId)
+      .then((state) => ({ ...jobsForGM(state, openMission), openGig: readingForGM(state, openMission) })).catch(() => ({ jobs: [], ended: [], openGig: null }));
+    if (openGig) gmContextSlice = { ...gmContextSlice, missions: openGig };
     const nightMarket = await svc.nightMarketService.get(campaignId).catch(() => null); // #620
     const { therapy, treatments, trauma, bodysculpting, harvest, hospital, falls, doses } = await svc.combatService.treatmentsForGM(campaignId, lastSpoke) // #556, #557: each once
       .catch(() => ({ therapy: undefined, treatments: undefined, trauma: undefined, bodysculpting: undefined, harvest: undefined, hospital: undefined, falls: undefined, doses: undefined }));

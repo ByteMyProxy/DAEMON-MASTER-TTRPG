@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { DatabaseService } from '../database/sqlite.js';
-import type { LLMClient } from '../llm/LLMClient.js';
+import { withoutMarkdownFence, type LLMClient } from '../llm/LLMClient.js';
 import { tableRules } from '../campaign/tableRules.js';
 import { ValidationError, NotFoundError, ServiceUnavailableError } from '../../../shared/errors.js';
 import { validateNpcCreate, validateNpcUpdate, validateNpcRelation, validateNpcRelationUpdate, formatNpcValidationErrors } from './npc-schema.js';
@@ -445,7 +445,7 @@ export class NpcService {
     }
     let parsed: unknown;
     try {
-      let cleaned = raw.replace(/```(?:json)?\s*([\s\S]*?)\s*```/g, '$1').trim();
+      const cleaned = withoutMarkdownFence(raw.trim());
       try {
         parsed = JSON.parse(cleaned);
       } catch {

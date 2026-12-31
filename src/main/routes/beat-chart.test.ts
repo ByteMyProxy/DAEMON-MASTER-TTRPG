@@ -377,7 +377,7 @@ describe('Beat Chart API - POST /:sessionId/beat-chart/generate', () => {
   it('tells the model the idea, the character and what is known of the missions under way', async () => {
     const objective = (description: string, revealed: unknown) => ({ id: randomUUID(), description, status: 'pending', revealed });
     vi.spyOn(missionService, 'getMissionStatus').mockResolvedValue({
-      active_missions: [{ name: '[EXAMPLE] Chip &amp; Run', type: 'datasteal', objectives: [objective('[EXAMPLE] get the chip', true), objective('[EXAMPLE] the betrayal', false), objective('[EXAMPLE] odd', 'yes')] }],
+      active_missions: [{ id: randomUUID(), name: '[EXAMPLE] Chip &amp; Run', type: 'datasteal', objectives: [objective('[EXAMPLE] get the chip', true), objective('[EXAMPLE] the betrayal', false), objective('[EXAMPLE] odd', 'yes')] }],
       available_gigs: [], completed: [],
     } as never);
     vi.spyOn(campaignManager, 'exportCharacter').mockResolvedValue({ name: '[EXAMPLE] Vex', role: 'Solo' } as never);
@@ -396,6 +396,7 @@ describe('Beat Chart API - POST /:sessionId/beat-chart/generate', () => {
 
   it.each([
     [{ hours: 1 }, BEAT_CHART_ERRORS.HOURS], [{ hours: '4' }, BEAT_CHART_ERRORS.HOURS], [{ hours: null }, BEAT_CHART_ERRORS.HOURS],
+    [{ only_if_none: false }, BEAT_CHART_ERRORS.ONLY_IF_NONE], [{ only_if_none: 'true' }, BEAT_CHART_ERRORS.ONLY_IF_NONE], [{ mission_id: 'x' }, 'Invalid mission_id format'],
     [{ idea: 7 }, BEAT_CHART_ERRORS.IDEA], [{ idea: 'x'.repeat(1001) }, BEAT_CHART_ERRORS.IDEA],
   ])('%j is refused before the model is asked', async (body, error) => {
     const res = await generate(body);
@@ -415,6 +416,25 @@ describe('Beat Chart API - POST /:sessionId/beat-chart/generate', () => {
     const res = await generate();
     expect([res.status, res.body.error]).toEqual([409, BEAT_CHART_ERRORS.CHANGED]);
     expect(await read()).toEqual(VALID_CHART);
+  });
+
+  it('only_if_none: never in place of a chart, there before or saved meanwhile (#24)', async () => {
+    reply = async () => { await request(app).put(`/api/sessions/${sessionId}/beat-chart`).send(VALID_CHART).expect(200); return answer(8); };
+    const meanwhile = await generate({ only_if_none: true });
+    expect([meanwhile.status, meanwhile.body.error, asked.length]).toEqual([409, BEAT_CHART_ERRORS.EXISTS, 1]);
+    const before = await generate({ only_if_none: true });
+    expect([before.status, before.body.error, asked.length]).toEqual([409, BEAT_CHART_ERRORS.EXISTS, 1]);
+    expect(await read()).toEqual(VALID_CHART);
+    await request(app).delete(`/api/sessions/${sessionId}/beat-chart`).expect(200);
+    reply = async () => answer(8);
+    expect((await generate({ only_if_none: true })).status).toBe(201);
+  });
+
+  it('mission_id: the job just taken comes before the newest ones (#24)', async () => {
+    const missions = ['a', 'b', 'c', 'd'].map((n) => ({ id: randomUUID(), name: `[EXAMPLE] job ${n}`, type: 'datasteal', objectives: [] }));
+    vi.spyOn(missionService, 'getMissionStatus').mockResolvedValue({ active_missions: missions, available_gigs: [], completed: [] } as never);
+    await generate({ mission_id: missions[0].id });
+    expect([...asked[0].user.matchAll(/job (\w)/g)].map((m) => m[1])).toEqual(['a', 'd', 'c']);
   });
 
   it('says so when the session ended while the model wrote', async () => {

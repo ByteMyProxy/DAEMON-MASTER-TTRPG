@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 // #704: a malformed npc link in GM text is plain text; it never throws while the chat renders.
 import { it, expect } from 'vitest';
+import { useMissionStore } from '@/state/missionStore';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
-import { COMPONENT_REGISTRY } from '@/components/layout/componentRegistry';
+import { COMPONENT_REGISTRY, registerComponents } from '@/components/layout/componentRegistry';
 import { GM_MARKDOWN_COMPONENTS, gmTransformLinkUri } from './markdownComponents';
 
 COMPONENT_REGISTRY.npc = () => null;
@@ -24,4 +28,16 @@ it('a well-formed npc link stays a button', () => {
 
 it.each(['constructor', 'toString', '__proto__'])('the inherited name %s opens nothing', (key) => {
   expect(html(`[x](entity://${key}/1)`)).not.toContain('<button');
+});
+
+it('a person of a job opens that job on the Mission Board (#24)', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  registerComponents(); // with the props the window takes
+  useMissionStore.setState({ board: { open: [], under_way: [{ id: 'm1', name: 'Run', people: [{ name: 'Ada B' }] }], ended: [] } as never });
+  const box = document.createElement('div');
+  const root = createRoot(box);
+  await act(async () => { root.render(createElement(ReactMarkdown, { components: GM_MARKDOWN_COMPONENTS, urlTransform: gmTransformLinkUri, transformLinkUri: gmTransformLinkUri, children: '[Ada B](entity://missions/Ada%20B)' } as never)); });
+  await act(async () => { box.querySelector('button')!.click(); });
+  expect(useWindowManagerStore.getState().windows.map((w) => [w.componentKey, w.initialProps?.missionId])).toEqual([['missions', 'm1']]);
+  await act(async () => { root.unmount(); });
 });

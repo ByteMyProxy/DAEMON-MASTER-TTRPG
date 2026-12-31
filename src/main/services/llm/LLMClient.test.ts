@@ -422,6 +422,16 @@ describe('LLMClient - JSON Parsing', () => {
     expect(() => client.parseJSON('{"results": [{"id": 0}')).toThrow();
     expect(() => client.parseJSON('no braces here')).toThrow();
   });
+
+  it('reads a fence without backtracking: one that is never closed does not hold up the server (#24)', () => {
+    const start = Date.now();
+    expect(() => client.parseJSON('```' + ' '.repeat(50_000) + 'x')).toThrow();
+    expect(client.parseJSON('```json' + ' '.repeat(50_000) + '{"a": 1}' + ' '.repeat(50_000) + '```')).toEqual({ a: 1 });
+    expect(Date.now() - start).toBeLessThan(2000);
+    // Not closed, but whole
+    expect(client.parseJSON('```json\n{"a": 1}')).toEqual({ a: 1 });
+    expect(client.parseJSON('Sure:\n```json\n{"a": 1}\n```\nEnjoy ```x```')).toEqual({ a: 1 });
+  });
 });
 
 describe('sanitizePrompt', () => {

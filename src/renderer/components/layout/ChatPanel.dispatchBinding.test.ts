@@ -222,6 +222,18 @@ describe('ChatPanel GM beats (#632)', () => {
   });
 });
 
+describe('ChatPanel GM jobs (#24)', () => {
+  const job = '0b2f7a52-7f6e-4d8a-9c57-3d1f6f1f0a01';
+  const mission = (body: object) => `<!--MISSION\n${JSON.stringify(body)}\nMISSION-->`;
+  it('MISSION fences go to the message\'s campaign, two at most, once and in order, and are not shown', async () => {
+    const gmText = `[EXAMPLE] She talks.\n${mission({ job, told: [1] })}${mission({ job: 'x', told: [1] })}${mission({ job, done: [2] })}${mission({ job, done: [3] })}`;
+    const writes = await run({ mode: 'success', gmText, browse: false, characters: { [A]: CHAR_A }, storeHolds: A, reloadAfter: true });
+    expect(writes).toEqual([`POST /api/missions/story/${A}/${job}`, `POST /api/missions/story/${A}/${job}`]);
+    expect(shown).toContain('She talks.');
+    expect(shown).not.toContain('MISSION');
+  });
+});
+
 describe('ChatPanel GM Reputation (#625)', () => {
   it.each([
     [{ field: 'reputation.award', level: 4, deed: '[EXAMPLE] Ran', negative: true }, ['POST /api/game/reputation'], ['reputation.award: Level 4 (negative) [EXAMPLE] Ran', 'Reputation stays 5']],

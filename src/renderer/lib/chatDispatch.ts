@@ -59,7 +59,7 @@ export interface ChatDispatchDeps {
   /** DIVE_LOG / LOOT_LOG writes (best-effort). */
   post: (path: string, body: unknown) => Promise<unknown>;
   createNpc: (campaignId: string, mention: NpcMentionFencePayload) => void;
-  /** The remaining fences (NPC_UPDATE, IP_MOMENT, SESSION_BEAT, BEAT_ADVANCE, SESSION_OUTCOME, GENERATE_ARCHITECTURE). */
+  /** The remaining fences (NPC_UPDATE, IP_MOMENT, SESSION_BEAT, BEAT_ADVANCE, MISSION, SESSION_OUTCOME, GENERATE_ARCHITECTURE). */
   other: (message: ChatMessage, campaignId: string) => void;
 }
 

@@ -60,4 +60,13 @@ describe('NPC Role and rank', () => {
     expect(await service({ ...base, role: 'Ripperdoc', role_ability_rank: 7 }).aiCreate(id, 'p')).toMatchObject({ role: null, role_ability_rank: null });
     expect(await service({ ...base, role: 'Tech', role_ability_rank: 40 }).aiPreview(id, 'p')).toMatchObject({ role: 'Tech', role_ability_rank: null });
   });
+
+  it('reads an answer in a fence, and one with a fence that is never closed does not hold up the server (#24)', async () => {
+    const id = await campaign();
+    const answering = (text: string) => new NpcService(db, { complete: async () => ({ text }) } as never);
+    const start = Date.now();
+    await expect(answering('```' + ' '.repeat(50_000) + 'x').aiPreview(id, 'p')).rejects.toThrow('AI returned invalid JSON');
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(await answering('Here:\n```json\n{"name": "[EXAMPLE] Fenced"}\n```').aiPreview(id, 'p')).toMatchObject({ name: '[EXAMPLE] Fenced' });
+  });
 });

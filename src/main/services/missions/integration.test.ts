@@ -7,9 +7,6 @@ import { DatabaseService } from '../database/sqlite.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { MissionService } from './MissionService.js';
 import { LLMClient } from '../llm/LLMClient.js';
-import { RAGSearchService } from '../rag/RAGSearchService.js';
-import { CognitiveRenderingService } from '../rendering/CognitiveRenderingService.js';
-import { ConsequenceService } from '../consequences/ConsequenceService.js';
 import { writeJsonAtomic } from '../../utils/json.js';
 import type { WorldState } from '../../../shared/types/session.js';
 
@@ -53,9 +50,6 @@ describe.skipIf(!RUN_LIVE)('MissionService Integration', () => {
   let db: DatabaseService;
   let campaignManager: CampaignManager;
   let llmClient: LLMClient;
-  let ragSearch: RAGSearchService;
-  let renderingService: CognitiveRenderingService;
-  let consequenceService: ConsequenceService;
   let service: MissionService;
 
   beforeEach(() => {
@@ -68,20 +62,10 @@ describe.skipIf(!RUN_LIVE)('MissionService Integration', () => {
     campaignManager = new CampaignManager(db, TEST_DIR);
     llmClient = new LLMClient();
 
-    // Mock RAGSearchService (requires ChromaDB which won't be available)
-    ragSearch = { search: async () => [] } as unknown as RAGSearchService;
-
-    // Create real instances of rendering and consequence services
-    renderingService = new CognitiveRenderingService(db, campaignManager, TEST_DIR);
-    consequenceService = new ConsequenceService(db, campaignManager, TEST_DIR);
-
     service = new MissionService(
       db,
       campaignManager,
       llmClient,
-      ragSearch,
-      renderingService,
-      consequenceService,
       { getEconomy: () => [...SYN_ECONOMY] },
       { adjustBalance: () => 0 },
       TEST_DIR
@@ -95,7 +79,7 @@ describe.skipIf(!RUN_LIVE)('MissionService Integration', () => {
     }
   });
 
-  it('should generate mission via LLM, accept, reveal info, and complete', async () => {
+  it('should generate mission via LLM, accept, tell its story, and complete', async () => {
     try {
       const campaign = await createCampaignWithCharacter(campaignManager);
 
@@ -108,43 +92,23 @@ describe.skipIf(!RUN_LIVE)('MissionService Integration', () => {
       expect(mission.status).toBe('available');
       expect(mission.name).toBeTruthy();
       expect(mission.objectives.length).toBeGreaterThan(0);
-      expect(mission.npcs.length).toBeGreaterThan(0);
 
       console.log(`Generated mission: ${mission.name}`);
       console.log(`Objectives: ${mission.objectives.length}`);
-      console.log(`NPCs: ${mission.npcs.length}`);
-      console.log(`Complications: ${mission.complications.length}`);
+      console.log(`Not known yet: ${mission.objectives_unknown}`);
 
       // Accept the mission
       const accepted = await service.acceptMission(campaign.id, mission.id);
       expect(accepted.status).toBe('active');
       console.log('Mission accepted');
 
-      // Reveal NPC info
-      if (mission.npcs.length > 0) {
-        const npcName = mission.npcs[0].name;
-        console.log(`Revealing info for NPC: ${npcName}`);
-        const revealed = await service.revealInfo(campaign.id, mission.id, npcName, 'player talked to NPC');
-
-        expect(revealed.revealed.length).toBeGreaterThan(0);
-        console.log(`Revealed ${revealed.revealed.length} pieces of info`);
-      }
-
-      // Complete first objective
-      if (mission.objectives.length > 0) {
-        const objectiveId = mission.objectives[0].id;
-        console.log(`Completing objective: ${mission.objectives[0].description}`);
-        const updated = await service.updateMissionProgress(
-          campaign.id,
-          mission.id,
-          objectiveId,
-          'completed'
-        );
-
-        expect(updated.objectives[0].status).toBe('completed');
-        expect(updated.objectives[0].revealed).toBe(true);
-        console.log('Objective completed');
-      }
+      // The people of the job, and what they can still tell
+      expect(accepted.people.length).toBeGreaterThan(0);
+      const secrets = accepted.people.reduce((sum, p) => sum + p.unknown, 0);
+      console.log(`People: ${accepted.people.length}, secrets: ${secrets}`);
+      const told = await service.tellStory(campaign.id, mission.id, { known: [], done: [1], failed: [], told: secrets > 0 ? [1] : [], happened: [] });
+      expect(told.objectives[0].status).toBe('completed');
+      expect(told.people.reduce((sum, p) => sum + p.unknown, 0)).toBe(Math.max(0, secrets - 1));
 
       // Complete the mission
       const result = await service.completeMission(campaign.id, mission.id, 'success');

@@ -183,7 +183,7 @@ export function registerComponents() {
       defaultHeight: 550,
       minWidth: 400,
       minHeight: 300,
-      allowedProps: [],
+      allowedProps: ['missionId', 'opened'],
     },
     world: {
       title: 'World',

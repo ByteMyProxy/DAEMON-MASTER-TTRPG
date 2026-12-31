@@ -18,6 +18,8 @@ interface BeatChartState {
   working: boolean;
   /** The sessions the model is writing a chart for right now. */
   generating: ReadonlySet<string>;
+  /** The sessions that are getting their first chart because a job was taken (#24). It holds up nothing the player does. */
+  planning: ReadonlySet<string>;
   error: string | null;
   load: (sessionId: string) => Promise<void>;
   /** All of these: true once the server has it. */
@@ -26,6 +28,8 @@ interface BeatChartState {
   move: (by: 1 | -1) => Promise<boolean>;
   /** Marks the last beat as done, or opens it again. */
   finish: (completed: boolean) => Promise<boolean>;
+  /** A chart for a session that has none, about the job just taken. Shown when that session's chart is the one on screen. */
+  planFor: (sessionId: string, missionId: string) => Promise<void>;
   /** The GM's step to beat `to`, in the session its message belongs to; what is refused shows nothing. */
   gmAdvance: (campaignId: string, sessionId: string, to: number) => Promise<void>;
 }
@@ -105,6 +109,7 @@ export const useBeatChartStore = create<BeatChartState>((set, get) => {
   return {
     ...EMPTY,
     generating: new Set(),
+    planning: new Set(),
 
     load: async (sessionId) => {
       const mine = ++newest;
@@ -120,7 +125,7 @@ export const useBeatChartStore = create<BeatChartState>((set, get) => {
 
     generate: async (hours, idea) => {
       const { sessionId } = get();
-      if (!sessionId || get().unread || get().working || get().generating.has(sessionId)) return false;
+      if (!sessionId || get().unread || get().working || get().generating.has(sessionId) || get().planning.has(sessionId)) return false;
       const restored = restoredSince();
       set({ generating: new Set([...get().generating, sessionId]), error: null });
       try {
@@ -137,6 +142,25 @@ export const useBeatChartStore = create<BeatChartState>((set, get) => {
         return false;
       } finally {
         set({ generating: new Set([...get().generating].filter((id) => id !== sessionId)) });
+      }
+    },
+
+    planFor: async (sessionId, missionId) => {
+      if (get().generating.has(sessionId) || get().planning.has(sessionId)) return;
+      const restored = restoredSince();
+      set({ planning: new Set([...get().planning, sessionId]) });
+      const before = newest;
+      try {
+        const chart = await apiClient.post<BeatChart>(`${pathOf(sessionId)}/generate`, { only_if_none: true, mission_id: missionId });
+        // Something else was read or saved meanwhile: what is stored now counts
+        if (restored() || before !== newest) await readAgain(sessionId);
+        else show(sessionId, chart, restored);
+      } catch (err) {
+        if (restored() || get().sessionId !== sessionId || get().chart !== null) return;
+        await readAgain(sessionId); // a chart nobody has seen here yet may be the reason
+        if (get().sessionId === sessionId && !get().unread && get().chart === null) set({ error: textOf(err, BEAT_CHART_ERRORS.GENERATE) });
+      } finally {
+        set({ planning: new Set([...get().planning].filter((id) => id !== sessionId)) });
       }
     },
 

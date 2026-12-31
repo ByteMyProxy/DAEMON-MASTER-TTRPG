@@ -392,7 +392,7 @@ const ipService = new IpService(db, {
   economy: () => gameDataService.getEconomy(),
 });
 const sessionBeatService = new SessionBeatService(db);
-const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService, gameDataService, inventoryService);
+const missionService = new MissionService(db, campaignManager, llmClient, gameDataService, inventoryService);
 // gameDataService is optional in the constructor signature but REQUIRED here: without it the extractor
 // silently seeds no catalog names into its RAG retry queries (#250).
 const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService, gameDataService);

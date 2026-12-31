@@ -42,7 +42,6 @@ export interface Mission {
   rewards: MissionReward[];
   revealed_info: string[];
   created_at: string;
-  beat_chart_generated?: boolean;
   /** #622: how dangerous the job is and what it pays per person, from the catalog when it was generated; absent on older missions. */
   danger?: DangerTier;
   pay?: number;

@@ -2,6 +2,7 @@ import { useCharacterLibraryStore } from '@/state/characterLibraryStore'
 import { useCombatStore } from '@/state/combatStore'
 import { useReputationStore } from '@/state/reputationStore'
 import { useNpcStore } from '@/state/npcStore'
+import { useMissionStore } from '@/state/missionStore'
 import { useWorldStore } from '@/state/worldStore'
 import type { ComponentKey } from '@/components/layout/componentRegistry'
 
@@ -96,6 +97,19 @@ export function getWorldCandidates(): EntityCandidate[] {
     props: { entityId: e.id },
     exactCase: true,
   }))
+}
+
+/**
+ * #24: the jobs under way and their people, the newest first, for `tokenizeWithWorld`: they are no records of the NPC list,
+ * so none of those loses its link.
+ */
+export function getMissionCandidates(): EntityCandidate[] {
+  return (useMissionStore.getState().board?.under_way ?? []).flatMap((job) => [job.name, ...job.people.map((p) => p.name)].map((name) => ({
+    name,
+    componentKey: 'missions' as ComponentKey,
+    props: { missionId: job.id },
+    exactCase: true as const,
+  })))
 }
 
 /**

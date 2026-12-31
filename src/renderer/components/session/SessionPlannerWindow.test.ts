@@ -11,6 +11,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ApiError, apiClient } from '@/lib/api';
 import { useCampaignStore } from '@/state/campaignStore';
+import { useBeatChartStore } from '@/state/beatChartStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { BEAT_CHART_ERRORS } from '@shared/rules/beatChart';
 import type { Campaign } from '@shared/types/campaign';
@@ -176,5 +177,31 @@ describe('no session', () => {
     api.get.mockResolvedValueOnce({ id: 's5', campaign_id: 'a', started_at: '2026-12-30T00:00:00.000Z' }).mockResolvedValueOnce(null);
     await click('Begin a session');
     expect(api.get).toHaveBeenLastCalledWith('/api/sessions/s5/beat-chart');
+  });
+});
+
+describe('a job was taken meanwhile (#24)', () => {
+  it.each<[string, unknown]>([['a chart for it', chartAt(0)], ['none, since there is one', new ApiError(409, BEAT_CHART_ERRORS.EXISTS)]])('typed text in the open editor stays when the answer is %s, and Save works all along', async (_name, answer) => {
+    await show(null);
+    await click('Write it yourself');
+    const field = () => host.querySelector<HTMLInputElement>('input[id$="-label"]')!;
+    await type(field().id, '[EXAMPLE] my own');
+    let end!: () => void;
+    api.post.mockImplementationOnce(() => new Promise((give, fail) => { end = () => (answer instanceof Error ? fail(answer) : give(answer)); }));
+    let planned!: Promise<void>;
+    await act(async () => { planned = useBeatChartStore.getState().planFor('s1', 'm1'); });
+    expect([field().value, button('Save')!.disabled]).toEqual(['[EXAMPLE] my own', false]);
+    api.get.mockResolvedValue(answer instanceof Error ? chartAt(0) : answer);
+    await act(async () => { end(); await planned; });
+    expect([field().value, button('Save')!.disabled]).toEqual(['[EXAMPLE] my own', false]);
+  });
+
+  it('only the Generate button waits', async () => {
+    await show(null);
+    api.post.mockImplementationOnce(() => new Promise(() => undefined));
+    await act(async () => { void useBeatChartStore.getState().planFor('s1', 'm1'); });
+    expect(button('Writing the chart...')!.disabled).toBe(true);
+    expect(button('Write it yourself')!.disabled).toBe(false);
+    useBeatChartStore.setState({ planning: new Set() });
   });
 });

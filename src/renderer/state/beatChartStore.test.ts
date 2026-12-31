@@ -274,3 +274,70 @@ describe('a chart from the model', () => {
     expect(store().chart).toEqual(chartAt(1, 'restored'));
   });
 });
+
+describe('a job was taken (#24)', () => {
+  const body = { only_if_none: true, mission_id: 'm1' };
+  const none = async () => { api.get.mockResolvedValueOnce(null); await store().load('s1'); };
+
+  it('writes the first chart and shows it; the player can save meanwhile, but not ask for another', async () => {
+    await none();
+    const answer = held<BeatChart>();
+    api.post.mockReturnValueOnce(answer.promise);
+    const planned = store().planFor('s1', 'm1');
+    expect([[...store().planning], await store().generate(4, '')]).toEqual([['s1'], false]);
+    expect(api.post.mock.calls).toEqual([[`${URL}/generate`, body]]);
+    answer.give(chartAt(0));
+    await planned;
+    expect([store().chart, store().planning.size]).toEqual([chartAt(0), 0]);
+  });
+
+  it('what the player saved meanwhile stays on screen, whatever comes back', async () => {
+    for (const late of [chartAt(0, 'late'), new ApiError(409, BEAT_CHART_ERRORS.EXISTS)]) {
+      await none();
+      const answer = held<BeatChart>();
+      api.post.mockReturnValueOnce(answer.promise);
+      const planned = store().planFor('s1', 'm1');
+      api.put.mockResolvedValueOnce(chartAt(0, 'mine'));
+      expect(await store().save(draftOf(chartAt(0, 'mine')))).toBe(true);
+      api.get.mockResolvedValueOnce(chartAt(0, 'mine'));
+      if (late instanceof Error) answer.fail(late); else answer.give(late);
+      await planned;
+      expect(store()).toMatchObject({ chart: chartAt(0, 'mine'), error: null });
+      api.get.mockReset();
+    }
+  });
+
+  it('a session that has a chart already is silent; one without says that none could be written', async () => {
+    api.post.mockRejectedValueOnce(new ApiError(409, BEAT_CHART_ERRORS.EXISTS));
+    await store().planFor('s1', 'm1');
+    expect(store()).toMatchObject({ chart: chartAt(0), error: null });
+    await none();
+    api.post.mockRejectedValueOnce(new ApiError(409, BEAT_CHART_ERRORS.EXISTS));
+    api.get.mockResolvedValueOnce(chartAt(1));
+    await store().planFor('s1', 'm1');
+    expect(store()).toMatchObject({ chart: chartAt(1), error: null });
+    await none();
+    api.post.mockRejectedValueOnce(new ApiError(503, BEAT_CHART_ERRORS.GENERATE));
+    api.get.mockResolvedValueOnce(null);
+    await store().planFor('s1', 'm1');
+    expect(store()).toMatchObject({ chart: null, error: BEAT_CHART_ERRORS.GENERATE });
+  });
+
+  it('after a restored snapshot the stored chart counts, and a campaign switch leaves nothing behind', async () => {
+    await none();
+    api.post.mockImplementationOnce(async () => { useRestoreRevisionStore.getState().bump(); return chartAt(0, 'late'); });
+    api.get.mockResolvedValueOnce(chartAt(1));
+    await store().planFor('s1', 'm1');
+    expect([store().chart, store().planning.size]).toEqual([chartAt(1), 0]);
+    api.post.mockImplementationOnce(async () => { useCampaignStore.setState({ activeCampaign: { id: 'b' } as Campaign }); return chartAt(0, 'late'); });
+    await store().planFor('s1', 'm1');
+    expect(store()).toMatchObject({ sessionId: null, chart: null });
+    expect(store().planning.size).toBe(0);
+  });
+
+  it('another session\'s chart is not touched', async () => {
+    api.post.mockResolvedValueOnce(chartAt(0, 'other'));
+    await store().planFor('s2', 'm1');
+    expect(store()).toMatchObject({ sessionId: 's1', chart: chartAt(0) });
+  });
+});

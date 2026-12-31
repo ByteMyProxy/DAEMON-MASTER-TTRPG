@@ -20,7 +20,7 @@ const FACTION_NAME_REGEX = /^[a-zA-Z0-9 \-']+$/;
 const PROTOTYPE_POLLUTION_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_STRING_LENGTH = 500;
 const MAX_FACTION_LENGTH = 100;
-const MAX_SOURCES = 100;
+export const MAX_SOURCES = 100;
 
 const DEFAULT_WORLD_STATE: WorldState = {
   character: null,

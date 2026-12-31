@@ -1,3 +1,4 @@
+import { readMissionStep, type MissionStep } from '@shared/rules/missions';
 import { MAX_BEATS } from '@shared/rules/beatChart';
 import { withoutFacedownCalls } from '@shared/combat/facedown';
 import { withoutSaleOffers } from '@shared/rules/selling';
@@ -704,6 +705,29 @@ export function parseBeatAdvanceFence(text: string): number | null {
 
 export function stripBeatAdvanceFences(text: string): string {
   return withoutFences(text, 'BEAT_ADVANCE');
+}
+
+// -- MISSION fence ----------------------------------------------------------
+
+/** Invented: how many jobs one message can move on. */
+const MISSION_FENCES_MAX = 2;
+
+/** #24: what the story did to the jobs under way, one entry per readable fence; the server checks each. */
+export function parseMissionFences(text: string): { job: string; step: MissionStep }[] {
+  const steps: { job: string; step: MissionStep }[] = [];
+  for (const body of fenceBodies(text, 'MISSION')) {
+    if (steps.length === MISSION_FENCES_MAX) break;
+    try {
+      const raw: unknown = JSON.parse(body);
+      const read = typeof raw === 'object' && raw !== null ? readMissionStep(raw) : null;
+      if (read) steps.push(read);
+    } catch { /* not JSON: no step */ }
+  }
+  return steps;
+}
+
+export function stripMissionFences(text: string): string {
+  return withoutFences(text, 'MISSION');
 }
 
 // -- SESSION_OUTCOME fence --------------------------------------------------

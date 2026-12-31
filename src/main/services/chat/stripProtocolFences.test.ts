@@ -5,7 +5,7 @@ import { stripProtocolFences } from './ChatService.js';
 // linear scan must match.
 const NAMES = [
   'MECHANICS', 'NETRUN_ACTION', 'PLAYER_ROLL', 'ROLL_REQUEST', 'DIVE_LOG', 'LOOT_LOG',
-  'NPC_MENTION', 'IP_MOMENT', 'NPC_UPDATE', 'GENERATE_ARCHITECTURE', 'SESSION_OUTCOME', 'SESSION_BEAT', 'BEAT_ADVANCE',
+  'NPC_MENTION', 'IP_MOMENT', 'NPC_UPDATE', 'GENERATE_ARCHITECTURE', 'SESSION_OUTCOME', 'SESSION_BEAT', 'BEAT_ADVANCE', 'MISSION',
 ];
 function reference(content: string): string {
   let out = content;
@@ -26,6 +26,7 @@ describe('stripProtocolFences (#469 review: linear fence strip)', () => {
     'x<!--PLAYER_ROLL a <!--PLAYER_ROLL b PLAYER_ROLL--> c PLAYER_ROLL--> y',
     '<!--NPC_UPDATE\nmulti\nline\nNPC_UPDATE-->\n<!--SESSION_BEAT s SESSION_BEAT-->end',
     '[EXAMPLE] Dawn breaks.\n<!--BEAT_ADVANCE\n{"to":2}\nBEAT_ADVANCE-->',
+    '[EXAMPLE] She talks.\n<!--MISSION\n{"job":"x","told":[1]}\nMISSION-->',
     'MECHANICS--> before any opening <!--MECHANICS z MECHANICS-->',
     '<!--DIVE_LOG d DIVE_LOG--><!--LOOT_LOG l LOOT_LOG--><!--IP_MOMENT i IP_MOMENT-->',
     '<!--GENERATE_ARCHITECTURE g GENERATE_ARCHITECTURE--> <!--SESSION_OUTCOME o SESSION_OUTCOME--> <!--NPC_MENTION m NPC_MENTION--> <!--NETRUN_ACTION n NETRUN_ACTION-->',
