@@ -207,7 +207,9 @@ describe('with them', () => {
     const doctor = await s.named('Team Doctor');
     face = 9;
     expect(ok(await post('/api/game/stabilize', { campaign_id: s.id, combatant_id: doctor.id, skill: 'Paramedic' })).body).toMatchObject({ success: true, roll: 18 }); // 9 + 9
+    await s.change({}, { street_encounter: { id: '0a1b2c3d', at: 'now', table: 'evening', rolls: [{ tens: 0, ones: 7, total: 7 }], from: 1, to: 9, title: '[EXAMPLE] Pier', text: '[EXAMPLE] A pier.', row_key: '00000000', on_board: true } }); // #638: the people of an encounter are left behind too
     const { event } = ok(await s.leave()).body;
+    expect(await world(s.id)).not.toHaveProperty('street_encounter');
     expect(event).toMatchObject({ kind: 'rescued', name: 'Silver' });
     const w = await world(s.id);
     expect([w.hospital, w.character!.stabilized, (w.character as { living: { events: object[] } }).living.events]).toEqual([

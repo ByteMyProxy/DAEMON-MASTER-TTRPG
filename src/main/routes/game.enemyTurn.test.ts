@@ -107,6 +107,16 @@ describe('a shot', () => {
     expect(tableRules(db, s.id)).toContain('[EXAMPLE] spiders');
   });
 
+  it('has nothing of a rolled street encounter in what it hears of the chat (#638)', async () => {
+    const s = await scene();
+    chatService.persistMessage(s.id, s.session, 'player', '[EXAMPLE] I wait.');
+    chatService.persistMessage(s.id, s.session, 'assistant', '[EXAMPLE] Rolled kites', { encounter: true, retrieval: { query: '', chunks: [] }, tokens: { prompt: 0, completion: 0 }, latency_ms: 0 });
+    aims('V');
+    ok(await s.begin());
+    const heard = complete.mock.calls[0].join('\n');
+    expect([heard.includes('I wait.'), heard.includes('Rolled kites')]).toEqual([true, false]);
+  });
+
   it('tells the model names, letters and choices, never a DV or an id', async () => {
     const s = await scene();
     aims('V');

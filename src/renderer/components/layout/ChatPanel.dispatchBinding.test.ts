@@ -19,8 +19,10 @@ import { useIntelRevisionStore } from '@/state/intelRevisionStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useNpcStore } from '@/state/npcStore';
 import { usePlaceStore } from '@/state/placeStore';
+import { useStreetEncounterStore } from '@/state/streetEncounterStore';
 import { useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 import type { Campaign } from '@shared/types/campaign';
+import type { ChatMessage } from '@shared/types/chat';
 import type { Session } from '@shared/types/session';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -36,6 +38,7 @@ const CHAR_B = '55555555-5555-4555-8555-555555555555';
 let runNo = 0;
 let OLD_GM = '';
 let NEW_GM = '';
+let [daysDone, rolledAfterDays] = [false, false];
 let shown = ''; // what the last run left on screen
 
 const fence = (body: unknown) => `<!--MECHANICS\n${JSON.stringify(body)}\nMECHANICS-->`;
@@ -100,6 +103,12 @@ function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, st
       return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
     }
     if (url.includes('/balance')) return json({ balance: 1000 });
+    if (url.endsWith('/api/game/pass-time')) { await tick(30); daysDone = true; return json({}); }
+    if (url.includes('/api/encounters/')) {
+      if (method === 'POST') rolledAfterDays = daysDone;
+      const encounter = { id: '0a1b2c3d', at: 'x', table: 'evening', rolls: [{ tens: 0, ones: 7, total: 7 }], from: 1, to: 9, title: '[EXAMPLE] Pier', text: '[EXAMPLE]', row_key: '00000000' };
+      return json({ encounter, now: 'evening', people: null, ...(method === 'POST' ? { message: { id: `street-${runNo}`, campaign_id: campaign, session_id: S_NOW, role: 'assistant', content: 'Street encounter, evening\n1d100: 07\n1-9: [EXAMPLE] *Pier*', metadata: { encounter: true }, created_at: '2026-01-02T00:00:02Z' } } : {}) });
+    }
     if (url.includes('/api/game/damage')) return json({});
     if (url.endsWith('/api/game/reputation')) return json({ replaced: false, previous: { base: 5 }, current: { base: 5, deed: '[EXAMPLE] old' } });
     if (url.endsWith('/api/game/place')) moved = true;
@@ -260,6 +269,36 @@ describe('ChatPanel GM places (#636)', () => {
     for (const line of ['location.current: [EXAMPLE] Dock (Combat)', 'Applied: Now at [EXAMPLE] Dock (Combat)']) expect(shown).toContain(line);
     expect(shown).not.toMatch(/Applied(?!:)/);
     expect(usePlaceStore.getState().view?.current).toBe('[EXAMPLE] Dock');
+  });
+});
+
+describe('ChatPanel GM street encounters (#638)', () => {
+  const street = (body: object) => `<!--ENCOUNTER\n${JSON.stringify(body)}\nENCOUNTER-->`;
+  const go = (gmText: string, more: Partial<Scenario> = {}) => run({ mode: 'success', gmText, browse: false, characters: { [A]: CHAR_A }, storeHolds: A, ...more });
+  it('goes to the place, lets the days pass, then rolls once; the dice are shown as they are and the fence is not', async () => {
+    const mutations = fence({ state_mutations: [{ field: 'time.days', delta: 1 }, { field: 'location.current', value: '[EXAMPLE] Dock', threat_rating: 'Combat' }] });
+    const writes = await go(`[EXAMPLE] You walk on.\n${street({ act: 'roll' })}\n${mutations}`, { reloadAfter: true });
+    expect([writes.at(-1), rolledAfterDays]).toEqual([`POST /api/encounters/roll/${A}`, true]);
+    expect([...writes].sort()).toEqual([`POST /api/encounters/roll/${A}`, 'POST /api/game/pass-time', 'POST /api/game/place'].sort());
+    expect(shown).toContain('Applied: Rolled an encounter: evening, 1d100 07');
+    expect(shown).not.toContain('ENCOUNTER');
+  });
+  it('a reply that was only the fence is no empty bubble once it is read from the history', async () => {
+    useChatStore.setState({ isStreaming: false, streamingContent: '', error: null, messages: [{ id: 'read-back', campaign_id: A, session_id: S_NOW, role: 'assistant', content: street({ act: 'roll' }), created_at: '2026-01-02T00:00:01Z' } as ChatMessage] });
+    useCampaignStore.setState({ activeCampaign: { id: A, name: '[EXAMPLE]' } as Campaign });
+    useSessionStore.setState({ currentSession: null, browsingSession: null });
+    stubFetch('success', '', { [A]: CHAR_A }, A);
+    const el = document.createElement('div');
+    const root = createRoot(el);
+    await act(async () => { root.render(createElement(ChatPanel)); });
+    expect(el.textContent).toContain('[action processed]');
+    await act(async () => { root.unmount(); });
+  });
+  it('the roll stands in the chat as text, no Markdown', async () => {
+    await go(`[EXAMPLE] You walk on.\n${street({ act: 'roll' })}`);
+    expect(shown).toContain('1-9: [EXAMPLE] *Pier*');
+    expect(shown).toContain('Applied: Rolled an encounter');
+    expect(useStreetEncounterStore.getState().view?.encounter?.id).toBe('0a1b2c3d');
   });
 });
 

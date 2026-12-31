@@ -3658,6 +3658,7 @@ export class CombatService {
     const time = addHours(before, hours); // #618
     triggerByDate(state, dateOf(time));
     if (state.night_market) state.night_market = marketAfterHours(state.night_market, hours); // #121
+    delete state.street_encounter; // #638: whoever was in the street has gone
     const next = this.validateAndWrite(state);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     return this.db.getDatabase().transaction(() => {

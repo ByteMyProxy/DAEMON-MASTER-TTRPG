@@ -490,13 +490,13 @@ export const SYN_STAT_BLOCKS: readonly NpcStatBlockRow[] = [
 export const SYN_ENCOUNTERS: readonly EncounterRow[] = [
   {
     name: 'Daytime 1-60: [EXAMPLE] Kite Sellers', table: 'daytime', from: 1, to: 60, title: '[EXAMPLE] Kite Sellers', text: '[EXAMPLE] A number of kite sellers equal to the Players. Roll 1d10. 1-4, they sell. 5-10, a porter shouts at them.',
-    groups: [{ block: 'Dock Rowdies', name: 'Kite Sellers', size: { per_player: 1 }, changes: [{ kind: 'remove', item: 'Practice Baton' }] }, { block: 'Rust Captain', name: 'Porter', size: { count: 1 }, on: 5 }],
+    groups: [{ block: 'Dock Rowdys', name: 'Kite Sellers', size: { per_player: 1 }, changes: [{ kind: 'remove', item: 'Practice Baton' }] }, { block: 'Rust Captain', name: 'Porter', size: { count: 1 }, on: 5 }],
     follow_up: { outcomes: [{ from: 1, to: 4, text: 'they sell.' }, { from: 5, to: 10, text: 'a porter shouts at them.' }] },
   },
   { name: 'Daytime 61-100: [EXAMPLE] Fog', table: 'daytime', from: 61, to: 100, title: '[EXAMPLE] Fog', text: '[EXAMPLE] Fog, and nobody in it.' },
   {
     name: 'Evening 1-100: [EXAMPLE] Boat Race', table: 'evening', from: 1, to: 100, title: '[EXAMPLE] Boat Race', text: '[EXAMPLE] Each side has a number of rowers equal to half the Players (Minimum 2).',
-    sides: 2, groups: [{ block: 'Dock Rowdies', name: 'Rowers', size: { per_player: 0.5, at_least: 2 } }],
+    sides: 2, groups: [{ block: 'Dock Rowdys', name: 'Rowers', size: { per_player: 0.5, at_least: 2 } }],
   },
   {
     name: 'Midnight 1-99: [EXAMPLE] Lantern Walk', table: 'midnight', from: 1, to: 99, title: '[EXAMPLE] Lantern Walk', text: '[EXAMPLE] 6 walkers, and whoever they meet.',

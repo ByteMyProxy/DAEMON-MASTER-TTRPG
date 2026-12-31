@@ -72,6 +72,7 @@ import { asOpponent, aside, underWay } from '../../utils/turnDice.js';
 import { addTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { notYet } from '../../../shared/combat/ambush.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
+import type { GroupSpec } from '../../../shared/combat/encounterGroup.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
   INTERFACE_RANK_MAX, NETRUN_ERRORS, activationProblem, atRest, deactivationProblem, depthDelta, encounteredIce, floorDv, floorLinks, foesInReach, freshForRound, interfaceRank, isBurning, isDemon, isLocked, moveProblem, netActionsForRank,
@@ -2719,7 +2720,25 @@ ${table}`;
     const settled = this.combatService.settleShorted(campaignId, state); // #555: an outage from before the fight ends with it too
     this.encounters.end(campaignId);
     this.combatService.gatherArrows(campaignId);
-    return this.combatService.breatheAgain(state) || settled; // #537: hazards end with the fight
+    const parted = state.street_encounter?.on_board === true; // #638: these were the people of the encounter
+    if (parted) delete state.street_encounter;
+    return this.combatService.breatheAgain(state) || settled || parted; // #537: hazards end with the fight
+  }
+
+  /**
+   * #638: a change of the street encounter in the world state. `act` changes `state`; the groups it returns come into the fight in the same write,
+   * all of them or nobody, and the fight begins when none is on.
+   */
+  async changeStreetEncounter(campaignId: string, act: (state: WorldState) => GroupSpec[] | void, rng?: RngFn): Promise<void> {
+    await this.validateCampaign(campaignId);
+    await this.changeWorld(campaignId, (state) => {
+      const specs = act(state);
+      if (specs) {
+        this.combatService.startFight(campaignId, state);
+        this.turnStep(campaignId, state, () => this.combatService.addGroups(campaignId, specs, rng), rng);
+      }
+      return true;
+    }, rng);
   }
 
   /** #542: Trauma Team leaves with the character, and with them the fight is over for the app. */

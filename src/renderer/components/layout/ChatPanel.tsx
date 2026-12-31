@@ -20,6 +20,7 @@ import { useIntelRevisionStore } from '@/state/intelRevisionStore';
 import { useNpcStore } from '@/state/npcStore';
 import { useMissionStore } from '@/state/missionStore';
 import { usePlaceStore } from '@/state/placeStore';
+import { useStreetEncounterStore } from '@/state/streetEncounterStore';
 import { useWorldStore } from '@/state/worldStore';
 import { apiClient, createNpc, updateNpc, addNpcInteraction, addNpcRelation, createIntel, attributeIntel } from '@/lib/api';
 import {
@@ -59,6 +60,8 @@ import { applyGmFacedowns, facedownLabel, isGmFacedown } from '@/lib/gmFacedown'
 import { applyGmHazards, hazardLabel, isGmHazard } from '@/lib/gmHazards';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
 import { applyGmPlace, isGmPlace, placeLabel } from '@/lib/gmPlace';
+import { applyGmEncounter } from '@/lib/gmEncounter';
+import { readEncounterFence } from '@shared/combat/encounterRoll';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { InjuryPicker } from '@/components/dice/InjuryPicker';
@@ -112,6 +115,29 @@ const autoCreatedNpcMentions = new Set<string>();
 
 const OUTCOME_PREFIX: Readonly<Record<GmCombatOutcome['kind'], string>> = { applied: 'Applied: ', refused: 'Refused: ', note: '' };
 
+function Outcomes({ outcomes }: { outcomes: GmCombatOutcome[] }) {
+  return (
+    <div className="mt-1 text-xs">
+      {outcomes.map((o, i) => (
+        <span key={i} className={`block text-xs ${o.kind === 'refused' ? 'text-red-400' : o.kind === 'applied' ? 'text-neon-cyan' : 'text-text-muted'}`}>
+          {OUTCOME_PREFIX[o.kind]}{o.text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** #638: what the app rolled on an encounter table. The text is the book's, so it is shown as it is and never read as Markdown. */
+function EncounterMessage({ message }: { message: ChatMessage }) {
+  const undone = message.metadata?.undone === true;
+  return (
+    <div className={`mb-3 border border-warning/40 bg-void px-3 py-2 ${undone ? 'opacity-60' : ''}`}>
+      {undone && <p className="mb-1 text-xs text-text-muted">Turn undone: this did not happen</p>}
+      <p className="whitespace-pre-line break-words font-mono text-xs text-text-primary">{message.content}</p>
+    </div>
+  );
+}
+
 function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: GmCombatOutcome[] }) {
   // #472: combat changes show their own per-change outcome; the static badge is for non-combat mutations only
   // A message of another campaign applied nothing (#472), so it gets no Applied badge either
@@ -154,15 +180,7 @@ function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: 
           ))}
         </div>
       )}
-      {outcomes && outcomes.length > 0 && (
-        <div className="mt-1">
-          {outcomes.map((o, i) => (
-            <span key={i} className={`block text-xs ${o.kind === 'refused' ? 'text-red-400' : o.kind === 'applied' ? 'text-neon-cyan' : 'text-text-muted'}`}>
-              {OUTCOME_PREFIX[o.kind]}{o.text}
-            </span>
-          ))}
-        </div>
-      )}
+      {outcomes && outcomes.length > 0 && <Outcomes outcomes={outcomes} />}
     </div>
   );
 }
@@ -235,6 +253,7 @@ function MessageBubble({
   const serviceOffer = isPlayer || undone ? null : readServiceOffer(fullContent);
   const saleOffer = useMemo(() => (isPlayer || undone ? null : readSaleOffer(fullContent)), [isPlayer, undone, fullContent]);
   const facedownCall = isPlayer || undone ? null : readFacedownCall(fullContent);
+  const streetAct = isPlayer ? null : readEncounterFence(fullContent);
   if (!isPlayer) displayText = stripOfferFences(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
@@ -286,7 +305,7 @@ function MessageBubble({
               </ReactMarkdown>
             )}
           </div>
-        ) : (!mechanics && !rollRequest && !humanityEvent && !harvest && !marketOffer && !serviceOffer && !saleOffer && !facedownCall) ? (
+        ) : (!mechanics && !rollRequest && !humanityEvent && !harvest && !marketOffer && !serviceOffer && !saleOffer && !facedownCall && !(streetAct && combatOutcomes)) ? (
           /* Truly empty GM response — no narrative, no mechanics, no roll request.
              When the raw content was all-fence (NETRUN_ACTION only), the fence has
              already been dispatched; show a dim acknowledgement so the player knows
@@ -309,6 +328,7 @@ function MessageBubble({
         {mechanics && (
           <MechanicsCard block={mechanics} outcomes={combatOutcomes} />
         )}
+        {!mechanics && streetAct && combatOutcomes && <Outcomes outcomes={combatOutcomes} />}
 
         {playerRollBlock && (
           <PlayerMechanicsCard block={playerRollBlock} />
@@ -501,6 +521,8 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
 
 /** The GM's money changes under way, one after the other: days pass only when they are done (#618). */
 let gmMoney: Promise<void> = Promise.resolve();
+/** The days the GM lets pass: an encounter of the same message is rolled for the hour after them (#638). */
+let gmDays: Promise<void> = Promise.resolve();
 
 /** Apply GM money deltas to the message campaign's own character (never the open sheet's); dropped when that campaign has none. Best-effort. */
 function applyGmMoney(campaignId: string, deltas: number[]): void {
@@ -798,7 +820,7 @@ export function ChatPanel() {
       if (days === undefined || !Number.isInteger(days) || days < 1 || days > GM_DAYS_MAX) return;
       // The money of the same message first, wherever it stands in it
       const restored = restoredSince();
-      void Promise.resolve().then(() => gmMoney).then(async () => {
+      gmDays = Promise.resolve().then(() => gmMoney).then(async () => {
         if (restored()) return;
         await apiClient.post('/api/game/pass-time', { campaign_id: campaignId, hours: days * 24 });
         if (!isOtherCampaign(campaignId)) await timePassed(campaignId); await characterChanged(campaignId);
@@ -880,6 +902,13 @@ export function ChatPanel() {
         void usePlaceStore.getState().load(campaignId);
         return out;
       },
+      encounter: async (campaignId, sessionId, act) => {
+        const restored = restoredSince();
+        const { outcome, answer } = await applyGmEncounter(campaignId, sessionId, act, (path, body) => apiClient.post(path, body));
+        void useStreetEncounterStore.getState().follow(campaignId, act.act, restored() ? undefined : answer);
+        return [outcome];
+      },
+      daysPassed: () => gmDays,
       onCombatOutcomes: (id, out) => {
         if (mountedRef.current) setCombatOutcomes((prev) => new Map(prev).set(id, [...(prev.get(id) ?? []), ...out]));
       },
@@ -1224,6 +1253,8 @@ export function ChatPanel() {
           <>
             {messages.map((msg, i) => (msg.metadata?.undo ? (
               <p key={msg.id} className="mb-3 border-y border-warning/40 py-2 text-center text-sm text-text-secondary">{msg.content}</p>
+            ) : msg.metadata?.encounter ? (
+              <EncounterMessage key={msg.id} message={msg} />
             ) : (
               <MessageBubble
                 key={msg.id}
@@ -1236,7 +1267,7 @@ export function ChatPanel() {
                 luck={luckPool}
                 rollDisabled={rollNowBusy}
                 combatOutcomes={combatOutcomes.get(msg.id)}
-                newest={!isBrowsing && !isStreaming && !messages.slice(i + 1).some((m) => !m.metadata?.enemy_turn && !m.metadata?.undone && !m.metadata?.undo)}
+                newest={!isBrowsing && !isStreaming && !messages.slice(i + 1).some((m) => !m.metadata?.enemy_turn && !m.metadata?.undone && !m.metadata?.undo && !m.metadata?.encounter)}
               />
             )))}
             {isStreaming && <StreamingBubble content={streamingContent} />}

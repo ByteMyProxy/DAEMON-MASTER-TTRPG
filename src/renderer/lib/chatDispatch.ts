@@ -18,6 +18,7 @@ import { hasGmFacedown } from '@/lib/gmFacedown';
 import { hasGmHazard } from '@/lib/gmHazards';
 import { hasGmPlace } from '@/lib/gmPlace';
 import { hasGmReputation } from '@/lib/gmReputation';
+import { readEncounterFence, type EncounterAct } from '@shared/combat/encounterRoll';
 import { restoredSince } from '@/state/restoreRevisionStore';
 
 /** Invented cap on NETRUN_ACTION fences run from one message; the rest are dropped. */
@@ -56,7 +57,13 @@ export interface ChatDispatchDeps {
   changeHazards: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
   /** Where the GM says the character is (#636), for the message's own campaign; it never rejects. */
   movePlace: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
-  /** Adds lines to the message's card; called once each for combat, items, Reputation, Facedowns, hazards and the place. */
+  /**
+   * The street encounter (#638), for the message's own campaign and session; it never rejects. It comes last: the roll goes by the place and the
+   * hour the same message says. `daysPassed` settles when its days have.
+   */
+  encounter: (campaignId: string, sessionId: string, act: EncounterAct) => Promise<GmCombatOutcome[]>;
+  daysPassed: () => Promise<void>;
+  /** Adds lines to the message's card; called once each for combat, items, Reputation, Facedowns, hazards, the place and the encounter. */
   onCombatOutcomes: (messageId: string, outcomes: GmCombatOutcome[]) => void;
   netrunAction: (campaignId: string, action: NetrunActionFence) => Promise<void>;
   /** DIVE_LOG / LOOT_LOG writes (best-effort). */
@@ -83,6 +90,7 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
   }
 
   const pending: Promise<unknown>[] = [];
+  const restoredMeanwhile = restoredSince();
 
   if (validBlock !== null) {
     deps.mechanics(campaignId, validBlock);
@@ -134,4 +142,10 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
 
   deps.other(last, campaignId);
   await Promise.all(pending);
+
+  const act = readEncounterFence(last.content);
+  if (act === null) return;
+  await deps.daysPassed();
+  if (deps.currentCampaignId() !== campaignId || restoredMeanwhile()) return;
+  deps.onCombatOutcomes(last.id, await deps.encounter(campaignId, last.session_id, act));
 }

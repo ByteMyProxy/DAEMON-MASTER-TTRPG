@@ -9,6 +9,7 @@ import { useSessionStore } from '@/state/sessionStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { PlaceCard } from '@/components/dashboard/PlaceCard';
+import { EncounterCard } from '@/components/dashboard/EncounterCard';
 import { TableLimitsCard } from '@/components/dashboard/TableLimitsCard';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
@@ -153,6 +154,7 @@ export function DashboardPage() {
           <ActiveCampaignHero />
           <TableLimitsCard key={activeCampaign.id} campaign={activeCampaign} />
           <PlaceCard key={`place-${activeCampaign.id}`} />
+          <EncounterCard key={`encounter-${activeCampaign.id}`} />
           {shown?.character && (
             <CharacterSnapshot
               character={shown.character}

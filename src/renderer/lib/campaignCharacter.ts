@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api';
 import { nightMarketChanged } from '@/lib/nightMarket';
+import { streetEncounterChanged } from '@/lib/streetEncounterChanges';
 import { signalCharacterChange, useCharacterChanges, useCharacterStore } from '@/state/characterStore';
 import { useCombatStore } from '@/state/combatStore';
 import { refreshInventoryOf } from '@/state/inventoryStore';
@@ -34,6 +35,7 @@ export async function characterChanged(campaignId: string): Promise<void> {
 /** After hours passed (a rest, an hour, a repair): reads the combat status and the encounter, then the inventory of the character it names. */
 export async function timePassed(campaignId: string): Promise<void> {
   nightMarketChanged(); // it packs up after some hours (#121)
+  streetEncounterChanged(campaignId); // #638
   await useCombatStore.getState().refreshFight(campaignId);
   await refreshInventoryOf(useCombatStore.getState().status?.inventory_character_id);
 }

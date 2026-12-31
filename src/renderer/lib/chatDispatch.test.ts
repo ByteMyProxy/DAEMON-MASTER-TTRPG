@@ -42,6 +42,8 @@ function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
     changeFacedowns: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'The opponent stands firm' }]),
     changeHazards: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'V is on fire' }]),
     movePlace: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Now at Dock' }]),
+    encounter: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Rolled an encounter' }]),
+    daysPassed: vi.fn().mockResolvedValue(undefined),
     onCombatOutcomes: vi.fn(),
     netrunAction: vi.fn().mockResolvedValue(undefined),
     post: vi.fn().mockResolvedValue({}),
@@ -215,5 +217,35 @@ describe('dispatchCommittedMessage (#472)', () => {
     const d = deps({ runCombat: vi.fn().mockRejectedValue(new Error('x')) });
     await dispatchCommittedMessage(message('m1', mechanics), d);
     expect(d.onCombatOutcomes).toHaveBeenCalledWith('m1', [{ kind: 'refused', text: GM_COMBAT_ERRORS.FAILED }]);
+  });
+});
+
+describe('a street encounter (#638)', () => {
+  const street = fence('ENCOUNTER', { act: 'roll', time: 'evening' });
+  const place = fence('MECHANICS', { state_mutations: [{ field: 'location.current', value: '[EXAMPLE] Dock', threat_rating: 'Combat' }] });
+  it.each([['before', `${street}\n${place}`], ['after', `${place}\n${street}`]])('is rolled when the place and the days of the message are done, also when it stands %s them', async (_where, text) => {
+    const done: string[] = [];
+    const later = (name: string, out: unknown) => vi.fn(() => new Promise<never>((r) => { setTimeout(() => { done.push(name); r(out as never); }, 5); }));
+    const d = deps({ movePlace: later('place', []), daysPassed: later('days', undefined), encounter: later('encounter', [{ kind: 'applied', text: 'Rolled' }]) });
+    await dispatchCommittedMessage(message(`e-${_where}`, text), d);
+    expect(done).toEqual(['place', 'days', 'encounter']);
+    expect(d.encounter).toHaveBeenCalledWith(CAMPAIGN, 's', { act: 'roll', time: 'evening' });
+    expect(d.onCombatOutcomes).toHaveBeenLastCalledWith(`e-${_where}`, [{ kind: 'applied', text: 'Rolled' }]);
+  });
+  it('happens once per message, and only one of several fences', async () => {
+    const d = deps();
+    const msg = message('e1', `${street}\n${street}\n${fence('ENCOUNTER', { act: 'over', id: '0a1b2c3d' })}`);
+    for (let i = 0; i < 2; i++) await dispatchCommittedMessage(msg, d);
+    expect(d.encounter).toHaveBeenCalledTimes(1);
+  });
+  it('not after a switch of the campaign or a restored snapshot meanwhile, nor for a message of another campaign', async () => {
+    let active: string = CAMPAIGN;
+    const switched = deps({ currentCampaignId: () => active, daysPassed: async () => { active = OTHER; } });
+    await dispatchCommittedMessage(message('e2', street), switched);
+    const restored = deps({ daysPassed: async () => { useRestoreRevisionStore.getState().bump(); } });
+    await dispatchCommittedMessage(message('e3', street), restored);
+    const foreign = deps();
+    await dispatchCommittedMessage(message('e4', street, OTHER), foreign);
+    for (const d of [switched, restored, foreign]) expect(d.encounter).not.toHaveBeenCalled();
   });
 });
