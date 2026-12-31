@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useCallback, KeyboardEvent } from
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { GM_MARKDOWN_COMPONENTS, PLAYER_MARKDOWN_COMPONENTS, gmTransformLinkUri } from '@/lib/markdownComponents';
-import { getEntityCandidates, getWorldCandidates, tokenizeWithWorld } from '@/lib/entityTokenizer';
+import { getEntityCandidates, getMissionCandidates, getWorldCandidates, tokenizeWithWorld } from '@/lib/entityTokenizer';
 import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft, ListTree, TrendingUp } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
@@ -17,6 +17,7 @@ import { isOtherCampaign } from '@/state/activeCampaign';
 import { useBeatChartStore } from '@/state/beatChartStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { useNpcStore } from '@/state/npcStore';
+import { useMissionStore } from '@/state/missionStore';
 import { useWorldStore } from '@/state/worldStore';
 import { apiClient, createNpc, updateNpc, addNpcInteraction, addNpcRelation, createIntel, attributeIntel } from '@/lib/api';
 import {
@@ -42,6 +43,8 @@ import {
   stripSessionBeatFences,
   parseBeatAdvanceFence,
   stripBeatAdvanceFences,
+  parseMissionFences,
+  stripMissionFences,
   stripOfferFences,
 } from '@/lib/mechanicsDispatcher';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
@@ -222,7 +225,7 @@ function MessageBubble({
   if (!isPlayer) displayText = stripIpMomentFences(displayText);
   if (!isPlayer) displayText = stripSessionOutcomeFence(displayText);
   if (!isPlayer) displayText = stripSessionBeatFences(displayText);
-  if (!isPlayer) displayText = stripBeatAdvanceFences(displayText);
+  if (!isPlayer) displayText = stripMissionFences(stripBeatAdvanceFences(displayText));
   const humanityEvent = isPlayer || undone ? null : readHumanityLossFence(fullContent);
   const harvest = isPlayer || undone ? null : readHarvestFence(fullContent);
   const marketOffer = isPlayer || undone ? null : readMarketOffer(fullContent);
@@ -238,7 +241,8 @@ function MessageBubble({
     [isPlayer, npcCount]
   );
   const worldNames = useWorldStore((s) => s.entities);
-  const world = useMemo(() => (!isPlayer ? getWorldCandidates() : []), [isPlayer, worldNames]);
+  const jobs = useMissionStore((s) => s.board?.under_way);
+  const world = useMemo(() => (!isPlayer ? [...getMissionCandidates(), ...getWorldCandidates()] : []), [isPlayer, worldNames, jobs]);
   const tokens = useMemo(
     () => (!isPlayer ? tokenizeWithWorld(displayText, candidates, world) : null),
     [displayText, isPlayer, candidates, world]
@@ -543,7 +547,7 @@ function autoCreateMentionedNpc(campaignId: string, mention: NpcMentionFencePayl
   }).catch(() => { /* non-fatal — NPC creation is best-effort */ });
 }
 
-/** NPC_UPDATE, IP_MOMENT, SESSION_BEAT, BEAT_ADVANCE, SESSION_OUTCOME and GENERATE_ARCHITECTURE fences of a committed message. */
+/** NPC_UPDATE, IP_MOMENT, SESSION_BEAT, BEAT_ADVANCE, MISSION, SESSION_OUTCOME and GENERATE_ARCHITECTURE fences of a committed message. */
 function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
   const currentSession = useSessionStore.getState().currentSession;
   // A4: NPC_UPDATE fence — GM updates existing NPC fields and logs interactions
@@ -647,6 +651,10 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
   // BEAT_ADVANCE fence (#632) — the story has moved on to the next beat, in the session the message belongs to
   const nextBeat = parseBeatAdvanceFence(last.content);
   if (nextBeat !== null) void useBeatChartStore.getState().gmAdvance(campaignId, last.session_id, nextBeat);
+
+  // MISSION fence (#24) — what came out or was done in the jobs under way
+  const missionSteps = parseMissionFences(last.content);
+  if (missionSteps.length > 0) void useMissionStore.getState().tellStory(campaignId, missionSteps);
 
   // SESSION_OUTCOME fence — GM session outcome suggestion
   const sessionOutcome = parseSessionOutcomeFence(last.content);

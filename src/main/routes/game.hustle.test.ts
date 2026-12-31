@@ -107,12 +107,12 @@ describe('mission pay', () => {
     const s = await scene(100);
     const m = mission(patch);
     s.write({ mission_state: { active_missions: [m], available_gigs: [], completed: [] } });
-    return { ...s, m, complete: (body: object) => request(app).post(`/api/missions/complete/${s.campaignId}/${m.id}`).send(body), active: async () => (await request(app).get(`/api/missions/active/${s.campaignId}`)).body };
+    return { ...s, m, complete: (body: object) => request(app).post(`/api/missions/complete/${s.campaignId}/${m.id}`).send(body), active: async () => (await request(app).get(`/api/missions/board/${s.campaignId}`)).body.under_way };
   }
 
   it('success pays what the danger sets, once', async () => {
     const s = await withMission();
-    expect(await s.active()).toEqual([{ id: s.m.id, name: s.m.name, type: 'sabotage', fixer: s.m.fixer, danger: 'dangerous', pay: 1430 }]);
+    expect(await s.active()).toEqual([expect.objectContaining({ id: s.m.id, name: s.m.name, type: 'sabotage', fixer: s.m.fixer, danger: 'dangerous', pay: 1430 })]);
     const res = await s.complete({ outcome: 'success' });
     expect([res.status, res.body.paid, res.body.mission.status]).toEqual([200, 1430, 'completed']);
     expect([(await s.complete({ outcome: 'success' })).status, s.money(), await s.active()]).toEqual([404, 1530, []]);
@@ -138,7 +138,7 @@ describe('mission pay', () => {
     expect((await old.complete({ outcome: 'success', pay: 250 })).body.paid).toBe(250);
   });
 
-  it('the GM reads the jobs under way without what they hide, and the settled ones with what they paid', async () => {
+  it('the GM reads the jobs under way with what each still hides marked, and the settled ones with what they paid', async () => {
     const s = await withMission({ name: '[EXAMPLE] Bits &amp; &quot;Bobs&quot;' });
     const seen = async () => {
       const session = (await request(app).post('/api/sessions/start').send({ campaign_id: s.campaignId })).body.id as string;
@@ -152,7 +152,7 @@ describe('mission pay', () => {
       return [world.jobs, world.jobs_ended];
     };
     const name = '[EXAMPLE] Bits & "Bobs"';
-    expect(await seen()).toEqual([[{ name, type: 'sabotage', fixer: '[EXAMPLE] Tam', danger: 'dangerous', pay: 1430 }], undefined]);
+    expect(await seen()).toEqual([[{ id: s.m.id, name, type: 'sabotage', fixer: '[EXAMPLE] Tam', danger: 'dangerous', pay: 1430, objectives: [{ n: 1, text: 'hidden thing', status: 'pending', known: true }] }], undefined]);
     await s.complete({ outcome: 'partial' });
     expect(await seen()).toEqual([undefined, [{ name, success: false, paid: 0 }]]);
   });
@@ -184,8 +184,9 @@ describe('mission pay', () => {
     expect((await generate('lethal')).status).toBe(400);
     load(SYN_ECONOMY.filter((r) => r.kind !== 'job-pay'));
     try {
+      const asked = vi.spyOn(llmClient, 'complete');
       const res = await generate('easy');
-      expect([res.status, res.body.error]).toEqual([409, JOB_ERRORS.NO_PAY]);
+      expect([res.status, res.body.error, asked.mock.calls.length]).toEqual([409, JOB_ERRORS.NO_PAY, 0]);
     } finally { load(SYN_ECONOMY); }
   });
 });

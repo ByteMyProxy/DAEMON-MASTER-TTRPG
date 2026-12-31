@@ -1,8 +1,7 @@
 // #622: job pay and the weekly hustle, on invented [EXAMPLE] rows.
 import { describe, it, expect } from 'vitest';
-import { JOB_ERRORS, hustleFor, hustleResult, isDanger, jobPay, jobView } from './jobs.js';
+import { JOB_ERRORS, hustleFor, hustleResult, isDanger, jobPay } from './jobs.js';
 import { SYN_ECONOMY, SYN_HUSTLE_SOLO } from '../data/__fixtures__/syntheticCatalog.js';
-import type { Mission } from '../types/mission.js';
 
 describe('jobPay', () => {
   it('is the row of that danger, and nothing without it', () => {
@@ -25,9 +24,4 @@ describe('hustleFor', () => {
   ])('%s: a fixed text, never an invented amount', (_what, who, text) => {
     expect(hustleFor(who, SYN_ECONOMY)).toBe(text);
   });
-});
-
-it('jobView shows nothing the mission still hides', () => {
-  const mission = { id: 'm', name: 'n', type: 'sabotage', fixer: 'f', danger: 'easy', pay: 5, objectives: [{ description: 'secret' }], npcs: [{ hidden_info: ['x'] }], complications: [] } as unknown as Mission;
-  expect(jobView(mission)).toEqual({ id: 'm', name: 'n', type: 'sabotage', fixer: 'f', danger: 'easy', pay: 5 });
 });

@@ -54,6 +54,8 @@ export const BEAT_CHART_ERRORS = {
   IDEA: `What the session is about has at most ${IDEA_MAX} characters`,
   ENDED: 'This session has ended',
   CHANGED: 'The Beat Chart was changed meanwhile, so the new one was not saved',
+  EXISTS: 'This session already has a Beat Chart',
+  ONLY_IF_NONE: 'only_if_none can only be true',
   GM_STEP: 'The GM moves a Beat Chart one beat forward at a time',
 } as const;
 

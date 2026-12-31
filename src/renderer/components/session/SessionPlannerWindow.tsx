@@ -14,10 +14,11 @@ const LENGTHS = Array.from({ length: (SESSION_HOURS.max - SESSION_HOURS.min) * 2
 
 /** Asks the model for a chart. `replaces`: there is one already, which goes. */
 function GenerateForm({ replaces, onDone }: { replaces: boolean; onDone?: () => void }) {
-  const { sessionId, generating, working, generate } = useBeatChartStore();
+  const { sessionId, generating, planning, working, generate } = useBeatChartStore();
   const [hours, setHours] = useState('4');
   const [idea, setIdea] = useState('');
   const busy = sessionId !== null && generating.has(sessionId);
+  const writing = busy || (sessionId !== null && planning.has(sessionId)); // #24: a job was taken
 
   return (
     <div className="space-y-3 border border-border p-3">
@@ -44,8 +45,8 @@ function GenerateForm({ replaces, onDone }: { replaces: boolean; onDone?: () => 
       {replaces && <p className="text-xs text-warning">The new chart takes the place of the one you have.</p>}
       <div className="flex justify-end gap-2">
         {onDone && <Button size="sm" variant="ghost" disabled={busy} onClick={onDone}>Cancel</Button>}
-        <Button size="sm" disabled={busy || working} onClick={() => { void generate(Number(hours), idea).then((done) => { if (done) onDone?.(); }); }}>
-          {busy ? 'Writing the chart...' : replaces ? 'Replace the chart' : 'Generate'}
+        <Button size="sm" disabled={writing || working} onClick={() => { void generate(Number(hours), idea).then((done) => { if (done) onDone?.(); }); }}>
+          {writing ? 'Writing the chart...' : replaces ? 'Replace the chart' : 'Generate'}
         </Button>
       </div>
     </div>

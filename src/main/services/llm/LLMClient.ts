@@ -155,6 +155,19 @@ export function firstJsonValue(text: string): string | null {
   return null;
 }
 
+/**
+ * What stands in the first ```json ... ``` or ``` ... ``` fence, else the text itself. By position: a regex with spaces on
+ * both sides of the content backtracks for minutes on a fence that is never closed (CWE-1333).
+ */
+export function withoutMarkdownFence(text: string): string {
+  const FENCE = '```';
+  const open = text.indexOf(FENCE);
+  const end = open < 0 ? -1 : text.indexOf(FENCE, open + FENCE.length);
+  if (end < 0) return text;
+  const body = text.slice(open + FENCE.length, end);
+  return (body.startsWith('json') ? body.slice('json'.length) : body).trim();
+}
+
 const PROMPT_NOT_READ_ERROR = 'CLI did not read the whole prompt';
 
 /**
@@ -589,13 +602,7 @@ export class LLMClient {
   }
 
   parseJSON(text: string): unknown {
-    // Strip markdown fences: ```json ... ``` or ``` ... ```
-    // Anchors and strict newlines omitted so trailing text/newlines don't break the match.
-    let cleaned = text.trim();
-    const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-    if (fenceMatch) {
-      cleaned = fenceMatch[1].trim();
-    }
+    const cleaned = withoutMarkdownFence(text.trim());
     try {
       return JSON.parse(cleaned);
     } catch (err) {

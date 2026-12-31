@@ -1,6 +1,7 @@
 import type { Components } from 'react-markdown';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useNpcStore } from '@/state/npcStore';
+import { getMissionCandidates } from '@/lib/entityTokenizer';
 import { useWorldStore } from '@/state/worldStore';
 import { COMPONENT_REGISTRY } from '@/components/layout/componentRegistry';
 import type { ComponentKey } from '@/components/layout/componentRegistry';
@@ -43,6 +44,10 @@ function EntityAnchor({ href, children }: { href?: string; children?: React.Reac
       const entry = useWorldStore.getState().entities.find((e) => e.name === name);
       if (entry) props.entityId = entry.id;
       else props.npcName = name;
+    }
+    if (rawKey === 'missions' && slash !== -1) {
+      const name = decodeLinkPath(rest.slice(slash + 1));
+      Object.assign(props, getMissionCandidates().find((c) => c.name === name)?.props);
     }
     return (
       <button

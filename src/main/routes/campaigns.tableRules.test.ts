@@ -1,6 +1,7 @@
 // #643: the campaign's tone and the player's lines and veils reach every prompt that writes story text. Invented [EXAMPLE] data only.
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import request from 'supertest';
+import { MISSION_ERRORS } from '../../shared/rules/missions.js';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { app, db, gameDataService, llmClient, missionService, netrunningService, ragSearch, sessionManager } from '../server.js';
@@ -82,12 +83,12 @@ describe('every other prompt that writes story text', () => {
     return systems;
   };
 
-  it('a mission, its beat chart and the second question for the chart', async () => {
+  it('a mission', async () => {
     const id = await campaign(LIMITS);
     vi.spyOn(ragSearch, 'getGMContext').mockResolvedValue('');
     const systems = listen();
-    await missionService.generateMission(id, 'datasteal', 'typical', undefined, randomUUID());
-    expect(systems).toHaveLength(3);
+    await expect(missionService.generateMission(id, 'datasteal', 'typical')).rejects.toThrow(MISSION_ERRORS.WRITE);
+    expect(systems).toHaveLength(1);
     for (const system of systems) expect(system).toContain(tableRules(db, id));
   });
 

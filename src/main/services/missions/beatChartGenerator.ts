@@ -8,6 +8,7 @@ import type { RAGSearchService } from '../rag/RAGSearchService.js';
 import type { BeatChart, BeatEntry } from '../../../shared/types/session.js';
 import type { Mission } from '../../../shared/types/mission.js';
 import { plainText } from '../../../shared/rules/jobs.js';
+import { isKnown } from '../../../shared/rules/missions.js';
 import { BEAT_CHART_ERRORS, BEAT_TYPES, CLIMAX_KINDS, RESOLUTION_KINDS, beatsFor, validateBeatChart } from '../../../shared/rules/beatChart.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { asObject, ownValue } from '../../../shared/utils/rawObject.js';
@@ -110,12 +111,15 @@ function storeGeneratedChart(
     .run(JSON.stringify(chart), sessionId, campaignId, before).changes === 1;
 }
 
-/** Asks for a chart and stores it for the session. Null when the session has ended or its chart was changed while the model wrote. */
+/**
+ * Asks for a chart and stores it for the session. Null when the session has ended or its chart was changed while the model
+ * wrote; with `onlyIfNone`, when it has any chart by then.
+ */
 export async function generateSessionChart(
   deps: BeatChartDeps,
-  { campaignId, sessionId, hours, story }: { campaignId: string; sessionId: string; hours: number; story: string }
+  { campaignId, sessionId, hours, story, onlyIfNone = false }: { campaignId: string; sessionId: string; hours: number; story: string; onlyIfNone?: boolean }
 ): Promise<BeatChart | null> {
-  const before = storedText(deps.db, sessionId);
+  const before = onlyIfNone ? null : storedText(deps.db, sessionId);
   const chart = await generateBeatChart(deps, campaignId, hours, story);
   return storeGeneratedChart(deps.db, { campaignId, sessionId, before, chart }) ? chart : null;
 }
@@ -125,22 +129,25 @@ const STORY_MAX = { missions: 3, objectives: 5, text: 300, name: 100 } as const;
 
 /**
  * What a session is about when no mission is being written for it (#632): the player's idea, the missions under way and who
- * is played. The player reads the chart, so an objective that is not revealed yet stays out.
+ * is played. The player reads the chart, so an objective that is not known yet stays out. Of several missions (oldest first, as
+ * stored) the newest are told, `first` (the one just taken) before them.
  */
-export function sessionStory({ idea, missions, character }: {
+export function sessionStory({ idea, missions, character, first }: {
   idea: string;
-  missions: readonly Pick<Mission, 'name' | 'type' | 'objectives'>[];
+  missions: readonly Pick<Mission, 'id' | 'name' | 'type' | 'objectives'>[];
   character: { name?: unknown; role?: unknown } | null;
+  first?: string;
 }): string {
   const line = (value: unknown, max: number) => String(cleanText(typeof value === 'string' ? value : '', max));
-  // The texts of a mission are stored HTML-encoded
+  // Older missions are stored HTML-encoded
   const decoded = (value: unknown, max: number) => line(typeof value === 'string' ? plainText(value) : '', max);
   const lines: string[] = [];
   if (idea.trim()) lines.push(`What the player wants of this session: ${line(idea, idea.length)}`);
   const [name, role] = [line(character?.name, STORY_MAX.name), line(character?.role, STORY_MAX.name)];
   if (name) lines.push(`The player's character: ${name}${role ? ` (${role})` : ''}`);
-  for (const mission of missions.slice(0, STORY_MAX.missions)) {
-    const known = (mission.objectives ?? []).filter((o) => o.revealed === true).slice(0, STORY_MAX.objectives).map((o) => decoded(o.description, STORY_MAX.text));
+  const newest = [...missions].reverse().sort((a, b) => Number(b.id === first) - Number(a.id === first));
+  for (const mission of newest.slice(0, STORY_MAX.missions)) {
+    const known = mission.objectives.filter((_, i) => isKnown(mission, i)).slice(0, STORY_MAX.objectives).map((o) => decoded(o.description, STORY_MAX.text));
     lines.push(`Mission under way: ${decoded(mission.name, STORY_MAX.name)} (${line(mission.type, STORY_MAX.name)})${known.length > 0 ? `. Objectives: ${known.join('; ')}` : ''}`);
   }
   return lines.length > 0 ? lines.join('\n') : 'Nothing is planned yet: start something new.';

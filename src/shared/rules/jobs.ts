@@ -4,7 +4,6 @@
  * they do not say is refused with a fixed text (#252).
  */
 import type { EconomyRow, HustleResult, HustleRow } from '../types/gamedata.js';
-import type { Mission, MissionState } from '../types/mission.js';
 import { DANGER_TIERS, type DangerTier } from '../types/gamedata.js';
 
 export const HUSTLE_HOURS = 7 * 24;
@@ -31,21 +30,6 @@ export const isDanger = (v: unknown): v is DangerTier => DANGER_TIERS.some((t) =
 export function jobPay(rows: readonly EconomyRow[], danger: DangerTier): number | undefined {
   for (const r of rows) if (r.kind === 'job-pay' && r.danger === danger) return r.pay;
   return undefined;
-}
-
-/** What the GM and the player see of a job under way: nothing of what the mission still hides. */
-export type JobView = Pick<Mission, 'id' | 'name' | 'type' | 'fixer' | 'danger' | 'pay'>;
-export const jobView = ({ id, name, type, fixer, danger, pay }: Mission): JobView => ({ id, name, type, fixer, ...(danger ? { danger } : {}), ...(pay !== undefined ? { pay } : {}) });
-
-/** How many finished jobs the GM is told about, so that none is paid again (invented). */
-const ENDED_FOR_GM = 10;
-export interface JobsForGM { jobs: Omit<JobView, 'id'>[]; ended: { name: string; success: boolean; paid: number }[] }
-/** The jobs under way and the newest ones the app has settled, as the GM reads them. */
-export function jobsForGM({ active_missions, completed }: MissionState): JobsForGM {
-  return {
-    jobs: active_missions.map(jobView).map(({ id: _id, name, fixer, ...job }) => ({ ...job, name: plainText(name), fixer: plainText(fixer) })),
-    ended: completed.flatMap((m) => (m.paid === undefined ? [] : [{ name: plainText(m.name), success: m.status === 'completed', paid: m.paid }])).slice(-ENDED_FOR_GM),
-  };
 }
 
 export interface Hustler { role?: unknown; role_ability_rank?: unknown }

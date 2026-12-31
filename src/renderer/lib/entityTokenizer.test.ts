@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore'
 import { useCombatStore } from '@/state/combatStore'
-import { escapeRegex, getEntityCandidates, getWorldCandidates, tokenizeEntities, tokenizeWithWorld } from './entityTokenizer'
+import { escapeRegex, getEntityCandidates, getMissionCandidates, getWorldCandidates, tokenizeEntities, tokenizeWithWorld } from './entityTokenizer'
+import { useMissionStore } from '@/state/missionStore'
 import { useWorldStore } from '@/state/worldStore'
 import type { EntityCandidate } from './entityTokenizer'
 
@@ -220,5 +221,24 @@ describe('tokenizeWithWorld', () => {
   it('the command palette does not list them', () => {
     links('', ['Rogue'])
     expect(getEntityCandidates().map((c) => c.name)).not.toContain('Rogue')
+  })
+})
+
+// #24: the jobs under way and their people
+describe('getMissionCandidates', () => {
+  const job = (id: string, name: string, ...people: string[]) => ({ id, name, people: people.map((n) => ({ name: n })) })
+  beforeEach(() => {
+    useWorldStore.setState({ entities: [{ id: 'e', name: 'Ada Example', type: 'npc' }] })
+    useMissionStore.setState({ board: { open: [job('g', 'The Gig')], under_way: [job('new', 'Night Run', 'Ada', 'Bo'), job('old', 'Crates', 'Ada')], ended: [] } as never })
+  })
+  const links = (text: string) => tokenizeWithWorld(text, [makeCandidate('Mara', 'character')], [...getMissionCandidates(), ...getWorldCandidates()])
+    .flatMap((t) => (typeof t === 'string' ? [] : [[t.componentKey, t.matchedText, t.props.missionId]]))
+
+  it('link to their job, the newest one first; open gigs and names of two letters do not', () => {
+    expect(links('Mara and Ada talk about Night Run and Crates; Bo and The Gig wait.')).toEqual([['character', 'Mara', undefined], ['missions', 'Ada', 'new'], ['missions', 'Night Run', 'new'], ['missions', 'Crates', 'old']])
+  })
+  it('only with the same capitals, and not in the command palette', () => {
+    expect(links('the crates are full')).toEqual([])
+    expect(getEntityCandidates().map((c) => c.name)).not.toContain('Night Run')
   })
 })

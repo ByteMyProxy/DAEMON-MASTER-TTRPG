@@ -90,16 +90,20 @@ router.patch('/:sessionId/beat-chart', async (req: Request, res: Response, next:
   } catch (error) { next(error); }
 });
 
-// POST /:sessionId/beat-chart/generate — the model writes a chart for the running session, with or without a mission (#632)
+// POST /:sessionId/beat-chart/generate — the model writes a chart for the running session, with or without a mission (#632).
+// `only_if_none`: never in place of a chart that is there; `mission_id`: the job under way the session is about (#24).
 router.post('/:sessionId/beat-chart/generate', async (req: Request, res: Response, next: NextFunction) => {
   try {
     // The campaign is the session's own, whatever the request says
-    const { campaign_id: campaignId, ended_at } = sessionOf(req);
+    const { campaign_id: campaignId, ended_at, beat_chart: stored } = sessionOf(req);
     const { sessionId } = req.params;
-    const { hours = 4, idea = '' } = req.body as Record<string, unknown>;
+    const { hours = 4, idea = '', only_if_none, mission_id } = req.body as Record<string, unknown>;
     if (!isSessionLength(hours)) throw new ValidationError(BEAT_CHART_ERRORS.HOURS);
     if (typeof idea !== 'string' || idea.length > IDEA_MAX) throw new ValidationError(BEAT_CHART_ERRORS.IDEA);
+    if (only_if_none !== undefined && only_if_none !== true) throw new ValidationError(BEAT_CHART_ERRORS.ONLY_IF_NONE);
+    if (mission_id !== undefined && !isValidUUID(mission_id)) throw new ValidationError('Invalid mission_id format');
     if (ended_at !== null) throw new ConflictError(BEAT_CHART_ERRORS.ENDED);
+    if (only_if_none && stored !== null) throw new ConflictError(BEAT_CHART_ERRORS.EXISTS);
 
     const svc = (req as ServiceRequest).services;
     const [missions, character] = await Promise.all([
@@ -110,13 +114,13 @@ router.post('/:sessionId/beat-chart/generate', async (req: Request, res: Respons
     try {
       chart = await generateSessionChart(
         { db: svc.db, llm: svc.llmClient, rag: svc.ragSearch },
-        { campaignId, sessionId, hours, story: sessionStory({ idea, missions, character }) }
+        { campaignId, sessionId, hours, onlyIfNone: only_if_none === true, story: sessionStory({ idea, missions, character, first: mission_id as string | undefined }) }
       );
     } catch {
       console.warn('[beat-chart] generation failed'); // never what the model or the CLI said
       throw new ServiceUnavailableError(BEAT_CHART_ERRORS.GENERATE);
     }
-    if (!chart) throw new ConflictError(sessionOf(req).ended_at !== null ? BEAT_CHART_ERRORS.ENDED : BEAT_CHART_ERRORS.CHANGED);
+    if (!chart) throw new ConflictError(sessionOf(req).ended_at !== null ? BEAT_CHART_ERRORS.ENDED : only_if_none ? BEAT_CHART_ERRORS.EXISTS : BEAT_CHART_ERRORS.CHANGED);
     res.status(201).json(chart);
   } catch (error) { next(error); }
 });

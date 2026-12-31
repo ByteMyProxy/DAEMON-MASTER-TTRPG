@@ -1,6 +1,6 @@
 // #632: the BEAT_ADVANCE fence of the GM, and that reading fences takes linear time.
 import { describe, expect, it } from 'vitest';
-import { mechanicsDispatcher, parseAllNpcUpdateFences, parseAllSessionBeatFences, parseBeatAdvanceFence, stripBeatAdvanceFences, stripNpcUpdateFence, stripSessionBeatFences } from './mechanicsDispatcher';
+import { mechanicsDispatcher, parseAllNpcUpdateFences, parseAllSessionBeatFences, parseBeatAdvanceFence, parseMissionFences, stripMissionFences, stripBeatAdvanceFences, stripNpcUpdateFence, stripSessionBeatFences } from './mechanicsDispatcher';
 
 const fence = (json: string) => `<!--BEAT_ADVANCE\n${json}\nBEAT_ADVANCE-->`;
 
@@ -18,14 +18,14 @@ describe('BEAT_ADVANCE', () => {
 });
 
 describe('the fences of a message', () => {
-  const openings = ['MECHANICS', 'NPC_UPDATE', 'SESSION_BEAT', 'BEAT_ADVANCE'].map((name) => `<!--${name}`);
+  const openings = ['MECHANICS', 'NPC_UPDATE', 'SESSION_BEAT', 'BEAT_ADVANCE', 'MISSION'].map((name) => `<!--${name}`);
   it('an opening without a close costs no time, however much space or however many openings follow (CWE-1333)', () => {
     const texts = openings.flatMap((open) => [`${open}${' '.repeat(50_000)}x`, `${open} `.repeat(20_000)]);
     const before = performance.now();
     for (const text of texts) {
-      expect([mechanicsDispatcher.parseFence(text), parseBeatAdvanceFence(text)]).toEqual([null, null]);
+      expect([mechanicsDispatcher.parseFence(text), parseBeatAdvanceFence(text), parseMissionFences(text)]).toEqual([null, null, []]);
       expect([parseAllNpcUpdateFences(text), parseAllSessionBeatFences(text)]).toEqual([[], []]);
-      expect(stripBeatAdvanceFences(stripSessionBeatFences(stripNpcUpdateFence(mechanicsDispatcher.stripFence(text))))).toBe(text.trim());
+      expect(stripMissionFences(stripBeatAdvanceFences(stripSessionBeatFences(stripNpcUpdateFence(mechanicsDispatcher.stripFence(text)))))).toBe(text.trim());
     }
     expect(performance.now() - before).toBeLessThan(2000);
   });
