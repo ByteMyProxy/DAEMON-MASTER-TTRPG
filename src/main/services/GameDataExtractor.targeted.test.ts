@@ -1124,7 +1124,7 @@ describe('targeted re-extract (real fs)', () => {
     expect(llm.complete).not.toHaveBeenCalled();
   });
 
-  it('missing existing file (ENOENT) proceeds and writes all 11 categories', async () => {
+  it('missing existing file (ENOENT) proceeds and writes all categories', async () => {
     const llm = createRoutedLlm(cat => (cat === 'skills'
       ? [{ name: 'Brawling', stat: 'DEX', category: 'fighting', description: 'Hit things.' }]
       : []));

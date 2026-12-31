@@ -15,7 +15,7 @@ import { COMBATANT_LIMITS } from './combatants.js';
 import { DYING_ERRORS } from './dying.js';
 import type { GroupSpec } from './encounterGroup.js';
 import { completeTables, groupText, rangeText, readyGroups, sizeText, type EncounterCatalog } from './encounters.js';
-import { fitsPrompt, promptBytes } from './statBlocks.js';
+import { fitsPrompt, promptBytes } from '../utils/promptBytes.js';
 
 export const ENCOUNTER_ROLL_ERRORS = Object.freeze({
   NO_TABLE: 'This encounter table is not in the catalog: import the Core Rulebook first',

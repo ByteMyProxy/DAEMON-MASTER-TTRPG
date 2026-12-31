@@ -238,7 +238,7 @@ describe('catalog key helpers', () => {
     expect(precedenceKey('skills', 'Brawling')).toBeUndefined();
   });
 
-  it('CATEGORY_ERROR lists all 11 categories', () => {
+  it('CATEGORY_ERROR lists all categories', () => {
     expect(CATEGORY_ERROR).toBe(`category must be one of: ${CATALOG_CATEGORIES.join(', ')}`);
   });
 });

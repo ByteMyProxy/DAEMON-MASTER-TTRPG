@@ -59,6 +59,13 @@ const type = (id: string, text: string) => act(async () => {
 });
 
 describe('the chart', () => {
+  it('is not shown for a session of another campaign', async () => {
+    useSessionStore.setState({ currentSession: { id: 's1', campaign_id: 'b' } as Session, error: null });
+    await act(async () => { root.render(createElement(SessionPlannerWindow)); });
+    expect(host.textContent).toContain('No session is running.');
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
   it('shows every beat with its type, kind and summary, the current one and the ones that are done', async () => {
     await show(chartAt(1));
     expect(rows()).toHaveLength(4);

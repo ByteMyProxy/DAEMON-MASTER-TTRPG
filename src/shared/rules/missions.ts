@@ -8,11 +8,12 @@
  */
 import type { Mission, MissionNPC, MissionObjective, MissionState } from '../types/mission.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
+import { promptBytes } from '../utils/promptBytes.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { isValidUUID } from '../utils/uuid.js';
 import { plainText } from './jobs.js';
 
-export const MISSION_LIMITS = { open: 12, underWay: 10, name: 120, text: 300, objectives: 6, npcs: 5, facts: 3, complications: 4, rewards: 4, amount: 10 } as const;
+export const MISSION_LIMITS = { open: 12, underWay: 10, name: 120, text: 300, objectives: 6, npcs: 5, facts: 3, complications: 4, rewards: 4, amount: 10, idea: 1000 } as const;
 /** What `revealed_info` holds, as in the world-state schema. */
 const TOLD_MAX = 100;
 const ENDED_ON_BOARD = 50;
@@ -190,14 +191,12 @@ export interface JobForGM extends Pick<Mission, 'id' | 'name' | 'type' | 'fixer'
 }
 export interface JobsForGM { jobs: JobForGM[]; ended: { name: string; success: boolean; paid: number }[] }
 
-/** As the prompt has it: JSON with angle brackets escaped (`withoutTags`, ChatService). */
-const bytesOf = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value).replace(/[<>]/g, '\\u003c')).length;
 function shorten(raw: string, chars: number, bytes?: number): string {
   const short = capCodePoints(plainText(raw), chars);
   if (bytes === undefined) return short;
   let [out, used] = ['', 0];
   for (const c of short) {
-    used += bytesOf(c) - 2;
+    used += promptBytes(c) - 2;
     if (used > bytes) break;
     out += c;
   }
@@ -220,7 +219,7 @@ export function jobsForGM({ active_missions: all, completed }: MissionState, ope
   }));
 
   let left: number = GM_BYTES.details;
-  const fits = <T>(list: T[]): T[] => list.filter((entry) => { const size = bytesOf(entry) + 1; if (size > left) return false; left -= size; return true; });
+  const fits = <T>(list: T[]): T[] => list.filter((entry) => { const size = promptBytes(entry) + 1; if (size > left) return false; left -= size; return true; });
   const detail = (raw: string) => shorten(raw, GM_TEXT.detail);
   const order = active_missions.map((_, i) => i).reverse().sort((a, b) => Number(active_missions[b].id === openJobId) - Number(active_missions[a].id === openJobId));
   for (const i of order) {
@@ -236,7 +235,7 @@ export function jobsForGM({ active_missions: all, completed }: MissionState, ope
   }
   return {
     jobs,
-    ended: completed.flatMap((m) => (m.paid === undefined ? [] : [{ name: plainText(m.name), success: m.status === 'completed', paid: m.paid }])).slice(-ENDED_FOR_GM),
+    ended: completed.flatMap((m) => (m.paid === undefined ? [] : [{ name: shorten(m.name, MISSION_LIMITS.name), success: m.status === 'completed', paid: m.paid }])).slice(-ENDED_FOR_GM),
   };
 }
 
@@ -245,5 +244,8 @@ export function readingForGM({ available_gigs }: MissionState, id: string | unde
   const gig = available_gigs.find((m) => m.id === id);
   if (!gig) return null;
   const { name, type, status, fixer, danger, pay, objectives } = missionView(gig);
-  return { reading: { name, type, status, fixer, danger, pay, objectives: objectives.map((o) => o.text) } };
+  return { reading: {
+    name: capCodePoints(name, MISSION_LIMITS.name), type, status, fixer: capCodePoints(fixer, MISSION_LIMITS.name), danger, pay,
+    objectives: objectives.map((o) => capCodePoints(o.text, GM_TEXT.objective)),
+  } };
 }

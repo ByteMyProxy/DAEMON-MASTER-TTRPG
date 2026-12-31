@@ -5,11 +5,11 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { useMissionStore } from '@/state/missionStore';
 import { getEconomy } from '@shared/data/GameDataLoader';
 import { DANGER_LABELS, jobPay } from '@shared/rules/jobs';
+import { MISSION_LIMITS } from '@shared/rules/missions';
 import { DANGER_TIERS, type DangerTier } from '@shared/types/gamedata';
 import type { MissionType } from '@shared/types/mission';
 import { TYPE_LABELS, eb } from './missionLabels';
 
-const IDEA_MAX = 1000;
 
 /** #24: asks a Fixer (the model) for a gig. What it pays goes by its danger alone (#622). */
 export function GigForm() {
@@ -46,7 +46,7 @@ export function GigForm() {
           id="gig-idea"
           className="mt-1 w-full border border-border bg-surface px-3 py-2 text-sm text-text"
           rows={2}
-          maxLength={IDEA_MAX}
+          maxLength={MISSION_LIMITS.idea}
           value={idea}
           disabled={writing !== null}
           onChange={(e) => setIdea(e.target.value)}

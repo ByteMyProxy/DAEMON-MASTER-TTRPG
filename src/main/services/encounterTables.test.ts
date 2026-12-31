@@ -71,6 +71,7 @@ describe('entries and their ranges', () => {
     expect(read('(1-5) [EXAMPLE] Fog : Only fog.')[0]).not.toHaveProperty('groups');
     expect(read('(5-1) [EXAMPLE] A : x.', '(0-5) [EXAMPLE] B : x.', '(1-101) [EXAMPLE] C : x.', '(1-5) constructor : x.', '(1-5) no colon', `(1-5) [EXAMPLE] D : ${'word '.repeat(390)}`, ...Array.from({ length: 3 }, () => 'word '.repeat(300)))).toEqual([]);
     expect(read(`(1-5) ${'T'.repeat(110)} : x. (Use Rowdies.)`)).toMatchObject([{ title: 'T'.repeat(100), groups: [{ block: 'Rowdies' }] }]); // a long title is cut, not the entry
+    expect(read(`(1-5) ${'T'.repeat(99)}\u{1F600}x : x. (Use Rowdies.)`)[0].title).toBe('T'.repeat(99)); // never through the middle of a character
     expect(parseEncounterTables('# [EXAMPLE] Nothing\n\n(1-5) [EXAMPLE] A : x. (Use Rowdies.)')).toEqual([]);
   });
 

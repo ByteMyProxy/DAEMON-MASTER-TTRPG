@@ -278,3 +278,36 @@ describe('a street encounter (#638)', () => {
     for (const d of [switched, restored, foreign]) expect(d.encounter).not.toHaveBeenCalled();
   });
 });
+
+// Final review of #642: the rating of the place decides whether the Corporate police come to a fight, and a hazard or a Defense can begin one.
+describe('a place in the same message as something that can begin a fight', () => {
+  const move = { field: 'location.current', value: '[EXAMPLE] Tower', threat_rating: 'Corporate' };
+  const block = fence('MECHANICS', { state_mutations: [{ field: 'hazard.fire.strong', value: 'V' }, move] });
+  const slow = (done: string[], name: string, out: unknown, then = () => {}) => vi.fn(() => new Promise<never>((r) => { setTimeout(() => { done.push(name); then(); r(out as never); }, 5); }));
+  const spy = (done: string[], name: string) => vi.fn(async () => { done.push(name); return [] as never; });
+
+  it('is reached before the hazard and the netrunning actions are sent', async () => {
+    const done: string[] = [];
+    const d = deps({ movePlace: slow(done, 'place', []), changeHazards: spy(done, 'hazard'), netrunAction: spy(done, 'netrun') });
+    await dispatchCommittedMessage(message('p1', `${block}\n${netrun(2)}`), d);
+    expect(done[0]).toBe('place');
+    expect([...done].sort()).toEqual(['hazard', 'netrun', 'netrun', 'place']);
+  });
+  it('holds them back for nothing when it cannot be reached', async () => {
+    const d = deps({ movePlace: vi.fn().mockRejectedValue(new Error('x')) });
+    await dispatchCommittedMessage(message('p2', `${block}\n${netrun(1)}`), d);
+    expect(d.changeHazards).toHaveBeenCalledTimes(1);
+    expect(d.netrunAction).toHaveBeenCalledTimes(1);
+  });
+  it('sends neither once the campaign has changed or a snapshot was restored meanwhile', async () => {
+    let active: string = CAMPAIGN;
+    const switched = deps({ currentCampaignId: () => active, movePlace: slow([], '', [], () => { active = OTHER; }) });
+    const restored = deps({ movePlace: slow([], '', [], () => useRestoreRevisionStore.getState().bump()) });
+    await dispatchCommittedMessage(message('p3', `${block}\n${netrun(1)}`), switched);
+    await dispatchCommittedMessage(message('p4', `${block}\n${netrun(1)}`), restored);
+    for (const d of [switched, restored]) {
+      expect(d.changeHazards).not.toHaveBeenCalled();
+      expect(d.netrunAction).not.toHaveBeenCalled();
+    }
+  });
+});

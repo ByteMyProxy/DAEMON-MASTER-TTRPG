@@ -2805,7 +2805,8 @@ export class GameDataExtractor {
       const recordOutcome = (cat: ValidCategory, r: CategoryResult): void => {
         const failed = failedResult(r);
         ownOutcome.set(cat, {
-          // #634: pages that could not be read this time never cost the rows of an earlier run, in no kind of run.
+          // #634: pages that could not be read this time never cost the rows of an earlier run. A full run has no snapshot: it starts from
+          // nothing, since the earlier rows can be of another edition, and the next starts read the pages again.
           keep: (isUnread(r) || (!!options?.keepSnapshotOnFailure && (failed || r.items.length === 0))) && (snapshot?.items[cat]?.length ?? 0) > 0,
           failed,
         });

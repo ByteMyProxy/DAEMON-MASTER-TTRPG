@@ -127,7 +127,8 @@ function Planner({ sessionId }: { sessionId: string }) {
 /** #632: the Beat Chart of the running session (Core PDF p.396-408). */
 export function SessionPlannerWindow() {
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
-  const { currentSession, error, fetchActiveSession } = useSessionStore();
+  const { currentSession: running, error, fetchActiveSession } = useSessionStore();
+  const currentSession = running?.campaign_id === campaignId ? running : null;
   const [starting, setStarting] = useState(false);
   const [asked, setAsked] = useState(false);
 
