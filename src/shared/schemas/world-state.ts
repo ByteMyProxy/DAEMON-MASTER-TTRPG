@@ -3,6 +3,8 @@ import { MAX_TIMED_PENALTIES, TIMED_STATS } from '../combat/timedPenalties.js';
 import { COMPLETED_MISSIONS_MAX } from '../types/mission.js';
 import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
+import { ENCOUNTER_ID, STREET_LIMITS } from '../combat/encounterRoll.js';
+import { THREAT_RATINGS } from '../rules/places.js';
 import { HOSPITAL_LIMITS } from '../rules/services.js';
 import { MARKET_ENTRY_ITEMS_MAX, MARKET_GOODS, MARKET_OFFER_LIMITS } from '../rules/nightMarket.js';
 import { BARTER_LIMITS, DECISIONS } from '../rules/barter.js';
@@ -11,7 +13,7 @@ import { ECONOMY_LIMITS } from '../data/catalogGuards.js';
 import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
 import { REPUTATION_DEED_MAX, REPUTATION_MAX } from '../rules/reputation.js';
 import { THERAPY_BY } from '../rules/therapy.js';
-import { DANGER_TIERS, SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
+import { DANGER_TIERS, ENCOUNTER_TABLES, SCULPT_TYPES, THERAPY_KINDS } from '../types/gamedata.js';
 import { TOLD_MAX, TOLD_TEXT_MAX } from '../utils/toldOnce.js';
 import { SPEEDWARE_LIMITS } from '../data/speedware.js';
 import { DEMON_STAT_LIMITS } from '../data/catalogGuards.js';
@@ -293,6 +295,50 @@ export const WorldStateSchema = {
       type: 'object' as const,
       required: ['message_id', 'at'] as const,
       properties: { message_id: { type: 'string' as const, maxLength: 40 }, at: { type: 'string' as const, maxLength: 40 } },
+      additionalProperties: false,
+    },
+    street_encounter: { // #638
+      type: 'object' as const,
+      required: ['id', 'at', 'table', 'rolls', 'from', 'to', 'title', 'text', 'row_key'] as const,
+      properties: {
+        id: { type: 'string' as const, pattern: ENCOUNTER_ID },
+        at: { type: 'string' as const, maxLength: STREET_LIMITS.at },
+        table: { type: 'string' as const, enum: [...ENCOUNTER_TABLES] },
+        place: { type: 'string' as const, maxLength: STREET_LIMITS.place },
+        rating: { type: 'string' as const, enum: [...THREAT_RATINGS] },
+        rolls: {
+          type: 'array' as const, minItems: 1, maxItems: STREET_LIMITS.rolls,
+          items: {
+            type: 'object' as const,
+            required: ['tens', 'ones', 'total'] as const,
+            properties: {
+              tens: { type: 'integer' as const, minimum: 0, maximum: 9 }, ones: { type: 'integer' as const, minimum: 0, maximum: 9 },
+              total: { type: 'integer' as const, minimum: 1, maximum: 100 }, skipped: { type: 'boolean' as const, enum: [true] },
+            },
+            additionalProperties: false,
+          },
+        },
+        from: { type: 'integer' as const, minimum: 1, maximum: 100 },
+        to: { type: 'integer' as const, minimum: 1, maximum: 100 },
+        title: { type: 'string' as const, maxLength: STREET_LIMITS.title },
+        text: { type: 'string' as const, maxLength: STREET_LIMITS.text },
+        second: {
+          type: 'array' as const, minItems: 1, maxItems: STREET_LIMITS.second,
+          items: {
+            type: 'object' as const,
+            required: ['d10', 'from', 'text'] as const,
+            properties: {
+              d10: { type: 'integer' as const, minimum: 1, maximum: STREET_LIMITS.die },
+              from: { type: ['integer', 'null'] as const, minimum: 1, maximum: STREET_LIMITS.die },
+              text: { type: ['string', 'null'] as const, maxLength: STREET_LIMITS.outcomeText },
+              skipped: { type: 'boolean' as const, enum: [true] },
+            },
+            additionalProperties: false,
+          },
+        },
+        row_key: { type: 'string' as const, pattern: ENCOUNTER_ID },
+        on_board: { type: 'boolean' as const, enum: [true] },
+      },
       additionalProperties: false,
     },
     hospital: { // #623

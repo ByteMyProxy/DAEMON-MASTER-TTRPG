@@ -30,6 +30,8 @@ import { TurnUndoService } from './services/combat/TurnUndoService.js';
 import { setDiceSource } from '../shared/dice/index.js';
 import { oneOperation, turnDice } from './utils/turnDice.js';
 import { PlaceService } from './services/world/PlaceService.js';
+import { StreetEncounterService } from './services/combat/StreetEncounterService.js';
+import encounterRoutes from './routes/encounters.js';
 import { ReputationService } from './services/reputation/ReputationService.js';
 import { CognitiveRenderingService } from './services/rendering/CognitiveRenderingService.js';
 import { ConsequenceService } from './services/consequences/ConsequenceService.js';
@@ -120,6 +122,7 @@ export interface ServiceRequest extends Request {
     turnUndoService: TurnUndoService;
     reputationService: ReputationService;
     placeService: PlaceService;
+    streetEncounterService: StreetEncounterService;
     renderingService: CognitiveRenderingService;
     consequenceService: ConsequenceService;
     missionService: MissionService;
@@ -376,6 +379,7 @@ const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
 // #472: the routes' CombatService, so Black ICE brain damage and fire share its one player hit writer
 const netrunningService = new NetrunningService(db, campaignManager, llmClient, gameDataService, getDataDir(), combatService, encounterService);
 // #787: the player waits for these answers, so one try and a short timeout; whoever gets none plays the Turn by hand
+const streetEncounterService = new StreetEncounterService(campaignManager, netrunningService, encounterService, gameDataService, chatService); // #638
 const enemyTurnService = new EnemyTurnService(db, combatService, encounterService, gameDataService, chatService, netrunningService, new LLMClient({ maxRetries: 0, cliTimeout: 60_000, rateLimitMaxRequests: 20 }));
 // #789: an undo that a crash cut off is done before anything else reads the campaign
 const turnUndoService = new TurnUndoService(db, getDataDir());
@@ -714,9 +718,9 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 };
 
 // Attach services to request (I-4: properly typed middleware)
-const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, placeService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader });
+const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, placeService, streetEncounterService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader });
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, placeService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, placeService, streetEncounterService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader };
   next();
 });
 
@@ -836,6 +840,8 @@ app.post('/api/campaigns/*/ip/name-skill', writeRateLimit);
 app.get('/api/campaigns/*/ip*', readRateLimit);
 app.post('/api/campaigns/*/beats', writeRateLimit);
 app.get('/api/campaigns/*/beats', readRateLimit);
+app.get('/api/encounters/*', readRateLimit); // #638
+app.post('/api/encounters/*', writeRateLimit);
 
 // Routes
 app.use('/api', oneOperation); // #789
@@ -844,6 +850,7 @@ app.use('/api/sessions', beatChartRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/rag', ragRoutes);
 app.use('/api/game', turnDice('game'), gameRoutes);
+app.use('/api/encounters', turnDice('encounters'), encounterRoutes);
 app.use('/api/rendering', renderingRoutes);
 app.use('/api/consequences', consequenceRoutes);
 app.use('/api/netrunning', turnDice('netrunning'), createNetrunningRouter(netrunningService));
@@ -1013,5 +1020,5 @@ if (!isTestRun) {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, placeService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService, nightMarketService, barterService };
+export { app, db, campaignManager, sessionManager, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, placeService, streetEncounterService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService, nightMarketService, barterService };
 export default app;

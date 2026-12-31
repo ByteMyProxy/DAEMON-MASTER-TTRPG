@@ -20,6 +20,7 @@ import { UnassignCharacterDialog } from '@/components/character/UnassignCharacte
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { nightMarketChanged } from '@/lib/nightMarket';
+import { streetEncounterChanged } from '@/lib/streetEncounterChanges';
 import { CharacterCreatePage } from './CharacterCreatePage';
 import { CoreGate } from '@/components/onboarding/CoreGate';
 
@@ -166,6 +167,7 @@ export function CharacterPage({ defaultTab, campaignId: linkedCampaignId, charac
   const refreshCampaignCharacter = useCallback(async () => {
     if (!selectedCampaignId) return;
     nightMarketChanged(); // a therapy or an operation takes its time (#121)
+    streetEncounterChanged(selectedCampaignId); // #638
     await fetchCharacter(selectedCampaignId);
     if (useCampaignStore.getState().activeCampaign?.id === selectedCampaignId) await useCombatStore.getState().refreshFight(selectedCampaignId);
   }, [selectedCampaignId, fetchCharacter]);

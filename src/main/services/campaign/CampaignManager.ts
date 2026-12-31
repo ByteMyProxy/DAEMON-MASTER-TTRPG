@@ -40,6 +40,7 @@ function dropCharacterState(state: WorldState): void {
   delete state.bodysculpt_done;
   delete state.hospital; // #623
   delete state.night_market; // #121: the old character got in; the message stays used
+  delete state.street_encounter; // #638
   delete state.current_location; // #636: the next character does not stand where this one stood
   if (state.defenses) state.defenses = state.defenses.map(({ countered: _countered, ...d }) => d);
 }

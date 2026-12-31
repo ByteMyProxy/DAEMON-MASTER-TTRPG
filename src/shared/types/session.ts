@@ -1,3 +1,4 @@
+import type { StreetEncounter } from '../combat/encounterRoll.js';
 import type { HospitalVisit, ServiceDone } from '../rules/services.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { MarketDone, NightMarket } from '../rules/nightMarket.js';
@@ -194,6 +195,8 @@ export interface WorldState {
   night_market?: NightMarket;
   /** #121: the message whose Night Market was entered last. */
   night_market_done?: MarketDone;
+  /** #638: the street encounter the character is in; read it through `readStreetEncounter`. */
+  street_encounter?: StreetEncounter;
   /** #623: the hospital visit that is not paid yet, and the message whose service was paid last. */
   hospital?: HospitalVisit;
   service_done?: ServiceDone;

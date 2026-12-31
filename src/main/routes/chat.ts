@@ -343,6 +343,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const playerRagMaxLen = beatTypeQuery ? 2000 : 4000;
 
     const place = await svc.placeService.current(campaignId).catch(() => null); // #636
+    const street = await svc.streetEncounterService.forGM(campaignId).catch(() => null); // #638
 
     const [playerRagContext, beatRagContext, ratingContext] = await Promise.all([
       svc.ragSearch.getGMContext({ query: ragQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, playerRagMaxLen, { mapLegends: true }),
@@ -601,6 +602,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       session_id: sessionId,
       date: dateText(dateOf(svc.campaignManager.gameTime(campaignId))), // #618
       ...(place ? { place } : {}), // #636
+      ...(street ? { street_encounter: street } : {}), // #638
       consequences_now: await svc.consequenceService.triggeredForGM(campaignId, lastSpoke).catch(() => undefined),
       // #479: role_ability_name is always set last, so a stored value never reaches the GM (undefined: no key)
       character: character && {

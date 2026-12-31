@@ -7,6 +7,8 @@ import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall'
 import { DECK_ERRORS, deckJobs, installOf, installProblem, isSaved, ownedDecks, pickDeck, savedIn, slotsUsed, wearsSuit, type DeckRow } from '@shared/netrunning/deck'
 import { foreignLocks, savedOnDeck } from '@shared/netrunning/hardware'
 import { apiClient } from '@/lib/api'
+import { nightMarketChanged } from '@/lib/nightMarket'
+import { streetEncounterChanged } from '@/lib/streetEncounterChanges'
 import { useCatalogStore } from '@/state/catalogStore'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
@@ -209,6 +211,8 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
   }
   const passHour = () => run(async () => {
     await apiClient.post('/api/game/pass-time', { campaign_id: campaignId, hours: 1 })
+    nightMarketChanged()
+    streetEncounterChanged(campaignId!)
     // An hour also ends what Black ICE did to a STAT (#570)
     await Promise.all([fetchInventory(characterId!), useCombatStore.getState().fetchStatus(campaignId!)])
   })

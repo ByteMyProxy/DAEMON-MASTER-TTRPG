@@ -1,6 +1,7 @@
 import { readMissionStep, type MissionStep } from '@shared/rules/missions';
 import { MAX_BEATS } from '@shared/rules/beatChart';
 import { withoutFacedownCalls } from '@shared/combat/facedown';
+import { withoutEncounterFences } from '@shared/combat/encounterRoll';
 import { withoutSaleOffers } from '@shared/rules/selling';
 import { readNpcRole } from '@shared/data/npcRole';
 import type { CyberpunkRole } from '@shared/types/character';
@@ -609,9 +610,9 @@ export function stripGenerateArchitectureFence(text: string): string {
   return withoutFences(text, 'GENERATE_ARCHITECTURE');
 }
 
-/** The fences a button of the player answers: what the GM's text offers is shown there, never as text. */
+/** The fences a button of the player answers, and the street encounter's (#638): never shown as text. */
 export function stripOfferFences(text: string): string {
-  return withoutFacedownCalls(withoutSaleOffers(withoutServiceOffers(withoutMarketOffers(withoutHarvestFences(withoutHumanityLossFences(text))))));
+  return withoutEncounterFences(withoutFacedownCalls(withoutSaleOffers(withoutServiceOffers(withoutMarketOffers(withoutHarvestFences(withoutHumanityLossFences(text)))))));
 }
 
 // -- IP_MOMENT fence -------------------------------------------------------

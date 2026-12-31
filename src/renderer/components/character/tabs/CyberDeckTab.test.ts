@@ -13,6 +13,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { CyberDeckTab } from './CyberDeckTab';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useStreetEncounterChanges } from '@/lib/streetEncounterChanges';
 import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
@@ -75,9 +76,11 @@ describe('CyberDeck tab', () => {
     expect(text()).toContain('Removing: 2 hours left');
     expect(text()).toContain('Installing: 1 hour left');
     items = [items[0], items[1], row('b', WALL, { installed_on: 'd' })];
+    const changes = useStreetEncounterChanges.getState().n;
     await click('1 hour passes');
     expect(post.mock.calls).toEqual([['/api/game/pass-time', { campaign_id: 'c', hours: 1 }]]);
     expect(vi.mocked(apiClient.get).mock.calls.map(([u]) => u)).toContain('/api/game/combat-status/c'); // an hour also ends a lowered STAT (#570)
+    expect(useStreetEncounterChanges.getState()).toMatchObject({ campaignId: 'c', n: changes + 1 }); // and a street encounter (#638)
     expect(text()).toContain('Removing: 1 hour left');
     expect(button('Uninstall')).toBeDefined();
   });

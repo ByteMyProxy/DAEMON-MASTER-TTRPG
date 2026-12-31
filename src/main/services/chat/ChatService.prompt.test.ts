@@ -3,7 +3,7 @@ import { readFileSync } from 'fs';
 import { describe, it, expect } from 'vitest';
 import { HOOK_KINDS } from '../../../shared/rules/beatChart.js';
 import { systemPromptArgs } from '../llm/LLMClient.js';
-import { ChatService, HISTORY_MAX_BYTES } from './ChatService.js';
+import { ChatService, HISTORY_MAX_BYTES, stripProtocolFences } from './ChatService.js';
 
 const says = (i: number, content: string) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'player', content }) as never;
 const build = (history: never[]) => new ChatService(null as never).buildSystemPrompt(history, {}, '', '{}', '');
@@ -32,6 +32,11 @@ describe('the history in the GM prompt', () => {
   it('keeps all of an ordinary session', async () => {
     const prompt = await build(Array.from({ length: 20 }, (_, i) => says(i, `<${i}> [EXAMPLE] short`)));
     expect(prompt.match(/\[EXAMPLE\] short/g)).toHaveLength(20);
+  });
+  it('says how a street encounter is rolled, fought and left (#638)', async () => {
+    const prompt = await build([]);
+    for (const part of ['[WORLD STATE].street_encounter', '<!--ENCOUNTER\n{"act":"roll"}\nENCOUNTER-->', '{"act":"fight","id":"<its id>"}', '{"act":"over","id":"<its id>"}', 'never in the Executive Zone']) expect(prompt).toContain(part);
+    expect(stripProtocolFences('We part.\n<!--ENCOUNTER {"act":"over","id":"0a1b2c3d"} ENCOUNTER-->')).toBe('We part.');
   });
   it('both copies of the instructions allow every mutation they ask for', async () => {
     const prompt = await build([]);
