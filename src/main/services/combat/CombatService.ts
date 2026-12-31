@@ -1196,6 +1196,8 @@ export class CombatService {
     const stabilizationLost = out.damaged && character.stabilized === true;
     if (out.damaged && character.stabilized !== undefined) delete character.stabilized;
     if (out.damaged || added.length > 0) this.endCovered(state);
+    const row = out.damaged ? this.playerRow(campaignId) : undefined;
+    if (row) this.encounters.wakeSleeper(campaignId, row.id); // #600
 
     const damage: DamageBreakdown = {
       ...out.damage,
@@ -1377,6 +1379,7 @@ export class CombatService {
     if (!r.attack.hit) return result;
     const rolls = arm.effect.noDamage ? [] : rollDamage(count, sides, rng).rolls;
     if (strike.interpose || target.stasis) return { ...result, ...this.hitInTheWay(campaignId, state, target, { rolls, sides, attackKind: arm.kind }, arm.effect, rng) };
+    this.touched(campaignId, target.id, arm.kind);
     return { ...result, ...this.landRound(campaignId, state, target, { rolls, sides, location, attackKind: arm.kind }, arm.effect, rng) };
   }
 
@@ -1592,6 +1595,7 @@ export class CombatService {
     const { row, target } = this.victim(campaignId, state, who);
     if (target.kind === 'player') this.assertAlive(state);
     if (row && row.defense_spot !== null) throw new ConflictError(HAZARD_ERRORS.DEFENSE);
+    if (row?.machine) throw new ConflictError(DOSE_ERRORS.MACHINE);
     if (row?.defeated) throw new ConflictError(HAZARD_ERRORS.DOWN);
     this.hpOrThrow(state, target);
     const rule = doseRule(this.gameDataService.getHazards(), kind, intensity);
@@ -1770,6 +1774,7 @@ export class CombatService {
       const operator = this.stasisOperator(campaignId, state, req, gear.kind === 'tank');
       const actor = req.combatant ?? (operator.own ? this.playerRow(campaignId)?.id : undefined);
       if (actor !== undefined) this.encounters.takeAidAction(campaignId, actor);
+      if (row) this.encounters.wakeSleeper(campaignId, row.id); // #600: a touch, also when it fails
 
       const result: StasisResult = { patient: row?.name ?? capCodePoints(state.character.name ?? 'The character', 60), by: operator.name, device: name, kind: gear.kind, success: true };
       if (gear.kind === 'tank') {
@@ -2338,7 +2343,7 @@ export class CombatService {
     if (state.character.unconscious === undefined) return false;
     const { unconscious: _out, ...character } = state.character;
     state.character = character;
-    if (!dead && !this.encounters.isOutForAMinute(campaignId, row.id)) this.encounters.setUnconscious(campaignId, row.id, true);
+    if (!dead && (row.asleep || !this.encounters.isOutForAMinute(campaignId, row.id))) this.encounters.setUnconscious(campaignId, row.id, true);
     return true;
   }
 
@@ -2417,16 +2422,10 @@ export class CombatService {
     return true;
   }
 
-  /** What a vial does to whoever it gets into (#552): the ammunition of the same poison prints the check and the dice (Core PDF p.345, p.355). */
-  private poisonOf(vial: string): Resisted | undefined {
-    const poison = /^Vial of (\w+)$/i.exec(vial)?.[1];
-    const row = poison === undefined ? undefined : this.gameDataService.getItemByKey(`ammunition:${poison} Ammunition`);
-    return row?.catalogCategory === 'ammunition' && row.item.source !== 'template' ? readAmmoEffect(row.item.effect, row.item.name).resist : undefined;
-  }
-
-  /** The target's own check against what a hit carries (a poison, Core PDF p.345): beaten, nothing happens; else the damage it deals. */
+  /** The target's own check against what a hit carries (a poison, Core PDF p.345): beaten, nothing happens; else the damage it deals, or they fall asleep (#600). */
   private resistCheck(campaignId: string, state: WorldState, target: CombatantView, asked: Resisted, rng?: RngFn): ResistOutcome {
-    const { dv, skill, dice, eyes, flash } = asked;
+    const { dv, skill, dice, eyes, flash, sleep, meat } = asked;
+    if ((meat || eyes) && target.machine) return { ...asked, immune: true, machine: true }; // #600 (FAQ p.10)
     const guard = flash && target.kind === 'player' ? this.senseGuard(campaignId) : {};
     const injuries = asked.injuries?.filter((n) => !(guard.light && /\beye\b/i.test(n)) && !(guard.noise && /\bear\b/i.test(n)));
     if (asked.injuries && injuries?.length === 0) return { ...asked, immune: true };
@@ -2438,7 +2437,7 @@ export class CombatService {
     if (!roll) return { ...asked };
     if (roll.passed) return { ...asked, ...roll };
     return {
-      ...asked, ...roll, ...(dice ? { damage: rollDice(dice.count, dice.sides, rng).total } : {}),
+      ...asked, ...roll, ...(sleep && !this.encounters.fallAsleep(campaignId, target.id, sleep.minutes) ? { out_already: true as const } : {}), ...(dice ? { damage: rollDice(dice.count, dice.sides, rng).total } : {}),
       ...(rows.length > 0 ? { injuries: this.sufferForAMinute(campaignId, state, target.id, rows) } : {}),
     };
   }
@@ -2764,11 +2763,12 @@ export class CombatService {
           const dice = { rolls: effect.noDamage ? [] : rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times, attackKind };
           return { result: { ...common, ...this.hitInTheWay(campaignId, state0, target, dice, effect, rng), hp_after: hpBefore, death_save_required: false } };
         }
+        this.touched(campaignId, targetId, attackKind); // before what is on the blade, which may put them to sleep again
         if (own?.noDamage) common.gm_effect = true;
         if (effect.noDamage) {
           // #552, #553 (Core PDF p.345, p.355, FAQ): the poison instead of the weapon's damage, and only for what is alive
           if (coat !== null) common.coated_with = coat;
-          const poison = target.defense_spot !== null ? undefined : coat !== null ? this.poisonOf(coat) : effect.resist;
+          const poison = target.defense_spot !== null ? undefined : coat !== null ? this.inventoryService.poisonOf(coat) : effect.resist;
           if (poison) common.resist = this.resistCheck(campaignId, state0, target, poison, rng);
           hit = common.resist?.damage === undefined ? null : { kind: 'direct', damage: { amount: common.resist.damage } };
         } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, ...roundOf(effect), named };
@@ -2847,6 +2847,7 @@ export class CombatService {
         if (jamNpc(side, r.attack)) result.weapon_jammed = true;
         return this.validateAndWrite(state);
       }
+      this.touched(campaignId, targetId, attackKind);
       if (effect.noDamage) {
         result = { ...common, gm_effect: true, hp_after: hp.current, death_save_required: false };
         if (jamNpc(side, r.attack)) result.weapon_jammed = true;
@@ -2889,6 +2890,11 @@ export class CombatService {
       this.dataDir,
     );
     return result!;
+  }
+
+  /** #600 (Core PDF p.347): a Melee Attack that hits is an Action that touches, so it wakes who sleeps, also when armor stops it. */
+  private touched(campaignId: string, id: string, kind: AttackKind): void {
+    if (!usesRange(kind)) this.encounters.wakeSleeper(campaignId, id);
   }
 
   /** #599: the second chance of this shot, or a refusal when Luck was put aside for one there is not. Its Luck is taken only when it is rolled. */
@@ -3252,6 +3258,7 @@ export class CombatService {
         armor,
         critical_injuries: withInjuries(target.critical_injuries, newInjuries(out)),
         death_save_penalty: out.deathSavePenaltyAfter,
+        damaged: out.damaged,
       },
     };
   }
@@ -4277,6 +4284,8 @@ export class CombatService {
         const dv = stabilizationDv[ws];
 
         const aider = opts.combatantId === undefined ? undefined : this.encounters.takeAidAction(campaignId, opts.combatantId);
+        const patient = opts.combatantId === undefined && opts.treaterId === undefined ? undefined : this.playerRow(campaignId);
+        if (patient) this.encounters.wakeSleeper(campaignId, patient.id); // #600: a touch, also when it fails
         const npc = aider?.kind === 'npc' ? aider : undefined;
         const { tech, level, terms } = npc ? CombatService.npcAid(npc, opts) : this.careRoll(campaignId, state, opts.skill, opts);
         const modifier = sumModifiers(terms);
@@ -4686,6 +4695,7 @@ export class CombatService {
       gm_controlled: this.inventoryService.isGmControlled(inventoryCharacterId),
       trauma_message_id: state.trauma_done?.message_id ?? null,
       harvest: state.harvest ? { message_id: state.harvest.message_id, taken: state.harvest.taken } : null,
+      vials: inventoryCharacterId ? this.inventoryService.vials(inventoryCharacterId) : [],
       weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId, { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) }) : [],
     };
   }
@@ -5019,6 +5029,7 @@ export class CombatService {
       const roll = CombatService.rollOwn({ ...mine, terms: [...mine.terms, ...luck] }, rng);
       const opponent = theirs && asOpponent(targetId, () => CombatService.rollOwn(theirs, rng));
       const won = opponent === undefined || playerWinsOpposed('attacker', roll.total, opponent.total);
+      if (won) this.encounters.wakeSleeper(campaignId, targetId); // #600: a touch
       const result: GrabResult = { attacker_id: attackerId, target_id: targetId, goal, won, roll, ...(opponent ? { opponent } : {}) };
       if (won && goal === 'hold') this.encounters.startGrapple(campaignId, attackerId, targetId);
       else if (won && goal === 'break') this.encounters.endGrapple(campaignId, targetId);
@@ -5056,6 +5067,7 @@ export class CombatService {
         if (me.grapple.human_shield || me.shield?.in_hand || (characterId !== null && this.inventoryService.hasShieldOut(characterId))) throw new ConflictError(GRAPPLE_ERRORS.SHIELD);
         const body = Math.min(COMBATANT_LIMITS.stat[1], this.bodyOf(campaignId, state, target));
         this.encounters.takeAction(campaignId, id);
+        this.encounters.wakeSleeper(campaignId, target.id); // #600
         this.encounters.equipHumanShield(campaignId, id, body);
         return result;
       }
@@ -5179,6 +5191,7 @@ export class CombatService {
       const roll = CombatService.rollOwn({ ...pool, terms: [...pool.terms, ...spent] }, rng);
       const result: SpecialMoveResult = { ...said, roll, dv: row.dv!, success: checkAgainstDV(roll.total, row.dv!) };
       if (!result.success) return result;
+      this.encounters.wakeSleeper(campaignId, target.id); // #600
       if (move === 'armor_breaking') return { ...result, ablated: this.ablateWorn(campaignId, state, target, row.ablate!) };
       if (me.grapple?.other === target.id) this.encounters.endGrapple(campaignId, attackerId);
       if (move === 'counter_throw') return { ...result, target: this.throwDown(campaignId, state, target, body, rng) };

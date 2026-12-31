@@ -720,6 +720,22 @@ router.post('/encounter/:campaignId/combatants/:combatantId/get-up', async (req:
   } catch (error) { next(error); }
 });
 
+// #600 (Core PDF p.347): waking somebody who sleeps, the Action of whoever touches them.
+router.post('/encounter/:campaignId/combatants/:combatantId/wake', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const body = asObject(req.body);
+    const [targetId, reach] = [ownValue(body, 'target_id'), ownValue(body, 'in_reach')];
+    if (typeof targetId !== 'string' || !isValidUUID(targetId)) throw new ValidationError(GRAPPLE_ERRORS.WAKE);
+    if (typeof reach !== 'boolean') throw new ValidationError(CLOSE_ERRORS.REACH_REQUIRED);
+    if (!reach) throw new ConflictError(CLOSE_ERRORS.OUT_OF_REACH);
+    await rowAction(svc, campaignId, combatantId, async () => svc.encounterService.wakeUp(campaignId, combatantId, targetId));
+    res.json({ asleep: false });
+  } catch (error) { next(error); }
+});
+
 // #537 (Core PDF p.181-182): a hazard that hurts every Turn begins or ends for a combatant (by id, or by the name the GM uses): no Action, no Turn.
 for (const end of [false, true]) {
   router.post(end ? '/hazard/end' : '/hazard', async (req: Request, res: Response, next: NextFunction) => {
@@ -786,10 +802,12 @@ router.post('/encounter/:campaignId/combatants/:combatantId/condition', async (r
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
     const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
     const body = asObject(req.body);
-    const change = { prone: validateOptionalBoolean(ownValue(body, 'prone'), 'prone'), unconscious: validateOptionalBoolean(ownValue(body, 'unconscious'), 'unconscious') };
-    if (change.prone === undefined && change.unconscious === undefined) throw new ValidationError(GRAPPLE_ERRORS.CONDITION);
-    const { prone, unconscious } = svc.encounterService.setCondition(campaignId, combatantId, change);
-    res.json({ prone, unconscious });
+    const flag = (key: 'prone' | 'unconscious' | 'asleep' | 'machine') => validateOptionalBoolean(ownValue(body, key), key);
+    const change = { prone: flag('prone'), unconscious: flag('unconscious'), asleep: flag('asleep'), machine: flag('machine') };
+    if (Object.values(change).every((v) => v === undefined)) throw new ValidationError(GRAPPLE_ERRORS.CONDITION);
+    if (change.unconscious !== undefined && change.asleep !== undefined) throw new ValidationError(GRAPPLE_ERRORS.CONTRADICTION);
+    const { prone, unconscious, asleep, machine } = svc.encounterService.setCondition(campaignId, combatantId, change);
+    res.json({ prone, unconscious, asleep: asleep === true, machine: machine === true });
   } catch (error) { next(error); }
 });
 

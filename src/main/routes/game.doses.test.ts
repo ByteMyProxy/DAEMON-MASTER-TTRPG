@@ -84,8 +84,10 @@ describe('a poison', () => {
     expect((await world(s.id)).doses_done!.at(-1)!.text).toContain('no longer stabilized');
   });
 
-  it('is not for a Defense of a NET Architecture', async () => {
+  it('is not for a machine or a Defense of a NET Architecture', async () => {
     const s = await scene({ fight: true });
+    ok(await post(`/api/game/encounter/${s.id}/combatants/${s.guard}/condition`, { machine: true })); // #600
+    for (const kind of ['poison', 'drug']) await no(s.dose({ combatant_id: s.guard, kind, intensity: 'mild' }), DOSE_ERRORS.MACHINE);
     db.getDatabase().prepare("UPDATE encounter_combatants SET defense_spot = '' WHERE id = ?").run(s.guard);
     await no(s.dose({ combatant_id: s.guard, kind: 'poison', intensity: 'mild' }), HAZARD_ERRORS.DEFENSE);
     expect((await s.row()).hp!.current).toBe(20);

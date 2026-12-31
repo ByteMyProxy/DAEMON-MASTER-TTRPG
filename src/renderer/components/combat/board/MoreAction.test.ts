@@ -447,3 +447,41 @@ describe('Trauma Team (#542)', () => {
     expect([text().includes('Their own Cryopump'), text().includes('Their own Cryotank')]).toEqual([true, false]);
   });
 });
+
+describe('sleep and coated blades (#600)', () => {
+  const VIALS = [{ item_id: 'v1', name: 'Vial of Poison', quantity: 2 }, { item_id: 'v2', name: 'Vial of Biotoxin', quantity: 1 }];
+  const knife = (id: string, extra: object = {}) => gun(id, { kind: 'melee', skill: 'Melee Weapon', range_names: [], coatable: true, ...extra });
+  const down = { prone: true, unconscious: true, asleep: true };
+
+  it('Wake is there only while somebody else is asleep, and asks for reach', async () => {
+    await show(status(), [YOU, NPC]);
+    expect(cardsNow()).not.toContain('Wake');
+    await show(status(), [YOU, row('npc', down), row('other', down)]);
+    await more('Wake');
+    expect(goButton(container).textContent).toContain('Wake [EXAMPLE] npc (Action)');
+    await choose('wake', '[EXAMPLE] other');
+    const reach = container.querySelector<HTMLElement>('[role="checkbox"][aria-checked="true"]')!;
+    await click(reach);
+    expect(why()).toContain('reach');
+    await click(container.querySelector<HTMLElement>('[role="checkbox"][aria-checked="false"]')!);
+    await go();
+    expect(api.post).toHaveBeenCalledWith(`${AT}/combatants/you/wake`, { target_id: 'other', in_reach: true });
+    expect(logText()).toContain('[EXAMPLE] you wakes [EXAMPLE] other');
+  });
+
+  it('a vial goes on a blade in hand; the vial is chosen when there are two', async () => {
+    await show(status({ weapons: [knife('k')], vials: [] }), [YOU, NPC]);
+    expect(cardsNow()).not.toContain('Coat a blade');
+    await show(status({ weapons: [gun('a')], vials: VIALS }), [YOU, NPC]);
+    expect(cardsNow()).not.toContain('Coat a blade');
+    await show(status({ weapons: [knife('k')], vials: VIALS }), [YOU, NPC]);
+    await more('Coat a blade');
+    expect(why()).toBe('Choose the vial.');
+    await choose('vial', 'Vial of Biotoxin');
+    await go();
+    expect(api.post).toHaveBeenCalledWith('/api/inventory/c/weapons/k/coat', { item_id: 'v2' });
+    expect(logText()).toContain('coats [EXAMPLE] k with a Vial of Biotoxin');
+    await show(status({ weapons: [knife('k', { coatable: undefined, coated_with: 'Vial of Poison' })], vials: VIALS }), [YOU, NPC]);
+    expect(why()).toBe('Poison on it already.');
+  });
+});

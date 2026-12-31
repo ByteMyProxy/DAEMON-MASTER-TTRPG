@@ -162,8 +162,20 @@ const shortText = (v: unknown): string | null => (typeof v === 'string' && v !==
 
 /** The row id of the implant an item is in; the caller checks that the row exists. */
 export const heldIn = (itemData: unknown): string | null => shortText(ownValue(asObject(itemData), IN_CYBERWARE_KEY));
-/** The vial that was applied to the fangs and still works. */
+/** The vial that was applied to the fangs or to a blade (#600) and still works. */
 export const coatedWith = (itemData: unknown): string | null => shortText(ownValue(asObject(itemData), COATED_KEY));
+
+const VIAL_RE = /^Vial of (\w{3,20})$/i;
+/** #552, #600: the poison a vial is named after; null: it is no vial. */
+export const vialPoison = (name: unknown): string | null => (typeof name === 'string' ? VIAL_RE.exec(name.trim())?.[1] ?? null : null);
+
+/** #600 (Core PDF p.356): a vial goes on a Light Melee Weapon. */
+export const COAT_ERRORS = {
+  NOT_LIGHT: 'A vial goes on a Light Melee Weapon only',
+  NO_VIAL: 'That is no vial to coat a weapon with',
+  UNREADABLE: 'The rulebook data does not say what this vial does',
+  COATED: 'There is poison on it already',
+} as const;
 
 /** The catalog's plain melee weapon of a class: the one named after it, else the first that is no exotic. */
 export function classWeapon(weapons: readonly Weapon[], cls: MeleeClass): (Weapon & { damage: string }) | undefined {

@@ -2,15 +2,17 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { loadChoice, rememberLoaded } from '@/components/combat/MagazineLine';
 import { speedwareText } from '@/components/combat/SpeedwareLine';
 import { DefensePanel } from '@/components/netrunning/DefensePanel';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { apiClient } from '@/lib/api';
-import { fallenItems, jammedWeapons, reloadable, type MoreKey } from '@/lib/moreActions';
+import { coatable, fallenItems, jammedWeapons, reloadable, sleepers, type MoreKey } from '@/lib/moreActions';
 import type { OwnSheet } from '@/lib/specialMoves';
 import { stabilizeDvFor, stabilizeText, woundLabel } from '@/pages/combatHelpers';
 import { useCombatStore, type CombatActionResult } from '@/state/combatStore';
 import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { skillLookupFromList, skillLookupFromMap } from '@shared/combat/combatants';
+import { CLOSE_ERRORS } from '@shared/combat/closeCombat';
 import { STABILIZE_SKILLS, type StabilizeSkill } from '@shared/combat/rules';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { ClearJamResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, StabilizeResult } from '@shared/types/combat';
@@ -70,6 +72,8 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
     case 'facedown': return <FacedownAction {...props} />;
     case 'speedware': return <SpeedwareAction {...props} />;
     case 'get_up': return <GetUpAction {...props} />;
+    case 'wake': return <WakeAction {...props} />;
+    case 'coat': return <CoatAction {...props} />;
     case 'fire': return <PutOutAction {...props} />;
     case 'defense': return <DefensePanel campaignId={props.campaignId} fetches={false} />;
     default: return null; // Suppressive Fire and a shell are ways to fire the weapon
@@ -262,6 +266,57 @@ function GetUpAction({ campaignId, actor, card, out, gm, used, busy, run }: More
     <>
       <Bar label="Get up (Action)" why={firstOf(out, gm, sentence(card?.problem), used)} busy={busy} onClick={() => void go()} />
       <Hint>No roll is needed.</Hint>
+    </>
+  );
+}
+
+/** #600 (Core PDF p.347): an Action that touches somebody asleep wakes them. */
+function WakeAction({ campaignId, encounter, actor, target, out, gm, used, busy, run }: MoreProps) {
+  const wake = useCombatStore((s) => s.wake);
+  const [chosen, setChosen] = useState('');
+  const [far, setFar] = useState('');
+  const asleep = sleepers(encounter, actor);
+  const who = asleep.find((c) => c.id === chosen) ?? asleep.find((c) => c.id === target?.id) ?? asleep[0];
+  if (!who) return null;
+  const pair = `${actor.id}/${who.id}`; // said again for every pair
+  const go = () => run(async () => {
+    await wake(campaignId, actor.id, who.id);
+    return { text: `${cut(actor.name)} wakes ${cut(who.name)}` };
+  });
+  return (
+    <>
+      <Bar label={`Wake ${who.name} (Action)`} why={firstOf(out, gm, far === pair && `${CLOSE_ERRORS.OUT_OF_REACH}.`, used)} busy={busy} onClick={() => void go()} />
+      <Chips id="more-wake-label" label="Who" columns="grid-cols-3" value={who.id} onChange={setChosen} chips={asleep.map((c) => ({ value: c.id, label: c.name, sub: 'asleep' }))} />
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox checked={far !== pair} onCheckedChange={(v) => setFar(v === true ? '' : pair)} />
+        They are within reach (2 m/yds)
+      </label>
+      <Hint>No roll is needed. They are still Prone.</Hint>
+    </>
+  );
+}
+
+/** #600 (Core PDF p.356): a vial goes on a Light Melee Weapon. */
+function CoatAction({ status, actor, weapons, weaponId, card, out, gm, used, busy, run }: MoreProps) {
+  const coatWeapon = useInventoryStore((s) => s.coatWeapon);
+  const [picked, setPicked] = useState({ weapon: '', vial: '' });
+  const characterId = status?.inventory_character_id;
+  const blades = coatable(weapons);
+  const vials = status?.vials ?? [];
+  const blade = blades.find((w) => w.inventory_id === picked.weapon) ?? blades.find((w) => w.inventory_id === weaponId) ?? blades[0];
+  const vial = vials.find((v) => v.item_id === picked.vial) ?? (vials.length === 1 ? vials[0] : undefined);
+  const go = () => run(async () => {
+    await coatWeapon(characterId!, blade.inventory_id, vial!.item_id);
+    return { text: `${cut(actor.name)} coats ${blade.name} with a ${vial!.name}` };
+  });
+  return (
+    <>
+      <Bar label={`Coat ${blade?.name ?? ''} (Action)`} why={firstOf(out, gm, !characterId && 'No character.', !blade && sentence(card?.problem), !vial && 'Choose the vial.', used)} busy={busy} onClick={() => void go()} />
+      <div className="grid items-start gap-3 @3xl:grid-cols-2">
+        {blade && <Chips id="more-blade-label" label="Weapon" columns="grid-cols-2" value={blade.inventory_id} onChange={(weapon) => setPicked({ ...picked, weapon })} chips={blades.map((w) => ({ value: w.inventory_id, label: w.name }))} />}
+        <Chips id="more-vial-label" label="Vial" columns="grid-cols-2" value={vial?.item_id ?? ''} onChange={(v) => setPicked({ ...picked, vial: v })} chips={vials.map((v) => ({ value: v.item_id, label: v.name, sub: `${v.quantity} owned` }))} />
+      </div>
+      <Hint>It uses up the vial. For 30 minutes a hit deals the poison in place of weapon damage.</Hint>
     </>
   );
 }

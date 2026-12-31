@@ -22,6 +22,8 @@ export const DOSE_ERRORS = {
   STAT: 'It takes a Resist Torture/Drugs check, and the WILL of the one who gets it is not known',
   ALREADY: 'This drug is in them already',
   NOT_ON: 'This drug is not in them',
+  /** #600 */
+  MACHINE: 'Nothing of them is flesh: poison and drugs do nothing',
   /** The window's own */
   FAILED: 'The poison or drug could not be resolved',
 } as const;

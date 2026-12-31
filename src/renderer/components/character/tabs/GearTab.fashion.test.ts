@@ -92,3 +92,28 @@ it('a gun says what is loaded and offers to reload; loaded and shot ammunition i
   expect(container.textContent).toContain('Magazine: 2 of 6');
   expect(container.querySelector('select[aria-label="Ammunition to reload with"]')!.textContent).toBe('[EXAMPLE] Pellets (7)');
 });
+
+it('a vial goes on a Light Melee Weapon, and comes off when the 30 minutes are over (#600)', async () => {
+  const melee = (name: string, melee_class: string) => ({ name, type: 'melee', damage: '1d6', rof: 2, cost: 10, skill: 'Melee Weapon', concealable: true, availability: 'cheap', melee_class, description: '[EXAMPLE]' });
+  setCatalogSnapshot({ weapons: [melee('[EXAMPLE] Pin', 'light'), melee('[EXAMPLE] Bar', 'heavy')] } as never);
+  const coatWeapon = vi.fn(async (): Promise<void> => { throw new Error('No Action left'); });
+  const base = { character_id: 'c', item_data: '{}', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, quantity: 1, purchase_price: null };
+  const of = (id: string, category: string, name: string, more: object = {}) => ({ ...base, id, item_key: `${category}:${name}`, item_name: name, item_category: category, ...more });
+  const items = (coat: string) => [of('1', 'weapons', '[EXAMPLE] Pin', { item_data: coat }), of('2', 'weapons', '[EXAMPLE] Bar'), of('3', 'gear', 'Vial of Poison', { quantity: 2 })];
+  useInventoryStore.setState({ items: items('{}'), fetchInventory: async () => {}, coatWeapon } as never);
+  useCombatStore.setState({ status: null, statusFor: null } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  const press = (label: string) => act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent === label)!.click(); });
+  const open = (name: string) => act(async () => { [...container.querySelectorAll('span')].find((e) => e.textContent === name)!.click(); });
+  await open('[EXAMPLE] Bar');
+  expect(container.querySelector('[aria-label="Vial to coat it with"]')).toBeNull();
+  await open('[EXAMPLE] Pin');
+  await press('Coat (uses it up)');
+  expect(coatWeapon).toHaveBeenCalledWith('c', '1', '3');
+  expect(container.querySelector('[role=alert]')!.textContent).toBe('No Action left');
+  await act(async () => { useInventoryStore.setState({ items: items('{"coated_with":"Vial of Poison"}') } as never); });
+  expect(container.textContent).toContain('Vial of Poison is on it');
+  await press('30 minutes are over');
+  expect(coatWeapon).toHaveBeenLastCalledWith('c', '1', null);
+});

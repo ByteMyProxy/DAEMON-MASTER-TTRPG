@@ -583,11 +583,13 @@ export function targetDodges(target: CombatantView, all: readonly CombatantView[
 /** #582: the check against what a hit carries, or null. #552: poison on a cyberweapon says so also without a check. */
 export function resistText({ resist, coated_with, attack, target_kind }: Pick<CombatResult, 'resist' | 'coated_with' | 'target_kind'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
   if (!resist) return coated_with !== undefined && attack?.hit ? `${coated_with} instead of weapon damage: it does nothing to a machine, else the GM settles it` : null;
-  const { dv, skill, dice, injuries, eyes, flash, immune, total, passed, damage } = resist;
+  const { dv, skill, dice, injuries, eyes, flash, immune, machine, sleep, out_already, total, passed, damage } = resist;
   const suffers = `${injuries?.join(', ')} for a minute${eyes && target_kind !== 'player' ? ' (not with two cybereyes)' : flash && target_kind !== 'player' ? ' (not a sense that is protected)' : ''}`; // #773: the app knows only the player's cyberware
+  const fails = sleep ? (out_already ? 'Prone, and Unconscious already' : `Prone and asleep for ${sleep.minutes === 1 ? 'a minute' : `${sleep.minutes} minutes`}, until damage or a touch wakes them`) : suffers;
+  if (machine) return 'A machine: it does nothing'; // #600
   if (immune) return flash ? 'Protected against its light and noise: it does nothing' : 'Both eyes are cyberware: it does nothing';
-  if (total === undefined) return `${skill} DV ${dv}, or ${dice ? `${dice.count}d${dice.sides} straight to HP` : suffers}: the GM settles it`;
-  return `${skill}: ${total}${modifierNote(resist.applied_modifiers)} vs DV ${dv} — ${passed ? 'resisted' : dice ? `${damage} straight to HP` : suffers}`;
+  if (total === undefined) return `${skill} DV ${dv}, or ${dice ? `${dice.count}d${dice.sides} straight to HP` : fails}: the GM settles it`;
+  return `${skill}: ${total}${modifierNote(resist.applied_modifiers)} vs DV ${dv} — ${passed ? 'resisted' : dice ? `${damage} straight to HP` : fails}`;
 }
 
 /** #553: the round a built-in gun fired, hit or miss, or null; #497: what was thrown. What the server does not work out is the GM's, also on a miss (a second chance to hit). */

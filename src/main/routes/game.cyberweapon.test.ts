@@ -9,7 +9,7 @@ import { app, campaignManager, combatService, db, gameDataService, inventoryServ
 import { getDataDir } from '../utils/dataDir.js';
 import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
 import { cachedCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
-import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
+import { COAT_ERRORS, CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { SYNTHETIC_CORE, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CombatResult, InventoryWeaponStatus } from '../../shared/types/combat.js';
@@ -25,6 +25,7 @@ beforeAll(() => {
       cw('Cyberarm', { type: 'cyberlimbs', foundational: true, slots_provided: 6, limb_type: 'arm' }), limb('Quick Change Mount', '[EXAMPLE] Invented.'),
       limb('Spoons', 'Cyberarm Option. A Medium Melee Weapon (3d4 damage, 2 ROF) that hides.'),
       cw('Hook', { description: 'Hook in the heel. Heavy Melee Weapon. Hides well.' }),
+      cw('Pins', { description: 'Pins. A Light Melee Weapon (1d6 damage, 2 ROF) under the nails.' }),
       cw('Tail', { description: 'A tail. A Very Heavy Melee Weapon that hides.' }),
       limb('Popup', 'Cyberarm Option A One-Handed Light, Medium, or Heavy Melee Weapon (any at all) is installed in the arm and folds away.'),
       cw('Teeth', { description: 'Teeth. An Excellent Quality Light Melee Weapon (2d4 damage, 2 ROF) nobody sees. A Vial of Poison or Biotoxin (sold apart) can be kept and stored behind them.' }),
@@ -322,6 +323,18 @@ describe('poison on the teeth', () => {
     ok(await s.of(arm, 'destroy'));
     ok(await s.of(arm, 'medical-grade'));
     expect(s.data(sting)).not.toHaveProperty('coated_with');
+  });
+
+  it('fangs that hold vials take one from their own place only; any other light blade takes one like a knife (#600)', async () => {
+    const s = await scene();
+    const vial = s.buy('Vial of Poison', 'gear');
+    const on = (item: string, item_id: string | null) => post(`/api/inventory/${s.c}/weapons/${item}/coat`, { item_id });
+    expect(await said(on(await s.put('Teeth'), vial))).toEqual([400, COAT_ERRORS.NOT_LIGHT]);
+    const pins = await s.put('Pins');
+    ok(await on(pins, vial));
+    expect((await s.weapons()).find((w) => w.inventory_id === pins)).toMatchObject({ coated_with: 'Vial of Poison' });
+    ok(await on(pins, null));
+    expect((await s.weapons()).find((w) => w.inventory_id === pins)).toMatchObject({ coatable: true });
   });
 
   it('is never taken from a catalog row', async () => {

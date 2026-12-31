@@ -202,8 +202,13 @@ export interface ResistOutcome {
   eyes?: true;
   /** #773: a flashbang; the injuries leave out what the target is protected from. */
   flash?: true;
-  /** #773: nothing to resist: they have no such eye, or both senses are protected. */
+  /** #600: Prone and asleep for so many minutes; `out_already`: Unconscious for another reason, so they are only Prone. */
+  sleep?: { minutes: number };
+  out_already?: true;
+  meat?: true;
+  /** #773: nothing to resist: they have no such eye, or both senses are protected. `machine` (#600): nothing of them is flesh. */
   immune?: true;
+  machine?: true;
   total?: number;
   passed?: boolean;
   /** Wounds and cyberware in that check, when there are any. */
@@ -285,6 +290,10 @@ export interface CombatantView {
   reputation: number | null;
   /** #526: out for a minute: no Action, no defense of their own. */
   unconscious: boolean;
+  /** #600: `unconscious` because they sleep: damage or somebody's touching Action wakes them. */
+  asleep?: true;
+  /** #600 (FAQ p.10): an NPC with nothing of flesh, as the table said; a Defense is one without this. */
+  machine?: true;
   /** #531: dead, so `defeated` too. */
   dead: boolean;
   /** #531: their Turn began at 0 HP: a Death Save comes before anything else they do, and before the Turn ends. */
@@ -553,8 +562,10 @@ export interface InventoryWeaponStatus {
   grenade?: true;
   /** #552: an implant, or a weapon held by one. */
   cyberweapon?: true;
-  /** #552: the vial that was applied to it. */
+  /** #552, #600: the vial that was applied to it. */
   coated_with?: string;
+  /** #600: a Light Melee Weapon without a coat, so a vial can go on it. */
+  coatable?: true;
   /** #553, #522: what is in the gun, or that nothing is. */
   loaded?: string;
   empty?: true;
@@ -763,6 +774,8 @@ export interface CombatStatus {
   harvest: Pick<HarvestRecord, 'message_id' | 'taken'> | null;
   /** #470: the character's weapon rows (at most 100, equipped first; empty without a character row). */
   weapons: InventoryWeaponStatus[];
+  /** #600: loose vials whose check the catalog knows. */
+  vials: { item_id: string; name: string; quantity: number }[];
 }
 
 /** Cyberware an EMP shorted out (#555). `last_round`: the last Round of this fight it is out; absent while no Rounds count. */

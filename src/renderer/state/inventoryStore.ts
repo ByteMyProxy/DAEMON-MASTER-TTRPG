@@ -88,6 +88,8 @@ interface InventoryState {
   nameSkillChip: (characterId: string, inventoryId: string, skill: string) => Promise<void>;
   /** #522: the Reload Action; `itemId` null empties the magazine. */
   reloadWeapon: (characterId: string, weaponId: string, itemId: string | null) => Promise<void>;
+  /** #600: a vial goes on a Light Melee Weapon, an Action in combat; `vialId` null: it has worn off. */
+  coatWeapon: (characterId: string, weaponId: string, vialId: string | null) => Promise<void>;
   /** #552: puts an owned item into an implant, takes it out, or applies the vial in it. */
   changeHolder: (characterId: string, holderId: string, change: { hold: string } | { release: string } | { coat: boolean }) => Promise<void>;
   /** Humanity Loss therapy (#292); refetches the inventory and balance afterwards. */
@@ -298,6 +300,17 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
       await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/weapons/${encodeURIComponent(weaponId)}/reload`, { item_id: itemId });
     } catch (err) {
       console.error('[inventoryStore] reloadWeapon:', err);
+      throw err;
+    } finally {
+      await refreshInventoryOf(characterId);
+    }
+  },
+
+  coatWeapon: async (characterId, weaponId, vialId) => {
+    try {
+      await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/weapons/${encodeURIComponent(weaponId)}/coat`, { item_id: vialId });
+    } catch (err) {
+      console.error('[inventoryStore] coatWeapon:', err);
       throw err;
     } finally {
       await refreshInventoryOf(characterId);

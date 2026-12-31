@@ -7,7 +7,7 @@ import type { AttackKind } from './rules.js';
 import { usesRange } from './rules.js';
 import { handsFree } from './closeCombat.js';
 import { MOVED_MAX } from './injuredParts.js';
-import { FIRE_MAX } from './ammoEffects.js';
+import { FIRE_MAX, SLEEP_MAX } from './ammoEffects.js';
 import { readDrugged, type Drugged } from './doses.js';
 import { cleanDice, type Dice } from './hazards.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
@@ -32,7 +32,9 @@ export const GRAPPLE_ERRORS = {
   ITEM: 'item names what to take, and only that',
   ACT: 'act must be choke, throw, human_shield, release or drop_body',
   NO_ROLL: 'Nothing is rolled for this, so it takes no modifiers',
-  CONDITION: 'prone or unconscious must be true or false',
+  CONDITION: 'prone, unconscious, asleep or machine must be true or false',
+  CONTRADICTION: 'unconscious and asleep do not go together: send one of them',
+  WAKE: 'target_id names who is woken',
   /** 409s */
   SELF: 'Nobody grabs themselves',
   DEFENSE: 'A Defense neither grabs nor is grabbed',
@@ -47,6 +49,11 @@ export const GRAPPLE_ERRORS = {
   TWO_HANDED: 'Nobody in a Grapple can use a weapon that needs two hands',
   UNCONSCIOUS: 'This combatant is Unconscious',
   NOT_PRONE: 'This combatant is not Prone',
+  /** #600 */
+  NOT_ASLEEP: 'They are not asleep: nobody can wake them',
+  WAKE_SELF: 'It takes somebody else to wake them',
+  NO_WAKE: 'Neither somebody defeated nor a Defense wakes anybody or is woken',
+  MACHINE: 'Only an NPC can be a machine, and a Defense is one already',
   NOT_BURNING: 'This combatant is not on fire',
   NO_CREW: 'Nobody is on board to put out the fire on a Defense',
   HELD: 'Somebody else holds this now: it takes a Grab to get it back',
@@ -61,7 +68,7 @@ export const GRAPPLE_ERRORS = {
 export interface StoredGrapple { attacker: string; defender: string; chokes?: { count: number; round: number }; human_shield?: number }
 
 /** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). `save_due`: the Round of a Turn that begins with a Death Save (#531). */
-export interface StoredConditions { /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; corpse?: { of: string; current: number; max: number } }
+export interface StoredConditions { /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; /** #600: they sleep (so many minutes, as `unconscious` counts them): damage or a touch wakes them. */ asleep?: number; /** #600 (FAQ p.10): an NPC with nothing of flesh, on the table's word. */ machine?: true; corpse?: { of: string; current: number; max: number } }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -104,6 +111,7 @@ export function readConditions(json: unknown): StoredConditions {
   const o = parseJsonObject(json);
   const c = asObject(ownValue(o, 'corpse'));
   const unconscious = intIn(o, 'unconscious', 0, ROUND_MAX);
+  const asleep = intIn(o, 'asleep', 1, SLEEP_MAX);
   const [of, max] = [idOf(c, 'of'), intIn(c, 'max', ...BODY)];
   const current = max === undefined ? undefined : intIn(c, 'current', 0, max);
   const burning = intIn(o, 'burning', 1, FIRE_MAX);
@@ -127,7 +135,8 @@ export function readConditions(json: unknown): StoredConditions {
     ...(ownValue(o, 'prone') === true ? { prone: true as const } : {}),
     ...(ownValue(o, 'dead') === true ? { dead: true as const } : {}),
     ...(saveDue === undefined ? {} : { save_due: saveDue }), ...(savedIn === undefined ? {} : { saved_in: savedIn }),
-    ...(unconscious === undefined ? {} : { unconscious }),
+    ...(unconscious === undefined ? {} : { unconscious, ...(asleep === undefined ? {} : { asleep }) }),
+    ...(ownValue(o, 'machine') === true ? { machine: true as const } : {}),
     ...(of && max !== undefined && current !== undefined ? { corpse: { of, current, max } } : {}),
   };
 }

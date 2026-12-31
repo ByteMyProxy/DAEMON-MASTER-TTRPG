@@ -117,6 +117,8 @@ export function projectInventoryForGM(
       if (weapon) projected.held_in = weapon.item_name;
       if (isFired(item_data)) projected.fired = true;
     }
+    const coat = coatedWith(item_data);
+    if (coat !== null) projected.coated_with = coat; // #600: on a blade
     const isWeapon = item_category === 'weapons' || item_category === 'weapon';
     const rules = isWeapon && item_key ? rulesOf(item_key) : undefined;
     if (rules) projected.rules = rules;

@@ -220,6 +220,20 @@ describe('the details of a combatant', () => {
     await click(container.querySelector<HTMLElement>('[aria-label="[EXAMPLE] you: unconscious"]')!);
     expect(api.post).toHaveBeenLastCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/you/condition`, { unconscious: true });
   });
+
+  it('Asleep and Machine, on the table\'s word (#600)', async () => {
+    await render(allDetails(CAMPAIGN, view([YOU, { ...THUG, prone: true, unconscious: true, asleep: true }, { ...GUARD, machine: true }])));
+    expect(container.textContent).toContain('Prone · Asleep');
+    const press = async (who: string, what: string, body: object) => {
+      api.get.mockResolvedValue({ encounter: null });
+      await click(container.querySelector<HTMLElement>(`[aria-label="[EXAMPLE] ${who}: ${what}"]`)!);
+      expect(api.post).toHaveBeenLastCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/${who}/condition`, body);
+    };
+    expect(container.querySelector('[aria-label="[EXAMPLE] you: a machine"]')).toBeNull();
+    await press('thug', 'no longer asleep', { asleep: false });
+    await press('guard', 'no longer a machine', { machine: false });
+    await press('you', 'asleep', { asleep: true });
+  });
 });
 
 describe('an attack', () => {

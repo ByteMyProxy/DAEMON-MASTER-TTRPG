@@ -43,6 +43,7 @@ beforeEach(() => {
   setCatalogSnapshot({
     cyberware: [
       cw('Popup', 'A One-Handed Light, Medium, or Heavy Melee Weapon (any at all) is installed in the arm and folds away.'),
+      cw('Pins', 'Pins. A Light Melee Weapon (1d6 damage, 2 ROF) under the nails.'),
       cw('Teeth', 'Teeth. A Light Melee Weapon (1d6 damage, 2 ROF). A Vial of Poison or Biotoxin (sold apart) can be kept and stored behind them.'),
     ],
     weapons: [blade('Knife', { melee_class: 'light' }), blade('Pole', { melee_class: 'heavy', hands: 2 })],
@@ -142,4 +143,16 @@ it('says the poison on the weapon and on a hit without a check', () => {
   expect(weaponCards([teeth], { turn_action: null }, null)[0].info).toBe('1d6 · Vial of Poison');
   expect(resistText({ coated_with: 'Vial of Poison', attack: { hit: true } as never })).toContain('GM settles');
   expect(resistText({ attack: { hit: true } as never })).toBeNull();
+});
+
+it('a blade implant that holds nothing takes a loose vial, and says when it is over (#600)', async () => {
+  const pins = row('n', 'cyberware', 'Pins', 1);
+  await show(CyberwareTab, pins);
+  expect(button('Coat (uses it up)')).toBeUndefined();
+  await show(CyberwareTab, pins, row('vv', 'gear', 'Vial of Poison', 0), row('vvv', 'weapons', 'Vial of Poison', 0, { dropped: true }));
+  await click('Coat (uses it up)'); // the one on the ground is no choice
+  expect(post).toHaveBeenLastCalledWith('/api/inventory/c/weapons/n/coat', { item_id: 'vv' });
+  await show(CyberwareTab, { ...pins, item_data: '{"coated_with":"Vial of Poison"}' });
+  await click('30 minutes are over');
+  expect(post).toHaveBeenLastCalledWith('/api/inventory/c/weapons/n/coat', { item_id: null });
 });

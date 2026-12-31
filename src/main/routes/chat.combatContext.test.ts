@@ -283,6 +283,17 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect(prompt).toContain('Stasis (Core Rulebook PDF p.353-354)');
   });
 
+  it('who is asleep (#600)', async () => {
+    const cId = await createCampaign();
+    expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);
+    await addNpc(cId, '[EXAMPLE] Clerk', 5);
+    const npc = encounterService.getActive(cId)!.combatants.find((c) => c.kind === 'npc')!;
+    expect((await send(cId)).world.combat).not.toHaveProperty('asleep_until_hurt_or_touched');
+    vi.restoreAllMocks();
+    encounterService.setCondition(cId, npc.id, { asleep: true });
+    expect((await send(cId)).world.combat).toMatchObject({ unconscious: ['[EXAMPLE] Clerk'], asleep_until_hurt_or_touched: ['[EXAMPLE] Clerk'] });
+  });
+
   it.each([
     [undefined, undefined], [{ tier: 'silver' as const, round: 3, team: [] }, { arrives_in_rounds: 3 }], [{ tier: 'silver' as const, round: 3, team: [], here: [] }, 'here'],
   ])('Trauma Team on the way and here (#542) %#', async (call, told) => {
