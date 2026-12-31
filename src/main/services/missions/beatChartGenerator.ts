@@ -9,7 +9,7 @@ import type { BeatChart, BeatEntry } from '../../../shared/types/session.js';
 import type { Mission } from '../../../shared/types/mission.js';
 import { plainText } from '../../../shared/rules/jobs.js';
 import { isKnown } from '../../../shared/rules/missions.js';
-import { BEAT_CHART_ERRORS, BEAT_TYPES, CLIMAX_KINDS, RESOLUTION_KINDS, beatsFor, validateBeatChart } from '../../../shared/rules/beatChart.js';
+import { BEAT_CHART_ERRORS, BEAT_TYPES, CLIMAX_KINDS, HOOK_KINDS, RESOLUTION_KINDS, beatsFor, validateBeatChart } from '../../../shared/rules/beatChart.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { asObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { tableRules } from '../campaign/tableRules.js';
@@ -29,7 +29,7 @@ const TEXT_MAX = { subtype: 100, summary: 200 } as const;
 const systemPrompt = (count: number, ragContext: string, table: string): string => `You are a Cyberpunk Red GM assistant. Generate a Beat Chart for this session.
 Return a JSON array of beat objects. Each beat must have:
 - type: one of ${BEAT_TYPES.map((type) => `"${type}"`).join(' | ')}
-- kind: string, only on the climax and the resolution
+- kind: string, only on the hook, the climax and the resolution
 - subtype: string (short scene label, max ${TEXT_MAX.subtype} chars)
 - summary: string (one sentence, max ${TEXT_MAX.summary} chars)
 - completed: false
@@ -39,10 +39,14 @@ Rules:
 2. The first beat is the only "hook"
 3. The last two beats are the only "climax" and then the only "resolution"
 4. The beats between them alternate "development" and "cliffhanger", never two of the same in a row; either may come first
-5. kind of the climax, exactly as written: ${CLIMAX_KINDS.join(' | ')}
-6. kind of the resolution, exactly as written: ${RESOLUTION_KINDS.join(' | ')}
+5. kind of the hook, exactly as written: ${HOOK_KINDS.join(' | ')}. Its type stays "hook" whatever its kind
+6. kind of the climax, exactly as written: ${CLIMAX_KINDS.join(' | ')}
+7. kind of the resolution, exactly as written: ${RESOLUTION_KINDS.join(' | ')}
 
 Advice, as far as the number of beats allows it:
+- The hook gets the characters moving at once. Coronet Blue (they wake without their memory, and everybody else knows who they are), False Accusation (untrue; they can only fight long odds or run) and Kidnapped (they or a friend, by somebody unknown and far stronger) may stand alone; every other kind leads into the plot
+- In a Murder the murderer is already out of reach when the scene opens: never plan a chase for them there
+- Play a Cliffhanger is best a confrontation, an ambush or a fist fight, Play a Development a secret meeting, a mistaken identity, a romance or a betrayal; both bring in the opposition or allies
 - After a loud Hook full of action a development works best, after a quiet or puzzling one a cliffhanger
 - Lead into a climax of action with a development, into a climax of the mind with a cliffhanger
 - The resolution shows what comes of the climax, and may turn its result around

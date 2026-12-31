@@ -468,7 +468,7 @@ describe('Chat API - pursuing ICE summary (#395)', () => {
 
 /** The shortest chart the rules allow (#631). */
 const SHORT_CHART = [
-  { type: 'hook', subtype: 'Ambush', summary: 'Attacked leaving the bar', completed: false },
+  { type: 'hook', kind: 'Discovery', subtype: 'Ambush', summary: 'Attacked leaving the bar', completed: false },
   { type: 'climax', kind: 'Final Battle', subtype: 'Showdown', summary: 'The last fight', completed: false },
   { type: 'resolution', kind: 'Happy Ending', subtype: 'Aftermath', summary: 'Everybody gets home', completed: false },
 ];
@@ -596,6 +596,8 @@ describe('Chat API - beat_chart RAG injection', () => {
     };
     expect(await told([{ ...SHORT_CHART[0], type: 'constructor' }, ...SHORT_CHART.slice(1)])).toBeUndefined();
     expect((await told([{ ...SHORT_CHART[0], summary: 'x'.repeat(2000) }, ...SHORT_CHART.slice(1)]))?.beats[0].summary).toHaveLength(500);
+    // A chart saved before the Hook had a kind (#633) is still told.
+    expect((await told([{ ...SHORT_CHART[0], kind: undefined }, ...SHORT_CHART.slice(1)]))?.beats).toHaveLength(SHORT_CHART.length);
   });
 
   it('calls getGMContext once with full 4000 limit when no beat_chart', async () => {

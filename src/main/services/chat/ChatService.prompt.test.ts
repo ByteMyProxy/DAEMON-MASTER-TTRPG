@@ -1,5 +1,7 @@
 // #624: the prompt of a long session stays inside what the CLI client takes.
+import { readFileSync } from 'fs';
 import { describe, it, expect } from 'vitest';
+import { HOOK_KINDS } from '../../../shared/rules/beatChart.js';
 import { systemPromptArgs } from '../llm/LLMClient.js';
 import { ChatService, HISTORY_MAX_BYTES } from './ChatService.js';
 
@@ -38,5 +40,40 @@ describe('the history in the GM prompt', () => {
     for (const field of ['time.days', 'living.corporation', 'reputation.award', 'facedown.backs_down', 'facedown.stands', 'facedown.defeated', 'facedown.defeated_by', 'hazard.fire.mild', 'hazard.end.fire', 'fall.fatal', 'hazard.exposure', 'hazard.end.exposure', 'dose.end']) {
       expect([field, ...listed(field)]).toEqual([field, true, true]);
     }
+  });
+});
+
+// #633 (Core PDF p.24, p.398-400): the GM the player talks to is the one of the persona file.
+describe('the persona in the GM prompt', () => {
+  const persona = readFileSync('.claude/agents/gm-narrator.md', 'utf8');
+  const part = (heading: string) => persona.split(`\n${heading}`)[1]?.split(/\n#|\n\*\*[A-Z]/)[0].replace(/\s+/g, ' ') ?? '';
+
+  it('is the whole file, first; the table rules are the last word', async () => {
+    const prompt = await new ChatService(null as never).buildSystemPrompt([], {}, '', '{}', '[EXAMPLE] the rules of this table');
+    expect(prompt.startsWith(persona.trim())).toBe(true);
+    expect(prompt.endsWith('[EXAMPLE] the rules of this table')).toBe(true);
+  });
+  it('judges the rules impartially, also against the player', () => {
+    const referee = part('## Impartial Referee');
+    for (const rule of [
+      'the same way for the player, their friends and their enemies',
+      'Ask for a roll only when both results are possible',
+      'a roll stands, also when it hurts the player or ruins your plan',
+      'never change a DV, a result or damage after the dice',
+      'leaves a way out',
+      'Within the limits of the table',
+      'you decide once, and the same way next time',
+      'never soften a failure or skip what it costs',
+      'add no punishment of your own',
+    ]) expect(referee).toContain(rule);
+  });
+  it('plays the planned beat by its type', () => {
+    expect(part('### Using `beat_chart`')).toContain('Play the current beat by its type');
+  });
+  it('names every kind of Hook, and what goes with it', () => {
+    const hook = part('**Hook**');
+    for (const kind of HOOK_KINDS) expect(hook).toContain(kind);
+    expect(hook).toMatch(/murderer is already out of reach/);
+    expect(hook).toMatch(/Leads into the plot/);
   });
 });

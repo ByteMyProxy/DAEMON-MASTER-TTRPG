@@ -2,9 +2,9 @@ import { act } from 'react';
 
 (window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView ??= () => {};
 
-/** Chooses an option in a jsdom test, of a Radix Select or of a group of chips or cards: by the id of its label and the start of the option's text. */
+/** Chooses an option in a jsdom test, of a Radix Select or of a group of chips or cards: by the id of its label or its aria-label, and the start of the option's text. */
 export async function pickOption(container: HTMLElement, labelId: string, option: string): Promise<void> {
-  const field = container.querySelector(`[aria-labelledby="${labelId}"]`);
+  const field = container.querySelector(`[aria-labelledby="${labelId}"], [aria-label="${labelId}"]`);
   if (!field) throw new Error(`no ${labelId}`);
   if (field.getAttribute('role') === 'group') {
     const chip = [...field.querySelectorAll('button')].find((b) => b.textContent?.startsWith(option));

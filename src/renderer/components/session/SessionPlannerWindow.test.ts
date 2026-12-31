@@ -13,7 +13,7 @@ import { ApiError, apiClient } from '@/lib/api';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useBeatChartStore } from '@/state/beatChartStore';
 import { useSessionStore } from '@/state/sessionStore';
-import { BEAT_CHART_ERRORS } from '@shared/rules/beatChart';
+import { BEAT_CHART_ERRORS, validateBeatChart } from '@shared/rules/beatChart';
 import type { Campaign } from '@shared/types/campaign';
 import type { BeatChart, Session } from '@shared/types/session';
 import { pickOption } from '@/pages/__fixtures__/pickOption';
@@ -101,6 +101,25 @@ describe('the chart', () => {
     expect(api.put.mock.calls[1][1].beats[1]).toEqual({ type: 'development', subtype: '[EXAMPLE] clue', summary: '[EXAMPLE] changed', completed: false });
     expect(host.textContent).toContain('[EXAMPLE] changed');
     expect(alert()).toBeUndefined();
+  });
+
+  it('a Hook from before its kinds (#633) opens, and is asked for one when it is saved', async () => {
+    await show(chartAt(1));
+    expect(rows()[0].textContent).toContain('Hook');
+    await click('Edit');
+    // As the server: the one check of every chart
+    api.put.mockImplementation(async (_path: string, body: BeatChart) => {
+      const checked = validateBeatChart(body.beats);
+      if ('error' in checked) throw new ApiError(400, checked.error);
+      return { ...body, beats: checked.beats };
+    });
+    await click('Save');
+    expect(alert()).toBe(BEAT_CHART_ERRORS.HOOK_KIND);
+    await pickOption(host, 'Kind of Hook', 'Looming Threat');
+    await click('Save');
+    expect(alert()).toBeUndefined();
+    expect(rows()[0].textContent).toContain('Hook: Looming Threat');
+    expect(api.put.mock.calls[1][1]).toMatchObject({ current_index: 1, beats: [{ kind: 'Looming Threat', completed: true }, {}, {}, {}] });
   });
 
   it('a draft does not move to another session', async () => {

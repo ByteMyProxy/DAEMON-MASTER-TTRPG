@@ -2,7 +2,7 @@
 import crypto from 'crypto';
 import { describe, it, expect, vi } from 'vitest';
 import { campaignManager, db, llmClient } from '../../server.js';
-import { BEAT_CHART_ERRORS } from '../../../shared/rules/beatChart.js';
+import { BEAT_CHART_ERRORS, HOOK_KINDS } from '../../../shared/rules/beatChart.js';
 import { generateSessionChart, sessionStory, type BeatChartDeps } from './beatChartGenerator.js';
 
 const STORY = '[EXAMPLE] The "Quiet" Job';
@@ -12,7 +12,7 @@ const deps = (): BeatChartDeps => ({ db, llm: { complete, parseJSON: (text) => l
 describe('generateSessionChart', () => {
   type Beat = Record<string, unknown> & { type: string };
   const makeBeats = (count: number): Beat[] => [
-    { type: 'hook', subtype: 'Opening', summary: 'Ambush at the meet', completed: false },
+    { type: 'hook', kind: 'Murder', subtype: 'Opening', summary: 'Ambush at the meet', completed: false },
     ...Array.from({ length: count - 3 }, (_, i) => ({ type: i % 2 === 0 ? 'development' : 'cliffhanger', subtype: 'Mid', summary: 'Things happen', completed: false })),
     { type: 'climax', kind: 'Final Battle', subtype: 'Showdown', summary: 'Final confrontation', completed: false },
     { type: 'resolution', kind: 'Pyrrhic Victory', subtype: 'Aftermath', summary: 'Consequences play out', completed: false },
@@ -54,7 +54,8 @@ describe('generateSessionChart', () => {
     expect(asked()[0][0]).toContain(`Exactly ${count} beats`);
     const chart = chartOf(ids.sessionId)!;
     expect(chart.beats).toHaveLength(count);
-    expect(chart.beats[0].type).toBe('hook');
+    expect(chart.beats[0]).toMatchObject({ type: 'hook', kind: 'Murder' });
+    for (const kind of HOOK_KINDS) expect(asked()[0][0]).toContain(kind);
     expect(chart.beats.at(-2)!.kind).toBe('Final Battle');
     expect(chart.current_index).toBe(0);
   });
@@ -84,6 +85,7 @@ describe('generateSessionChart', () => {
     ['no list', '{"beats":[]}', BEAT_CHART_ERRORS.COUNT],
     ['no leading Hook', changed(0, { type: 'cliffhanger' }), BEAT_CHART_ERRORS.HOOK_FIRST],
     ['a second Hook', changed(1, { type: 'hook' }), BEAT_CHART_ERRORS.ONE_HOOK],
+    ['a Hook of its own invention', changed(0, { kind: 'Big party' }), BEAT_CHART_ERRORS.HOOK_KIND],
     ['no Climax', changed(2, { type: 'cliffhanger' }), BEAT_CHART_ERRORS.ONE_CLIMAX],
     ['a Climax of its own invention', changed(2, { kind: 'Boss fight' }), BEAT_CHART_ERRORS.CLIMAX_KIND],
     ['no kind of Resolution', changed(3, { kind: undefined }), BEAT_CHART_ERRORS.RESOLUTION_KIND],
