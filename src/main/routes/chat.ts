@@ -47,6 +47,7 @@ import { livingForGM } from '../../shared/rules/living.js';
 import { jobsForGM, readingForGM } from '../../shared/rules/missions.js';
 import { nightMarketForGM } from '../../shared/rules/nightMarket.js';
 import { patronForGM } from '../../shared/data/patron.js';
+import { ensurePatronHold } from '../services/character/patronHold.js';
 import { accessRangeM } from '../../shared/netrunning/hardware.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
@@ -622,7 +623,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         // #488: what is left of the Luck Pool, always computed (undefined: no key)
         current_luck: currentLuck(character) ?? undefined,
         // #483: rebuilt the same way (undefined: no key)
-        patron: patronForGM(character.patron),
+        patron: patronForGM(character.patron, inventoryCharId ? ensurePatronHold(svc.db.getDatabase(), inventoryCharId) : null), // #641: with what the patron has over them
         // #490: short grouped lines instead of the stored entries (undefined: no key)
         lifepath_record: lifepathForGM(character.lifepath_record),
         // #531: of what the character died (undefined: no key)

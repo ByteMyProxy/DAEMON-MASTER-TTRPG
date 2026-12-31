@@ -5,7 +5,7 @@ import {
   cashPaid, creationBudget, creationCharge, creationTotals, exceedsCreationBudget, patronInstallMissing, patronSpent, resolveCreationPurchases,
   type CreationLookup,
 } from './creationPurchases.js';
-import { PATRON_NAME_MAX, cleanPatronName, patronForGM, patronText } from './patron.js';
+import { PATRON_HOLDS, PATRON_NAME_MAX, cleanPatronName, isPatronHold, patronForGM, patronText } from './patron.js';
 import { EQUIPMENT_BUDGET } from '../schemas/moneyLimits.js';
 import { validateCharacterData } from '../schemas/character-library.js';
 import type { CyberpunkCharacter } from '../types/character.js';
@@ -133,5 +133,21 @@ describe('patron text', () => {
     expect(ok({ kind: 'organized_crime', name: '[EXAMPLE] The Aunts', paid_eb: 1500 })).toBe(true);
     for (const bad of [null, 'military', {}, { kind: 'fixer' }, { kind: 'military', name: '' }, { kind: 'military', name: 'N'.repeat(61) },
       { kind: 'military', paid_eb: 1501 }, { kind: 'military', paid_eb: -1 }, { kind: 'military', debt: 1 }]) expect(ok(bad)).toBe(false);
+  });
+});
+
+describe('the hold of a patron (#641)', () => {
+  const PATRON = { kind: 'corporation', name: '[EXAMPLE] Orbis' };
+  it('is one of seven names', () => {
+    expect(new Set(PATRON_HOLDS).size).toBe(7);
+    expect(PATRON_HOLDS.every(isPatronHold)).toBe(true);
+    for (const v of ['', 'blackmail', '[EXAMPLE] obey', null, undefined, 3, ['Blackmail']]) expect(isPatronHold(v)).toBe(false);
+  });
+  it('goes to the GM with a patron, and only one of the seven', () => {
+    expect(patronForGM(PATRON, PATRON_HOLDS[6])).toEqual({ kind: 'Corporation', name: '[EXAMPLE] Orbis', secret_hold: PATRON_HOLDS[6] });
+    for (const hold of [null, undefined, '[EXAMPLE] obey']) expect(patronForGM(PATRON, hold)).toEqual({ kind: 'Corporation', name: '[EXAMPLE] Orbis' });
+    expect(patronForGM(undefined, PATRON_HOLDS[0])).toBeUndefined();
+    expect(patronForGM({ ...PATRON, secret_hold: PATRON_HOLDS[0] })).not.toHaveProperty('secret_hold');
+    expect(patronText({ ...PATRON, secret_hold: PATRON_HOLDS[0] })).toBe('[EXAMPLE] Orbis (Corporation)');
   });
 });

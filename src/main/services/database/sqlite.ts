@@ -250,6 +250,9 @@ export class DatabaseService {
     if (currentVersion < 70) {
       this.migrateToV70();
     }
+    if (currentVersion < 71) {
+      this.migrateToV71();
+    }
   }
 
   private migrateToV14(): void {
@@ -1839,6 +1842,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'corp_police')) this.db.exec('ALTER TABLE encounters ADD COLUMN corp_police TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(70);
+    })();
+  }
+
+  /** #641: the patron's hidden hold (`src/main/services/character/patronHold.ts`). The GM's only: no answer to the player may have it. */
+  private migrateToV71(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(characters)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'patron_hold')) this.db.exec('ALTER TABLE characters ADD COLUMN patron_hold TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(71);
     })();
   }
 

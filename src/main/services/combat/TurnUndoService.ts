@@ -230,6 +230,7 @@ export class TurnUndoService {
   private collect(campaignId: string): Kept {
     const encounter = this.db.prepare("SELECT * FROM encounters WHERE campaign_id = ? AND status = 'active'").get(campaignId) as Row;
     const character = (this.db.prepare('SELECT * FROM characters WHERE campaign_id = ?').get(campaignId) as Row | undefined) ?? null;
+    delete character?.patron_hold; // #641: picked once, whatever is taken back
     const owners = { encounter: encounter.id, character: character?.id ?? null };
     return {
       encounter, character, facedown: this.db.prepare('SELECT facedown FROM campaigns WHERE id = ?').pluck().get(campaignId) as string | null,

@@ -1,3 +1,4 @@
+import { PATRON_HOLDS } from '../../shared/data/patron.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
@@ -571,6 +572,31 @@ describe('Character Library API - patron (#483)', () => {
     const small = await post({ ...signed, cyberware: installed(LINK, BIG) });
     expect(small.body.data.patron.paid_eb).toBe(1000);
     expect(small.body.data.money).toBe(2550);
+  });
+
+  it('has a hold over the character that no answer says (#641)', async () => {
+    const holdOf = (id: string) => db.getDatabase().prepare('SELECT patron_hold FROM characters WHERE id = ?').pluck().get(id) as string | null;
+    const made = await post(signed);
+    expect(made.status).toBe(201);
+    const { id, data } = made.body as { id: string; data: object };
+    const hold = holdOf(id)!;
+    expect(PATRON_HOLDS).toContain(hold);
+    const url = `/api/characters/${id}`;
+    const answers = [made, await request(app).get(url), await request(app).get('/api/characters'), await request(app).put(url).send({ data }), await request(app).patch(`${url}/sheet`).send({ housing: '[EXAMPLE] Cube' })];
+    for (const res of answers) {
+      expect([200, 201]).toContain(res.status);
+      expect(res.text).toContain('[EXAMPLE] Orbis');
+      expect(res.text).not.toMatch(/patron_?hold|secret_?hold/i);
+      expect(res.text).not.toContain(hold);
+    }
+    expect(holdOf(id)).toBe(hold);
+    const free = await post({ ...validCharacter, name: 'Free' });
+    expect([free.status, holdOf(free.body.id as string)]).toEqual([201, null]);
+    const rows = () => db.getDatabase().prepare('SELECT COUNT(*) FROM characters').pluck().get();
+    const before = rows();
+    expect((await post({ ...signed, patron_hold: 'Blackmail' })).status).toBe(400);
+    expect((await post({ ...signed, patron: { ...signed.patron, secret_hold: 'Blackmail' } })).status).toBe(400);
+    expect(rows()).toBe(before);
   });
 
   it('the ledger keeps the own money apart from what the patron paid, and throwing it away gives nothing back', async () => {

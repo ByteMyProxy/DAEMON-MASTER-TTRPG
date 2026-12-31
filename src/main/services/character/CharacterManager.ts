@@ -1,3 +1,4 @@
+import { ensurePatronHold } from './patronHold.js';
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
@@ -165,6 +166,7 @@ export class CharacterManager {
         (hookResult as Promise<unknown>).then(undefined, () => { /* the transaction is rolled back: nothing to settle into */ });
         throw new Error('afterInsert must be synchronous (it runs inside a SQLite transaction)');
       }
+      ensurePatronHold(this.db.getDatabase(), character.id); // #641: an exported copy has one by now
     })();
     return character;
   }
