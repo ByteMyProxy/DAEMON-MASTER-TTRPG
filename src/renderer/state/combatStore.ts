@@ -15,6 +15,7 @@ import { isVacuumLoss, type HazardName } from '@shared/combat/hazards';
 import { timedPenaltyLines } from '@shared/combat/timedPenalties';
 import { TURN_ERRORS } from '@shared/combat/combatants';
 import { ENEMY_TURN_ERRORS } from '@shared/combat/enemyTurn';
+import type { BlockRequest } from '@shared/combat/statBlocks';
 import type { AttackKind } from '@shared/combat/rules';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { npcDamageBody } from '@/lib/damageText';
@@ -203,6 +204,8 @@ interface CombatState {
   endEncounter: (campaignId: string) => Promise<void>;
   /** Add an NPC row on the server (starting an encounter first when none); the server rolls it mid-combat. */
   addNpc: (campaignId: string, input: NewNpcInput) => Promise<boolean>;
+  /** #634: the name of who came in, null when nobody did. */
+  addFromBlock: (campaignId: string, who: BlockRequest) => Promise<string | null>;
   /** Roll Initiative on the server for every unrolled row; `modifiers` apply to the player's roll only. */
   rollInitiative: (campaignId: string, modifiers?: RequestTerm[], luck?: number) => Promise<void>;
   /** False when it was refused (`error` says why). */
@@ -385,6 +388,19 @@ export const useCombatStore = create<CombatState>((set, get) => {
     }
     await get().fetchEncounter(campaignId);
     return true;
+  },
+
+  addFromBlock: async (campaignId, who) => {
+    if (!get().encounter && !(await get().startEncounter(campaignId))) return null;
+    let name: string;
+    try {
+      name = (await apiClient.post<{ combatant: CombatantView }>(`${encounterPath(campaignId)}/combatants/from-block`, who)).combatant.name;
+    } catch (err) {
+      fail(campaignId, err, 'Failed to add the NPC');
+      return null;
+    }
+    await get().fetchEncounter(campaignId);
+    return name;
   },
 
   rollInitiative: async (campaignId, modifiers, luck = 0) => {

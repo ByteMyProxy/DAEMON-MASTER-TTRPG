@@ -1,3 +1,4 @@
+import { STAT_BLOCK_ERRORS, readBlockRequest } from '../../shared/combat/statBlocks.js';
 import { FACEDOWN_ERRORS, readChoice, readFacedownRequest, readOver } from '../../shared/combat/facedown.js';
 import { CALL_ERRORS } from '../../shared/combat/traumaCall.js';
 import { STASIS_ERRORS, readStasisRequest } from '../../shared/combat/stasis.js';
@@ -603,6 +604,18 @@ router.post('/encounter/:campaignId/combatants', async (req: Request, res: Respo
     const svc = (req as ServiceRequest).services;
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
     res.status(201).json({ combatant: await svc.netrunningService.withTurn(campaignId, () => svc.encounterService.addNpc(campaignId, req.body)) });
+  } catch (error) { next(error); }
+});
+
+// #634: a stat block, somebody of Trauma Team, or an NPC of the campaign who was made from one
+router.post('/encounter/:campaignId/combatants/from-block', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const who = readBlockRequest(req.body);
+    if (!who) throw new ValidationError(STAT_BLOCK_ERRORS.INVALID);
+    if ('npc_id' in who) validateUuidField(who.npc_id, 'npc_id');
+    res.status(201).json(await svc.netrunningService.withTurn(campaignId, () => svc.combatService.addFromBlock(campaignId, who)));
   } catch (error) { next(error); }
 });
 

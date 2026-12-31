@@ -16,7 +16,7 @@ import { DatabaseService } from '../database/sqlite.js';
 // Hand-written (not imported) so a reorder of the code list is caught here.
 const CATS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks',
 ];
 
 type Meta = Record<string, string>;
@@ -47,6 +47,7 @@ const oneEach = (): Snapshot => ({
   'special-moves': [{ name: 'Counter Throw', move: 'counter_throw', form: 'Judo', dv: 7 }],
   economy: [{ name: '[EXAMPLE] Canteen', kind: 'lifestyle', description: 'Synthetic', cost: 210 }],
   hazards: [{ name: '[EXAMPLE] blaze', kind: 'fire', intensity: 'mild', damage: 3 }],
+  'npc-stat-blocks': [{ name: '[EXAMPLE] Dock Rowdy', tier: 'mook', stats: { INT: 3, REF: 5, DEX: 5, TECH: 2, COOL: 3, WILL: 3, MOVE: 4, BODY: 5, EMP: 3 }, skill_bases: [{ name: 'Brawling', base: 9 }], hp: 21, armor: [], weapons: [] }],
 });
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {

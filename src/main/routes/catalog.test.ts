@@ -27,7 +27,7 @@ import { CATEGORY_ERROR } from '../../shared/types/gamedata.js';
 
 const ALL_KEYS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks',
 ];
 const VALID_UUID = '00000000-0000-4000-8000-0000000000aa';
 
@@ -325,7 +325,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
 
   it('server.ts passes gameDataService as the 4th GameDataExtractor argument', () => {
     const src = fs.readFileSync(path.resolve('./src/main/server.ts'), 'utf-8');
-    expect(src).toMatch(/new GameDataExtractor\(\s*db\s*,\s*extractionLlmClient\s*,\s*vectorService\s*,\s*gameDataService\s*\)/);
+    expect(src).toMatch(/new GameDataExtractor\(\s*db\s*,\s*extractionLlmClient\s*,\s*vectorService\s*,\s*gameDataService\s*[,)]/);
     // #272: the 4th/5th args are passed so the 6th (the routes' EncounterService) can be; never a 7th (test-only options)
     expect(src).toMatch(/const encounterService = new EncounterService\(\s*db\s*\)/);
     expect(src).toMatch(/new CombatService\(\s*db\s*,\s*campaignManager\s*,\s*gameDataService\s*,\s*getDataDir\(\)\s*,\s*inventoryService\s*,\s*encounterService\s*\)/);

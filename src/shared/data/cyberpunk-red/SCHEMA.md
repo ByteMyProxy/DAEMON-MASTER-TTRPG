@@ -529,6 +529,34 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 
 ---
 
+## NPC Stat Blocks (`npc-stat-blocks`, extracted, #634)
+
+The stock opponents of the Core Rulebook (PDF p.413-417), one row per stat block. Read through `getNpcStatBlocks()`.
+
+```json
+{
+  "name": "[EXAMPLE] Dock Rowdy",
+  "tier": "mook",
+  "stats": { "INT": 3, "REF": 5, "DEX": 4, "TECH": 2, "COOL": 5, "WILL": 3, "MOVE": 6, "BODY": 7, "EMP": 2 },
+  "skill_bases": [{ "name": "Crate Hauling", "base": 11 }],
+  "hp": 26,
+  "armor": { "name": "Padded Vest", "head": 0, "body": 7 },
+  "weapons": [{ "name": "Poor Quality Training Sidearm", "damage": "3d6" }],
+  "gear": "Agent, Lunch Box"
+}
+```
+
+- `tier`: `mook`, `lieutenant`, `mini_boss` or `boss`, absent when the text does not say it.
+- `stats`: without LUCK, before the armor penalty. `armor_penalty` (negative) only where the book prints lowered values.
+- `skill_bases`: STAT + Skill + everything they own, as printed. The **level** is never stored: `src/shared/combat/statBlocks.ts` works it out with the STAT of the catalog's Skill row.
+- `role` and `role_ability_rank` only where a Role Ability is printed; `shield_hp`, `gear` and `programs` only where printed.
+- Death Save and the Seriously Wounded threshold are not stored: they only prove that a block was read right.
+- **No LLM**: `parseStatBlocks` (`src/main/services/statBlocks.ts`) reads the text layer of the kept PDF (`statBlockPages.ts`), not the Docling markdown, whose columns run together. A block with one unclear part is left out. A book without a kept PDF has no rows.
+- **Precedence**: the name, first source wins.
+- **Existing installs**: `UPGRADE_VERSION` 31 reads this category for the Core Rulebook (no LLM call); a failed read is tried again at the next starts, at most three times.
+
+---
+
 ## Usage in Production
 
 ### Developer reference
@@ -546,7 +574,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table`, `special-moves`, `economy` and `hazards`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table`, `special-moves`, `economy`, `hazards` and `npc-stat-blocks`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

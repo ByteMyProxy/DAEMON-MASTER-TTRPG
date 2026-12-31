@@ -241,6 +241,9 @@ export class DatabaseService {
     if (currentVersion < 67) {
       this.migrateToV67();
     }
+    if (currentVersion < 68) {
+      this.migrateToV68();
+    }
   }
 
   private migrateToV14(): void {
@@ -1803,6 +1806,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'trauma_team')) this.db.exec('ALTER TABLE encounters ADD COLUMN trauma_team TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(67);
+    })();
+  }
+
+  /** #634: what an NPC made from a stat block keeps of it next to their own STATs and Skills (`src/shared/combat/statBlocks.ts`, `NpcBlock`); NULL for all others. */
+  private migrateToV68(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(npcs)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'stat_block')) this.db.exec('ALTER TABLE npcs ADD COLUMN stat_block TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(68);
     })();
   }
 

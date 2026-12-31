@@ -8,7 +8,7 @@
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind, HazardKind } from '../types/gamedata.js';
-import { HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -698,6 +698,33 @@ function isHazardRow(i: unknown): i is CatalogItemMap['hazards'] {
   });
 }
 
+/** #634: caps of a stat block (invented). HP, SP and shield are what a combatant can hold, so every block fits into a fight. */
+export const NPC_BLOCK_LIMITS = {
+  name: 100, gear: 600, armorName: 100, weaponName: 100, weapons: 8, skillBases: 40, skillName: 60, programs: 20, programName: 60,
+  stat: 20, base: 40, hp: 200, sp: 50, shield: 100, penalty: -10, rank: 10,
+} as const;
+export const NPC_BLOCK_DICE_RE = /^\d{1,2}d\d{1,2}$/;
+const NPC_BLOCK_KEYS: readonly string[] = ['name', 'tier', 'stats', 'armor_penalty', 'skill_bases', 'hp', 'armor', 'weapons', 'shield_hp', 'gear', 'programs', 'role', 'role_ability_rank', 'source'];
+const onlyKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean => { const own = Object.keys(v); return own.length === keys.length && own.every((k) => keys.includes(k)); };
+
+function isNpcStatBlock(i: unknown): i is CatalogItemMap['npc-stat-blocks'] {
+  if (!isRec(i) || !Object.keys(i).every((k) => NPC_BLOCK_KEYS.includes(k)) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  const L = NPC_BLOCK_LIMITS;
+  const { stats, armor, skill_bases: bases, weapons, programs } = i;
+  const list = (v: unknown, max: number): v is unknown[] => Array.isArray(v) && v.length > 0 && v.length <= max;
+  return keyStr(i.name, L.name) && (i.tier === undefined || NPC_TIERS.some((t) => t === i.tier))
+    && isRec(stats) && onlyKeys(stats, NPC_BLOCK_STATS) && NPC_BLOCK_STATS.every((s) => intIn(stats[s], 0, L.stat))
+    && (i.armor_penalty === undefined || intIn(i.armor_penalty, L.penalty, -1))
+    && list(bases, L.skillBases) && bases.every((b) => isRec(b) && onlyKeys(b, ['name', 'base']) && keyStr(b.name, L.skillName) && intIn(b.base, 0, L.base))
+    && intIn(i.hp, 1, L.hp)
+    && isRec(armor) && onlyKeys(armor, ['name', 'head', 'body']) && keyStr(armor.name, L.armorName) && intIn(armor.head, 0, L.sp) && intIn(armor.body, 0, L.sp)
+    && list(weapons, L.weapons) && weapons.every((w) => isRec(w) && onlyKeys(w, ['name', 'damage']) && keyStr(w.name, L.weaponName) && typeof w.damage === 'string' && NPC_BLOCK_DICE_RE.test(w.damage))
+    && (i.shield_hp === undefined || intIn(i.shield_hp, 1, L.shield)) && (i.gear === undefined || keyStr(i.gear, L.gear))
+    && (programs === undefined || (list(programs, L.programs) && programs.every((p) => keyStr(p, L.programName))))
+    && (i.role === undefined || CYBERPUNK_ROLES.some((r) => r === i.role))
+    && (i.role_ability_rank === undefined || (i.role !== undefined && intIn(i.role_ability_rank, 1, L.rank)));
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -720,4 +747,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   'special-moves': isSpecialMoveRow,
   economy: isEconomyRow,
   hazards: isHazardRow,
+  'npc-stat-blocks': isNpcStatBlock,
 };

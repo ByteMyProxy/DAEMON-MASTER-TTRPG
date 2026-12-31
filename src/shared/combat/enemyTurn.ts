@@ -186,7 +186,7 @@ export function enemyOptions(me: CombatantView, others: readonly CombatantView[]
   const targets = listed.map((c): EnemyTarget => ({ id: c.id, name: c.name, legs: c.defense_spot === null && hasWholeLeg(c.critical_injuries), player: c.kind === 'player', note: noteOf(c) }));
   const kinds: EnemyOptions['kinds'] = {};
   const armed = (kind: NpcWeaponKind): EnemyWeapon[] => {
-    if (!arms || arms[kind].jammed || arms[kind].dropped) return [];
+    if (!arms || arms[kind].jammed || arms[kind].dropped || arms[kind].none) return [];
     const usable = weapons.filter((w) => w.kind === kind && canHold(w, Math.min(known.arms, me.grapple === null ? 2 : 1), me.stats.BODY ?? null));
     const own = arms[kind].name;
     if (me.trauma_team && own === undefined) return []; // what they carry is known

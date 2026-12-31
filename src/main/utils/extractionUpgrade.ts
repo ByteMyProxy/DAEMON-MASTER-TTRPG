@@ -4,6 +4,7 @@ import { namesNoSkills } from '../../shared/data/skillBonus.js';
 import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
+import { SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD } from './expansionMetadata.js';
 import { hasBaseGuidance } from '../services/skillText.js';
 import { CORE_FASHION_STYLES, COSTED_CATEGORIES, canonicalCyberarmDeckName } from '../services/extractorRules.js';
 
@@ -68,6 +69,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `economy` (Core Rulebook only) when the metadata has no own entry for it (#616, UPGRADE_VERSION 23), or when it has rows but
  *   none of kind `corporate-home` (#617, 24) `operator` (#619, 25), `market-stock` (#620, 26), `job-pay` or `hustle` (#622, 27), `service` (#623, 28). No LLM call.
  * - `hazards` (Core Rulebook only) when the metadata has no own entry for it (#537, UPGRADE_VERSION 29). No LLM call.
+ * - `npc-stat-blocks` (Core Rulebook only) when the metadata has no own entry for it (#634, UPGRADE_VERSION 31), or when its pages
+ *   could not be read and there are no rows. No LLM call.
  * - `skills` (Core Rulebook only) when fewer than half of its rows say what each Base level can do (#499, UPGRADE_VERSION
  *   16: descriptions came from the book's short list).
  * - `cyberware` (Core Rulebook only) when it has a Skill Chip row and neither a second one for (x2) Skills nor a text to
@@ -124,6 +127,9 @@ export function upgradeCategories(
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'range-table')) needs.add('range-table');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'special-moves')) needs.add('special-moves');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'hazards')) needs.add('hazards');
+  const blocks = own(m, 'npc-stat-blocks');
+  if (sourceName === CORE_SLUG && (blocks === undefined
+    || (isRecord(blocks) && own(blocks, 'suspicious_reason') === SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD))) needs.add('npc-stat-blocks');
   const economy = rows('economy');
   if (sourceName === CORE_SLUG && (!Object.hasOwn(m, 'economy')
     || (economy.length > 0 && !['corporate-home', 'operator', 'market-stock', 'job-pay', 'hustle', 'service'].every(kind => economy.some(r => isRecord(r) && own(r, 'kind') === kind))))) {

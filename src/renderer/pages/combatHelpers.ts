@@ -386,7 +386,7 @@ export function heldItems(target: CombatantView | undefined, status: Pick<Combat
   if (!target || target.defense_spot !== null) return [];
   if (target.kind === 'npc') {
     return [
-      ...(['ranged', 'melee'] as const).filter((k) => target.weapons && !target.weapons[k].dropped).map((k) => ({ value: k as string, name: k === 'ranged' ? 'Ranged weapon' : 'Melee weapon' })),
+      ...(['ranged', 'melee'] as const).filter((k) => target.weapons && !target.weapons[k].dropped && !target.weapons[k].none).map((k) => ({ value: k as string, name: k === 'ranged' ? 'Ranged weapon' : 'Melee weapon' })),
       ...(target.shield?.in_hand && !target.shield.kind ? [{ value: 'shield', name: target.shield.name }] : []),
     ];
   }

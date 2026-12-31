@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES } from '../../types/gamedata.js';
-import type { CatalogCategory, EconomyRow, HazardRow, HustleRow, MedicalServiceRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
+import type { CatalogCategory, EconomyRow, HazardRow, HustleRow, MedicalServiceRow, NpcStatBlockRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { NET_RATINGS } from '../../types/netrun.js';
@@ -452,6 +452,40 @@ export function atDv(dv: number): number {
   return 10 * i + 3;
 }
 
+/** #634: invented opponents, one per tier plus a Netrunner; the last has EMP 0, the second prints what armor leaves of its STATs. */
+export const SYN_STAT_BLOCKS: readonly NpcStatBlockRow[] = [
+  {
+    name: 'Dock Rowdy', tier: 'mook', stats: { INT: 3, REF: 5, DEX: 4, TECH: 2, COOL: 5, WILL: 3, MOVE: 6, BODY: 7, EMP: 2 }, hp: 26,
+    armor: { name: 'Padded Vest', head: 0, body: 7 }, weapons: [{ name: 'Poor Quality Training Sidearm', damage: '2d6' }, { name: 'Practice Baton', damage: '1d6' }],
+    skill_bases: [{ name: 'Zero-G Grappling', base: 9 }, { name: 'Signal Reading', base: 6 }, { name: 'Small Talk', base: 2 }, { name: 'Crate Hauling', base: 11 }],
+    gear: 'Practice Rounds x20, Pocket Lamp',
+  },
+  {
+    name: 'Rust Captain', tier: 'lieutenant', stats: { INT: 4, REF: 8, DEX: 7, TECH: 3, COOL: 6, WILL: 5, MOVE: 5, BODY: 6, EMP: 4 }, armor_penalty: -2, hp: 41,
+    armor: { name: 'Padded Vest', head: 12, body: 11 }, weapons: [{ name: 'Practice Cleaver', damage: '2d6' }, { name: 'Training Sidearm', damage: '2d6' }],
+    skill_bases: [{ name: 'Zero-G Grappling', base: 12 }, { name: 'Tide Tables (Your Home)', base: 9 }], shield_hp: 12,
+    gear: 'Practice Rounds x30, Riot Shield (12 HP) Fold Ladder, Pocket Lamp',
+  },
+  {
+    name: 'Wire Ghost', tier: 'lieutenant', stats: { INT: 7, REF: 4, DEX: 5, TECH: 6, COOL: 4, WILL: 4, MOVE: 5, BODY: 3, EMP: 5 }, hp: 25,
+    armor: { name: 'Padded Vest', head: 7, body: 7 }, weapons: [{ name: 'Training Sidearm', damage: '2d6' }],
+    skill_bases: [{ name: 'Signal Reading', base: 13 }, { name: 'Tide Tables', base: 9 }], role: 'Netrunner', role_ability_rank: 5,
+    programs: ['Spikefork', 'Lattice Wall'], gear: 'Practice Rounds x10, Practice Deck, Pocket Lamp',
+  },
+  {
+    name: 'Glass Twin', tier: 'mini_boss', stats: { INT: 5, REF: 8, DEX: 8, TECH: 4, COOL: 6, WILL: 6, MOVE: 7, BODY: 5, EMP: 6 }, hp: 38,
+    armor: { name: 'Padded Vest', head: 9, body: 9 }, weapons: [{ name: 'Practice Cleaver', damage: '2d6' }],
+    skill_bases: [{ name: 'Zero-G Grappling', base: 14 }, { name: 'Signal Reading', base: 11 }], role: 'Nomad', role_ability_rank: 3,
+    gear: 'Practice Rounds x40, Incendiary Lamp x2, Fold Ladder',
+  },
+  {
+    name: 'Tall Order', tier: 'boss', stats: { INT: 4, REF: 7, DEX: 8, TECH: 5, COOL: 5, WILL: 8, MOVE: 6, BODY: 11, EMP: 0 }, hp: 57,
+    armor: { name: 'Hidden Plating', head: 13, body: 13 }, weapons: [{ name: 'Claw Arm', damage: '4d6' }, { name: 'Practice Cleaver', damage: '2d6' }],
+    skill_bases: [{ name: 'Zero-G Grappling', base: 17 }, { name: 'Small Talk', base: 1 }, { name: 'Tide Tables', base: 3 }],
+    gear: 'Practice Rounds x90, Fold Ladder',
+  },
+];
+
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
   weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
@@ -479,6 +513,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   'special-moves': SYN_SPECIAL_MOVES,
   economy: SYN_ECONOMY,
   hazards: SYN_HAZARDS,
+  'npc-stat-blocks': SYN_STAT_BLOCKS,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

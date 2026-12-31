@@ -21,6 +21,7 @@
     "range-table": 10,
     "special-moves": 6,
     "economy": 85,
-    "hazards": 15
+    "hazards": 15,
+    "npc-stat-blocks": 10
   }
 }

@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
-import { CATALOG_CATEGORIES, ECONOMY_KINDS, MEDICAL_SERVICE_KINDS, type CatalogCategory, type EconomyRow, type HazardRow, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, ECONOMY_KINDS, MEDICAL_SERVICE_KINDS, type CatalogCategory, type EconomyRow, type HazardRow, type NpcStatBlockRow, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
 import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -1195,6 +1195,20 @@ export class VectorizationService {
         const lines = (real('hazards') as unknown as HazardRow[]).map(line);
         const name = 'Hazards: fire, vacuum, electrocution, radiation, exposure, falling, poisons and drugs';
         cats.push({ name: 'hazards', items: lines.length === 0 ? [] : [{ id: 'gamedata:hazards:all', text: [name, ...lines].join('\n'), name }] });
+      }
+
+      // npc-stat-blocks (#634): one chunk per opponent
+      if (want('npc-stat-blocks')) {
+        const text = (r: NpcStatBlockRow): string => [
+          `${r.name}: stock NPC stat block${r.tier ? ` (${r.tier.replace('_', ' ')})` : ''}`,
+          `${Object.entries(r.stats).map(([s, v]) => `${s} ${v}`).join(', ')}${r.armor_penalty ? `; armor lowers REF, DEX and MOVE by ${-r.armor_penalty}` : ''}`,
+          `HP ${r.hp}, ${r.armor.name}: head SP${r.armor.head}, body SP${r.armor.body}`,
+          `Weapons: ${r.weapons.map((w) => `${w.name} ${w.damage}`).join(', ')}`,
+          r.role ? `${r.role}, Role Ability Rank ${r.role_ability_rank}` : '',
+          `Skill Bases (STAT + Skill): ${r.skill_bases.map((b) => `${b.name} ${b.base}`).join(', ')}`,
+          r.programs ? `Programs: ${r.programs.join(', ')}` : '', r.gear ? `Gear: ${r.gear}` : '',
+        ].filter(Boolean).join('\n');
+        cats.push({ name: 'npc-stat-blocks', items: (real('npc-stat-blocks') as unknown as NpcStatBlockRow[]).map((r) => ({ id: `gamedata:npc-stat-blocks:${meaningNameKey(r.name)}`, text: text(r), name: r.name })) });
       }
 
       return cats;

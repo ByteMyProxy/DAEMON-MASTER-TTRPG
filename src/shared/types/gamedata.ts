@@ -480,6 +480,8 @@ export const CATALOG_CATEGORIES = [
   'economy',
   // #537: fire, vacuum, electrocution, radiation, exposure, falling, poisons and drugs (Core PDF p.181-182); not purchasable
   'hazards',
+  // #634: the stock opponents, ready to be put into a fight (Core PDF p.413-417); not purchasable
+  'npc-stat-blocks',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -591,6 +593,32 @@ export interface RadiationHazardRow { name: string; kind: 'radiation'; zone: Rad
 export interface FallHazardRow { name: string; kind: 'fall'; edge_dv: number; from: number; per: number; dice: string; landing_dv: number; cyberleg_limit: number; source?: string }
 export interface PoisonHazardRow { name: string; kind: 'poison'; intensity: HazardIntensity; dv: number; dice: string; source?: string }
 export interface DrugHazardRow { name: string; kind: 'drug'; intensity: HazardIntensity; dv: number; effect: string; source?: string }
+/** #634: how dangerous the book calls a stock opponent. */
+export const NPC_TIERS = ['mook', 'lieutenant', 'mini_boss', 'boss'] as const;
+export type NpcTier = typeof NPC_TIERS[number];
+export const NPC_BLOCK_STATS = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'MOVE', 'BODY', 'EMP'] as const;
+
+/** #634: a stock opponent as printed (Core Rulebook PDF p.413-417). `stats` are before the armor penalty; nobody of them has LUCK. */
+export interface NpcStatBlockRow {
+  name: string;
+  tier?: NpcTier;
+  stats: Record<typeof NPC_BLOCK_STATS[number], number>;
+  /** Negative; only where the book prints what armor leaves of REF, DEX and MOVE. */
+  armor_penalty?: number;
+  /** STAT + Skill + everything they own, not the Skill's level: the level is worked out when it is needed (`combat/statBlocks.ts`). */
+  skill_bases: { name: string; base: number }[];
+  hp: number;
+  armor: { name: string; head: number; body: number };
+  weapons: { name: string; damage: string }[];
+  shield_hp?: number;
+  gear?: string;
+  programs?: string[];
+  /** Only with a printed Role Ability. */
+  role?: CyberpunkRole;
+  role_ability_rank?: number;
+  source?: string;
+}
+
 export type HazardRow = FireHazardRow | DiceHazardRow | RadiationHazardRow | FallHazardRow | PoisonHazardRow | DrugHazardRow;
 
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow | TraumaTeamRow | TraumaCallRow;
@@ -617,6 +645,7 @@ export interface CatalogItemMap {
   'special-moves': SpecialMoveRow;
   economy: EconomyRow;
   hazards: HazardRow;
+  'npc-stat-blocks': NpcStatBlockRow;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -629,7 +658,7 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks'] as const satisfies readonly CatalogCategory[];
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -731,6 +760,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   if (category === 'item-repair') return typeof item.category === 'string' ? item.category : undefined;
   if (category === 'economy') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.who === 'string' ? item.who : typeof item.rank === 'number' ? item.rank : typeof item.from === 'number' ? item.from : meaningNameKey(item.name)}` : undefined;
   if (category === 'hazards') return typeof item.kind === 'string' ? `${item.kind}|${typeof item.intensity === 'string' ? item.intensity : typeof item.zone === 'string' ? item.zone : ''}` : undefined;
+  if (category === 'npc-stat-blocks') return typeof item.name === 'string' ? dedupNameKey(item.name) : undefined;
   if (category === 'special-moves') return typeof item.move === 'string' ? item.move : undefined;
   if (category === 'range-table') return typeof item.mode === 'string' && typeof item.weapon === 'string' ? `${item.mode}|${meaningNameKey(item.weapon)}` : undefined;
   if (category === 'medical-services') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.therapy === 'string' ? item.therapy : meaningNameKey(item.name)}` : undefined;

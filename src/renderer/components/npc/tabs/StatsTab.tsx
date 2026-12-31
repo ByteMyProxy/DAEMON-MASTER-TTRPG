@@ -1,4 +1,5 @@
 import type { NpcRow } from '@shared/types/npc';
+import { BlockFacts } from '../BlockFacts';
 
 const STAT_LABELS: Record<string, string> = {
   INT: 'Intelligence',
@@ -19,7 +20,7 @@ export function StatsTab({ npc }: { npc: NpcRow }) {
   const hasStats = Object.keys(stats).length > 0;
   const hasSkills = Object.keys(skills).length > 0;
 
-  if (!hasStats && !hasSkills) {
+  if (!hasStats && !hasSkills && !npc.stat_block) {
     return (
       <div className="p-3 text-xs text-text-muted/50 italic">
         No stats or skills recorded for this contact.
@@ -29,6 +30,14 @@ export function StatsTab({ npc }: { npc: NpcRow }) {
 
   return (
     <div className="p-3 space-y-4">
+      {npc.stat_block && (
+        <section>
+          <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
+            Stat block: {npc.stat_block.block}
+          </h4>
+          <BlockFacts block={npc.stat_block} />
+        </section>
+      )}
       {hasStats && (
         <section>
           <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">

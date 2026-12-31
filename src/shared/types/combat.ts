@@ -219,7 +219,7 @@ export interface CombatantArmor {
 
 /** #649: an NPC's weapon per armed attack kind. Only a Poor weapon can be jammed (Core PDF p.343). */
 export type NpcWeaponKind = Extract<AttackKind, 'ranged' | 'melee'>;
-export type NpcWeapons = Record<NpcWeaponKind, { quality: WeaponQuality; jammed: boolean; /** #521: on the ground */ dropped?: true; /** #526: who took it out of their hand (the row's id) */ taken_by?: string; /** #787: the catalog weapon they were seen with */ name?: string }>;
+export type NpcWeapons = Record<NpcWeaponKind, { quality: WeaponQuality; jammed: boolean; /** #521: on the ground */ dropped?: true; /** #526: who took it out of their hand (the row's id) */ taken_by?: string; /** #787: the catalog weapon they were seen with */ name?: string; /** #634: their stat block says that they have none */ none?: true }>;
 
 /** One encounter combatant as the client sees it. The player row resolves live from the world-state character. */
 export interface CombatantView {

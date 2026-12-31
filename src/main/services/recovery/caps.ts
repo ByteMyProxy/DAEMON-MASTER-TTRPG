@@ -169,6 +169,7 @@ export const PAGETEXT_MAX_FAILED_PAGES = 50;
  * UTF-8 bytes of page text per reply. Heap (9b, no new term): the reply arrives under `doclingSlot` in place of a
  * Docling response; <= C bytes is <= 2C as V8 strings, IPC decode (buffer + strings) and the md build (parts + joined
  * md, page texts dropped as they are used) each peak at about 4C, inside the Docling term `max(4C, 2C + P)`.
+ * #634: the stat block pages are read outside `doclingSlot`, with a cap of their own (`statBlockPages.ts`, 4 MiB).
  */
 export const PAGETEXT_MAX_TEXT_BYTES = MAX_INDEX_MD_BYTES;
 
