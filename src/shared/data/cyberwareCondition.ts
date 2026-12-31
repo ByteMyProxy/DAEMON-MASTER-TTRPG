@@ -6,7 +6,7 @@
  * Medical-grade counts only on a Cybereye, Cyberaudio Suite (an ear), Cyberarm or Cyberleg (`isMedicalGradeRow`); every reader uses that
  * predicate, so a forged flag on any other row is ignored.
  *
- * A third one, `shorted` (#555), is a piece an EMP put out of order for a minute (Core PDF p.345, p.348): it works again by
+ * A third one, `shorted` (#555), also on gear, weapons and decks (#601), is a piece an EMP put out of order for a minute (Core PDF p.345, p.348): it works again by
  * itself and needs no repair.
  *
  * Rules: Core p.893 (medical-grade: no option slots, no Humanity Loss), p.925 (50eb), p.895 (destroyed cyberware
@@ -42,6 +42,13 @@ export const SHORTED_ERRORS = {
   DESTROYED: 'This cyberware is destroyed already',
   MEDICAL_GRADE: 'A medical-grade part has no electronics to short out',
   SHIELDED: 'This limb is shielded: an EMP cannot short it out',
+  HARDENED: 'This deck has Hardened Circuitry: an EMP cannot short it out',
+  ALREADY: 'This is out of order already',
+  NOT_ELECTRONIC: 'Only cyberware, gear, weapons and cyberdecks can be shorted out',
+  INVALID: 'Name one piece of the character, with its side when it has one',
+  NONE_DUE: 'No failed check against an EMP is waiting for a piece',
+  UNKNOWN: 'The character has no such piece that still works',
+  WHICH: 'There is one on each side: say which',
 } as const;
 
 const EMP_SHIELD_RE = /\bcyberlimb and (?:its |all )?installed options cannot be (?:rendered|made) inoperable by EMP\b/i;

@@ -43,10 +43,10 @@ import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
 import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { CLOSE_ERRORS, canHold, handsFree, isUnarmed, namedHurtHand, unarmedDice } from '@shared/combat/closeCombat';
-import { RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
+import { WEAPON_ERRORS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import { effectiveStat } from '@shared/combat/derivedStats';
 import { INJURY_ERRORS } from '@shared/combat/injuredParts';
-import { cannotDodge } from '@shared/combat/injuryEffects';
+import { cannotDodge, withLegsOut } from '@shared/combat/injuryEffects';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
 import { GRAPPLE_ERRORS, GRAPPLE_PENALTY, shieldProblem } from '@shared/combat/grapple';
 import { throwRow } from '@shared/combat/rangeTable';
@@ -294,7 +294,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const damage = usesBody ? bodyDice ?? '' : asksDamage ? damageText.trim() : weaponFacts?.damage ?? '';
   const shownDamage = suppress ? 'none' : burst ? dice(AUTOFIRE_DICE) : shells ? dice(SHELL.dice) : damage || (!usesBody && weaponFacts?.no_damage ? 'none, the GM says what a hit does' : '—');
   const attackLabel = usesBody ? ATTACK_KIND_LABELS[activeKind] : isPlayerAttacker ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : npcWeapon?.name ?? ATTACK_KIND_LABELS[activeKind];
-  const dodges = (c: CombatantView) => !isUnseen(encounter, c.id) && targetDodges(c, live, defenses); // #528: nobody dodges what they do not sense
+  const dodges = (c: CombatantView) => !isUnseen(encounter, c.id) && targetDodges(c, live, defenses, status); // #528: nobody dodges what they do not sense
   const surprised = !wide && isUnseen(encounter, target?.id);
   const canDodge = !wide && usesRange(activeKind) && target !== undefined && dodges(target);
   const dodge = canDodge && avoid === 'dodge';
@@ -326,7 +326,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     : !isPlayerAttacker && !usesBody && attacker?.grapple && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker.stats.BODY ?? null) ? GRAPPLE_ERRORS.TWO_HANDED : undefined;
   const handsProblem = isPlayerAttacker ? (usesBody ? undefined : invWeapon?.hands_problem) : npcHands;
   const inStasis = target?.stasis ?? null; // #540
-  const lamed = target !== undefined && target.defense_spot === null && cannotDodge(target.critical_injuries); // #533
+  const lamed = target !== undefined && target.defense_spot === null && cannotDodge(target.kind === 'player' ? withLegsOut(target.critical_injuries, status?.legs_out) : target.critical_injuries); // #533, #601
   const helpless = target?.unconscious === true || lamed || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
@@ -342,6 +342,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     attacker?.no_action && `${INJURY_ERRORS.NO_ACTION}.`, // #533
     action.blocked && action.text,
     noDamage && 'This weapon has no damage dice in the catalog, so it cannot attack.',
+    isPlayerAttacker && !usesBody && invWeapon?.shorted && `${WEAPON_ERRORS.SHORTED}.`,
     jammed && 'The weapon is jammed.',
     npcDropped && 'The weapon is not in their hand.',
     handsProblem && `${handsProblem}.`,

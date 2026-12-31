@@ -31,6 +31,7 @@ export const STASIS_ERRORS = {
   FULL: 'The Cryopump does not take that many charges',
   OCCUPIED: 'Somebody is in it',
   BROKEN: 'It is broken',
+  SHORTED: 'An EMP put this device out of order',
   NOT_BROKEN: 'It is not broken',
   SAVE: 'In stasis nobody rolls Death Saves',
   INSIDE: 'They are in stasis: nobody gets hold of them',

@@ -21,6 +21,7 @@ interface PlaceBlastProps {
 export function PlaceBlast({ campaignId, encounter, onPlaced }: PlaceBlastProps) {
   const setLastResult = useCombatStore((s) => s.setLastResult);
   const defenses = useNetrunningStore((s) => s.defenses);
+  const own = useCombatStore((s) => (s.statusFor === campaignId ? s.status : null));
   const [area, setArea] = useState<{ of: string; pick: AreaPick }>({ of: '', pick: NOBODY });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -30,7 +31,7 @@ export function PlaceBlast({ campaignId, encounter, onPlaced }: PlaceBlastProps)
   const unseen = blast.unseen ?? []; // #528: they did not sense it coming
   const live = encounter.combatants.filter((c) => !c.defeated).map((c) => (unseen.includes(c.id) ? { ...c, shield: null } : c));
   const pick = area.of === blast.id ? area.pick : NOBODY;
-  const canDodge = (c: (typeof live)[number]) => !unseen.includes(c.id) && targetDodges(c, live, defenses);
+  const canDodge = (c: (typeof live)[number]) => !unseen.includes(c.id) && targetDodges(c, live, defenses, own);
   const problem = coverProblem(pick, live);
   const targets = areaTargets(pick, live, canDodge);
   const place = async () => {

@@ -221,7 +221,7 @@ interface CombatState {
   /** #525: an NPC takes its shield in hand or drops it, an Action. */
   setNpcShield: (campaignId: string, id: string, inHand: boolean) => Promise<void>;
   /** #526: what the table says; it takes no Action. */
-  setCondition: (campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean }) => Promise<void>;
+  setCondition: (campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean; outage?: false }) => Promise<void>;
   /** #600: the Action that wakes somebody asleep. Rejects on a refusal. */
   wake: (campaignId: string, id: string, targetId: string) => Promise<void>;
   /** #773: the fire on oneself is out, an Action (the player's Meat Action). Rejects on a refusal. */

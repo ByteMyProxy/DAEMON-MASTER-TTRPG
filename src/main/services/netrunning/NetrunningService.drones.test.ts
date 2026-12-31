@@ -60,10 +60,11 @@ const AMMO = [
   { ...SYN_AMMO, name: 'Onion Rounds', effect: 'Invented: they deal no damage. Anyone with meat eyes must beat a DV13 Grit Check. Anyone who fails suffers the Blurred Sight Critical Injury for the next minute.' },
   { ...SYN_AMMO, name: 'Odd Rounds', effect: 'Invented: they hum.' },
   { ...SYN_AMMO, name: 'Venom Rounds', effect: 'Invented: they deal no damage. The target must beat a DV13 Grit Check. Anyone who fails is dealt 2d6 damage directly to their HP.' },
+  { ...SYN_AMMO, name: 'Pulse Rounds', effect: 'Invented: they deal no damage. The target must beat a DV13 Grit Check. If they fail, the GM chooses 2 pieces of their cyberware or carried electronics to become inoperable for 1 minute.' },
 ];
 const CARRIER = {
   name: '[EXAMPLE] Carrier', kind: 'active', data: '5 MOVE•20HP',
-  description: 'Equipped with 1 of the following: • Training Sidearm with 3 Piercing Rounds • Training Sidearm with 3 Padded Rounds • Training Sidearm with 3 Venom Rounds • Training Sidearm with 3 Blazing Rounds • [EXAMPLE] Boomstick with 2 Practice Shells DV11 Electronics/Security Tech to counter',
+  description: 'Equipped with 1 of the following: • Training Sidearm with 3 Piercing Rounds • Training Sidearm with 3 Padded Rounds • Training Sidearm with 3 Venom Rounds • Training Sidearm with 3 Pulse Rounds • Training Sidearm with 3 Blazing Rounds • [EXAMPLE] Boomstick with 2 Practice Shells DV11 Electronics/Security Tech to counter',
 };
 const TWIN = { ...CARRIER, name: '[EXAMPLE] Twin', description: CARRIER.description.replace('with 1 of', 'with 2 of') };
 const SHOTGUN = { ...SYN_WEAPON_PISTOL, name: '[EXAMPLE] Boomstick', skill: 'Shoulder Arms', ammo_type: 'slug', alt_fire: { shotgun_shell: true } };
@@ -630,6 +631,13 @@ describe('special ammunition', () => {
     expect(await hp()).toBe(33);
     expect(d.said).toBe(`${VENOM} at V: 16 vs 13 — HIT: Grit 13 vs DV 13: 7 straight to HP (2 left)`);
     encounters.end(id);
+  });
+
+  it('an EMP round leaves pieces to pick (#601)', async () => {
+    const { d } = await its('Training Sidearm with 3 Pulse Rounds', seq(5, 5));
+    expect(d.said).toContain('2 piece(s) of cyberware or electronics out of order for a minute');
+    expect(row('V')!.outage).toMatchObject([{ pieces: 2 }]);
+    expect(await hp()).toBe(40);
   });
 
   it('beaten it does nothing; for a combatant without that STAT the GM settles it', async () => {

@@ -21,7 +21,7 @@ export function roundsText(w: Pick<InventoryWeaponStatus, 'rounds' | 'arrows' | 
 
 /** Why this weapon cannot attack now. */
 export const weaponProblem = (w: InventoryWeaponStatus): string | undefined =>
-  (w.damage_missing ? 'No damage' : w.jammed ? 'Jammed' : w.empty ? 'Empty' : w.arrows?.length === 0 ? 'No arrows' : w.hands_problem);
+  (w.shorted ? 'Shorted out' : w.damage_missing ? 'No damage' : w.jammed ? 'Jammed' : w.empty ? 'Empty' : w.arrows?.length === 0 ? 'No arrows' : w.hands_problem);
 
 type Actor = Pick<CombatantView, 'turn_action'>;
 export const leftOf = (attacker: Actor, round: number | null, attack: { kind: AttackKind; rof?: Rof; aimed?: boolean }): number | null =>

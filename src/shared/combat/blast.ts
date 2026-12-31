@@ -3,7 +3,7 @@
  * and UI. A blast that misses its DV still goes off, where the GM says: it waits in `encounters.blast` until somebody says who is there.
  */
 import type { BlastView } from '../types/combat.js';
-import { FIRE_MAX, RESIST_INJURIES_MAX, SLEEP_MAX, type AmmoEffect } from './ammoEffects.js';
+import { DISABLES_MAX, FIRE_MAX, RESIST_INJURIES_MAX, SLEEP_MAX, type AmmoEffect } from './ammoEffects.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 
 /** Length of a side of the area, in m/yds; the aimed-at square is its centre. */
@@ -38,12 +38,14 @@ function readEffect(o: object | null): AmmoEffect | null {
   const [dv, skill, dice, named] = [intIn(raw, 'dv', 1, 99), text(raw, 'skill'), readDice(asObject(ownValue(raw, 'dice'))), ownValue(raw, 'injuries')];
   const injuries = Array.isArray(named) && named.length > 0 && named.length <= RESIST_INJURIES_MAX && named.every((n): n is string => typeof n === 'string' && n !== '' && n.length <= 200) ? named : undefined;
   const minutes = intIn(asObject(ownValue(raw, 'sleep')), 'minutes', 1, SLEEP_MAX);
-  if (raw && (dv === undefined || skill === undefined || (!dice && !injuries && minutes === undefined))) return null;
+  const [disables, injury] = [intIn(raw, 'disables', 1, DISABLES_MAX), text(raw, 'injury')]; // #601
+  if (raw && (dv === undefined || skill === undefined || (!dice && !injuries && minutes === undefined && disables === undefined && injury === undefined))) return null;
   const burns = intIn(o, 'burns', 1, FIRE_MAX);
   return {
     ...(ablate === undefined ? {} : { ablate }),
     ...(raw ? { resist: {
       dv: dv!, skill: skill!, ...(dice ? { dice: { count: dice.count, sides: dice.sides as 6 | 10 } } : {}), ...(injuries ? { injuries } : {}),
+      ...(disables === undefined ? {} : { disables }), ...(injury === undefined ? {} : { injury }),
       ...(minutes === undefined ? {} : { sleep: { minutes } }), ...(ownValue(raw, 'meat') === true ? { meat: true as const } : {}),
       ...(ownValue(raw, 'eyes') === true ? { eyes: true as const } : {}), ...(ownValue(raw, 'flash') === true ? { flash: true as const } : {}),
     } } : {}),

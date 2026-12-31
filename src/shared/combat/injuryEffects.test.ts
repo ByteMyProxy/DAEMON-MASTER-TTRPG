@@ -1,6 +1,6 @@
 // #532: what a Critical Injury does, read from its text. Invented [EXAMPLE] texts in the shape the reader knows.
 import { describe, expect, it } from 'vitest';
-import { headMultiplier, hurtHands, injuredMove, injuryEffectText, injuryTerms, moveInjuries, openPenalties, readInjuryEffects, readInvolves } from './injuryEffects.js';
+import { headMultiplier, hurtHands, injuredMove, injuryEffectText, injuryTerms, moveInjuries, openPenalties, withLegsOut, readInjuryEffects, readInvolves } from './injuryEffects.js';
 import { INJURY_TERMS } from './rules.js';
 import { effectiveStat } from './derivedStats.js';
 import { needsHurtHand, grabHurtHand } from './closeCombat.js';
@@ -90,6 +90,14 @@ it('the head multiplier is 2, or the highest an injury gives', () => {
   const skull = (n: number) => hurt('Any Name', `Aimed Shots to your head multiply the damage of this example by ${n} instead of 2.`);
   expect([headMultiplier([]), headMultiplier([ALL]), headMultiplier([skull(3), skull(4)]), headMultiplier([{ ...(skull(4) as object), quick_fixed: true }])]).toEqual([2, 2, 4, 2]);
   expect(headMultiplier([hurt('Cracked Skull', 'Unreadable.')])).toBe(2);
+});
+
+it('a leg that is out of order stands in for what else is wrong with that leg only (#601)', () => {
+  const on = (name: string, side: string) => ({ name, side });
+  const gone = on('Lost Leg', 'left');
+  expect(withLegsOut([on('Sore Leg', 'left'), on('Sore Leg', 'right'), on('Sore Arm', 'left')], [gone])).toEqual([on('Sore Leg', 'right'), on('Sore Arm', 'left'), gone]);
+  expect(withLegsOut([gone], [])).toEqual([gone]);
+  expect(withLegsOut(undefined, undefined)).toEqual([]);
 });
 
 it('a hurt hand matters when the healthy ones are not enough', () => {

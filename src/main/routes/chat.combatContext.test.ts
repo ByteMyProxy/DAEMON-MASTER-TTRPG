@@ -283,6 +283,20 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect(prompt).toContain('Stasis (Core Rulebook PDF p.353-354)');
   });
 
+  it('what an EMP put out of order, and what is left for the GM to pick (#601)', async () => {
+    const cId = await createCampaign();
+    expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);
+    await addNpc(cId, '[EXAMPLE] Clerk', 5);
+    const { combatants } = encounterService.getActive(cId)!;
+    const [npc, me] = ['npc', 'player'].map((kind) => combatants.find((c) => c.kind === kind)!);
+    expect((await send(cId)).world.combat).not.toHaveProperty('emp');
+    vi.restoreAllMocks();
+    for (const [id, n] of [[npc.id, 2], [npc.id, 3], [me.id, 2]] as const) encounterService.addOutage(cId, id, n);
+    const { world, prompt } = await send(cId);
+    expect((world.combat as { emp: unknown[] }).emp).toEqual(expect.arrayContaining([{ name: '[EXAMPLE] Clerk', pieces_out_of_order: 5 }, { name: me.name, pieces_for_you_to_pick: 2 }]));
+    expect(prompt).toContain('emp.out.left');
+  });
+
   it('who is asleep (#600)', async () => {
     const cId = await createCampaign();
     expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);

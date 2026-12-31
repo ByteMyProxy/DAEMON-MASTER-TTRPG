@@ -81,6 +81,16 @@ describe('into a device', () => {
     expect(await s.row('you')).toMatchObject({ stasis: { hp: 9 }, unconscious: true });
   });
 
+  it('one that an EMP put out of order is refused, and shown so (#601)', async () => {
+    const s = await scene({ fight: true });
+    const item = s.own(SYN_PUMP);
+    await s.change({ hp: { current: 0, max: 40 } });
+    ok(await post(`/api/inventory/${s.character}/cyberware/${item}/shorted`, { on: true }));
+    expect((await s.status()).stasis_gear).toMatchObject([{ item_id: item, shorted: true, charges: 2 }]);
+    await no(s.stasis({ item_id: item, combatant_id: s.ids.doc }), STASIS_ERRORS.SHORTED);
+    expect((await s.status()).stasis_gear).toMatchObject([{ charges: 2 }]);
+  });
+
   it('a Cryotank takes a Medical Tech Check: a failure costs the Action and nothing else', async () => {
     const s = await scene({ fight: true, rolled: true });
     ok(await s.next()); // the Doc's Turn

@@ -5,6 +5,7 @@ import { applyGmHazards, hasGmHazard, hazardLabel } from '@/lib/gmHazards';
 import { GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import { activeHazards, HAZARD_CHOICES, hazardResultText } from '@/lib/hazards';
 import { HAZARD_ERRORS as E, readHazardRequest } from '@shared/combat/hazards';
+import { SHORTED_ERRORS } from '@shared/data/cyberwareCondition';
 import type { StateMutation } from '@shared/types/chat';
 import type { HazardResult } from '@shared/types/combat';
 
@@ -50,6 +51,17 @@ describe('GM hazards (#537)', () => {
     post.mockClear();
     expect((await applyGmHazards('camp', block(m('dose.poison.strong.now', V), m('dose.drug.mild', '')), post)).map((o) => o.text)).toEqual([E.INVALID, E.INVALID]);
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it('what an EMP puts out (#601)', async () => {
+    const post = vi.fn(async (_url: string, body: unknown) => ({ name: (body as { name: string }).name, left: 1 })).mockResolvedValueOnce({ name: 'Odd Leg', left: 0 });
+    const out = await applyGmHazards('camp', block(m('emp.out.left', 'Odd Leg'), m('emp.out', 'Odd Lamp')), post);
+    expect(post.mock.calls).toEqual([['/api/game/emp', { campaign_id: 'camp', name: 'Odd Leg', side: 'left' }], ['/api/game/emp', { campaign_id: 'camp', name: 'Odd Lamp' }]]);
+    expect(out.map((o) => o.text)).toEqual(['Shorted out: Odd Leg', 'Shorted out: Odd Lamp; 1 more to pick']);
+    post.mockClear();
+    expect((await applyGmHazards('camp', block(m('emp.in', 'x'), m('emp.out.up', 'x'), m('emp.out.left.now', 'x')), post)).map((o) => o.text)).toEqual([E.INVALID, E.INVALID, E.INVALID]);
+    expect(post).not.toHaveBeenCalled();
+    expect((await applyGmHazards('camp', block(m('emp.out', 'x')), vi.fn().mockRejectedValue(new ApiError(409, SHORTED_ERRORS.NONE_DUE)))).map((o) => o.text)).toEqual([SHORTED_ERRORS.NONE_DUE]);
   });
 
   it('anything else is refused without a request, and only three are taken', async () => {

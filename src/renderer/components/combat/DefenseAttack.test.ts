@@ -143,6 +143,11 @@ it('a drone dodges as whoever runs it', () => {
   const lame = (REF: number) => ({ ...YOU, can_dodge: false, stats: { REF }, critical_injuries: [{ name: 'Lame', effect: 'You cannot dodge attacks.', treated: false, body_part: 'body' }] }) as CombatantView;
   expect([8, 7].map((ref) => targetDodges(WALKER, [WALKER, lame(ref)], [drone({ controller: 'runner' })]))).toEqual([true, false]);
   expect(targetDodges(lame(8), [lame(8)], [])).toBe(false);
+  // #601: neither does a Cyberleg that is out; a REF lowered below 8 does, whatever the row says
+  const slow = { ...YOU, can_dodge: false, stats: { REF: 8 }, critical_injuries: [] } as CombatantView;
+  const by = (own: object) => targetDodges(WALKER, [WALKER, slow], [drone({ controller: 'runner' })], own as never);
+  const legs_out = [{ name: 'Lame', effect: 'You cannot dodge attacks.', treated: false, side: 'left' }];
+  expect([by({ legs_out, effective_stats: { REF: 8 } }), by({ legs_out, effective_stats: { REF: 5 } }), by({ legs_out: [], effective_stats: { REF: 5 } })]).toEqual([true, false, false]);
 });
 
 describe('a weapon that hits an area (#773)', () => {

@@ -241,11 +241,11 @@ const demonHold = ({ id, name }: DemonNode, check: number): NonNullable<NetFloor
 const termNote = (terms?: readonly RollModifier[]): string => { const note = modifierNote(terms); return note && ` ${plainText(note, 200)}`; };
 const orderLine = ({ name }: Pick<Defense, 'name'>, order: DefenseOrder): string => (order === 'use' ? `You use ${name} with your own Skills` : `You switch ${name} ${order}`);
 /** #582, #773: the check against what a hit carries. */
-function resistNote({ dv, skill, dice, injuries, flash, immune, machine, sleep, out_already: out, total, passed, damage, applied_modifiers }: ResistOutcome): string {
+function resistNote({ dv, skill, dice, injuries, flash, immune, machine, sleep, disables, injury, out_already: out, total, passed, damage, applied_modifiers }: ResistOutcome): string {
   const list = (injuries ?? []).map((i) => plainText(i, 60)).join(', ');
-  const falls = sleep ? `Prone and asleep for ${sleep.minutes} min` : `${list} for a minute`;
+  const falls = injury !== undefined ? plainText(injury, 60) : disables !== undefined ? `${disables} piece(s) of cyberware or electronics out of order for a minute` : sleep ? `Prone and asleep for ${sleep.minutes} min` : `${list} for a minute`;
   if (machine) return 'a machine: nothing happens'; // #600
-  if (immune) return flash ? 'protected against the light and the noise: nothing happens' : 'no eye of flesh: nothing happens';
+  if (immune) return injury !== undefined ? 'protected: nothing happens' : flash ? 'protected against the light and the noise: nothing happens' : 'no eye of flesh: nothing happens';
   if (total === undefined) return `${skill} DV ${dv} or ${dice ? `${dice.count}d${dice.sides} straight to HP` : falls}: yours to settle`;
   return `${skill} ${total}${termNote(applied_modifiers)} vs DV ${dv}: ${passed ? 'RESISTED' : damage !== undefined ? `${damage} straight to HP` : out ? 'Prone, and out already' : falls}`;
 }

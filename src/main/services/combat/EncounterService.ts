@@ -65,6 +65,7 @@ import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 import { NPC_SHIELD_HP, SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import {
   GRAPPLE_ERRORS, grappleOf, heldBody, isOut, losesAction, nextChoke, readConditions, readGrapples, type StoredConditions, type StoredGrapple,
+  OUTAGES_MAX, openOutages, type Outage,
 } from '../../../shared/combat/grapple.js';
 
 /** Ended encounters kept per campaign; older ones are deleted (cascade) when a new encounter starts. */
@@ -313,6 +314,7 @@ function toView(row: CombatantRow): CombatantView {
   const round = isIntIn(row.round, 1, Number.MAX_SAFE_INTEGER) ? row.round : null;
   const stasis = conditions.stasis ?? null;
   const unconscious = stasis !== null || isOut(conditions, round);
+  const outages = openOutages(conditions, round);
   const hp = readHp(row);
   // #531: the player's HP and BODY are in the world state, which clears the flag (`CombatService.settleDying`)
   const dying = row.kind === 'player' || (hp?.current === 0 && stats.BODY !== undefined);
@@ -357,6 +359,7 @@ function toView(row: CombatantRow): CombatantView {
     unconscious,
     ...(stasis === null && unconscious && conditions.asleep !== undefined ? { asleep: true as const } : {}),
     ...(row.kind === 'npc' && conditions.machine ? { machine: true as const } : {}),
+    ...(outages.length > 0 ? { outage: outages.map(({ pieces, until }) => ({ pieces, ...(until === 0 ? {} : { last_round: until }) })) } : {}), // #601
     dead: conditions.dead === true,
     death_save_due: dying && stasis === null && round !== null && row.defeated !== 1 && conditions.save_due === round,
     can_move: !held && !prone && !unconscious && !noMove,
@@ -1336,6 +1339,27 @@ export class EncounterService {
     if (readConditions(row.conditions).asleep !== undefined) this.writeConditions(row, { unconscious: undefined, asleep: undefined });
   }
 
+  /** #601 (Core PDF p.346): a failed check: so many pieces, for a minute. Inside the caller's transaction. */
+  addOutage(campaignId: string, id: string, pieces: number): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    const { round } = this.requireTurnState(campaignId);
+    const open = openOutages(readConditions(row.conditions), round);
+    this.writeConditions(row, { outage: [...open, { pieces, until: round === null ? 0 : round + ROUNDS_PER_MINUTE - 1 }].slice(-OUTAGES_MAX) });
+  }
+
+  /** #601: the oldest failed check with a piece left to pick; `take` picks it. Null without one. */
+  nextOutage(campaignId: string, id: string, take = false): Outage | null {
+    const row = this.requireCombatantRow(campaignId, id);
+    const [first, ...rest] = openOutages(readConditions(row.conditions), this.requireTurnState(campaignId).round);
+    if (!first) return null;
+    if (take) this.setOutages(row, first.pieces > 1 ? [{ ...first, pieces: first.pieces - 1 }, ...rest] : rest);
+    return first;
+  }
+
+  private setOutages(row: Pick<CombatantRow, 'id' | 'encounter_id'>, outage: Outage[]): void {
+    this.writeConditions(row, { outage: outage.length > 0 ? outage : undefined });
+  }
+
   /** #600: the Action that wakes somebody; the player's is taken by the caller too. No roll. */
   wakeUp(campaignId: string, id: string, targetId: string): void {
     this.db.transaction(() => {
@@ -1382,7 +1406,7 @@ export class EncounterService {
   }
 
   /** What the table says about somebody (sleeping gas, a kick, a slap in the face): no Action, never the Turn. */
-  setCondition(campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean }): CombatantView {
+  setCondition(campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean; outage?: false }): CombatantView {
     return this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
       if (change.prone !== undefined) this.setProne(campaignId, id, change.prone);
@@ -1399,6 +1423,7 @@ export class EncounterService {
         if (row.kind !== 'npc' || typeof row.defense_spot === 'string') throw new ConflictError(GRAPPLE_ERRORS.MACHINE);
         this.writeConditions(row, { machine: change.machine || undefined });
       }
+      if (change.outage === false) this.setOutages(row, []); // #601
       return this.getCombatant(campaignId, row.encounter_id, id);
     })();
   }
@@ -1495,6 +1520,10 @@ export class EncounterService {
         for (const v of this.views(state)) if (v.unconscious && this.isOutForAMinute(campaignId, v.id)) {
           const { asleep = 1 } = readConditions(this.requireCombatantRow(campaignId, v.id).conditions); // #600
           this.writeConditions({ id: v.id, encounter_id: state.id }, { unconscious: 1 + asleep * ROUNDS_PER_MINUTE });
+        }
+        for (const v of this.views(state)) if (v.outage) { // #601
+          const { outage = [] } = readConditions(this.requireCombatantRow(campaignId, v.id).conditions);
+          this.writeConditions({ id: v.id, encounter_id: state.id }, { outage: outage.map((o) => ({ ...o, until: o.until || ROUNDS_PER_MINUTE })) });
         }
       }
       this.ensureActive(state);

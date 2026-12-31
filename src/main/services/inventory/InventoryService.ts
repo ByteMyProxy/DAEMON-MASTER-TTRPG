@@ -96,6 +96,7 @@ import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../s
 import {
   DECK_ERRORS, clonedProgram, deckData, deckJobs, deckSide, installOf, installProblem, isArmDeckOption, isSaved, ownedDecks, pickDeckForArm, savedIn,
   type DeckJob, type DeckRow, type ProgramOf,
+  installedOn,
 } from '../../../shared/netrunning/deck.js';
 import {
   HL_PAID_KEY, LOOSE_ARM_ERRORS, LOOSE_ARM_KEY, changesWithAnAction, comesOffWhole, isChip, isHlPaid, isQuickChangeMount, readLooseArm, wholeArm,
@@ -367,6 +368,10 @@ interface CheckoutRequestItem {
   ammoType?: string;
 }
 
+/** #601: out of order for a minute after an EMP; a cyberware row's is in its install state. */
+const isShorted = (row: Pick<InventoryItem, 'item_data'>): boolean => readShorted(parseJsonObject(row.item_data)) !== null;
+/** Room for the Round an outage gets later, too. */
+const LONGEST_OUTAGE = (id: string): Shorted => ({ until: { encounter: id, round: Number.MAX_SAFE_INTEGER } });
 const isWeapon = (row: Pick<InventoryItem, 'item_category'>): boolean => row.item_category === 'weapon' || row.item_category === 'weapons';
 
 /** What an item is worth, `price` null when nothing says (#621). `lot`: the rounds of one, when the quantity counts lots of ammunition. */
@@ -1116,7 +1121,7 @@ export class InventoryService {
   /** #773 (Core PDF p.352, p.361, p.363): what working cyberware and worn gear keep out of a flashbang, by their catalog text. */
   senseGuard(characterId: string): { light?: true; noise?: true } {
     const working = new Set(this.cyberwareStates(characterId).flatMap((s) => (s.working && !s.medicalGrade ? [s.id] : [])));
-    const worn = this.getInventory(characterId).filter((i) => working.has(i.id) || (i.item_category === 'gear' && i.equipped));
+    const worn = this.getInventory(characterId).filter((i) => working.has(i.id) || (i.item_category === 'gear' && i.equipped && !isShorted(i)));
     return Object.assign({}, ...worn.map((i) => readSenseGuard(this.gameDataService.getItemByKey(i.item_key)?.item.description)));
   }
 
@@ -1133,7 +1138,7 @@ export class InventoryService {
   fallGear(characterId: string): { grapple: boolean; cyberlegs: boolean } {
     const leg = canonicalCyberwareName('Cyberleg');
     const legs = new Set(this.cyberwareStates(characterId).flatMap((s) => (s.working && !s.medicalGrade && s.side !== null && canonicalCyberwareName(s.name) === leg ? [s.side] : [])));
-    const gun = this.getInventory(characterId).some((i) => i.item_category === 'gear' && dedupNameKey(i.item_name) === dedupNameKey('Grapple Gun') && !outOfHand(i.item_data).dropped);
+    const gun = this.getInventory(characterId).some((i) => i.item_category === 'gear' && dedupNameKey(i.item_name) === dedupNameKey('Grapple Gun') && !outOfHand(i.item_data).dropped && !isShorted(i));
     return { grapple: gun || this.hasWorkingCyberware(characterId, 'Grapple Hand'), cyberlegs: legs.size >= 2 };
   }
 
@@ -1995,16 +2000,25 @@ export class InventoryService {
    */
   setShorted(characterId: string, inventoryId: string, shorted: Shorted | null): { item: InventoryItem } {
     return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
-      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      const item = this.ownRow(characterId, inventoryId);
       const { [SHORTED_KEY]: _was, ...data } = parseCyberwareData(item.item_data);
-      if (shorted) {
+      if (!isShorted(item) && !this.canBeShorted(item)) throw new ValidationError(SHORTED_ERRORS.NOT_ELECTRONIC);
+      if (shorted && isShorted(item)) throw new ConflictError(SHORTED_ERRORS.ALREADY);
+      if (shorted && item.item_category !== 'cyberware') {
+        // #601: carried electronics; which of it is electronic is the table's word
+        if (item.item_category === 'programs' && this.isHardened(characterId, item.id)) throw new ValidationError(SHORTED_ERRORS.HARDENED);
+        if (item.item_category === 'programs' && this.inShieldedArm(characterId, item)) throw new ValidationError(SHORTED_ERRORS.SHIELDED);
+        assertItemDataCap(JSON.stringify({ ...data, [SHORTED_KEY]: LONGEST_OUTAGE(inventoryId) }));
+        this.splitStack(characterId, item, item.equipped);
+        item.quantity = 1;
+      } else if (shorted) {
         const state = this.cyberwareStates(characterId).find((s) => s.id === inventoryId);
         if (!state?.installed || state.inactiveReason === 'invalid_placement') throw new ValidationError(SHORTED_ERRORS.NOT_INSTALLED);
         if (state.destroyed) throw new ValidationError(SHORTED_ERRORS.DESTROYED);
         if (state.medicalGrade) throw new ValidationError(SHORTED_ERRORS.MEDICAL_GRADE);
         if (state.shielded) throw new ValidationError(SHORTED_ERRORS.SHIELDED);
         // Room for the Round it gets later, too
-        assertItemDataCap(JSON.stringify({ ...data, [SHORTED_KEY]: { until: { encounter: inventoryId, round: Number.MAX_SAFE_INTEGER } } }));
+        assertItemDataCap(JSON.stringify({ ...data, [SHORTED_KEY]: LONGEST_OUTAGE(inventoryId) }));
       }
       const itemJson = JSON.stringify(shorted ? { ...data, [SHORTED_KEY]: shorted } : data);
       this.setItemData(characterId, inventoryId, itemJson);
@@ -2012,10 +2026,44 @@ export class InventoryService {
     }))();
   }
 
+  /** #601: what an EMP can reach at all. */
+  private canBeShorted(row: InventoryItem): boolean {
+    return ['cyberware', 'gear', 'weapon', 'weapons'].includes(row.item_category) || (row.item_category === 'programs' && this.isDeckRow(row));
+  }
+
+  /** #601 (Core PDF p.350): the deck has a piece of hardware that keeps an EMP from it. */
+  private isHardened(characterId: string, deckId: string): boolean {
+    const programOf = catalogProgramOf(this.gameDataService);
+    return installedOn(this.getInventory(characterId), deckId).some(({ row, job }) => job?.kind !== 'install' && readHardware(programOf(row)).hardened === true);
+  }
+
+  /** #559, #601: an implant's shield covers the whole Cyberarm, the deck in it too (Core PDF p.367). */
+  private inShieldedArm(characterId: string, deck: InventoryItem): boolean {
+    const side = deckSide(deck);
+    return side !== null && this.cyberwareStates(characterId).some((s) => s.installed && s.side === side && s.shielded && limbKindOf(s.name) === 'arm');
+  }
+
+  /** #601: the piece the GM named: one in the body first, then a carried one; always one that still works. */
+  findShortable(characterId: string, name: string, side?: Side): string {
+    const wanted = dedupNameKey(name);
+    const body = this.cyberwareStates(characterId).filter((s) => s.installed && !s.shorted && !s.destroyed && !s.shielded && !s.medicalGrade && s.inactiveReason !== 'invalid_placement'
+      && dedupNameKey(s.name) === wanted && (side === undefined || s.side === side));
+    if (new Set(body.map((s) => s.side)).size > 1) throw new ConflictError(SHORTED_ERRORS.WHICH);
+    const id = body[0]?.id ?? (side !== undefined ? undefined : this.getInventory(characterId).find((r) => r.item_category !== 'cyberware' && dedupNameKey(r.item_name) === wanted
+      && this.canBeShorted(r) && !isShorted(r) && !(r.item_category === 'programs' && (this.isHardened(characterId, r.id) || this.inShieldedArm(characterId, r))))?.id);
+    if (id === undefined) throw new ConflictError(SHORTED_ERRORS.UNKNOWN);
+    return id;
+  }
+
+  /** #601: the natural sides whose Cyberleg is out of order: it hangs there like a dismembered one (Core PDF p.346). */
+  deadLegs(characterId: string): Side[] {
+    return this.cyberwareStates(characterId).flatMap((s) => (s.installed && s.side !== null && isNaturalSide(s.side) && limbKindOf(s.name) === 'leg' && (s.destroyed || s.shorted) ? [s.side] : []));
+  }
+
   /** Every piece that is out, also one that was taken out of the body meanwhile. */
   private shortedRows(characterId: string): { row: InventoryItem; shorted: Shorted }[] {
     return this.getInventory(characterId).flatMap((row) => {
-      const shorted = row.item_category === 'cyberware' ? readShorted(parseJsonObject(row.item_data)) : null;
+      const shorted = readShorted(parseJsonObject(row.item_data));
       return shorted ? [{ row, shorted }] : [];
     });
   }
@@ -2571,6 +2619,7 @@ export class InventoryService {
         return { row, facts: held(this.cyberweaponFacts(state.rules.cyberweapon!), by), jammed: false, coat: coatedWith(row.item_data), round, rangeNames: this.rangeNames(row, state.rules.cyberweapon), builtIn: true, hurtHand: false };
       }
     } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
+    if (isShorted(row)) throw new ConflictError(WEAPON_ERRORS.SHORTED); // #601
     const facts = held(this.weaponFacts(row), by);
     return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: coatedWith(row.item_data), round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined, hurtHand: implant === undefined && needsHurtHand(facts, grip.arms, grip.body, hold.injuries) };
   }
@@ -3000,6 +3049,7 @@ export class InventoryService {
         name: InventoryService.weaponName(row.item_name) + (where ? ` (${InventoryService.weaponName(where)})` : grenade ? ' (grenade)' : ''),
         quality: facts.quality,
         jammed: !own && InventoryService.isJammed(row.item_data),
+        ...(!own && isShorted(row) ? { shorted: true as const } : {}),
         equipped: usable,
         quantity: row.quantity,
         ...(!usable ? outOfHand(row.item_data) : {}),
@@ -3285,7 +3335,7 @@ export class InventoryService {
         if (isFired(place.item_data)) place.item_data = withoutKey(place.item_data!, FIRED_KEY); // #522: a copy is in no fight
         if (isDropped(parseJsonObject(place.item_data))) place.item_data = inHandAgain(place.item_data!); // #521
         if (coatedWith(place.item_data) !== null) place.item_data = withoutKey(place.item_data!, COATED_KEY);
-        if (item.item_category === 'cyberware' && readShorted(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, SHORTED_KEY); // #555
+        if (readShorted(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, SHORTED_KEY); // #555
         insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);
       });
 

@@ -3,6 +3,7 @@
  * server's own plan (`planAttack`) says what they roll. A number nobody knows is named instead of guessed (#252). Pure.
  */
 import { isAimed } from '@shared/combat/aimedShot';
+import { withLegsOut } from '@shared/combat/injuryEffects';
 import { attackStatName, skillLookupFromMap } from '@shared/combat/combatants';
 import type { WeaponQuality } from '@shared/combat/derivedStats';
 import {
@@ -27,7 +28,7 @@ export type Odds =
 
 /** What the window knows of the campaign's character besides their row. */
 export interface OwnFacts {
-  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_ignored' | 'critical_injuries' | 'hurt_hand'> | null;
+  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_ignored' | 'critical_injuries' | 'hurt_hand'> & Partial<Pick<CombatStatus, 'legs_out'>> | null;
   own: Pick<CampaignCharacter, 'skillChips' | 'skillBonuses' | 'attackBonuses'> | null;
 }
 
@@ -66,7 +67,7 @@ function attackerSide(view: CombatantView, a: OddsAttack, { status, own }: OwnFa
 function characterSide(view: CombatantView, player: CombatantView | undefined, { status, own }: OwnFacts): DefenderSide {
   return {
     view, ref: status?.effective_stats?.REF ?? null, dex: status?.effective_stats?.DEX ?? null, skills: skillLookupFromMap(player?.skills ?? {}),
-    wound: status?.wound_state ?? null, painless: status?.wound_ignored, chips: own?.skillChips ?? [], grappled: player?.grapple?.role, injuries: status?.critical_injuries,
+    wound: status?.wound_state ?? null, painless: status?.wound_ignored, chips: own?.skillChips ?? [], grappled: player?.grapple?.role, injuries: withLegsOut(status?.critical_injuries, status?.legs_out),
   };
 }
 

@@ -11,6 +11,8 @@ import { DAMAGE_AMOUNT_ERROR, damageResultText, parseDamageAmount, type DamageTa
 import { resultTag } from '@/lib/combatLog';
 import { activeHazards, HAZARD_CHOICES, hazardResultText, type HazardChoice } from '@/lib/hazards';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { EmpPicks } from '@/components/combat/Emp';
+import { outageText } from '@/lib/grapple';
 import { COVER_TEXT } from '@/lib/fireModes';
 import { injuryTitle } from '@shared/combat/injuredParts';
 import { INJURY_UNREAD, injuryEffectText } from '@shared/combat/injuryEffects';
@@ -306,6 +308,9 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
         {!isPlayer && <Button size="sm" variant="outline" className="text-danger" onClick={() => act(store.removeNpc(campaignId, id), focusContacts)} aria-label={`Remove ${name}`}>Remove from the fight</Button>}
       </div>
 
+      {combatant.outage && (isPlayer
+        ? <EmpPicks campaignId={campaignId} characterId={own?.inventory_character_id ?? null} text={outageText(combatant) || ''} over={() => act(store.setCondition(campaignId, id, { outage: false }))} />
+        : <Button size="sm" variant="outline" onClick={() => act(store.setCondition(campaignId, id, { outage: false }))} aria-label={`${name}: the EMP is over`}>EMP is over</Button>)}
       {combatant.stasis && <InStasis campaignId={campaignId} stasis={combatant.stasis} name={name} patientId={id} />}
       {!row.defense && !row.defeated && <Hazards campaignId={campaignId} combatant={combatant} />}
       {!row.defense && !row.defeated && <FallForm campaignId={campaignId} name={name} combatantId={id} npc={!isPlayer} />}

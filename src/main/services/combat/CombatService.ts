@@ -156,13 +156,13 @@ import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../
 import { endsWithTime, readStreetEncounter, tableAt } from '../../../shared/combat/encounterRoll.js';
 import { POLICE_DIE, policeCall, policeDue, policeGroups, policeHere, policeLines, policeRow } from '../../../shared/combat/corpPolice.js';
 import { currentPlace } from '../../../shared/rules/places.js';
-import { cannotDodge, headMultiplier, hurtByMoving, isSense, readInjuryEffects, stoppedByMoving, type Involves } from '../../../shared/combat/injuryEffects.js';
+import { cannotDodge, headMultiplier, hurtByMoving, isSense, readInjuryEffects, stoppedByMoving, withLegsOut, type Involves } from '../../../shared/combat/injuryEffects.js';
 import { INJURY_ERRORS, injurySide, injuryTitle, openSides, whatFalls, type Held, type InjurySide } from '../../../shared/combat/injuredParts.js';
 import { canSuffer, isSuffered, withInjuries } from '../../../shared/combat/injuries.js';
 import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
-import { REPLACEMENT_ERRORS, SHORTED_ERRORS, injuredCyberware, lostPartFoundation, lostPartHasSide, readReplacement, settledShorted, type InjuredCyberware } from '../../../shared/data/cyberwareCondition.js';
+import { REPLACEMENT_ERRORS, SHORTED_ERRORS, injuredCyberware, lostPartFoundation, lostPartHasSide, readReplacement, readShorted, settledShorted, type InjuredCyberware } from '../../../shared/data/cyberwareCondition.js';
 import { REPAIR_ERRORS, type RepairSkill, type RepairView } from '../../../shared/data/itemRepair.js';
 import { mirrorHumanity, mirrorVitals } from '../../utils/characterOverlay.js';
 import { LUCK_ERRORS } from '../../../shared/rules/luck.js';
@@ -276,6 +276,8 @@ type InTheWay = Parameters<typeof shieldProblem>[1];
 interface Haggler extends NpcRole { id: string; name: string }
 const HAGGLE_SKILL = 'Trading';
 const OPERATOR = 'Operator';
+/** #601: the Critical Injury a Cyberleg out of order stands for. */
+const DEAD_LEG = 'Dismembered Leg';
 
 /** What the player rolls in `characterRoll`: a named STAT, or a Role Ability without one (#652). */
 type PlayerCheck = ({
@@ -645,6 +647,20 @@ export class CombatService {
   private getInjuries(state: WorldState): ActiveCriticalInjury[] {
     const injuries = state.character?.critical_injuries;
     return Array.isArray(injuries) ? injuries.filter(i => i && typeof i === 'object') : [];
+  }
+
+  /** #601 (Core PDF p.346): a Cyberleg that is out of order acts as a dismembered leg, which stands in for whatever else is wrong with that leg. */
+  private legsOut(campaignId: string, state: WorldState): ActiveCriticalInjury[] {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const legs = characterId === null ? [] : this.inventoryService.deadLegs(characterId);
+    const gone = legs.length > 0 ? this.lastingInjury(DEAD_LEG) : undefined;
+    const has = (side: Side) => this.getInjuries(state).some((i) => i.name === gone?.name && injuryEffectActive(i) && injurySide(i) === side);
+    return gone ? legs.filter((side) => !has(side)).map((side) => ({ ...gone, side: side as 'left' | 'right' })) : [];
+  }
+
+  /** The injuries as they count for dodging and MOVE, a leg that is out of order (#601) included. Never stored, treated or shown as an injury. */
+  private mobilityInjuries(campaignId: string, state: WorldState): ActiveCriticalInjury[] {
+    return withLegsOut(this.getInjuries(state), this.legsOut(campaignId, state));
   }
 
   /** Running penalty (0-50) + the Base penalty of every injury whose effect is active (0-10 each). */
@@ -1238,7 +1254,7 @@ export class CombatService {
     };
     return {
       view, ref: effective('REF'), dex: effective('DEX'), skills: skillLookupFromList(this.playerSkillList(campaignId, state)), wound, armorPenalty,
-      grappled: this.grappled(campaignId), injuries: this.getInjuries(state), ...this.chipGear(campaignId),
+      grappled: this.grappled(campaignId), injuries: this.mobilityInjuries(campaignId, state), ...this.chipGear(campaignId),
     };
   }
 
@@ -1261,7 +1277,7 @@ export class CombatService {
   /** Whether a combatant can dodge a shot now, so somebody has to say if they do (REF 8, a drone as whoever runs it). */
   canDodge(campaignId: string, state: WorldState, view: CombatantView): boolean {
     if (view.unconscious || isHumanShield(view)) return false; // #526
-    if (view.defense_spot === null && cannotDodge(view.kind === 'player' ? this.getInjuries(state) : view.critical_injuries)) return false; // #533
+    if (view.defense_spot === null && cannotDodge(view.kind === 'player' ? this.mobilityInjuries(campaignId, state) : view.critical_injuries)) return false; // #533
     const side = view.kind === 'player' ? this.characterSide(campaignId, state, view) : this.npcDefender(campaignId, state, view);
     return !side.helpless && (side.combatNumber !== undefined || (side.ref ?? 0) >= DODGE_MIN_REF);
   }
@@ -1276,7 +1292,7 @@ export class CombatService {
     return {
       ...turn,
       reactions: {
-        dodge: target.defense_spot === null && cannotDodge(target.kind === 'player' ? this.getInjuries(state) : target.critical_injuries) ? ENEMY_TURN_ERRORS.HURT // #533
+        dodge: target.defense_spot === null && cannotDodge(target.kind === 'player' ? this.mobilityInjuries(campaignId, state) : target.critical_injuries) ? ENEMY_TURN_ERRORS.HURT // #533
           : !usesRange(kind) ? ENEMY_TURN_ERRORS.OPPOSED : this.canDodge(campaignId, state, target) || ENEMY_TURN_ERRORS.NO_DODGE,
         shield: this.canInterpose(campaignId, state, target, attack) || (shieldUp(shield) && shieldProblem(shield, attack)) || SHIELD_ERRORS.NONE,
       },
@@ -1462,9 +1478,11 @@ export class CombatService {
       const hit = this.land(campaignId, state, target, { kind: 'attack', damage: { rolls, sides, times }, location, attackKind, ...roundOf(effect) }, rng);
       return { ...hit, ...this.catchFire(campaignId, target.id, effect, hit.damage) };
     }
-    if (!effect.resist || target.defense_spot !== null) return {}; // nothing that lives in a Defense
+    if (!effect.resist) return {};
+    if (target.defense_spot !== null) return { no_effect: true }; // nothing that lives in a Defense, and no cyberware (FAQ p.4)
     const resist = this.resistCheck(campaignId, state, target, effect.resist, rng);
-    return { resist, ...(resist.damage === undefined ? {} : this.land(campaignId, state, target, { kind: 'direct', damage: { amount: resist.damage } }, rng)) };
+    const hit = this.failedHit(resist);
+    return { resist, ...(hit ? this.land(campaignId, state, target, hit, rng) : {}) };
   }
 
   /** #773 (Core PDF p.347): damage that got through armor sets the target on fire when the ammunition does that. */
@@ -1690,6 +1708,7 @@ export class CombatService {
   private stasisGear(characterId: string, occupied: ReadonlySet<string>): StasisGearView[] {
     return this.inventoryService.getStasisGear(characterId).map(({ row, gear }) => ({
       item_id: row.id, name: row.item_name, kind: gear.kind, quantity: row.quantity, broken: isDeviceBroken(row.item_data), occupied: occupied.has(row.id),
+      ...(readShorted(parseJsonObject(row.item_data)) ? { shorted: true as const } : {}),
       ...(gear.kind === 'pump' ? { charges: chargesLeft(row.item_data, gear), max_charges: gear.charges, refuel_eb: gear.refuel_eb } : { dv: gear.dv }),
     }));
   }
@@ -1768,6 +1787,7 @@ export class CombatService {
       const { gear, name } = found;
       if (own) {
         if (isDeviceBroken(own.row.item_data)) throw new ConflictError(STASIS_ERRORS.BROKEN);
+        if (readShorted(parseJsonObject(own.row.item_data))) throw new ConflictError(STASIS_ERRORS.SHORTED); // #601
         if (this.occupied(campaignId, state).has(own.row.id)) throw new ConflictError(STASIS_ERRORS.OCCUPIED);
         if (gear.kind === 'pump' && chargesLeft(own.row.item_data, gear) < 1) throw new ConflictError(STASIS_ERRORS.EMPTY);
       }
@@ -2209,11 +2229,36 @@ export class CombatService {
     if (campaignId === null) throw new ValidationError(SHORTED_ERRORS.NEEDS_CAMPAIGN);
     let result: { item: InventoryItem } | undefined;
     await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => this.db.getDatabase().transaction(() => {
-      result = this.inventoryService.setShorted(characterId, inventoryId, on ? settledShorted({}, this.encounters.getActive(campaignId)) : null);
+      result = on ? this.shortOut(campaignId, state, characterId, inventoryId) : this.inventoryService.setShorted(characterId, inventoryId, null);
       this.mirrorCharacterVitals(characterId, state);
       return this.validateAndWrite(state);
     })(), DEFAULT_WORLD_STATE, this.dataDir);
     return result!;
+  }
+
+  /** One piece goes out. #601: with a failed check waiting, it is one of its pieces and comes back with that minute. Inside the caller's transaction. */
+  private shortOut(campaignId: string, state: WorldState, characterId: string, inventoryId: string): { item: InventoryItem } {
+    const fight = this.encounters.getActive(campaignId);
+    const player = this.playerRow(campaignId)?.id;
+    const due = player === undefined ? null : this.encounters.nextOutage(campaignId, player);
+    const done = this.inventoryService.setShorted(characterId, inventoryId, due && fight ? { until: { encounter: fight.id, ...(due.until > 0 ? { round: due.until + 1 } : {}) } } : settledShorted({}, fight));
+    if (due) this.encounters.nextOutage(campaignId, player!, true);
+    return done;
+  }
+
+  /** #601 (Core PDF p.346): the GM names a piece that a failed check against an EMP puts out. Only while one waits for it. */
+  async pickShorted(campaignId: string, name: string, side?: Side): Promise<{ name: string; left: number }> {
+    await this.validateCampaign(campaignId);
+    let picked: { name: string; left: number } | undefined;
+    await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => this.db.getDatabase().transaction(() => {
+      const [characterId, player] = [this.campaignManager.getCampaignCharacterId(campaignId), this.playerRow(campaignId)];
+      if (characterId === null || !player?.outage) throw new ConflictError(SHORTED_ERRORS.NONE_DUE);
+      const { item } = this.shortOut(campaignId, state, characterId, this.inventoryService.findShortable(characterId, name, side));
+      this.mirrorCharacterVitals(characterId, state);
+      picked = { name: InventoryService.weaponName(item.item_name), left: sum((this.playerRow(campaignId)?.outage ?? []).map((o) => o.pieces)) };
+      return this.validateAndWrite(state);
+    })(), DEFAULT_WORLD_STATE, this.dataDir);
+    return picked!;
   }
 
   /** After a change of the fight, or with `over` when hours pass: outages get their Rounds or end. True when it changed `state`. */
@@ -2424,22 +2469,51 @@ export class CombatService {
 
   /** The target's own check against what a hit carries (a poison, Core PDF p.345): beaten, nothing happens; else the damage it deals, or they fall asleep (#600). */
   private resistCheck(campaignId: string, state: WorldState, target: CombatantView, asked: Resisted, rng?: RngFn): ResistOutcome {
-    const { dv, skill, dice, eyes, flash, sleep, meat } = asked;
+    const { dv, skill, dice, eyes, flash, sleep, meat, disables, injury } = asked;
     if ((meat || eyes) && target.machine) return { ...asked, immune: true, machine: true }; // #600 (FAQ p.10)
     const guard = flash && target.kind === 'player' ? this.senseGuard(campaignId) : {};
     const injuries = asked.injuries?.filter((n) => !(guard.light && /\beye\b/i.test(n)) && !(guard.noise && /\bear\b/i.test(n)));
     if (asked.injuries && injuries?.length === 0) return { ...asked, immune: true };
     if (injuries) asked = { ...asked, injuries };
     if (eyes && target.kind === 'player' && !this.hasMeatEye(campaignId)) return { ...asked, immune: true };
+    if (injury !== undefined && target.kind === 'player' && this.senseGuard(campaignId)[/\beye\b/i.test(injury) ? 'light' : 'noise'] && /\b(?:eye|ear)\b/i.test(injury)) return { ...asked, immune: true }; // #601
+    if (injury !== undefined && !this.lastingInjury(injury)) return { ...asked };
     const rows = (injuries ?? []).flatMap((name) => this.injuryRows().filter((r) => r.name.toLowerCase() === name.toLowerCase()).slice(0, 1));
     if (rows.length !== (injuries?.length ?? 0)) return { ...asked }; // the table is not imported: the GM's to settle (#252)
     const roll = this.ownCheck(campaignId, state, target, { dv, skill }, rng);
     if (!roll) return { ...asked };
     if (roll.passed) return { ...asked, ...roll };
+    if (disables !== undefined) this.encounters.addOutage(campaignId, target.id, disables); // #601
     return {
       ...asked, ...roll, ...(sleep && !this.encounters.fallAsleep(campaignId, target.id, sleep.minutes) ? { out_already: true as const } : {}), ...(dice ? { damage: rollDice(dice.count, dice.sides, rng).total } : {}),
       ...(rows.length > 0 ? { injuries: this.sufferForAMinute(campaignId, state, target.id, rows) } : {}),
     };
+  }
+
+  /** #601: the catalog's Critical Injury of this name as a hit gives it; undefined without its row (#252). */
+  private lastingInjury(name: string): ActiveCriticalInjury | undefined {
+    const row = this.injuryRows().find((r) => r.name.toLowerCase() === name.toLowerCase());
+    return row && CombatService.injuryRecord(row);
+  }
+
+  /** What a failed check then does as a hit of its own: straight to HP, or an injury that lasts, with its Bonus Damage (#601); null: neither. */
+  private failedHit({ damage, injury, passed }: ResistOutcome): HitInput | null {
+    if (damage !== undefined) return { kind: 'direct', damage: { amount: damage } };
+    const named = injury !== undefined && passed === false ? this.lastingInjury(injury) : undefined;
+    return named ? { kind: 'direct', damage: { amount: 0 }, named } : null;
+  }
+
+  /**
+   * #601 (Core PDF p.350): what every shot of such a weapon does to whoever fires it without protection, hit or miss. Nobody knows what an
+   * NPC wears, or a character without an inventory. Changes `state`; inside the attack unit, after everything else.
+   */
+  private shooterSuffers(campaignId: string, state: WorldState, id: string, { without, injury }: NonNullable<WeaponDamage['shooter']>, rng?: RngFn): NonNullable<CombatResult['shooter']> {
+    const view = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === id);
+    const named = this.lastingInjury(injury);
+    if (view?.kind !== 'player' || !named || this.campaignManager.getCampaignCharacterId(campaignId) === null) return { injury, open: true };
+    if (this.senseGuard(campaignId)[without === 'ear' ? 'noise' : 'light']) return { injury, protected: true };
+    const hit = this.land(campaignId, state, view, { kind: 'direct', damage: { amount: 0 }, named }, rng);
+    return { injury, hp_after: hit.hp_after, ...(hit.aimed_injury ? { suffered: injuryTitle(hit.aimed_injury) } : {}), ...(hit.stabilization_lost ? { stabilization_lost: true as const } : {}) };
   }
 
   /** What of a flashbang does not reach the character (#773). */
@@ -2617,6 +2691,7 @@ export class CombatService {
     }
     if (req.weaponName !== undefined) ({ weapon: weapon0, rangeNames } = this.namedCatalogWeapon(req.weaponName, req));
     if (burst) checkFire('autofire', weapon0);
+    const shooter = weapon0?.own?.shooter; // #601
     const damage0 = unarmed ? null : weapon0 !== null ? weaponDice(weapon0) : parseWeaponDamage(req.weaponDamage);
     const skill0 = weapon0?.skill ?? req.weaponSkill;
     if (attackKind === 'ranged' && !(RANGED_WEAPON_SKILLS as readonly string[]).includes(skill0 ?? '')) {
@@ -2726,6 +2801,7 @@ export class CombatService {
         const dmg = weaponRow !== null && !burst ? weaponDice(weaponRow.weapon) : damageOf(side, state0);
         const coat = weaponRow?.coat ?? null;
         const own = (weaponRow?.weapon ?? weapon0)?.own;
+        if (own?.shooter && !shooter) throw new ConflictError(WEAPON_ERRORS.CHANGED);
         const effect: AmmoEffect = coat !== null ? { noDamage: true } : weaponEffect(weaponRow?.ammo ?? {}, own); // #598
         const second = this.secondRoll(campaignId, burst || isAimed(location) ? undefined : effect.second, req.secondLuck);
         takeAttack(weaponRow?.weapon ?? weapon0);
@@ -2764,13 +2840,14 @@ export class CombatService {
           return { result: { ...common, ...this.hitInTheWay(campaignId, state0, target, dice, effect, rng), hp_after: hpBefore, death_save_required: false } };
         }
         this.touched(campaignId, targetId, attackKind); // before what is on the blade, which may put them to sleep again
-        if (own?.noDamage) common.gm_effect = true;
+        if (own?.noDamage && !own.check) common.gm_effect = true;
         if (effect.noDamage) {
           // #552, #553 (Core PDF p.345, p.355, FAQ): the poison instead of the weapon's damage, and only for what is alive
           if (coat !== null) common.coated_with = coat;
           const poison = target.defense_spot !== null ? undefined : coat !== null ? this.inventoryService.poisonOf(coat) : effect.resist;
           if (poison) common.resist = this.resistCheck(campaignId, state0, target, poison, rng);
-          hit = common.resist?.damage === undefined ? null : { kind: 'direct', damage: { amount: common.resist.damage } };
+          else if (effect.resist && target.defense_spot !== null) common.no_effect = true;
+          hit = common.resist ? this.failedHit(common.resist) : null;
         } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, ...roundOf(effect), named };
         if (hit === null) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
         const applied = this.npcHit(target, hit, rng);
@@ -2791,11 +2868,12 @@ export class CombatService {
       }, this.beforeUnit ? () => this.beforeUnit?.('npc') : undefined);
       const unit = () => this.db.getDatabase().transaction(() => {
         const done = rollUnit();
+        if (shooter) done.shooter = this.shooterSuffers(campaignId, state0, attackerId, shooter, rng);
         req.commit?.(done);
         return done;
       })();
-      if (!req.interpose) return unit();
-      // #526: the person in the way may be the player, whose HP are in the world-state
+      if (!req.interpose && !shooter) return unit();
+      // #526: the person in the way may be the player, and so may the shooter (#601), whose HP are in the world-state
       let inWay: CombatResult | undefined;
       await updateJson<WorldState>(wsPath, (state) => this.db.getDatabase().transaction(() => {
         state0 = state;
@@ -2829,6 +2907,7 @@ export class CombatService {
         attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
         target_kind: r.target_kind, hp_before: hp.current, ...(req.move ? { special_move: req.move.id } : {}), ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}),
         ...(unarmed ? { damage_dice: `${dmg.count}d${dmg.sides}` } : {}), ...burstOf(r.attack, weapon0), ...(unseen ? { unseen: true as const } : {}),
+        ...(shooter ? { shooter: { injury: shooter.injury, open: true as const } } : {}), // #601: who shoots at the character is an NPC
       };
       if (!r.attack.hit) {
         // A miss changes nothing (updateJson rewrites the same content)
@@ -2849,9 +2928,12 @@ export class CombatService {
       }
       this.touched(campaignId, targetId, attackKind);
       if (effect.noDamage) {
-        result = { ...common, gm_effect: true, hp_after: hp.current, death_save_required: false };
+        result = {
+          ...common, ...(effect.resist ? {} : { gm_effect: true as const }), hp_after: hp.current, death_save_required: false,
+          ...this.landRound(campaignId, state, target, { rolls, sides: dmg.sides, location: 'body', attackKind }, effect, rng), // #601
+        };
         if (jamNpc(side, r.attack)) result.weapon_jammed = true;
-        return state;
+        return this.validateAndWrite(state);
       }
       const applied = this.applyHitToPlayer(
         campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, ...roundOf(effect), named }, rng,
@@ -2975,7 +3057,9 @@ export class CombatService {
       result.ammo = this.firedRound(own.characterId, { ...own, ammo: effect }, attackKind === 'thrown');
     }
     const lands: Blast = { total: attack.rollResult, dv: attack.dv, attackKind, dice, effect };
-    if (weapon.own?.noDamage && (attack.hit || blast)) result.gm_effect = true;
+    if (weapon.own?.noDamage && !weapon.own.check && (attack.hit || blast)) result.gm_effect = true;
+    const { shooter } = weapon.own ?? {};
+    if (shooter) result.shooter = this.shooterSuffers(campaignId, state, attackerId, shooter, rng);
     if (attack.hit) return { ...result, ...this.landArea(campaignId, state, req.mode, targets, lands, rng) };
     if (!blast) return result;
     const generic = attackKind === 'thrown' ? 'Grenade' : range!.weapon;
@@ -4524,7 +4608,7 @@ export class CombatService {
         armor_penalty: status.armor_penalty,
         weapons: null,
         shield: this.shieldOf(campaignId, state, c),
-        can_dodge: !c.unconscious && !isHumanShield(c) && !cannotDodge(status.critical_injuries) && status.effective_stats.REF !== null && status.effective_stats.REF >= DODGE_MIN_REF,
+        can_dodge: !c.unconscious && !isHumanShield(c) && !cannotDodge(withLegsOut(status.critical_injuries, status.legs_out)) && status.effective_stats.REF !== null && status.effective_stats.REF >= DODGE_MIN_REF,
         // #519: any other Action of the Round counts too
         turn_action: actionNow(c.turn_action, view.round) ?? (view.round !== null && actionTaken(state, `${view.id}:${view.round}`) ? OTHER_ACTION(view.round) : null),
       }),
@@ -4644,7 +4728,7 @@ export class CombatService {
     const wound = woundState(hp.current, hp.max);
     const woundIgnored = wound === 'serious' && this.chipGear(campaignId).painless;
     const timed = readTimedPenalties(state.character.timed_penalties);
-    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId), timed, injuries: this.getInjuries(state) };
+    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId), timed, injuries: this.mobilityInjuries(campaignId, state) };
     const effectiveOf = (name: 'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY'): number | null => {
       const base = this.playerStat(state, name);
       return base === null ? null : effectiveStat(name, base, ctx);
@@ -4692,6 +4776,7 @@ export class CombatService {
       effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
       cyberarm: this.hasCyberware(campaignId, state, 'Cyberarm'),
       shorted: inventoryCharacterId ? this.inventoryService.getShorted(inventoryCharacterId) : [],
+      legs_out: this.legsOut(campaignId, state),
       gm_controlled: this.inventoryService.isGmControlled(inventoryCharacterId),
       trauma_message_id: state.trauma_done?.message_id ?? null,
       harvest: state.harvest ? { message_id: state.harvest.message_id, taken: state.harvest.taken } : null,
@@ -4823,7 +4908,7 @@ export class CombatService {
     const stat = effectiveStat(opts.statName, baseStat, {
       armorPenalty, wound, humanity: opts.statName === 'EMP' ? this.playerHumanity(campaignId, state) : null,
       body: opts.statName === 'BODY' ? this.bodyEffects(campaignId) : [],
-      timed: readTimedPenalties(state.character.timed_penalties), injuries: this.getInjuries(state),
+      timed: readTimedPenalties(state.character.timed_penalties), injuries: this.mobilityInjuries(campaignId, state),
     });
     return (luck) => ({
       ...resolveSkillRoll(stat, opts.skill + (opts.operator ?? 0), [...applied, ...luck], opts.dv, rng),

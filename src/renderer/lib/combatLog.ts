@@ -21,16 +21,19 @@ const atZero = (r: Pick<CombatResult, 'hp_before' | 'hp_after' | 'damage'>) => (
 /** #600: a failed check that puts to sleep. */
 const asleep = (r: Pick<CombatResult, 'resist'>) => (r.resist?.sleep && r.resist.passed === false && !r.resist.out_already ? 'ASLEEP' : null);
 
+/** #601: a failed check against an EMP. */
+const shorted = (r: Pick<CombatResult, 'resist'>) => (r.resist?.disables && r.resist.passed === false ? 'EMP' : null);
+
 const attackTag = (r: CombatResult): string => {
   if (!r.attack.hit) return 'MISS';
   if (r.shield) return 'SHIELD';
   if (r.human_shield) return `${lost(r.human_shield.hp_before, r.human_shield.hp_after) ?? 'NO DAMAGE'}, IN THE WAY`;
-  return lost(r.hp_before, r.hp_after) ?? atZero(r) ?? asleep(r) ?? (r.damage && !r.resist ? 'ARMOR HELD' : 'NO DAMAGE');
+  return lost(r.hp_before, r.hp_after) ?? atZero(r) ?? asleep(r) ?? shorted(r) ?? (r.damage && !r.resist ? 'ARMOR HELD' : 'NO DAMAGE');
 };
 const areaTag = (r: AreaAttackResult): string => {
   if (!r.attack.hit && !r.placed) return 'MISS';
   const total = r.targets.reduce((sum, t) => sum + Math.max(0, t.hp_before - t.hp_after) + (t.human_shield ? Math.max(0, t.human_shield.hp_before - t.human_shield.hp_after) : 0), 0);
-  return lost(total, 0) ?? r.targets.map(atZero).find((t) => t !== null) ?? r.targets.map(asleep).find((t) => t !== null) ?? 'NO DAMAGE';
+  return lost(total, 0) ?? r.targets.map(atZero).find((t) => t !== null) ?? r.targets.map(asleep).find((t) => t !== null) ?? r.targets.map(shorted).find((t) => t !== null) ?? 'NO DAMAGE';
 };
 const suppressionTag = (r: SuppressionResult): string => {
   const down = r.targets.filter((t) => t.must_take_cover).length;

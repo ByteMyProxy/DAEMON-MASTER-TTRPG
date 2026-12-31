@@ -29,6 +29,10 @@ describe('slots (Core PDF p.205, p.209, p.354, p.365)', () => {
     expect(deckSlots({ ...CATALOG.get('Bare'), slots: 'x' } as never, true)).toBeNull();
   });
 
+  it('a deck an EMP put out of order cannot be used (#601)', () => {
+    expect(decks([row('Mid'), row('Mid', { shorted: {} })]).map((d) => d.usable)).toEqual([true, false]);
+  });
+
   it('Black ICE takes 2, a program or hardware 1 unless printed', () => {
     expect([{ type: 'black_ice' }, { type: 'booster' }, { type: 'hardware' }, { type: 'hardware', slot_cost: 2 }].map(slotCostOf)).toEqual([2, 1, 1, 2]);
   });

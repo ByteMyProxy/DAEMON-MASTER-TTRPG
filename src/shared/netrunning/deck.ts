@@ -5,6 +5,7 @@
  * One such row is one copy. A deck built into a cyberarm has `item_data.in_cyberarm` (the side). A program a Backup Drive
  * holds (#571) is on no deck and has `item_data.saved_on` (the drive's row id); a DNA Lock has `item_data.locked_to` (its owner).
  */
+import { readShorted } from '../data/cyberwareCondition.js';
 import { readLooseArm } from '../data/quickChange.js';
 import type { NetrunnerProgram } from '../types/gamedata.js';
 import { isUnpricedKey } from '../data/unpricedKey.js';
@@ -59,7 +60,7 @@ export interface OwnedDeck<R extends DeckRow = DeckRow> {
   /** Null: the catalog row has no slot count, so nothing can be installed or loaded (#252). */
   slots: number | null;
   side: Side | null;
-  /** A loose deck always; one in a cyberarm while its option is installed and works (never while the arm is off, #546). */
+  /** Not while an EMP keeps it out (#601). A loose deck always; one in a cyberarm while its option is installed and works (never while the arm is off, #546). */
   usable: boolean;
 }
 
@@ -95,7 +96,7 @@ export function ownedDecks<R extends DeckRow>(rows: readonly R[], programOf: Pro
     : new Set<Side | null>();
   return decks.map((row) => {
     const side = deckSide(row);
-    return { row, side, slots: deckSlots(programOf(row), side !== null || readLooseArm(row.item_data) !== null), usable: side === null ? readLooseArm(row.item_data) === null : arms.has(side) };
+    return { row, side, slots: deckSlots(programOf(row), side !== null || readLooseArm(row.item_data) !== null), usable: readShorted(parseJsonObject(row.item_data)) === null && (side === null ? readLooseArm(row.item_data) === null : arms.has(side)) };
   });
 }
 
