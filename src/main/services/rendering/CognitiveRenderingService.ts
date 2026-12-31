@@ -103,7 +103,7 @@ export class CognitiveRenderingService {
           notable_npcs: location.notable_npcs,
           source: location.source,
         };
-        filtered_fields.push('notes', 'dangerLevel');
+        filtered_fields.push('notes', 'dangerLevel', 'threat_rating');
         return {
           content: JSON.stringify(partial, null, 2),
           detail_level: detailLevel,
@@ -116,7 +116,7 @@ export class CognitiveRenderingService {
           name: location.name,
           district: location.district,
         };
-        filtered_fields.push('type', 'description', 'dangerLevel', 'notable_npcs', 'notes', 'source');
+        filtered_fields.push('type', 'description', 'dangerLevel', 'threat_rating', 'notable_npcs', 'notes', 'source');
         return {
           content: JSON.stringify(minimal, null, 2),
           detail_level: detailLevel,
@@ -129,7 +129,7 @@ export class CognitiveRenderingService {
           name: location.name,
           rumor: 'You\'ve heard whispers about this place...',
         };
-        filtered_fields.push('district', 'type', 'description', 'dangerLevel', 'notable_npcs', 'notes', 'source');
+        filtered_fields.push('district', 'type', 'description', 'dangerLevel', 'threat_rating', 'notable_npcs', 'notes', 'source');
         return {
           content: JSON.stringify(rumor, null, 2),
           detail_level: detailLevel,

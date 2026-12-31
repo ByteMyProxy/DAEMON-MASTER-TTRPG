@@ -10,6 +10,7 @@ import { useIntelRevisionStore } from '@/state/intelRevisionStore';
 import { useMissionStore } from '@/state/missionStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 import { useNpcStore } from '@/state/npcStore';
+import { usePlaceStore } from '@/state/placeStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { useRestoreRevisionStore } from '@/state/restoreRevisionStore';
@@ -24,7 +25,7 @@ export async function readAgain(campaignId: string, session: string | undefined)
   await Promise.all([
     timePassed(campaignId), characterChanged(campaignId),
     net.fetchState(campaignId), net.fetchDefenses(campaignId), net.fetchArchitectures(campaignId),
-    useReputationStore.getState().fetch(campaignId), useMissionStore.getState().load(campaignId), ip.fetchHistory(campaignId),
+    useReputationStore.getState().fetch(campaignId), useMissionStore.getState().load(campaignId), usePlaceStore.getState().load(campaignId), ip.fetchHistory(campaignId),
     ...(session ? [ip.fetchMoments(campaignId, session), ip.fetchBeats(campaignId, session)] : []),
   ]);
 }

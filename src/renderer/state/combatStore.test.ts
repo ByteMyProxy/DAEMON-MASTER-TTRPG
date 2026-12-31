@@ -267,7 +267,7 @@ describe('combatStore server calls', () => {
         return result;
       });
       await useCombatStore.getState().damageNpc(CAMPAIGN, 'N', { amount: 4, target: 'body', attackKind: 'ranged' });
-      expect(api.get).not.toHaveBeenCalled();
+      expect(api.get.mock.calls.filter(([url]) => !String(url).startsWith('/api/game/places/'))).toEqual([]); // the other campaign reads its own places
     });
 
     it('an encounter answer (or failure) for a campaign that is no longer active is dropped', async () => {

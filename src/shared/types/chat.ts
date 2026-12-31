@@ -49,6 +49,8 @@ export interface StateMutation {
   deed?: string;
   negative?: boolean;
   replace?: boolean;
+  /** #636, `location.current` only: `value` is the place. Checked by the server (`readPlaceChange`). */
+  threat_rating?: string | null;
 }
 
 export interface MechanicsBlock {

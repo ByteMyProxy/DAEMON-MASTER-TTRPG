@@ -29,6 +29,7 @@ import { EnemyTurnService } from './services/combat/EnemyTurnService.js';
 import { TurnUndoService } from './services/combat/TurnUndoService.js';
 import { setDiceSource } from '../shared/dice/index.js';
 import { oneOperation, turnDice } from './utils/turnDice.js';
+import { PlaceService } from './services/world/PlaceService.js';
 import { ReputationService } from './services/reputation/ReputationService.js';
 import { CognitiveRenderingService } from './services/rendering/CognitiveRenderingService.js';
 import { ConsequenceService } from './services/consequences/ConsequenceService.js';
@@ -118,6 +119,7 @@ export interface ServiceRequest extends Request {
     enemyTurnService: EnemyTurnService;
     turnUndoService: TurnUndoService;
     reputationService: ReputationService;
+    placeService: PlaceService;
     renderingService: CognitiveRenderingService;
     consequenceService: ConsequenceService;
     missionService: MissionService;
@@ -296,6 +298,7 @@ const characterManager = new CharacterManager(db, inventoryService);
 const encounterService = new EncounterService(db);
 const combatService = new CombatService(db, campaignManager, gameDataService, getDataDir(), inventoryService, encounterService);
 const reputationService = new ReputationService(db, campaignManager);
+const placeService = new PlaceService(campaignManager); // #636
 const renderingService = new CognitiveRenderingService(db, campaignManager);
 const consequenceService = new ConsequenceService(db, campaignManager);
 
@@ -711,9 +714,9 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 };
 
 // Attach services to request (I-4: properly typed middleware)
-const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader });
+const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, placeService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader });
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, placeService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService, livingService, nightMarketService, barterService, worldReader };
   next();
 });
 
@@ -1010,5 +1013,5 @@ if (!isTestRun) {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService, nightMarketService, barterService };
+export { app, db, campaignManager, sessionManager, combatService, encounterService, enemyTurnService, turnUndoService, reputationService, placeService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService, nightMarketService, barterService };
 export default app;

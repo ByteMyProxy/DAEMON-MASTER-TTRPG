@@ -160,6 +160,7 @@ export const WorldStateSchema = {
         maxProperties: 50
       }
     },
+    current_location: { type: 'string' as const, maxLength: 200 }, // #636
     facts: {
       type: 'array' as const,
       maxItems: 50000,

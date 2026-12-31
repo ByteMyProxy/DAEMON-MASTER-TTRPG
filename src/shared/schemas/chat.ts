@@ -51,6 +51,7 @@ export const mechanicsBlockSchema = {
           deed: { type: ['string', 'null'] },
           negative: { type: ['boolean', 'null'] },
           replace: { type: ['boolean', 'null'] },
+          threat_rating: { type: ['string', 'null'] }, // #636: location.current only
         },
         required: ['field'],
       },
