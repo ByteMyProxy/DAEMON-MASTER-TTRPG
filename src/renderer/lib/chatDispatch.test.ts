@@ -44,6 +44,7 @@ function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
     movePlace: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Now at Dock' }]),
     encounter: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Rolled an encounter' }]),
     daysPassed: vi.fn().mockResolvedValue(undefined),
+    planConsequence: vi.fn().mockResolvedValue(undefined),
     onCombatOutcomes: vi.fn(),
     netrunAction: vi.fn().mockResolvedValue(undefined),
     post: vi.fn().mockResolvedValue({}),
@@ -276,6 +277,55 @@ describe('a street encounter (#638)', () => {
     const foreign = deps();
     await dispatchCommittedMessage(message('e4', street, OTHER), foreign);
     for (const d of [switched, restored, foreign]) expect(d.encounter).not.toHaveBeenCalled();
+  });
+});
+
+describe('a planned consequence (#849)', () => {
+  const plan = { name: '[EXAMPLE] Debt', text: '[EXAMPLE] They call it in.', in_days: 5 };
+  const days = fence('MECHANICS', { state_mutations: [{ field: 'time.days', delta: 7 }, { field: 'reputation.heat', delta: 1 }] });
+  const street = fence('ENCOUNTER', { act: 'roll' });
+  const order = () => {
+    const done: string[] = [];
+    const later = (name: string) => vi.fn(() => new Promise<never>((r) => { setTimeout(() => { done.push(name); r([] as never); }, 5); }));
+    return { done, d: deps({ mechanics: vi.fn(() => { done.push('mechanics'); }), other: vi.fn(() => { done.push('other'); }), daysPassed: later('days'), encounter: later('encounter'), planConsequence: later('plan') }) };
+  };
+
+  it('is sent when the days of its message have passed, with and without an encounter, and says nothing on the card', async () => {
+    const { done, d } = order();
+    await dispatchCommittedMessage(message('c1', `${fence('CONSEQUENCE', plan)}\n${days}`), d);
+    expect(done).toEqual(['mechanics', 'other', 'days', 'plan']);
+    expect(vi.mocked(d.planConsequence).mock.calls).toEqual([[CAMPAIGN, plan]]);
+    expect(d.onCombatOutcomes).not.toHaveBeenCalled();
+    const both = order();
+    await dispatchCommittedMessage(message('c2', `${fence('CONSEQUENCE', plan)}\n${street}`), both.d);
+    expect(both.done).toEqual(['other', 'days', 'plan', 'encounter']);
+  });
+  it('is dropped before days or heat of the same message can bring it about', async () => {
+    const { done, d } = order();
+    await dispatchCommittedMessage(message('c3', `${days}\n${fence('CONSEQUENCE', { drop: '[EXAMPLE] Debt' })}\n${fence('ENCOUNTER', { act: 'bounty', id: '0a1b2c3d', eb: 3 })}`), d);
+    expect(done).toEqual(['plan', 'encounter', 'mechanics', 'other']);
+    expect(vi.mocked(d.planConsequence).mock.calls).toEqual([[CAMPAIGN, { drop: '[EXAMPLE] Debt' }]]);
+  });
+  it('is sent once per message, the first readable one, and not for one that nobody can read', async () => {
+    const d = deps();
+    const msg = message('c4', `${fence('CONSEQUENCE', { ...plan, in_days: 0 })}\n${fence('CONSEQUENCE', plan)}\n${fence('CONSEQUENCE', { ...plan, name: 'Second' })}`);
+    for (let i = 0; i < 2; i++) await dispatchCommittedMessage(msg, d);
+    await dispatchCommittedMessage(message('c5', fence('CONSEQUENCE', { name: 'x' })), d);
+    expect(vi.mocked(d.planConsequence).mock.calls).toEqual([[CAMPAIGN, plan]]);
+  });
+  it('not after a switch of the campaign or a restored snapshot meanwhile, nor for a message of another campaign', async () => {
+    let active: string = CAMPAIGN;
+    const text = fence('CONSEQUENCE', plan);
+    const switched = deps({ currentCampaignId: () => active, daysPassed: async () => { active = OTHER; } });
+    await dispatchCommittedMessage(message('c6', text), switched);
+    const restored = deps({ daysPassed: async () => { useRestoreRevisionStore.getState().bump(); } });
+    await dispatchCommittedMessage(message('c7', text), restored);
+    const foreign = deps();
+    await dispatchCommittedMessage(message('c8', text, OTHER), foreign);
+    for (const d of [switched, restored, foreign]) expect(d.planConsequence).not.toHaveBeenCalled();
+    const dropped = deps({ planConsequence: vi.fn(async () => { useRestoreRevisionStore.getState().bump(); }) });
+    await dispatchCommittedMessage(message('c9', `${days}\n${fence('CONSEQUENCE', { drop: 'x' })}`), dropped);
+    expect(dropped.mechanics).not.toHaveBeenCalled();
   });
 });
 

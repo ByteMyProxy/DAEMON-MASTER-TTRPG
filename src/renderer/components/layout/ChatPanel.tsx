@@ -105,6 +105,7 @@ import { readServiceOffer } from '@shared/rules/services';
 import { readSaleOffer } from '@shared/rules/selling';
 import { readHumanityLossFence } from '@shared/rules/trauma';
 import type { ChatMessage, MechanicsBlock, PlayerRollBlock, RollRequestBlock } from '@shared/types/chat';
+import { withoutComments } from '@shared/utils/chatFence';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 
 // A3: Module-scope Set deduplicates NPC auto-creates per campaign (`<campaign id>:<name>`) within a session.
@@ -432,7 +433,8 @@ function StreamingBubble({ content }: { content: string }) {
     <div className="flex justify-start mb-3">
       <div className="w-full bg-void border border-border rounded px-3 py-2 text-sm text-text-primary break-words">
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={GM_MARKDOWN_COMPONENTS}>
-          {stripOfferFences(stripGenerateArchitectureFence(content))}
+          {/* #849: the blocks for the app stay hidden from their first character on; this has to come last */}
+          {withoutComments(stripOfferFences(stripGenerateArchitectureFence(content)))}
         </ReactMarkdown>
         <span className="inline-block w-1.5 h-3.5 bg-neon-cyan ml-0.5 animate-pulse align-middle" />
       </div>
@@ -909,6 +911,10 @@ export function ChatPanel() {
         return [outcome];
       },
       daysPassed: () => gmDays,
+      planConsequence: async (campaignId, plan) => {
+        await apiClient.post(`/api/consequences/${encodeURIComponent(campaignId)}`, plan)
+          .catch(() => console.warn('[chat] a planned consequence was not taken'));
+      },
       onCombatOutcomes: (id, out) => {
         if (mountedRef.current) setCombatOutcomes((prev) => new Map(prev).set(id, [...(prev.get(id) ?? []), ...out]));
       },

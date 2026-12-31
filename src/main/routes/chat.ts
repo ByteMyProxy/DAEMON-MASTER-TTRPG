@@ -19,7 +19,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
-import { ChatService } from '../services/chat/ChatService.js';
+import { ChatService, stripProtocolFences } from '../services/chat/ChatService.js';
 import { GM_REPLY_SQL } from '../services/chat/gmReply.js';
 import { tableRules } from '../services/campaign/tableRules.js';
 import { gmWrites } from '../services/combat/TurnUndoService.js';
@@ -607,7 +607,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       date: dateText(dateOf(svc.campaignManager.gameTime(campaignId))), // #618
       ...(place ? { place } : {}), // #636
       ...(street ? { street_encounter: street } : {}), // #638
-      consequences_now: await svc.consequenceService.triggeredForGM(campaignId, lastSpoke).catch(() => undefined),
+      ...(await svc.consequenceService.forGM(campaignId, lastSpoke).catch(() => undefined)), // #849
       // #479: role_ability_name is always set last, so a stored value never reaches the GM (undefined: no key)
       character: character && {
         ...character,
@@ -747,7 +747,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     if (msgCount === 2) {
       void svc.llmClient.complete(
         `Generate a brief, evocative title (3-7 words) for this Cyberpunk Red TTRPG session. Return only the title, no explanations.\n${tableRules(svc.db, campaignId)}`,
-        `First exchange:\n\nPlayer: ${content}\n\nGM: ${fullContent}\n\nGenerate only the title.`
+        `First exchange:\n\nPlayer: ${stripProtocolFences(content)}\n\nGM: ${stripProtocolFences(fullContent)}\n\nGenerate only the title.`
       ).then(({ text }) => svc.sessionManager.autoNameSession(sessionId, text.trim().slice(0, 100)))
         .catch(() => { /* non-critical */ });
     }

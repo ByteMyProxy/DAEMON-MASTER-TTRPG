@@ -66,7 +66,7 @@ import { readLiving } from '../../../shared/rules/living.js';
 import { chargedDv, TIER_TEXT } from '../../../shared/rules/traumaTeam.js';
 import { CALL_ERRORS, callProblem, isHurt, leaveProblem, traumaTeam, type TraumaCallResult } from '../../../shared/combat/traumaCall.js';
 import { marketAfterHours } from '../../../shared/rules/nightMarket.js';
-import { triggerByDate } from '../consequences/ConsequenceService.js';
+import { comeDue } from '../../../shared/rules/consequences.js';
 import { addHours, CLOCK_ERRORS, dateOf, hoursUntil } from '../../../shared/rules/calendar.js';
 import type { DeathSaveRoll } from '../../../shared/rules/settlement.js';
 import type { LivingEvent } from '../../../shared/rules/livingEvents.js';
@@ -3691,7 +3691,7 @@ export class CombatService {
     }
     const before = this.campaignManager.gameTime(campaignId);
     const time = addHours(before, hours); // #618
-    triggerByDate(state, dateOf(time));
+    comeDue(state, dateOf(time)); // #849
     if (state.night_market) state.night_market = marketAfterHours(state.night_market, hours); // #121
     if (endsWithTime(readStreetEncounter(state.street_encounter), hours)) delete state.street_encounter; // #638: whoever was in the street has gone
     const next = this.validateAndWrite(state);
@@ -3736,7 +3736,7 @@ export class CombatService {
         const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
         if (characterId) this.livingService.redate(characterId, dateOf(this.campaignManager.gameTime(campaignId)), date, deathOf(state.character) === null);
         this.campaignManager.setGameTime(campaignId, `${date}T08`);
-        triggerByDate(state, date);
+        comeDue(state, date);
         if (characterId) this.mirrorRow(characterId, state);
         return this.validateAndWrite(state);
       })(),

@@ -17,6 +17,7 @@ import type { WorldState } from '../../../shared/types/session.js';
 import { COMPLETED_MISSIONS_MAX } from '../../../shared/types/mission.js';
 import type { Mission, MissionObjective, MissionState, MissionType } from '../../../shared/types/mission.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
+import { comeDue } from '../../../shared/rules/consequences.js';
 import { MAX_SOURCES } from '../reputation/ReputationService.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { underWay } from '../../utils/turnDice.js';
@@ -259,6 +260,7 @@ ${table}`;
       if (outcome !== 'failure') return { mission: missionView(mission), paid };
       const from = state.corpo_heat.level;
       state.corpo_heat = { ...state.corpo_heat, level: from + 1, sources: [...(state.corpo_heat.sources ?? []), capCodePoints(`Failed job: ${name}`, HEAT_SOURCE_MAX)].slice(-MAX_SOURCES) };
+      comeDue(state); // #849
       return { mission: missionView(mission), paid, heat: { from, to: from + 1 } };
     });
   }

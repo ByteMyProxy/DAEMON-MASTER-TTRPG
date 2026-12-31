@@ -48,6 +48,10 @@ describe('stripProtocolFences (#469 review: linear fence strip)', () => {
     }
   });
 
+  it.each(['CONSEQUENCE-->', ''])('no part of a planned consequence is left, closed or not (%j, #849)', (close) => {
+    expect(stripProtocolFences(`[EXAMPLE] Rain.\n<!--CONSEQUENCE\n{"name":"SECRET","text":"a --> SECRET","in_days":3}\n${close}`)).toBe('[EXAMPLE] Rain.');
+  });
+
   it('is linear on many unclosed openings', () => {
     const input = '<!--MECHANICS '.repeat(20000);
     const t0 = performance.now();
