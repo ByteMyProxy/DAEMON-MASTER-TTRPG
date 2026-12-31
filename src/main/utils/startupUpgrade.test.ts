@@ -158,14 +158,15 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(f, UPGRADE, CORE, { ignoreAttemptCap: true })).toEqual([]);
   });
 
-  it('(#773) weapons: a Core file whose exotics say nothing of what their damage does', () => {
+  it('(#598, before it #773) weapons: a Core file whose exotics have no rules of their own', () => {
     const exotic = { name: '[EXAMPLE] Glow Repeater', type: 'exotic', damage: '2d6', cost: 500 };
     const v21 = (weapons: unknown[], upgrade_version = 21) => cleanFile({ upgrade_version }, { weapons });
-    expect(upgradeCategories(v21([exotic]), 22, CORE)).toEqual(['weapons']);
-    expect(upgradeCategories(v21([exotic]), 22, 'some-book')).toEqual([]);
-    expect(upgradeCategories(v21([exotic], 22), 22, CORE)).toEqual([]);
-    for (const fact of [{ burns: 3 }, { no_critical_injury: true }]) expect(upgradeCategories(v21([exotic, { ...exotic, name: 'x', ...fact }]), 22, CORE)).toEqual([]);
-    expect(upgradeCategories(v21([{ name: 'Club', type: 'melee', damage: '2d6', rof: 2, melee_class: 'medium' }]), 22, CORE)).toEqual([]);
+    expect(upgradeCategories(v21([exotic]), 34, CORE)).toEqual(['weapons']);
+    expect(upgradeCategories(v21([exotic]), 34, 'some-book')).toEqual([]);
+    expect(upgradeCategories(v21([exotic], 34), 34, CORE)).toEqual([]);
+    expect(upgradeCategories(v21([exotic, { ...exotic, name: 'x', exotic_rules: {} }]), 34, CORE)).toEqual([]);
+    expect(upgradeCategories(v21([{ ...exotic, burns: 3 }]), 34, CORE)).toEqual(['weapons']);
+    expect(upgradeCategories(v21([{ name: 'Club', type: 'melee', damage: '2d6', rof: 2, melee_class: 'medium' }]), 34, CORE)).toEqual([]);
   });
 
   it('(#597) weapons: a file whose guns fire plain bullets and that names no calibre, whatever the book', () => {

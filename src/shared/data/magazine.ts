@@ -6,7 +6,8 @@
  * row when they are needed. Pure, server and UI.
  */
 import { ammoFamily, ammoTypeText, isAmmoType, isLotRounds, type AmmoType } from './ammoUnit.js';
-import { firesRound, heldIn, isBasicAmmo, loadsOf } from './cyberweapon.js';
+import { firesRound, heldIn, isBasicAmmo, loadsOf, type Loads } from './cyberweapon.js';
+import { exoticRulesOf } from '../combat/exoticRules.js';
 import { readAltFire } from '../combat/fireModes.js';
 import type { Weapon } from '../types/gamedata.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
@@ -34,7 +35,7 @@ export const MAGAZINE_ERRORS = {
 const MAX_MAGAZINE = 200;
 
 /** `size` null: no magazine, an arrow is drawn for every shot. `also`: a shotgun takes shells next to slugs (#271, Core PDF p.175). */
-export interface Feed { type: AmmoType; also?: AmmoType; nonBasic: boolean; size: number | null }
+export interface Feed extends Loads { also?: AmmoType; size: number | null }
 
 /** The columns this reads of an inventory row. */
 export interface AmmoRow { id: string; item_key: string; item_name: string; item_category: string; item_data: string; quantity: number }
@@ -43,13 +44,13 @@ export interface AmmoRow { id: string; item_key: string; item_name: string; item
 export interface AmmoChoice { item_id: string; name: string; rounds: number }
 
 /**
- * How a weapon of the catalog is fed. Null: not tracked, since the catalog does not say it (#252). An exotic's magazine there is
- * that of the weapon it is like, not its own, so it is not tracked either (#598).
+ * How a weapon of the catalog is fed. Null: not tracked, since the catalog does not say it (#252): so an exotic whose own text was not
+ * read, since the magazine is then that of the weapon it is like, and one that runs on a battery (#598, #603).
  */
-export function feedOf(weapon: Pick<Weapon, 'type' | 'description' | 'ammo_type' | 'magazine' | 'alt_fire'> | null | undefined): Feed | null {
-  if (weapon?.type !== 'ranged') return null;
-  const fed = loadsOf(weapon);
-  if (!fed) return null;
+export function feedOf(weapon: Pick<Weapon, 'type' | 'description' | 'ammo_type' | 'magazine' | 'alt_fire' | 'exotic_rules'> | null | undefined): Feed | null {
+  if (weapon?.type !== 'ranged' && !exoticRulesOf(weapon)) return null;
+  const fed = weapon && loadsOf(weapon);
+  if (!weapon || !fed) return null;
   const loads = fed.type === 'slug' && readAltFire(weapon.alt_fire).shells ? { ...fed, also: 'shell' as const } : fed;
   const { magazine } = weapon;
   if (typeof magazine === 'number' && Number.isInteger(magazine) && magazine >= 1 && magazine <= MAX_MAGAZINE) return { ...loads, size: magazine };

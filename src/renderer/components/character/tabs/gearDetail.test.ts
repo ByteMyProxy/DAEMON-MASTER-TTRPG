@@ -1,6 +1,6 @@
 // Issue #252 Phase 2. Category literal is the normalised 'weapon' (A8).
 import { describe, it, expect } from 'vitest';
-import { detailStatRows, safeParseItemData, detailDescription, armorSlotChoice } from './gearDetail';
+import { detailStatRows, safeParseItemData, detailDescription, armorSlotChoice, detailRules } from './gearDetail';
 
 const pairs = (rows: { label: string; value: string }[]) => rows.map(r => [r.label, r.value]);
 
@@ -68,6 +68,11 @@ describe('safeParseItemData / detailDescription', () => {
     expect(detailDescription({ description: 'D' }, {})).toBe('D');
     expect(detailDescription(undefined, { description: 'P' })).toBe('P');
   });
+});
+
+it('detailRules (#598): only of the live exotic row', () => {
+  expect(detailRules({ type: 'exotic', exotic_rules: { no_aimed: true } })).toEqual(['No Aimed Shots']);
+  for (const entry of [undefined, { type: 'ranged', exotic_rules: { no_aimed: true } }, { type: 'exotic' }]) expect(detailRules(entry)).toEqual([]);
 });
 
 describe('armorSlotChoice (#270)', () => {

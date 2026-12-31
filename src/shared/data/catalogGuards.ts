@@ -5,6 +5,7 @@
 // Presence rules = the extractor schemas' `required` arrays (GameDataExtractor.ts WEAPON_SCHEMA ...
 // VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
 // free-form values can never become prototype-named map keys (SEC-4, F1).
+import { isExoticRules } from '../combat/exoticRules.js';
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind, HazardKind } from '../types/gamedata.js';
@@ -206,6 +207,7 @@ function isWeapon(i: unknown): i is CatalogItemMap['weapons'] {
     (i.counterpart === undefined || str(i.counterpart, 200)) &&
     (i.burns === undefined || (Number.isInteger(i.burns) && (i.burns as number) >= 1 && (i.burns as number) <= FIRE_MAX)) &&
     (i.no_critical_injury === undefined || i.no_critical_injury === true) &&
+    (i.exotic_rules === undefined || isExoticRules(i.exotic_rules)) &&
     optStr(i.category, 100) &&
     optStr(i.notes, 1000) &&
     optStr(i.description, 2000) &&

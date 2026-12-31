@@ -360,7 +360,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   if (!usesRange(i.kind)) body.in_reach = true; // the form attacks only a target within reach (#520)
   if (i.kind === 'brawling' && i.cyberarm) body.cyberarm = true;
   if (!isUnarmed(i.kind)) {
-    body.weapon_damage = i.damage;
+    if (i.damage !== '') body.weapon_damage = i.damage; // #598: there are weapons without damage
     if (i.weaponInventoryId !== undefined) body.weapon_inventory_id = i.weaponInventoryId;
     if (i.arrowId !== undefined) body.ammo_inventory_id = i.arrowId;
     if (i.weaponName !== undefined) body.weapon_name = i.weaponName;
@@ -438,6 +438,9 @@ export function weaponChoices(status: Pick<CombatStatus, 'inventory_character_id
 export interface LegacyWeaponFacts {
   damage?: string;
   damage_missing?: true;
+  /** #598 */
+  no_damage?: true;
+  shell_only?: true;
   skill?: string;
   type?: CharacterWeapon['type'] | 'thrown';
   rof?: Rof;
@@ -463,6 +466,8 @@ export function legacyWeaponFacts(weapon: CharacterWeapon, catalogRow: Weapon | 
   if (facts.quality !== 'standard') out.quality = facts.quality;
   if (facts.damage !== undefined) out.damage = facts.damage;
   if (facts.damage_missing) out.damage_missing = true;
+  if (facts.no_damage) out.no_damage = true;
+  if (facts.shell_only) out.shell_only = true;
   if (facts.skill !== undefined) out.skill = facts.skill;
   return out;
 }
@@ -582,7 +587,13 @@ export function resistText({ resist, coated_with, attack, target_kind }: Pick<Co
 }
 
 /** #553: the round a built-in gun fired, hit or miss, or null; #497: what was thrown. What the server does not work out is the GM's, also on a miss (a second chance to hit). */
-export function ammoText({ ammo, thrown, attack, shield, human_shield, ...own }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack' | 'shield' | 'human_shield'>>): string | null {
+export function ammoText({ gm_effect, ...r }: Parameters<typeof roundText>[0] & Pick<CombatResult, 'gm_effect'>): string | null {
+  // #598: what a weapon without damage does when it hits
+  const open = gm_effect && r.attack?.hit && !r.shield && !r.human_shield && !r.resist ? 'This weapon deals no damage: the GM says what the hit does' : null;
+  return [roundText(open ? { ...r, attack: undefined, ammo: r.ammo && { ...r.ammo, gm: undefined } } : r), open].filter((t) => t !== null).join('. ') || null;
+}
+
+function roundText({ ammo, thrown, attack, shield, human_shield, ...own }: Pick<CombatResult, 'ammo' | 'thrown' | 'resist' | 'damage'> & Partial<Pick<CombatResult, 'attack' | 'shield' | 'human_shield'>>): string | null {
   const { resist, damage } = human_shield ?? own; // #526: the person in the way took it
   if (!ammo) return thrown ? 'The weapon is no longer in hand until somebody picks it up' : null;
   const rest = (ammo.gm && !shield) || (attack?.hit && !resist && !damage && !shield); // #525: a shield stops all of it

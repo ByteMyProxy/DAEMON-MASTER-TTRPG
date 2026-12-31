@@ -55,14 +55,14 @@ export function rangeText(r: Pick<CombatResult, 'range'>): string {
 /** #524: `grenade` = thrown, not a weapon of the catalog: the dice are the launcher's. */
 export interface NamedWeapon { name: string; facts: WeaponRowFacts; rangeNames: string[]; grenade?: true }
 
-/** The catalog weapons of one kind with damage dice, for an attacker without an inventory. */
+/** The catalog weapons of one kind whose damage is known, for an attacker without an inventory. */
 export function namedWeapons(weapons: readonly Weapon[], kind: AttackKind): NamedWeapon[] {
   const kinds: unknown[] = kind === 'thrown' ? ['thrown', 'melee'] : npcWeaponKind(kind) === null ? [] : [kind]; // #497: any melee weapon can be thrown
   const launcher = kind === 'thrown' ? namedWeapon(weapons, 'Grenade Launcher') : undefined;
   const damage = launcher && weaponRowFacts(null, { ...launcher }).damage;
   const grenade: NamedWeapon[] = damage === undefined ? [] : [{ name: 'Grenade', grenade: true, rangeNames: [], facts: { quality: 'standard', kind: 'thrown', skill: 'Athletics', damage } }];
   return [...grenade, ...weapons.map((w) => ({ name: w.name, facts: weaponRowFacts(null, { ...w }), rangeNames: rangeNamesOf(w) }))
-    .filter((w) => kinds.includes(w.facts.kind) && w.facts.damage !== undefined)
+    .filter((w) => kinds.includes(w.facts.kind) && (w.facts.damage !== undefined || w.facts.no_damage))
     .sort((a, b) => a.name.localeCompare(b.name))];
 }
 

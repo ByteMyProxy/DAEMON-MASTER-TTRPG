@@ -567,7 +567,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const statBlocks = statBlocksForGM(content, npcTemplates(blockCatalog(svc.gameDataService)));
 
     // O2: GM-relevant inventory fields only (see projectInventoryForGM).
-    const inventoryCompact = projectInventoryForGM(inventory, cachedCyberwareLookup(svc.gameDataService.getCyberware()), (row) => svc.inventoryService.magazineSize(row));
+    const inventoryCompact = projectInventoryForGM(inventory, cachedCyberwareLookup(svc.gameDataService.getCyberware()), (row) => svc.inventoryService.magazineSize(row), (row) => svc.inventoryService.exoticLines(row));
 
     // Inject session IP moments so the GM has a full-session arc for SESSION_OUTCOME assessment,
     // regardless of the 20-message context window.

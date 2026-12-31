@@ -1,3 +1,4 @@
+import { exoticRuleLines } from '@shared/combat/exoticRules';
 import { useState, useMemo } from 'react';
 import { Plus, X, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -355,6 +356,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                               {' · '}{w.skill}
                             </p>
                           </WeaponTooltip>
+                          {exoticRuleLines(w).map((r) => <p key={r}>{r}</p>)}
                           <div>
                             <Badge variant="outline" className="text-xs">
                               {w.concealable ? 'Concealable' : 'Not concealable'}

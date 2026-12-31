@@ -33,19 +33,19 @@ describe('calibres', () => {
   });
 
   it('fits a weapon by its calibre', () => {
-    const fits = (type: string, bought: unknown, also?: string) => firesRound({ type, also, nonBasic: false } as never, lot, { ammo_type: bought });
+    const fits = (type: string, bought: unknown, also?: string) => firesRound({ type, also } as never, lot, { ammo_type: bought });
     expect(fits('heavy_pistol', 'heavy_pistol')).toBe(true);
     expect(fits('heavy_pistol', 'rifle')).toBe(false);
     expect(fits('rifle', 'very_heavy_pistol')).toBe(false);
     expect([fits('rifle', 'bullet'), fits('bullet', 'rifle')]).toEqual([true, true]);
     expect([fits('slug', 'bullet'), fits('arrow', 'arrow'), fits('rifle', undefined), fits('rifle', '__proto__')]).toEqual([false, false, false, false]);
-    expect(firesRound({ type: 'rifle', nonBasic: false }, { ...lot, compatible_ammo_types: ['slug'] }, { ammo_type: 'rifle' })).toBe(false);
+    expect(firesRound({ type: 'rifle' }, { ...lot, compatible_ammo_types: ['slug'] }, { ammo_type: 'rifle' })).toBe(false);
   });
 
   it("a weapon's prose never takes its calibre away, another kind of round in it still counts", () => {
-    expect(loadsOf({ ammo_type: 'heavy_pistol', description: '[EXAMPLE] It fires bullets.' })).toEqual({ type: 'heavy_pistol', nonBasic: false });
-    expect(loadsOf({ ammo_type: 'rifle', description: '[EXAMPLE] It fires Non-Basic Bullets.' })).toEqual({ type: 'rifle', nonBasic: true });
-    expect(loadsOf({ ammo_type: 'heavy_pistol', description: '[EXAMPLE] It fires arrows.' })).toEqual({ type: 'arrow', nonBasic: false });
+    expect(loadsOf({ ammo_type: 'heavy_pistol', description: '[EXAMPLE] It fires bullets.' })).toEqual({ type: 'heavy_pistol' });
+    expect(loadsOf({ ammo_type: 'rifle', description: '[EXAMPLE] It fires Non-Basic Bullets.' })).toEqual({ type: 'rifle', only: 'non_basic' });
+    expect(loadsOf({ ammo_type: 'heavy_pistol', description: '[EXAMPLE] It fires arrows.' })).toEqual({ type: 'arrow' });
   });
 
   it.each([

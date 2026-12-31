@@ -1,3 +1,4 @@
+import type { ExoticRules } from '../combat/exoticRules.js';
 import type { SpecialMoveId } from '../combat/specialMoves.js';
 import type { CharacterStats, CyberpunkRole } from './character.js';
 import type { BlockChange, GroupSize } from '../combat/encounterGroup.js';
@@ -33,6 +34,7 @@ export interface Weapon {
   counterpart?: string;       // Exotic only: the ordinary row it resolved to (code-set, #475)
   burns?: number;             // Exotic only, read from its own text (code-set, #773): HP a target it set on fire loses each Turn
   no_critical_injury?: true;  // Exotic only, same: its damage causes no Critical Injury
+  exotic_rules?: ExoticRules; // Exotic only, same (#598); there = its text was read
   notes?: string;
   description?: string;
   flavorText?: string;

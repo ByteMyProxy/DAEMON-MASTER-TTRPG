@@ -1,3 +1,4 @@
+import { fireModes } from '@/lib/fireModes';
 import { describe, it, expect } from 'vitest';
 import {
   attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, aimEffect,
@@ -484,7 +485,7 @@ describe('rollInitiativeBlocker (#469, A12)', () => {
 describe('Attack form with a resolved exotic (#475)', () => {
   it('a catalog exotic with counterpart damage/skill offers only its kind, its skill and no free damage', () => {
     const facts = weaponRowFacts({ name: SYN_WEAPON_EXOTIC.name }, SYN_WEAPON_EXOTIC);
-    expect(facts).toEqual({ quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged', rof: 2 });
+    expect(facts).toEqual({ quality: 'standard', own: {}, damage: '2d6', skill: 'Handgun', kind: 'ranged', rof: 2 });
     expect(weaponWays(facts.skill, facts.kind)).toEqual(['ranged']);
     expect(weaponAttackSkill('ranged', facts.skill)).toBe('Handgun');
     // CombatPage.tsx: rowDamageMissing = invWeapon.damage === undefined (the free damage input)
@@ -526,10 +527,16 @@ describe('legacyWeaponFacts (#663)', () => {
     expect(legacyWeaponFacts(stored(), row())).toEqual({ type: 'exotic', damage_missing: true, range_names: ['[EXAMPLE] Glow Thing'] });
   });
 
+  it('one that fires only shells can do nothing else (#598)', () => {
+    expect(fireModes({ shells: true, shell_only: true })).toEqual(['shell']);
+    expect(fireModes({ shells: true })).toEqual(['single', 'shell']);
+  });
+
   it('its card shows the damage, that there is none, or that nobody knows it', () => {
     const card = (facts: LegacyWeaponFacts) => legacyCards([{ name: '[EXAMPLE] A', facts }], { turn_action: null }, null)[0];
     expect(card({ damage: '2d6' })).toMatchObject({ name: '[EXAMPLE] A', info: '2d6', problem: undefined });
     expect(card({ damage_missing: true }).problem).toBe('No damage');
+    expect(card({ no_damage: true })).toMatchObject({ info: 'Deals no damage', problem: undefined }); // #598
     expect(card({}).info).toBe('Damage not known');
   });
 });

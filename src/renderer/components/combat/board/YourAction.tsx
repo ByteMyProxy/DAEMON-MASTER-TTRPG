@@ -289,9 +289,9 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     ? status.effective_stats[statName] ?? undefined
     : npcBaseStat !== undefined && attacker ? effectiveStat(statName, npcBaseStat, { armorPenalty: attacker.armor_penalty, timed: attacker.timed_penalties }) : undefined;
   // Not in the catalog and no stored damage: the player types it
-  const asksDamage = !usesBody && !noDamage && weaponFacts?.damage === undefined && (hasWeapon || !isPlayerAttacker);
+  const asksDamage = !usesBody && !noDamage && weaponFacts?.damage === undefined && !weaponFacts?.no_damage && (hasWeapon || !isPlayerAttacker);
   const damage = usesBody ? bodyDice ?? '' : asksDamage ? damageText.trim() : weaponFacts?.damage ?? '';
-  const shownDamage = suppress ? 'none' : burst ? dice(AUTOFIRE_DICE) : shells ? dice(SHELL.dice) : damage || '—';
+  const shownDamage = suppress ? 'none' : burst ? dice(AUTOFIRE_DICE) : shells ? dice(SHELL.dice) : damage || (!usesBody && weaponFacts?.no_damage ? 'none, the GM says what a hit does' : '—');
   const attackLabel = usesBody ? ATTACK_KIND_LABELS[activeKind] : isPlayerAttacker ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : npcWeapon?.name ?? ATTACK_KIND_LABELS[activeKind];
   const dodges = (c: CombatantView) => !isUnseen(encounter, c.id) && targetDodges(c, live, defenses); // #528: nobody dodges what they do not sense
   const surprised = !wide && isUnseen(encounter, target?.id);
@@ -559,7 +559,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
       setError(far.error);
       return;
     }
-    if (!fixedRange && !/^\d{1,2}d\d{1,2}$/.test(damage)) {
+    if (!fixedRange && !(damage === '' && !usesBody && weaponFacts?.no_damage) && !/^\d{1,2}d\d{1,2}$/.test(damage)) {
       setError('Damage must be dice such as 2d6');
       return;
     }
@@ -698,7 +698,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
                   <SelectTrigger aria-labelledby="attack-npc-weapon-label"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value={OTHER_WEAPON}>Other (type it in)</SelectItem>
-                    {npcChoices.map((w) => <SelectItem key={w.name} value={w.name}>{w.name} ({w.facts.damage})</SelectItem>)}
+                    {npcChoices.map((w) => <SelectItem key={w.name} value={w.name}>{w.name} ({w.facts.damage ?? 'no damage'})</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>

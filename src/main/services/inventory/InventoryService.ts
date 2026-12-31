@@ -21,6 +21,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
+import { exoticRuleLines } from '../../../shared/combat/exoticRules.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, isBuyableAmmo, purchasableAmmoTypes, isLotRounds } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import {
@@ -2609,6 +2610,12 @@ export class InventoryService {
     return this.feedOfRow(row)?.size ?? null;
   }
 
+  /** #598: what is special about an exotic, in plain words. */
+  exoticLines(row: Pick<InventoryItem, 'item_key'>): string[] {
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    return hit?.catalogCategory === 'weapons' ? exoticRuleLines(hit.item) : [];
+  }
+
   /** Rounds left in the magazine; undefined for a weapon without one that is tracked. */
   roundsLeft(characterId: string, row: InventoryItem): number | undefined {
     if (row.item_category === 'cyberware') return this.roundIn(characterId, row.id) ? 1 : 0;
@@ -2896,7 +2903,7 @@ export class InventoryService {
     const all = this.getInventory(characterId);
     const choices = new Map<string, AmmoChoice[]>(); // the same for every weapon that is fed the same
     const fitting = (feed: Feed): AmmoChoice[] => {
-      const key = `${feed.type} ${feed.also ?? ''} ${feed.nonBasic}`;
+      const key = JSON.stringify([feed.type, feed.also, feed.only]);
       if (!choices.has(key)) choices.set(key, ammoChoices(feed, all, this.ammoItem).map((c) => ({ ...c, name: InventoryService.weaponName(c.name) })));
       return choices.get(key)!;
     };
@@ -2942,6 +2949,8 @@ export class InventoryService {
       if (facts.rof !== undefined) out.rof = facts.rof;
       if (!own && facts.autofire !== undefined) out.autofire = facts.autofire;
       if (!own && facts.suppressive) out.suppressive = true;
+      if (facts.no_damage) out.no_damage = true;
+      if (facts.shell_only) out.shell_only = true;
       if (!own && facts.shells && out.untracked) out.shells = true; // nothing says what is loaded, so the player does
       if (facts.kind !== 'melee' && facts.kind !== 'thrown') out.range_names = this.rangeNames(row, own ? implant!.rules.cyberweapon : undefined);
       return out;

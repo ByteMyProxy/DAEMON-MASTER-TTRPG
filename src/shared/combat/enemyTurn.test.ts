@@ -65,6 +65,8 @@ describe('what an NPC can do', () => {
     const armed = (name: string) => options(view('X', { weapons: { ranged: { quality: 'standard', jammed: false, name }, melee: { quality: 'standard', jammed: false } } })).kinds.ranged?.map((w) => w.name);
     expect(armed('[EXAMPLE] Rifle')).toEqual(['[EXAMPLE] Rifle']);
     expect(armed('[EXAMPLE] Gone')).toHaveLength(2);
+    const launcher = view('X', { weapons: { ranged: { quality: 'standard', jammed: false, name: '[EXAMPLE] Grenade Launcher' }, melee: { quality: 'standard', jammed: false } } });
+    expect(enemyOptions(launcher, [view('B')], ARMS, { ...known, inCatalog: (n) => WEAPONS.some((w) => w.name === n) }).kinds.ranged).toBeUndefined(); // #598: no other gun instead
     const held = options(view('X', { grapple: { role: 'defender', other: 'B', chokes: 0, human_shield: false } }));
     expect(held.kinds.ranged?.map((w) => w.name)).toEqual(['[EXAMPLE] Pistol']);
     expect(held.acts).not.toContain('grab');

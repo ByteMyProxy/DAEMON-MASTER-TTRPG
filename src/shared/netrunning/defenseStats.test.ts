@@ -42,6 +42,8 @@ describe('readArm', () => {
     });
     expect(readArm('Practice Cleaver', LOOKUP)).toEqual({ name: 'Practice Cleaver', kind: 'melee', damage: '2d6', effect: {} });
     expect(readArm('Observation camera', LOOKUP).problem).toBe(ARM_PROBLEMS.CAMERA);
+    const still = { ...SYN_WEAPON_PISTOL, name: 'Hush', type: 'exotic', damage: undefined, exotic_rules: { no_damage: true } } as unknown as Weapon; // #598
+    expect(readArm('Hush with 3 Practice Rounds', { ...LOOKUP, weapons: [still] }).problem).toBe(ARM_PROBLEMS.NO_DAMAGE);
     for (const o of ['Training Sidearm', 'Training Sidearm with 3 Unknown Slugs', 'Laser Whip', 'Practice Cleaver with 3 Practice Rounds']) {
       expect(readArm(o, LOOKUP).problem, o).toBe(ARM_PROBLEMS.UNREADABLE);
     }

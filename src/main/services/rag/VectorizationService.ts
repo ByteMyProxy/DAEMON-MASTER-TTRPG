@@ -1,3 +1,4 @@
+import { exoticRuleLines } from '../../../shared/combat/exoticRules.js';
 import { createHash } from 'crypto';
 import { ChromaDBService, ChromaQueryResult } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
@@ -780,8 +781,9 @@ export class VectorizationService {
           const extra = [description, flavorText].filter(Boolean).join(' ');
           const text = [
             `${name} — ${type.charAt(0).toUpperCase() + type.slice(1)} Weapon`,
-            `Damage: ${damage} | ROF: ${rof} | Cost: ${cost}eb | Skill: ${skill}`,
+            `Damage: ${damage || '—'} | ROF: ${rof} | Cost: ${cost}eb | Skill: ${skill}`,
             `${concealable ? 'Concealable' : 'Not concealable'} | Availability: ${availability}`,
+            exoticRuleLines(item).join('. ').slice(0, 600), // #598
             extra,
           ].filter(Boolean).join('\n');
           return { id: `gamedata:weapons:${toSlug(name)}`, text, name };

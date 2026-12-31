@@ -10,6 +10,8 @@
  * - EMP is lowered by Humanity (`loweredEmp`, never above the base) when the character has a Humanity value.
  * - Weapon facts of an inventory row: the live catalog row first, then the row's own item_data keys.
  */
+import { exoticRulesOf } from './exoticRules.js';
+import { weaponDamage, type WeaponDamage } from './ammoEffects.js';
 import { readAltFire } from './fireModes.js';
 import { readRof, type Rof } from './attackAction.js';
 import { isShield, shieldRowHp } from '../data/shields.js';
@@ -153,6 +155,12 @@ export interface WeaponRowFacts {
   shells?: true;
   /** #523 */
   suppressive?: true;
+  /** #598: it fires nothing but shotgun shells, so it always hits an area. */
+  shell_only?: true;
+  /** #598, exotics only: what its own text says of its damage. */
+  own?: WeaponDamage;
+  /** #598: it deals no damage; what a hit does is said another way. */
+  no_damage?: true;
 }
 
 const DAMAGE_RE = /^(\d{1,2})d(\d{1,2})$/;
@@ -235,7 +243,10 @@ export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, un
   const kind = kindFrom(skill, type, meleeClass);
 
   const out: WeaponRowFacts = { quality };
-  if (damage !== undefined) out.damage = damage;
+  const own = cat && type === 'exotic' ? weaponDamage(cat) : undefined;
+  if (own) out.own = own;
+  if (own?.noDamage) out.no_damage = true; // no gap: it has no dice
+  else if (damage !== undefined) out.damage = damage;
   else if (cat) out.damage_missing = true;
   if (skill !== undefined) out.skill = skill;
   if (kind !== undefined) out.kind = kind;
@@ -243,5 +254,6 @@ export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, un
   if (rof !== undefined) out.rof = rof;
   const hands = ownValue(src, 'hands');
   if (hands === 1 || hands === 2) out.hands = hands;
-  return kind === 'ranged' && cat ? { ...out, ...readAltFire(ownValue(cat, 'alt_fire')) } : out;
+  const shellOnly = cat && exoticRulesOf(cat)?.loads?.type === 'shell' ? { shells: true as const, shell_only: true as const } : {};
+  return kind === 'ranged' && cat ? { ...out, ...readAltFire(ownValue(cat, 'alt_fire')), ...shellOnly } : out;
 }

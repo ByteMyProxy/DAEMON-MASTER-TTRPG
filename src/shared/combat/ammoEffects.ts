@@ -2,6 +2,8 @@
  * What an ammunition does beyond the weapon's damage (#582, Core PDF p.344-346), read from the catalog row's own text at use
  * time; the wording this cannot read is said to the GM, never guessed (#252). Pure.
  */
+import { exoticRulesOf } from './exoticRules.js';
+
 const TEXT_MAX = 2000;
 
 /** Beaten, nothing happens. Else the dice straight to HP, or Critical Injuries for a minute without their Bonus Damage (#773). */
@@ -79,6 +81,39 @@ export function readWeaponFacts(text: string): { burns?: number; no_critical_inj
   const t = text.slice(0, TEXT_MAX);
   const burns = readBurns(t);
   return { ...(burns === undefined ? {} : { burns }), ...(NO_INJURY_RE.test(t) ? { no_critical_injury: true as const } : {}) };
+}
+
+/** What an exotic weapon itself says of its damage, by its live catalog row (#773, #598). */
+export interface WeaponDamage {
+  burns?: number;
+  noInjury?: true;
+  noDamage?: true;
+  /** Its text was read, so what it does not say is as with any weapon. */
+  read?: true;
+}
+export function weaponDamage(weapon: object): WeaponDamage {
+  const { burns, no_critical_injury } = weapon as { burns?: unknown; no_critical_injury?: unknown };
+  const rules = exoticRulesOf(weapon);
+  return {
+    ...(typeof burns === 'number' && Number.isInteger(burns) && burns >= 1 && burns <= FIRE_MAX ? { burns } : {}),
+    ...(no_critical_injury === true ? { noInjury: true as const } : {}),
+    ...(rules ? { read: true as const } : {}), ...(rules?.no_damage ? { noDamage: true as const } : {}),
+  };
+}
+
+/**
+ * What a hit does: what the weapon says goes before the ammunition; `own` is there for an exotic only. One whose text was not read and
+ * whose round burns is the GM's (#252): nobody knows whether the weapon has a fire of its own.
+ */
+export function weaponEffect(effect: AmmoEffect, own: WeaponDamage | undefined): AmmoEffect {
+  if (!own) return effect;
+  const { burns: lesser, ...rest } = effect;
+  const burns = own.burns ?? (own.read ? lesser : undefined);
+  return {
+    ...rest, ...(burns === undefined ? {} : { burns }), ...(own.noInjury ? { noInjury: true as const } : {}),
+    ...(own.noDamage ? { noDamage: true as const } : {}),
+    ...(lesser !== undefined && burns === undefined ? { other: true as const } : {}),
+  };
 }
 
 /** What keeps its wearer from the light or the noise of a flashbang (Core PDF p.352, p.361, p.363), from the catalog text; other wording does nothing (#252). */

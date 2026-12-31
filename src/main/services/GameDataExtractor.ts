@@ -100,6 +100,7 @@ import { completeTables } from '../../shared/combat/encounters.js';
 import { CORE_ECONOMY_ROW_COUNT, parseEconomyTables } from './economyTables.js';
 import { SKILL_TEXT_MAX_CHARS, parseSkillTexts, skillTextKey } from './skillText.js';
 import { parseCyberwareTexts } from './cyberwareText.js';
+import { EXOTIC_AMMO, EXOTIC_FLAGS, EXOTIC_LIMITS, EXOTIC_NAME, EXOTIC_NUMBERS, LOADS_ONLY } from '../../shared/combat/exoticRules.js';
 import { parseWeaponFacts, withWeaponFacts, type WeaponFacts } from './weaponText.js';
 import { FIRE_MAX } from '../../shared/combat/ammoEffects.js';
 import { SPECIAL_MOVE_IDS } from '../../shared/combat/specialMoves.js';
@@ -610,7 +611,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 33;  // 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
+export const UPGRADE_VERSION = 34;  // 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1110,6 +1111,21 @@ const AVAILABILITY_ENUM = [
 // injection — any extra fields hallucinated or injected by crafted PDF content
 // are silently dropped rather than written to the expansion JSON catalog.
 
+const between = (key: keyof typeof EXOTIC_LIMITS) => ({ type: 'integer', minimum: EXOTIC_LIMITS[key][0], maximum: EXOTIC_LIMITS[key][1] });
+const EXOTIC_NAME_SCHEMA = { type: 'string', pattern: EXOTIC_NAME, maxLength: 60 };
+const closedObject = (properties: Record<string, object>, required: readonly string[] = []) => ({ type: 'object', additionalProperties: false, required, properties });
+/** #598: the same as the guard `isExoticRules`. */
+const EXOTIC_RULES_SCHEMA = closedObject({
+  ...Object.fromEntries(EXOTIC_FLAGS.map(k => [k, { const: true }])),
+  ...Object.fromEntries(EXOTIC_NUMBERS.map(k => [k, between(k)])),
+  battery: closedObject({ shots: between('shots'), hours: between('hours'), cost: between('cost') }, ['shots']),
+  loads: closedObject({ type: { enum: [...EXOTIC_AMMO] }, only: { enum: [...LOADS_ONLY] }, named: EXOTIC_NAME_SCHEMA }, ['type', 'only']),
+  check: closedObject({ dv: between('dv'), skill: EXOTIC_NAME_SCHEMA, injury: EXOTIC_NAME_SCHEMA, disables: between('disables') }, ['dv', 'skill']),
+  lowers_sp: closedObject({ by: between('by'), with: EXOTIC_NAME_SCHEMA }, ['by']),
+  shooter: closedObject({ without: { enum: ['ear', 'eye'] }, injury: EXOTIC_NAME_SCHEMA }, ['without', 'injury']),
+  built_in: EXOTIC_NAME_SCHEMA,
+});
+
 /** Exported for the schema/guard parity test (#475). */
 export const WEAPON_SCHEMA = {
   type: 'object',
@@ -1152,6 +1168,7 @@ export const WEAPON_SCHEMA = {
     // #773 (Core PDF p.348-350): exotics only, read from the weapon's own text by code
     burns: { type: 'integer', minimum: 1, maximum: FIRE_MAX },
     no_critical_injury: { const: true },
+    exotic_rules: EXOTIC_RULES_SCHEMA, // #598, same
     notes: { type: 'string', maxLength: 1000 },
     description: { type: 'string', maxLength: 2000 },
     flavorText: { type: 'string', maxLength: 2000 },
@@ -3157,7 +3174,8 @@ export class GameDataExtractor {
               routedCatalogCandidates ??= this.weaponCandidates(sourceName);
               weaponFinish = finishWeaponRows([stripLlmWeaponFacts(item)],
                 [...(catResults.weapons?.items ?? []), ...routedCatalogCandidates]);
-              candidate = weaponFinish.rows[0];
+              candidate = withWeaponFacts(weaponFinish.rows, catResults.weapons?.weaponFacts ?? new Map(),
+                [...(catResults.weapons?.items ?? []), ...routedCatalogCandidates])[0];
             }
 
             // Ensure target bucket exists in catResults
@@ -4301,9 +4319,10 @@ export class GameDataExtractor {
     const { items: derivedRows, derivedFields: rule } = deriveFields(category, stripped, x2Names);
     const ruleFields = trend?.applied ? [...rule, 'style_descriptors'] : rule;
     // #475: exotics take their counterpart's missing stats and their printed quality; the LLM hints are removed.
-    const weaponsFinish = category === 'weapons' ? finishWeaponRows(derivedRows, this.weaponCandidates(sourceName)) : undefined;
+    const weaponsKnown = category === 'weapons' ? this.weaponCandidates(sourceName) : [];
+    const weaponsFinish = category === 'weapons' ? finishWeaponRows(derivedRows, weaponsKnown) : undefined;
     // #547: chips need a Chipware Socket, and a chip with two printed prices is two rows.
-    const derived = chipTiers ? splitChipTiers(requireSockets(derivedRows), chipTiers) : weaponsFinish ? withWeaponFacts(weaponsFinish.rows, weaponFacts!) : derivedRows;
+    const derived = chipTiers ? splitChipTiers(requireSockets(derivedRows), chipTiers) : weaponsFinish ? withWeaponFacts(weaponsFinish.rows, weaponFacts!, weaponsKnown) : derivedRows;
     const derivedFields = [...ruleFields, ...(weaponsFinish?.derivedFields ?? []).filter(f => !ruleFields.includes(f))];
     const unresolvedCounterpartNames = weaponsFinish?.unresolvedNames ?? [];
 

@@ -127,6 +127,8 @@ export interface CombatResult {
   resist?: ResistOutcome;
   /** #773: the hit set the target on fire: HP at the end of each of their Turns. */
   ignited?: number;
+  /** #598: the weapon deals no damage, so the GM says what the hit does. */
+  gm_effect?: true;
   /** #552: the hit carried this poison instead of the weapon's damage. Without `resist`: nothing alive was hit, or the GM settles it. */
   coated_with?: string;
   /** #497: the weapon is out of the attacker's hands now, or the grenade in `ammo` is used up. */
@@ -159,7 +161,7 @@ export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist'
 }
 
 /** #271: `POST /api/game/area-attack`: one attack roll, one roll of the damage, everybody in the area. */
-export interface AreaAttackResult extends Pick<CombatResult, 'attack' | 'ammo' | 'weapon_jammed' | 'jammed_inventory_id' | 'range' | 'thrown'> {
+export interface AreaAttackResult extends Pick<CombatResult, 'attack' | 'ammo' | 'gm_effect' | 'weapon_jammed' | 'jammed_inventory_id' | 'range' | 'thrown'> {
   area: AreaMode;
   attacker_id: string;
   /** As rolled, the same for everybody; absent when the attack missed. */
@@ -565,6 +567,9 @@ export interface InventoryWeaponStatus {
   shell?: true;
   /** #271: fires shells and slugs, and the app does not know what is loaded (`untracked`). */
   shells?: true;
+  /** #598: an exotic that fires nothing but shells; one that deals no damage. */
+  shell_only?: true;
+  no_damage?: true;
   /** #523: can lay down Suppressive Fire. */
   suppressive?: true;
   /** #520: why it cannot be used now (`CLOSE_ERRORS`): not enough free hands, or its arm is busy. */

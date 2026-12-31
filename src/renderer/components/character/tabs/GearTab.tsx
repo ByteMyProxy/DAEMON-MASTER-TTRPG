@@ -11,7 +11,7 @@ import { getWeaponByName, getCyberwareByName, getAmmunition, getArmor, getProgra
 import type { Weapon, Armor, Cyberware, NetrunnerProgram } from '@shared/types/gamedata';
 import { useCombatStore } from '@/state/combatStore';
 import { useCatalogStore } from '@/state/catalogStore';
-import { safeParseItemData, detailStatRows, detailDescription, armorSlotChoice } from './gearDetail';
+import { safeParseItemData, detailStatRows, detailDescription, detailRules, armorSlotChoice } from './gearDetail';
 import { findCatalogByName } from '../create/compliance';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
@@ -267,6 +267,7 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
           {rows}
         </div>
       )}
+      {cat === 'weapon' && detailRules(entry).map((r) => <p key={r} className="text-[10px] text-text-muted leading-relaxed">{r}</p>)}
       {description && (
         <p className="text-[10px] text-[#3a5a6a] leading-relaxed line-clamp-3">{description}</p>
       )}

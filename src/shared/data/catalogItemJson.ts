@@ -22,6 +22,7 @@ export function exceedsItemDataCap(json: string): boolean {
  * is shorted out (`shorted`, #555), and that it is on the ground or in somebody else's hands (`dropped`, #521; `taken_by`, #526), in a magazine or shot (`in_weapon`, `fired`, #522),
  * and the charges left in a Cryopump and that a device was shot to pieces (`stasis_charges`, `stasis_broken`, #540),
  * and that a weapon is jammed (`jammed`, #470) and how many rounds a purchase holds (`rounds_per_unit`, #474; the caller sets it).
+ * An exotic weapon's rules (`exotic_rules`, #598) are left out too: they are read from the live row only.
  * Strips from a copy: the catalog object is never mutated.
  */
 export function catalogItemJson(item: Record<string, unknown>): string {
@@ -30,7 +31,7 @@ export function catalogItemJson(item: Record<string, unknown>): string {
     current_sp: _currentSp, head_sp: _headSp, body_sp: _bodySp,
     installed_on: _deck, deck_job: _job, in_cyberarm: _arm, saved_on: _saved, locked_to: _owner,
     repair_job: _repair, gm_granted: _granted, hl_paid: _paid, active: _active, loose_arm: _loose, chip_skill: _chip,
-    in_cyberware: _holder, coated_with: _coat, came_with: _came, shorted: _shorted, dropped: _dropped, taken_by: _taker, in_weapon: _weapon, fired: _fired, stasis_charges: _charges, stasis_broken: _wreck, jammed: _jam, rounds_per_unit: _rounds, ...clean
+    in_cyberware: _holder, coated_with: _coat, came_with: _came, shorted: _shorted, dropped: _dropped, taken_by: _taker, in_weapon: _weapon, fired: _fired, stasis_charges: _charges, stasis_broken: _wreck, jammed: _jam, rounds_per_unit: _rounds, exotic_rules: _rules, ...clean
   } = item;
   return JSON.stringify(clean);
 }

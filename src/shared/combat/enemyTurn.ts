@@ -149,7 +149,7 @@ export function enemyWeapons(weapons: readonly Weapon[], ranges: readonly RangeT
   const seen = new Set<string>();
   return weapons.flatMap((w): EnemyWeapon[] => {
     const facts = weaponRowFacts(null, w as unknown as Record<string, unknown>);
-    if (seen.has(w.name) || facts.damage === undefined || (facts.kind !== 'ranged' && facts.kind !== 'melee')) return [];
+    if (seen.has(w.name) || facts.damage === undefined || (facts.kind !== 'ranged' && facts.kind !== 'melee') || facts.shell_only) return []; // #598: shells hit an area
     const common = { name: w.name, kind: facts.kind, rof: attackRof(facts.kind, facts.rof), ...(facts.hands ? { hands: facts.hands } : {}) };
     if (facts.kind === 'melee') { seen.add(w.name); return [common]; }
     const range = rangeRowFor(ranges, rangeNamesOf(w));
@@ -179,7 +179,7 @@ function noteOf(c: CombatantView): string {
 }
 
 /** What the active NPC can do now. `handFree`, `taken`: what the server knows about their hands and about what somebody took from them. */
-export function enemyOptions(me: CombatantView, others: readonly CombatantView[], weapons: readonly EnemyWeapon[], known: { handFree: boolean; /** #533: the ones there are, whatever they hold. */ arms: number; taken: (by: string | undefined) => boolean }): EnemyOptions {
+export function enemyOptions(me: CombatantView, others: readonly CombatantView[], weapons: readonly EnemyWeapon[], known: { handFree: boolean; /** #533: the ones there are, whatever they hold. */ arms: number; taken: (by: string | undefined) => boolean; /** Whether the catalog has a weapon of that name. */ inCatalog?: (name: string) => boolean }): EnemyOptions {
   const arms = me.weapons;
   // #542: Trauma Team goes for neither their client nor each other
   const listed = others.filter((c) => c.id !== me.id && !c.defeated && c.hp !== null && !(me.trauma_team && (c.kind === 'player' || c.trauma_team)));
@@ -190,7 +190,9 @@ export function enemyOptions(me: CombatantView, others: readonly CombatantView[]
     const usable = weapons.filter((w) => w.kind === kind && canHold(w, Math.min(known.arms, me.grapple === null ? 2 : 1), me.stats.BODY ?? null));
     const own = arms[kind].name;
     if (me.trauma_team && own === undefined) return []; // what they carry is known
-    return weapons.some((w) => w.kind === kind && w.name === own) ? usable.filter((w) => w.name === own) : usable;
+    if (own === undefined) return usable;
+    // one of the catalog that is not offered (an area, no damage, #598) is played by hand; a name nobody knows says nothing
+    return weapons.some((w) => w.kind === kind && w.name === own) || known.inCatalog?.(own) ? usable.filter((w) => w.name === own) : usable;
   };
   if (targets.length > 0) {
     if (me.stats.REF !== undefined && armed('ranged').length > 0) kinds.ranged = armed('ranged');
@@ -295,10 +297,12 @@ function shotFacts({ reaction, result: r }: EnemyShot, intent: EnemyIntent, targ
   if (!r.attack.hit) out.push(reaction === 'dodge' ? 'it missed: they got out of the way' : 'it missed');
   else if (r.shield) out.push(`it hit what was in the way (${plainLine(r.shield.name, 100)})${r.shield.destroyed ? ', which is destroyed' : ''}, nobody was hurt`);
   else if (r.human_shield) out.push('it hit the person held in the way');
+  else if (r.gm_effect) out.push('it hit; this weapon deals no damage, so what it does is still to be said');
   else if (r.damage && r.damage.penetrating_damage + (r.damage.bonus_damage ?? 0) > 0) out.push(`it hit and hurt: ${r.hp_before} HP to ${r.hp_after} HP`);
   else out.push('it hit, and the armor stopped it');
   if (r.critical_injuries) out.push(`Critical Injury: ${injuryNames(r.critical_injuries)}`);
   if (r.aimed_injury) out.push(`Critical Injury: ${injuryNames([r.aimed_injury])}`);
+  if (r.ignited) out.push(`${target} is on fire`);
   if (r.dropped_by_injury) out.push(fellText(r.dropped_by_injury));
   if (r.attack.hit && r.hp_before > 0 && r.hp_after <= 0) out.push(`${target} is Mortally Wounded at 0 HP, but not dead`);
   if (r.weapon_jammed) out.push('the weapon jammed');

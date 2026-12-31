@@ -247,6 +247,16 @@ describe('#475 exotic counterparts in the extractor', () => {
     expectNoHints(out);
   });
 
+  it('the own text of an exotic goes before what it takes from its counterpart, extracted or routed (#598)', async () => {
+    const text = '\n## [EXAMPLE] Glow Sling\n\nA Two-Handed Exotic Example. Its drum holds 5 shots.\n\n## [EXAMPLE] Glow Bow\n\nAn Exotic Example. It cannot make Aimed Shots.\n';
+    const out = await run(CANDIDATES_MD + text, {
+      weapons: [exotic('[EXAMPLE] Glow Bow', { description: 'Fires like a pocket pistol.', exotic_rules: { magazine: 99 } })],
+      gear: [{ name: '[EXAMPLE] Glow Sling', category: 'Weapon', type: 'exotic', description: 'Fires like a pocket pistol.', cost: 50, availability: 'premium' }],
+    });
+    expect(byName(out.weapons, '[EXAMPLE] Glow Bow')).toMatchObject({ exotic_rules: { no_aimed: true }, damage: '3d4' });
+    expect(byName(out.weapons, '[EXAMPLE] Glow Sling')).toMatchObject({ exotic_rules: { magazine: 5 }, magazine: 5, hands: 2, damage: '3d4' });
+  });
+
   it('bounds (S4): 60 unresolved names across extracted and routed rows are capped at 50', async () => {
     const out = await run(CANDIDATES_MD, {
       weapons: Array.from({ length: 40 }, (_, i) => exotic(`[EXAMPLE] Extracted Oddity ${i}`, { description: 'Holds tools.' })),

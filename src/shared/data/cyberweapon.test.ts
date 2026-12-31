@@ -59,13 +59,18 @@ describe('what an implant holds', () => {
 
   it('a gun takes what its own text says it fires, a sleeve a one-handed gun, a shield option its shield', () => {
     const blinker = { name: 'Blinker', ammo_type: 'bullet', description: 'A pistol that fires Non-Basic Arrows.' } as Weapon;
-    expect(loadsOf(blinker)).toEqual({ type: 'arrow', nonBasic: true });
-    expect(loadsOf({ ...blinker, description: '[EXAMPLE]' })).toEqual({ type: 'bullet', nonBasic: false });
+    expect(loadsOf(blinker)).toEqual({ type: 'arrow', only: 'non_basic' });
+    expect(loadsOf({ ...blinker, description: '[EXAMPLE]' })).toEqual({ type: 'bullet' });
     expect(loadsOf(undefined)).toBeNull();
     const fits = (name: string, bought: string, weapons = [blinker], types = ['arrow', 'bullet']) =>
       fitsHolder({ what: 'round', weapon: 'Blinker' }, 'ammunition', { name, compatible_ammo_types: types }, { ammo_type: bought }, weapons);
     expect([fits('Biting', 'arrow'), fits('Biting', 'bullet'), fits('Basic Ammunition', 'arrow'), fits('Biting', 'arrow', []), fits('Biting', 'arrow', [blinker], ['bullet'])])
       .toEqual([true, false, false, false, false]);
+    // #598: an exotic whose text was read takes Basic Ammunition unless it says otherwise
+    const read = (exotic_rules: object) => ({ name: 'Blinker', type: 'exotic', ammo_type: 'bullet', description: '', exotic_rules }) as Weapon;
+    expect([fits('Biting', 'bullet', [read({})]), fits('Basic Ammunition', 'bullet', [read({})])]).toEqual([false, true]);
+    const darts = read({ loads: { type: 'arrow', only: 'non_basic' } });
+    expect([fits('Biting', 'arrow', [darts]), fits('Basic Ammunition', 'arrow', [darts])]).toEqual([true, false]);
     const sleeve = (item: object) => fitsHolder({ what: 'ranged' }, 'weapons', item as never, {}, []);
     expect([sleeve({ type: 'ranged', skill: 'Handgun', hands: 1 }), sleeve({ type: 'ranged', skill: 'Handgun', hands: 2 }), sleeve({ type: 'ranged', skill: 'Handgun' }), sleeve({ type: 'melee', hands: 1 })])
       .toEqual([true, false, false, false]);

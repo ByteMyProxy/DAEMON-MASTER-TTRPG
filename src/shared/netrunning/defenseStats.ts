@@ -2,7 +2,7 @@
  * What the Defense tables of the player's rulebook say about one Defense (#582, Core PDF p.214-217, p.374-376), read from the
  * catalog row's printed text at use time. What cannot be read is missing, never guessed (#252). Pure: server and UI.
  */
-import { readAmmoEffect, readResist, type AmmoEffect, type ResistedDamage } from '../combat/ammoEffects.js';
+import { readAmmoEffect, weaponEffect, readResist, type AmmoEffect, type ResistedDamage } from '../combat/ammoEffects.js';
 import type { MELEE_CLASSES } from '../data/catalogGuards.js';
 import { weaponRowFacts } from '../combat/derivedStats.js';
 import { isAreaWeapon } from '../combat/aimedShot.js';
@@ -132,21 +132,12 @@ export interface DefenseArm {
 export const ARM_PROBLEMS = {
   CAMERA: 'It only watches.',
   UNREADABLE: 'The catalog has no such weapon or ammunition.',
+  NO_DAMAGE: 'It deals no damage: the GM says what it does.', // #598
 } as const;
 
 const words = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const SHELLS_RE = /\bshells?\b/i;
 const LOADED_RE = /^(.{1,60}?) with (\d{1,3}) (.{1,60})$/i;
-
-/** #773: what the weapon says of its damage goes before the ammunition. An exotic that burns without a printed number is the GM's (#252). */
-function withWeapon(effect: AmmoEffect, { type, burns, no_critical_injury }: Weapon): AmmoEffect {
-  if (type !== 'exotic') return effect;
-  const { burns: lesser, ...rest } = effect;
-  return {
-    ...rest, ...(burns === undefined ? {} : { burns }), ...(no_critical_injury ? { noInjury: true as const } : {}),
-    ...(lesser !== undefined && burns === undefined ? { other: true as const } : {}),
-  };
-}
 
 /** An option as printed (`<weapon> with <n> <ammunition>`, a melee weapon, a camera), from the catalog's weapon and ammunition rows. */
 export function readArm(option: string, lookup: ArmLookup): DefenseArm {
@@ -156,9 +147,10 @@ export function readArm(option: string, lookup: ArmLookup): DefenseArm {
   const facts = weapon ? weaponRowFacts(null, weapon as unknown as Record<string, unknown>) : null;
   const unreadable: DefenseArm = { name: option, effect: {}, problem: ARM_PROBLEMS.UNREADABLE };
   const kind = facts?.kind;
-  if (!facts || kind === undefined || kind === 'thrown' || facts.damage === undefined) return unreadable;
+  if (!facts || kind === undefined || kind === 'thrown' || (facts.damage === undefined && !facts.no_damage)) return unreadable;
+  if (facts.damage === undefined) return { ...unreadable, problem: ARM_PROBLEMS.NO_DAMAGE };
   const base = { name: option, kind, damage: facts.damage };
-  if (kind === 'melee') return loaded ? unreadable : { ...base, effect: {} };
+  if (kind === 'melee') return loaded ? unreadable : { ...base, effect: weaponEffect({}, facts.own) };
   // A ranged weapon needs its rounds: nothing says how many it has otherwise
   if (!loaded || facts.skill === undefined) return unreadable;
   const text = `${words(loaded[3])} `;
@@ -171,7 +163,7 @@ export function readArm(option: string, lookup: ArmLookup): DefenseArm {
   if (shell && like?.alt_fire?.shotgun_shell !== true) return unreadable;
   const area = shell ? 'shell' as const : isAreaWeapon(kind, option) ? 'blast' as const : undefined;
   return {
-    ...base, skill: facts.skill, rounds: Number(loaded[2]), ammo: ammo.name, effect: withWeapon(readAmmoEffect(ammo.effect, ammo.name), weapon!),
+    ...base, skill: facts.skill, rounds: Number(loaded[2]), ammo: ammo.name, effect: weaponEffect(readAmmoEffect(ammo.effect, ammo.name), facts.own),
     ...(area ? { area } : {}), ...(shell ? { damage: `${SHELL.dice.count}d${SHELL.dice.sides}` } : {}),
   };
 }
