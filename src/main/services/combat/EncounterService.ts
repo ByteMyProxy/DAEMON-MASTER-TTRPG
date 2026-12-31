@@ -16,6 +16,7 @@
  * campaign inside that transaction and bumps `turn_version` in the same statement. `rng` is always a method parameter
  * (default CSPRNG), never request data or module state.
  */
+import { readGroups, storedGroups, type StoredGroup } from '../../../shared/combat/encounterGroup.js';
 import { callView, readCall, teamRole, type TraumaCall } from '../../../shared/combat/traumaCall.js';
 import type { Stasis } from '../../../shared/combat/stasis.js';
 import { DYING_ERRORS } from '../../../shared/combat/dying.js';
@@ -525,6 +526,19 @@ export class EncounterService {
       trauma_team: callView(this.traumaCall(campaignId), state.round, combatants),
       undo: state.active !== null && this.db.prepare('SELECT 1 FROM turn_undo WHERE campaign_id = ? AND turn = ? AND restoring = 0').get(campaignId, `${state.id}/${state.round}/${state.active}`) !== undefined,
     };
+  }
+
+  /** #635: the groups of the running fight that came from an encounter entry, those without a row on the board left out. */
+  npcGroups(campaignId: string): StoredGroup[] {
+    const row = this.db.prepare("SELECT id, npc_groups FROM encounters WHERE campaign_id = ? AND status = 'active'").get(campaignId) as { id: string; npc_groups: unknown } | undefined;
+    if (!row?.npc_groups) return [];
+    const here = this.rowIds(row.id);
+    return readGroups(row.npc_groups).filter((g) => g.members.some((id) => here.has(id)));
+  }
+
+  /** Inside the caller's transaction. As many groups are kept as there can be rows, so none that is still there is lost. */
+  rememberGroups(campaignId: string, groups: readonly StoredGroup[]): void {
+    this.db.prepare("UPDATE encounters SET npc_groups = ? WHERE campaign_id = ? AND status = 'active'").run(storedGroups([...this.npcGroups(campaignId), ...groups]), campaignId);
   }
 
   /** #524: a blast that missed and goes off where the GM says, or null. */
