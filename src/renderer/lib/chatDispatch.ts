@@ -19,6 +19,7 @@ import { hasGmHazard } from '@/lib/gmHazards';
 import { hasGmPlace } from '@/lib/gmPlace';
 import { hasGmReputation } from '@/lib/gmReputation';
 import { readEncounterFence, type EncounterAct } from '@shared/combat/encounterRoll';
+import { readConsequenceFence, type ConsequencePlan } from '@shared/rules/consequences';
 import { restoredSince } from '@/state/restoreRevisionStore';
 
 /** Invented cap on NETRUN_ACTION fences run from one message; the rest are dropped. */
@@ -63,6 +64,8 @@ export interface ChatDispatchDeps {
    */
   encounter: (campaignId: string, sessionId: string, act: EncounterAct) => Promise<GmCombatOutcome[]>;
   daysPassed: () => Promise<void>;
+  /** What the GM plans for later (#849), for the message's own campaign; it never rejects and says nothing: the player is not to know. */
+  planConsequence: (campaignId: string, plan: ConsequencePlan) => Promise<void>;
   /** Adds lines to the message's card; called once each for combat, items, Reputation, Facedowns, hazards, the place and the encounter. */
   onCombatOutcomes: (messageId: string, outcomes: GmCombatOutcome[]) => void;
   netrunAction: (campaignId: string, action: NetrunActionFence) => Promise<void>;
@@ -95,6 +98,11 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
   let placed: Promise<unknown> | null = null;
   const restoredMeanwhile = restoredSince();
   const act = readEncounterFence(last.content);
+  const plan = readConsequenceFence(last.content);
+  if (plan !== null && 'drop' in plan) { // #849: before the days and the heat of this message can bring about what it takes back
+    await deps.planConsequence(campaignId, plan);
+    if (deps.currentCampaignId() !== campaignId || restoredMeanwhile()) return;
+  }
   if (act?.act === 'bounty') { // #639: money comes first, since the days this message lets pass can end the encounter
     deps.onCombatOutcomes(last.id, await deps.encounter(campaignId, last.session_id, act));
     if (deps.currentCampaignId() !== campaignId || restoredMeanwhile()) return;
@@ -158,8 +166,15 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
   deps.other(last, campaignId);
   await Promise.all(pending);
 
-  if (act === null || act.act === 'bounty') return;
+  const later = plan !== null && !('drop' in plan) ? plan : null;
+  const street = act !== null && act.act !== 'bounty' ? act : null;
+  if (later === null && street === null) return;
   await deps.daysPassed();
   if (deps.currentCampaignId() !== campaignId || restoredMeanwhile()) return;
-  deps.onCombatOutcomes(last.id, await deps.encounter(campaignId, last.session_id, act));
+  if (later !== null) { // counted from the day this message ends on
+    await deps.planConsequence(campaignId, later);
+    if (deps.currentCampaignId() !== campaignId || restoredMeanwhile()) return;
+  }
+  if (street === null) return;
+  deps.onCombatOutcomes(last.id, await deps.encounter(campaignId, last.session_id, street));
 }

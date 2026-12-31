@@ -13,6 +13,7 @@ import { withoutHumanityLossFences } from '@shared/rules/trauma';
 import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock, IpMomentFencePayload } from '@shared/types/chat';
 import { NET_RATINGS, type NetRating } from '@shared/types/netrun';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES, sanitizeGmModifiers, sumModifiers } from '@shared/dice/modifiers';
+import { withoutConsequenceFences } from '@shared/rules/consequences';
 import { fenceBodies, withoutFences } from '@shared/utils/chatFence';
 import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 import type { RollModifier } from '@shared/dice/modifiers';
@@ -610,9 +611,9 @@ export function stripGenerateArchitectureFence(text: string): string {
   return withoutFences(text, 'GENERATE_ARCHITECTURE');
 }
 
-/** The fences a button of the player answers, and the street encounter's (#638): never shown as text. */
+/** The fences a button of the player answers, the street encounter's (#638) and what the GM plans (#849, also when it is never closed): never shown as text. */
 export function stripOfferFences(text: string): string {
-  return withoutEncounterFences(withoutFacedownCalls(withoutSaleOffers(withoutServiceOffers(withoutMarketOffers(withoutHarvestFences(withoutHumanityLossFences(text)))))));
+  return withoutConsequenceFences(withoutEncounterFences(withoutFacedownCalls(withoutSaleOffers(withoutServiceOffers(withoutMarketOffers(withoutHarvestFences(withoutHumanityLossFences(text))))))));
 }
 
 // -- IP_MOMENT fence -------------------------------------------------------

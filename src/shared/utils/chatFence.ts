@@ -36,3 +36,23 @@ export function withoutFences(text: string, name: string): string {
     pos = end + close.length;
   }
 }
+
+/** The text up to a `<!--NAME` that nothing closes; closed blocks have to be out already (`withoutFences`). */
+export function withoutOpenFence(text: string, name: string): string {
+  const start = text.indexOf(`<!--${name}`);
+  return start === -1 ? text : text.slice(0, start).trimEnd();
+}
+
+/** For an answer that is still being written: no block shows, not a closed one, not an open one, not the beginning of one at the very end. Linear. */
+export function withoutComments(text: string): string {
+  let out = '';
+  let pos = 0;
+  for (;;) {
+    const start = text.indexOf('<!--', pos);
+    if (start === -1) return out + text.slice(pos).replace(/<(?:!-?)?$/, '');
+    out += text.slice(pos, start);
+    const end = text.indexOf('-->', start + 4);
+    if (end === -1) return out;
+    pos = end + 3;
+  }
+}

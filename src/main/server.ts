@@ -303,7 +303,7 @@ const combatService = new CombatService(db, campaignManager, gameDataService, ge
 const reputationService = new ReputationService(db, campaignManager);
 const placeService = new PlaceService(campaignManager); // #636
 const renderingService = new CognitiveRenderingService(db, campaignManager);
-const consequenceService = new ConsequenceService(db, campaignManager);
+const consequenceService = new ConsequenceService(campaignManager);
 
 const chromadb = new ChromaDBService(
   process.env.CHROMADB_URL || 'http://localhost:8000'
@@ -745,7 +745,6 @@ app.patch('/api/game/*', writeRateLimit);
 app.put('/api/game/*', writeRateLimit);
 app.delete('/api/game/*', writeRateLimit);
 app.post('/api/consequences/*', writeRateLimit);
-app.get('/api/consequences/*', readRateLimit);
 app.post('/api/rendering/*', writeRateLimit);
 app.get('/api/rendering/*', readRateLimit);
 app.post('/api/netrunning/generate/*', llmRateLimit);

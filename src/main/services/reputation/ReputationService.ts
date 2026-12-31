@@ -11,6 +11,7 @@ import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText
 import type { ReputationEvent, ReputationModifyResult, HeatModifyResult, HeatConsequenceTier, ReputationStatus } from '../../../shared/types/reputation.js';
 import { applyAward, readReputation, setReputation, type AwardResult, type ReputationAward } from '../../../shared/rules/reputation.js';
 import { safeNumber } from '../../../shared/utils/math.js';
+import { comeDue } from '../../../shared/rules/consequences.js';
 import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv({ removeAdditional: true });
@@ -164,6 +165,7 @@ export class ReputationService {
     await updateJson<WorldState>(wsPath, (state) => {
       const previousLevel = state.corpo_heat.level;
       state.corpo_heat.level = safeNumber(previousLevel + amount);
+      comeDue(state); // #849
 
       if (!state.corpo_heat.sources) {
         state.corpo_heat.sources = [];

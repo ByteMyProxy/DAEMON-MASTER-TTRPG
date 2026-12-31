@@ -14,7 +14,6 @@ import { BILL_ERRORS } from '../../shared/rules/settlement.js';
 import { SERVICE_ERRORS } from '../../shared/rules/services.js';
 import { CONTROL_ERRORS } from '../../shared/rules/cyberpsychosis.js';
 import { TRAUMA_TEAM_ERRORS } from '../../shared/rules/traumaTeam.js';
-import { ConsequenceService } from '../services/consequences/ConsequenceService.js';
 
 const coreFile = path.join(getDataDir(), 'expansions', 'cyberpunk-red.json');
 beforeAll(() => {
@@ -232,32 +231,5 @@ describe('Trauma Team coverage (#541)', () => {
     expect(s.living().trauma_team).toEqual({ tier: 'executive', since: '2045-01-01', paid_through: '2045-01' });
     const lib = (await request(app).post('/api/characters').send({ data: base })).body as { id: string };
     expect((await cover(lib.id, 'silver')).body.living.trauma_team).toEqual({ tier: 'silver' });
-  });
-});
-
-describe('consequences by date', () => {
-  it('trigger when their day has come, and the GM reads each once', async () => {
-    const s = await scene(5000);
-    const svc = new ConsequenceService(db, campaignManager);
-    const plan = (trigger_time: string) => svc.scheduleConsequence(s.campaignId, {
-      name: `[EXAMPLE] ${trigger_time}`, description: '[EXAMPLE] The debt\u202E is called in.', trigger_type: 'time_based', time_trigger: { type: 'in_game_time', trigger_time }, effects: ['[EXAMPLE] visit'],
-    } as never);
-    await plan('2045-01-03'); await plan('2045-02-10');
-    await expect(plan('soon')).rejects.toThrow('in-game day');
-    await s.pass(24);
-    expect(s.world().consequence_state.active).toHaveLength(2);
-    const before = new Date(Date.now() - 1).toISOString();
-    await s.pass(24);
-    expect(s.world().consequence_state.active.map((c: { name: string }) => c.name)).toEqual(['[EXAMPLE] 2045-02-10']);
-    expect(await svc.triggeredForGM(s.campaignId, before)).toEqual([{ name: '[EXAMPLE] 2045-01-03', description: '[EXAMPLE] The debt is called in.', effects: ['[EXAMPLE] visit'] }]);
-    expect(await svc.triggeredForGM(s.campaignId, new Date(Date.now() + 1000).toISOString())).toBeUndefined();
-    const file = `${getDataDir()}/campaigns/${s.campaignId}/world-state.json`;
-    const full = s.world();
-    full.consequence_state.triggered_history = Array.from({ length: 500 }, (_, i) => ({ ...full.consequence_state.triggered_history[0], id: `old-${i}` }));
-    fs.writeFileSync(file, JSON.stringify(full));
-    expect((await s.setDate('2045-02-10')).status).toBe(200); // a full history makes room
-    expect(s.world().consequence_state.triggered_history.map((c: { id: string }) => c.id).slice(0, 1)).toEqual(['old-1']);
-    await plan('2045-01-02'); // planned for a day that has passed: due at the next check
-    expect((await svc.checkAllTriggers(s.campaignId)).map((c) => c.name)).toEqual(['[EXAMPLE] 2045-01-02']);
   });
 });
