@@ -15,8 +15,9 @@ import { readJson, writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError } from '../../../shared/errors.js';
 import { DEFENSE_ERRORS } from '../../../shared/netrunning/defenses.js';
 import { COMBATANT_LIMITS, ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
-import { SYNTHETIC_CORE, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_WEAPON_PISTOL, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { AMBUSH_ERRORS } from '../../../shared/combat/ambush.js';
+import { EXOTIC_ERRORS } from '../../../shared/combat/exoticRules.js';
 import { atRange } from '../combat/__fixtures__/encounter.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { NetrunState } from '../../../shared/types/netrun.js';
@@ -63,6 +64,7 @@ beforeEach(async () => {
   encounters = new EncounterService(db);
   writeSyntheticCore(path.join(dir, 'expansions'), {
     programs: [...SYNTHETIC_CORE.programs, GREMLIN] as never, 'net-architecture': [...SYNTHETIC_CORE['net-architecture'], SAW, FOG] as never,
+    weapons: [...SYNTHETIC_CORE.weapons, { ...SYN_WEAPON_PISTOL, name: 'Big Gun', type: 'exotic', exotic_rules: { min_body: 12, mountable: true, no_aimed: true } }] as never,
     skills: [...SYNTHETIC_CORE.skills, { ...SYNTHETIC_CORE.skills[0] as object, name: 'Grit/Bearing', stat: 'WILL' }] as never,
   });
   gds = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
@@ -256,6 +258,20 @@ describe('as a target', () => {
     const view = encounters.getActive(id)!;
     await refused(combat.resolveAttack(id, { encounterId: view.id, attackerId: row(TURRET)!.id, targetId: row('Guard')!.id, attackKind: 'ranged', location: 'body', weaponDamage: '2d6', weaponSkill: 'Handgun', ...atRange(13), dodge: false, modifiers: [] }), ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
   });
+});
+
+it('a heavy exotic on it needs no BODY, as it is a mount of its own, but is never aimed where its text forbids it (#602)', async () => {
+  const big = 'Big Gun with 6 Practice Rounds';
+  await lab(node([{ name: TURRET, weapons: [big] }]));
+  const { you } = await fight();
+  await said(TURRET, { triggered: true });
+  await lapTo(TURRET, seq());
+  const attack = { combatantId: row(TURRET)!.id, targetId: you, weapon: big, dv: 13, dodge: false };
+  await refused(service.defenseAttack(id, { ...attack, location: 'head' }, seq()), EXOTIC_ERRORS.AIMED);
+  expect((await seen(TURRET)).weapons).toMatchObject([{ ammo: 6, no_aimed: true }]);
+  await service.defenseAttack(id, { ...attack, location: 'body' }, seq(5, 3, 4));
+  expect((await seen(TURRET)).weapons).toMatchObject([{ ammo: 5 }]);
+  expect(() => encounters.setCondition(id, attack.combatantId, { mounted: true })).toThrow(EXOTIC_ERRORS.DEFENSE_MOUNT);
 });
 
 describe('an import', () => {

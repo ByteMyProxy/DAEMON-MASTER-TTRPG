@@ -124,6 +124,8 @@ export interface DefenseArm {
   rounds?: number;
   ammo?: string;
   effect: AmmoEffect;
+  /** #602 */
+  no_aimed?: true;
   /** #773: it hits everybody in an area, not one target (Core PDF p.175). */
   area?: 'shell' | 'blast';
   problem?: string;
@@ -133,6 +135,7 @@ export const ARM_PROBLEMS = {
   CAMERA: 'It only watches.',
   UNREADABLE: 'The catalog has no such weapon or ammunition.',
   NO_DAMAGE: 'It deals no damage: the GM says what it does.', // #598
+  AUTOFIRE: 'It only fires with Autofire, and a Defense fires single shots: the GM plays it.', // #602
 } as const;
 
 const words = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -149,7 +152,8 @@ export function readArm(option: string, lookup: ArmLookup): DefenseArm {
   const kind = facts?.kind;
   if (!facts || kind === undefined || kind === 'thrown' || (facts.damage === undefined && !facts.no_damage)) return unreadable;
   if (facts.damage === undefined) return { ...unreadable, problem: ARM_PROBLEMS.NO_DAMAGE };
-  const base = { name: option, kind, damage: facts.damage };
+  if (facts.limits?.autofire_only) return { ...unreadable, problem: ARM_PROBLEMS.AUTOFIRE };
+  const base = { name: option, kind, damage: facts.damage, ...(facts.limits?.no_aimed ? { no_aimed: true as const } : {}) };
   if (kind === 'melee') return loaded ? unreadable : { ...base, effect: weaponEffect({}, facts.own) };
   // A ranged weapon needs its rounds: nothing says how many it has otherwise
   if (!loaded || facts.skill === undefined) return unreadable;

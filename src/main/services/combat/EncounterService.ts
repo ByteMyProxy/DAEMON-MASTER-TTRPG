@@ -38,6 +38,7 @@ import { MAX_STORED_INJURIES } from '../../../shared/combat/injuries.js';
 import { AID_ERRORS, initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
+import { EXOTIC_ERRORS } from '../../../shared/combat/exoticRules.js';
 import { MOVE_ERRORS, readTurnLog, turnOver, withFaced, withHit, withUsed, type SpecialMoveId, type TurnLog } from '../../../shared/combat/specialMoves.js';
 import { FACEDOWN_LIMITS, fearPairs } from '../../../shared/combat/facedown.js';
 import { FacedownStore } from './FacedownStore.js';
@@ -359,6 +360,7 @@ function toView(row: CombatantRow): CombatantView {
     unconscious,
     ...(stasis === null && unconscious && conditions.asleep !== undefined ? { asleep: true as const } : {}),
     ...(row.kind === 'npc' && conditions.machine ? { machine: true as const } : {}),
+    ...(conditions.mounted ? { mounted: true as const } : {}),
     ...(outages.length > 0 ? { outage: outages.map(({ pieces, until }) => ({ pieces, ...(until === 0 ? {} : { last_round: until }) })) } : {}), // #601
     dead: conditions.dead === true,
     death_save_due: dying && stasis === null && round !== null && row.defeated !== 1 && conditions.save_due === round,
@@ -1406,7 +1408,7 @@ export class EncounterService {
   }
 
   /** What the table says about somebody (sleeping gas, a kick, a slap in the face): no Action, never the Turn. */
-  setCondition(campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean; outage?: false }): CombatantView {
+  setCondition(campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean; mounted?: boolean; outage?: false }): CombatantView {
     return this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
       if (change.prone !== undefined) this.setProne(campaignId, id, change.prone);
@@ -1422,6 +1424,10 @@ export class EncounterService {
       if (change.machine !== undefined) {
         if (row.kind !== 'npc' || typeof row.defense_spot === 'string') throw new ConflictError(GRAPPLE_ERRORS.MACHINE);
         this.writeConditions(row, { machine: change.machine || undefined });
+      }
+      if (change.mounted !== undefined) { // #602
+        if (typeof row.defense_spot === 'string') throw new ConflictError(EXOTIC_ERRORS.DEFENSE_MOUNT);
+        this.writeConditions(row, { mounted: change.mounted || undefined });
       }
       if (change.outage === false) this.setOutages(row, []); // #601
       return this.getCombatant(campaignId, row.encounter_id, id);

@@ -72,6 +72,15 @@ afterEach(() => { act(() => { root.unmount(); }); host.remove(); resetBoard(); }
 const alone = [WALKER, GUARD];
 
 describe('a drone as the attacker', () => {
+  it('is never aimed with a weapon whose text forbids it (#602)', async () => {
+    const head = () => [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Head'))!;
+    await show(drone(), alone);
+    await act(async () => { head().click(); });
+    expect(head().getAttribute('aria-pressed')).toBe('true');
+    await show(drone({ weapons: [{ name: '[EXAMPLE] Gun', kind: 'ranged', ammo: 1, no_aimed: true }] }), alone);
+    expect([head().disabled, head().getAttribute('aria-pressed')]).toEqual([true, 'false']);
+  });
+
   it('attacks with its own weapon and the DV; the server\'s answer is shown and logged', async () => {
     await show(drone(), alone);
     expect(host.textContent).toContain('[EXAMPLE] Gun (1 left)');

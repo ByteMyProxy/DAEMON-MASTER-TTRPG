@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { loadChoice, rememberLoaded } from '@/components/combat/MagazineLine';
+import { loadChoice, rememberLoaded, reloadLabel } from '@/components/combat/MagazineLine';
 import { speedwareText } from '@/components/combat/SpeedwareLine';
 import { DefensePanel } from '@/components/netrunning/DefensePanel';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -142,17 +142,18 @@ function ReloadAction({ status, actor, weapons, weaponId, card, out, gm, used, b
   const full = !unload && choice !== undefined && gun.rounds !== undefined && gun.rounds.count >= (gun.rounds.size ?? 0) && choice.name === gun.loaded;
   const why = firstOf(out, gm, unload ? '' : loads.length === 0 ? sentence(card?.problem) || 'You own no ammunition for it.' : !choice ? (wanted ? `No more ${wanted}: choose the ammunition.` : 'Choose the ammunition.') : full && 'It is fully loaded.', used);
   const go = () => run(async () => {
-    if (gun.rounds) await reloadWeapon(characterId, gun.inventory_id, unload ? null : choice!.item_id);
+    let begun: { done: number; of: number } | undefined; // #602
+    if (gun.rounds) begun = (await reloadWeapon(characterId, gun.inventory_id, unload ? null : choice!.item_id))?.reload;
     else {
       await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(gun.inventory_id)}/hold`, { item_id: choice!.item_id });
       await refreshInventoryOf(characterId);
     }
     setPicked({ of: '', name: '' });
-    return { text: `${cut(actor.name)} ${unload ? `unloads ${gun.name}` : `reloads ${gun.name} with ${choice!.name}`}` };
+    return { text: `${cut(actor.name)} ${unload ? `unloads ${gun.name}` : begun ? `reloads ${gun.name}: Action ${begun.done} of ${begun.of}` : `reloads ${gun.name} with ${choice!.name}`}` };
   });
   return (
     <>
-      <Bar label={`${unload ? 'Unload' : 'Reload'} ${gun.name} (Action)`} why={why} busy={busy} onClick={() => void go()} />
+      <Bar label={unload || !gun.reload ? `${unload ? 'Unload' : 'Reload'} ${gun.name} (Action)` : `${gun.name}: ${reloadLabel(gun.reload, choice?.name)}`} why={why} busy={busy} onClick={() => void go()} />
       <div className="grid items-start gap-3 @3xl:grid-cols-2">
         <Chips
           id="more-gun-label" label="Weapon" columns="grid-cols-2" value={gun.inventory_id} onChange={setChosen}

@@ -10,6 +10,7 @@ import type { Rof, TurnAction } from '../combat/attackAction.js';
 import type { HarvestRecord } from '../rules/harvest.js';
 import type { ActiveCriticalInjury } from './character.js';
 import type { AreaMode } from '../combat/fireModes.js';
+import type { ShotLimits } from '../combat/exoticRules.js';
 import type { DeathCause } from '../combat/dying.js';
 import type { CareSkill } from '../combat/care.js';
 import type { InjuredCyberware } from '../data/cyberwareCondition.js';
@@ -61,6 +62,7 @@ export interface DamageBreakdown {
   location?: 'head' | 'body';
   /** #472: `attack` (SP, ablation, head x2, crits, Mortally Wounded), `direct` or `brain` (HP only). */
   kind?: HitKind;
+  armor_ignored?: true;         // #602: the weapon ignores armor this weak; it keeps its SP
   effective_sp?: number;        // SP used for this hit (half, rounded up, for melee / Martial Arts)
   multiplier?: number;          // 1, or 2 / 3 for an Aimed Shot to the head
   bonus_damage?: number;        // 5 per Critical Injury of the hit: 0, 5 or 10 (#521); never multiplied, never ablates
@@ -302,6 +304,8 @@ export interface CombatantView {
   asleep?: true;
   /** #600 (FAQ p.10): an NPC with nothing of flesh, as the table said; a Defense is one without this. */
   machine?: true;
+  /** #602, on the table's word: whatever they fire is mounted, so its weight needs no BODY. */
+  mounted?: true;
   /** #601: an EMP: pieces of the character the GM still has to pick, or of an NPC that are out. One entry per failed check. */
   outage?: { pieces: number; last_round?: number }[];
   /** #531: dead, so `defeated` too. */
@@ -603,6 +607,12 @@ export interface InventoryWeaponStatus {
   suppressive?: true;
   /** #520: why it cannot be used now (`CLOSE_ERRORS`): not enough free hands, or its arm is busy. */
   hands_problem?: string;
+  /** #602, exotics: what firing it asks for, the rounds of a burst when they are its own, whether its biometric key is set to the character. */
+  limits?: ShotLimits;
+  burst?: number;
+  key?: 'set' | 'unset';
+  /** #602: a reload that takes several Actions, while somebody counts them; `with`: the ammunition it was begun with. */
+  reload?: { done: number; of: number; with?: string };
   /** #532: it needs the hand a Critical Injury has hurt. */
   hurt_hand?: true;
   /** Of a gun with a magazine, or an empty built-in one: the owned loose rounds that fit, one entry per ammunition. */

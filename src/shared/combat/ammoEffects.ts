@@ -46,6 +46,8 @@ export interface AmmoEffect {
   again?: string;
   /** #599 (Smart, p.347): a single shot that misses by at most `by` is rolled again at once, with `adds` in place of everything but LUCK. */
   second?: SecondChance;
+  /** #602: armor with less SP than this counts for nothing against it (what the weapon says, p.349-350). */
+  ignoresBelow?: number;
   /** It does something the server does not work out: the GM's to describe. */
   other?: true;
 }
@@ -134,6 +136,9 @@ export interface WeaponDamage {
   check?: Resisted;
   /** #601: what every shot does to a shooter without protection for that sense. */
   shooter?: { without: 'ear' | 'eye'; injury: string };
+  /** #602: armor below this SP counts for nothing; `needsKey`: only in the hand its biometric key is set to. */
+  ignoresBelow?: number;
+  needsKey?: true;
   /** Its text was read, so what it does not say is as with any weapon. */
   read?: true;
 }
@@ -148,20 +153,23 @@ export function weaponDamage(weapon: object): WeaponDamage {
     ...(rules ? { read: true as const } : {}), ...(rules?.no_damage ? { noDamage: true as const } : {}),
     ...(asks ? { check: { dv, skill, ...(injury === undefined ? {} : { injury }), ...(disables === undefined ? {} : { disables }) } } : {}),
     ...(rules?.shooter ? { shooter: rules.shooter } : {}),
+    ...(rules?.ignores_sp_below === undefined ? {} : { ignoresBelow: rules.ignores_sp_below, ...(rules.needs_key ? { needsKey: true as const } : {}) }),
   };
 }
 
 /**
  * What a hit does: what the weapon says goes before the ammunition; `own` is there for an exotic only. One whose text was not read and
- * whose round burns is the GM's (#252): nobody knows whether the weapon has a fire of its own.
+ * whose round burns is the GM's (#252): nobody knows whether the weapon has a fire of its own. `keyed`: it is in the hand its biometric
+ * key is set to (#602); whoever does not say so gets the plain weapon.
  */
-export function weaponEffect(effect: AmmoEffect, own: WeaponDamage | undefined): AmmoEffect {
+export function weaponEffect(effect: AmmoEffect, own: WeaponDamage | undefined, keyed = false): AmmoEffect {
   if (!own) return effect;
   const { burns: lesser, ...rest } = effect;
   const burns = own.burns ?? (own.read ? lesser : undefined);
   return {
     ...rest, ...(burns === undefined ? {} : { burns }), ...(own.noInjury ? { noInjury: true as const } : {}),
     ...(own.noDamage ? { noDamage: true as const } : {}), ...(own.check ? { resist: own.check } : {}),
+    ...(own.ignoresBelow === undefined || (own.needsKey && !keyed) ? {} : { ignoresBelow: own.ignoresBelow }),
     ...(lesser !== undefined && burns === undefined ? { other: true as const } : {}),
   };
 }

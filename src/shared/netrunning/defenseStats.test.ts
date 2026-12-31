@@ -67,6 +67,17 @@ describe('readArm', () => {
     for (const name of ['Grenade Launcher', 'Rocket Launcher']) expect(readArm(`${name} with 2 Blazing Rockets`, lookup({ ...gun, name })), name).toMatchObject({ area: 'blast', damage: '5d6' });
   });
 
+  it('an exotic keeps what its text forbids; one that only fires bursts is the GM\'s (#602)', () => {
+    const odd = (exotic_rules: object) => ({ ...LOOKUP, weapons: [{ ...SYN_WEAPON_PISTOL, name: 'Big Gun', type: 'exotic', exotic_rules }] as unknown as Weapon[] });
+    const option = 'Big Gun with 3 Practice Rounds';
+    expect(readArm(option, odd({ no_aimed: true }))).toMatchObject({ kind: 'ranged', no_aimed: true });
+    expect(readArm(option, odd({ min_body: 9, mountable: true }))).not.toHaveProperty('no_aimed');
+    const burst = readArm(option, odd({ autofire_only: true, autofire_max: 4 }));
+    expect([burst.problem, burst.kind]).toEqual([ARM_PROBLEMS.AUTOFIRE, undefined]);
+    expect(carriedOption(GUN, option, odd({ autofire_only: true, autofire_max: 4 }))).toBeUndefined();
+    expect(carriedOption(GUN, option, odd({ no_aimed: true }))).toBe(option);
+  });
+
   it('the longest ammunition name wins', () => {
     const lookup = { ...LOOKUP, ammunition: LOOKUP.ammunition.map((a) => ({ ...a, name: a.name.replace('[EXAMPLE] ', '') })) };
     expect(readArm('Training Sidearm with 3 Practice Rounds Plus Slugs', lookup)).toMatchObject({ ammo: 'Practice Rounds Plus Ammunition', effect: { ablate: 3 } });

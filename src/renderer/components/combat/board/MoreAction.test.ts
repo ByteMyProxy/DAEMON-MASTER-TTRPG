@@ -192,6 +192,23 @@ describe('ammunition', () => {
     expect(api.post).toHaveBeenLastCalledWith('/api/inventory/c/weapons/full/reload', { item_id: null });
   });
 
+  it('a reload of two Actions says which one comes next, and the log what was done (#602)', async () => {
+    const rail = (reload: object) => status({ weapons: [gun('rail', { rounds: { count: 0, size: 1 }, empty: true, loads, reload: { of: 2, ...reload } })] });
+    await show(rail({ done: 0 }), [YOU, NPC]);
+    await more('Reload');
+    await choose('ammo', 'Hot');
+    expect(goButton(container).textContent).toContain('Action 1 of 2');
+    api.post.mockResolvedValueOnce({ items: [], loaded: false, reload: { done: 1, of: 2 } });
+    await go();
+    expect(logText()).toContain('[EXAMPLE] you reloads [EXAMPLE] rail: Action 1 of 2');
+    expect(logText()).not.toContain('with Hot');
+    await show(rail({ done: 1, with: 'Hot' }), [YOU, NPC]);
+    await choose('ammo', 'Hot');
+    expect(goButton(container).textContent).toContain('Action 2 of 2');
+    await choose('ammo', 'Plain'); // begins again
+    expect(goButton(container).textContent).toContain('Action 1 of 2');
+  });
+
   it('several kinds for a magazine nobody loaded yet: the player says which', async () => {
     await show(status({ weapons: [gun('new', { rounds: { count: 0, size: 8 }, empty: true, loads })] }), [YOU, NPC]);
     await more('Reload');

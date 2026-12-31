@@ -814,13 +814,13 @@ router.post('/encounter/:campaignId/combatants/:combatantId/condition', async (r
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
     const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
     const body = asObject(req.body);
-    const flag = (key: 'prone' | 'unconscious' | 'asleep' | 'machine') => validateOptionalBoolean(ownValue(body, key), key);
-    const change = { prone: flag('prone'), unconscious: flag('unconscious'), asleep: flag('asleep'), machine: flag('machine'), outage: ownValue(body, 'outage') as false | undefined };
+    const flag = (key: 'prone' | 'unconscious' | 'asleep' | 'machine' | 'mounted') => validateOptionalBoolean(ownValue(body, key), key);
+    const change = { prone: flag('prone'), unconscious: flag('unconscious'), asleep: flag('asleep'), machine: flag('machine'), mounted: flag('mounted'), outage: ownValue(body, 'outage') as false | undefined };
     if (change.outage !== undefined && change.outage !== false) throw new ValidationError(GRAPPLE_ERRORS.CONDITION); // #601: a failed check begins one
     if (Object.values(change).every((v) => v === undefined)) throw new ValidationError(GRAPPLE_ERRORS.CONDITION);
     if (change.unconscious !== undefined && change.asleep !== undefined) throw new ValidationError(GRAPPLE_ERRORS.CONTRADICTION);
-    const { prone, unconscious, asleep, machine } = svc.encounterService.setCondition(campaignId, combatantId, change);
-    res.json({ prone, unconscious, asleep: asleep === true, machine: machine === true });
+    const { prone, unconscious, asleep, machine, mounted } = svc.encounterService.setCondition(campaignId, combatantId, change);
+    res.json({ prone, unconscious, asleep: asleep === true, machine: machine === true, mounted: mounted === true });
   } catch (error) { next(error); }
 });
 

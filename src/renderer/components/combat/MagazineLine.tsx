@@ -10,7 +10,7 @@ type MagazineLineProps = {
   weaponId: string;
   /** #557: the GM plays the character. */
   disabled?: boolean;
-} & Required<Pick<InventoryWeaponStatus, 'rounds'>> & Pick<InventoryWeaponStatus, 'loaded' | 'loads'>;
+} & Required<Pick<InventoryWeaponStatus, 'rounds'>> & Pick<InventoryWeaponStatus, 'loaded' | 'loads' | 'reload'>;
 
 /** #785: what each weapon was last loaded with: an empty one does not say it any more. */
 const lastLoaded = new Map<string, string>();
@@ -22,8 +22,12 @@ export function loadChoice({ inventory_id, loaded, loads = [] }: Pick<InventoryW
   return { wanted, choice: loads.find((l) => l.name === picked) ?? loads.find((l) => l.name === wanted) ?? (wanted === undefined && loads.length === 1 ? loads[0] : undefined) };
 }
 
+/** #602: the button of a Reload that takes several Actions: which of them comes next; another ammunition begins again. */
+export const reloadLabel = (reload: InventoryWeaponStatus['reload'], choice: string | undefined): string =>
+  (reload ? `Reload (Action ${reload.done > 0 && reload.with === choice ? reload.done + 1 : 1} of ${reload.of})` : 'Reload');
+
 /** #522: the magazine of an owned weapon and its Reload Action (Core PDF p.170-171), in the Attack form and on the Gear tab. The server decides. */
-export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = [], disabled = false }: MagazineLineProps) {
+export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = [], reload, disabled = false }: MagazineLineProps) {
   const reloadWeapon = useInventoryStore((s) => s.reloadWeapon);
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
@@ -62,10 +66,11 @@ export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = []
             {loads.map((l) => <option key={l.name} value={l.name}>{l.name} ({l.rounds})</option>)}
           </select>
           {!choice && wanted !== undefined && <span className="text-warning">No more {wanted}.</span>}
-          <Button variant="outline" size="sm" title="An Action in combat" disabled={busy || disabled || nothingToDo} onClick={() => { void change(choice!.item_id); }}>Reload</Button>
+          <Button variant="outline" size="sm" title="An Action in combat" disabled={busy || disabled || nothingToDo} onClick={() => { void change(choice!.item_id); }}>{reloadLabel(reload, choice?.name)}</Button>
         </>
       ) : rounds.size !== null && <span className="text-muted-foreground">You own no {rounds.count > 0 ? 'more ' : ''}ammunition for it.</span>}
       {rounds.count > 0 && <Button variant="ghost" size="sm" title="An Action in combat" disabled={busy || disabled} onClick={() => { void change(null); }}>Unload</Button>}
+      {reload && reload.done > 0 && <span className="text-warning">Reload begun with {reload.with}: firing the weapon loses it.</span>}
       {error && <span role="alert" className="text-danger">{error}</span>}
     </div>
   );

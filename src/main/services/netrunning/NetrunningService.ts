@@ -3498,7 +3498,7 @@ ${table}`;
         ...shown, controller, ...(problem ? { problem } : {}),
         ...(combatant ? { combatant_id: combatant.id } : {}), can_counter: counterProblem(d, controller) === null,
         ...(forGM && counter_dv !== undefined ? { counter_dv } : {}), ...(forGM && controller === 'demon' && run_by !== undefined ? { run_by, ...(run_cn === undefined ? {} : { run_cn }) } : {}),
-        ...(weapons ? { weapons: this.arms(d).map((a) => ({ name: plainText(a.name, 100), ...(a.kind ? { kind: a.kind } : {}), ...(a.ammo_left === undefined ? {} : { ammo: a.ammo_left }), ...(a.area ? { area: a.area } : {}), ...(a.problem ? { problem: a.problem } : {}) })) } : {}),
+        ...(weapons ? { weapons: this.arms(d).map((a) => ({ name: plainText(a.name, 100), ...(a.kind ? { kind: a.kind } : {}), ...(a.ammo_left === undefined ? {} : { ammo: a.ammo_left }), ...(a.area ? { area: a.area } : {}), ...(a.no_aimed ? { no_aimed: true as const } : {}), ...(a.problem ? { problem: a.problem } : {}) })) } : {}),
         ...(this.areaOf(d) ? { area: true as const } : {}),
         ...(forGM && targets ? { targets: targets.map(nameOf) } : {}), ...(on ? { on: on.map(({ id }) => nameOf(id)) } : {}),
         ...(forGM && aim ? { aim: { ...aim, ...(aim.target === undefined ? {} : { target: nameOf(aim.target) }), ...(aim.area ? { area: aim.area.map((a) => ({ ...a, id: nameOf(a.id) })) } : {}) } } : {}),
@@ -3679,6 +3679,7 @@ ${table}`;
       (stored) => this.db.getDatabase().transaction(() => {
         const state = { ...stored };
         if (state.netrun_state?.active) throw new ConflictError(NETRUN_ERRORS.ALREADY_IN);
+        this.combatService.dropRunReloads(campaignId); // #602: every run has the same scope, and this is another one
         const { runnerId, rank, owned, seesMeatspace } = this.runner(campaignId, state, wantedDeck || undefined);
         const netActions = netActionsForRank(rank);
         this.assertTurn(campaignId);
@@ -3865,9 +3866,9 @@ ${table}`;
 
   /**
    * An Action of the character that only changes the inventory, in or out of a run: loading or unloading a built-in gun (#553, Core PDF
-   * p.170), picking something up (#521, p.127), a shield in or out of the hand (#525). `act` is told whether anybody counts Actions now. None when `act` is refused, or when `needed` says it is none after all.
+   * p.170), picking something up (#521, p.127), a shield in or out of the hand (#525). `act` is told whether anybody counts Actions now, and where (`actionScope`). None when `act` is refused, or when `needed` says it is none after all.
    */
-  async ownAction<T>(campaignId: string, act: (actionsCount: boolean) => T, log: string, needed: () => boolean = () => true): Promise<T> {
+  async ownAction<T>(campaignId: string, act: (actionsCount: boolean, scope: string | null) => T, log: string, needed: () => boolean = () => true): Promise<T> {
     await this.validateCampaign(campaignId);
     let answer: { result: T } | undefined;
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
@@ -3875,7 +3876,8 @@ ${table}`;
       (stored) => this.db.getDatabase().transaction(() => {
         const counts = needed();
         const state = { ...stored, ...(counts ? this.takeOwnMeatAction(campaignId, stored) : {}) };
-        answer = { result: act(state.netrun_state?.active === true || this.turnPoint(campaignId) !== null) };
+        const scope = this.combatService.actionScope(campaignId, state);
+        answer = { result: act(scope !== null, scope) };
         if (counts && state.netrun_state?.active) state.netrun_state = NetrunningService.meatTaken(this.getNetrun(state), `${log} (Meat Action)`);
         return this.validateAndWrite(state);
       })(),

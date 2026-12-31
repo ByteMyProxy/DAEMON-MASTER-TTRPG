@@ -16,8 +16,9 @@ import { goButton, openChoices, pickOption } from './__fixtures__/pickOption';
 import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_RANGE_TABLE, SYN_WEAPON_PISTOL } from '@shared/data/__fixtures__/syntheticCatalog';
-import { FIRE_ERRORS } from '@shared/combat/fireModes';
+import { FIRE_ERRORS, tooFewText } from '@shared/combat/fireModes';
 import { ATTACK_ERRORS } from '@shared/combat/attackAction';
+import { tooWeakText } from '@shared/combat/exoticRules';
 import { useCombatStore } from '@/state/combatStore';
 import type { AreaAttackResult, SuppressionResult, CombatantView, CombatStatus, EncounterView } from '@shared/types/combat';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -93,7 +94,7 @@ describe('AttackForm: ways to fire (#271)', () => {
     await show(status({ ...RIFLE, rounds: { count: 9, size: 25 } }));
     await pick('fire', 'Autofire');
     await pick('range', '0–9');
-    expect(container.textContent).toContain(FIRE_ERRORS.TOO_FEW);
+    expect(container.textContent).toContain(tooFewText());
     expect(attack().disabled).toBe(true);
     await pick('fire', 'Single');
     await pick('range', '0–9');
@@ -218,8 +219,46 @@ describe('AttackForm: ways to fire (#271)', () => {
     await show(low, view([YOU, GANGER], 1));
     await pick('fire', 'Suppressive Fire');
     await click(box('[EXAMPLE] ganger')!);
-    expect([attack().disabled, container.textContent!.includes(FIRE_ERRORS.TOO_FEW)]).toEqual([true, true]);
+    expect([attack().disabled, container.textContent!.includes(tooFewText())]).toEqual([true, true]);
     await show(low, view([used, GANGER], 1));
     expect([attack().disabled, container.textContent!.includes(ATTACK_ERRORS.ROF_ONE)]).toEqual([true, true]);
+  });
+
+  describe('heavy exotics (#602)', () => {
+    const BIG = { ...RIFLE, name: 'Big Gun', autofire: undefined, limits: { min_body: 8, mountable: true, no_aimed: true } };
+    const with_ = (weapon: object, BODY: number) => ({ ...status(weapon), effective_stats: { REF: 6, DEX: 6, MOVE: 5, EMP: 5, BODY } }) as unknown as CombatStatus;
+    const mountBox = () => [...container.querySelectorAll('label')].find((l) => l.textContent?.includes('It is mounted'))?.querySelector('button') as HTMLButtonElement | undefined;
+
+    it('says that the character is too weak, on the card and at the button; the mount is the table\'s word', async () => {
+      const weak = tooWeakText(BIG.limits as never);
+      await show(with_(BIG, 6));
+      await pick('range', '0–9');
+      expect([attack().disabled, container.textContent!.split(weak).length > 2]).toEqual([true, true]);
+      await click(mountBox()!);
+      expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/you/condition`, { mounted: true });
+      await show(with_(BIG, 6), view([{ ...YOU, mounted: true }, GANGER, BRUISER]));
+      expect([attack().disabled, container.textContent!.includes(weak)]).toEqual([false, false]);
+      await show(with_(BIG, 8));
+      expect(attack().disabled).toBe(false);
+      await show(with_({ ...BIG, limits: undefined }, 6));
+      expect(mountBox()).toBeUndefined();
+    });
+
+    it('offers no Aimed Shot where the text forbids it', async () => {
+      await show(with_(BIG, 8));
+      expect(openChoices(container, 'attack-location-label')).toEqual(['Body']);
+      expect(container.textContent).toContain('not with this weapon');
+    });
+
+    it('one that only fires bursts has no other way, and takes its own number of rounds', async () => {
+      const spitter = { ...RIFLE, limits: { autofire_only: true }, autofire: 5, burst: 20 };
+      await show(with_({ ...spitter, rounds: { count: 19, size: 40 } }, 6));
+      expect(field('fire')).toBeNull();
+      await pick('range', '0–9');
+      expect([attack().disabled, container.textContent!.includes(tooFewText(20))]).toEqual([true, true]);
+      await show(with_({ ...spitter, rounds: { count: 20, size: 40 } }, 6));
+      await click(attack());
+      expect(api.post.mock.calls[0]).toEqual(['/api/game/attack', expect.objectContaining({ fire_mode: 'autofire' })]);
+    });
   });
 });

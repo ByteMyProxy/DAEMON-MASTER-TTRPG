@@ -4,6 +4,7 @@
  */
 import type { BlastView } from '../types/combat.js';
 import { DISABLES_MAX, FIRE_MAX, RESIST_INJURIES_MAX, SLEEP_MAX, type AmmoEffect } from './ammoEffects.js';
+import { EXOTIC_LIMITS } from './exoticRules.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 
 /** Length of a side of the area, in m/yds; the aimed-at square is its centre. */
@@ -40,7 +41,7 @@ function readEffect(o: object | null): AmmoEffect | null {
   const minutes = intIn(asObject(ownValue(raw, 'sleep')), 'minutes', 1, SLEEP_MAX);
   const [disables, injury] = [intIn(raw, 'disables', 1, DISABLES_MAX), text(raw, 'injury')]; // #601
   if (raw && (dv === undefined || skill === undefined || (!dice && !injuries && minutes === undefined && disables === undefined && injury === undefined))) return null;
-  const burns = intIn(o, 'burns', 1, FIRE_MAX);
+  const [burns, ignoresBelow] = [intIn(o, 'burns', 1, FIRE_MAX), intIn(o, 'ignoresBelow', ...EXOTIC_LIMITS.ignores_sp_below)];
   return {
     ...(ablate === undefined ? {} : { ablate }),
     ...(raw ? { resist: {
@@ -49,7 +50,7 @@ function readEffect(o: object | null): AmmoEffect | null {
       ...(minutes === undefined ? {} : { sleep: { minutes } }), ...(ownValue(raw, 'meat') === true ? { meat: true as const } : {}),
       ...(ownValue(raw, 'eyes') === true ? { eyes: true as const } : {}), ...(ownValue(raw, 'flash') === true ? { flash: true as const } : {}),
     } } : {}),
-    ...(burns === undefined ? {} : { burns }),
+    ...(burns === undefined ? {} : { burns }), ...(ignoresBelow === undefined ? {} : { ignoresBelow }),
     ...(ownValue(o, 'noInjury') === true ? { noInjury: true as const } : {}),
     ...(ownValue(o, 'spares') === true ? { spares: true as const } : {}),
     ...(ownValue(o, 'noDamage') === true ? { noDamage: true as const } : {}),

@@ -87,7 +87,9 @@ interface InventoryState {
   /** #550: the Skill a Skill Chip was made for, chosen once; refetches the inventory afterwards. */
   nameSkillChip: (characterId: string, inventoryId: string, skill: string) => Promise<void>;
   /** #522: the Reload Action; `itemId` null empties the magazine. */
-  reloadWeapon: (characterId: string, weaponId: string, itemId: string | null) => Promise<void>;
+  /** `loaded` false: only begun (#602), or emptied. */
+  reloadWeapon: (characterId: string, weaponId: string, itemId: string | null) => Promise<{ loaded?: boolean; reload?: { done: number; of: number } }>;
+  setWeaponKey: (characterId: string, weaponId: string, on: boolean) => Promise<void>;
   /** #600: a vial goes on a Light Melee Weapon, an Action in combat; `vialId` null: it has worn off. */
   coatWeapon: (characterId: string, weaponId: string, vialId: string | null) => Promise<void>;
   /** #552: puts an owned item into an implant, takes it out, or applies the vial in it. */
@@ -297,9 +299,20 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
 
   reloadWeapon: async (characterId, weaponId, itemId) => {
     try {
-      await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/weapons/${encodeURIComponent(weaponId)}/reload`, { item_id: itemId });
+      return await apiClient.post<{ loaded?: boolean; reload?: { done: number; of: number } }>(`/api/inventory/${encodeURIComponent(characterId)}/weapons/${encodeURIComponent(weaponId)}/reload`, { item_id: itemId });
     } catch (err) {
       console.error('[inventoryStore] reloadWeapon:', err);
+      throw err;
+    } finally {
+      await refreshInventoryOf(characterId);
+    }
+  },
+
+  setWeaponKey: async (characterId, weaponId, on) => {
+    try {
+      await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/weapons/${encodeURIComponent(weaponId)}/key`, { on });
+    } catch (err) {
+      console.error('[inventoryStore] setWeaponKey:', err);
       throw err;
     } finally {
       await refreshInventoryOf(characterId);

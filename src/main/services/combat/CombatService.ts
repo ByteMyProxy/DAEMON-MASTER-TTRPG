@@ -144,7 +144,8 @@ import {
   usesRange, STABILIZATION_LOST } from '../../../shared/combat/rules.js';
 import type { AttackKind, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import { MAGAZINE_ERRORS, ammoName, isShell } from '../../../shared/data/magazine.js';
-import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, type AreaMode } from '../../../shared/combat/fireModes.js';
+import { AUTOFIRE_DICE, AUTOFIRE_SKILL, BURST_ROUNDS, FIRE_ERRORS, SHELL, SUPPRESSION, autofireProblem, autofireTimes, tooFewText, type AreaMode } from '../../../shared/combat/fireModes.js';
+import { EXOTIC_ERRORS, limitProblem, type ShotLimits } from '../../../shared/combat/exoticRules.js';
 import { blastView, coverLeft, type Blast, type WaitingBlast } from '../../../shared/combat/blast.js';
 import { AIM_ERRORS, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLeg, type AttackArea } from '../../../shared/combat/aimedShot.js';
 import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
@@ -299,6 +300,10 @@ interface AttackWeapon {
   /** #598, exotics only: it fires nothing but shells; what its own text says of its damage. */
   shellOnly?: true;
   own?: WeaponDamage;
+  /** #602, exotics only: what firing it asks for, the rounds of its bursts, and that it is in the hand its biometric key is set to. */
+  limits?: ShotLimits;
+  burst?: number;
+  keyed?: boolean;
   /** #532: needs the hand that is hurt. */
   hurtHand?: boolean;
 }
@@ -327,14 +332,21 @@ function mergeWeaponFacts(facts: WeaponRowFacts, req: WeaponRequest): AttackWeap
     if (skill !== undefined && skill.trim().toLowerCase() !== facts.skill.toLowerCase()) throw mismatch();
     skill = facts.skill;
   }
-  return { damage, skill, quality: facts.quality, rof: facts.rof, autofire: facts.autofire, shells: facts.shells, suppressive: facts.suppressive, shellOnly: facts.shell_only, own: facts.own };
+  return { damage, skill, quality: facts.quality, rof: facts.rof, autofire: facts.autofire, shells: facts.shells, suppressive: facts.suppressive, shellOnly: facts.shell_only, own: facts.own, limits: facts.limits, burst: facts.burst, keyed: facts.keyed === true && !thrown };
 }
+
+/** `CombatService.actionScope` in the NET. */
+const RUN_SCOPE = 'run';
+
+/** What one burst takes; an exotic may say its own number (#602). */
+const burstRounds = (weapon: AttackWeapon | null): number => weapon?.burst ?? BURST_ROUNDS;
 
 /** #271: refuses a way of firing the weapon does not have, or what is loaded is not for. `left`: rounds in a magazine the app tracks. */
 function checkFire(mode: AttackRequest['fireMode'], weapon: AttackWeapon | null, round?: InventoryItem, left?: number): void {
   if (mode === 'autofire' || mode === 'suppressive') {
     if (mode === 'autofire' ? weapon?.autofire === undefined : !weapon?.suppressive) throw new ConflictError(mode === 'autofire' ? FIRE_ERRORS.NO_AUTOFIRE : FIRE_ERRORS.NO_SUPPRESSIVE);
-    if (left !== undefined && left < BURST_ROUNDS) throw new ConflictError(FIRE_ERRORS.TOO_FEW);
+    const takes = burstRounds(mode === 'autofire' ? weapon : null);
+    if (left !== undefined && left < takes) throw new ConflictError(tooFewText(takes));
   }
   if (mode === 'shell') {
     if (!weapon?.shells) throw new ConflictError(FIRE_ERRORS.NO_SHELLS);
@@ -436,6 +448,8 @@ export type HitInput =
     noInjury?: true;
     /** #599: Expansive (Core PDF p.346): this injury is followed by another one. */
     again?: string;
+    /** #602: armor whose SP is lower counts for nothing and is not worn down (Core PDF p.349-350). */
+    ignoresBelow?: number;
     /** #521: aimed at a leg, so damage through SP breaks it. */
     aim?: 'leg';
     /** #527: a Critical Injury this hit gives whatever armor stops, unless the target has it untreated (Core PDF p.180-181). */
@@ -501,7 +515,7 @@ function facedownRoll({ stat, skill, modifier, total, applied_modifiers, d10Roll
 const newInjuries = ({ injuries, aimedInjury }: HitOutcome): ActiveCriticalInjury[] => (aimedInjury ? [...injuries, aimedInjury] : injuries);
 
 /** What a round changes of an ordinary hit. */
-const roundOf = ({ ablate, spares, noInjury, again }: AmmoEffect): Pick<Extract<HitInput, { kind: 'attack' }>, 'ablate' | 'spares' | 'noInjury' | 'again'> => ({ ablate, spares, noInjury, again });
+const roundOf = ({ ablate, spares, noInjury, again, ignoresBelow }: AmmoEffect): Pick<Extract<HitInput, { kind: 'attack' }>, 'ablate' | 'spares' | 'noInjury' | 'again' | 'ignoresBelow'> => ({ ablate, spares, noInjury, again, ignoresBelow });
 
 /** #530: the injuries of a hit as its answer lists them; absent without any. */
 const injuriesSaid = ({ injuries }: HitOutcome): Pick<CombatResult, 'critical_injuries'> => (injuries.length > 0 ? { critical_injuries: injuries.map((i) => ({ ...i })) } : {});
@@ -836,6 +850,19 @@ export class CombatService {
     return characterId ? this.inventoryService.bodyEffects(characterId).working : [];
   }
 
+  /** #602: a reload begun in an earlier run is lost. */
+  dropRunReloads(campaignId: string): void {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (characterId) this.inventoryService.dropReloads(characterId, RUN_SCOPE);
+  }
+
+  /** Where Actions are counted now: the id of a fight with Initiative that the character is in, `run` in the NET; null: nobody counts. */
+  actionScope(campaignId: string, state: Pick<WorldState, 'netrun_state'>): string | null {
+    const view = this.encounters.getActive(campaignId);
+    if (view && view.round !== null && view.combatants.some((c) => c.kind === 'player')) return view.id;
+    return state.netrun_state?.active ? RUN_SCOPE : null;
+  }
+
   /** BODY as raised by working implants (#487), else null (never a default, #252). */
   private playerBody(campaignId: string, state: WorldState): number | null {
     const base = this.playerStat(state, 'BODY');
@@ -990,7 +1017,17 @@ export class CombatService {
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
     const weapon = mergeWeaponFacts(facts, req);
     checkFire(req.fireMode, weapon);
-    return { weapon, rangeNames: rangeNamesOf(found) };
+    return { weapon: { ...weapon, keyed: req.attackKind !== 'thrown' }, rangeNames: rangeNamesOf(found) }; // #602: their own key, as far as anybody knows
+  }
+
+  /** #602 (Core PDF p.349-350): how a heavy exotic may be fired, and the BODY it takes. Before the attack counts; a Defense is a mount. */
+  private checkLimits(campaignId: string, state: WorldState, view: CombatantView, weapon: AttackWeapon | null, { attackKind, fireMode, location }: Pick<WeaponRequest, 'attackKind' | 'fireMode' | 'location'>): void {
+    if (attackKind !== 'ranged' || !weapon?.limits) return;
+    const problem = limitProblem(weapon.limits, {
+      mode: fireMode === undefined ? 'single' : fireMode === 'autofire' ? 'autofire' : 'area', aimed: isAimed(location),
+      body: view.kind === 'player' ? this.playerBody(campaignId, state) : view.stats.BODY ?? null, mounted: view.mounted === true || view.defense_spot !== null,
+    });
+    if (problem !== null) throw new ConflictError(problem);
   }
 
   /**
@@ -1104,10 +1141,12 @@ export class CombatService {
     const locationArmor = effectiveArmorSp(target.sources, location);
     const currentSp = locationArmor.current;
     const halves = attackKind === 'melee' || attackKind === 'martial_arts';
-    const effectiveSp = halves ? Math.ceil(currentSp / 2) : currentSp;
+    // #602: compared with what is there, before a Melee Attack halves it
+    const ignored = hit.ignoresBelow !== undefined && currentSp > 0 && currentSp < hit.ignoresBelow;
+    const effectiveSp = ignored ? 0 : halves ? Math.ceil(currentSp / 2) : currentSp;
     const throughSp = safeNumber(Math.max(0, raw - effectiveSp));
     // Armor ablates only "if you ended up taking any damage"
-    const ablate = throughSp > 0 && hit.ablate !== 0;
+    const ablate = throughSp > 0 && !ignored && hit.ablate !== 0;
     const newSp = ablate ? safeNumber(Math.max(0, currentSp - (hit.ablate ?? 1))) : currentSp;
     const aimed = location === 'head';
     const multiplier = aimed ? headMultiplier(target.injuries) : 1;
@@ -1145,6 +1184,7 @@ export class CombatService {
         kind: 'attack',
         raw_damage: raw,
         armor_sp: currentSp,
+        ...(ignored ? { armor_ignored: true as const } : {}),
         effective_sp: effectiveSp,
         sp_after_ablation: newSp,
         multiplier,
@@ -1376,6 +1416,7 @@ export class CombatService {
   defenseStrike(campaignId: string, state: WorldState, strike: DefenseStrike, rng?: RngFn): CombatResult {
     const { arm, location } = strike;
     if (arm.kind === undefined || arm.damage === undefined || arm.problem !== undefined || arm.area !== undefined) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_WEAPON);
+    if (arm.no_aimed && isAimed(location)) throw new ConflictError(EXOTIC_ERRORS.AIMED); // #602
     const { count, sides } = parseWeaponDamage(arm.damage);
     const view = this.actingDefense(campaignId, strike.combatantId);
     const target = this.encounters.getActive(campaignId)?.combatants.find((c) => c.id === strike.targetId);
@@ -2691,6 +2732,7 @@ export class CombatService {
     }
     if (req.weaponName !== undefined) ({ weapon: weapon0, rangeNames } = this.namedCatalogWeapon(req.weaponName, req));
     if (burst) checkFire('autofire', weapon0);
+    this.checkLimits(campaignId, state0, attacker0, weapon0, req);
     const shooter = weapon0?.own?.shooter; // #601
     const damage0 = unarmed ? null : weapon0 !== null ? weaponDice(weapon0) : parseWeaponDamage(req.weaponDamage);
     const skill0 = weapon0?.skill ?? req.weaponSkill;
@@ -2727,7 +2769,7 @@ export class CombatService {
     );
     // #271 (Core PDF p.174): a burst rolls its own dice and multiplies them by how far the attack beat its DV
     const burstOf = (attack: AttackResolution, weapon: AttackWeapon | null): Pick<CombatResult, 'autofire'> => (burst
-      ? { autofire: { rounds: BURST_ROUNDS, max: weapon!.autofire!, ...(attack.hit ? { times: autofireTimes(attack.rollResult, attack.dv, weapon!.autofire!) } : {}) } } : {});
+      ? { autofire: { rounds: burstRounds(weapon), max: weapon!.autofire!, ...(attack.hit ? { times: autofireTimes(attack.rollResult, attack.dv, weapon!.autofire!) } : {}) } } : {});
     const npcAttacker = (view: CombatantView): AttackerSide => {
       const side = npcAttackerSide(view, attackKind, levelOf(burst ? AUTOFIRE_SKILL : skill0, skillLookupFromMap(view.skills)), CombatService.npcWeapon(view, attackKind)?.quality);
       if (side === null) throw CombatService.noRoll('stat_missing');
@@ -2802,8 +2844,9 @@ export class CombatService {
         const coat = weaponRow?.coat ?? null;
         const own = (weaponRow?.weapon ?? weapon0)?.own;
         if (own?.shooter && !shooter) throw new ConflictError(WEAPON_ERRORS.CHANGED);
-        const effect: AmmoEffect = coat !== null ? { noDamage: true } : weaponEffect(weaponRow?.ammo ?? {}, own); // #598
+        const effect: AmmoEffect = coat !== null ? { noDamage: true } : weaponEffect(weaponRow?.ammo ?? {}, own, (weaponRow?.weapon ?? weapon0)?.keyed); // #598
         const second = this.secondRoll(campaignId, burst || isAimed(location) ? undefined : effect.second, req.secondLuck);
+        this.checkLimits(campaignId, state0, attacker, weaponRow?.weapon ?? weapon0, req);
         takeAttack(weaponRow?.weapon ?? weapon0);
         const r = roll(side, npcDefender(target), unseen, spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack', req.secondLuck), second);
         const thrown = attackKind === 'thrown';
@@ -2828,8 +2871,9 @@ export class CombatService {
         }
         if (npcJammed) common.weapon_jammed = true;
         if (weaponRow?.round) { // #553, #522: fired, hit or miss
-          if (burst) this.inventoryService.useRounds(weaponRow.characterId, weaponRow.row, BURST_ROUNDS);
+          if (burst) this.inventoryService.useRounds(weaponRow.characterId, weaponRow.row, burstRounds(weaponRow.weapon));
           else this.inventoryService.useRound(weaponRow.characterId, weaponRow.round);
+          this.inventoryService.dropReload(weaponRow.characterId, weaponRow.row.id); // #602
           common.ammo = this.firedRound(weaponRow.characterId, { ...weaponRow, ammo: effect });
         }
         if (!r.attack.hit) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
@@ -2901,6 +2945,7 @@ export class CombatService {
       const side = npcAttacker(attacker);
       const named = this.strikeInjury(campaignId, state, attacker, target, req);
       const dmg = damageOf(side, state);
+      this.checkLimits(campaignId, state, attacker, weapon0, req);
       takeAttack(weapon0);
       const r = roll(side, this.characterSide(campaignId, state, target), unseen);
       const common = {
@@ -2916,7 +2961,7 @@ export class CombatService {
         return state;
       }
 
-      const effect = weaponEffect({}, weapon0?.own); // #598
+      const effect = weaponEffect({}, weapon0?.own, weapon0?.keyed); // #598
       const rolls = effect.noDamage ? [] : rollDamage(dmg.count, dmg.sides, rng).rolls;
       if (req.interpose || target.stasis) {
         result = {
@@ -3038,7 +3083,7 @@ export class CombatService {
     const attackKind = req.attackKind ?? 'ranged';
     const dice = blast ? weaponDice(weapon) : SHELL.dice;
     // #598; #599: a grenade or rocket nobody has a row for is the standard one, unless an exotic weapon's text may say otherwise
-    const effect = weaponEffect(own?.ammo ?? (blast && (!weapon.own || weapon.own.read) ? this.standardBlast(attackKind === 'thrown' ? 'grenade' : range!.weapon) : {}), weapon.own);
+    const effect = weaponEffect(own?.ammo ?? (blast && (!weapon.own || weapon.own.read) ? this.standardBlast(attackKind === 'thrown' ? 'grenade' : range!.weapon) : {}), weapon.own, weapon.keyed);
     const second = this.secondRoll(campaignId, blast ? effect.second : undefined, req.secondLuck);
     const unseen = this.encounters.unseen(campaignId); // #528
     const targets = this.withoutHeld(campaignId, state, this.inArea(campaignId, state, encounterId, req.targets, { kind: attackKind, attackerId }, unseen), blast);
@@ -3054,6 +3099,7 @@ export class CombatService {
     }
     if (own?.round) {
       this.inventoryService.useRound(own.characterId, own.round);
+      this.inventoryService.dropReload(own.characterId, own.row.id); // #602
       result.ammo = this.firedRound(own.characterId, { ...own, ammo: effect }, attackKind === 'thrown');
     }
     const lands: Blast = { total: attack.rollResult, dv: attack.dv, attackKind, dice, effect };
@@ -3161,6 +3207,7 @@ export class CombatService {
     const result: SuppressionResult = { suppression, attacker_id: req.attackerId, targets: [] };
     if (own?.round) {
       this.inventoryService.useRounds(own.characterId, own.row, BURST_ROUNDS);
+      this.inventoryService.dropReload(own.characterId, own.row.id); // #602
       result.ammo = this.firedRound(own.characterId, { ...own, ammo: {} }); // nobody is hit, so what the round does is no matter
     }
     result.targets = targets.map(({ view, pool }) => {
@@ -3193,6 +3240,7 @@ export class CombatService {
       : { characterId, ...this.checkedWeaponRow(characterId, { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) }, asked) };
     const { weapon, rangeNames } = own ?? this.areaWeapon(req, asked);
     if (!own) this.checkGrappled(campaignId, state, view, req);
+    this.checkLimits(campaignId, state, view, weapon, asked);
     if (attackKind === 'ranged' && !(RANGED_WEAPON_SKILLS as readonly string[]).includes(weapon.skill ?? '')) throw new ValidationError(RANGED_SKILL_ERROR);
     const range = blast ? this.rangeOf({ attackKind, fireMode: req.mode, weaponType: req.weaponType, distance: req.distance }, rangeNames) : undefined;
     const statName = attackStatName(attackKind);
@@ -4781,7 +4829,7 @@ export class CombatService {
       trauma_message_id: state.trauma_done?.message_id ?? null,
       harvest: state.harvest ? { message_id: state.harvest.message_id, taken: state.harvest.taken } : null,
       vials: inventoryCharacterId ? this.inventoryService.vials(inventoryCharacterId) : [],
-      weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId, { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) }) : [],
+      weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId, { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state) }, this.actionScope(campaignId, state)) : [],
     };
   }
 

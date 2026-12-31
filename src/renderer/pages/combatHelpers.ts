@@ -3,6 +3,7 @@
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
 import { exposedText } from '@shared/combat/exposure';
+import type { ShotLimits } from '@shared/combat/exoticRules';
 import type { DeathSaveResult } from '@shared/types/combat';
 import { FACEDOWN_LIMITS } from '@shared/combat/facedown';
 import { hasWholeLeg, isAimed, type AttackArea } from '@shared/combat/aimedShot';
@@ -450,6 +451,9 @@ export interface LegacyWeaponFacts {
   autofire?: number;
   shells?: true;
   suppressive?: true;
+  /** #602 */
+  limits?: ShotLimits;
+  burst?: number;
   /** Only when it is not the standard one. */
   quality?: WeaponQuality;
   range_names: string[];
@@ -466,6 +470,8 @@ export function legacyWeaponFacts(weapon: CharacterWeapon, catalogRow: Weapon | 
   if (facts.autofire !== undefined) out.autofire = facts.autofire;
   if (facts.shells) out.shells = true;
   if (facts.suppressive) out.suppressive = true;
+  if (facts.limits) out.limits = facts.limits;
+  if (facts.burst !== undefined) out.burst = facts.burst;
   if (facts.quality !== 'standard') out.quality = facts.quality;
   if (facts.damage !== undefined) out.damage = facts.damage;
   if (facts.damage_missing) out.damage_missing = true;

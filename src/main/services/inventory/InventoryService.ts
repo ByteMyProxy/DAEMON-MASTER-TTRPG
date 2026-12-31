@@ -21,7 +21,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
-import { exoticRuleLines } from '../../../shared/combat/exoticRules.js';
+import { BIOMETRIC_KEY, EXOTIC_ERRORS, exoticRuleLines } from '../../../shared/combat/exoticRules.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, isBuyableAmmo, purchasableAmmoTypes, isLotRounds } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import {
@@ -68,7 +68,7 @@ import {
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { limbKindOf } from '../../../shared/data/cyberwarePrereqs.js';
-import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, ammoChoices, ammoKey, ammoName, feedOf, inWeapon, isFired, isLoose, isShell, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
+import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, RELOAD_KEY, reloadActions, reloadBegun, ammoChoices, ammoKey, ammoName, feedOf, inWeapon, isFired, isLoose, isShell, loadedRows, roundsOf, type AmmoChoice, type Feed } from '../../../shared/data/magazine.js';
 import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimedShot.js';
 import { GRAPPLE_ERRORS, handsBusy } from '../../../shared/combat/grapple.js';
 import { deadArms, whatFalls, type InjurySide } from '../../../shared/combat/injuredParts.js';
@@ -80,7 +80,7 @@ import type { NpcRole } from '../../../shared/data/npcRole.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { hurtHands } from '../../../shared/combat/injuryEffects.js';
 import { CLOSE_ERRORS, canHold, handsFree, needsHurtHand, type WeaponHold } from '../../../shared/combat/closeCombat.js';
-import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
+import { tooFewText } from '../../../shared/combat/fireModes.js';
 import { inventoryArmorPenalty, weaponRowFacts, wornArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import { CPR_STATS, WEAPON_ERRORS, type CprStat } from '../../../shared/combat/combatants.js';
 import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
@@ -2688,7 +2688,7 @@ export class InventoryService {
       if (rounds > 0) this.removeRounds(characterId, row, rounds);
       left -= rounds;
     }
-    if (left > 0) throw new ConflictError(FIRE_ERRORS.TOO_FEW);
+    if (left > 0) throw new ConflictError(tooFewText(count));
   }
 
   /** One round is fired (#553, #522), or one grenade of a stack thrown (#497). A Basic Arrow is found again (p.175). Inside the attack unit. */
@@ -2810,15 +2810,18 @@ export class InventoryService {
   /**
    * The Reload Action (Core PDF p.170-171): the magazine is filled with one ammunition, the one `itemId` is a row of, from everything
    * the character has of it. Other rounds in it go back to the inventory; without `itemId` it is only emptied. The Action is the caller's.
+   * #602 (p.349-350): a weapon whose text asks for more Actions is only begun until the last of them. `scope`: where Actions count now
+   * (`CombatService.actionScope`); null: nobody counts them, so it is done at once.
    */
-  reloadWeapon(characterId: string, weaponId: string, itemId: string | null): { items: InventoryItem[] } {
+  reloadWeapon(characterId: string, weaponId: string, itemId: string | null, scope: string | null = null): { items: InventoryItem[]; loaded: boolean; reload?: { done: number; of: number } } {
     return this.db.getDatabase().transaction(() => {
       const weapon = this.ownRow(characterId, weaponId);
       if (!isWeapon(weapon)) throw new NotFoundError('Inventory item');
       if (isDropped(parseJsonObject(weapon.item_data))) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
       if (itemId === null) { // never asks the catalog, which may have changed
         if (this.emptyMagazine(characterId, weaponId) === 0) throw new ConflictError(MAGAZINE_ERRORS.NOTHING_IN);
-        return { items: this.getInventory(characterId) };
+        this.dropReload(characterId, weaponId);
+        return { items: this.getInventory(characterId), loaded: false };
       }
       const feed = this.feedOfRow(weapon);
       if (!feed) throw new ConflictError(MAGAZINE_ERRORS.UNTRACKED);
@@ -2826,10 +2829,18 @@ export class InventoryService {
       const chosen = this.ownRow(characterId, itemId);
       if (!this.fitsFeed(feed, chosen)) throw new ValidationError(MAGAZINE_ERRORS.WRONG_ITEM);
       if (!this.isLooseRow(characterId, chosen)) throw new ConflictError(isFired(chosen.item_data) ? MAGAZINE_ERRORS.FIRED : MAGAZINE_ERRORS.LOADED);
+      let room = feed.size - loadedRows(this.getInventory(characterId), weaponId).reduce((sum, r) => sum + (ammoKey(r) === ammoKey(chosen) ? roundsOf(r) : 0), 0);
+      if (room <= 0) throw new ConflictError(MAGAZINE_ERRORS.FULL);
+      const [of, done] = [reloadActions(this.gameDataService.getItemByKey(weapon.item_key)?.item), reloadBegun(weapon.item_data, scope, ammoKey(chosen)) + 1];
+      if (scope !== null && done < of) { // nothing moves yet
+        const itemJson = JSON.stringify({ ...parseJsonObject(weapon.item_data), [RELOAD_KEY]: { with: ammoKey(chosen), done, at: scope } });
+        assertItemDataCap(InventoryService.jammedItemJson({ item_data: itemJson })); // it can still jam
+        this.splitStack(characterId, weapon, weapon.equipped);
+        this.setItemData(characterId, weaponId, itemJson);
+        return { items: this.getInventory(characterId), loaded: false, reload: { done, of } };
+      }
       this.emptyMagazine(characterId, weaponId, chosen);
       const rows = this.getInventory(characterId);
-      let room = feed.size - loadedRows(rows, weaponId).reduce((sum, r) => sum + roundsOf(r), 0);
-      if (room <= 0) throw new ConflictError(MAGAZINE_ERRORS.FULL);
       assertItemDataCap(JSON.stringify({ ...parseJsonObject(chosen.item_data), [IN_WEAPON_KEY]: weaponId }));
       this.splitStack(characterId, weapon, weapon.equipped); // each weapon has its own magazine
       for (const row of rows.filter((r) => ammoKey(r) === ammoKey(chosen) && this.fitsFeed(feed, r) && isLoose(r, rows))) {
@@ -2838,6 +2849,37 @@ export class InventoryService {
         this.addRounds(characterId, row, rounds, this.removeRounds(characterId, row, rounds), { [IN_WEAPON_KEY]: weaponId });
         room -= rounds;
       }
+      this.dropReload(characterId, weaponId);
+      return { items: this.getInventory(characterId), loaded: true };
+    })();
+  }
+
+  /** #602: a begun reload is lost. Reads the row again, so whatever was written to it meanwhile (a jam) stays. */
+  dropReload(characterId: string, weaponId: string): void {
+    const row = this.getInventory(characterId).find((r) => r.id === weaponId);
+    if (row && ownValue(parseJsonObject(row.item_data), RELOAD_KEY) !== undefined) this.setItemData(characterId, weaponId, withoutKey(row.item_data, RELOAD_KEY));
+  }
+  /** Those begun where Actions were counted as `scope`. */
+  dropReloads(characterId: string, scope: string): void {
+    for (const row of this.getInventory(characterId)) if (isWeapon(row) && reloadBegun(parseJsonObject(row.item_data), scope) > 0) this.dropReload(characterId, row.id);
+  }
+
+  /** #602 (Core PDF p.349): the biometric key of a weapon that has one is set to the character, or to nobody. No Action, the table's word. */
+  setBiometricKey(characterId: string, weaponId: string, on: boolean): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const row = this.ownRow(characterId, weaponId);
+      if (!isWeapon(row)) throw new NotFoundError('Inventory item');
+      if (!on) {
+        if (ownValue(parseJsonObject(row.item_data), BIOMETRIC_KEY) !== undefined) this.setItemData(characterId, weaponId, withoutKey(row.item_data, BIOMETRIC_KEY));
+        return { items: this.getInventory(characterId) };
+      }
+      if (!this.weaponFacts(row).own?.needsKey) throw new ValidationError(EXOTIC_ERRORS.NO_KEY);
+      this.assertNotTaken(characterId, row.item_data);
+      if (outOfHand(row.item_data).dropped) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
+      const itemJson = JSON.stringify({ ...parseJsonObject(row.item_data), [BIOMETRIC_KEY]: true });
+      assertItemDataCap(InventoryService.jammedItemJson({ item_data: itemJson }));
+      this.splitStack(characterId, row, row.equipped);
+      this.setItemData(characterId, weaponId, itemJson);
       return { items: this.getInventory(characterId) };
     })();
   }
@@ -3003,7 +3045,7 @@ export class InventoryService {
    * The character's weapon rows (#470) and working cyberweapons (#552): at most 100, the usable ones first (grenades after weapons in hand), then
    * acquired_at, id. Names cleaned and capped. A weapon in an implant is usable while the implant works.
    */
-  getWeaponStatus(characterId: string, hold: WeaponHold): InventoryWeaponStatus[] {
+  getWeaponStatus(characterId: string, hold: WeaponHold, scope: string | null = null): InventoryWeaponStatus[] {
     const grip = this.grip(characterId, hold);
     const rows = this.db.getDatabase()
       .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category IN ('weapon', 'weapons', 'cyberware', 'ammunition')
@@ -3034,7 +3076,11 @@ export class InventoryService {
       const rounds = { count: inside.reduce((sum, r) => sum + roundsOf(r), 0), size: feed?.size ?? null };
       // Rounds in a weapon the catalog no longer gives a magazine can still be taken out
       if (!feed || feed.size === null) return { ...(feed ? { arrows: fitting(feed) } : { untracked: true as const }), ...(rounds.count > 0 ? { rounds, ...loaded } : {}) };
-      return { rounds, loads: fitting(feed), ...loaded, ...(rounds.count === 0 ? { empty: true as const } : this.secondOf(inside[0])) };
+      const of = scope === null ? 1 : reloadActions(this.gameDataService.getItemByKey(row.item_key)?.item);
+      const done = of > 1 ? reloadBegun(row.item_data, scope) : 0;
+      const begun = done > 0 ? all.find((r) => r.item_category === 'ammunition' && reloadBegun(row.item_data, scope, ammoKey(r)) > 0) : undefined;
+      const reload = of > 1 ? { reload: { done: begun ? Math.min(done, of - 1) : 0, of, ...(begun ? { with: InventoryService.weaponName(ammoName(begun)) } : {}) } } : {};
+      return { rounds, ...reload, loads: fitting(feed), ...loaded, ...(rounds.count === 0 ? { empty: true as const } : this.secondOf(inside[0])) };
     };
     const handHurt = hurtHands(hold.injuries) > 0;
     return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable }) => {
@@ -3070,6 +3116,9 @@ export class InventoryService {
       if (!own && facts.autofire !== undefined) out.autofire = facts.autofire;
       if (!own && facts.suppressive) out.suppressive = true;
       if (facts.no_damage) out.no_damage = true;
+      if (facts.limits) out.limits = facts.limits;
+      if (facts.burst !== undefined) out.burst = facts.burst;
+      if (facts.own?.needsKey) out.key = facts.keyed ? 'set' : 'unset';
       if (facts.shell_only) out.shell_only = true;
       if (!own && facts.shells && out.untracked) out.shells = true; // nothing says what is loaded, so the player does
       if (facts.kind !== 'melee' && facts.kind !== 'thrown') out.range_names = this.rangeNames(row, own ? implant!.rules.cyberweapon : undefined);
@@ -3335,6 +3384,7 @@ export class InventoryService {
         if (isFired(place.item_data)) place.item_data = withoutKey(place.item_data!, FIRED_KEY); // #522: a copy is in no fight
         if (isDropped(parseJsonObject(place.item_data))) place.item_data = inHandAgain(place.item_data!); // #521
         if (coatedWith(place.item_data) !== null) place.item_data = withoutKey(place.item_data!, COATED_KEY);
+        if (ownValue(parseJsonObject(place.item_data), RELOAD_KEY) !== undefined) place.item_data = withoutKey(place.item_data!, RELOAD_KEY); // #602
         if (readShorted(parseJsonObject(place.item_data))) place.item_data = withoutKey(place.item_data!, SHORTED_KEY); // #555
         insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, place.item_data, item.quantity, item.purchase_price, item.slot, place.equipped, item.acquired_at);
       });

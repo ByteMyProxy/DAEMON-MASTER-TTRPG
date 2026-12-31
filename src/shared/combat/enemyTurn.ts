@@ -14,6 +14,7 @@ import { drugEffects } from './doses.js';
 import { fellText, injuryNames } from './injuries.js';
 import { attackSkillLevel, skillLookupFromMap } from './combatants.js';
 import { weaponRowFacts } from './derivedStats.js';
+import { limitProblem, type ShotLimits } from './exoticRules.js';
 import { GRAPPLE_ERRORS } from './grapple.js';
 import { bandAt, rangeNamesOf, rangeRowFor } from './rangeTable.js';
 import { usesRange, woundState, type AttackKind } from './rules.js';
@@ -142,21 +143,21 @@ export function readEnemyTurn(json: unknown): EnemyTurn | null {
 // ── What an NPC can do ─────────────────────────────────────────────────────
 
 /** A weapon of the catalog an NPC can attack one target with. */
-export interface EnemyWeapon { name: string; kind: NpcWeaponKind; rof: Rof; hands?: 1 | 2; range?: RangeTableRow; burst?: RangeTableRow }
+export interface EnemyWeapon { name: string; kind: NpcWeaponKind; rof: Rof; hands?: 1 | 2; range?: RangeTableRow; burst?: RangeTableRow; /** #602 */ limits?: ShotLimits }
 
 /** The weapons of the catalog that need nothing the app would have to ask: dice, for a gun an entry of the range table, and no area. */
 export function enemyWeapons(weapons: readonly Weapon[], ranges: readonly RangeTableRow[]): EnemyWeapon[] {
   const seen = new Set<string>();
   return weapons.flatMap((w): EnemyWeapon[] => {
     const facts = weaponRowFacts(null, w as unknown as Record<string, unknown>);
-    if (seen.has(w.name) || facts.damage === undefined || (facts.kind !== 'ranged' && facts.kind !== 'melee') || facts.shell_only) return []; // #598: shells hit an area
+    if (seen.has(w.name) || facts.damage === undefined || (facts.kind !== 'ranged' && facts.kind !== 'melee') || facts.shell_only || facts.limits?.autofire_only) return []; // #598: shells hit an area; #602: played by hand
     const common = { name: w.name, kind: facts.kind, rof: attackRof(facts.kind, facts.rof), ...(facts.hands ? { hands: facts.hands } : {}) };
     if (facts.kind === 'melee') { seen.add(w.name); return [common]; }
     const range = rangeRowFor(ranges, rangeNamesOf(w));
     if (!range || facts.skill === undefined || isAreaWeapon('ranged', range.weapon)) return [];
     seen.add(w.name);
     const burst = facts.autofire === undefined ? undefined : rangeRowFor(ranges, rangeNamesOf(w), 'autofire');
-    return [{ ...common, range, ...(burst ? { burst } : {}) }];
+    return [{ ...common, range, ...(burst ? { burst } : {}), ...(facts.limits ? { limits: facts.limits } : {}) }];
   });
 }
 
@@ -187,7 +188,8 @@ export function enemyOptions(me: CombatantView, others: readonly CombatantView[]
   const kinds: EnemyOptions['kinds'] = {};
   const armed = (kind: NpcWeaponKind): EnemyWeapon[] => {
     if (!arms || arms[kind].jammed || arms[kind].dropped || arms[kind].none) return [];
-    const usable = weapons.filter((w) => w.kind === kind && canHold(w, Math.min(known.arms, me.grapple === null ? 2 : 1), me.stats.BODY ?? null));
+    const usable = weapons.filter((w) => w.kind === kind && canHold(w, Math.min(known.arms, me.grapple === null ? 2 : 1), me.stats.BODY ?? null)
+      && limitProblem(w.limits, { mode: 'single', aimed: false, body: me.stats.BODY, mounted: me.mounted === true }) === null); // #602
     const own = arms[kind].name;
     if (me.trauma_team && own === undefined) return []; // what they carry is known
     if (own === undefined) return usable;
@@ -266,7 +268,7 @@ export function readIntent(raw: unknown, letters: ReadonlyMap<string, string>, o
   const key = plainLine(named, ENEMY_NAME_MAX * 3).toLowerCase();
   // The name as listed, or with the note that stood behind it; left out, the only weapon there is. Another name would not fit the line.
   const weapon = list.find((w) => listed(w.name) === key) ?? list.find((w) => key.startsWith(`${listed(w.name)} (`)) ?? (list.length === 1 && key === '' ? list[0] : undefined);
-  if (!weapon) return ENEMY_TURN_ERRORS.NOT_POSSIBLE;
+  if (!weapon || (isAimed(area) && weapon.limits?.no_aimed)) return ENEMY_TURN_ERRORS.NOT_POSSIBLE;
   const burst = ownValue(o, 'burst') === true && weapon.burst !== undefined && !isAimed(area);
   const rest = { act, target: id, kind, weapon: weapon.name, area, attacks: twice && !burst && weapon.rof === 2 ? 2 as const : 1 as const, ...(burst ? { burst: true as const } : {}) };
   if (kind === 'melee') return withLine(rest);
@@ -300,7 +302,7 @@ function shotFacts({ reaction, result: r }: EnemyShot, intent: EnemyIntent, targ
   else if (r.resist?.disables && r.resist.passed === false) out.push(`it hit: an EMP puts ${r.resist.disables} of ${target}'s pieces out of order for a minute`);
   else if (r.resist && r.resist.passed) out.push(`it hit, and ${target} resisted what it does`);
   else if (r.gm_effect) out.push('it hit; this weapon deals no damage, so what it does is still to be said');
-  else if (r.damage && r.damage.penetrating_damage + (r.damage.bonus_damage ?? 0) > 0) out.push(`it hit and hurt: ${r.hp_before} HP to ${r.hp_after} HP`);
+  else if (r.damage && r.damage.penetrating_damage + (r.damage.bonus_damage ?? 0) > 0) out.push(`it hit and hurt${r.damage.armor_ignored ? ', straight through the armor' : ''}: ${r.hp_before} HP to ${r.hp_after} HP`);
   else out.push('it hit, and the armor stopped it');
   if (r.critical_injuries) out.push(`Critical Injury: ${injuryNames(r.critical_injuries)}`);
   if (r.aimed_injury) out.push(`Critical Injury: ${injuryNames([r.aimed_injury])}`);

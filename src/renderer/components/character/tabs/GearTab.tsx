@@ -24,9 +24,12 @@ import { looseVials } from '@/lib/vials';
 import { readShorted } from '@shared/data/cyberwareCondition';
 import { EmpLine } from '@/components/combat/Emp';
 import { CoatLine } from '@/components/combat/CoatLine';
+import { KeyLine } from '@/components/combat/KeyLine';
 import { MagazineLine } from '@/components/combat/MagazineLine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
+import { weaponRowFacts } from '@shared/combat/derivedStats';
+import { parseJsonObject } from '@shared/utils/rawObject';
 import { classifyDeckRow } from './deckView';
 import { isEquippableCategory, normalizeCategory, toCatalogCategory } from './gearCategory';
 
@@ -361,6 +364,9 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   const entry = useCatalogEntry(effectiveCategory(item), item);
   const magazine = useMagazine(item, entry);
   const coat = useCoat(item, entry);
+  // #602: a reload that takes several Actions, as the running fight counts them, and the biometric key
+  const reload = useCombatStore((s) => (s.status?.inventory_character_id === item.character_id ? s.status.weapons?.find((w) => w.inventory_id === item.id)?.reload : undefined));
+  const facts = effectiveCategory(item) === 'weapon' && entry ? weaponRowFacts(parseJsonObject(item.item_data), entry as unknown as Record<string, unknown>) : undefined;
   return (
     <div>
       <div
@@ -486,7 +492,12 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
       </div>
       {expanded && magazine && !onTheGround && (
         <div className="mt-0.5 mx-1 px-3 py-1.5">
-          <MagazineLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} {...magazine} />
+          <MagazineLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} reload={reload} {...magazine} />
+        </div>
+      )}
+      {expanded && facts?.own?.needsKey && !onTheGround && (
+        <div className="mt-0.5 mx-1 px-3 py-1.5">
+          <KeyLine characterId={item.character_id} weaponId={item.id} isSet={facts.keyed === true} disabled={gmControlled} />
         </div>
       )}
       {expanded && coat && !onTheGround && (
