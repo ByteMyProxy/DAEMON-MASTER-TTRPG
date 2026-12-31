@@ -44,7 +44,16 @@ function CollapsibleOrgSection({
   );
 }
 
-export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; defaultTab?: string }) {
+interface NpcPageProps {
+  npcId?: string;
+  defaultTab?: string;
+  /** Changes with every link that is pressed, so the same link works again. */
+  opened?: string;
+}
+
+export function NpcPage({ npcId: initialNpcId, defaultTab, opened }: NpcPageProps) {
+  /** The page's own tab a link asks for; anything else is a tab of the person. */
+  const listTab = defaultTab === 'Contacts' || defaultTab === 'Intel' ? defaultTab : null;
   const { windowId, pushHistory } = useWindowContext();
 
   // Keep a stable ref to pushHistory so effects don't re-run when the function identity changes
@@ -69,16 +78,16 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
     pushHistoryRef.current(initialNpcId ? `npc:${initialNpcId}` : 'npc-list');
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // When initialNpcId changes on an already-open window (entity chip for a different NPC),
-  // push the new NPC to history so the window navigates to it.
-  const prevNpcIdRef = useRef(initialNpcId);
+  // A later link goes where it says (#117). The route that is shown is not pushed again: a delete goes one entry back.
+  const [pageTab, setPageTab] = useState<'Contacts' | 'Intel'>(listTab ?? 'Contacts');
+  const followed = useRef(opened); // the first one is the effect above
   useEffect(() => {
-    if (!rootPushed.current) return;
-    if (initialNpcId && initialNpcId !== prevNpcIdRef.current) {
-      pushHistoryRef.current(`npc:${initialNpcId}`);
-    }
-    prevNpcIdRef.current = initialNpcId;
-  }, [initialNpcId]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!opened || followed.current === opened) return;
+    followed.current = opened;
+    if (listTab) setPageTab(listTab);
+    const to = initialNpcId ? `npc:${initialNpcId}` : listTab ? 'npc-list' : null;
+    if (to && to !== historyRoute) pushHistoryRef.current(to);
+  }, [opened]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const campaignId = useCampaignStore.getState().activeCampaign?.id ?? '';
 
@@ -91,7 +100,6 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
   const [sortBy, setSortBy] = useState<'recent' | 'name'>('recent');
   const [showCreate, setShowCreate] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<Partial<NpcCreatePayload> | undefined>();
-  const [pageTab, setPageTab] = useState<'Contacts' | 'Intel'>('Contacts');
 
   const filtered = useMemo(() => {
     let r: NpcRow[] = npcs;
@@ -134,7 +142,7 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
 
   // If an NPC is active (via prop or history), render detail view
   if (activeNpcId) {
-    return <NpcDetailView npcId={activeNpcId} campaignId={campaignId} defaultTab={defaultTab} />;
+    return <NpcDetailView key={activeNpcId} npcId={activeNpcId} campaignId={campaignId} defaultTab={listTab ? undefined : defaultTab} />;
   }
 
   function handleCreateClick(archetypeLabel?: string) {

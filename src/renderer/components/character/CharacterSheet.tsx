@@ -20,6 +20,8 @@ interface CharacterSheetProps {
   characterId?: string;
   campaignId?: string;
   defaultTab?: string;
+  /** Changes with every link to the sheet: `defaultTab` is shown again. */
+  opened?: string;
   /** Refetch the character after a Humanity change (cyberware install, therapy; #292). */
   onCharacterChanged?: () => void | Promise<void>;
   /** False hides Humanity Loss install and therapy (campaign view without a campaign character row; #292). */
@@ -55,7 +57,7 @@ function RoleBadge({ role }: { role: string }) {
   );
 }
 
-export function CharacterSheet({ character, characterId, campaignId, defaultTab, onCharacterChanged, hlActionsEnabled }: CharacterSheetProps) {
+export function CharacterSheet({ character, characterId, campaignId, defaultTab, opened, onCharacterChanged, hlActionsEnabled }: CharacterSheetProps) {
   const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
   // Cyberdeck tab: Netrunners, or a deck in the inventory (#658; re-read on a tab change, so a deck bought on the
   // Market tab shows after leaving it). Re-evaluated when the catalog snapshot changes (import/toggle without reload).
@@ -81,7 +83,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
 
   useEffect(() => {
     if (defaultTab) setActiveTab(sanitizeTab(defaultTab));
-  }, [defaultTab]);
+  }, [defaultTab, opened]);
 
   // The open Cyberdeck tab can disappear (its deck was sold): show the Overview instead of an empty sheet.
   const shownTab = activeTab === 'cyberdeck' && !hasCyberdeck ? 'overview' : activeTab;

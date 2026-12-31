@@ -40,7 +40,7 @@ export function getEntityCandidates(): EntityCandidate[] {
       candidates.push({
         name: c.name,
         componentKey: 'character' as ComponentKey,
-        props: { campaignId: c.id },
+        props: { characterId: c.id },
       })
     }
   }

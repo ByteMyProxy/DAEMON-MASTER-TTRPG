@@ -15,7 +15,9 @@ import { useSessionStore } from '@/state/sessionStore';
 import { useChatStore } from '@/state/chatStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCombatStore } from '@/state/combatStore';
+import { useIntelRevisionStore } from '@/state/intelRevisionStore';
 import { useInventoryStore } from '@/state/inventoryStore';
+import { useNpcStore } from '@/state/npcStore';
 import { usePlaceStore } from '@/state/placeStore';
 import { useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 import type { Campaign } from '@shared/types/campaign';
@@ -101,6 +103,7 @@ function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, st
     if (url.includes('/api/game/damage')) return json({});
     if (url.endsWith('/api/game/reputation')) return json({ replaced: false, previous: { base: 5 }, current: { base: 5, deed: '[EXAMPLE] old' } });
     if (url.endsWith('/api/game/place')) moved = true;
+    if (method === 'POST' && url.endsWith('/intel')) return json({ id: 'i1' }, 201); // who it is about cannot be stored (404)
     if (/\/api\/game\/places?(\/|$)/.test(url)) return json({ current: moved ? '[EXAMPLE] Dock' : null, places: [{ name: '[EXAMPLE] Dock', threat_rating: 'Combat' }] });
     if (url.includes('/api/game/grant-items')) return json({ character_id: CHAR_A, results: [{ status: 'granted', name: '[EXAMPLE] Card', category: 'gear', quantity: 1, in_catalog: false }] }, 201);
     return json({}, 404);
@@ -257,6 +260,17 @@ describe('ChatPanel GM places (#636)', () => {
     for (const line of ['location.current: [EXAMPLE] Dock (Combat)', 'Applied: Now at [EXAMPLE] Dock (Combat)']) expect(shown).toContain(line);
     expect(shown).not.toMatch(/Applied(?!:)/);
     expect(usePlaceStore.getState().view?.current).toBe('[EXAMPLE] Dock');
+  });
+});
+
+describe('ChatPanel GM intel (#117)', () => {
+  it('a new piece counts at once, also when it could not be given to its contact', async () => {
+    await act(async () => { useCampaignStore.setState({ activeCampaign: { id: A, name: '[EXAMPLE]' } as Campaign }); });
+    useNpcStore.setState({ npcs: [{ id: 'n1', campaign_id: A, name: '[EXAMPLE] Ada' }] as never });
+    const before = useIntelRevisionStore.getState().revision;
+    const writes = await run({ mode: 'success', gmText: `[EXAMPLE] She talks.\n<!--NPC_UPDATE\n${JSON.stringify({ name: '[EXAMPLE] Ada', add_intel: { description: '[EXAMPLE] A door code' } })}\nNPC_UPDATE-->`, browse: false, characters: { [A]: CHAR_A }, storeHolds: A });
+    expect(writes).toEqual([`POST /api/campaigns/${A}/intel`, `PATCH /api/campaigns/${A}/intel/i1`]);
+    expect(useIntelRevisionStore.getState().revision).toBe(before + 1);
   });
 });
 

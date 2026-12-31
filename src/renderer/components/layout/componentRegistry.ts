@@ -95,7 +95,7 @@ export function registerComponents() {
       defaultHeight: 700,
       minWidth: 500,
       minHeight: 400,
-      allowedProps: ['defaultTab', 'campaignId'],
+      allowedProps: ['defaultTab', 'campaignId', 'characterId', 'opened'],
     },
     combat: {
       title: 'Combat',
@@ -115,7 +115,7 @@ export function registerComponents() {
     },
     agent: {
       title: 'Agent',
-      defaultWidth: 700,
+      defaultWidth: 760,
       defaultHeight: 600,
       minWidth: 400,
       minHeight: 300,
@@ -271,7 +271,7 @@ export function registerComponents() {
       defaultHeight: 650,
       minWidth: 500,
       minHeight: 400,
-      allowedProps: ['npcId', 'defaultTab'],
+      allowedProps: ['npcId', 'defaultTab', 'opened'],
     },
     playerIp: {
       title: 'Player IP',

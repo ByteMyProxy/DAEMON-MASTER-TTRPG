@@ -32,7 +32,7 @@ beforeEach(() => {
 
 vi.mock('./entityTokenizer', () => ({
   getEntityCandidates: () => [
-    { name: 'V', componentKey: 'character', props: { campaignId: 'c1' } },
+    { name: 'V', componentKey: 'character', props: { characterId: 'c1' } },
     { name: 'Maelstrom Boss', componentKey: 'world', props: { npcName: 'Maelstrom Boss' } },
   ],
 }))
@@ -66,6 +66,11 @@ describe('buildWindowIndex', () => {
   it('includes keyboardShortcuts', () => {
     const results = buildWindowIndex()
     expect(results.some((r) => r.type === 'window' && r.componentKey === 'keyboardShortcuts')).toBe(true)
+  })
+
+  it('includes the Session Planner and the maps (#117)', () => {
+    const keys = buildWindowIndex().map((r) => r.type === 'window' && r.componentKey)
+    expect(keys).toEqual(expect.arrayContaining(['sessionPlanner', 'maps']))
   })
 
   it('includes new keys: diceTray, journal, architectureGenerator', () => {

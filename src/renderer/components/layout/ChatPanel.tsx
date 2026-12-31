@@ -16,6 +16,7 @@ import { refreshInventoryOf, useInventoryStore } from '@/state/inventoryStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
 import { useBeatChartStore } from '@/state/beatChartStore';
 import { useReputationStore } from '@/state/reputationStore';
+import { useIntelRevisionStore } from '@/state/intelRevisionStore';
 import { useNpcStore } from '@/state/npcStore';
 import { useMissionStore } from '@/state/missionStore';
 import { usePlaceStore } from '@/state/placeStore';
@@ -620,9 +621,13 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
         acquired_at: today,
         source: 'manual',
         hot: update.add_intel.hot ?? false,
-      }).then((intel: { id: string }) =>
-        attributeIntel(campaignId, intel.id, existing.id)
-      ).catch(() => { /* non-fatal */ });
+      }).then(async (intel: { id: string }) => {
+        try {
+          await attributeIntel(campaignId, intel.id, existing.id);
+        } finally {
+          useIntelRevisionStore.getState().bump(); // it is there, whoever it is about (#117)
+        }
+      }).catch(() => { /* non-fatal */ });
     }
   }
 
