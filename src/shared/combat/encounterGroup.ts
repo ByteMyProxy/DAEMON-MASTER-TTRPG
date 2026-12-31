@@ -9,7 +9,8 @@ import { meaningNameKey, type NpcStatBlockRow } from '../types/gamedata.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 import { COMBATANT_LIMITS, cleanCombatantSkills } from './combatants.js';
-import { byName, findWeapon, fitsPrompt, fromBlock, levelsOf, npcTemplates, readItemName, templateNamed, type BlockCatalog, type NpcTemplate } from './statBlocks.js';
+import { byName, findWeapon, fromBlock, levelsOf, npcTemplates, readItemName, templateNamed, type BlockCatalog, type NpcTemplate } from './statBlocks.js';
+import { fitsPrompt } from '../utils/promptBytes.js';
 
 export type BlockChange =
   | { kind: 'replace'; item: string; with: string }

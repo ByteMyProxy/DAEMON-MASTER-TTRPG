@@ -16,6 +16,7 @@ import { COMBATANT_LIMITS, cleanCombatantSkills, cleanCombatantStats } from './c
 import { weaponRowFacts, type WeaponQuality } from './derivedStats.js';
 import { rangeNamesOf } from './rangeTable.js';
 import { teamRows, traumaTeam } from './traumaCall.js';
+import { fitsPrompt } from '../utils/promptBytes.js';
 
 export const STAT_BLOCK_ERRORS = Object.freeze({
   /** 400s */
@@ -255,10 +256,6 @@ export interface GMStatBlocks { note: string; blocks?: { name: string }[]; names
 
 /** Words between single spaces, with one at each end. */
 const foldText = (s: string): string => ` ${s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
-
-/** The bytes of a value as it stands in the GM's prompt, where each < and > is six characters. */
-export const promptBytes = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v).replace(/[<>]/g, '\\u003c')).length;
-export const fitsPrompt = (v: unknown, bytes: number): boolean => promptBytes(v) <= bytes;
 
 /** `[WORLD STATE].stat_blocks`: the ones the message names, else the names when it asks for such people; null when it is about neither. */
 export function statBlocksForGM(message: string, templates: readonly NpcTemplate[]): GMStatBlocks | null {

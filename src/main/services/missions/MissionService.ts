@@ -105,8 +105,8 @@ export class MissionService {
   private sanitizeContext(context: string): string {
     // SEC-2: no control characters, nothing that could end the block it stands in, and a length limit
     const sanitized = context.replace(/[\x00-\x1f\x7f<>]/g, '');
-    if (sanitized.length > 1000) {
-      throw new ValidationError('Context must be 1000 characters or less');
+    if (sanitized.length > MISSION_LIMITS.idea) {
+      throw new ValidationError(`Context must be ${MISSION_LIMITS.idea} characters or less`);
     }
     return sanitized;
   }

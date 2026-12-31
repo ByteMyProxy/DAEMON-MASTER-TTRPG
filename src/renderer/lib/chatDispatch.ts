@@ -90,6 +90,9 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
   }
 
   const pending: Promise<unknown>[] = [];
+  // The place this message moves to, null without one. A hazard or a Defense can begin a fight, and the rating of the place
+  // decides whether the Corporate police come to it (#640), so both wait for it.
+  let placed: Promise<unknown> | null = null;
   const restoredMeanwhile = restoredSince();
   const act = readEncounterFence(last.content);
   if (act?.act === 'bounty') { // #639: money comes first, since the days this message lets pass can end the encounter
@@ -113,11 +116,18 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
     if (hasGmFacedown(validBlock)) {
       pending.push(deps.changeFacedowns(campaignId, validBlock).then((out) => deps.onCombatOutcomes(last.id, out)));
     }
-    if (hasGmHazard(validBlock)) {
-      pending.push(deps.changeHazards(campaignId, validBlock).then((out) => deps.onCombatOutcomes(last.id, out)));
-    }
     if (hasGmPlace(validBlock)) {
-      pending.push(deps.movePlace(campaignId, validBlock).then((out) => deps.onCombatOutcomes(last.id, out)));
+      placed = deps.movePlace(campaignId, validBlock).then((out) => deps.onCombatOutcomes(last.id, out)).catch(() => { /* the rest of the message goes on */ });
+      pending.push(placed);
+    }
+    if (hasGmHazard(validBlock)) {
+      pending.push((async () => {
+        if (placed) {
+          await placed;
+          if (deps.currentCampaignId() !== campaignId || restoredMeanwhile()) return;
+        }
+        deps.onCombatOutcomes(last.id, await deps.changeHazards(campaignId, validBlock));
+      })());
     }
   }
 
@@ -129,9 +139,9 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
   const actions = netrunActions.slice(0, MAX_NETRUN_ACTIONS_PER_MESSAGE);
   if (actions.length > 0) {
     pending.push((async () => {
-      const restored = restoredSince();
+      if (placed) await placed;
       for (const action of actions) {
-        if (deps.currentCampaignId() !== campaignId || restored()) break;
+        if (deps.currentCampaignId() !== campaignId || restoredMeanwhile()) break;
         await deps.netrunAction(campaignId, action);
       }
     })().catch(() => { /* best-effort */ }));

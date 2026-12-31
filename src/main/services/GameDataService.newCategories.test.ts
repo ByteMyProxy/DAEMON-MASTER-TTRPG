@@ -1,4 +1,4 @@
-// #259 Phase 1: core-rulebook override for all 11 categories, per-category fallback on 0 valid core items,
+// #259 Phase 1: core-rulebook override for all categories, per-category fallback on 0 valid core items,
 // post-load precedence dedup (core/base first) and overlay collision checks.
 // Expected values come from .omc/02_plans/resolved/issue-259.md (Phase 1), not from running the code.
 // Every test uses temp base and expansions dirs.

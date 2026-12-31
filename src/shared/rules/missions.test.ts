@@ -1,7 +1,7 @@
 // #24: what a mission may hold, what the player sees and what the story does to it. Invented [EXAMPLE] data only.
 import { describe, expect, it } from 'vitest';
 import type { Mission, MissionState } from '../types/mission.js';
-import { MISSION_ERRORS, MISSION_LIMITS, applyMissionStep, isKnown, jobsForGM, missionBoard, missionView, readMissionAnswer, readMissionStep, type MissionStep } from './missions.js';
+import { MISSION_ERRORS, MISSION_LIMITS, applyMissionStep, isKnown, jobsForGM, missionBoard, missionView, readMissionAnswer, readingForGM, readMissionStep, type MissionStep } from './missions.js';
 
 let next = 0;
 const newId = () => `id-${++next}`;
@@ -181,6 +181,13 @@ describe('jobsForGM', () => {
     const people = (open?: string) => jobsForGM(state(all), open).jobs.map((j) => j.people?.length ?? 0);
     expect(people()).toEqual([0, 4, 5]);
     expect(people(all[0].id)[0]).toBe(5);
+  });
+
+  it('cuts the long texts of an old or restored state, for a gig that is read and for settled jobs too', () => {
+    const long = mission({ name: 'n'.repeat(500), fixer: 'f'.repeat(500), objectives: [{ description: 'o'.repeat(500), status: 'pending' }] as Mission['objectives'], status: 'completed', paid: 5 });
+    const { reading } = readingForGM({ active_missions: [], available_gigs: [long], completed: [] }, long.id) as { reading: { name: string; fixer: string; objectives: string[] } };
+    expect([reading.name.length, reading.fixer.length, reading.objectives[0].length]).toEqual([120, 120, 150]);
+    expect(jobsForGM({ active_missions: [], available_gigs: [], completed: [long] }).ended[0].name).toHaveLength(120);
   });
 
   it('names the ended jobs that were settled', () => {

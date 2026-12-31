@@ -9,7 +9,7 @@ import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 import { COMBATANT_LIMITS } from './combatants.js';
 import { fightGroups, placedLines, plain, type FightGroups } from './encounterRoll.js';
 import type { EncounterCatalog } from './encounters.js';
-import { fitsPrompt } from './statBlocks.js';
+import { fitsPrompt } from '../utils/promptBytes.js';
 
 export const POLICE_DIE = 10;
 /** The title of their entry in each of the three tables. */

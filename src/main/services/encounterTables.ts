@@ -405,7 +405,7 @@ export function parseEncounterTables(markdown: string): EncounterRow[] {
       const number = (s: string): number => (s === '00' ? 100 : Number(s));
       entry = null;
       if (++count > MAX_ENTRIES) continue;
-      entry = { table, from: number(m[1]), to: number(m[2] ?? m[1]), title: m[3].trim().slice(0, ENCOUNTER_LIMITS.title).trim(), text: '', depth: 0, bracket: 0, closed: false };
+      entry = { table, from: number(m[1]), to: number(m[2] ?? m[1]), title: m[3].trim().slice(0, ENCOUNTER_LIMITS.title).replace(/[\uD800-\uDBFF]$/, '').trim(), text: '', depth: 0, bracket: 0, closed: false };
       append(entry, m[4]);
       entries.push(entry);
     } else if (entry && entry.text.length <= ENCOUNTER_LIMITS.text && !entry.closed) append(entry, ` ${text}`);

@@ -85,7 +85,7 @@ function readAnswer(llm: BeatChartDeps['llm'], text: string, count: number): { b
  * A new chart for `hours` of play about `story` (untrusted text, so it goes into the user part). Rejects when the call
  * itself fails, which is not tried again here, and when the second answer breaks a rule too.
  */
-export async function generateBeatChart({ db, llm, rag }: BeatChartDeps, campaignId: string, hours: number, story: string): Promise<BeatChart> {
+async function generateBeatChart({ db, llm, rag }: BeatChartDeps, campaignId: string, hours: number, story: string): Promise<BeatChart> {
   const count = beatsFor(hours);
   const ragContext = await rag.getGMContext({ query: RAG_QUERY }, RAG_MAX_LENGTH).catch(() => '');
   let refused = '';
@@ -128,11 +128,11 @@ export async function generateSessionChart(
   return storeGeneratedChart(deps.db, { campaignId, sessionId, before, chart }) ? chart : null;
 }
 
-/** How much of the campaign a chart without a mission is told about (ours). */
+/** How much of the campaign a chart is told about (ours). */
 const STORY_MAX = { missions: 3, objectives: 5, text: 300, name: 100 } as const;
 
 /**
- * What a session is about when no mission is being written for it (#632): the player's idea, the missions under way and who
+ * What a session is about (#632): the player's idea, the missions under way and who
  * is played. The player reads the chart, so an objective that is not known yet stays out. Of several missions (oldest first, as
  * stored) the newest are told, `first` (the one just taken) before them.
  */

@@ -5,7 +5,7 @@ import {
   ENCOUNTER_GM_BYTES, type StreetEncounter,
 } from './encounterRoll.js';
 import type { EncounterCatalog } from './encounters.js';
-import { fitsPrompt } from './statBlocks.js';
+import { fitsPrompt } from '../utils/promptBytes.js';
 import { SYN_ENCOUNTERS, SYN_MEDICAL, SYN_NET_ARCHITECTURE, SYN_STAT_BLOCKS, SYNTHETIC_CORE } from '../data/__fixtures__/syntheticCatalog.js';
 import type { EncounterRow } from '../types/gamedata.js';
 import type { ThreatRating } from '../rules/places.js';

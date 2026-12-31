@@ -4,7 +4,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import type { MissionObjective, MissionType } from '../../shared/types/mission.js';
 import { JOB_ERRORS, JOB_PAY_MAX, isDanger } from '../../shared/rules/jobs.js';
-import { MISSION_ERRORS, readMissionStep } from '../../shared/rules/missions.js';
+import { MISSION_ERRORS, MISSION_LIMITS, readMissionStep } from '../../shared/rules/missions.js';
 
 // #24: the Mission Board. Every answer is what the player may see of a mission (`missionView`), never the mission itself.
 const router = Router();
@@ -12,7 +12,6 @@ const router = Router();
 const TYPES: readonly MissionType[] = ['datasteal', 'extraction', 'sabotage'];
 const OUTCOMES = ['success', 'failure', 'partial'] as const;
 const OBJECTIVE_STATUSES: readonly MissionObjective['status'][] = ['pending', 'completed', 'failed'];
-const CONTEXT_MAX = 1000;
 
 type Service = ServiceRequest['services'];
 /** A route whose ids are checked: `:campaignId` always, `:missionId` when the path has one. */
@@ -47,7 +46,7 @@ router.post('/generate/:campaignId', route((svc, { campaignId }, { type, danger,
   if (!kind) throw new ValidationError(`type must be one of: ${TYPES.join(', ')}`);
   if (!isDanger(danger)) throw new ValidationError(JOB_ERRORS.DANGER); // #622: the danger sets the pay
   if (typeof context !== 'string') throw new ValidationError('context must be a string');
-  if (context.length > CONTEXT_MAX) throw new ValidationError(`context must be ${CONTEXT_MAX} characters or less`);
+  if (context.length > MISSION_LIMITS.idea) throw new ValidationError(`context must be ${MISSION_LIMITS.idea} characters or less`);
   return svc.missionService.generateMission(campaignId, kind, danger, { context, wishlist: wishlistOf(svc, campaignId) });
 }));
 

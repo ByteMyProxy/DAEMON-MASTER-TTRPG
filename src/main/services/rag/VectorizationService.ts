@@ -48,6 +48,8 @@ export const SOURCE_NAME_REGEX = /^[a-z0-9-]{1,45}$/;
 export const LIFEPATH_CHUNK_MAX_CHARS = 1300;
 /** #637: the longest line of an encounter table in its chunk. */
 const ENCOUNTER_LINE_MAX_CHARS = 300;
+/** #634: one line of a stat block; the Skill Bases of a long block need about half of it. */
+const BLOCK_LINE_MAX_CHARS = 2000;
 export { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES };
 
 const ALLOWED_CONTENT_TYPES = new Set(['rule', 'table', 'example', 'lore', 'mechanic', 'other', 'index']);
@@ -1210,7 +1212,7 @@ export class VectorizationService {
           r.role ? `${r.role}, Role Ability Rank ${r.role_ability_rank}` : '',
           `Skill Bases (STAT + Skill): ${r.skill_bases.map((b) => `${b.name} ${b.base}`).join(', ')}`,
           r.programs ? `Programs: ${r.programs.join(', ')}` : '', r.gear ? `Gear: ${r.gear}` : '',
-        ].filter(Boolean).join('\n');
+        ].filter(Boolean).map((line) => capCodePoints(stripInvisible(line), BLOCK_LINE_MAX_CHARS)).join('\n');
         cats.push({ name: 'npc-stat-blocks', items: (real('npc-stat-blocks') as unknown as NpcStatBlockRow[]).map((r) => ({ id: `gamedata:npc-stat-blocks:${meaningNameKey(r.name)}`, text: text(r), name: r.name })) });
       }
 
