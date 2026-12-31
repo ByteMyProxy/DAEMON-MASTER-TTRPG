@@ -1,3 +1,4 @@
+import { ensurePatronHold } from '../character/patronHold.js';
 import { readGrapples } from '../../../shared/combat/grapple.js';
 import { readAmbush, without } from '../../../shared/combat/ambush.js';
 import { readTurnLog, withoutCombatant } from '../../../shared/combat/specialMoves.js';
@@ -351,6 +352,7 @@ export class CampaignManager {
 
     // SECURITY FIX #5: Transaction-style error handling with rollback
     try {
+      ensurePatronHold(this.db.getDatabase(), campaignCharacterId, libraryCharacterId); // #641
       // Step 2: Clone inventory from library character to campaign copy.
       if (libraryCharacterId && this.inventoryService) {
         this.inventoryService.cloneInventory(libraryCharacterId, campaignCharacterId);

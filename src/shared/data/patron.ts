@@ -23,6 +23,11 @@ export interface Patron {
   paid_eb?: number;
 }
 
+/** #641: what a patron can have over the character (Core Rulebook PDF p.120, names only). Which one is the GM's secret. */
+export const PATRON_HOLDS = ['Hostages', 'Blackmail', 'Sabotage Cybernetics', 'Monitored', 'Command Kill', 'Company Safeguard', 'Remote Detonator'] as const;
+export type PatronHold = (typeof PATRON_HOLDS)[number];
+export const isPatronHold = (v: unknown): v is PatronHold => (PATRON_HOLDS as readonly unknown[]).includes(v);
+
 /** The install every patron requires and pays for. */
 export const PATRON_INSTALL = 'Neural Link';
 export const PATRON_NAME_MAX = 60;
@@ -39,8 +44,8 @@ export function cleanPatronName(name: unknown): string | undefined {
   return capCodePoints(clean, PATRON_NAME_MAX).trim() || undefined;
 }
 
-/** What the GM (and the sheet) may read of a stored patron, built field by field; undefined for anything else. */
-export function patronForGM(value: unknown): { kind: string; name?: string; cyberware_paid_eb?: number } | undefined {
+/** What the GM (and the sheet) may read of a stored patron, built field by field; undefined for anything else. `hold` is for the GM alone. */
+export function patronForGM(value: unknown, hold?: unknown): { kind: string; name?: string; cyberware_paid_eb?: number; secret_hold?: PatronHold } | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const own = (k: string): unknown => (Object.hasOwn(value, k) ? (value as Record<string, unknown>)[k] : undefined);
   const kind = PATRON_KINDS.find((k) => k.id === own('kind'));
@@ -51,6 +56,7 @@ export function patronForGM(value: unknown): { kind: string; name?: string; cybe
     kind: kind.label,
     ...(name !== undefined ? { name } : {}),
     ...(typeof paid === 'number' && paid >= 0 && paid <= PATRON_CYBERWARE_BUDGET ? { cyberware_paid_eb: paid } : {}),
+    ...(isPatronHold(hold) ? { secret_hold: hold } : {}),
   };
 }
 

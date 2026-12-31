@@ -1,3 +1,4 @@
+import { ensurePatronHold } from '../services/character/patronHold.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError } from '../../shared/errors.js';
 import { authorizeCampaignAccess } from '../middleware/auth.js';
@@ -227,7 +228,7 @@ router.post(
           // #473: a legacy campaign's exported money is a real balance (no creation budget applies).
           seedMoney: 'payload',
           afterInsert: campaignCharId
-            ? (newId) => svc.inventoryService.cloneInventory(campaignCharId, newId)
+            ? (newId) => { svc.inventoryService.cloneInventory(campaignCharId, newId); ensurePatronHold(svc.db.getDatabase(), newId, campaignCharId); }
             : undefined,
         },
       );
