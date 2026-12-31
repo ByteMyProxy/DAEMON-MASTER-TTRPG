@@ -980,6 +980,8 @@ export class VectorizationService {
             `Cost: ${defNum(item, 'cost')}eb ${costUnit} | Availability: ${defStr(item, 'availability')}`,
             compatible ? `Compatible: ${compatible}` : '',
             defStr(item, 'description'),
+            // #599: what the round does; book text on one line each
+            ...(['effect', 'requirements'] as const).map((k) => capCodePoints(stripInvisible(defStr(item, k).slice(0, 2000).replace(/\s+/g, ' ')).trim(), 600)),
           ].filter(Boolean).join('\n');
           return { id: `gamedata:ammunition:${toSlug(name)}`, text, name };
         })});

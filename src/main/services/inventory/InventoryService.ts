@@ -2,7 +2,7 @@ import { BARTER_ERRORS, tradeText, type Given, type Good } from '../../../shared
 import { CHARGES_KEY, STASIS_BROKEN_KEY, STASIS_ERRORS, chargesLeft, isDeviceBroken, readStasisGear, type StasisGear, type StasisKind } from '../../../shared/combat/stasis.js';
 import { isBroken, listPrice, lotSize, saleName, SALE_ERRORS } from '../../../shared/rules/selling.js';
 import { TRANSACTION_TYPES, type TransactionType } from '../../../shared/types/ledger.js';
-import { readSenseGuard } from '../../../shared/combat/ammoEffects.js';
+import { readAmmoEffect, readSenseGuard } from '../../../shared/combat/ammoEffects.js';
 import { readRof } from '../../../shared/combat/attackAction.js';
 import { rangeNamesOf } from '../../../shared/combat/rangeTable.js';
 import { MOUNT_ERRORS, isNaturalSide, sideText } from '../../../shared/data/cyberwareMounts.js';
@@ -2600,6 +2600,12 @@ export class InventoryService {
     return hit?.catalogCategory === 'ammunition' ? hit.item : undefined;
   };
 
+  /** #599: the second chance that this ammunition gives a single shot. */
+  private secondOf(row: Pick<InventoryItem, 'item_key'>): Pick<InventoryWeaponStatus, 'second'> {
+    const { second } = readAmmoEffect(this.ammoItem(row)?.effect);
+    return second ? { second } : {};
+  }
+
   private fitsFeed(feed: Feed, row: InventoryItem): boolean {
     const item = this.ammoItem(row);
     return row.item_category === 'ammunition' && item !== undefined && roundsOf(row) > 0 && firesRound(feed, item, row.item_data);
@@ -2904,7 +2910,7 @@ export class InventoryService {
     const choices = new Map<string, AmmoChoice[]>(); // the same for every weapon that is fed the same
     const fitting = (feed: Feed): AmmoChoice[] => {
       const key = JSON.stringify([feed.type, feed.also, feed.only]);
-      if (!choices.has(key)) choices.set(key, ammoChoices(feed, all, this.ammoItem).map((c) => ({ ...c, name: InventoryService.weaponName(c.name) })));
+      if (!choices.has(key)) choices.set(key, ammoChoices(feed, all, this.ammoItem).map((c) => ({ ...c, name: InventoryService.weaponName(c.name), ...this.secondOf(all.find((r) => r.id === c.item_id)!) })));
       return choices.get(key)!;
     };
     /** #522: what is in the weapon, and what could be. */
@@ -2915,7 +2921,7 @@ export class InventoryService {
       const rounds = { count: inside.reduce((sum, r) => sum + roundsOf(r), 0), size: feed?.size ?? null };
       // Rounds in a weapon the catalog no longer gives a magazine can still be taken out
       if (!feed || feed.size === null) return { ...(feed ? { arrows: fitting(feed) } : { untracked: true as const }), ...(rounds.count > 0 ? { rounds, ...loaded } : {}) };
-      return { rounds, loads: fitting(feed), ...loaded, ...(rounds.count === 0 ? { empty: true as const } : {}) };
+      return { rounds, loads: fitting(feed), ...loaded, ...(rounds.count === 0 ? { empty: true as const } : this.secondOf(inside[0])) };
     };
     const handHurt = hurtHands(hold.injuries) > 0;
     return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable }) => {
@@ -2933,10 +2939,10 @@ export class InventoryService {
         equipped: usable,
         quantity: row.quantity,
         ...(!usable ? outOfHand(row.item_data) : {}),
-        ...(grenade ? { grenade: true as const } : {}),
+        ...(grenade ? { grenade: true as const, ...this.secondOf(row) } : {}),
         ...(implant ? { cyberweapon: true as const } : {}),
         ...(coat !== null ? { coated_with: coat } : {}),
-        ...(round ? { loaded: InventoryService.weaponName(round.item_name) } : round === null ? { empty: true as const, loads: this.loadsFor(characterId, implant!.rules.holds!) } : {}),
+        ...(round ? { loaded: InventoryService.weaponName(round.item_name), ...this.secondOf(round) } : round === null ? { empty: true as const, loads: this.loadsFor(characterId, implant!.rules.holds!) } : {}),
       };
       if (!own && !grenade && facts.kind === 'ranged') Object.assign(out, magazine(row));
       const problem = usable ? InventoryService.gripProblem(grip, facts, implant) : null;

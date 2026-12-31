@@ -228,7 +228,9 @@ describe('an attack of a Demon\'s drone', () => {
     const attack = { combatantId, targetId: you, weapon: GUN, dv: 13, dodge: false, location: 'body' as const };
     await refused(service.defenseAttack(id, { ...attack, weapon: BLADE }, seq()), DEFENSE_ERRORS.NO_WEAPON);
     const played = vi.spyOn(service, 'assertByPlayer');
-    expect((await service.defenseAttack(id, attack, seq(5, 1, 2))).result).toMatchObject({ attack: { hit: true, rollResult: 16 }, hp_after: 37 });
+    const { result } = await service.defenseAttack(id, attack, seq(5, 1, 2));
+    expect(result).toMatchObject({ attack: { hit: true, rollResult: 16 }, hp_after: 37 });
+    expect(result).not.toHaveProperty('fumble'); // #599: only of the roll
     expect(played).not.toHaveBeenCalled(); // #557: a Demon's Defense is no action of the character
     await refused(service.defenseAttack(id, attack, seq(5, 1, 2)), DEFENSE_ERRORS.NOT_READY);
   });

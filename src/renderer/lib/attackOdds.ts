@@ -9,7 +9,7 @@ import {
   attackPool, npcAttackerSide, npcSide, planAttack, poolBonus, npcStat, viewWound, type AttackRoll, type AttackerSide, type DefenderSide, type Pool,
 } from '@shared/combat/attackRoll';
 import { rollTerms } from '@shared/combat/rollTerms';
-import { chanceAgainst, chanceOpposed, dieNeeded } from '@shared/dice/odds';
+import { chanceAgainst, chanceOpposed, dieNeeded, type SecondCheck } from '@shared/dice/odds';
 import { grabHurtHand, handsFree } from '@shared/combat/closeCombat';
 import { attackBonusTerms } from '@shared/data/attackBonus';
 import { skillBonusTerms } from '@shared/data/skillBonus';
@@ -21,7 +21,7 @@ import type { CampaignCharacter } from '@/lib/campaignCharacter';
 
 /** `sure`: nothing defends, so it lands. `against`: a DV, or the bonus of the other side's own roll. `mods`: the part of `bonus` that is not STAT + Skill. */
 export type Odds =
-  | { chance: number; bonus: number; mods: number; against: { dv: number } | { bonus: number } }
+  | { chance: number; bonus: number; mods: number; against: { dv: number } | { bonus: number }; /** #599: part of the chance is a second roll. */ second?: true }
   | { sure: true }
   | { missing: string; /** Nobody entered this STAT, so the server refuses. Left out while the window has not read it yet. */ stat?: true };
 
@@ -41,6 +41,8 @@ export interface OddsAttack extends AttackRoll {
   noOptics?: boolean;
   /** #532: the weapon needs the hand a Critical Injury has hurt. */
   hurtHand?: boolean;
+  /** #599: what a single shot that barely misses is rolled again with, Luck put aside for it included. */
+  second?: SecondCheck;
 }
 
 const noStat = (missing: string, view: CombatantView, { status }: OwnFacts): Odds => ({ missing, ...(view.kind === 'npc' || status?.effective_stats ? { stat: true as const } : {}) });
@@ -82,8 +84,10 @@ function defenderSide(view: CombatantView, all: readonly CombatantView[], defens
   return player?.unconscious ? { ...side, helpless: true } : characterSide(view, player, facts);
 }
 
-const against = (mine: Pool, dv: number): Odds => ({ chance: chanceAgainst(poolBonus(mine), dv), bonus: poolBonus(mine), mods: sumModifiers(mine.terms), against: { dv } });
-const opposed = (mine: Pool, theirs: Pool): Odds => ({ chance: chanceOpposed(poolBonus(mine), poolBonus(theirs)), bonus: poolBonus(mine), mods: sumModifiers(mine.terms), against: { bonus: poolBonus(theirs) } });
+const against = (mine: Pool, dv: number, second?: SecondCheck): Odds =>
+  ({ chance: chanceAgainst(poolBonus(mine), dv, second), bonus: poolBonus(mine), mods: sumModifiers(mine.terms), against: { dv }, ...(second ? { second: true } : {}) });
+const opposed = (mine: Pool, theirs: Pool, second?: SecondCheck): Odds =>
+  ({ chance: chanceOpposed(poolBonus(mine), poolBonus(theirs), second), bonus: poolBonus(mine), mods: sumModifiers(mine.terms), against: { bonus: poolBonus(theirs) }, ...(second ? { second: true } : {}) });
 
 /** One attack at one target. */
 export function attackOdds(attacker: CombatantView, target: CombatantView, a: OddsAttack, all: readonly CombatantView[], defenses: readonly DefenseView[], facts: OwnFacts): Odds {
@@ -97,14 +101,14 @@ export function attackOdds(attacker: CombatantView, target: CombatantView, a: Od
     return { missing: plan.problem === 'dv_missing' ? 'Choose the distance' : 'The target cannot dodge this' };
   }
   if (plan.mode === 'none') return { sure: true };
-  if (plan.defense) return theirs.unknown ? { missing: UNKNOWN.combatNumber } : opposed(plan.attack, plan.defense);
-  return against(plan.attack, plan.dv!);
+  if (plan.defense) return theirs.unknown ? { missing: UNKNOWN.combatNumber } : opposed(plan.attack, plan.defense, a.second);
+  return against(plan.attack, plan.dv!, a.second);
 }
 
 /** An area attack: aimed at a place, so only its DV counts; who dodges rolls against it afterwards. */
 export function areaOdds(attacker: CombatantView, a: OddsAttack & { dv: number }, facts: OwnFacts): Odds {
   const mine = attackerSide(attacker, a, facts);
-  return mine === null ? noStat(UNKNOWN.stat(attackStatName(a.attackKind)), attacker, facts) : against(attackPool(mine, a), a.dv);
+  return mine === null ? noStat(UNKNOWN.stat(attackStatName(a.attackKind)), attacker, facts) : against(attackPool(mine, a), a.dv, a.second);
 }
 
 /** #526: a Grab, DEX + Brawling of both. */
@@ -142,11 +146,13 @@ const toBeat = (number: number, mods: number, show: (n: number) => string = Stri
 export function oddsText(odds: Odds): { chance: string; need: string; numbers: string } {
   if ('missing' in odds) return { chance: '—', need: odds.missing, numbers: 'No chance shown' };
   if ('sure' in odds) return { chance: '100%', need: 'It lands', numbers: 'Nothing defends' };
-  const { chance, bonus, mods } = odds;
+  const { chance, bonus, mods, second } = odds;
+  const or = second ? ', or the second chance' : '';
   const own = `1d10 ${signed(bonus - mods)}`;
   const percent = chance === 0 || chance === 1 ? chance * 100 : Math.min(99, Math.max(1, Math.round(chance * 100)));
-  if ('bonus' in odds.against) return { chance: `${percent}%`, need: 'Beat their roll', numbers: `${own} against 1d10 ${toBeat(odds.against.bonus, mods, signed)}` };
+  if ('bonus' in odds.against) return { chance: `${percent}%`, need: `Beat their roll${or}`, numbers: `${own} against 1d10 ${toBeat(odds.against.bonus, mods, signed)}` };
   const die = dieNeeded(bonus, odds.against.dv);
-  const need = chance === 0 ? 'Out of reach of the dice' : chance === 1 ? 'Cannot fail' : die > 11 ? `A natural 10, then ${die - 10}+` : die === 11 ? 'A natural 10' : die <= 2 ? 'Only a natural 1 can fail' : `${die}+ on the die`;
+  const need = chance === 0 ? 'Out of reach of the dice' : chance === 1 ? 'Cannot fail' : die > 20 ? 'Only the second chance can hit'
+    : die <= 2 ? 'Only a natural 1 can fail' : (die > 11 ? `A natural 10, then ${die - 10}+` : die === 11 ? 'A natural 10' : `${die}+ on the die`) + or;
   return { chance: `${percent}%`, need, numbers: `${own} against DV ${toBeat(odds.against.dv, mods)}` };
 }

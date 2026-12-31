@@ -19,6 +19,8 @@ export interface Resisted {
 }
 export interface ResistedDamage extends Resisted { dice: { count: number; sides: 6 | 10 } }
 
+export interface SecondChance { by: number; adds: number }
+
 export interface AmmoEffect {
   /** SP lost when armor ablates, instead of 1. */
   ablate?: number;
@@ -32,6 +34,10 @@ export interface AmmoEffect {
   burns?: number;
   /** #773: its damage causes no Critical Injury (what the weapon says, p.349). */
   noInjury?: true;
+  /** #599 (Expansive, p.346): whoever suffers the Critical Injury of this name rolls again until it is another one, and suffers that too, without its Bonus Damage. */
+  again?: string;
+  /** #599 (Smart, p.347): a single shot that misses by at most `by` is rolled again at once, with `adds` in place of everything but LUCK. */
+  second?: SecondChance;
   /** It does something the server does not work out: the GM's to describe. */
   other?: true;
 }
@@ -46,6 +52,11 @@ const INJURIES_RE = /\bfails suffers the ([A-Za-z ,]{1,120}?) Critical Injur(?:y
 const EYES_RE = /\bAnyone with meat eyes\b/i;
 const BURNS_RE = /\bthey take (\d{1,2}) damage (?:directly )?to their HP (?:whenever they end their Turn|at the end of their turns?)\b/i;
 const NO_INJURY_RE = /\bDamage dealt by this weapon cannot cause a Critical Injury\b/i;
+const AGAIN_RE = /\bwhenever you cause the ([A-Z][A-Za-z -]{1,40}?) Critical Injury, the victim rolls again\b/;
+const NO_BONUS_RE = /\bdeals no Bonus Damage\b/i;
+const MISS_RE = /\bwhenever you miss a shot by (\d{1,2}) or less\b/i;
+const SECOND_RES = [/\bsecond chance to hit\b/i, /\bsingle shot\b/i, /\bonly exception being LUCK\b/i];
+const ADDS_RE = /\byou add (\d{1,2}) to the d10\b/i;
 const PLAIN_RE = /\bno special features\b/i;
 
 /** A check to resist, and the damage straight to HP for whoever fails it. */
@@ -139,6 +150,10 @@ export function readAmmoEffect(effect: unknown, name?: unknown): AmmoEffect {
   const burns = readBurns(text);
   if (burns !== undefined && /\bignite the target\b/i.test(text)) return { burns };
   if (SPARES_RES.every((re) => re.test(text))) return { ablate: 0, spares: true };
+  const again = NO_BONUS_RE.test(text) ? AGAIN_RE.exec(text)?.[1] : undefined;
+  if (again !== undefined) return { again };
+  const [by, adds] = [Number(MISS_RE.exec(text)?.[1]), Number(ADDS_RE.exec(text)?.[1])];
+  if (by >= 1 && by <= 10 && adds >= 1 && adds <= 20 && SECOND_RES.every((re) => re.test(text))) return { second: { by, adds } };
   return PLAIN_RE.test(text) ? {} : { other: true };
 }
 

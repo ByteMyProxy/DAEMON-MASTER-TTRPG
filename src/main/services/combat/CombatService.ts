@@ -32,7 +32,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { updateJson, readJson } from '../../utils/json.js';
 import { AppError, ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { Armor, Skill, Weapon } from '../../../shared/types/gamedata.js';
+import type { Ammunition, Armor, Skill, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { NetrunState } from '../../../shared/types/netrun.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
@@ -77,7 +77,7 @@ import {
   cleanCombatantSkills, cleanCombatantStats, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat, weaponRowFacts } from '../../../shared/combat/derivedStats.js';
-import { readAmmoEffect, readAmmoNeeds, weaponEffect, type AmmoEffect, type WeaponDamage, type Resisted, type ResistedDamage } from '../../../shared/combat/ammoEffects.js';
+import { readAmmoEffect, readAmmoNeeds, weaponEffect, type AmmoEffect, type WeaponDamage, type Resisted, type ResistedDamage, type SecondChance } from '../../../shared/combat/ammoEffects.js';
 import { CYBERWEAPON_ERRORS, classWeapon, namedWeapon } from '../../../shared/data/cyberweapon.js';
 import type { DefenseArm, TrapEffect } from '../../../shared/netrunning/defenseStats.js';
 import { defensePool } from '../../../shared/netrunning/defenses.js';
@@ -223,6 +223,8 @@ export interface AttackRequest {
   modifiers?: RollModifier[];
   /** #494: points of Luck the player spends on this attack. */
   luck?: number;
+  /** #599: Luck put aside for the second chance of a Smart round. */
+  secondLuck?: number;
   /** #520: an NPC with a Cyberarm (Brawling only); the server knows the player's. */
   cyberarm?: boolean;
   /** #527: a strike of Martial Arts instead of an ordinary attack; set by `specialMove` only. */
@@ -237,7 +239,7 @@ export interface AttackRequest {
 type WeaponRequest = Pick<AttackRequest, 'weaponInventoryId' | 'weaponDamage' | 'weaponSkill' | 'arrowId' | 'attackKind' | 'location' | 'fireMode'>;
 
 /** #271: one attack at everybody in an area. The caller says who that is, since the app has no map. */
-export interface AreaAttackRequest extends Pick<AttackRequest, 'encounterId' | 'attackerId' | 'weaponInventoryId' | 'weaponName' | 'modifiers' | 'luck'
+export interface AreaAttackRequest extends Pick<AttackRequest, 'encounterId' | 'attackerId' | 'weaponInventoryId' | 'weaponName' | 'modifiers' | 'luck' | 'secondLuck'
   | 'distance' | 'weaponType' | 'weaponSkill' | 'weaponDamage'> {
   mode: AreaMode;
   /** #524: a blast is shot (the default) or a grenade thrown. Its distance is that of the aimed-at square. */
@@ -376,7 +378,9 @@ const leftText = (hit: { hp_after: number; stabilization_lost?: boolean; device?
 /** What an area attack did to one combatant. */
 export interface AreaOutcome { name: string; resist: ResistOutcome; hp_after?: number; stabilization_lost?: boolean }
 
-type RolledAttack = Pick<CombatResult, 'attack' | 'defense' | 'attacker_id' | 'target_id' | 'target_kind'>;
+type RolledAttack = Pick<CombatResult, 'attack' | 'defense' | 'attacker_id' | 'target_id' | 'target_kind'> & { /** A natural 1 on the first roll: a second chance (#599) does not decide a jam. */ fumble: boolean };
+/** #599: a second chance, and what takes its Luck right before the die. */
+type SecondRoll = SecondChance & { luck: () => RollModifier[] };
 
 /** One attack of a drone (#582). Without `combatNumber` the campaign's character makes it. */
 export interface DefenseStrike {
@@ -428,6 +432,8 @@ export type HitInput =
     spares?: true;
     /** #773: what the weapon says: no Critical Injury (Core PDF p.349). */
     noInjury?: true;
+    /** #599: Expansive (Core PDF p.346): this injury is followed by another one. */
+    again?: string;
     /** #521: aimed at a leg, so damage through SP breaks it. */
     aim?: 'leg';
     /** #527: a Critical Injury this hit gives whatever armor stops, unless the target has it untreated (Core PDF p.180-181). */
@@ -491,6 +497,9 @@ function facedownRoll({ stat, skill, modifier, total, applied_modifiers, d10Roll
 
 /** Every Critical Injury a hit gave. */
 const newInjuries = ({ injuries, aimedInjury }: HitOutcome): ActiveCriticalInjury[] => (aimedInjury ? [...injuries, aimedInjury] : injuries);
+
+/** What a round changes of an ordinary hit. */
+const roundOf = ({ ablate, spares, noInjury, again }: AmmoEffect): Pick<Extract<HitInput, { kind: 'attack' }>, 'ablate' | 'spares' | 'noInjury' | 'again'> => ({ ablate, spares, noInjury, again });
 
 /** #530: the injuries of a hit as its answer lists them; absent without any. */
 const injuriesSaid = ({ injuries }: HitOutcome): Pick<CombatResult, 'critical_injuries'> => (injuries.length > 0 ? { critical_injuries: injuries.map((i) => ({ ...i })) } : {});
@@ -1095,18 +1104,20 @@ export class CombatService {
     // then the double sixes, then the one somebody Mortally Wounded suffers whenever they are damaged
     let suffered = named ? [...target.injuries, named] : target.injuries;
     const injuries: ActiveCriticalInjury[] = [];
-    const suffer = (): void => {
+    const suffer = (): boolean => {
       const rolled = this.rollUnheldInjury(location, suffered, rng);
-      if (!rolled) return;
+      if (!rolled) return false;
       const injury = CombatService.sided(rolled, suffered, target.id);
       injuries.push(injury);
       suffered = [...suffered, injury];
+      // #599: another one, which cannot be the same again since the target has that now; it brings no Bonus Damage
+      if (hit.again !== undefined && injury.name.toLowerCase() === hit.again.toLowerCase()) suffer();
+      return true;
     };
     if (critical) suffer();
-    const rolled = injuries.length;
-    if (mortal && !hit.spares && !hit.noInjury) suffer();
+    const another = mortal && !hit.spares && !hit.noInjury && suffer();
     // Every Critical Injury deals its Bonus Damage (A8), the double sixes also when the table has nothing left to give
-    let bonus = CRITICAL_BONUS_DAMAGE * ((critical ? 1 : 0) + injuries.length - rolled);
+    let bonus = CRITICAL_BONUS_DAMAGE * ((critical ? 1 : 0) + (another ? 1 : 0));
     const leg = !named && hit.aim === 'leg' && penetrating > 0 && !hit.spares && !hit.noInjury ? this.brokenLeg(suffered) : undefined;
     const aimedInjury = named ?? (leg && CombatService.sided(leg, suffered, target.id));
     if (aimedInjury) bonus += CRITICAL_BONUS_DAMAGE;
@@ -1274,35 +1285,46 @@ export class CombatService {
    * The rolls of one attack, shared by every attack (#272, #582): the defender's d10, if they roll one, then the attacker's (FAQ p.13:
    * a dodge is rolled first and is the DV), both with criticals; the caller rolls the damage. Synchronous.
    */
-  private rollAttack(campaignId: string, attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number; unseen?: boolean; at?: readonly string[] }, rng?: RngFn): RolledAttack {
+  private rollAttack(campaignId: string, attacker: AttackerSide, defender: DefenderSide, req: Pick<AttackRequest, 'attackKind' | 'location' | 'dodge' | 'interpose' | 'modifiers'> & { dv?: number; unseen?: boolean; at?: readonly string[]; second?: SecondRoll }, rng?: RngFn): RolledAttack {
     const { attackKind } = req;
     const by = attacker.runBy ?? attacker.view.id; // #626: a Defense is not afraid, the character who runs it is
     const afraid = this.afraid(campaignId, by, req.at ?? [defender.view.id]);
     const plan = planAttack(attacker, defender, { ...req, afraid }, buildAppliedModifiers); // #785: the window shows its odds by the same plan
     if ('problem' in plan) throw CombatService.noRoll(plan.problem);
     const { mode, attack: own } = plan;
-    if (!plan.defense) CombatService.noDefense(defender, rng);
-    const defense: DefenseResolution = plan.defense ? CombatService.rollDefense(defender, mode, plan.defense, rng) : mode === 'dv' ? { mode, dv: plan.dv } : { mode };
-    const threshold = defense.total ?? plan.dv ?? 0;
-    const modifier = sumModifiers(own.terms);
-    const pool = rollPool(own.stat, own.skill, modifier, rng);
-    const attack: AttackResolution = {
-      hit: mode === 'none' || checkAgainstDV(pool.total, threshold),
-      rollResult: pool.total,
-      dv: threshold,
-      critical: pool.critical,
-      fumble: pool.fumble,
-      d10Roll: pool.d10Roll,
-      stat: own.stat,
-      skill: own.skill,
-      modifier,
-      applied_modifiers: own.terms,
-      explodingD10: pool.explodingD10,
-      penaltyD10: pool.penaltyD10,
+    const roll = (mine: () => Pool): { attack: AttackResolution; defense: DefenseResolution } => {
+      if (!plan.defense) CombatService.noDefense(defender, rng);
+      const defense: DefenseResolution = plan.defense ? CombatService.rollDefense(defender, mode, plan.defense, rng) : mode === 'dv' ? { mode, dv: plan.dv } : { mode };
+      const threshold = defense.total ?? plan.dv ?? 0;
+      const { stat, skill, terms } = mine();
+      const modifier = sumModifiers(terms);
+      const pool = rollPool(stat, skill, modifier, rng);
+      return { defense, attack: {
+        hit: mode === 'none' || checkAgainstDV(pool.total, threshold),
+        rollResult: pool.total,
+        dv: threshold,
+        critical: pool.critical,
+        fumble: pool.fumble,
+        d10Roll: pool.d10Roll,
+        stat,
+        skill,
+        modifier,
+        applied_modifiers: terms,
+        explodingD10: pool.explodingD10,
+        penaltyD10: pool.penaltyD10,
+      } };
     };
+    let { attack, defense } = roll(() => own);
+    const fumble = attack.fumble === true;
     if (attacker.armorPenalty !== undefined) attack.armor_penalty = attacker.armorPenalty;
+    const { second } = req;
+    if (second && !attack.hit && attack.dv - attack.rollResult <= second.by) {
+      const missed = { first: attack.rollResult, dv: attack.dv };
+      ({ attack, defense } = roll(() => ({ stat: second.adds, skill: 0, terms: second.luck() }))); // #599: nothing else of the first roll counts
+      attack.second_chance = missed;
+    }
     if (isMeleeAttack(attackKind)) this.encounters.logMelee(campaignId, attacker.view.id, defender.view.id, attackKind, { hit: attack.hit, landed: attack.hit && !req.interpose }); // #527
-    return { attack, defense, attacker_id: attacker.view.id, target_id: defender.view.id, target_kind: defender.view.kind };
+    return { attack, defense, fumble, attacker_id: attacker.view.id, target_id: defender.view.id, target_kind: defender.view.kind };
   }
 
   private static noRoll(problem: AttackRollProblem): Error {
@@ -1348,7 +1370,7 @@ export class CombatService {
 
     const attacker = this.defenseAttacker(campaignId, state, view, strike);
     const defender = target.kind === 'player' ? this.characterSide(campaignId, state, target) : this.npcDefender(campaignId, state, target);
-    const r = this.rollAttack(campaignId, attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, interpose: strike.interpose, dv: strike.dv, modifiers: strike.modifiers }, rng);
+    const { fumble: _first, ...r } = this.rollAttack(campaignId, attacker, defender, { attackKind: arm.kind, location, dodge: strike.dodge, interpose: strike.interpose, dv: strike.dv, modifiers: strike.modifiers }, rng);
 
     const hpBefore = target.kind === 'player' ? this.getCharacterHp(state).current : target.hp!.current;
     const result: CombatResult = { ...r, hp_before: hpBefore, hp_after: hpBefore, death_save_required: false };
@@ -1434,7 +1456,7 @@ export class CombatService {
   ): Partial<CombatResult> {
     const { rolls, sides, times, location, attackKind } = dice;
     if (!effect.noDamage) {
-      const hit = this.land(campaignId, state, target, { kind: 'attack', damage: { rolls, sides, times }, location, attackKind, ablate: effect.ablate, spares: effect.spares, noInjury: effect.noInjury }, rng);
+      const hit = this.land(campaignId, state, target, { kind: 'attack', damage: { rolls, sides, times }, location, attackKind, ...roundOf(effect) }, rng);
       return { ...hit, ...this.catchFire(campaignId, target.id, effect, hit.damage) };
     }
     if (!effect.resist || target.defense_spot !== null) return {}; // nothing that lives in a Defense
@@ -2545,7 +2567,7 @@ export class CombatService {
     const target0 = this.encounters.getCombatant(campaignId, encounterId, targetId);
     CombatService.liveOrThrow(attacker0);
     CombatService.liveOrThrow(target0);
-    if (req.luck && attacker0.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
+    if ((req.luck || req.secondLuck) && attacker0.kind !== 'player') throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
     if (req.arrowId !== undefined && req.weaponInventoryId === undefined) throw new ValidationError(MAGAZINE_ERRORS.NO_CHOICE);
     if (req.weaponInventoryId !== undefined && attacker0.kind !== 'player') throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
     if (req.cyberarm !== undefined && (attackKind !== 'brawling' || attacker0.kind === 'player')) throw new ValidationError(CLOSE_ERRORS.CYBERARM);
@@ -2626,8 +2648,8 @@ export class CombatService {
       this.encounters.killUnseen(campaignId, targetId);
       return true;
     };
-    const roll = (attacker: AttackerSide, defender: DefenderSide, unseen: boolean, luck: readonly RollModifier[] = []) => this.rollAttack(
-      campaignId, attacker, defender, { attackKind, location, dodge: req.dodge, interpose: req.interpose, dv: range?.dv, unseen, modifiers: [...(req.modifiers ?? []), ...luck] }, rng,
+    const roll = (attacker: AttackerSide, defender: DefenderSide, unseen: boolean, luck: readonly RollModifier[] = [], second?: SecondRoll) => this.rollAttack(
+      campaignId, attacker, defender, { attackKind, location, dodge: req.dodge, interpose: req.interpose, dv: range?.dv, unseen, modifiers: [...(req.modifiers ?? []), ...luck], second }, rng,
     );
     // #271 (Core PDF p.174): a burst rolls its own dice and multiplies them by how far the attack beat its DV
     const burstOf = (attack: AttackResolution, weapon: AttackWeapon | null): Pick<CombatResult, 'autofire'> => (burst
@@ -2649,7 +2671,7 @@ export class CombatService {
     };
     // #649: a Poor NPC weapon jams on a natural 1, hit or miss. True when stored on the attacker's row.
     const jamNpc = (attacker: AttackerSide, attack: AttackResolution): boolean => {
-      if (attacker.view.kind !== 'npc' || attacker.quality !== 'poor' || attack.fumble !== true) return false;
+      if (attacker.view.kind !== 'npc' || attacker.quality !== 'poor' || attack.fumble !== true) return false; // an NPC's rounds have no second chance
       const which = npcWeaponKind(attackKind);
       if (which === null) return false;
       this.encounters.markNpcJammed(campaignId, encounterId, attacker.view.id, which);
@@ -2703,14 +2725,18 @@ export class CombatService {
         this.checkGrappled(campaignId, state0, attacker, req);
         const named = this.strikeInjury(campaignId, state0, attacker, target, req);
         const dmg = weaponRow !== null && !burst ? weaponDice(weaponRow.weapon) : damageOf(side, state0);
+        const coat = weaponRow?.coat ?? null;
+        const own = (weaponRow?.weapon ?? weapon0)?.own;
+        const effect: AmmoEffect = coat !== null ? { noDamage: true } : weaponEffect(weaponRow?.ammo ?? {}, own); // #598
+        const second = this.secondRoll(campaignId, burst || isAimed(location) ? undefined : effect.second, req.secondLuck);
         takeAttack(weaponRow?.weapon ?? weapon0);
-        const r = roll(side, npcDefender(target), unseen, spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack'));
+        const r = roll(side, npcDefender(target), unseen, spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack', req.secondLuck), second);
         const thrown = attackKind === 'thrown';
         // #497: out of the hand, hit or miss, and before a jam, which is then on the thrown one
         if (weaponRow !== null && thrown) weaponRow.row = this.inventoryService.throwWeapon(weaponRow.characterId, weaponRow.row);
         // A Poor weapon jams on a natural 1, hit or miss (stored before the miss return)
         let jammedId: string | undefined;
-        if (weaponRow !== null && weaponRow.weapon.quality === 'poor' && r.attack.fumble === true) {
+        if (weaponRow !== null && weaponRow.weapon.quality === 'poor' && r.fumble) {
           jammedId = this.inventoryService.markJammed(weaponRow.characterId, weaponRow.row);
           r.attack.weapon_jammed = true;
         }
@@ -2726,9 +2752,6 @@ export class CombatService {
           common.jammed_inventory_id = jammedId;
         }
         if (npcJammed) common.weapon_jammed = true;
-        const coat = weaponRow?.coat ?? null;
-        const own = (weaponRow?.weapon ?? weapon0)?.own;
-        const effect: AmmoEffect = coat !== null ? { noDamage: true } : weaponEffect(weaponRow?.ammo ?? {}, own); // #598
         if (weaponRow?.round) { // #553, #522: fired, hit or miss
           if (burst) this.inventoryService.useRounds(weaponRow.characterId, weaponRow.row, BURST_ROUNDS);
           else this.inventoryService.useRound(weaponRow.characterId, weaponRow.round);
@@ -2748,7 +2771,7 @@ export class CombatService {
           const poison = target.defense_spot !== null ? undefined : coat !== null ? this.poisonOf(coat) : effect.resist;
           if (poison) common.resist = this.resistCheck(campaignId, state0, target, poison, rng);
           hit = common.resist?.damage === undefined ? null : { kind: 'direct', damage: { amount: common.resist.damage } };
-        } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, ablate: effect.ablate, spares: effect.spares, noInjury: effect.noInjury, named };
+        } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, ...roundOf(effect), named };
         if (hit === null) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
         const applied = this.npcHit(target, hit, rng);
         const result: CombatResult = {
@@ -2830,7 +2853,7 @@ export class CombatService {
         return state;
       }
       const applied = this.applyHitToPlayer(
-        campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, noInjury: effect.noInjury, named }, rng,
+        campaignId, state, { kind: 'attack', damage: { rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, ...roundOf(effect), named }, rng,
       );
       result = {
         ...common,
@@ -2866,6 +2889,20 @@ export class CombatService {
       this.dataDir,
     );
     return result!;
+  }
+
+  /** #599: the second chance of this shot, or a refusal when Luck was put aside for one there is not. Its Luck is taken only when it is rolled. */
+  private secondRoll(campaignId: string, rule: SecondChance | undefined, points = 0): SecondRoll | undefined {
+    if (!rule && points > 0) throw new ValidationError(LUCK_ERRORS.NO_SECOND);
+    return rule && { ...rule, luck: () => spendLuck(this.db.getDatabase(), campaignId, points, 'attack') };
+  }
+
+  /** #599 (Core PDF p.346): Armor-Piercing is the standard round of grenades and rockets. Without its row the hit is an ordinary one. */
+  private standardBlast(launcher: string): AmmoEffect {
+    const type = /grenade/i.test(launcher) ? 'grenade' : 'rocket';
+    const row = (this.gameDataService.getAll().ammunition as Ammunition[]).find((a) => (a as { source?: string }).source !== 'template' && /^armor[- ]piercing\b/i.test(a.name) && a.compatible_ammo_types?.includes(type));
+    const ablate = row && readAmmoEffect(row.effect).ablate;
+    return ablate === undefined ? {} : { ablate };
   }
 
   /** What a shot reports of its round, which is spent by now. */
@@ -2906,20 +2943,23 @@ export class CombatService {
     CombatService.liveOrThrow(attacker);
     if (state.defenses?.some((d) => d.combatant?.id === attackerId && d.weapons !== undefined)) throw new ConflictError(ENCOUNTER_ERRORS.DEFENSE_ATTACKS);
     const { side, weapon, own, range } = this.areaAttacker(campaignId, state, attacker, req);
+    if (req.mode === 'suppressive' && req.secondLuck) throw new ValidationError(LUCK_ERRORS.NO_SECOND);
     if (req.mode === 'suppressive') return this.suppress(campaignId, state, attacker, own, req, rng);
     const blast = req.mode === 'blast';
     if (blast && this.encounters.waitingBlast(campaignId)) throw new ConflictError(FIRE_ERRORS.BLAST_WAITS);
     const attackKind = req.attackKind ?? 'ranged';
     const dice = blast ? weaponDice(weapon) : SHELL.dice;
-    const effect = weaponEffect(own?.ammo ?? {}, weapon.own); // #598
+    // #598; #599: a grenade or rocket nobody has a row for is the standard one, unless an exotic weapon's text may say otherwise
+    const effect = weaponEffect(own?.ammo ?? (blast && (!weapon.own || weapon.own.read) ? this.standardBlast(attackKind === 'thrown' ? 'grenade' : range!.weapon) : {}), weapon.own);
+    const second = this.secondRoll(campaignId, blast ? effect.second : undefined, req.secondLuck);
     const unseen = this.encounters.unseen(campaignId); // #528
     const targets = this.withoutHeld(campaignId, state, this.inArea(campaignId, state, encounterId, req.targets, { kind: attackKind, attackerId }, unseen), blast);
 
     this.encounters.takeAttack(campaignId, encounterId, attackerId, { rof: attackRof(attackKind, weapon.rof), aimed: false, ...(blast ? {} : { at: req.targets.map((t) => t.id) }) });
-    const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack');
-    const { attack } = this.rollAttack(campaignId, side, CombatService.square(attacker), { attackKind, location: 'body', dodge: false, dv: range?.dv ?? SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck], at: req.targets.map((t) => t.id) }, rng);
+    const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack', req.secondLuck);
+    const { attack, fumble } = this.rollAttack(campaignId, side, CombatService.square(attacker), { attackKind, location: 'body', dodge: false, dv: range?.dv ?? SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck], at: req.targets.map((t) => t.id), second }, rng);
     const result: AreaAttackResult = { area: req.mode, attacker_id: attackerId, attack, targets: [], ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}) };
-    if (weapon.quality === 'poor' && attack.fumble === true && (own || attacker.kind === 'npc')) { // a weapon without a row has no jam to keep
+    if (weapon.quality === 'poor' && fumble && (own || attacker.kind === 'npc')) { // a weapon without a row has no jam to keep
       if (own) result.jammed_inventory_id = this.inventoryService.markJammed(own.characterId, own.row);
       else this.encounters.markNpcJammed(campaignId, encounterId, attackerId, 'ranged');
       attack.weapon_jammed = result.weapon_jammed = true;
@@ -3050,7 +3090,7 @@ export class CombatService {
     const player = view.kind === 'player';
     const blast = req.mode === 'blast';
     const attackKind = req.attackKind ?? 'ranged';
-    if (req.luck && !player) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
+    if ((req.luck || req.secondLuck) && !player) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
     if (req.weaponInventoryId !== undefined && !player) throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
     if (player && !state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     const npcWeapon = attackKind === 'thrown' ? null : CombatService.npcWeapon(view, attackKind); // refuses one that is jammed or on the ground; a grenade is neither of its weapons

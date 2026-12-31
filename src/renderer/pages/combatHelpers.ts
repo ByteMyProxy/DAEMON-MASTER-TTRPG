@@ -325,6 +325,8 @@ export interface AttackRequestInput {
   modifiers?: RequestTerm[];
   /** #494: the player's Luck for this attack; sent only above 0. */
   luck?: number;
+  /** #599: Luck put aside for the second chance; sent only above 0. */
+  secondLuck?: number;
   /** #470: the player's inventory weapon row; sent for ranged/melee only (the server refuses it for unarmed kinds). */
   weaponInventoryId?: string;
   /** #522: which arrow a bow shoots. */
@@ -367,6 +369,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
   }
   if (i.modifiers && i.modifiers.length > 0) body.modifiers = i.modifiers;
   if (i.luck) body.luck_spent = i.luck;
+  if (i.secondLuck) body.second_luck_spent = i.secondLuck;
   return body;
 }
 
@@ -528,18 +531,19 @@ export function npcAttackLine(c: CombatantView, kind: AttackKind): string {
 
 /**
  * "1d10(7)+crit(4) + 8 + 5 = 24" for a pool roll; `roll <total>` without dice. With `applied_modifiers` (#468) each
- * term prints as `+ Aimed Shot(-8)`; a result without terms keeps the summed modifier.
+ * term prints as `+ Aimed Shot(-8)`; a result without terms keeps the summed modifier. A second chance (#599) says what missed before it.
  */
 export function poolBreakdown(p: {
   d10Roll?: number; explodingD10?: number; penaltyD10?: number; stat?: number; skill?: number; modifier?: number;
-  applied_modifiers?: readonly RollModifier[];
+  applied_modifiers?: readonly RollModifier[]; second_chance?: { first: number; dv: number };
 }, total: number | undefined): string {
   if (p.d10Roll === undefined) return `roll ${total ?? '?'}`;
   const terms = p.applied_modifiers && p.applied_modifiers.length > 0
     ? p.applied_modifiers.map(t => ` + ${t.label}(${t.value > 0 ? `+${t.value}` : t.value})`).join('')
     : p.modifier ? ` ${p.modifier}` : '';
-  return `1d10(${p.d10Roll})${p.explodingD10 ? `+crit(${p.explodingD10})` : ''}${p.penaltyD10 ? `-fumble(${p.penaltyD10})` : ''}`
-    + ` + ${p.stat ?? '?'} + ${p.skill ?? '?'}${terms} = ${total ?? '?'}`;
+  const before = p.second_chance ? `missed with ${p.second_chance.first} vs ${p.second_chance.dv}, second chance: ` : '';
+  return `${before}1d10(${p.d10Roll})${p.explodingD10 ? `+crit(${p.explodingD10})` : ''}${p.penaltyD10 ? `-fumble(${p.penaltyD10})` : ''}`
+    + ` + ${p.stat ?? '?'}${p.second_chance ? '' : ` + ${p.skill ?? '?'}`}${terms} = ${total ?? '?'}`;
 }
 
 /** What an attack had to beat; with the mode `none` there was nothing (#785). */

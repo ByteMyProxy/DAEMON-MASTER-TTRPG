@@ -63,6 +63,14 @@ describe('oddsText', () => {
     expect(at(30)).toMatchObject({ chance: '0%', need: 'Out of reach of the dice' });
     expect(at(0)).toMatchObject({ chance: '100%', need: 'Cannot fail' });
   });
+  it('a second chance is part of the chance and is named (#599)', () => {
+    const wise = (dv: number, extra: Partial<OddsAttack> = {}) => oddsText(odds({ ...SHOT, dv, second: { by: 3, bonus: 8 }, ...extra }));
+    expect(wise(14)).toMatchObject({ chance: '72%', need: '5+ on the die, or the second chance' }); // 6 in 10, then 3 in 10 (a 2, 3 or 4) times 4 in 10
+    expect(wise(31, { second: { by: 3, bonus: 18 } }).need).toBe('Only the second chance can hit');
+    expect(wise(40)).toMatchObject({ chance: '0%', need: 'Out of reach of the dice' });
+    expect(wise(11).need).toBe('Only a natural 1 can fail');
+    expect(oddsText(attackOdds(YOU, row('npc', { stats: { REF: 8, DEX: 7 } }), { ...SHOT, dodge: true, second: { by: 3, bonus: 8 } }, [], [], FACTS)).need).toBe('Beat their roll, or the second chance');
+  });
   it('no 0 or 100 while the dice can still decide', () => {
     expect(oddsText({ chance: 0.996, bonus: 1, mods: 0, against: { bonus: 1 } }).chance).toBe('99%');
     expect(oddsText({ chance: 0.001, bonus: 1, mods: 0, against: { bonus: 1 } }).chance).toBe('1%');

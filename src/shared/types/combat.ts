@@ -43,6 +43,8 @@ export interface AttackResolution {
   explodingD10?: number;
   penaltyD10?: number;
   weapon_jammed?: boolean;
+  /** #599: this is the second chance of a Smart round (Core PDF p.347); the roll that missed, and what it had to beat. */
+  second_chance?: { first: number; dv: number };
   /** #470: the worst worn-armor penalty already applied to the attacker's STAT (#649: for an NPC only when non-zero). */
   armor_penalty?: number;
 }
@@ -556,10 +558,12 @@ export interface InventoryWeaponStatus {
   /** #553, #522: what is in the gun, or that nothing is. */
   loaded?: string;
   empty?: true;
+  /** #599: the second chance of the round that is fired next, for a single shot; of a bow each arrow says it. */
+  second?: { by: number; adds: number };
   /** #522: the magazine; absent for a built-in gun with its one round. `size` null: rounds left in a weapon that has none in the catalog any more. */
   rounds?: { count: number; size: number | null };
   /** #522: a bow: the owned arrows, one entry per kind. */
-  arrows?: { item_id: string; name: string; rounds: number }[];
+  arrows?: { item_id: string; name: string; rounds: number; second?: { by: number; adds: number } }[];
   /** #522: a ranged weapon whose ammunition the app does not track, since the catalog does not say it (exotics, #598). */
   untracked?: true;
   /** #271: its Autofire number; and whether a shotgun shell is loaded, so it hits everybody in front. */

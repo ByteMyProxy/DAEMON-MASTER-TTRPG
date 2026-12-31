@@ -184,18 +184,20 @@ function parseModifiers(
   }
 }
 
-/** Points of Luck the player spends on this roll (#494); 0 is the same as none. */
-function parseLuck(body: unknown): number {
-  const luck = readLuckSpent(typeof body === 'object' && body !== null && Object.hasOwn(body, 'luck_spent') ? (body as Record<string, unknown>).luck_spent : undefined);
+/** Points of Luck the player spends on this roll (#494), or puts aside for its second chance (#599); 0 is the same as none. */
+function parseLuck(body: unknown, field: 'luck_spent' | 'second_luck_spent' = 'luck_spent'): number {
+  const luck = readLuckSpent(typeof body === 'object' && body !== null && Object.hasOwn(body, field) ? (body as Record<string, unknown>)[field] : undefined);
   if (luck === null) throw new ValidationError(LUCK_ERRORS.INVALID);
   return luck;
 }
 
 /** The routes that take Luck; every other one of this router refuses it (a Death Save, damage, a drone's attack), never drops it silently. */
 const LUCK_PATHS = /^\/(?:roll|attack|area-attack|grab|special-move|repair|encounter\/[^/]+\/(?:initiative|ambush))\/?$/i;
+const SECOND_LUCK_PATHS = /^\/(?:attack|area-attack)\/?$/i;
 router.use((req: Request, _res: Response, next: NextFunction) => {
   try {
     if (!LUCK_PATHS.test(req.path) && parseLuck(req.body) > 0) throw new ValidationError(LUCK_ERRORS.ROLL_TYPE);
+    if (!SECOND_LUCK_PATHS.test(req.path) && parseLuck(req.body, 'second_luck_spent') > 0) throw new ValidationError(LUCK_ERRORS.NO_SECOND);
     next();
   } catch (error) { next(error); }
 });
@@ -393,16 +395,17 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const npcCyberarm = validateOptionalBoolean(cyberarm, 'cyberarm');
     const modifiers = parseModifiers(req.body as Record<string, unknown>, svc);
     const luck = parseLuck(req.body);
+    const secondLuck = parseLuck(req.body, 'second_luck_spent');
 
     const { weaponDamage, weaponSkill, weaponType } = readTypedWeapon({ weapon_damage, weapon_skill, weapon_type }, validKind, weaponInventoryId === undefined && weaponName === undefined);
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
-      location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, interpose: validateOptionalBoolean(interpose, 'interpose'), modifiers, weaponInventoryId, arrowId, luck, cyberarm: npcCyberarm,
+      location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, interpose: validateOptionalBoolean(interpose, 'interpose'), modifiers, weaponInventoryId, arrowId, luck, secondLuck, cyberarm: npcCyberarm,
     });
     const result = await rowAction(svc, validCampaignId, attackerId, attack, false, true);
     await afterSilentKill(svc, validCampaignId, result);
-    if (luck > 0) await mirrorSheet(svc, validCampaignId);
+    if (luck + secondLuck > 0) await mirrorSheet(svc, validCampaignId);
 
     res.json(result);
   } catch (error) {
@@ -448,6 +451,7 @@ router.post('/area-attack', async (req: Request, res: Response, next: NextFuncti
     const campaignId = validateCampaignId(body.campaign_id);
     const attackerId = validateUuidField(body.attacker_id, 'attacker_id');
     const luck = parseLuck(req.body);
+    const secondLuck = parseLuck(req.body, 'second_luck_spent');
     const mode = validateOneOf(body.mode, AREA_MODES, FIRE_ERRORS.AREA_MODE);
     const weaponInventoryId = body.weapon_inventory_id === undefined ? undefined : validateUuidField(body.weapon_inventory_id, 'weapon_inventory_id');
     const weaponName = optionalName(body.weapon_name, WEAPON_ERRORS.NAME);
@@ -455,12 +459,12 @@ router.post('/area-attack', async (req: Request, res: Response, next: NextFuncti
       encounterId: validateUuidField(body.encounter_id, 'encounter_id'), attackerId, mode, weaponInventoryId, weaponName,
       targets: readAreaTargets(body.targets, mode, attackerId),
       ...(mode === 'blast' ? readBlastShot(body, weaponInventoryId === undefined && weaponName === undefined) : {}),
-      modifiers: parseModifiers(body, svc), luck,
+      modifiers: parseModifiers(body, svc), luck, secondLuck,
     };
     if (request.weaponInventoryId !== undefined && request.weaponName !== undefined) throw new ValidationError(WEAPON_ERRORS.NAME_AND_ROW);
     const attack = () => svc.combatService.areaAttack(campaignId, request);
     const result = await rowAction(svc, campaignId, attackerId, attack, false, true);
-    if (luck > 0) await mirrorSheet(svc, campaignId);
+    if (luck + secondLuck > 0) await mirrorSheet(svc, campaignId);
     res.json(result);
   } catch (error) {
     next(error);

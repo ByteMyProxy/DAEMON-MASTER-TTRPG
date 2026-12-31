@@ -40,6 +40,9 @@ describe('readArm', () => {
     expect(readArm('Training Sidearm with 3 Practice Rounds', LOOKUP)).toEqual({
       name: 'Training Sidearm with 3 Practice Rounds', kind: 'ranged', damage: '2d6', skill: 'Handgun', rounds: 3, ammo: 'Practice Rounds', effect: { other: true },
     });
+    // #599: a second chance needs cyberware of somebody's own, so for a Defense it is the GM's
+    const wise = { ...SYN_AMMO, name: 'Wise Rounds Ammunition', effect: 'With it, whenever you miss a shot by 3 or less in single shot mode, you get a second chance to hit. You add 8 to the d10 instead, with the only exception being LUCK.' } as unknown as Ammunition;
+    expect(readArm('Training Sidearm with 3 Wise Rounds', { ...LOOKUP, ammunition: [wise] }).effect).toEqual({ other: true });
     expect(readArm('Practice Cleaver', LOOKUP)).toEqual({ name: 'Practice Cleaver', kind: 'melee', damage: '2d6', effect: {} });
     expect(readArm('Observation camera', LOOKUP).problem).toBe(ARM_PROBLEMS.CAMERA);
     const still = { ...SYN_WEAPON_PISTOL, name: 'Hush', type: 'exotic', damage: undefined, exotic_rules: { no_damage: true } } as unknown as Weapon; // #598

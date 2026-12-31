@@ -142,6 +142,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const [arrowChoice, setArrowChoice] = useState('');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [luck, setLuck] = useLuckPoints(campaignId);
+  const [luckAside, setLuckAside] = useLuckPoints(campaignId); // #599: for the second chance
   const own = useCampaignCharacter(campaignId);
   const pool = useLuckPoolOf(own);
   const [chosenFor, setChosenFor] = useState<string | undefined>();
@@ -369,6 +370,11 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     }
   }, [picker, conditions, ownRoll, luck, pool]);
 
+  // #599 (Core PDF p.347): what is loaded rolls a single shot again that barely misses, with Luck of its own
+  const second = isPlayerAttacker && usesRange(activeKind) && mode === 'single' && !isAimed(location) ? (arrow ?? invWeapon)?.second : undefined;
+  const secondPool = pool && { ...pool, left: pool.left - extras.spend };
+  const secondLuck = second ? luckToSpend(luckAside, secondPool) : 0;
+
   // #582, #583: a drone or a fixed weapon attacks with its own weapons only
   const drone = defenses.find((d) => d.combatant_id === attacker?.id && d.weapons !== undefined);
   const arm = drone && droneWeapon(drone, droneArm);
@@ -468,6 +474,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const luckAsked = (spend: number) => {
     if (spend === 0) return;
     setLuck(0);
+    setLuckAside(0);
     luckChanged(campaignId);
   };
 
@@ -536,7 +543,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const fireWide = async (modifiers: RequestTerm[], spend: number, distance: number | undefined): Promise<void> => {
     if (!attacker) return;
     const result = await apiClient.post<AreaAttackResult | SuppressionResult>('/api/game/area-attack', blast ? blastBody({
-      campaignId, encounterId: encounter.id, attackerId: attacker.id, kind: activeKind, damage, distance, modifiers, luck: spend,
+      campaignId, encounterId: encounter.id, attackerId: attacker.id, kind: activeKind, damage, distance, modifiers, luck: spend, secondLuck,
       weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, weaponType: ranged && !shot.known ? rangeChoice.type : undefined,
       weaponName: npcWeapon?.grenade ? undefined : weaponName, weaponInventoryId: invWeapon?.inventory_id,
     }, inFront) : {
@@ -580,7 +587,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
         location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge, interpose,
         cyberarm: npcArm, distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
-        modifiers, luck: spend, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
+        modifiers, luck: spend, secondLuck, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
         arrowId: arrow?.item_id, autofire: burst,
       }));
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
@@ -595,7 +602,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
       await onAttacked().catch(() => undefined);
     } finally {
       setLoading(false);
-      luckAsked(spend);
+      luckAsked(spend + secondLuck);
     }
   };
 
@@ -603,6 +610,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const roll = {
     attackKind: activeKind, location, dodge, interpose, unseen: surprised, modifiers: extras.resolved,
     afraid: isAfraid(encounter.fears, attacker?.id, wide ? [...areaPick.hit] : target ? [target.id] : []), skill: rolledSkill || undefined, level, noOptics: burst || shells,
+    second: second && { by: second.by, bonus: second.adds + secondLuck },
     quality: usesBody ? undefined : isPlayerAttacker ? invWeapon?.quality ?? (legacyWeapon?.catalogName ? legacyWeapon.facts.quality : undefined) : npcOwn?.quality,
     distance: distance?.ok ? distance.distance : undefined, dv: shot.band?.dv ?? undefined,
     hurtHand: usesBody || !attacker ? false : invWeapon ? invWeapon.hurt_hand === true
@@ -760,6 +768,12 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
               </select>
               No Reload needed.
             </label>
+          )}
+          {second && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>{arrow?.name ?? invWeapon?.loaded ?? attackLabel}: a miss by {second.by} or less is rolled once more, with 1d10 + {second.adds} and only the Luck you put aside now.</span>
+              {pool && <LuckStepper second pool={secondPool} points={secondLuck} onChange={setLuckAside} disabled={loading} />}
+            </div>
           )}
           {empty && !invWeapon?.rounds && invWeapon && status?.inventory_character_id && (
             <LoadGun
