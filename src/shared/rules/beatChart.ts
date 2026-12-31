@@ -11,6 +11,11 @@ import { plainText } from './jobs.js';
 
 export const BEAT_TYPES: readonly BeatType[] = ['hook', 'development', 'cliffhanger', 'climax', 'resolution'];
 
+/** Core PDF p.398-400 (#633). */
+export const HOOK_KINDS: readonly string[] = [
+  'Coronet Blue', 'Crisis', 'Discovery', 'False Accusation', 'Kidnapped', 'Looming Threat', 'Murder', 'Play a Cliffhanger',
+  'Play a Development', 'Revelation',
+];
 /** Core PDF p.407. */
 export const CLIMAX_KINDS: readonly string[] = ['Final Battle', 'Final Revelation', 'Final Act'];
 /** Core PDF p.408. */
@@ -19,7 +24,7 @@ export const RESOLUTION_KINDS: readonly string[] = [
   'Ending Cliffhanger', 'Greater Threat', 'Happy Ending', 'Pyrrhic Victory',
 ];
 /** The types that have kinds; a kind on any other beat is dropped. */
-export const BEAT_KINDS: Partial<Record<BeatType, readonly string[]>> = { climax: CLIMAX_KINDS, resolution: RESOLUTION_KINDS };
+export const BEAT_KINDS: Partial<Record<BeatType, readonly string[]>> = { hook: HOOK_KINDS, climax: CLIMAX_KINDS, resolution: RESOLUTION_KINDS };
 
 const BEATS_PER_HOUR = 2;
 /** The shortest session is the three beats every chart has; the longest is ours. */
@@ -46,6 +51,7 @@ export const BEAT_CHART_ERRORS = {
   ONE_RESOLUTION: 'A Beat Chart has exactly one Resolution',
   ENDING: 'A Beat Chart ends with the Climax and then the Resolution',
   ALTERNATE: 'Developments and Cliffhangers take turns: never two of the same in a row',
+  HOOK_KIND: `The Hook needs a kind: ${HOOK_KINDS.join(', ')}`,
   CLIMAX_KIND: `The Climax needs a kind: ${CLIMAX_KINDS.join(', ')}`,
   RESOLUTION_KIND: `The Resolution needs a kind: ${RESOLUTION_KINDS.join(', ')}`,
   STORED: 'The stored Beat Chart does not follow the rules: replace it with a new one',
@@ -58,6 +64,8 @@ export const BEAT_CHART_ERRORS = {
   ONLY_IF_NONE: 'only_if_none can only be true',
   GM_STEP: 'The GM moves a Beat Chart one beat forward at a time',
 } as const;
+
+const KIND_ERRORS: Partial<Record<BeatType, string>> = { hook: BEAT_CHART_ERRORS.HOOK_KIND, climax: BEAT_CHART_ERRORS.CLIMAX_KIND, resolution: BEAT_CHART_ERRORS.RESOLUTION_KIND };
 
 export function isSessionLength(value: unknown): value is number {
   return typeof value === 'number' && value >= SESSION_HOURS.min && value <= SESSION_HOURS.max && Number.isInteger(value * BEATS_PER_HOUR);
@@ -98,8 +106,8 @@ function orderError(types: readonly BeatType[]): string | null {
 }
 
 /**
- * The beats rebuilt from what they may hold, or the first rule they break. `stored`: a chart that was saved before the
- * kinds came (#631) may lack them and may have longer texts (`BEAT_LIMITS.stored`).
+ * The beats rebuilt from what they may hold, or the first rule they break. `stored`: a chart that was saved before
+ * the kinds came (#631, for the Hook #633) may lack them, and may have longer texts (`BEAT_LIMITS.stored`).
  */
 export function validateBeatChart(beats: unknown, { stored = false }: { stored?: boolean } = {}): Checked<{ beats: BeatEntry[] }> {
   if (!Array.isArray(beats) || beats.length < MIN_BEATS || beats.length > MAX_BEATS) return { error: BEAT_CHART_ERRORS.COUNT };
@@ -114,7 +122,7 @@ export function validateBeatChart(beats: unknown, { stored = false }: { stored?:
   for (const { type, kind } of clean) {
     const kinds = BEAT_KINDS[type];
     if (!kinds || (stored && kind === undefined)) continue;
-    if (!kinds.includes(kind as string)) return { error: type === 'climax' ? BEAT_CHART_ERRORS.CLIMAX_KIND : BEAT_CHART_ERRORS.RESOLUTION_KIND };
+    if (!kinds.includes(kind as string)) return { error: KIND_ERRORS[type]! };
   }
   return { beats: clean };
 }
@@ -127,8 +135,8 @@ export const isChartStart = (value: unknown): value is string =>
 
 /**
  * #632: the one reader of a chart that was saved, whoever saved it (a snapshot file is somebody's text): rebuilt from what
- * a chart may hold, or null when it cannot be played and has to be replaced. The texts of a chart from before the kinds
- * are HTML-encoded and are decoded here.
+ * a chart may hold, or null when it cannot be played and has to be replaced. The texts of a chart from before #631
+ * are HTML-encoded and are decoded here; it is known by its Climax without a kind (a Hook lacks one until #633).
  */
 export function readStoredChart(text: string | null | undefined): BeatChart | null {
   const source = parseJsonObject(text);

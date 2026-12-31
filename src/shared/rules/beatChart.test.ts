@@ -1,10 +1,12 @@
 // #631 (Core PDF p.396-408): the rules of a Beat Chart. Expected values come from the book; the texts are invented [EXAMPLE] data.
 import { describe, it, expect } from 'vitest';
-import { BEAT_CHART_ERRORS, BEAT_LIMITS, CLIMAX_KINDS, MAX_BEATS, RESOLUTION_KINDS, beatsFor, gmStep, isSessionLength, readStoredChart, validateBeatChart } from './beatChart.js';
+import { BEAT_CHART_ERRORS, BEAT_LIMITS, CLIMAX_KINDS, HOOK_KINDS, MAX_BEATS, RESOLUTION_KINDS, beatsFor, gmStep, isSessionLength, readStoredChart, validateBeatChart } from './beatChart.js';
 
 type Raw = Record<string, unknown>;
 const beat = (type: string, extra: Raw = {}): Raw => ({ type, subtype: '[EXAMPLE]', summary: '[EXAMPLE] Something happens.', completed: false, ...extra });
-const H = () => beat('hook');
+const H = (kind: unknown = 'Discovery') => beat('hook', { kind });
+/** As every Hook was stored before #633. */
+const OLD_H = beat('hook');
 const D = () => beat('development');
 const C = () => beat('cliffhanger');
 const X = (kind: unknown = 'Final Battle') => beat('climax', { kind });
@@ -26,7 +28,9 @@ describe('how many beats a session has', () => {
 });
 
 describe('the kinds of the book', () => {
-  it('three Climaxes and nine Resolutions, each accepted', () => {
+  it('ten Hooks, three Climaxes and nine Resolutions, each accepted', () => {
+    expect(new Set(HOOK_KINDS).size).toBe(10);
+    for (const kind of HOOK_KINDS) expect(errorOf([H(kind), X(), R()])).toBeNull();
     expect(CLIMAX_KINDS).toHaveLength(3);
     expect(RESOLUTION_KINDS).toHaveLength(9);
     for (const kind of CLIMAX_KINDS) expect(errorOf([H(), X(kind), R()])).toBeNull();
@@ -43,8 +47,8 @@ describe('a chart that keeps the rules', () => {
   ])('%s', (_name, beats) => expect(errorOf(beats)).toBeNull());
 
   it('comes back clean: unknown keys and a kind where there is none are dropped', () => {
-    const result = validateBeatChart([{ ...H(), extra: 1, kind: 'x' }, X(), R()]);
-    expect(result).toEqual({ beats: [H(), X(), R()] });
+    const result = validateBeatChart([H(), { ...D(), extra: 1, kind: 'x' }, X(), R()]);
+    expect(result).toEqual({ beats: [H(), D(), X(), R()] });
   });
 });
 
@@ -75,6 +79,9 @@ describe('a chart that breaks one', () => {
     ['the Resolution ahead of the Climax', [H(), D(), R(), X()], E.ENDING],
     ['two Developments in a row', [H(), D(), D(), X(), R()], E.ALTERNATE],
     ['two Cliffhangers in a row', [H(), D(), C(), C(), X(), R()], E.ALTERNATE],
+    ['a Hook without a kind', [OLD_H, X(), R()], E.HOOK_KIND],
+    ['a Hook of another kind', [H('toString'), X(), R()], E.HOOK_KIND],
+    ['a Hook with the kind of a Climax', [H('Final Act'), X(), R()], E.HOOK_KIND],
     ['a Climax without a kind', [H(), X(undefined), R()].map((b, i) => (i === 1 ? beat('climax') : b)), E.CLIMAX_KIND],
     ['a Climax of another kind', [H(), X('toString'), R()], E.CLIMAX_KIND],
     ['a Climax with the kind of a Resolution', [H(), X('Happy Ending'), R()], E.CLIMAX_KIND],
@@ -98,6 +105,7 @@ describe('a chart that is already stored', () => {
   it('has to keep the order, and no unknown kind', () => {
     expect(errorOf([H(), D(), D(), X(), R()], stored)).toBe(BEAT_CHART_ERRORS.ALTERNATE);
     expect(errorOf([H(), X('[EXAMPLE]'), R()], stored)).toBe(BEAT_CHART_ERRORS.CLIMAX_KIND);
+    expect(errorOf([H('[EXAMPLE]'), X(), R()], stored)).toBe(BEAT_CHART_ERRORS.HOOK_KIND);
   });
 });
 
@@ -121,7 +129,8 @@ describe('readStoredChart', () => {
   it('decodes the texts of a chart from before the kinds, and leaves a newer one alone', () => {
     const beats = (climax: object) => [beat('hook', { subtype: 'A &amp; B', summary: '&lt;run&gt;' }), climax, R()];
     expect(read({ beats: beats(beat('climax')) })?.beats[0]).toMatchObject({ subtype: 'A & B', summary: '<run>' });
-    expect(read({ beats: beats(X()) })?.beats[0]).toMatchObject({ subtype: 'A &amp; B', summary: '&lt;run&gt;' });
+    // Its Hook has no kind: written between the kinds of the Climax (#631) and those of the Hook (#633), so its texts are plain
+    expect(read({ beats: beats(X()) })?.beats[0]).toEqual(beat('hook', { subtype: 'A &amp; B', summary: '&lt;run&gt;' }));
   });
 });
 

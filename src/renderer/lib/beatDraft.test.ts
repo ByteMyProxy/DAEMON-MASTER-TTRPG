@@ -22,7 +22,7 @@ describe('the draft', () => {
     let draft = draftOf(null);
     expect(types(draft)).toBe('ho cl re');
     for (const { key } of draft) draft = setBeat(draft, key, { subtype: '[EXAMPLE]', summary: '[EXAMPLE]' });
-    draft = setBeat(setBeat(draft, 1, { kind: 'Final Battle' }), 2, { kind: 'Happy Ending' });
+    draft = [[0, 'Crisis'], [1, 'Final Battle'], [2, 'Happy Ending']].reduce((d, [key, kind]) => setBeat(d, key as number, { kind: kind as string }), draft);
     const saved = toSave(draft, null);
     expect(validateBeatChart(saved.beats)).toEqual({ beats: saved.beats });
     expect([saved.current_index, Number.isNaN(Date.parse(saved.session_start_iso))]).toEqual([0, false]);

@@ -11,7 +11,7 @@ const UNKNOWN_UUID = randomUUID();
 
 const VALID_CHART = {
   beats: [
-    { type: 'hook', subtype: 'ambush', summary: 'Gang hits the crew en route.', completed: false },
+    { type: 'hook', kind: 'Play a Cliffhanger', subtype: 'ambush', summary: 'Gang hits the crew en route.', completed: false },
     { type: 'development', subtype: 'revelation', summary: 'Fixer reveals the target is Arasaka.', completed: false },
     { type: 'climax', kind: 'Final Battle', subtype: 'confrontation', summary: 'Final standoff at the extraction point.', completed: false },
     { type: 'resolution', kind: 'Antagonist Escapes', subtype: 'aftermath', summary: 'Fixer pays; corpo heat rises.', completed: false },
@@ -127,10 +127,10 @@ describe('Beat Chart API - PUT /:sessionId/beat-chart', () => {
     expect(res.body.beats[0].extra).toBeUndefined();
   });
 
-  it('stores the kinds of the Climax and the Resolution', async () => {
+  it('stores the kinds of the Hook, the Climax and the Resolution', async () => {
     const sessionId = await createSession(await createCampaign());
     const res = await request(app).put(`/api/sessions/${sessionId}/beat-chart`).send(VALID_CHART);
-    expect(res.body.beats.map((b: { kind?: string }) => b.kind)).toEqual([undefined, undefined, 'Final Battle', 'Antagonist Escapes']);
+    expect(res.body.beats.map((b: { kind?: string }) => b.kind)).toEqual(['Play a Cliffhanger', undefined, 'Final Battle', 'Antagonist Escapes']);
   });
 
   // The rules of the chart (#631): each case is the valid chart with one defect
@@ -162,6 +162,8 @@ describe('Beat Chart API - PUT /:sessionId/beat-chart', () => {
     ['a beat after the Resolution', { beats: [HOOK, CLIMAX, RESOLUTION, DEVELOPMENT] }, BEAT_CHART_ERRORS.ENDING],
     ['two Developments in a row', { beats: [HOOK, DEVELOPMENT, DEVELOPMENT, CLIMAX, RESOLUTION] }, BEAT_CHART_ERRORS.ALTERNATE],
     ['two Cliffhangers in a row', { beats: [HOOK, CLIFFHANGER, CLIFFHANGER, CLIMAX, RESOLUTION] }, BEAT_CHART_ERRORS.ALTERNATE],
+    ['a Hook without a kind', { beats: [{ ...HOOK, kind: undefined }, CLIMAX, RESOLUTION] }, BEAT_CHART_ERRORS.HOOK_KIND],
+    ['an unknown kind of Hook', { beats: [{ ...HOOK, kind: '[EXAMPLE] A party' }, CLIMAX, RESOLUTION] }, BEAT_CHART_ERRORS.HOOK_KIND],
     ['a Climax without a kind', { beats: [HOOK, { ...CLIMAX, kind: undefined }, RESOLUTION] }, BEAT_CHART_ERRORS.CLIMAX_KIND],
     ['an unknown kind of Resolution', { beats: [HOOK, CLIMAX, { ...RESOLUTION, kind: '[EXAMPLE] Everybody dances' }] }, BEAT_CHART_ERRORS.RESOLUTION_KIND],
     ['an index out of range', { current_index: 99 }, 'current_index out of range'],
@@ -345,7 +347,7 @@ describe('Beat Chart API - PATCH of the GM', () => {
 describe('Beat Chart API - POST /:sessionId/beat-chart/generate', () => {
   /** An answer of the model with `count` beats that follows the rules. */
   const answer = (count: number) => JSON.stringify([
-    { type: 'hook', subtype: '[EXAMPLE] start', summary: '[EXAMPLE] hook' },
+    { type: 'hook', kind: 'Crisis', subtype: '[EXAMPLE] start', summary: '[EXAMPLE] hook' },
     ...Array.from({ length: count - 3 }, (_, i) => ({ type: i % 2 ? 'cliffhanger' : 'development', subtype: `[EXAMPLE] ${i}`, summary: '[EXAMPLE] middle' })),
     { type: 'climax', kind: 'Final Act', subtype: '[EXAMPLE] end', summary: '[EXAMPLE] climax' },
     { type: 'resolution', kind: 'Happy Ending', subtype: '[EXAMPLE] after', summary: '[EXAMPLE] resolution' },
