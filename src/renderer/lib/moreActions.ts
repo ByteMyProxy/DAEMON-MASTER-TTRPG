@@ -7,7 +7,7 @@ import { readLiving } from '@shared/rules/living';
 import { TIER_TEXT, type TraumaTier } from '@shared/rules/traumaTeam';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
 
-export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma';
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat';
 
 export const CARE_TARGET = 'Choose who it is for as the target.';
 
@@ -54,6 +54,10 @@ export const jammedWeapons = (actor: CombatantView, weapons: readonly InventoryW
 /** The weapons that take a Reload: with a magazine, or a built-in gun that is empty. */
 export const reloadable = (weapons: readonly InventoryWeaponStatus[]): InventoryWeaponStatus[] =>
   weapons.filter((w) => (w.rounds ? w.rounds.size !== null : w.empty === true));
+/** #600: the Light Melee Weapons in hand that a vial can go on. */
+export const coatable = (weapons: readonly InventoryWeaponStatus[]): InventoryWeaponStatus[] => weapons.filter((w) => w.coatable && !w.dropped);
+/** #600: whom somebody else can wake. */
+export const sleepers = (encounter: EncounterView, actor: CombatantView): CombatantView[] => encounter.combatants.filter((c) => c.asleep && !c.defeated && c.id !== actor.id);
 const canTake = (w: InventoryWeaponStatus) => (w.loads?.length ?? 0) > 0;
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -78,6 +82,10 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
     add('reload', 'Reload', guns.length > 1 ? count(guns.length, 'weapon', 'weapons') : first.rounds ? `${first.rounds.count}/${first.rounds.size} rounds` : 'Empty',
       guns.some(canTake) ? (full ? 'Fully loaded' : undefined) : 'No ammunition for it');
   }
+  const vials = status?.vials ?? [];
+  if (player && vials.length > 0 && weapons.some((w) => w.coatable || w.coated_with)) { // #600
+    add('coat', 'Coat a blade', count(vials.reduce((n, v) => n + v.quantity, 0), 'vial', 'vials'), coatable(weapons).length > 0 ? undefined : 'Poison on it already');
+  }
   if (facts.fire.suppressive) add('suppressive', 'Suppressive Fire', facts.fire.suppressive.name, facts.fire.suppressive.problem);
   if (facts.fire.shell) add('shell', 'Shotgun shell', facts.fire.shell.name, facts.fire.shell.problem);
   const hp = status?.hp;
@@ -92,6 +100,8 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   const acts = grappleActs(actor).length;
   if (!defense) add('grapple', 'Grapple', count(acts, 'choice', 'choices'), acts > 0 ? undefined : actor.grapple ? 'Held: Grab to break free' : 'Nobody grabbed');
   if (facts.moves > 0) add('moves', 'Special Moves', count(facts.moves, 'move', 'moves'));
+  const asleep = sleepers(encounter, actor);
+  if (!defense && asleep.length > 0) add('wake', 'Wake', asleep.map((c) => c.name).join(', ')); // #600
   if (!defense) add('get_up', 'Get up', 'Prone', actor.prone ? undefined : 'Standing');
   const fallen = fallenItems(actor, facts);
   if (!defense) add('pick_up', 'Pick up', count(fallen.length, 'item', 'items'), fallen.length === 0 ? 'Nothing on the ground' : fallen.every((i) => i.takenBy) ? 'Taken: Grab it back' : undefined);

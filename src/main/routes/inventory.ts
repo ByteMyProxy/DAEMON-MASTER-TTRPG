@@ -357,6 +357,21 @@ router.post('/:characterId/weapons/:inventoryId/reload', byPlayer, async (req: R
   } catch (error) { next(error); }
 });
 
+// POST /api/inventory/:characterId/weapons/:inventoryId/coat — a vial goes on a Light Melee Weapon, an Action (#600, Core PDF p.356); `item_id` null: it has worn off
+router.post('/:characterId/weapons/:inventoryId/coat', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId, inventoryId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    const { item_id } = (req.body ?? {}) as { item_id: string | null };
+    if (!validateReload(req.body) || (item_id !== null && !isValidUUID(item_id))) throw new ValidationError(CYBERWEAPON_ERRORS.INVALID);
+    const { inventoryService, netrunningService } = (req as ServiceRequest).services;
+    const act = () => inventoryService.coatWeapon(characterId, inventoryId, item_id);
+    const campaignId = item_id === null ? null : inventoryService.campaignOf(characterId);
+    res.json(campaignId === null ? act() : await netrunningService.ownAction(campaignId, act, 'COAT: a blade'));
+  } catch (error) { next(error); }
+});
+
 // POST /api/inventory/:characterId/cyberware/:inventoryId/coat — the vial goes onto the fangs, no Action (#552)
 router.post('/:characterId/cyberware/:inventoryId/coat', byPlayer, (req: Request, res: Response, next: NextFunction) => {
   try {

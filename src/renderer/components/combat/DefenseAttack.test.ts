@@ -231,6 +231,11 @@ it('the lines of the log', () => {
   const tears = { dv: 13, skill: 'Grit', injuries: ['Blurred Sight'], eyes: true as const };
   expect(resistText({ target_kind: 'npc', resist: { ...tears, total: 9, passed: false } })).toBe('Grit: 9 vs DV 13 — Blurred Sight for a minute (not with two cybereyes)');
   expect(resistText({ target_kind: 'player', resist: { ...tears, total: 9, passed: false } })).toBe('Grit: 9 vs DV 13 — Blurred Sight for a minute');
+  const sleep = { dv: 13, skill: 'Grit', sleep: { minutes: 1 }, meat: true as const }; // #600
+  expect(resistText({ resist: { ...sleep, total: 9, passed: false } })).toBe('Grit: 9 vs DV 13 — Prone and asleep for a minute, until damage or a touch wakes them');
+  expect(resistText({ resist: { ...sleep, total: 9, passed: false, out_already: true } })).toBe('Grit: 9 vs DV 13 — Prone, and Unconscious already');
+  expect(resistText({ resist: { ...sleep, sleep: { minutes: 3 } } })).toContain('or Prone and asleep for 3 minutes');
+  expect(resistText({ resist: { ...sleep, immune: true, machine: true } })).toBe('A machine: it does nothing');
   expect(resistText({ target_kind: 'npc', resist: tears })).toBe('Grit DV 13, or Blurred Sight for a minute (not with two cybereyes): the GM settles it');
   expect(resistText({ target_kind: 'player', resist: { ...tears, immune: true } })).toBe('Both eyes are cyberware: it does nothing');
 });

@@ -241,11 +241,13 @@ const demonHold = ({ id, name }: DemonNode, check: number): NonNullable<NetFloor
 const termNote = (terms?: readonly RollModifier[]): string => { const note = modifierNote(terms); return note && ` ${plainText(note, 200)}`; };
 const orderLine = ({ name }: Pick<Defense, 'name'>, order: DefenseOrder): string => (order === 'use' ? `You use ${name} with your own Skills` : `You switch ${name} ${order}`);
 /** #582, #773: the check against what a hit carries. */
-function resistNote({ dv, skill, dice, injuries, flash, immune, total, passed, damage, applied_modifiers }: ResistOutcome): string {
+function resistNote({ dv, skill, dice, injuries, flash, immune, machine, sleep, out_already: out, total, passed, damage, applied_modifiers }: ResistOutcome): string {
   const list = (injuries ?? []).map((i) => plainText(i, 60)).join(', ');
+  const falls = sleep ? `Prone and asleep for ${sleep.minutes} min` : `${list} for a minute`;
+  if (machine) return 'a machine: nothing happens'; // #600
   if (immune) return flash ? 'protected against the light and the noise: nothing happens' : 'no eye of flesh: nothing happens';
-  if (total === undefined) return `${skill} DV ${dv} or ${dice ? `${dice.count}d${dice.sides} straight to HP` : `${list} for a minute`}: yours to settle`;
-  return `${skill} ${total}${termNote(applied_modifiers)} vs DV ${dv}: ${passed ? 'RESISTED' : damage !== undefined ? `${damage} straight to HP` : `${list} for a minute`}`;
+  if (total === undefined) return `${skill} DV ${dv} or ${dice ? `${dice.count}d${dice.sides} straight to HP` : falls}: yours to settle`;
+  return `${skill} ${total}${termNote(applied_modifiers)} vs DV ${dv}: ${passed ? 'RESISTED' : damage !== undefined ? `${damage} straight to HP` : out ? 'Prone, and out already' : falls}`;
 }
 /** With the side of each and what fell because of them (#533). */
 const woundsLine = (list: readonly { name: string; side?: unknown }[], fell: readonly string[] = []): string =>
@@ -2604,7 +2606,7 @@ ${table}`;
       if (this.combatService.policeDue(campaignId)) changed = this.oneStep(campaignId, state, () => this.combatService.policeArrive(campaignId, rng), rng).changed || changed;
     };
     police();
-    // Whoever is awake can only become fewer on the way, but for the police, who come once: so it ends at the latest after one Round more
+    // Whoever is awake can only become fewer on the way, but for the police, who come once, and a sleeper whom damage wakes (#600): so it ends at the latest after one Round more
     for (let i = 0; i <= 2 * COMBATANT_LIMITS.combatants && reached !== null && this.encounters.passesOver(campaignId, reached); i++) {
       const id = reached;
       const next = this.oneStep(campaignId, state, () => this.encounters.endTurnIfActive(campaignId, id), rng);

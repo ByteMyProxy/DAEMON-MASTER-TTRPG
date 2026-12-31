@@ -19,7 +19,7 @@
 import { readGroups, storedGroups, type StoredGroup } from '../../../shared/combat/encounterGroup.js';
 import { callView, readCall, teamRole, type TraumaCall } from '../../../shared/combat/traumaCall.js';
 import { policeView, readPolice, type PoliceCall } from '../../../shared/combat/corpPolice.js';
-import type { Stasis } from '../../../shared/combat/stasis.js';
+import { STASIS_ERRORS, type Stasis } from '../../../shared/combat/stasis.js';
 import { DYING_ERRORS } from '../../../shared/combat/dying.js';
 import { INJURY_ERRORS } from '../../../shared/combat/injuredParts.js';
 import { cannotDodge } from '../../../shared/combat/injuryEffects.js';
@@ -127,6 +127,8 @@ export interface NpcHitUpdate {
   armor: CombatantArmor;
   critical_injuries: ActiveCriticalInjury[];
   death_save_penalty: number;
+  /** #600: they took damage, which wakes who sleeps. */
+  damaged: boolean;
 }
 
 /** #787: which attack of the enemy Turn that is going on this is. */
@@ -353,6 +355,8 @@ function toView(row: CombatantRow): CombatantView {
     stasis,
     ...(team ? { trauma_team: team } : {}),
     unconscious,
+    ...(stasis === null && unconscious && conditions.asleep !== undefined ? { asleep: true as const } : {}),
+    ...(row.kind === 'npc' && conditions.machine ? { machine: true as const } : {}),
     dead: conditions.dead === true,
     death_save_due: dying && stasis === null && round !== null && row.defeated !== 1 && conditions.save_due === round,
     can_move: !held && !prone && !unconscious && !noMove,
@@ -1304,13 +1308,46 @@ export class EncounterService {
     return count;
   }
 
-  /** Out for a minute, or awake again. Whoever goes out lets go of what they hold, and of a body. */
-  setUnconscious(campaignId: string, id: string, out: boolean): void {
+  /** Out for a minute (`asleep`: for so many, until something wakes them, #600), or awake again. Whoever goes out lets go of what they hold, and of a body. */
+  setUnconscious(campaignId: string, id: string, out: boolean, asleep?: number): void {
     const row = this.requireCombatantRow(campaignId, id);
     if (out && typeof row.defense_spot === 'string') throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
     const { id: encounterId, round } = this.requireTurnState(campaignId);
-    this.writeConditions(row, out ? { unconscious: round === null ? 0 : round + ROUNDS_PER_MINUTE, corpse: undefined } : { unconscious: undefined });
+    this.writeConditions(row, out ? { unconscious: round === null ? 0 : round + (asleep ?? 1) * ROUNDS_PER_MINUTE, asleep, corpse: undefined } : { unconscious: undefined, asleep: undefined });
     if (out && grappleOf(this.grapples(encounterId), id)?.role === 'attacker') this.endGrapplesOf({ id: encounterId }, id);
+  }
+
+  /**
+   * #600 (Core PDF p.347): Prone and asleep. False for somebody who is out for another reason: they are only Prone, and nothing wakes them early.
+   * Inside the caller's transaction.
+   */
+  fallAsleep(campaignId: string, id: string, minutes: number): boolean {
+    const row = this.requireCombatantRow(campaignId, id);
+    this.setProne(campaignId, id, true);
+    const { stasis, asleep, ...conditions } = readConditions(row.conditions);
+    if (stasis || (isOut(conditions, this.requireTurnState(campaignId).round) && asleep === undefined)) return false;
+    this.setUnconscious(campaignId, id, true, minutes);
+    return true;
+  }
+
+  /** #600: damage or a touch wakes who sleeps, and nobody else. They stay Prone. Inside the caller's transaction. */
+  wakeSleeper(campaignId: string, id: string): void {
+    const row = this.requireCombatantRow(campaignId, id);
+    if (readConditions(row.conditions).asleep !== undefined) this.writeConditions(row, { unconscious: undefined, asleep: undefined });
+  }
+
+  /** #600: the Action that wakes somebody; the player's is taken by the caller too. No roll. */
+  wakeUp(campaignId: string, id: string, targetId: string): void {
+    this.db.transaction(() => {
+      const [row, target] = [this.requireCombatantRow(campaignId, id), this.requireCombatantRow(campaignId, targetId)];
+      if (row.id === target.id) throw new ConflictError(GRAPPLE_ERRORS.WAKE_SELF);
+      if ([row, target].some((c) => c.defeated === 1 || typeof c.defense_spot === 'string')) throw new ConflictError(GRAPPLE_ERRORS.NO_WAKE);
+      const view = toView(target);
+      if (view.stasis) throw new ConflictError(STASIS_ERRORS.INSIDE);
+      if (!view.asleep) throw new ConflictError(GRAPPLE_ERRORS.NOT_ASLEEP);
+      this.useAction(campaignId, row);
+      this.wakeSleeper(campaignId, targetId);
+    })();
   }
 
   setProne(campaignId: string, id: string, prone: boolean): void {
@@ -1345,11 +1382,23 @@ export class EncounterService {
   }
 
   /** What the table says about somebody (sleeping gas, a kick, a slap in the face): no Action, never the Turn. */
-  setCondition(campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean }): CombatantView {
+  setCondition(campaignId: string, id: string, change: { prone?: boolean; unconscious?: boolean; asleep?: boolean; machine?: boolean }): CombatantView {
     return this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
       if (change.prone !== undefined) this.setProne(campaignId, id, change.prone);
       if (change.unconscious !== undefined) this.setUnconscious(campaignId, id, change.unconscious);
+      // #600: what the app does not roll itself (an NPC's sleep arrow, sleeping gas)
+      if (change.asleep === false) this.wakeSleeper(campaignId, id);
+      else if (change.asleep) {
+        const now = toView(row);
+        if (now.stasis) throw new ConflictError(STASIS_ERRORS.INSIDE);
+        if (now.unconscious && !now.asleep) throw new ConflictError(GRAPPLE_ERRORS.UNCONSCIOUS);
+        this.fallAsleep(campaignId, id, 1);
+      }
+      if (change.machine !== undefined) {
+        if (row.kind !== 'npc' || typeof row.defense_spot === 'string') throw new ConflictError(GRAPPLE_ERRORS.MACHINE);
+        this.writeConditions(row, { machine: change.machine || undefined });
+      }
       return this.getCombatant(campaignId, row.encounter_id, id);
     })();
   }
@@ -1443,7 +1492,10 @@ export class EncounterService {
         const ambush = this.ambushOf(state.id);
         if (ambush) this.writeAmbush(state.id, { ...ambush, held: [] }); // #528: whoever has not attacked by now acts in the queue
         // #526: whoever is out already is out for a minute from now
-        for (const v of this.views(state)) if (v.unconscious && this.isOutForAMinute(campaignId, v.id)) this.writeConditions({ id: v.id, encounter_id: state.id }, { unconscious: 1 + ROUNDS_PER_MINUTE });
+        for (const v of this.views(state)) if (v.unconscious && this.isOutForAMinute(campaignId, v.id)) {
+          const { asleep = 1 } = readConditions(this.requireCombatantRow(campaignId, v.id).conditions); // #600
+          this.writeConditions({ id: v.id, encounter_id: state.id }, { unconscious: 1 + asleep * ROUNDS_PER_MINUTE });
+        }
       }
       this.ensureActive(state);
     })();
@@ -1721,6 +1773,7 @@ export class EncounterService {
           clampInt(update.hp_current, 0, max), JSON.stringify(armor),
           JSON.stringify(update.critical_injuries.slice(0, MAX_STORED_INJURIES)),
           clampInt(update.death_save_penalty, 0, MAX_RUNNING_PENALTY), row.id, row.encounter_id);
+        if (update.damaged) this.wakeSleeper(campaignId, row.id);
       }
       return result;
     })();

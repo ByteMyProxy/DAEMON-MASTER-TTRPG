@@ -282,6 +282,21 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
             aria-label={`${name}: ${row[k] ? `no longer ${k}` : k}`}
           >{k === 'prone' ? 'Prone' : 'Unconscious'}</Button>
         ))}
+        {/* #600: what the app does not roll: sleeping gas, an NPC's own sleep arrow; and who has nothing of flesh */}
+        {!row.defeated && !row.defense && !combatant.stasis && (combatant.asleep || !combatant.unconscious) && (
+          <Button
+            size="sm" variant={combatant.asleep ? 'secondary' : 'outline'} aria-pressed={combatant.asleep === true}
+            onClick={() => act(store.setCondition(campaignId, id, { asleep: !combatant.asleep }))}
+            aria-label={`${name}: ${combatant.asleep ? 'no longer asleep' : 'asleep'}`}
+          >Asleep</Button>
+        )}
+        {!isPlayer && !row.defense && !row.defeated && (
+          <Button
+            size="sm" variant={combatant.machine ? 'secondary' : 'outline'} aria-pressed={combatant.machine === true} title="Nothing of them is flesh: poison, biotoxin and sleep do nothing"
+            onClick={() => act(store.setCondition(campaignId, id, { machine: !combatant.machine }))}
+            aria-label={`${name}: ${combatant.machine ? 'no longer a machine' : 'a machine'}`}
+          >Machine</Button>
+        )}
         {!(isPlayer && row.dead) && <Button // #531: a dead character stays dead
           size="sm" variant={row.defeated ? 'secondary' : 'outline'} aria-pressed={row.defeated}
           onClick={() => act(store.patchCombatant(campaignId, id, { defeated: !row.defeated }))}
@@ -294,7 +309,7 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
       {combatant.stasis && <InStasis campaignId={campaignId} stasis={combatant.stasis} name={name} patientId={id} />}
       {!row.defense && !row.defeated && <Hazards campaignId={campaignId} combatant={combatant} />}
       {!row.defense && !row.defeated && <FallForm campaignId={campaignId} name={name} combatantId={id} npc={!isPlayer} />}
-      {!row.defense && !row.defeated && <DoseForm campaignId={campaignId} name={name} combatantId={id} drugged={combatant.drugged} />}
+      {!row.defense && !row.defeated && !(combatant.machine && !combatant.drugged?.length) && <DoseForm campaignId={campaignId} name={name} combatantId={id} drugged={combatant.drugged} />}
 
       {row.shield && !row.shield.kind && (
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -15,11 +15,13 @@ import { safeParseItemData, detailStatRows, detailDescription, detailRules, armo
 import { findCatalogByName } from '../create/compliance';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
-import { heldIn } from '@shared/data/cyberweapon';
+import { coatedWith, heldIn, vialPoison } from '@shared/data/cyberweapon';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 import { isDropped } from '@shared/combat/aimedShot';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { ammoChoices, ammoName, feedOf, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
+import { looseVials } from '@/lib/vials';
+import { CoatLine } from '@/components/combat/CoatLine';
 import { MagazineLine } from '@/components/combat/MagazineLine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { ammoHoldingText } from '@shared/data/ammoUnit';
@@ -321,6 +323,18 @@ function useMagazine(item: InventoryItem, entry: unknown) {
   }, [item, entry, rows, catalogVersion]);
 }
 
+/** #600: what is on a Light Melee Weapon, and the vials that can go on it; null for any other row. */
+function useCoat(item: InventoryItem, entry: unknown) {
+  const rows = useInventoryStore((s) => s.items);
+  return useMemo(() => {
+    const coat = coatedWith(item.item_data);
+    const light = effectiveCategory(item) === 'weapon' && !isUnpricedKey(item.item_key) && (entry as Weapon | undefined)?.melee_class === 'light' && vialPoison(item.item_name) === null;
+    if (item.item_category === 'cyberware' || (coat === null && !light)) return null;
+    const vials = looseVials(rows);
+    return coat === null && vials.length === 0 ? null : { coat, vials };
+  }, [item, entry, rows]);
+}
+
 function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
   const isEquipped = item.equipped === 1;
   const parsed = safeParseItemData(item.item_data);
@@ -342,7 +356,9 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   const gmControlled = useGmControlledSheet(); // #557
   const onTheGround = !isEquipped && isDropped(parsed); // #521
   const fired = isFired(item.item_data); // #522
-  const magazine = useMagazine(item, useCatalogEntry(effectiveCategory(item), item));
+  const entry = useCatalogEntry(effectiveCategory(item), item);
+  const magazine = useMagazine(item, entry);
+  const coat = useCoat(item, entry);
   return (
     <div>
       <div
@@ -468,6 +484,11 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
       {expanded && magazine && !onTheGround && (
         <div className="mt-0.5 mx-1 px-3 py-1.5">
           <MagazineLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} {...magazine} />
+        </div>
+      )}
+      {expanded && coat && !onTheGround && (
+        <div className="mt-0.5 mx-1 px-3 py-1.5">
+          <CoatLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} {...coat} />
         </div>
       )}
       {expanded && <DetailPanel item={item} onNavigate={onNavigate} />}

@@ -1,3 +1,6 @@
+import { CoatLine } from '@/components/combat/CoatLine';
+import { looseVials } from '@/lib/vials';
+import { coatedWith } from '@shared/data/cyberweapon';
 import { SellDialog } from '../SellDialog';
 import { NATURAL_SIDES, sideShort, sideSuffix } from '@shared/data/cyberwareMounts';
 import { deckSide, isArmDeckOption, ownedDecks, pickDeckForArm } from '@shared/netrunning/deck';
@@ -541,6 +544,13 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     const data = new Map(rows.map((r) => [r.id, r.item_data]));
     return states.flatMap((s) => (s.rules.chip_level === undefined ? [] : [{ state: s, level: s.rules.chip_level, skill: chipSkillOf(data.get(s.id)) }]));
   }, [rows, states]);
+  const vials = looseVials(items);
+  // #600: a blade of its own takes a vial like any Light Melee Weapon; one that holds vials says so itself
+  const blades = characterId ? states.filter((s) => {
+    const weapon = s.rules.cyberweapon;
+    if (s.rules.holds?.what === 'vial' || !weapon || !('melee_class' in weapon)) return false;
+    return coatedWith(items.find((i) => i.id === s.id)?.item_data) !== null || (weapon.melee_class === 'light' && s.working && !s.medicalGrade && vials.length > 0);
+  }) : [];
   const holders = characterId ? states.filter((s) => s.rules.holds !== undefined) : []; // #552
   const stateById = useMemo(() => new Map(states.map((s) => [s.id, s])), [states]);
   const instanceByKey = useMemo(() => new Map(instances.map((i) => [i.key, i])), [instances]);
@@ -1313,7 +1323,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
         </ScanPanel>
       )}
 
-      {characterId && holders.length > 0 && (
+      {characterId && holders.length + blades.length > 0 && (
         <ScanPanel>
           <SectionLabel label="Cyberweapons" />
           <div className="px-3 py-2 space-y-2 text-[10px] text-[#8ab4c4]" style={MONO}>
@@ -1328,6 +1338,12 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                   onCharacterChanged?.();
                 })}
               />
+            ))}
+            {blades.map((s) => (
+              <div key={`coat-${s.id}`}>
+                <span>{s.name}{sideSuffix(s.side)}</span>
+                <CoatLine characterId={characterId} weaponId={s.id} coat={coatedWith(items.find((i) => i.id === s.id)?.item_data)} vials={vials} disabled={!canAct || gmControlled} />
+              </div>
             ))}
           </div>
         </ScanPanel>

@@ -97,6 +97,14 @@ describe('into a device', () => {
     expect(ok(await s.stasis({ patient_id: s.ids.thug, gear: 'tank', combatant_id: s.ids.doc })).body).toMatchObject({ success: false, roll: 12 });
   });
 
+  it('trying it touches: whoever sleeps is awake again, also when it fails (#600)', async () => {
+    const s = await scene({ fight: true });
+    ok(await post(`${s.at}/combatants/${s.ids.thug}/condition`, { asleep: true }));
+    face = 1;
+    expect(ok(await s.stasis({ patient_id: s.ids.thug, gear: 'tank', combatant_id: s.ids.doc })).body).toMatchObject({ success: false });
+    expect((await s.row('thug')).unconscious).toBe(false);
+  });
+
   it('the character operates their own with their own numbers, also from the skills of the sheet', async () => {
     const s = await scene({ fight: true, role: 'Medtech', level: 4 });
     const item = s.own(SYN_TANK);

@@ -104,6 +104,7 @@ describe('fixed weapons (#583)', () => {
 
 describe('ammunition effects', () => {
   const VENOM = 'These rounds deal no damage. A target hit must beat a DV14 Example Skill/Other Check. Whoever fails is dealt 3d6 damage directly to their HP.';
+  const SLUMBER = 'They deal no damage. Anyone meat hit must instead attempt to beat a DV12 Example Skill/ Other Check. Anyone who fails is now Prone ( see pg. 1 ) and Unconscious for 3 minutes or until they are woken by taking damage, or by someone else using an Action that touches them.';
   it.each([
     ['They have no special features.', {}],
     ['They ablate armor by 2 instead of 1.', { ablate: 2 }],
@@ -119,13 +120,19 @@ describe('ammunition effects', () => {
     ['Whoever stands in it: they take 3 damage directly to their HP whenever they end their Turn.', { other: true }], // sets nobody on fire
     ['Damage through armor will ignite the target: they take 21 damage directly to their HP whenever they end their Turn.', { other: true }],
     [undefined, { other: true }],
+    // #600
+    [VENOM.replace('A target hit', 'Anyone meat hit'), { noDamage: true, resist: { dv: 14, skill: 'Example Skill/Other', dice: { count: 3, sides: 6 }, meat: true } }],
+    [SLUMBER, { noDamage: true, resist: { dv: 12, skill: 'Example Skill/Other', sleep: { minutes: 3 }, meat: true } }],
+    [SLUMBER.replace(' ( see pg. 1 )', ''), { noDamage: true, resist: { dv: 12, skill: 'Example Skill/Other', sleep: { minutes: 3 }, meat: true } }],
+    [SLUMBER.replace('Anyone meat', 'Anyone'), { noDamage: true, resist: { dv: 12, skill: 'Example Skill/Other', sleep: { minutes: 3 } } }],
+    ...[SLUMBER.replace('for 3', 'for 0'), SLUMBER.replace('for 3', 'for 61'), SLUMBER.replace('taking damage', 'a kiss'), SLUMBER.replace('Prone', 'dizzy'), SLUMBER.replace('DV12', 'DV0')].map((t): [string, object] => [t, { noDamage: true, other: true }]),
   ])('%s', (text, effect) => expect(readAmmoEffect(text)).toEqual(effect));
 
   it('what an exotic weapon says of its damage (#773)', () => {
     expect(readWeaponFacts('Invented: until an Action helps they take 5 damage to their HP at the end of their turns. Damage dealt by this weapon cannot cause a Critical Injury, never.')).toEqual({ burns: 5, no_critical_injury: true });
     expect(readWeaponFacts('Invented: it glows. They take 0 damage to their HP at the end of their turns.')).toEqual({});
     const from = performance.now();
-    for (const part of ['they take 1 damage ', 'fails suffers the ', 'Damage dealt by ']) { readWeaponFacts(part.repeat(20_000)); readAmmoEffect(`deal no damage ${part.repeat(20_000)}`); }
+    for (const part of ['they take 1 damage ', 'fails suffers the ', 'Damage dealt by ', 'fails is now Prone (', 'meat eyes ']) { readWeaponFacts(part.repeat(20_000)); readAmmoEffect(`deal no damage ${part.repeat(20_000)}`); }
     expect(performance.now() - from).toBeLessThan(500);
   });
 

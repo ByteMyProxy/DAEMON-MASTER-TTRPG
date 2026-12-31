@@ -2,7 +2,7 @@ import { BARTER_ERRORS, tradeText, type Given, type Good } from '../../../shared
 import { CHARGES_KEY, STASIS_BROKEN_KEY, STASIS_ERRORS, chargesLeft, isDeviceBroken, readStasisGear, type StasisGear, type StasisKind } from '../../../shared/combat/stasis.js';
 import { isBroken, listPrice, lotSize, saleName, SALE_ERRORS } from '../../../shared/rules/selling.js';
 import { TRANSACTION_TYPES, type TransactionType } from '../../../shared/types/ledger.js';
-import { readAmmoEffect, readSenseGuard } from '../../../shared/combat/ammoEffects.js';
+import { readAmmoEffect, readSenseGuard, type Resisted } from '../../../shared/combat/ammoEffects.js';
 import { readRof } from '../../../shared/combat/attackAction.js';
 import { rangeNamesOf } from '../../../shared/combat/rangeTable.js';
 import { MOUNT_ERRORS, isNaturalSide, sideText } from '../../../shared/data/cyberwareMounts.js';
@@ -13,7 +13,7 @@ import { attackGear, type AttackGear } from '../../../shared/data/attackGear.js'
 import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
 import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
 import {
-  CAME_WITH_KEY, COATED_KEY, CYBERWEAPON_ERRORS, IN_CYBERWARE_KEY, classWeapon, coatedWith, firesRound, fitsHolder, heldIn, isBasicAmmo, namedWeapon, type Cyberweapon, type CyberwareHolds,
+  CAME_WITH_KEY, COATED_KEY, COAT_ERRORS, CYBERWEAPON_ERRORS, IN_CYBERWARE_KEY, classWeapon, coatedWith, firesRound, fitsHolder, heldIn, isBasicAmmo, namedWeapon, vialPoison, type Cyberweapon, type CyberwareHolds,
 } from '../../../shared/data/cyberweapon.js';
 import { skillBonusViews, type SkillBonusView } from '../../../shared/data/skillBonus.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../../../shared/rules/improvement.js';
@@ -1367,10 +1367,74 @@ export class InventoryService {
     })();
   }
 
-  /** Hours pass: whatever was on the fangs is gone. Runs inside the caller's transaction. */
+  /** What a vial does to whoever it gets into (#552): the ammunition of the same poison prints the check and the dice (Core PDF p.345, p.355). */
+  poisonOf(vial: string): Resisted | undefined {
+    const poison = vialPoison(vial);
+    const row = poison === null ? undefined : this.gameDataService.getItemByKey(`ammunition:${poison} Ammunition`);
+    return row?.catalogCategory === 'ammunition' && row.item.source !== 'template' ? readAmmoEffect(row.item.effect, row.item.name).resist : undefined;
+  }
+
+  /** The name of a loose vial, by its live catalog row: the book lists them as gear and as exotic weapons. Null: it is something else. */
+  private vialName(characterId: string, row: InventoryItem): string | null {
+    if ((row.item_category !== 'gear' && row.item_category !== 'weapons') || row.quantity < 1 || this.holderOf(characterId, row)) return null;
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    return hit?.catalogCategory === row.item_category && vialPoison(hit.item.name) !== null ? InventoryService.weaponName(String(hit.item.name)) : null;
+  }
+
+  /** #600: the vials a blade can be coated with. */
+  vials(characterId: string): { item_id: string; name: string; quantity: number }[] {
+    return this.getInventory(characterId).flatMap((row) => {
+      const name = this.vialName(characterId, row);
+      return name === null || outOfHand(row.item_data).dropped || this.poisonOf(name) === undefined ? [] : [{ item_id: row.id, name, quantity: row.quantity }];
+    }).slice(0, MAX_WEAPON_STATUS_ROWS);
+  }
+
+  /** #600 (Core PDF p.356): any Light Melee Weapon, by its live catalog row; also an implant that is one, while it works (not one with vials of its own, #552). */
+  private isLightBlade(row: InventoryItem, implant: CyberwareState | undefined): boolean {
+    if (row.item_category === 'cyberware') {
+      const piece = implant?.working && !implant.medicalGrade ? implant.rules.cyberweapon : undefined;
+      return piece !== undefined && 'melee_class' in piece && piece.melee_class === 'light' && implant?.rules.holds?.what !== 'vial';
+    }
+    const hit = isWeapon(row) ? this.gameDataService.getItemByKey(row.item_key) : undefined;
+    return hit?.catalogCategory === 'weapons' && hit.item.melee_class === 'light' && vialPoison(hit.item.name) === null;
+  }
+
+  /**
+   * #600 (Core PDF p.356): a whole vial goes on an owned Light Melee Weapon, or (`vialId` null) what is on it has worn off. Every refusal comes before
+   * the first write; the Action is the caller's. Synchronous, one transaction.
+   */
+  coatWeapon(characterId: string, weaponId: string, vialId: string | null): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const weapon = this.ownRow(characterId, weaponId);
+      if (vialId === null) {
+        if (coatedWith(weapon.item_data) !== null) this.setItemData(characterId, weaponId, withoutKey(weapon.item_data, COATED_KEY));
+        return { items: this.getInventory(characterId) };
+      }
+      const implant = weapon.item_category === 'cyberware' ? this.cyberwareStates(characterId).find((s) => s.id === weaponId) : undefined;
+      if (!this.isLightBlade(weapon, implant)) throw new ValidationError(COAT_ERRORS.NOT_LIGHT);
+      this.assertNotTaken(characterId, weapon.item_data);
+      if (outOfHand(weapon.item_data).dropped) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
+      if (coatedWith(weapon.item_data) !== null) throw new ConflictError(COAT_ERRORS.COATED);
+      const vial = this.ownRow(characterId, vialId);
+      const name = this.vialName(characterId, vial);
+      if (name === null) throw new ValidationError(COAT_ERRORS.NO_VIAL);
+      this.assertNotTaken(characterId, vial.item_data);
+      if (outOfHand(vial.item_data).dropped) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
+      if (this.poisonOf(name) === undefined) throw new ConflictError(COAT_ERRORS.UNREADABLE);
+      const itemJson = JSON.stringify({ ...parseJsonObject(weapon.item_data), [COATED_KEY]: name });
+      assertItemDataCap(InventoryService.jammedItemJson({ item_data: itemJson })); // a Poor blade can still jam
+      this.splitStack(characterId, weapon, weapon.equipped);
+      this.setItemData(characterId, weaponId, itemJson);
+      const used = this.db.getDatabase().prepare('UPDATE character_inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity > 1').run(vial.id, characterId);
+      if (used.changes !== 1) this.deleteRow(characterId, vial.id);
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  /** Hours pass: whatever was on the fangs or a blade is gone. Runs inside the caller's transaction. */
   endCoats(characterId: string): void {
     for (const row of this.getInventory(characterId)) {
-      if (row.item_category === 'cyberware' && coatedWith(row.item_data) !== null) this.setItemData(characterId, row.id, withoutKey(row.item_data, COATED_KEY));
+      if (coatedWith(row.item_data) !== null) this.setItemData(characterId, row.id, withoutKey(row.item_data, COATED_KEY));
     }
   }
 
@@ -2508,7 +2572,7 @@ export class InventoryService {
       }
     } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
     const facts = held(this.weaponFacts(row), by);
-    return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: null, round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined, hurtHand: implant === undefined && needsHurtHand(facts, grip.arms, grip.body, hold.injuries) };
+    return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: coatedWith(row.item_data), round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined, hurtHand: implant === undefined && needsHurtHand(facts, grip.arms, grip.body, hold.injuries) };
   }
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
@@ -2929,7 +2993,7 @@ export class InventoryService {
       const grenade = row.item_category === 'ammunition';
       const facts = own ? this.cyberweaponFacts(implant!.rules.cyberweapon!) : grenade ? this.grenadeFacts() : this.weaponFacts(row);
       const where = [own ? null : implant?.name, implant?.side && sideText(implant.side)].filter(Boolean).join(', ');
-      const coat = own ? coatedWith(row.item_data) : null;
+      const coat = coatedWith(row.item_data);
       const round = own && implant!.rules.holds?.what === 'round' ? this.roundIn(characterId, row.id) ?? null : undefined;
       const out: InventoryWeaponStatus = {
         inventory_id: row.id,
@@ -2941,7 +3005,7 @@ export class InventoryService {
         ...(!usable ? outOfHand(row.item_data) : {}),
         ...(grenade ? { grenade: true as const, ...this.secondOf(row) } : {}),
         ...(implant ? { cyberweapon: true as const } : {}),
-        ...(coat !== null ? { coated_with: coat } : {}),
+        ...(coat !== null ? { coated_with: coat } : this.isLightBlade(row, implant) ? { coatable: true as const } : {}),
         ...(round ? { loaded: InventoryService.weaponName(round.item_name), ...this.secondOf(round) } : round === null ? { empty: true as const, loads: this.loadsFor(characterId, implant!.rules.holds!) } : {}),
       };
       if (!own && !grenade && facts.kind === 'ranged') Object.assign(out, magazine(row));

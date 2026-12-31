@@ -114,6 +114,7 @@ function turnSummary(
     // #526
     const named = (list: typeof view.combatants) => list.filter((c) => !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     const [prone, out, stuck] = [named(view.combatants.filter((c) => c.prone)), named(view.combatants.filter((c) => c.unconscious)), named(view.combatants.filter((c) => !c.can_move))];
+    const asleep = named(view.combatants.filter((c) => c.asleep));
     const dead = view.combatants.filter((c) => c.dead).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     // #773: who burns, and what it costs them each Turn
     const burning = view.combatants.filter((c) => c.burning !== null && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), hp_each_turn: c.burning }));
@@ -156,6 +157,7 @@ function turnSummary(
       ...(stasis.length > 0 ? { in_stasis: stasis } : {}),
       ...(prone.length > 0 ? { prone } : {}),
       ...(out.length > 0 ? { unconscious: out } : {}),
+      ...(asleep.length > 0 ? { asleep_until_hurt_or_touched: asleep } : {}), // #600
       ...(dead.length > 0 ? { dead } : {}), // #531
       ...(stuck.length > 0 ? { cannot_move: stuck } : {}),
       ...(view.blast ? { blast_to_place: { by: combatName(view.blast.attacker), weapon: combatName(view.blast.weapon) } } : {}), // #524

@@ -21,6 +21,9 @@ describe('readBlast', () => {
     const gas = { noDamage: true, resist: { dv: 13, skill: 'Grit', injuries: ['[EXAMPLE] Dull Eye'], eyes: true } };
     expect(read({ effect: gas })?.effect).toEqual(gas);
     expect(read({ effect: { burns: 21, noInjury: 1 } })?.effect).toEqual({});
+    const slumber = { noDamage: true, resist: { dv: 13, skill: 'Grit', sleep: { minutes: 2 }, meat: true } }; // #600
+    expect(read({ effect: slumber })?.effect).toEqual(slumber);
+    for (const minutes of [0, 61, 1.5, '1']) expect(read({ effect: { resist: { dv: 13, skill: 'Grit', sleep: { minutes } } } })).toBeNull();
     for (const injuries of [[], [7], 'x', Array(11).fill('x')]) expect(read({ effect: { resist: { dv: 13, skill: 'Grit', injuries } } })).toBeNull();
   });
 

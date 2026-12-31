@@ -174,7 +174,7 @@ export interface EnemyOptions {
 const WOUNDS = { full: 'unhurt', light: 'lightly wounded', serious: 'seriously wounded', mortal: 'mortally wounded' } as const;
 
 function noteOf(c: CombatantView): string {
-  const notes = [c.hp ? WOUNDS[woundState(c.hp.current, c.hp.max)] : '', c.prone ? 'prone' : '', c.stasis ? 'in a stasis device that takes the hits' : c.unconscious ? 'unconscious' : '', c.grapple ? (c.grapple.role === 'attacker' ? 'holds somebody' : 'is held') : '', ...drugEffects(c).map((e) => `drugged: ${e}`), c.burning !== null ? 'on fire' : '', c.hot_zone !== null ? 'in a radiation hot zone' : '', c.breath ? (c.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', c.electric ? 'being electrocuted' : '', c.must_take_cover ? 'must take cover' : '', c.defense_spot !== null ? 'a machine' : '', c.trauma_team ? 'of Trauma Team' : ''];
+  const notes = [c.hp ? WOUNDS[woundState(c.hp.current, c.hp.max)] : '', c.prone ? 'prone' : '', c.stasis ? 'in a stasis device that takes the hits' : c.asleep ? 'asleep' : c.unconscious ? 'unconscious' : '', c.grapple ? (c.grapple.role === 'attacker' ? 'holds somebody' : 'is held') : '', ...drugEffects(c).map((e) => `drugged: ${e}`), c.burning !== null ? 'on fire' : '', c.hot_zone !== null ? 'in a radiation hot zone' : '', c.breath ? (c.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', c.electric ? 'being electrocuted' : '', c.must_take_cover ? 'must take cover' : '', c.defense_spot !== null || c.machine ? 'a machine' : '', c.trauma_team ? 'of Trauma Team' : ''];
   return notes.filter((n) => n !== '').join(', ');
 }
 
