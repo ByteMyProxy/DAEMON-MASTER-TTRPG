@@ -557,6 +557,31 @@ The stock opponents of the Core Rulebook (PDF p.413-417), one row per stat block
 
 ---
 
+## Encounters (`encounters`, extracted, #637)
+
+The three street encounter tables of the Core Rulebook (PDF p.418-426), one row per entry. No rows ship. Not purchasable. Read through `getEncounters()`; whom a printed name means and who can be put into a fight is worked out at use time (`src/shared/combat/encounters.ts`: `encounterTarget`, `readyGroups`, `completeTables`).
+
+| Field | Notes |
+|-------|-------|
+| `name` | Unique, made by the app (`Daytime 61-100: <title>`); titles repeat |
+| `table` | `daytime` \| `evening` \| `midnight` |
+| `from`, `to` | The numbers of the percentile roll; `00` is 100 |
+| `title`, `text` | As printed; the whole entry stays in `text` |
+| `sides` | `2`: everybody in `groups` is there once for each of two sides. Never with `each_side` |
+| `groups[]` | `block` (as printed) or `reroll: true`; `name`, `changes` (the shapes of `BlockChange`, #635), `size` (`GroupSize`; absent: the entry does not say), `on` (only with the outcome that begins at this number) |
+| `follow_up` | 1d10: `outcomes[] { from, to, text }`, `each_side: true` when each side rolls and the roll says who it is |
+
+```json
+{ "name": "Evening 1-100: [EXAMPLE] Boat Race", "table": "evening", "from": 1, "to": 100, "title": "[EXAMPLE] Boat Race", "text": "[EXAMPLE] ...", "sides": 2, "groups": [{ "block": "Dock Rowdies", "name": "Rowers", "size": { "per_player": 0.5, "at_least": 2 } }] }
+```
+
+- **No LLM**: `parseEncounterTables` (`src/main/services/encounterTables.ts`). What an entry does not say clearly is left out of the fields and stays in `text`.
+- A number printed in two entries that follow each other belongs to the first one. Any other gap or overlap makes the category `suspicious` in the Core Rulebook.
+- **Precedence**: `table|from`, and the first source that has a table owns all of it, as for lifepath.
+- **Existing installs**: `UPGRADE_VERSION` 32 re-extracts this category for the Core Rulebook when its file has no `encounters` metadata entry (no LLM call).
+
+---
+
 ## Usage in Production
 
 ### Developer reference
@@ -574,7 +599,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table`, `special-moves`, `economy`, `hazards` and `npc-stat-blocks`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, `situational-modifiers`, `role-templates`, `net-architecture`, `item-repair`, `medical-services`, `range-table`, `special-moves`, `economy`, `hazards` and `npc-stat-blocks`, `encounters`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

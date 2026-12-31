@@ -27,6 +27,15 @@ describe('recordColumns', () => {
     expect(recordRow(null, cols)).toEqual(['—', '—', '—', '—', '—']);
   });
 
+  it('encounters: who it is, how many, and names nobody in the catalog has (#637)', () => {
+    const cols = recordColumns('encounters');
+    expect(cols.map((c) => c.header)).toEqual(['Entry', 'Who', 'Second roll']);
+    const row = { name: 'Evening 1-5: [EXAMPLE]', groups: [{ block: 'Rowdies', name: 'Porters', size: { per_player: 1, plus: 2 } }, { block: 'Moon Folk', size: { count: 6 } }, { block: 'Rowdies' }, { reroll: true, name: 'Whoever' }], follow_up: { each_side: true, outcomes: [{ from: 1, to: 5, text: 'x' }] } };
+    expect(recordRow(row, cols, (n) => n === 'Rowdies')).toEqual(['Evening 1-5: [EXAMPLE]', 'Porters (Rowdies): the Players +2, Moon Folk (not in the catalog): 6, Rowdies: the GM says how many, Whoever: roll again', '1d10 for each side']);
+    expect(recordRow({ name: 'x', groups: 'many' }, cols)).toEqual(['x', '—', '—']);
+    expect(recordRow({ name: 'x', sides: 2, groups: [{ block: 'Moon Folk', size: { count: 1 } }] }, cols)).toEqual(['x', 'Moon Folk: 1 (on both sides)', '—']);
+  });
+
   it('weapon-attachments: name, cost, slots, effect', () => {
     expect(recordColumns('weapon-attachments').map(c => c.header)).toEqual(['Name', 'Cost', 'Slots', 'Effect']);
     expect(recordColumns('weapon-attachments').map(c => c.field)).toEqual(['name', 'cost', 'slot_cost', 'effect']);

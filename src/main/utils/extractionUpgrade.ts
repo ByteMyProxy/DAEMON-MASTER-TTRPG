@@ -71,6 +71,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `hazards` (Core Rulebook only) when the metadata has no own entry for it (#537, UPGRADE_VERSION 29). No LLM call.
  * - `npc-stat-blocks` (Core Rulebook only) when the metadata has no own entry for it (#634, UPGRADE_VERSION 31), or when its pages
  *   could not be read and there are no rows. No LLM call.
+ * - `encounters` (Core Rulebook only) when the metadata has no own entry for it (#637, UPGRADE_VERSION 32). No LLM call.
  * - `skills` (Core Rulebook only) when fewer than half of its rows say what each Base level can do (#499, UPGRADE_VERSION
  *   16: descriptions came from the book's short list).
  * - `cyberware` (Core Rulebook only) when it has a Skill Chip row and neither a second one for (x2) Skills nor a text to
@@ -127,6 +128,7 @@ export function upgradeCategories(
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'range-table')) needs.add('range-table');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'special-moves')) needs.add('special-moves');
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'hazards')) needs.add('hazards');
+  if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'encounters')) needs.add('encounters');
   const blocks = own(m, 'npc-stat-blocks');
   if (sourceName === CORE_SLUG && (blocks === undefined
     || (isRecord(blocks) && own(blocks, 'suspicious_reason') === SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD))) needs.add('npc-stat-blocks');

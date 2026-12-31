@@ -8,7 +8,7 @@
 import { FIRE_MAX } from '../combat/ammoEffects.js';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS } from '../combat/specialMoves.js';
 import type { CatalogCategory, CatalogItemMap, EconomyKind, HazardKind } from '../types/gamedata.js';
-import { NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
+import { ENCOUNTER_TABLES, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, RANGE_MODES, SCULPT_TYPES, THERAPY_KINDS, LIFEPATH_SLUG_RE, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { DEFENSE_KINDS, isNetRating } from '../types/netrun.js';
 import { validShieldHp } from './shields.js';
@@ -725,6 +725,51 @@ function isNpcStatBlock(i: unknown): i is CatalogItemMap['npc-stat-blocks'] {
     && (i.role_ability_rank === undefined || (i.role !== undefined && intIn(i.role_ability_rank, 1, L.rank)));
 }
 
+/** #637: caps of an encounter row (invented). A size is one a fight can hold. */
+export const ENCOUNTER_LIMITS = { title: 100, text: 4000, groups: 12, changes: 20, item: 200, outcomes: 10, outcomeText: 2000, count: 30, plus: 10, base: 40, die: 10 } as const;
+/** The fields of each change besides `kind`; which block to use is the group's own `block`. */
+export const ENCOUNTER_CHANGES = { replace: ['item', 'with'], remove: ['item'], add: ['item'], skill: ['skill', 'base'], swap_skill: ['skill', 'with'], note: ['text'] } as const;
+const ownKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(v).every((k) => keys.includes(k));
+
+export function isEncounterSize(v: unknown): boolean {
+  const L = ENCOUNTER_LIMITS;
+  if (!isRec(v)) return false;
+  if (v.count !== undefined) return ownKeys(v, ['count']) && intIn(v.count, 1, L.count);
+  return ownKeys(v, ['per_player', 'plus', 'at_least']) && (v.per_player === 1 || v.per_player === 0.5)
+    && (v.plus === undefined || (intIn(v.plus, -L.plus, L.plus) && v.plus !== 0)) && (v.at_least === undefined || intIn(v.at_least, 1, L.count));
+}
+
+export function isEncounterChange(v: unknown): boolean {
+  if (!isRec(v) || typeof v.kind !== 'string' || !Object.hasOwn(ENCOUNTER_CHANGES, v.kind)) return false;
+  const fields: readonly string[] = ENCOUNTER_CHANGES[v.kind as keyof typeof ENCOUNTER_CHANGES];
+  return onlyKeys(v, ['kind', ...fields]) && fields.every((f) => (f === 'base' ? intIn(v.base, 0, ENCOUNTER_LIMITS.base) : keyStr(v[f], ENCOUNTER_LIMITS.item)));
+}
+
+function isEncounterRow(i: unknown): i is CatalogItemMap['encounters'] {
+  const L = ENCOUNTER_LIMITS;
+  if (!isRec(i) || !ownKeys(i, ['name', 'table', 'from', 'to', 'title', 'text', 'sides', 'groups', 'follow_up', 'source']) || (i.source !== undefined && typeof i.source !== 'string')) return false;
+  if (!keyStr(i.name, 200) || !ENCOUNTER_TABLES.some((t) => t === i.table) || !intIn(i.from, 1, 100) || !intIn(i.to, i.from as number, 100) || !keyStr(i.title, L.title) || !keyStr(i.text, L.text)) return false;
+  const starts = new Set<unknown>();
+  if (i.follow_up !== undefined) {
+    const f = i.follow_up;
+    if (!isRec(f) || !ownKeys(f, ['each_side', 'outcomes']) || (f.each_side !== undefined && f.each_side !== true) || !Array.isArray(f.outcomes) || f.outcomes.length === 0 || f.outcomes.length > L.outcomes) return false;
+    let last = 0;
+    for (const o of f.outcomes) {
+      if (!isRec(o) || !onlyKeys(o, ['from', 'to', 'text']) || !intIn(o.from, last + 1, L.die) || !intIn(o.to, o.from as number, L.die) || !keyStr(o.text, L.outcomeText)) return false;
+      starts.add(o.from);
+      last = o.to as number;
+    }
+    if (f.each_side === true && i.sides !== undefined) return false;
+  }
+  if (i.sides !== undefined && i.sides !== 2) return false;
+  return i.groups === undefined || (Array.isArray(i.groups) && i.groups.length > 0 && i.groups.length <= L.groups && i.groups.every((g) => {
+    if (!isRec(g) || (g.on !== undefined && !starts.has(g.on)) || (g.name !== undefined && !keyStr(g.name, L.title))) return false;
+    if (g.reroll !== undefined) return g.reroll === true && ownKeys(g, ['reroll', 'name', 'on']);
+    return ownKeys(g, ['block', 'name', 'changes', 'size', 'on']) && keyStr(g.block, L.title) && (g.size === undefined || isEncounterSize(g.size))
+      && (g.changes === undefined || (Array.isArray(g.changes) && g.changes.length > 0 && g.changes.length <= L.changes && g.changes.every(isEncounterChange)));
+  }));
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -748,4 +793,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   economy: isEconomyRow,
   hazards: isHazardRow,
   'npc-stat-blocks': isNpcStatBlock,
+  encounters: isEncounterRow,
 };

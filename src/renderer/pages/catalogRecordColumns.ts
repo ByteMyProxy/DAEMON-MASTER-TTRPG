@@ -2,10 +2,14 @@
  * Column definitions for SourcebookCatalogPage's generic record table (the #259 categories and lifepath).
  * Pure module (no React): cells are plain strings, rendered by the page as React text only.
  */
-import type { CatalogCategory, NpcStatBlockRow, RangeBand, SpecialMoveRow } from '@shared/types/gamedata';
+import { groupText } from '@shared/combat/encounters';
+import type { CatalogCategory, EncounterRow, NpcStatBlockRow, RangeBand, SpecialMoveRow } from '@shared/types/gamedata';
 import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves' | 'economy' | 'hazards' | 'npc-stat-blocks';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers' | 'role-templates' | 'net-architecture' | 'item-repair' | 'medical-services' | 'range-table' | 'special-moves' | 'economy' | 'hazards' | 'npc-stat-blocks' | 'encounters';
+
+/** Whether anybody of a printed name is in the catalog (#637). */
+export type KnownName = (printed: string) => boolean;
 
 export type RecordColumn = {
   header: string;
@@ -13,8 +17,10 @@ export type RecordColumn = {
   /** Visual style hint for the cell. */
   tone: 'name' | 'mono' | 'cost' | 'text';
   /** Optional derived cell text from the whole record (own-property object); used instead of `field` when set. */
-  text?: (rec: Record<string, unknown>) => string;
+  text?: (rec: Record<string, unknown>, known?: KnownName) => string;
 };
+
+const EMPTY = '—';
 
 const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<RecordCategory, readonly RecordColumn[]>([
   ['skills', [
@@ -110,6 +116,11 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'SP head / body', field: 'armor', tone: 'mono', text: rec => { const a = rec.armor as NpcStatBlockRow['armor']; return `${a.head} / ${a.body}`; } },
     { header: 'Weapons', field: 'weapons', tone: 'text', text: rec => (rec.weapons as NpcStatBlockRow['weapons']).map((w) => `${w.name} ${w.damage}`).join(', ') },
   ]],
+  ['encounters', [
+    { header: 'Entry', field: 'name', tone: 'name' },
+    { header: 'Who', field: 'groups', tone: 'text', text: (rec, known) => (Array.isArray(rec.groups) ? `${(rec.groups as NonNullable<EncounterRow['groups']>).map((g) => groupText(g, known)).join(', ')}${rec.sides === 2 ? ' (on both sides)' : ''}` : EMPTY) },
+    { header: 'Second roll', field: 'follow_up', tone: 'text', text: rec => { const f = rec.follow_up as EncounterRow['follow_up']; return f ? `1d10${f.each_side ? ' for each side' : ''}` : EMPTY; } },
+  ]],
   ['economy', [
     { header: 'Name', field: 'name', tone: 'name' },
     { header: 'Kind', field: 'kind', tone: 'text' },
@@ -127,8 +138,6 @@ export function recordColumns(category: RecordCategory): readonly RecordColumn[]
   return COLUMNS.get(category) ?? [];
 }
 
-const EMPTY = '—';
-
 /** Display text of one cell value: primitives as text, arrays of primitives joined, anything else a dash. */
 export function cellText(value: unknown): string {
   if (typeof value === 'string') return value.length > 0 ? value : EMPTY;
@@ -142,10 +151,10 @@ export function cellText(value: unknown): string {
 }
 
 /** Cell texts of one item for the given columns; own properties only, non-objects give dashes. */
-export function recordRow(item: unknown, columns: readonly RecordColumn[]): string[] {
+export function recordRow(item: unknown, columns: readonly RecordColumn[], known?: KnownName): string[] {
   const rec = item !== null && typeof item === 'object' && !Array.isArray(item) ? (item as Record<string, unknown>) : null;
   return columns.map(col => {
-    if (col.text) return rec ? col.text(rec) : EMPTY;
+    if (col.text) return rec ? col.text(rec, known) : EMPTY;
     return cellText(rec && Object.hasOwn(rec, col.field) ? rec[col.field] : undefined);
   });
 }

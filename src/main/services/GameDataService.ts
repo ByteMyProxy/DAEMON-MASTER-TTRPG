@@ -2,8 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
-import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
-import type { CatalogCategory, EconomyRow, HazardRow, NpcStatBlockRow, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, WHOLE_TABLE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
+import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, NpcStatBlockRow, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
 import { requireSockets, splitChipTiers } from '../../shared/data/chipRows.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
@@ -79,6 +79,12 @@ const PURCHASABLE_CATEGORIES = new Set<CatalogCategory>([
 // Shared with the renderer-side loader (src/shared/data/catalogGuards.ts) so both agree.
 // Enum allowlists, length caps, validCost and Number.isFinite checks apply (A08, S1, F1).
 const EXPANSION_VALIDATORS = CATALOG_VALIDATORS;
+
+/** The table a row belongs to, as a key of `tableOwner`; two categories can have tables of the same name. */
+function ownedTable(category: CatalogCategory, item: unknown): string | undefined {
+  const table = (item as Record<string, unknown>).table;
+  return WHOLE_TABLE_CATEGORIES.has(category) && typeof table === 'string' ? `${category}|${table}` : undefined;
+}
 
 export class GameDataService {
   private cache: GameDataCache | null = null;
@@ -300,10 +306,10 @@ export class GameDataService {
   /**
    * Keep the first item per precedenceKey in each PRECEDENCE_CATEGORIES category; drop later duplicates.
    * Logs dropped counts per category and source only (never item text). Items without a key are kept.
-   * Returns the lifepath table owners, so the overlay applies the same rule, and the winner of each precedenceKey (#374).
+   * Returns the table owners (`ownedTable`), so the overlay applies the same rule, and the winner of each precedenceKey (#374).
    */
   private dedupByPrecedence(data: GameDataCache): { tableOwner: Map<string, unknown>; winners: Map<CatalogCategory, Map<string, PrecedenceWinner>> } {
-    // Lifepath (#260 A7): the first source holding a table owns the whole table, so a supplement can never fill a
+    // Lifepath (#260 A7) and encounters (#637): the first source holding a table owns the whole table, so a supplement can never fill a
     // gap in (or extend) a core table with its own rows.
     const tableOwner = new Map<string, unknown>();
     const winners = new Map<CatalogCategory, Map<string, PrecedenceWinner>>();
@@ -314,15 +320,14 @@ export class GameDataService {
       data[key] = data[key].filter(item => {
         const k = precedenceKey(key, item);
         if (k === undefined) return true;
-        if (key === 'lifepath') {
-          const { table, source } = item as Record<string, unknown>;
-          if (typeof table === 'string') {
-            if (!tableOwner.has(table)) tableOwner.set(table, source);
-            else if (tableOwner.get(table) !== source) {
-              const label = typeof source === 'string' ? source : 'base catalog';
-              dropped.set(label, (dropped.get(label) ?? 0) + 1);
-              return false;
-            }
+        const table = ownedTable(key, item);
+        if (table !== undefined) {
+          const { source } = item as Record<string, unknown>;
+          if (!tableOwner.has(table)) tableOwner.set(table, source);
+          else if (tableOwner.get(table) !== source) {
+            const label = typeof source === 'string' ? source : 'base catalog';
+            dropped.set(label, (dropped.get(label) ?? 0) + 1);
+            return false;
           }
         }
         if (!seen.has(k)) {
@@ -347,9 +352,9 @@ export class GameDataService {
    * core-file program row (S1b), even one the guard dropped.
    */
   private breaksPrecedence(category: CatalogCategory, candidate: Record<string, unknown>, slug: string, scope: Pick<OverlayScope, 'tableOwner' | 'coreRawProgramKeys'>): boolean {
-    if (category === 'lifepath') {
-      const table = candidate.table;
-      return typeof table === 'string' && scope.tableOwner.has(table) && scope.tableOwner.get(table) !== slug;
+    if (WHOLE_TABLE_CATEGORIES.has(category)) {
+      const table = ownedTable(category, candidate);
+      return table !== undefined && scope.tableOwner.has(table) && scope.tableOwner.get(table) !== slug;
     }
     return category === 'programs' && slug !== CORE_SLUG && typeof candidate.name === 'string'
       && scope.coreRawProgramKeys.has(programNameKey(candidate.name));
@@ -369,9 +374,9 @@ export class GameDataService {
     // Untagged (base catalog) rows load before every expansion file.
     const earlier = (owner: unknown) =>
       (typeof owner === 'string' ? snap.sourceOrder.get(owner) ?? Number.POSITIVE_INFINITY : -1) < slugOrder;
-    if (category === 'lifepath') {
-      const table = row.table;
-      if (typeof table === 'string' && snap.tableOwner.has(table)) {
+    if (WHOLE_TABLE_CATEGORIES.has(category)) {
+      const table = ownedTable(category, row);
+      if (table !== undefined && snap.tableOwner.has(table)) {
         const owner = snap.tableOwner.get(table);
         const coreOverBase = slug === CORE_SLUG && typeof owner !== 'string';
         if (owner !== slug && !coreOverBase && earlier(owner)) return true;
@@ -544,8 +549,9 @@ export class GameDataService {
         items.push(upsertItem);
       }
       // A table this upsert starts is now owned by its slug, as it would be had the row been in the file.
-      if (category === 'lifepath' && typeof upsertItem.table === 'string' && !scope.tableOwner.has(upsertItem.table)) {
-        scope.tableOwner.set(upsertItem.table, c.sourcebook_slug);
+      const started = ownedTable(category, upsertItem);
+      if (started !== undefined && !scope.tableOwner.has(started)) {
+        scope.tableOwner.set(started, c.sourcebook_slug);
       }
       store.markApplied(c.id);
     }
@@ -732,6 +738,11 @@ export class GameDataService {
   /** #537: what fire, vacuum, electricity, radiation and the like do (Core Rulebook PDF p.181-182); [] until it is imported. */
   getHazards(): HazardRow[] {
     return (this.getAll().hazards as HazardRow[]).filter(r => r.source !== 'template');
+  }
+
+  /** The street encounter tables (#637), each of them from one book. */
+  getEncounters(): EncounterRow[] {
+    return (this.getAll().encounters as EncounterRow[]).filter(r => r.source !== 'template');
   }
 
   /** #527: the Martial Arts Special Moves (Core PDF p.179-181). */

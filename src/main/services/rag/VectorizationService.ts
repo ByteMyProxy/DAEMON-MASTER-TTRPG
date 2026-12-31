@@ -4,7 +4,8 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
 import { NET_RATINGS } from '../../../shared/types/netrun.js';
-import { CATALOG_CATEGORIES, ECONOMY_KINDS, MEDICAL_SERVICE_KINDS, type CatalogCategory, type EconomyRow, type HazardRow, type NpcStatBlockRow, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
+import { groupText, rangeText } from '../../../shared/combat/encounters.js';
+import { CATALOG_CATEGORIES, ECONOMY_KINDS, ENCOUNTER_TABLES, MEDICAL_SERVICE_KINDS, type CatalogCategory, type EconomyRow, type EncounterRow, type HazardRow, type NpcStatBlockRow, type MedicalServiceKind, type ItemRepairRow, type MedicalServiceRow, type NetArchitectureRow, RANGE_MODES, type RangeTableRow, SpecialMoveRow, type RoleTemplate, meaningNameKey } from '../../../shared/types/gamedata.js';
 import { isDefenseRow } from '../../../shared/netrunning/defenseStats.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -15,7 +16,7 @@ import { LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES } from '../recovery/caps.js';
 import { classifyItem, planClassifyBatches, type ClassifyPlan } from './classifyBatches.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
 import { CHARACTER_STATS } from '../../../shared/data/catalogGuards.js';
-import { stripInvisible } from '../../../shared/utils/displayText.js';
+import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 
 /** #476 security review: every line separator in a descriptor word becomes a space before stripInvisible (which would
  * delete it and join two words); escape-only regex, linear. */
@@ -45,6 +46,8 @@ export const SOURCE_NAME_REGEX = /^[a-z0-9-]{1,45}$/;
  * context; a header (label <= 120) plus one maximal row (result + detail <= 1000) always fits in one part.
  */
 export const LIFEPATH_CHUNK_MAX_CHARS = 1300;
+/** #637: the longest line of an encounter table in its chunk. */
+const ENCOUNTER_LINE_MAX_CHARS = 300;
 export { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES };
 
 const ALLOWED_CONTENT_TYPES = new Set(['rule', 'table', 'example', 'lore', 'mechanic', 'other', 'index']);
@@ -1209,6 +1212,23 @@ export class VectorizationService {
           r.programs ? `Programs: ${r.programs.join(', ')}` : '', r.gear ? `Gear: ${r.gear}` : '',
         ].filter(Boolean).join('\n');
         cats.push({ name: 'npc-stat-blocks', items: (real('npc-stat-blocks') as unknown as NpcStatBlockRow[]).map((r) => ({ id: `gamedata:npc-stat-blocks:${meaningNameKey(r.name)}`, text: text(r), name: r.name })) });
+      }
+
+      // encounters (#637): one chunk per table, cut between rows; names as printed, since the stat blocks can change without this category
+      if (want('encounters')) {
+        const rows = real('encounters') as unknown as EncounterRow[];
+        cats.push({ name: 'encounters', items: ENCOUNTER_TABLES.flatMap((table) => {
+          const header = `Street encounters, ${table} (roll 1d100)`;
+          const parts: string[][] = [[]];
+          let len = header.length;
+          for (const r of rows.filter((x) => x.table === table)) {
+            const line = capCodePoints(stripInvisible([`${rangeText(r)}: ${r.title}${r.sides ? ' (two sides)' : ''}${r.groups ? `: ${r.groups.map((g) => groupText(g)).join('; ')}` : ''}`, r.follow_up ? 'then a 1d10' : ''].filter(Boolean).join('; ')), ENCOUNTER_LINE_MAX_CHARS);
+            if (parts.at(-1)!.length > 0 && len + 1 + line.length > LIFEPATH_CHUNK_MAX_CHARS) { parts.push([]); len = header.length; }
+            parts.at(-1)!.push(line);
+            len += 1 + line.length;
+          }
+          return parts.filter((lines) => lines.length > 0).map((lines, n) => ({ id: `gamedata:encounters:${table}${parts.length > 1 ? `:${n}` : ''}`, text: [header, ...lines].join('\n'), name: header }));
+        }) });
       }
 
       return cats;

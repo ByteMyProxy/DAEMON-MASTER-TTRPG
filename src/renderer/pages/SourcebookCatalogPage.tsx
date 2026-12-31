@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { useCatalogStore } from '@/state/catalogStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useWindowContext } from '@/components/layout/WindowFrame';
 import { ChevronDown, ChevronRight, AlertTriangle, ArrowLeft } from 'lucide-react';
@@ -13,10 +14,12 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { apiClient } from '@/lib/api';
+import { encounterTarget } from '@shared/combat/encounters';
+import { getMedicalServices, getNetArchitecture, getNpcStatBlocks } from '@shared/data/GameDataLoader';
 import { CATALOG_CATEGORIES, type CatalogCategory } from '@shared/types/gamedata';
 import type { ExtractionMetadata } from '@shared/types/rag';
 import { categoryLabel } from '@/components/sourcebooks/extractionCategories';
-import { isRecordCategory, recordColumns, recordRow, type RecordCategory } from './catalogRecordColumns';
+import { isRecordCategory, recordColumns, recordRow, type KnownName, type RecordCategory } from './catalogRecordColumns';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -299,6 +302,12 @@ const TONE_CLASS: Record<'name' | 'mono' | 'cost' | 'text', string> = {
 
 /** Generic table for the record categories (skills, critical injuries, ammunition, weapon attachments). */
 function RecordTable({ cat, items }: { cat: RecordCategory; items: unknown[] }) {
+  const snapshotVersion = useCatalogStore((s) => s.snapshotVersion);
+  // #637: the printed names of an encounter against the catalog of now; without one nothing is said about them
+  const known = useMemo((): KnownName | undefined => {
+    const c = { blocks: getNpcStatBlocks(), medical: getMedicalServices(), defenses: getNetArchitecture() };
+    return c.blocks.length > 0 ? (name) => encounterTarget(name, c) !== null : undefined;
+  }, [snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps -- the loader's snapshot is the one this version names
   if (items.length === 0) {
     return <p className="text-text-muted text-xs py-4 text-center">No {categoryLabel(cat).toLowerCase()} extracted.</p>;
   }
@@ -316,7 +325,7 @@ function RecordTable({ cat, items }: { cat: RecordCategory; items: unknown[] }) 
         <tbody>
           {items.map((item, i) => (
             <tr key={i} className="border-b border-border/50 hover:bg-surface-bright/50 transition-colors align-top">
-              {recordRow(item, columns).map((text, c) => (
+              {recordRow(item, columns, known).map((text, c) => (
                 <td key={columns[c].field} className={`py-1.5 px-2 ${TONE_CLASS[columns[c].tone]}`}>{text}</td>
               ))}
             </tr>

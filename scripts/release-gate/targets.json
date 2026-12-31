@@ -22,6 +22,7 @@
     "special-moves": 6,
     "economy": 85,
     "hazards": 15,
-    "npc-stat-blocks": 10
+    "npc-stat-blocks": 10,
+    "encounters": 55
   }
 }

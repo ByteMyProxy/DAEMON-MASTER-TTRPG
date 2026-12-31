@@ -16,7 +16,7 @@ import { DatabaseService } from '../database/sqlite.js';
 // Hand-written (not imported) so a reorder of the code list is caught here.
 const CATS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters',
 ];
 
 type Meta = Record<string, string>;
@@ -47,6 +47,7 @@ const oneEach = (): Snapshot => ({
   'special-moves': [{ name: 'Counter Throw', move: 'counter_throw', form: 'Judo', dv: 7 }],
   economy: [{ name: '[EXAMPLE] Canteen', kind: 'lifestyle', description: 'Synthetic', cost: 210 }],
   hazards: [{ name: '[EXAMPLE] blaze', kind: 'fire', intensity: 'mild', damage: 3 }],
+  encounters: [{ name: '[EXAMPLE] Daytime 1-100', table: 'daytime', from: 1, to: 100, title: '[EXAMPLE] Gulls', text: '[EXAMPLE] Loud.' }],
   'npc-stat-blocks': [{ name: '[EXAMPLE] Dock Rowdy', tier: 'mook', stats: { INT: 3, REF: 5, DEX: 5, TECH: 2, COOL: 3, WILL: 3, MOVE: 4, BODY: 5, EMP: 3 }, skill_bases: [{ name: 'Brawling', base: 9 }], hp: 21, armor: [], weapons: [] }],
 });
 
@@ -260,6 +261,22 @@ describe('VectorizationService.syncGameData (#253)', () => {
       lines.push(...rest);
     }
     expect(lines).toEqual(rows.map(r => `${r.roll_min}: ${r.result}`));
+  });
+
+  it('encounters: a chunk per table with ranges, titles and who it is as printed, no prose, cut between rows', async () => {
+    const row = (table: string, from: number, more: object = {}) => ({ name: `${table} ${from}`, table, from, to: from, title: `[EXAMPLE] T${from}`, text: 'PROSE', ...more });
+    const long = Array.from({ length: 12 }, () => ({ block: 'B'.repeat(100) }));
+    snapshot = { ...empty(), encounters: [
+      row('daytime', 1, { to: 60, groups: [{ block: 'Rowdies', name: 'Porters', size: { per_player: 0.5, plus: -1, at_least: 2 } }, { block: 'Rust Captain' }, { reroll: true }], follow_up: { outcomes: [{ from: 1, to: 5, text: 'PROSE' }] } }),
+      row('daytime', 100), ...Array.from({ length: 9 }, (_x, i) => row('midnight', i + 1, { groups: long })),
+    ] };
+    await svc.syncGameData('encounters');
+    const [, docs, , ids] = chroma.upsertDocuments.mock.calls[0] as [string, string[], Meta[], string[]];
+    expect(docs[0]).toBe('Street encounters, daytime (roll 1d100)\n1-60: [EXAMPLE] T1: Porters (Rowdies): half the Players -1, at least 2; Rust Captain: the GM says how many; roll again; then a 1d10\n100: [EXAMPLE] T100');
+    expect(ids.slice(0, 2)).toEqual(['gamedata:encounters:daytime', 'gamedata:encounters:midnight:0']);
+    expect(docs.length).toBeGreaterThan(2);
+    for (const d of docs) expect(d.length).toBeLessThanOrEqual(LIFEPATH_CHUNK_MAX_CHARS);
+    expect(docs.join()).not.toContain('PROSE');
   });
 
   it('a lifepath sync whose indexing fails is reported failed, never synced', async () => {
