@@ -378,11 +378,11 @@ describe('ammunition and weapon attachments (#474)', () => {
   it('POST /checkout with ammoType -> 201 with type and rounds stored', async () => {
     const res = await request(app)
       .post(`/api/inventory/${charId}/checkout`)
-      .send({ items: [{ itemKey: AMMO_KEY, quantity: 2, ammoType: 'bullet' }], source: 'street' });
+      .send({ items: [{ itemKey: AMMO_KEY, quantity: 2, ammoType: 'rifle' }], source: 'street' });
     expect(res.status).toBe(201);
     const row = res.body.items[0] as { quantity: number; item_data: string };
     expect(row.quantity).toBe(2);
-    expect(JSON.parse(row.item_data)).toMatchObject({ ammo_type: 'bullet', rounds_per_unit: 10 });
+    expect(JSON.parse(row.item_data)).toMatchObject({ ammo_type: 'rifle', rounds_per_unit: 10 });
   });
 
   it('POST /checkout with an ammoType outside the enum -> 400', async () => {

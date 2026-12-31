@@ -7,6 +7,7 @@
  * weapon and holds nothing (#252). The inventory row of the held item says where it is (`item_data.in_cyberware`, the row id
  * of the implant); one row is one copy.
  */
+import { ammoFamily, isAmmoType, sameAmmo } from './ammoUnit.js';
 import { AMMO_TYPES } from './catalogGuards.js';
 import type { AmmoType } from './ammoUnit.js';
 import type { MeleeClass } from '../netrunning/defenseStats.js';
@@ -97,7 +98,12 @@ export function namedWeapon(weapons: readonly Weapon[], name: string): Weapon | 
  */
 export function loadsOf(weapon: Pick<Weapon, 'description' | 'ammo_type'> | undefined): { type: AmmoType; nonBasic: boolean } | null {
   const said = FIRES_RE.exec((weapon?.description ?? '').slice(0, TEXT_MAX));
-  if (said) return { type: said[2].toLowerCase() as AmmoType, nonBasic: said[1] !== undefined };
+  if (said) {
+    const type = said[2].toLowerCase() as AmmoType;
+    // #597: a text that only says "bullets" does not take away the calibre the row has
+    const own = weapon?.ammo_type && ammoFamily(weapon.ammo_type) === type ? weapon.ammo_type : type;
+    return { type: own, nonBasic: said[1] !== undefined };
+  }
   return weapon?.ammo_type ? { type: weapon.ammo_type, nonBasic: false } : null;
 }
 
@@ -107,7 +113,7 @@ export const isBasicAmmo = (name: unknown): boolean => /^Basic\b/i.test(String(n
 export function firesRound(loads: { type: AmmoType; also?: AmmoType; nonBasic: boolean }, item: Record<string, unknown>, itemData: unknown): boolean {
   const types = ownValue(item, 'compatible_ammo_types');
   const type = ownValue(asObject(itemData), 'ammo_type');
-  return type !== undefined && (type === loads.type || type === loads.also) && Array.isArray(types) && types.includes(type)
+  return isAmmoType(type) && (sameAmmo(type, loads.type) || type === loads.also) && Array.isArray(types) && types.includes(ammoFamily(type))
     && !(loads.nonBasic && isBasicAmmo(ownValue(item, 'name')));
 }
 

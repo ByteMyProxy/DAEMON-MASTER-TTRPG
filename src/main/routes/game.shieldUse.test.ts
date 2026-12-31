@@ -17,7 +17,7 @@ import type { AreaAttackRequest, AreaTarget, AttackRequest } from '../services/c
 import type { AreaAttackResult, CombatResult, CombatStatus, EncounterView } from '../../shared/types/combat.js';
 
 const gun = (name: string, more: object = {}) => ({
-  name, type: 'ranged', damage: '2d6', rof: 2, magazine: 25, cost: 50, skill: 'Shoulder Arms', hands: 1, ammo_type: 'bullet', availability: 'costly', description: '[EXAMPLE] invented.', ...more,
+  name, type: 'ranged', damage: '2d6', rof: 2, magazine: 25, cost: 50, skill: 'Shoulder Arms', hands: 1, ammo_type: 'rifle', availability: 'costly', description: '[EXAMPLE] invented.', ...more,
 });
 const ammo = (name: string, effect: string, kinds: string[]) => ({ name: `${name} Ammunition`, cost: 20, availability: 'premium', compatible_ammo_types: kinds, cost_unit: kinds[0] === 'grenade' ? 'per_unit' : 'per_10_units', effect });
 const cyber = (name: string, more: object) => ({ name, type: 'cyberlimbs', humanity_loss: '0', cost: 10, install: 'clinic', description: '[EXAMPLE] Invented.', ...more });
@@ -61,7 +61,7 @@ async function scene({ arm = false } = {}) {
   inventoryService.adjustBalance(c, 5000, 'test funds');
   const buy = (itemKey: string, more: object = {}) => inventoryService.checkout(c, [{ itemKey, quantity: 1, ...more }] as never, 'street').items[0].id;
   const equip = (item: string, equipped = true) => request(app).patch(`/api/inventory/${c}/items/${item}`).send({ equipped });
-  const armed = (name: string, kind = 'Basic', ammoType = 'bullet') => {
+  const armed = (name: string, kind = 'Basic', ammoType = 'rifle') => {
     const row = buy(`weapons:${name.toLowerCase()}`);
     inventoryService.setEquipped(c, row, true);
     if (kind) { const lot = buy(`ammunition:${kind.toLowerCase()} ammunition`, { ammoType, quantity: ammoType === 'grenade' ? 3 : 2 }); inventoryService.reloadWeapon(c, row, lot); }
@@ -107,7 +107,7 @@ describe('in the way of one attack', () => {
     const s = await scene();
     const rifle = s.armed('Plain Rifle');
     const first = await s.hit(rifle, [5, 6, 2]);
-    expect(first).toMatchObject({ attack: { hit: true }, defense: { mode: 'dv' }, shield: { name: 'Shield', hp_before: 10, hp_after: 2, absorbed: 8, destroyed: false }, hp_after: 50, ammo: { name: 'Basic Ammunition' } });
+    expect(first).toMatchObject({ attack: { hit: true }, defense: { mode: 'dv' }, shield: { name: 'Shield', hp_before: 10, hp_after: 2, absorbed: 8, destroyed: false }, hp_after: 50, ammo: { name: 'Basic Ammunition (rifle)' } });
     expect(first).not.toHaveProperty('damage');
     expect(first).not.toHaveProperty('critical_injuries');
     expect(await s.hit(rifle, [5, 6, 6])).toMatchObject({ shield: { hp_after: 0, absorbed: 2, excess_lost: 10, destroyed: true }, hp_after: 50 });

@@ -17,6 +17,7 @@ import {
   blockingErrors,
 } from './compliance';
 import { useCatalogStore } from '@/state/catalogStore';
+import { ammoTypeText } from '@shared/data/ammoUnit';
 import { creationQty } from '@shared/data/creationPurchases';
 import { patronText } from '@shared/data/patron';
 import { STAT_NAMES } from './wizardState';
@@ -71,7 +72,7 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
   const gear = (state.character.gear ?? []).map((g) => {
     if (typeof g === 'string') return g;
     const quantity = creationQty(g);
-    const name = g.ammo_type ? `${g.name} (${g.ammo_type})` : g.name;
+    const name = g.ammo_type ? `${g.name} (${ammoTypeText(g.ammo_type)})` : g.name;
     return quantity > 1 ? `${name} x${quantity}` : name;
   });
 

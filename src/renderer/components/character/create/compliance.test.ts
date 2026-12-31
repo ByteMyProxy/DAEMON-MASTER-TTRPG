@@ -646,7 +646,7 @@ describe('buildCharacter -> CharacterManager.create', () => {
     let s = makeState({ character: { ...NEW_CHARACTER, name: '[EXAMPLE] Rook', role: 'Solo' } });
     const add = (item: Parameters<typeof wizardReducer>[1] & { type: 'ADD_GEAR' }) => { s = wizardReducer(s, item); };
     // Client costs are 0: only the catalog prices count.
-    for (let i = 0; i < 3; i++) add({ type: 'ADD_GEAR', item: { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 1 } });
+    for (let i = 0; i < 3; i++) add({ type: 'ADD_GEAR', item: { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'rifle', quantity: 1 } });
     add({ type: 'ADD_GEAR', item: { name: SYN_AMMO_MIXED.name, cost: 0, category: 'Ammunition', ammo_type: 'grenade', quantity: 1 } });
     s = wizardReducer(s, { type: 'SET_GEAR_QUANTITY', index: 1, quantity: 2 });
     add({ type: 'ADD_GEAR', item: { name: SYN_ATTACHMENT.name, cost: 0, category: 'Weapon Attachment', quantity: 1 } });
@@ -664,7 +664,7 @@ describe('buildCharacter -> CharacterManager.create', () => {
     expect(byKey(`ammunition:${SYN_AMMO.name}`)).toMatchObject({ quantity: 3, purchase_price: 10 });
     expect(byKey(`ammunition:${SYN_AMMO_MIXED.name}`)).toMatchObject({ quantity: 2, purchase_price: 50 });
     expect(byKey(`weapon-attachments:${SYN_ATTACHMENT.name}`)).toMatchObject({ quantity: 1, purchase_price: 100 });
-    expect(JSON.parse(byKey(`ammunition:${SYN_AMMO.name}`).item_data!)).toMatchObject({ ammo_type: 'bullet', rounds_per_unit: 10 });
+    expect(JSON.parse(byKey(`ammunition:${SYN_AMMO.name}`).item_data!)).toMatchObject({ ammo_type: 'rifle', rounds_per_unit: 10 });
   });
 });
 

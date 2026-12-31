@@ -10,12 +10,13 @@ import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { FOUNDATION_SLOTS } from '@shared/utils/cyberware';
 import { readCyberware, foundationSlotSummary, fitsFoundation, type CyberwareLookup } from '@shared/data/cyberwareInstall';
+import { ammoTypeText } from '@shared/data/ammoUnit';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { armorSections } from './armorSections';
 import { initialFoundationStep } from './initialFoundation';
 import { TradeContext, useCannotBuy } from './marketAccess';
 import { canAddPair } from './pairedAdd';
-import { PURCHASEABLE_CATEGORIES, buildCatalogEntries, ownedCopies, ownedLimit, snapshotCategories, type CatalogEntry } from './marketCatalog';
+import { PURCHASEABLE_CATEGORIES, ammoWeapons, buildCatalogEntries, fitsWeapon, ownedCopies, ownedLimit, snapshotCategories, type CatalogEntry } from './marketCatalog';
 import { useCatalogStore } from '@/state/catalogStore';
 import { catalogAvailability } from '@/components/catalog/catalogAvailability';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
@@ -194,7 +195,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   else if (statLabel === 'SP' && entry.sp !== undefined) statValue = String(entry.sp);
   else if (statLabel === 'HP' && entry.hp !== undefined) statValue = String(entry.hp);
   else if (statLabel === 'HL' && entry.humanity_loss) statValue = entry.humanity_loss;
-  else if (statLabel === 'Type' && entry.ammoType) statValue = entry.ammoType;
+  else if (statLabel === 'Type' && entry.ammoType) statValue = ammoTypeText(entry.ammoType);
   else if (statLabel === 'Slots' && entry.slot_cost !== undefined) statValue = String(entry.slot_cost);
 
   return (
@@ -324,6 +325,9 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   );
 }
 
+/** The choice of the ammunition filter that is no weapon's name. */
+const EVERY_WEAPON = ' every';
+
 /* ── Main component ─────────────────────────────────────────────────────────── */
 
 export function CatalogBrowser({ characterId, initialCategory, initialSearch, initialFoundation, only }: CatalogBrowserProps) {
@@ -341,6 +345,7 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
   const [installFilter, setInstallFilter] = useState<'all' | 'mall' | 'clinic' | 'hospital'>('all');
   const [selectedBorgware, setSelectedBorgware] = useState(false);
   const [expandedItemKey, setExpandedItemKey] = useState<string | null>(null);
+  const [ammoFor, setAmmoFor] = useState(EVERY_WEAPON); // #597
 
   const { balance, items: inventoryItems } = useInventoryStore();
   const cartTotal = useCartStore((s) => s.total);
@@ -405,17 +410,23 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
     return counts;
   }, [catalog]);
 
+  // #597: the owned weapons to buy ammunition for; a choice counts only while that weapon is owned
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshotVersion is the snapshot's identity
+  const weapons = useMemo(() => ammoWeapons(inventoryItems, lookup), [inventoryItems, lookup, snapshotVersion]);
+  const loading = selectedCategory === 'ammunition' ? weapons.find((w) => w.name === ammoFor) : undefined;
+
   // Filtered items for right panel (non-foundation mode)
   const filtered = useMemo(() => {
     return catalog.filter((e) => {
       if (selectedCategory !== 'all' && e.category !== selectedCategory) return false;
+      if (loading && !fitsWeapon(e, loading.feed)) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
         return e.name.toLowerCase().includes(q) || e.category.includes(q);
       }
       return true;
     });
-  }, [catalog, selectedCategory, search]);
+  }, [catalog, selectedCategory, search, loading]);
 
   // Foundation detail panel items (Phase 4)
   const foundationItems = useMemo(() => {
@@ -667,6 +678,20 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
         ) : (
           /* Standard right panel — all items for selected category */
           <div>
+            {selectedCategory === 'ammunition' && weapons.length > 0 && (
+              <div className="flex items-center gap-1.5 mb-2">
+                <span id="ammo-for" className="text-[11px] text-text-muted">Fits:</span>
+                <Select value={loading?.name ?? EVERY_WEAPON} onValueChange={setAmmoFor}>
+                  <SelectTrigger aria-labelledby="ammo-for" className="h-7 w-56 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={EVERY_WEAPON}>Every weapon</SelectItem>
+                    {weapons.map((w) => <SelectItem key={w.name} value={w.name}>{w.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <p className="text-xs text-text-muted mb-1">
               {filtered.length} item{filtered.length !== 1 ? 's' : ''}
             </p>

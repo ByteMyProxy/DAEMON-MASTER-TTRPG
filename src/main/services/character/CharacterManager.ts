@@ -7,6 +7,7 @@ import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, Cybe
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { AMMO_ERRORS } from '../../../shared/data/ammoUnit.js';
 import { creationProblems } from '../../../shared/data/creationRules.js';
 import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
 import { carriedDamage, derivedVitals, shiftHp, type Vitals } from '../../../shared/rules/derived.js';
@@ -97,6 +98,10 @@ export class CharacterManager {
     if (seedMoney === 'catalog'
       && creationProblems(input.data, this.inventoryService.skillCostMultiplier(), this.inventoryService.guidedTemplates()).length > 0) {
       throw new ValidationError(CREATION_ERRORS.RULES);
+    }
+    // #597: new ammunition has a calibre; a stored plain bullet still saves (PUT) and exports
+    if (seedMoney === 'catalog' && input.data.gear?.some((g) => typeof g === 'object' && g.ammo_type === 'bullet')) {
+      throw new ValidationError(AMMO_ERRORS.TYPE);
     }
 
     // #487: only the sheet route records a maximum-HP override.

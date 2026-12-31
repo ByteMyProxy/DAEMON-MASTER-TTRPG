@@ -4,7 +4,7 @@ import {
   ammoRoundsPerPurchase, purchasableAmmoTypes, ammoUnitText, ammoUnitSummary, ammoHoldingText, AMMO_ERRORS,
   ATTACHMENT_ERRORS,
 } from './ammoUnit.js';
-import { CATALOG_VALIDATORS } from './catalogGuards.js';
+import { BULLET_CALIBRES, CATALOG_VALIDATORS } from './catalogGuards.js';
 import {
   SYN_AMMO, SYN_AMMO_MIXED, SYN_AMMO_GRENADE, SYN_AMMO_UNTYPED, SYN_AMMO_OVERRIDE,
 } from './__fixtures__/syntheticCatalog.js';
@@ -52,10 +52,10 @@ describe('ammoRoundsPerPurchase', () => {
 });
 
 describe('purchasableAmmoTypes', () => {
-  it('lists the row types in AMMO_TYPES order, deduped', () => {
-    expect(purchasableAmmoTypes(row(SYN_AMMO_MIXED))).toEqual(['bullet', 'grenade']);
+  it('lists the row types in WEAPON_AMMO_TYPES order, bullets by calibre, deduped', () => {
+    expect(purchasableAmmoTypes(row(SYN_AMMO_MIXED))).toEqual([...BULLET_CALIBRES, 'grenade']);
     expect(purchasableAmmoTypes({ ...SYN_AMMO_MIXED, compatible_ammo_types: ['grenade', 'bullet', 'grenade'] }))
-      .toEqual(['bullet', 'grenade']);
+      .toEqual([...BULLET_CALIBRES, 'grenade']);
     expect(purchasableAmmoTypes(row(SYN_AMMO_UNTYPED))).toEqual([]);
   });
 });

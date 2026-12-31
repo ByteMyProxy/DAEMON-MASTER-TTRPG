@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { GearItem } from '@shared/types/character';
 import { mergeGearEntry, setGearQuantity } from './gearQuantity';
 
-const ammo = (name: string, ammo_type: 'bullet' | 'grenade'): GearItem => ({ name, cost: 10, category: 'Ammunition', ammo_type, quantity: 1 });
+const ammo = (name: string, ammo_type: 'rifle' | 'grenade'): GearItem => ({ name, cost: 10, category: 'Ammunition', ammo_type, quantity: 1 });
 const attach = (name: string): GearItem => ({ name, cost: 100, category: 'Weapon Attachment', quantity: 1 });
 const tool = (name: string): GearItem => ({ name, cost: 20, category: 'Tools' });
 
@@ -16,12 +16,12 @@ describe('mergeGearEntry (#474 A3)', () => {
   });
 
   it('different types of one row stay two entries', () => {
-    const g = addAll([ammo('[EXAMPLE] Flash Canister', 'bullet'), ammo('[EXAMPLE] Flash Canister', 'grenade')]);
+    const g = addAll([ammo('[EXAMPLE] Flash Canister', 'rifle'), ammo('[EXAMPLE] Flash Canister', 'grenade')]);
     expect(g).toHaveLength(2);
   });
 
   it('11 adds stay at 10', () => {
-    const g = addAll(Array.from({ length: 11 }, () => ammo('Practice Rounds', 'bullet')));
+    const g = addAll(Array.from({ length: 11 }, () => ammo('Practice Rounds', 'rifle')));
     expect(g).toEqual([expect.objectContaining({ quantity: 10 })]);
   });
 
@@ -43,7 +43,7 @@ describe('mergeGearEntry (#474 A3)', () => {
 
   it('does not change the input list', () => {
     const start: GearItem[] = [ammo('Practice Rounds', 'bullet')];
-    mergeGearEntry(start, ammo('Practice Rounds', 'bullet'));
+    mergeGearEntry(start, ammo('Practice Rounds', 'rifle'));
     expect(start[0].quantity).toBe(1);
   });
 });

@@ -26,7 +26,7 @@ export const SYN_WEAPON_MELEE_MEDIUM = {
 export const SYN_WEAPON_PISTOL = {
   name: 'Training Sidearm', type: 'ranged', damage: '2d6', rof: 2, magazine: 12, cost: 80, skill: 'Handgun',
   concealable: true, availability: 'costly', quality: 'average', description: 'A low-power training pistol.',
-  hands: 1, ammo_type: 'bullet',
+  hands: 1, ammo_type: 'heavy_pistol',
 };
 /** #475: an invented exotic resolved to SYN_WEAPON_PISTOL. Not in SYNTHETIC_CORE; tests add it where they need it. */
 export const SYN_WEAPON_EXOTIC = {

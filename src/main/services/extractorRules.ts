@@ -6,6 +6,7 @@
 // field string sliced to FIELD_SLICE chars.
 import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
 import { dedupNameKey, meaningNameKey, precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
+import { calibreOf } from '../../shared/data/ammoUnit.js';
 import { AMMO_TYPES, CATALOG_VALIDATORS, COMBAT_PROGRAM_TYPES, VEHICLE_LIMITS, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import type { AmmoType, MeleeClass, WeaponAltFire } from '../../shared/types/gamedata.js';
 import { RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
@@ -669,12 +670,13 @@ export function parseMagazineCell(v: string): { magazine?: number; kind?: string
   return na ? { kind: na[1].trim() } : {};
 }
 
-/** The magazine's ammunition kind as an AMMO_TYPES member: a pistol or rifle calibre is a Bullet (p.344-347); else the
+/** The magazine's ammunition kind as a WEAPON_AMMO_TYPES member: a pistol or rifle by its calibre (#597, p.342), a pistol
+ *  without a size as a plain bullet; else the
  *  kind itself, singular, when it is an ammo type; else its last word, singular, when that is one; else undefined. */
 export function ammoTypeFromKind(kind: string): AmmoType | undefined {
   const lower = repairLigatures(kind).toLowerCase().trim();
   const words = lower.split(/[^a-z0-9]+/);
-  if (words.includes('pistol') || words.includes('rifle')) return 'bullet';
+  if (words.includes('pistol') || words.includes('rifle')) return calibreOf(words) ?? 'bullet';
   const asType = (w: string): AmmoType | undefined => {
     const single = w.endsWith('s') ? w.slice(0, -1) : w;
     return (AMMO_TYPES as readonly string[]).includes(single) ? single as AmmoType : undefined;

@@ -299,7 +299,7 @@ describe('Character Library API - server-priced creation (#473)', () => {
     const res = await request(app).post('/api/characters').send({
       data: {
         ...validCharacter, name: 'Ammo Hoarder',
-        gear: [{ name: 'Practice Rounds', cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 3, ...extra }],
+        gear: [{ name: 'Practice Rounds', cost: 0, category: 'Ammunition', ammo_type: 'rifle', quantity: 3, ...extra }],
       },
     });
     expect(res.status).toBe(400);
@@ -308,7 +308,7 @@ describe('Character Library API - server-priced creation (#473)', () => {
 
   it('#474: a typed ammunition entry seeds one row of 3 purchases at the catalog price', async () => {
     const res = await request(app).post('/api/characters').send({
-      data: { ...validCharacter, name: 'Ammo Buyer', gear: [{ name: 'Practice Rounds', cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 3 }] },
+      data: { ...validCharacter, name: 'Ammo Buyer', gear: [{ name: 'Practice Rounds', cost: 0, category: 'Ammunition', ammo_type: 'rifle', quantity: 3 }] },
     });
     expect(res.status).toBe(201);
     expect(res.body.data.money).toBe(2550 - 30);
@@ -316,6 +316,15 @@ describe('Character Library API - server-priced creation (#473)', () => {
       .prepare("SELECT quantity, purchase_price, item_category FROM character_inventory WHERE item_key = 'ammunition:Practice Rounds'")
       .get() as { quantity: number; purchase_price: number; item_category: string } | undefined;
     expect(row).toEqual({ quantity: 3, purchase_price: 10, item_category: 'ammunition' });
+  });
+
+  it('#597: a new character buys rounds by calibre; a stored one with plain bullets still saves', async () => {
+    const gear = [{ name: 'Practice Rounds', cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 1 }];
+    const data = { ...validCharacter, name: 'Old Hand' };
+    const refused = await request(app).post('/api/characters').send({ data: { ...data, gear } });
+    expect([refused.status, refused.body.error]).toEqual([400, 'Invalid ammunition type']);
+    const { id } = (await request(app).post('/api/characters').send({ data })).body as { id: string };
+    expect((await request(app).put(`/api/characters/${id}`).send({ data: { ...data, gear } })).status).toBe(200);
   });
 });
 

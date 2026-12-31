@@ -31,18 +31,19 @@ const read = (part: 'weapons' | 'outfit' | 'cyberware', text: string, loss?: num
 
 describe('roleKit', () => {
   it('weapons: longest name, counts, pick-one entries, ammunition lots and worn armor', () => {
-    expect(read('weapons', 'Heavy Drill Pistol or Drill Blade x2 Plain Pistol Ammunition x50 Quilt Body Armor (SP7) Quilt Head Armor (SP7)'))
-      .toEqual(['Heavy Drill Pistol | Drill Blade x2', 'Plain Ammunition x5 bullet', 'Quilt @body', 'Quilt @head']);
+    expect(read('weapons', 'Heavy Drill Pistol or Drill Blade x2 Plain VH Pistol Ammunition x50 Quilt Body Armor (SP7) Quilt Head Armor (SP7)'))
+      .toEqual(['Heavy Drill Pistol | Drill Blade x2', 'Plain Ammunition x5 very_heavy_pistol', 'Quilt @body', 'Quilt @head']);
     expect(read('weapons', 'Drill Launcher or Tin Lid Smoke Grenade x2 Plain Shotgun Shell Ammunition x20')).toEqual(['Drill Launcher | Tin Lid', 'Smoke Ammunition x2 grenade', 'Plain Ammunition x2 shell']);
+    expect(read('weapons', 'Plain H Pistol Ammunition x50 Plain Rifle Ammunition x20')).toEqual(['Plain Ammunition x5 heavy_pistol', 'Plain Ammunition x2 rifle']);
     // an armor piece without a location takes the one that is left
     expect(read('weapons', 'Drill Blade Quilt Body Armor (SP7) Quilt (SP7)')).toEqual(['Drill Blade', 'Quilt @body', 'Quilt @head']);
     // the printed text of the ammunition tells which weapon it is for
-    expect(roleKit(rows({ weapons: 'Plain Pistol Ammunition x50' }), 'Solo', catalog)!.weapons[0][0].label).toBe('Plain Pistol Ammunition x50');
+    expect(roleKit(rows({ weapons: 'Plain M Pistol Ammunition x50' }), 'Solo', catalog)!.weapons[0][0].label).toBe('Plain M Pistol Ammunition x50');
   });
 
   it.each([
     ['an unknown weapon', 'Drill Blade Moon Laser'], ['another printed SP', 'Quilt Body Armor (SP11)'],
-    ['rounds that are no whole lot', 'Plain Pistol Ammunition x15'], ['ammunition of an unclear type', 'Plain Moon Ammunition x50'],
+    ['rounds for a pistol of no size', 'Plain Pistol Ammunition x50'], ['rounds that are no whole lot', 'Plain Rifle Ammunition x15'], ['ammunition of an unclear type', 'Plain Moon Ammunition x50'],
     ['an open or', 'Drill Blade or'], ['a count without an item', 'x2 Drill Blade'], ['a count of 0', 'Drill Blade x0'],
     ['a count over the purchase cap', 'Drill Blade x999'], ['two pieces without a location', 'Quilt Quilt'],
     ['an ambiguous short name', 'Drill'], ['two counts', 'Drill Blade x2 x3'],

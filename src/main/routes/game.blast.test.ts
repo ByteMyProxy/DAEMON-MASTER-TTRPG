@@ -29,7 +29,7 @@ const cyber = (name: string, more: object) => ({ name, type: 'cyberlimbs', human
 const SENSES: Record<number, string> = { 2: 'Blurred Sight', 3: 'Sore Eye', 4: 'Sore Ear' };
 const seed = (over: object = {}) => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
-    weapons: [weapon('Grenade Launcher'), weapon('Junk Launcher', { quality: 'poor' }), weapon('Thumper', { damage: '4d6', magazine: 1 }), weapon('Quick Pistol', { skill: 'Handgun', ammo_type: 'bullet' }),
+    weapons: [weapon('Grenade Launcher'), weapon('Junk Launcher', { quality: 'poor' }), weapon('Thumper', { damage: '4d6', magazine: 1 }), weapon('Quick Pistol', { skill: 'Handgun', ammo_type: 'rifle' }),
       weapon('Tin Knife', { type: 'melee', skill: 'Melee Weapon', melee_class: 'light', ammo_type: undefined, magazine: undefined, damage: '1d6' })],
     ammunition: [...SYNTHETIC_CORE.ammunition, ammo('Plain', 'It has no special features.'), ammo('Biting', 'With it you ablate armor by 3 instead of 1.'),
       ammo('Fog', 'Shots deal no damage. [EXAMPLE] It is hard to see.'), ammo('Odd', '[EXAMPLE] It turns around once.'),

@@ -3,6 +3,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import path from 'path';
+import { confinedPath } from '../services/sourcebooks/dirs.js';
 import { app, campaignManager, combatService, db, encounterService, gameDataService, inventoryService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { updateJson } from '../utils/json.js';
@@ -25,7 +26,7 @@ import type { GrappleAct } from '../../shared/combat/grapple.js';
 import { helperNpc } from '../services/combat/__fixtures__/helperNpc.js';
 
 const gun = (name: string, more: object = {}) => ({
-  name, type: 'ranged', damage: '2d6', rof: 2, magazine: 25, cost: 50, skill: 'Shoulder Arms', hands: 1, ammo_type: 'bullet', availability: 'costly', description: '[EXAMPLE] invented.', ...more,
+  name, type: 'ranged', damage: '2d6', rof: 2, magazine: 25, cost: 50, skill: 'Shoulder Arms', hands: 1, ammo_type: 'rifle', availability: 'costly', description: '[EXAMPLE] invented.', ...more,
 });
 const ammo = (name: string, effect: string, kinds: string[]) => ({ name: `${name} Ammunition`, cost: 20, availability: 'premium', compatible_ammo_types: kinds, cost_unit: kinds[0] === 'grenade' ? 'per_unit' : 'per_10_units', effect });
 beforeAll(() => {
@@ -65,7 +66,7 @@ async function scene() {
   inventoryService.adjustBalance(c, 5000, 'test funds');
   const buy = (itemKey: string, more: object = {}) => inventoryService.checkout(c, [{ itemKey, quantity: 1, ...more }] as never, 'street').items[0].id;
   const equip = (item: string, equipped = true) => request(app).patch(`/api/inventory/${c}/items/${item}`).send({ equipped });
-  const armed = (name: string, kind = 'Basic', ammoType = 'bullet') => {
+  const armed = (name: string, kind = 'Basic', ammoType = 'rifle') => {
     const row = buy(`weapons:${name.toLowerCase()}`);
     inventoryService.setEquipped(c, row, true);
     if (kind) inventoryService.reloadWeapon(c, row, buy(`ammunition:${kind.toLowerCase()} ammunition`, { ammoType, quantity: ammoType === 'grenade' ? 3 : 2 }));
@@ -577,7 +578,7 @@ describe('Unconscious', () => {
   const drone = async (s: Scene) => {
     const id = await s.add('Drone', { stats: {}, skills: {}, hp_max: 20 });
     encounterService.setDefenseSpot(s.id, id, '');
-    await updateJson(path.join(getDataDir(), 'campaigns', s.id, 'world-state.json'), (w: object) => ({
+    await updateJson(confinedPath(getDataDir(), `campaigns/${s.id}/world-state.json`), (w: object) => ({
       ...w, defenses: [{ id: 'def-0-1', name: '[EXAMPLE] Drone', kind: 'active', architecture: 'lab', level: '1', countered: true, combatant: { encounter: s.e.id, id } }],
     }), {} as object, getDataDir());
     return id;

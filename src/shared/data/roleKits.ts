@@ -7,7 +7,7 @@
  * `xN` counts the item before. Weapons, armor and cyberware must read completely, else the role has no kit; an outfit
  * item the catalog lacks keeps its printed name (seeded unpriced). Nothing is guessed (#252).
  */
-import { ammoRoundsPerPurchase, type AmmoType } from './ammoUnit.js';
+import { ammoRoundsPerPurchase, calibreOf, type AmmoType } from './ammoUnit.js';
 import { fashionSlotKey } from './fashion.js';
 import { isShield } from './shields.js';
 import { humanityLossAverage } from '../rules/humanity.js';
@@ -90,7 +90,7 @@ function ammoTypeOf(words: readonly string[]): AmmoType | undefined {
   if (has('arrow', 'arrows')) return 'arrow';
   if (has('slug', 'slugs')) return 'slug';
   if (has('shell', 'shells')) return 'shell';
-  return has('pistol', 'rifle', 'smg') ? 'bullet' : undefined;
+  return calibreOf(words.map(key));
 }
 
 /** What was read at a position: the items and the number of words they took. */

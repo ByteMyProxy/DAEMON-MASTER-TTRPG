@@ -3,6 +3,6 @@ import { SYN_AMMO } from '../../../../shared/data/__fixtures__/syntheticCatalog.
 import type { InventoryService } from '../InventoryService.js';
 
 export function loadGun(inventory: InventoryService, characterId: string, weaponId: string, lots = 1): void {
-  const { items } = inventory.checkout(characterId, [{ itemKey: `ammunition:${SYN_AMMO.name.toLowerCase()}`, quantity: lots, ammoType: 'bullet' }] as never, 'street');
+  const { items } = inventory.checkout(characterId, [{ itemKey: `ammunition:${SYN_AMMO.name.toLowerCase()}`, quantity: lots, ammoType: 'heavy_pistol' }] as never, 'street');
   inventory.reloadWeapon(characterId, weaponId, items[0].id);
 }

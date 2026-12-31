@@ -16,7 +16,7 @@ import {
 } from '@shared/data/creationPurchases';
 import { guidedMethod, guidedTemplates } from '@shared/data/creationMethods';
 import { cleanPatronName } from '@shared/data/patron';
-import { AMMO_TYPES } from '@shared/data/catalogGuards';
+import { isAmmoType } from '@shared/data/ammoUnit';
 import { isPerRoomVehicle, VEHICLE_ERRORS } from '@shared/data/vehicles';
 import { effectiveBody, maxHp, seriouslyWoundedAt, type BodyEffect } from '@shared/rules/derived';
 import { statMinimumsMet } from '@shared/data/bodyEffects';
@@ -89,14 +89,14 @@ export function findCatalogByName<T extends { name: string }>(rows: readonly T[]
 }
 
 /**
- * One structured gear entry as sent, with its purchase count (`creationQty`). `ammo_type` (an AMMO_TYPES member only)
+ * One structured gear entry as sent, with its purchase count (`creationQty`). `ammo_type` (a known type only)
  * goes with Ammunition entries only (#474).
  */
 function gearPayloadEntry(g: GearItem): GearItem {
   const base: GearItem = {
     name: g.name.trim().slice(0, 200), cost: g.cost, category: g.category.trim().slice(0, 100), quantity: creationQty(g),
   };
-  if (g.category !== CREATION_AMMO_CATEGORY || !(AMMO_TYPES as readonly unknown[]).includes(g.ammo_type)) return base;
+  if (g.category !== CREATION_AMMO_CATEGORY || !isAmmoType(g.ammo_type)) return base;
   return { ...base, ammo_type: g.ammo_type };
 }
 

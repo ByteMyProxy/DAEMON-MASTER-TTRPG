@@ -5,7 +5,7 @@ import Ajv from 'ajv';
 import { DEATH_CAUSES } from '../combat/dying.js';
 import { CLEAN_HOURS, RECOVERY_LIMITS } from '../rules/therapy.js';
 import { BRANCH_SCHEMA } from '../data/lifepathBranches.js';
-import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
+import { CHARACTER_STATS, WEAPON_AMMO_TYPES } from '../data/catalogGuards.js';
 import { CREATION_METHODS } from '../data/creationMethods.js';
 import { STAT_RANKS } from '../data/creationRules.js';
 import { KIT_PARTS } from '../data/roleKits.js';
@@ -244,7 +244,7 @@ export const LibraryCharacterSchema = {
           cost: { type: 'number' as const, minimum: 0, maximum: 1000000 },
           category: { type: 'string' as const, maxLength: 100 },
           // #474: an ammunition entry's type, and the purchase count (re-derived by creationQty)
-          ammo_type: { type: 'string' as const, enum: [...AMMO_TYPES] },
+          ammo_type: { type: 'string' as const, enum: [...WEAPON_AMMO_TYPES] },
           quantity: { type: 'integer' as const, minimum: 1, maximum: CHECKOUT_MAX_QUANTITY }
         },
         additionalProperties: false

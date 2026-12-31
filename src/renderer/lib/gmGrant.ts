@@ -1,6 +1,7 @@
 // #498: `inventory.add` mutations of a GM message go to the server, which checks each entry and stores the items for the
 // message campaign's own character. Refusals are shown only by the shared fixed texts.
 import type { MechanicsBlock, StateMutation } from '@shared/types/chat';
+import { ammoTypeText } from '@shared/data/ammoUnit';
 import { GRANT_ERRORS, GRANT_LIMITS, GRANT_REFUSALS, type GrantResult } from '@shared/data/gmGrant';
 import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 import { ApiError } from '@/lib/api';
@@ -15,7 +16,7 @@ export function hasGmGrant(block: MechanicsBlock): boolean {
 const refused = (text: string): GmCombatOutcome => ({ kind: 'refused', text });
 
 function resultText(r: Extract<GrantResult, { status: 'granted' }>): string {
-  const amount = r.rounds !== undefined ? ` (${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'}, ${r.ammo_type})` : r.quantity > 1 ? ` ×${r.quantity}` : '';
+  const amount = r.rounds !== undefined ? ` (${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'}, ${ammoTypeText(r.ammo_type ?? '')})` : r.quantity > 1 ? ` ×${r.quantity}` : '';
   return `Received ${r.name}${amount}${r.in_catalog ? '' : ' (not in catalog)'}`;
 }
 

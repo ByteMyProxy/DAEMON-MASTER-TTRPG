@@ -83,11 +83,11 @@ describe('POST /api/game/grant-items', () => {
     const c = await played();
     const name = 'Practice Rounds';
     expect(await c.give(
-      { value: name, category: 'ammunition', delta: 2, ammo_type: 'bullet' }, { value: name, category: 'ammunition' }, { value: name, category: 'ammunition', ammo_type: 'arrow' },
+      { value: name, category: 'ammunition', delta: 2, ammo_type: 'rifle' }, { value: name, category: 'ammunition' }, { value: name, category: 'ammunition', ammo_type: 'arrow' }, { value: name, category: 'ammunition', ammo_type: 'bullet' },
     )).toEqual([
-      { status: 'granted', name, category: 'ammunition', quantity: 2, in_catalog: true, rounds: 20, ammo_type: 'bullet' }, refused(AMMO_ERRORS.TYPE), refused(AMMO_ERRORS.TYPE),
+      { status: 'granted', name, category: 'ammunition', quantity: 2, in_catalog: true, rounds: 20, ammo_type: 'rifle' }, refused(AMMO_ERRORS.TYPE), refused(AMMO_ERRORS.TYPE), refused(AMMO_ERRORS.TYPE),
     ]);
-    expect(JSON.parse(c.rows()[0].item_data)).toMatchObject({ ammo_type: 'bullet', rounds_per_unit: 10 });
+    expect(JSON.parse(c.rows()[0].item_data)).toMatchObject({ ammo_type: 'rifle', rounds_per_unit: 10 });
   });
 
   it('cyberware, attachments and shields get one row per unit, listed or not', async () => {

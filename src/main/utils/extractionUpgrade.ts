@@ -2,7 +2,7 @@ import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, t
 import { lacksChipTier } from '../../shared/data/chipRows.js';
 import { namesNoSkills } from '../../shared/data/skillBonus.js';
 import { isBodyweightSuit } from '../../shared/data/bodyweightSuit.js';
-import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
+import { BULLET_CALIBRES, COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
 import { SUSPICIOUS_REASON_STAT_BLOCKS_UNREAD } from './expansionMetadata.js';
 import { hasBaseGuidance } from '../services/skillText.js';
@@ -50,7 +50,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   (`success`/0 without the heading).
  * - `weapons` when a row's own `damage` is a string that is not plain `NdM` dice (e.g. `special`), or when a row is
  *   typed melee/ranged and no row has an own `hands`, `melee_class`, `ammo_type` or `alt_fire` (#475, UPGRADE_VERSION 7:
- *   the table pass now keeps every printed column and exotics take their counterpart's stats). A weapons-only run has
+ *   the table pass now keeps every printed column and exotics take their counterpart's stats), or when a ranged row fires
+ *   plain bullets and no row names a calibre (#597, UPGRADE_VERSION 33). A weapons-only run has
  *   no gear, so the #357 claims are unaffected.
  * - (Core Rulebook only, #476, UPGRADE_VERSION 8) `fashion` when it has rows and none has an own `style_descriptors`
  *   (the trend table pass; no LLM call when the price matrix is complete); `vehicles` when it has rows and none has an
@@ -181,7 +182,10 @@ export function upgradeCategories(
   const hasNewField = weapons.some(r => WEAPON_TABLE_FIELDS.some(k => Object.hasOwn(r, k)));
   const exotics = weapons.filter(r => own(r, 'type') === 'exotic');
   const mute = sourceName === CORE_SLUG && exotics.length > 0 && !exotics.some(r => Object.hasOwn(r, 'burns') || Object.hasOwn(r, 'no_critical_injury'));
-  if (nonDiceDamage || (typed && !hasNewField) || mute) needs.add('weapons');
+  const calibres: readonly unknown[] = BULLET_CALIBRES;
+  const plainBullets = weapons.some(r => own(r, 'type') === 'ranged' && own(r, 'ammo_type') === 'bullet')
+    && !weapons.some(r => calibres.includes(own(r, 'ammo_type')));
+  if (nonDiceDamage || (typed && !hasNewField) || mute || plainBullets) needs.add('weapons');
 
   const dedupCategories = COSTED_CATEGORIES.filter(c => !(PRECEDENCE_CATEGORIES as readonly string[]).includes(c));
   const hasDuplicate = dedupCategories.some(c => {

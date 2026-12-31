@@ -58,6 +58,10 @@ export const SKILL_CATEGORIES = ['awareness', 'body', 'control', 'education', 'f
 const SKILL_STATS: readonly string[] = CHARACTER_STATS;
 /** Ammunition types; shared with the extractor's AMMUNITION_SCHEMA enum. */
 export const AMMO_TYPES = ['bullet', 'slug', 'shell', 'arrow', 'grenade', 'rocket'] as const;
+/** #597 (Core PDF p.342, p.345): a bullet is made for one of these weapons. */
+export const BULLET_CALIBRES = ['medium_pistol', 'heavy_pistol', 'very_heavy_pistol', 'rifle'] as const;
+/** What a weapon fires and what a lot was bought as. A plain `bullet` is one nobody gave a calibre (data from before #597). */
+export const WEAPON_AMMO_TYPES = [...BULLET_CALIBRES, ...AMMO_TYPES] as const;
 /** Melee weapon weight classes (#475, Core PDF p.92-93); shared with the extractor's WEAPON_SCHEMA enum. */
 export const MELEE_CLASSES = ['light', 'medium', 'heavy', 'very_heavy'] as const;
 /** Ammunition cost units; shared with the extractor's AMMUNITION_SCHEMA enum. */
@@ -197,7 +201,7 @@ function isWeapon(i: unknown): i is CatalogItemMap['weapons'] {
     optOneOf(i.quality, WEAPON_QUALITIES) &&
     (i.hands === undefined || i.hands === 1 || i.hands === 2) &&
     optOneOf(i.melee_class, MELEE_CLASSES) &&
-    optOneOf(i.ammo_type, AMMO_TYPES) &&
+    optOneOf(i.ammo_type, WEAPON_AMMO_TYPES) &&
     optAltFire(i.alt_fire) &&
     (i.counterpart === undefined || str(i.counterpart, 200)) &&
     (i.burns === undefined || (Number.isInteger(i.burns) && (i.burns as number) >= 1 && (i.burns as number) <= FIRE_MAX)) &&

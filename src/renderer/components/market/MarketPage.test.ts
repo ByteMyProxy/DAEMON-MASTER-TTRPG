@@ -11,6 +11,7 @@ import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { apiClient } from '@/lib/api';
 import { MarketPage } from './MarketPage';
+import { pickOption } from '@/pages/__fixtures__/pickOption';
 import { nightMarketChanged } from '@/lib/nightMarket';
 import { readAgain } from '@/lib/readAgain';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
@@ -61,6 +62,36 @@ describe('MarketPage', () => {
     await click([...row('Drone Kit').querySelectorAll('button')].at(-1)!);
     await click(buy());
     expect(post).toHaveBeenCalledWith('/api/inventory/c1/checkout', { items: [{ itemKey: 'gear:drone kit', quantity: 1 }], source: 'street', npc_id: 'Rook' });
+  });
+
+  it('shows only the ammunition that fits an owned weapon (#597)', async () => {
+    const gun = (name: string, more: object) => ({ name, type: 'ranged', damage: '2d6', rof: 1, magazine: 4, cost: 50, skill: 'Shoulder Arms', hands: 2, concealable: false, availability: 'costly', description: '[EXAMPLE]', ...more });
+    const ammo = (name: string, types: string[]) => ({ name, cost: 10, cost_unit: 'per_10_units', availability: 'cheap', compatible_ammo_types: types, effect: '[EXAMPLE]' });
+    const own = (id: string, name: string, key = `weapons:${name.toLowerCase()}`) => ({ id, character_id: 'c1', item_key: key, item_name: name, item_category: 'weapons', item_data: '{}', quantity: 1, equipped: 0, slot: null, purchase_price: 1, acquired_at: '' });
+    const lines = () => [...box.querySelectorAll('div.grid.cursor-pointer')].map((e) => /^(.*?)\d+eb/.exec(e.textContent!)![1]);
+    setCatalogSnapshot({
+      weapons: [gun('Long Gun', { ammo_type: 'rifle' }), gun('Pump Gun', { ammo_type: 'slug', alt_fire: { shotgun_shell: true } }), gun('Tosser', { ammo_type: 'grenade', description: '[EXAMPLE] It can only load Non-Basic Grenades.' }), gun('Old Gun', { magazine: undefined, ammo_type: 'rifle' })],
+      cyberware: [{ name: 'Gun Arm', type: 'cyberlimbs', cost: 500, availability: 'expensive', install: 'clinic', humanity_loss: '2d6', description: '[EXAMPLE] An arm. A Long Gun with only a single round in the clip.' }],
+      ammunition: [ammo('Basic Ammunition', ['bullet', 'slug', 'shell', 'grenade']), ammo('Biting Ammunition', ['bullet', 'grenade'])],
+    } as never);
+    await act(async () => {
+      useCatalogStore.setState({ snapshotVersion: 'v2' } as never);
+      useInventoryStore.setState({ items: [] });
+    });
+    await click([...box.querySelectorAll('button')].find((b) => b.textContent!.startsWith('AMMO'))!);
+    expect(lines()).toHaveLength(12);
+    expect(box.querySelector('[aria-labelledby="ammo-for"]')).toBeNull();
+    await act(async () => { useInventoryStore.setState({ items: [own('1', 'Long Gun'), own('2', 'Long Gun'), own('3', 'Pump Gun'), own('4', 'Tosser'), own('5', 'Old Gun'), own('6', 'Long Gun', 'unpriced:weapons:Long Gun')] as never }); });
+    await pickOption(box, 'ammo-for', 'Long Gun');
+    expect(lines()).toEqual(['Basic Ammunitionrifle', 'Biting Ammunitionrifle']);
+    await pickOption(box, 'ammo-for', 'Pump Gun');
+    expect(lines()).toEqual(['Basic Ammunitionslug', 'Basic Ammunitionshell']);
+    await pickOption(box, 'ammo-for', 'Tosser');
+    expect(lines()).toEqual(['Biting Ammunitiongrenade']);
+    await act(async () => { useInventoryStore.setState({ items: [{ ...own('1', 'Gun Arm', 'cyberware:gun arm'), item_category: 'cyberware' }] as never }); });
+    expect(lines()).toHaveLength(12); // the chosen weapon is gone
+    await pickOption(box, 'ammo-for', 'Gun Arm'); // a gun built into an implant
+    expect(lines()).toEqual(['Basic Ammunitionrifle', 'Biting Ammunitionrifle']);
   });
 
   it('an open Night Market shows its shelves and sells only what is on them (#620)', async () => {
