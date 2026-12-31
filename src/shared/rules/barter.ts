@@ -3,7 +3,7 @@
  * whether the trade is worth it is up to the host, whom the GM plays. The app reads the answer strictly and moves the items.
  */
 import type { NightMarket } from './nightMarket.js';
-import { isAmmoType } from '../data/ammoUnit.js';
+import { ammoTypeText, isAmmoType } from '../data/ammoUnit.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { isValidUUID } from '../utils/uuid.js';
@@ -83,7 +83,7 @@ export function readHostAnswer(raw: unknown, shown: readonly Good[], want: Pick<
   return goods.length === 1 && sameGood(goods[0], want) ? null : { decision, line, goods: goods.map(bareGood) };
 }
 
-export const goodName = (g: Pick<Good, 'name' | 'ammo_type'>): string => (g.ammo_type === undefined ? g.name : `${g.name} (${g.ammo_type})`);
+export const goodName = (g: Pick<Good, 'name' | 'ammo_type'>): string => (g.ammo_type === undefined ? g.name : `${g.name} (${ammoTypeText(g.ammo_type)})`);
 /** One sentence for the ledger, the sheet and the GM. */
 export function tradeText(gave: readonly string[], got: readonly Pick<Good, 'name' | 'ammo_type'>[]): string {
   const list = (names: readonly string[]): string => {

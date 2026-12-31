@@ -273,10 +273,10 @@ describe('ammunition and attachments (#474)', () => {
     expect(creationTotals(rows).equipment).toBe(100);
   });
 
-  it('a per-10 row bought as bullets records 10 rounds per purchase', () => {
-    const [row] = resolve({ gear: [ammo('Practice Rounds', 'bullet', 3)] });
+  it('a per-10 row bought as rifle rounds records 10 rounds per purchase', () => {
+    const [row] = resolve({ gear: [ammo('Practice Rounds', 'rifle', 3)] });
     expect(row).toMatchObject({ price: 10, quantity: 3 });
-    expect(JSON.parse(row.itemJson)).toMatchObject({ ammo_type: 'bullet', rounds_per_unit: 10 });
+    expect(JSON.parse(row.itemJson)).toMatchObject({ ammo_type: 'rifle', rounds_per_unit: 10 });
     expect(creationTotals([row]).equipment).toBe(30);
   });
 
@@ -295,7 +295,7 @@ describe('ammunition and attachments (#474)', () => {
   });
 
   it('an untyped row and an unknown ammunition name are unpriced', () => {
-    const rows = resolve({ gear: [ammo('[EXAMPLE] Blank Lot', 'bullet'), ammo('[EXAMPLE] Ghost Rounds', 'bullet', 3)] });
+    const rows = resolve({ gear: [ammo('[EXAMPLE] Blank Lot', 'rifle'), ammo('[EXAMPLE] Ghost Rounds', 'bullet', 3)] });
     expect(rows.map(r => r.key)).toEqual(['unpriced:ammunition:[EXAMPLE] Blank Lot', 'unpriced:ammunition:[EXAMPLE] Ghost Rounds']);
     expect(rows.every(r => r.price === null && r.quantity === 1)).toBe(true);
   });
@@ -318,7 +318,7 @@ describe('ammunition and attachments (#474)', () => {
   });
 
   it.each([-5, 2.5, 1e9, '3', Number.NaN, 0, 11])('S1: quantity %s counts as 1', (q) => {
-    const [row] = resolve({ gear: [ammo('Practice Rounds', 'bullet', q)] });
+    const [row] = resolve({ gear: [ammo('Practice Rounds', 'rifle', q)] });
     expect(row.quantity).toBe(1);
     expect(creationTotals([row]).equipment).toBe(10);
     expect(resolve({ gear: [attach('Rail Clip', q)] })).toHaveLength(1);
@@ -464,7 +464,7 @@ describe('starting kit rows (#486)', () => {
   it('kit ammunition covers only its own type, kit cyberware only when installed', () => {
     const ammo = { ...gear(SYN_AMMO_OVERRIDE[0].name as string, 2), category: 'Ammunition' };
     const kit: KitItem[] = [{ category: 'ammunition', name: ammo.name, quantity: 2, ammo_type: 'slug' }];
-    expect(run({ gear: [{ ...ammo, ammo_type: 'bullet' }] }, kit).missing).toBe(true);
+    expect(run({ gear: [{ ...ammo, ammo_type: 'rifle' }] }, kit).missing).toBe(true);
     const spine = { name: SYN_CYBER_FOUNDATION.name, type: 'neuralware', humanity_cost: 0 };
     const cyber: KitItem[] = [{ category: 'cyberware', name: spine.name, quantity: 1 }];
     const on = run({ cyberware: [{ ...spine, active: true }] }, cyber);

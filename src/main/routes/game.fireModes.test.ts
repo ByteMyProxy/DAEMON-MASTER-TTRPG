@@ -18,7 +18,7 @@ import type { AreaAttackRequest, AttackRequest } from '../services/combat/Combat
 import type { AreaAttackResult, CombatResult, CombatStatus, EncounterView } from '../../shared/types/combat.js';
 
 const gun = (name: string, more: object = {}) => ({
-  name, type: 'ranged', damage: '5d6', rof: 1, magazine: 25, cost: 50, skill: 'Shoulder Arms', hands: 2, ammo_type: 'bullet', availability: 'costly', description: '[EXAMPLE] invented.', ...more,
+  name, type: 'ranged', damage: '5d6', rof: 1, magazine: 25, cost: 50, skill: 'Shoulder Arms', hands: 2, ammo_type: 'rifle', availability: 'costly', description: '[EXAMPLE] invented.', ...more,
 });
 const slug = (more: object = {}) => ({ damage: '4d6', magazine: 4, ammo_type: 'slug', alt_fire: { shotgun_shell: true }, ...more });
 const WEAPONS = [
@@ -97,20 +97,20 @@ const at = (...ids: string[]) => ids.map((id) => ({ id, dodge: false }));
 describe('Autofire', () => {
   it('rolls the Autofire skill against the Autofire DV; 2d6 times the margin, then armor', async () => {
     const s = await scene();
-    const item = s.armed('Burst Rifle', 'bullet', 3);
+    const item = s.armed('Burst Rifle', 'rifle', 3);
     expect(await s.seen(item)).toMatchObject({ autofire: 4, rounds: { count: 25, size: 25 } });
     // 8 + 5 + 7 = 20 against DV 16: four over, 4 + 6 = 10, times 4
     const r = await s.burst(item, [7, 4, 6]);
     expect(r).toMatchObject({
       attack: { stat: 8, skill: 5, rollResult: 20, dv: 16, hit: true }, range: { weapon: 'Rifle', dv: 16 },
       autofire: { rounds: 10, max: 4, times: 4 }, damage: { raw_damage: 40, penetrating_damage: 35, sp_after_ablation: 4 },
-      ammo: { name: 'Basic Ammunition', left: 15 }, hp_before: 200, hp_after: 165,
+      ammo: { name: 'Basic Ammunition (rifle)', left: 15 }, hp_before: 200, hp_after: 165,
     });
   });
 
   it('never multiplies by more than the weapon says, and by one at least', async () => {
     const s = await scene();
-    const item = s.armed('Burst Rifle', 'bullet', 3);
+    const item = s.armed('Burst Rifle', 'rifle', 3);
     expect(await s.burst(item, [9, 1, 2], { distance: DV13 })).toMatchObject({ attack: { rollResult: 22 }, autofire: { times: 4 }, damage: { raw_damage: 12 } });
     expect(await s.burst(item, [4, 1, 2])).toMatchObject({ attack: { rollResult: 17 }, autofire: { times: 1 }, damage: { raw_damage: 3 } });
   });
@@ -118,14 +118,14 @@ describe('Autofire', () => {
   it('a dodge is what it has to beat', async () => {
     const s = await scene();
     // dodge 6 + 0 + 9 = 15; burst 8 + 5 + 4 = 17
-    expect(await s.burst(s.armed('Burst Rifle', 'bullet'), [9, 4, 3, 3], { dodge: true })).toMatchObject({ defense: { mode: 'dodge', total: 15 }, autofire: { times: 2 }, damage: { raw_damage: 12 } });
+    expect(await s.burst(s.armed('Burst Rifle', 'rifle'), [9, 4, 3, 3], { dodge: true })).toMatchObject({ defense: { mode: 'dodge', total: 15 }, autofire: { times: 2 }, damage: { raw_damage: 12 } });
   });
 
   it('a miss spends the ten rounds too, out of every opened lot; fewer are refused with nothing spent', async () => {
     const s = await scene();
-    const item = s.armed('Burst Rifle', 'bullet');
+    const item = s.armed('Burst Rifle', 'rifle');
     inventoryService.useRound(s.c, inventoryService.getInventory(s.c).find((r) => JSON.parse(r.item_data).in_weapon === item)!);
-    inventoryService.reloadWeapon(s.c, item, s.lot('Basic', 'bullet'));
+    inventoryService.reloadWeapon(s.c, item, s.lot('Basic', 'rifle'));
     expect((await s.seen(item)).rounds?.count).toBe(19);
     const missed = await s.burst(item, [2]);
     expect(missed).toMatchObject({ attack: { hit: false }, autofire: { rounds: 10, max: 4 }, ammo: { left: 9 }, hp_after: 200 });
@@ -136,21 +136,21 @@ describe('Autofire', () => {
 
   it('two 6s are a Critical Injury as ever; the ammunition does what it says', async () => {
     const s = await scene();
-    const r = await s.burst(s.armed('Burst Rifle', 'bullet', 1, 'Biting'), [4, 6, 6, 4, 4]);
+    const r = await s.burst(s.armed('Burst Rifle', 'rifle', 1, 'Biting'), [4, 6, 6, 4, 4]);
     expect(r).toMatchObject({ damage: { raw_damage: 12, sp_after_ablation: 2, bonus_damage: 5 }, critical_injuries: [{ name: expect.any(String) }] });
   });
 
   it('is the whole Attack Action: never after a first shot, and nothing of it is spent then', async () => {
     const s = await scene();
-    const quick = s.armed('Quick Rifle', 'bullet');
-    const item = s.armed('Burst Rifle', 'bullet');
+    const quick = s.armed('Quick Rifle', 'rifle');
+    const item = s.armed('Burst Rifle', 'rifle');
     await s.count();
     inventoryService.setEquipped(s.c, quick, true);
     await s.burst(quick, [2], { fireMode: undefined, distance: atDv(13) });
     expect(await said(s.http(item, { luck_spent: 1 }))).toEqual([409, ATTACK_ERRORS.ROF_ONE]);
     expect((await s.seen(item)).rounds?.count).toBe(10);
     const again = await scene();
-    const other = again.armed('Burst Rifle', 'bullet', 3);
+    const other = again.armed('Burst Rifle', 'rifle', 3);
     await again.count();
     ok(await again.http(other));
     expect(await said(again.http(other))).toEqual([409, NETRUN_ERRORS.MEAT_USED]);
@@ -159,13 +159,13 @@ describe('Autofire', () => {
 
   it('is refused for an aimed or a close attack, a weapon without it, an unknown mode and a missing table', async () => {
     const s = await scene();
-    const item = s.armed('Burst Rifle', 'bullet');
+    const item = s.armed('Burst Rifle', 'rifle');
     expect(await said(s.http(item, { location: 'head' }))).toEqual([400, FIRE_ERRORS.AIMED]);
     expect(await said(s.http(undefined, { attack_kind: 'brawling', distance: undefined, in_reach: true }))).toEqual([400, FIRE_ERRORS.RANGED]);
     for (const fire_mode of ['shell', 'burst', '', 3, null]) expect(await said(s.http(item, { fire_mode }))).toEqual([400, FIRE_ERRORS.MODE]);
     seed({ 'range-table': SYN_RANGE_TABLE.filter((r) => r.mode === 'single') });
     try { expect(await said(s.http(item))).toEqual([409, RANGE_ERRORS.NO_TABLE]); } finally { seed(); }
-    expect(await said(s.http(s.armed('Quick Rifle', 'bullet')))).toEqual([409, FIRE_ERRORS.NO_AUTOFIRE]);
+    expect(await said(s.http(s.armed('Quick Rifle', 'rifle')))).toEqual([409, FIRE_ERRORS.NO_AUTOFIRE]);
   });
 
   it('a weapon whose magazine the catalog does not say fires uncounted', async () => {
@@ -206,7 +206,7 @@ describe('a shotgun', () => {
     expect((await s.burst(item, [2], { fireMode: undefined, distance: atDv(13), weaponType: 'Rifle' })).ammo).toEqual({ name: 'Basic Ammunition (slug)', left: 3 });
     inventoryService.reloadWeapon(s.c, item, s.lot('Basic', 'shell'));
     expect(await said(s.http(item, { fire_mode: undefined, weapon_type: 'Rifle' }))).toEqual([409, FIRE_ERRORS.SHELL_LOADED]);
-    expect(await said(s.area(s.armed('Quick Rifle', 'bullet')))).toEqual([409, FIRE_ERRORS.NO_SHELLS]);
+    expect(await said(s.area(s.armed('Quick Rifle', 'rifle')))).toEqual([409, FIRE_ERRORS.NO_SHELLS]);
     expect(await said(s.area(s.own('Boomstick')))).toEqual([409, MAGAZINE_ERRORS.EMPTY]);
   });
 });

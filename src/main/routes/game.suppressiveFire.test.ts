@@ -17,7 +17,7 @@ import type { AreaAttackRequest } from '../services/combat/CombatService.js';
 import type { CombatStatus, EncounterView, SuppressionResult } from '../../shared/types/combat.js';
 
 const gun = (name: string, more: object = {}) => ({
-  name, type: 'ranged', damage: '5d6', rof: 1, magazine: 25, cost: 50, skill: 'Shoulder Arms', hands: 2, ammo_type: 'bullet', availability: 'costly',
+  name, type: 'ranged', damage: '5d6', rof: 1, magazine: 25, cost: 50, skill: 'Shoulder Arms', hands: 2, ammo_type: 'rifle', availability: 'costly',
   description: '[EXAMPLE] invented.', alt_fire: { autofire: 4, suppressive_fire: true }, ...more,
 });
 const cw = (name: string, more: object = {}) => ({ name, type: 'neuralware', humanity_loss: '0', cost: 10, install: 'clinic', description: '[EXAMPLE] Invented.', ...more });
@@ -56,7 +56,7 @@ async function scene({ role = 'Solo', stats = {}, skills = [{ name: 'Concentrati
   const checkout = (itemKey: string, more: object = {}) => inventoryService.checkout(c, [{ itemKey, quantity: 1, ...more }] as never, 'street').items[0].id;
   const own = (name: string) => { const row = checkout(`weapons:${name.toLowerCase()}`); inventoryService.setEquipped(c, row, true); return row; };
   /** One lot of ten rounds in the magazine. */
-  const load = (row: string) => { inventoryService.reloadWeapon(c, row, checkout('ammunition:basic ammunition', { ammoType: 'bullet' })); return row; };
+  const load = (row: string) => { inventoryService.reloadWeapon(c, row, checkout('ammunition:basic ammunition', { ammoType: 'rifle' })); return row; };
   const install = async (name: string, chipSkill?: string) => {
     const item = checkout(`cyberware:${name}`);
     if (chipSkill) ok(await post(`/api/inventory/${c}/cyberware/${item}/chip-skill`, { skill: chipSkill }));
@@ -101,7 +101,7 @@ describe('Suppressive Fire', () => {
     // 8 + 5 + 2 = 15 against 4 + 2 + 8 = 14, 4 + 2 + 9 = 15 and 4 + 9 + 5 = 18
     const r = await s.fire(rifle, [s.npc, tie, brave], [2, 8, 9, 5]);
     expect(r).toMatchObject({
-      attacker_id: s.player, suppression: { stat: 8, skill: 5, d10Roll: 2, total: 15 }, ammo: { name: 'Basic Ammunition', left: 0 },
+      attacker_id: s.player, suppression: { stat: 8, skill: 5, d10Roll: 2, total: 15 }, ammo: { name: 'Basic Ammunition (rifle)', left: 0 },
       targets: [
         { target_id: s.npc, name: '[EXAMPLE] Ganger', must_take_cover: true, roll: { stat: 4, skill: 2, total: 14 } },
         { target_id: tie, must_take_cover: false, roll: { total: 15 } }, { target_id: brave, must_take_cover: false, roll: { total: 18 } },

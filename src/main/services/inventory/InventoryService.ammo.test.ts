@@ -75,27 +75,27 @@ describe('checkout: ammunition', () => {
 
   it('per 10: quantity counts purchases, item data records type and rounds', () => {
     const c = character();
-    const res = svc.checkout(c, [{ itemKey: PRACTICE, quantity: 3, ammoType: 'bullet' }], 'street');
+    const res = svc.checkout(c, [{ itemKey: PRACTICE, quantity: 3, ammoType: 'rifle' }], 'street');
     expect(res.newBalance).toBe(2520);
     const rows = svc.getInventory(c);
     expect(rows).toHaveLength(1);
     expect(rows[0].quantity).toBe(3);
     expect(rows[0].purchase_price).toBe(10);
     expect(rows[0].item_category).toBe('ammunition');
-    expect(data(rows[0])).toMatchObject({ ammo_type: 'bullet', rounds_per_unit: 10 });
+    expect(data(rows[0])).toMatchObject({ ammo_type: 'rifle', rounds_per_unit: 10 });
   });
 
   it('mixed row: two types are two rows; selling both refunds the checkout total exactly (S2)', () => {
     const c = character();
     const res = svc.checkout(c, [
       { itemKey: FLASH, quantity: 2, ammoType: 'grenade' },
-      { itemKey: FLASH, quantity: 1, ammoType: 'bullet' },
+      { itemKey: FLASH, quantity: 1, ammoType: 'rifle' },
     ], 'street');
     expect(res.newBalance).toBe(2400);
     const rows = svc.getInventory(c);
     expect(rows).toHaveLength(2);
     const grenade = rows.find(r => data(r).ammo_type === 'grenade')!;
-    const bullet = rows.find(r => data(r).ammo_type === 'bullet')!;
+    const bullet = rows.find(r => data(r).ammo_type === 'rifle')!;
     expect(grenade).toMatchObject({ quantity: 2, purchase_price: 50 });
     expect(data(grenade).rounds_per_unit).toBe(1);
     expect(bullet).toMatchObject({ quantity: 1, purchase_price: 50 });
@@ -116,8 +116,8 @@ describe('checkout: ammunition', () => {
   it.each([
     ['no ammoType', { itemKey: PRACTICE, quantity: 1 }],
     ['a type the row does not list', { itemKey: PRACTICE, quantity: 1, ammoType: 'grenade' }],
-    ['a row with no types', { itemKey: BLANK, quantity: 1, ammoType: 'bullet' }],
-    ['ammoType on a non-ammo line', { itemKey: PISTOL, quantity: 1, ammoType: 'bullet' }],
+    ['a row with no types', { itemKey: BLANK, quantity: 1, ammoType: 'rifle' }],
+    ['ammoType on a non-ammo line', { itemKey: PISTOL, quantity: 1, ammoType: 'rifle' }],
   ])('refuses %s with the fixed text, rolling back the whole cart', (_label, bad) => {
     const c = character();
     const err = caught(() => svc.checkout(c, [{ itemKey: RAIL, quantity: 1 }, bad], 'street'));
@@ -132,7 +132,7 @@ describe('checkout: Item not found (S3)', () => {
   it('an unknown key gives the fixed text', () => {
     setup();
     const c = character();
-    const err = caught(() => svc.checkout(c, [{ itemKey: 'ammunition:no such rounds', quantity: 1, ammoType: 'bullet' }], 'street'));
+    const err = caught(() => svc.checkout(c, [{ itemKey: 'ammunition:no such rounds', quantity: 1, ammoType: 'rifle' }], 'street'));
     expect(err).toBeInstanceOf(ValidationError);
     expect(err.message).toBe('Item not found');
   });

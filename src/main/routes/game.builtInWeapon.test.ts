@@ -34,8 +34,8 @@ beforeAll(() => {
       cw('Lamp Gun', { type: 'cyberoptics', requires: 'Lamp', slot_cost: 3, description: 'Blinker Exotic Weapon, with only a single shot in the clip, hidden.' }), cw('Lamp Dot', { type: 'cyberoptics', requires: 'Lamp', slot_cost: 1 }),
     ],
     weapons: [
-      ...SYNTHETIC_CORE.weapons, gun('Blinker', { type: 'exotic', damage: '3d6', ammo_type: 'bullet', description: 'A pistol that fires Non-Basic Arrows.' }),
-      gun('Thumper', { damage: '4d6', skill: 'Heavy Weapons', ammo_type: 'grenade', hands: 2 }), gun('Pocket Gun', { ammo_type: 'bullet' }), gun('Long Gun', { hands: 2, ammo_type: 'bullet' }),
+      ...SYNTHETIC_CORE.weapons, gun('Blinker', { type: 'exotic', damage: '3d6', ammo_type: 'rifle', description: 'A pistol that fires Non-Basic Arrows.' }),
+      gun('Thumper', { damage: '4d6', skill: 'Heavy Weapons', ammo_type: 'grenade', hands: 2 }), gun('Pocket Gun', { ammo_type: 'heavy_pistol' }), gun('Long Gun', { hands: 2, ammo_type: 'rifle' }),
     ],
     armor: [...SYNTHETIC_CORE.armor, { name: 'Tin Shield', hp: 6, penalty: 0, covers: ['body'], cost: 80, availability: 'premium', description: '[EXAMPLE]' }],
     ammunition: [...SYNTHETIC_CORE.ammunition,
@@ -188,7 +188,7 @@ describe('a built-in gun with one round', () => {
     const s = await scene();
     const [eye] = [await s.put('Winker'), await s.put('Cyberarm', 'left')];
     const thumper = await s.put('Thumper Arm', 'left');
-    for (const wrong of [s.lot('Basic'), s.lot('Biting', 'grenade'), s.lot('Slug', 'bullet'), s.buy('Pocket Gun', 'weapons')]) {
+    for (const wrong of [s.lot('Basic'), s.lot('Biting', 'grenade'), s.lot('Slug', 'rifle'), s.buy('Pocket Gun', 'weapons')]) {
       expect(await said(s.load(eye, wrong))).toEqual([400, CYBERWEAPON_ERRORS.WRONG_ITEM]);
     }
     expect(await said(s.load(thumper, s.lot('Biting')))).toEqual([400, CYBERWEAPON_ERRORS.WRONG_ITEM]);

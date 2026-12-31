@@ -168,6 +168,16 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(v21([{ name: 'Club', type: 'melee', damage: '2d6', rof: 2, melee_class: 'medium' }]), 22, CORE)).toEqual([]);
   });
 
+  it('(#597) weapons: a file whose guns fire plain bullets and that names no calibre, whatever the book', () => {
+    const gun = (ammo_type: string, type = 'ranged') => ({ name: `[EXAMPLE] ${ammo_type} ${type}`, type, damage: '2d6', hands: 1, ammo_type });
+    const v32 = (weapons: unknown[], upgrade_version = 32) => cleanFile({ upgrade_version }, { weapons });
+    expect(upgradeCategories(v32([gun('bullet'), gun('slug')]), 33, 'some-book')).toEqual(['weapons']);
+    expect(upgradeCategories(v32([gun('bullet'), gun('rifle')]), 33, 'some-book')).toEqual([]);
+    expect(upgradeCategories(v32([gun('slug'), gun('arrow')]), 33, 'some-book')).toEqual([]);
+    expect(upgradeCategories(v32([gun('bullet', 'exotic')]), 33, 'some-book')).toEqual([]);
+    expect(upgradeCategories(v32([gun('bullet')], 33), 33, 'some-book')).toEqual([]);
+  });
+
   it('(#475) weapons: a typed row with no table-column field, or non-dice damage, needs weapons only', () => {
     const pistol = { name: 'Pocket Pistol', type: 'ranged', damage: '3d4', rof: 2, cost: 70, availability: 'costly' };
     const v6 = (weapons: unknown[], meta: Record<string, unknown> = {}) => cleanFile({ upgrade_version: 6, ...meta }, { weapons });

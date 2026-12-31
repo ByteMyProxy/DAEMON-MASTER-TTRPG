@@ -14,7 +14,7 @@ import type { AmbushRequest, AreaAttackRequest, AreaTarget, AttackRequest, GrabR
 import type { AmbushResult, AreaAttackResult, CombatResult, EncounterView, SuppressionResult } from '../../shared/types/combat.js';
 
 const weapon = (name: string, more: object = {}) => ({
-  name, type: 'ranged', skill: 'Handgun', damage: '4d6', rof: 2, magazine: 8, hands: 1, ammo_type: 'bullet', cost: 50, availability: 'costly', description: '[EXAMPLE] invented.', ...more,
+  name, type: 'ranged', skill: 'Handgun', damage: '4d6', rof: 2, magazine: 8, hands: 1, ammo_type: 'rifle', cost: 50, availability: 'costly', description: '[EXAMPLE] invented.', ...more,
 });
 const skill = (name: string, stat: string) => ({ name, stat, category: 'awareness', description: 'A synthetic skill.' });
 const RANGED = ['Quick Pistol', 'Dart Gun', 'Tin Bow', 'Grenade Launcher', 'Loud Rifle'];

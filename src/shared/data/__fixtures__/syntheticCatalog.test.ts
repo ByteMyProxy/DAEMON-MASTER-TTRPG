@@ -24,7 +24,7 @@ describe('synthetic catalog fixture (#255)', () => {
   });
 
   it('#475: the extended pistol and the invented exotic pass the weapons guard; the exotic is not in SYNTHETIC_CORE', () => {
-    expect(SYN_WEAPON_PISTOL).toMatchObject({ hands: 1, ammo_type: 'bullet' });
+    expect(SYN_WEAPON_PISTOL).toMatchObject({ hands: 1, ammo_type: 'heavy_pistol' });
     expect(CATALOG_VALIDATORS.weapons(SYN_WEAPON_PISTOL)).toBe(true);
     expect(CATALOG_VALIDATORS.weapons(SYN_WEAPON_EXOTIC)).toBe(true);
     expect(SYN_WEAPON_EXOTIC).toMatchObject({ type: 'exotic', counterpart: SYN_WEAPON_PISTOL.name });

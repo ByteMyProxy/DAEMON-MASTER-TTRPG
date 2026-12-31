@@ -5,7 +5,7 @@
  * (`item_data.in_weapon`, the weapon's row id), one unit = one round. Size and ammunition type come from the weapon's catalog
  * row when they are needed. Pure, server and UI.
  */
-import { isLotRounds, type AmmoType } from './ammoUnit.js';
+import { ammoFamily, ammoTypeText, isAmmoType, isLotRounds, type AmmoType } from './ammoUnit.js';
 import { firesRound, heldIn, isBasicAmmo, loadsOf } from './cyberweapon.js';
 import { readAltFire } from '../combat/fireModes.js';
 import type { Weapon } from '../types/gamedata.js';
@@ -96,9 +96,12 @@ export const ammoKey = (row: Pick<AmmoRow, 'item_key' | 'item_data'>): string =>
 /** #271: a shotgun shell, which hits everybody in front. */
 export const isShell = (row: Pick<AmmoRow, 'item_data'>): boolean => typeOf(row) === 'shell';
 
-/** The name of an ammunition row; what goes into a shotgun also says which of the two it is. */
-export const ammoName = (row: Pick<AmmoRow, 'item_name' | 'item_data'>): string =>
-  (isShell(row) || typeOf(row) === 'slug' ? `${row.item_name} (${typeOf(row)})` : row.item_name);
+/** The name of an ammunition row; slug or shell (#271) and the calibre of a bullet (#597) are said with it. */
+export const ammoName = (row: Pick<AmmoRow, 'item_name' | 'item_data'>): string => {
+  const type = typeOf(row);
+  return isAmmoType(type) && (type === 'slug' || type === 'shell' || ammoFamily(type) !== type)
+    ? `${row.item_name} (${ammoTypeText(type)})` : row.item_name;
+};
 
 /** The owned ammunition that fits, loose rows only. `itemOf` is the live catalog row of an ammunition row. */
 export function ammoChoices(feed: Feed, rows: readonly AmmoRow[], itemOf: (row: AmmoRow) => Record<string, unknown> | undefined): AmmoChoice[] {

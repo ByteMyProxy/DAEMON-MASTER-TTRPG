@@ -56,7 +56,7 @@ describe('ammunition and weapon attachments (#474)', () => {
   it('Flash Canister -> one entry per type with unit text, both at the row cost and row key', async () => {
     const flash = (await entriesFor()).filter(e => e.name === '[EXAMPLE] Flash Canister');
     expect(flash.map(e => [e.lineKey, e.ammoType, e.unitText, e.cost, e.itemKey])).toEqual([
-      ['ammunition:[example] flash canister|bullet', 'bullet', 'per 10 rounds', 50, 'ammunition:[example] flash canister'],
+      ...['medium_pistol', 'heavy_pistol', 'very_heavy_pistol', 'rifle'].map((t) => [`ammunition:[example] flash canister|${t}`, t, 'per 10 rounds', 50, 'ammunition:[example] flash canister']),
       ['ammunition:[example] flash canister|grenade', 'grenade', 'each', 50, 'ammunition:[example] flash canister'],
     ]);
   });

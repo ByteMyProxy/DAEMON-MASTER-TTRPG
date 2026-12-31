@@ -27,7 +27,7 @@ import type { StepProps } from './WizardShell';
 import type { CharacterWeapon, GearItem } from '@shared/types/character';
 import type { Weapon, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment } from '@shared/types/gamedata';
 import { CREATION_AMMO_CATEGORY, CREATION_ATTACHMENT_CATEGORY, creationQty } from '@shared/data/creationPurchases';
-import { ammoRoundsPerPurchase, ammoUnitText, purchasableAmmoTypes, type AmmoType } from '@shared/data/ammoUnit';
+import { ammoRoundsPerPurchase, ammoTypeText, ammoUnitText, purchasableAmmoTypes, type AmmoType } from '@shared/data/ammoUnit';
 import { gearLineKey } from './gearQuantity';
 import { ShopRow, SelectedGear } from './GearShop';
 
@@ -465,7 +465,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
               <ShopRow
                 key={`${row.name}|${type}`}
                 item={row}
-                detail={type}
+                detail={ammoTypeText(type)}
                 unit={unitText}
                 {...shopLine({ name: row.name, cost: row.cost, category: CREATION_AMMO_CATEGORY, ammo_type: type })}
               />

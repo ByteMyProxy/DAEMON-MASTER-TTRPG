@@ -2,10 +2,10 @@ import type { SpecialMoveId } from '../combat/specialMoves.js';
 import type { CharacterStats, CyberpunkRole } from './character.js';
 import type { BlockChange, GroupSize } from '../combat/encounterGroup.js';
 import { DEFENSE_KINDS, type DefenseKind, type NetRating } from './netrun.js';
-import type { AMMO_TYPES, MELEE_CLASSES } from '../data/catalogGuards.js';
+import type { AMMO_TYPES, MELEE_CLASSES, WEAPON_AMMO_TYPES } from '../data/catalogGuards.js';
 
 export type MeleeClass = typeof MELEE_CLASSES[number];
-export type AmmoType = typeof AMMO_TYPES[number];
+export type AmmoType = typeof WEAPON_AMMO_TYPES[number];
 
 /** Structured alt fire (#475): `autofire` is the multiplier (integer 2-10); flags are only ever true. */
 export interface WeaponAltFire {
@@ -58,7 +58,7 @@ export interface Ammunition {
   cost: number;
   cost_unit: 'per_10_units' | 'per_unit';    // Basic/special types vs grenades/rockets
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
-  compatible_ammo_types: ('bullet' | 'slug' | 'shell' | 'arrow' | 'grenade' | 'rocket')[];
+  compatible_ammo_types: (typeof AMMO_TYPES[number])[];
   effect: string;
   special_effect?: {
     damage_type?: 'direct_hp' | 'standard';

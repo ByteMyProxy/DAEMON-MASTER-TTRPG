@@ -9,7 +9,7 @@ const want = { key: 'gear:lamp' };
 describe('an offer', () => {
   it('is read as sent', () => {
     expect(readTradeOffer({ give, want })).toEqual({ give, want });
-    expect(readTradeOffer({ give, want: { key: 'ammunition:basic', ammo_type: 'bullet' } })?.want.ammo_type).toBe('bullet');
+    expect(readTradeOffer({ give, want: { key: 'ammunition:basic', ammo_type: 'heavy_pistol' } })?.want.ammo_type).toBe('heavy_pistol');
   });
   it.each([
     [null], [{}], [{ give }], [{ give: [], want }], [{ give, want, price: 1 }], [{ give, want: { key: '' } }], [{ give, want: { key: 'x'.repeat(257) } }], [{ give, want: { ...want, cost: 1 } }],
@@ -45,7 +45,7 @@ describe("the host's answer", () => {
 });
 
 it('says what was traded, short enough for a note', () => {
-  expect(tradeText(['Lamp'], [{ name: 'Rope' }, { name: 'Basic', ammo_type: 'bullet' }])).toBe('Lamp for Rope and Basic (bullet)');
+  expect(tradeText(['Lamp'], [{ name: 'Rope' }, { name: 'Basic', ammo_type: 'heavy_pistol' }])).toBe('Lamp for Rope and Basic (heavy pistol)');
   expect(tradeText(['a', 'b', 'c', 'd'], [{ name: 'e' }])).toBe('a, b and 2 more for e');
   expect(tradeText(Array(20).fill('x'.repeat(200)), Array(4).fill({ name: 'y'.repeat(200) })).length).toBeLessThanOrEqual(200);
 });

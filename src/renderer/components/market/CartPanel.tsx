@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useCartStore, quantityStep } from '@/state/cartStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
+import { ammoTypeText } from '@shared/data/ammoUnit';
 import { hostsOf } from '@shared/data/cyberwareInstall';
 import { pairedHint } from './pairedHint';
 import { useCannotBuy } from './marketAccess';
@@ -65,7 +66,7 @@ export function CartPanel({ characterId, npcId, nightMarket = false }: CartPanel
                 <div className="flex-1 min-w-0">
                   <p className="text-text truncate">{item.name}</p>
                   {item.ammoType !== undefined && (
-                    <p className="text-text-muted">{item.ammoType} · {item.unitText}</p>
+                    <p className="text-text-muted">{ammoTypeText(item.ammoType)} · {item.unitText}</p>
                   )}
                   <p className="text-text-muted font-mono">{item.cost}eb {item.ammoType !== undefined ? 'per purchase' : 'each'}</p>
                   {cannotBuy(item) && <p className="text-warning">Not to be had right now</p>}

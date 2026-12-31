@@ -155,7 +155,7 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
     const c = await cm.create({
       data: makeChar({ gear: [
         { ...tool(SYN_GEAR.name), quantity: 3 },
-        { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 3 },
+        { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'rifle', quantity: 3 },
       ] }),
     });
     expect(inv.getInventory(c.id).map(r => [r.item_name, r.quantity, r.purchase_price])).toEqual(
@@ -167,7 +167,7 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
   it.each([
     ['equipment only', { gear: [tool(CRATE.name), tool('Pocket Lamp')], fashion: [{ name: 'Plain Weave Top', cost: 0 }] }, 0],
     ['stacks and fashion over 800', {
-      gear: [{ ...tool('Pocket Lamp'), quantity: 10 }, { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'bullet' as const, quantity: 7 }],
+      gear: [{ ...tool('Pocket Lamp'), quantity: 10 }, { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'rifle' as const, quantity: 7 }],
       fashion: [{ name: 'Plain Weave Top', cost: 0 }, coat, coat],
     }, 2550 - 450 - 200 - 70 - 860],
   ])('S1: what was paid for every row of a build (%s) adds up to exactly 2550; it sells for the listed prices (#621)', async (_label, bought, cash) => {

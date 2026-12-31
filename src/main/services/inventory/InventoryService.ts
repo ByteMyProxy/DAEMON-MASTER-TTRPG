@@ -21,7 +21,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
-import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, purchasableAmmoTypes, isLotRounds } from '../../../shared/data/ammoUnit.js';
+import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, isBuyableAmmo, purchasableAmmoTypes, isLotRounds } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import {
   cashPaid, creationBudget, creationCharge, creationTotals, exceedsCreationBudget, installedHumanityLoss, kitMissing, linkArmDecks, loadDeck,
@@ -197,6 +197,11 @@ interface ItemLine {
 
 const storedPerUnit = (category: string, item: Record<string, unknown>): boolean =>
   category === 'cyberware' || category === 'weapon-attachments' || (category === 'armor' && isShield(item));
+
+/** #597: new ammunition is bought or given for one calibre; a plain `bullet` exists only in data from before. */
+function assertSoldAs(hit: { item: Record<string, unknown>; catalogCategory: string }, ammoType: string | undefined): void {
+  if (hit.catalogCategory === 'ammunition' && !isBuyableAmmo(hit.item, ammoType)) throw new ValidationError(AMMO_ERRORS.TYPE);
+}
 
 /** The line of a catalog item, as the Market and the GM's gifts store it. Throws the fixed 400s. */
 function catalogLine(
@@ -466,6 +471,7 @@ export class InventoryService {
           // SEC (#474 S3): fixed text, the key is never echoed.
           throw new ValidationError('Item not found');
         }
+        assertSoldAs(result, req.ammoType);
         const line = catalogLine(req.itemKey, result, req.quantity, req.ammoType);
         // SEC (S1): never price a checkout from a negative/non-finite catalog cost
         if (line.price === null) {
@@ -573,6 +579,7 @@ export class InventoryService {
       if (!hit) continue;
       // The key comes from the row found, never from the GM's spelling
       const key = `${category}:${String(hit.item.name).toLowerCase()}`;
+      assertSoldAs(hit, req.ammoType);
       return catalogLine(key, hit, req.quantity, category === 'ammunition' ? req.ammoType : undefined, true);
     }
     if (req.isKey) throw new ValidationError(GRANT_ERRORS.UNKNOWN);

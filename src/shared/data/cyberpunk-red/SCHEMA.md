@@ -26,7 +26,7 @@
 | `quality` | enum? | Weapon quality tier: `poor`, `average`, `excellent` (Core Rulebook PDF p.343: Excellent adds +1 to the attack check, Poor jams on a Critical Failure; the tier also sets the price category). Defaults to `average` if omitted. Extraction sets it on exotics only (#475: as printed, else `average`) |
 | `hands` | 1 \| 2? | Hands needed to use the weapon (Core PDF p.95, p.342); absent on melee class rows |
 | `melee_class` | enum? | `light`, `medium`, `heavy`, `very_heavy`: the melee weapon class (Core PDF p.93); an exotic with a class and no skill attacks as melee |
-| `ammo_type` | enum? | The ammunition category it fires, one of the `ammunition` `ammo_type` values; pistol and rifle kinds are `bullet` |
+| `ammo_type` | enum? | The ammunition category it fires, by calibre for a pistol or rifle (`medium_pistol`, `heavy_pistol`, `very_heavy_pistol`, `rifle`; `bullet` when the cell gives a pistol no size), else one of the `ammunition` categories (#597) |
 | `alt_fire` | object? | Alternate fire modes printed with the row: `autofire` (integer 2-10), `suppressive_fire`, `shotgun_shell`, `explosive` (`true` only); at least one key |
 | `counterpart` | string? | Exotics only, set by code: the ordinary weapon whose missing stats it took (Core PDF p.96, p.348) |
 | `burns` | number? | Exotics only, set by code from the weapon's own text (#773): HP that a target it set on fire loses at the end of each Turn (1-20) |
@@ -51,9 +51,9 @@ The extractor reads every printed weapon-table column: skill, magazine with its 
 **Illustrative example (invented values):**
 ```json
 { "name": "[EXAMPLE] Sample Pistol", "type": "ranged", "skill": "Handgun", "damage": "2d6", "rof": 2, "magazine": 8,
-  "ammo_type": "bullet", "hands": 1, "concealable": true, "alt_fire": { "autofire": 3 }, "cost": 50, "availability": "costly" }
+  "ammo_type": "heavy_pistol", "hands": 1, "concealable": true, "alt_fire": { "autofire": 3 }, "cost": 50, "availability": "costly" }
 { "name": "[EXAMPLE] Glow Pistol", "type": "exotic", "description": "Fires like a sample pistol, but glows.",
-  "damage": "2d6", "skill": "Handgun", "rof": 2, "magazine": 8, "ammo_type": "bullet", "hands": 1, "concealable": true,
+  "damage": "2d6", "skill": "Handgun", "rof": 2, "magazine": 8, "ammo_type": "heavy_pistol", "hands": 1, "concealable": true,
   "counterpart": "[EXAMPLE] Sample Pistol", "quality": "average", "cost": 120, "availability": "premium" }
 { "name": "[EXAMPLE] Sample Club", "type": "melee", "melee_class": "medium", "damage": "2d6", "rof": 2, "concealable": false,
   "cost": 50, "availability": "costly" }

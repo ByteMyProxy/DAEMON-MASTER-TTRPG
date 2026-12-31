@@ -1,6 +1,7 @@
 import { Minus, Plus, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ammoTypeText } from '@shared/data/ammoUnit';
 import type { GearItem } from '@shared/types/character';
 import { creationQty } from '@shared/data/creationPurchases';
 import { CHECKOUT_MAX_QUANTITY } from '@shared/schemas/checkoutLimits';
@@ -109,7 +110,7 @@ export function SelectedGear({ gear, shows, priceOf, dispatch }: SelectedGearPro
             <div className="flex items-center gap-2">
               <span>{item.name}</span>
               {item.ammo_type && (
-                <span className="text-xs text-text-muted">{item.ammo_type}{price?.unit ? ` · ${price.unit}` : ''}</span>
+                <span className="text-xs text-text-muted">{ammoTypeText(item.ammo_type)}{price?.unit ? ` · ${price.unit}` : ''}</span>
               )}
               <div className="flex items-center gap-0.5">
                 {step('One fewer', quantity - 1, quantity <= 1, <Minus className="w-3 h-3" />)}

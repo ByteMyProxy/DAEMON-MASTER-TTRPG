@@ -142,14 +142,14 @@ describe('a counter-offer', () => {
 
 describe('what was offered stays what was offered', () => {
   const lot = { key: 'unpriced:ammunition:boom', name: 'Boom', category: 'ammunition' };
-  const shoot = (id: string, rounds: number) => sql().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ?').run(JSON.stringify({ ammo_type: 'bullet', rounds_per_unit: rounds }), id);
+  const shoot = (id: string, rounds: number) => sql().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ?').run(JSON.stringify({ ammo_type: 'rifle', rounds_per_unit: rounds }), id);
 
   it('a lot that lost rounds since is another offer, for a counter-offer and for a yes', async () => {
     const s = await scene();
-    const boom = s.own({ ...lot, data: { ammo_type: 'bullet', rounds_per_unit: 10 } });
+    const boom = s.own({ ...lot, data: { ammo_type: 'rifle', rounds_per_unit: 10 } });
     const ask = host({ decision: 'counter', line: '[EXAMPLE] Rope.', goods: [2] });
     const first = (await s.offer(boom)).body.trade;
-    expect(first.offered).toEqual(['Boom (10 rounds, bullet)']);
+    expect(first.offered).toEqual(['Boom (10 rounds, rifle)']);
     shoot(boom, 2);
     const res = await s.take(first.id);
     expect([res.status, res.body.error, s.items(), s.ledger()]).toEqual([409, BARTER_ERRORS.CHANGED, ['1 Boom'], []]);
@@ -160,6 +160,13 @@ describe('what was offered stays what was offered', () => {
     vi.spyOn(barterService['llm'], 'complete').mockImplementation(async () => { shoot(boom, 1); return { text: '{"decision":"accept","line":"Deal."}' } as never; });
     const yes = await s.send({ give: [{ inventoryId: boom, quantity: 1 }], want: { key: 'gear:rope' } });
     expect([yes.status, yes.body.error, s.items()]).toEqual([409, BARTER_ERRORS.CHANGED, ['1 Boom']]);
+  });
+
+  it('a counter-offer of plain bullets from before calibres can still be taken (#597)', async () => {
+    const s = await scene();
+    vi.spyOn(gameDataService, 'getItemByKey').mockReturnValue({ item: { name: 'A', cost: 10, cost_unit: 'per_10_units', compatible_ammo_types: ['bullet'] }, catalogCategory: 'ammunition' } as never);
+    const { text } = inventoryService.barter(s.id, [{ inventoryId: s.own(), quantity: 1 }], [{ key: 'ammunition:a', name: 'A', ammo_type: 'bullet' }]);
+    expect(text).toBe('Lamp for A (bullet)');
   });
 
   it('nothing is traded when the GM took over while the host was thinking', async () => {
@@ -257,6 +264,6 @@ it('ammunition is offered per type, and what has no price or is a per-room vehic
     'gear:free': { item: { name: 'F' }, catalogCategory: 'gear' },
     'vehicles:room': { item: { name: 'R', cost: 5, per_room: true }, catalogCategory: 'vehicles' },
   } as Record<string, unknown>)[key]) as never);
-  expect(inventoryService.goodsOf('ammunition:a').map((g) => [g.ammo_type, g.price]).sort()).toEqual([['arrow', 10], ['bullet', 10]]);
+  expect(inventoryService.goodsOf('ammunition:a').map((g) => [g.ammo_type, g.price]).sort()).toEqual(['arrow', 'heavy_pistol', 'medium_pistol', 'rifle', 'very_heavy_pistol'].map((t) => [t, 10]));
   expect(['gear:free', 'vehicles:room', 'gear:none'].map((k) => inventoryService.goodsOf(k))).toEqual([[], [], []]);
 });

@@ -10,7 +10,7 @@ import { RECOVERY_LIMITS, THERAPY_BY } from '../rules/therapy.js';
 import { THERAPY_KINDS } from '../types/gamedata.js';
 import Ajv from 'ajv';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
-import { AMMO_TYPES } from '../data/catalogGuards.js';
+import { WEAPON_AMMO_TYPES } from '../data/catalogGuards.js';
 import { SIDES } from '../data/cyberwareMounts.js';
 
 // SEC: UUID pattern for validating itemKey UUIDs in request bodies
@@ -35,7 +35,7 @@ export const CheckoutItemSchema = {
     itemKey: { type: 'string' as const, pattern: ITEM_KEY_PATTERN, maxLength: ITEM_KEY_MAX_LENGTH },
     quantity: { type: 'integer' as const, minimum: 1, maximum: CHECKOUT_MAX_QUANTITY },
     // #474: the ammunition type of an ammo line; the service checks it against the row's own list.
-    ammoType: { type: 'string' as const, enum: [...AMMO_TYPES] },
+    ammoType: { type: 'string' as const, enum: WEAPON_AMMO_TYPES.filter((t) => t !== 'bullet') },
   },
   additionalProperties: false,
 };

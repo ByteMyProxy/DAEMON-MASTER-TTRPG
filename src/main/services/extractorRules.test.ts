@@ -589,9 +589,10 @@ describe('#475 weapon cell parsers', () => {
     expect(parseMagazineCell('12345')).toEqual({});
   });
 
-  it('ammoTypeFromKind: pistol/rifle calibres are bullets, singular ammo kinds map, others none', () => {
+  it('ammoTypeFromKind: a pistol or rifle by its calibre (#597), without a size a bullet; singular ammo kinds map, others none', () => {
     expect(ammoTypeFromKind('Pocket Pistol')).toBe('bullet');
-    expect(ammoTypeFromKind('Pocket Rif l e')).toBe('bullet');
+    expect(ammoTypeFromKind('Pocket Rif l e')).toBe('rifle');
+    expect(['M Pistol', 'H Pistol', 'VH Pistol', 'Very Heavy Pistol', 'Pistol or Rifle'].map(ammoTypeFromKind)).toEqual(['medium_pistol', 'heavy_pistol', 'very_heavy_pistol', 'very_heavy_pistol', 'bullet']);
     expect(ammoTypeFromKind('Slug')).toBe('slug');
     expect(ammoTypeFromKind('Arrows')).toBe('arrow');
     expect(ammoTypeFromKind('Rocket')).toBe('rocket');

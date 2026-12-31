@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { makeOlder } from '../services/campaign/__fixtures__/olderSnapshot.js';
 import request from 'supertest';
 import path from 'path';
+import { AMMO_ERRORS } from '../../shared/data/ammoUnit.js';
 import { app, campaignManager, combatService, db, gameDataService, inventoryService, netrunningService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { installKit } from '../services/netrunning/__fixtures__/dive.js';
@@ -14,7 +15,7 @@ import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
 import { atDv, SYNTHETIC_CORE, SYN_PROGRAM_CYBERDECK, SYN_WEAPON_EXOTIC, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CombatResult, CombatStatus, EncounterView } from '../../shared/types/combat.js';
 
-const gun = (name: string, more: object) => ({ name, type: 'ranged', damage: '2d6', rof: 2, magazine: 12, cost: 90, skill: 'Handgun', concealable: true, hands: 1, availability: 'premium', ammo_type: 'bullet', description: '[EXAMPLE]', ...more });
+const gun = (name: string, more: object) => ({ name, type: 'ranged', damage: '2d6', rof: 2, magazine: 12, cost: 90, skill: 'Handgun', concealable: true, hands: 1, availability: 'premium', ammo_type: 'rifle', description: '[EXAMPLE]', ...more });
 const ammo = (name: string, effect: string, more: object = {}) => ({ name: `${name} Ammunition`, cost: 25, availability: 'premium', compatible_ammo_types: ['bullet', 'arrow', 'grenade'], cost_unit: 'per_10_units', effect, ...more });
 const seed = (weapons: object[] = [gun('Pocket Gun', { magazine: 4 }), gun('Long Gun', { magazine: 30, hands: 2 }), gun('Reed Bow', { magazine: undefined, ammo_type: 'arrow', rof: 1 }), SYN_WEAPON_EXOTIC]) => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
@@ -44,7 +45,7 @@ async function scene(bought?: { weapons: object[]; gear: object[] }, role = 'Sol
   inventoryService.adjustBalance(c, 5000, 'test funds');
   const checkout = (itemKey: string, quantity: number, more: object = {}) => inventoryService.checkout(c, [{ itemKey, quantity, ...more }] as never, 'street').items[0].id;
   const own = (name: string, quantity = 1) => { const item = checkout(`weapons:${name.toLowerCase()}`, quantity); inventoryService.setEquipped(c, item, true); return item; };
-  const lot = (name: string, quantity = 1, ammoType = 'bullet') => checkout(`ammunition:${name.toLowerCase()} ammunition`, quantity, { ammoType });
+  const lot = (name: string, quantity = 1, ammoType = 'rifle') => checkout(`ammunition:${name.toLowerCase()} ammunition`, quantity, { ammoType });
   const reload = (item: string, round: string | null) => post(`/api/inventory/${c}/weapons/${item}/reload`, { item_id: round });
   const rows = () => inventoryService.getInventory(c);
   const data = (r: { item_data: string }) => JSON.parse(r.item_data) as Record<string, unknown>;
@@ -91,9 +92,9 @@ describe('a magazine', () => {
     const lot = s.lot('Biting');
     ok(await s.reload(item, lot));
     expect(s.stock()).toEqual(['Biting 1x6 @17', 'Biting 4x1 @2 in']);
-    expect(await s.seen(item)).toMatchObject({ rounds: { count: 4, size: 4 }, loaded: 'Biting Ammunition', loads: [{ name: 'Biting Ammunition', rounds: 6 }] });
+    expect(await s.seen(item)).toMatchObject({ rounds: { count: 4, size: 4 }, loaded: 'Biting Ammunition (rifle)', loads: [{ name: 'Biting Ammunition (rifle)', rounds: 6 }] });
     const hit = await f.shoot(item, HIT);
-    expect(hit).toMatchObject({ ammo: { name: 'Biting Ammunition', left: 3 }, attack: { hit: true } });
+    expect(hit).toMatchObject({ ammo: { name: 'Biting Ammunition (rifle)', left: 3 }, attack: { hit: true } });
     expect(await f.sp()).toBe(2); // 5 - 3: the round does what it says
     expect(await f.shoot(item, MISS)).toMatchObject({ ammo: { left: 2 }, attack: { hit: false } });
     for (const left of [1, 0]) expect((await f.shoot(item, MISS)).ammo?.left).toBe(left);
@@ -122,7 +123,7 @@ describe('a magazine', () => {
     expect(await said(s.reload(item, s.rows().find((r) => r.quantity === 1 && r.item_category === 'ammunition')!.id))).toEqual([409, MAGAZINE_ERRORS.FULL]);
     ok(await s.reload(item, null));
     ok(await s.reload(item, s.lot('Biting')));
-    expect((await s.seen(item))).toMatchObject({ rounds: { count: 10, size: 30 }, loaded: 'Biting Ammunition' });
+    expect((await s.seen(item))).toMatchObject({ rounds: { count: 10, size: 30 }, loaded: 'Biting Ammunition (rifle)' });
   });
 
   it('never holds two kinds: the others go back to the inventory', async () => {
@@ -132,7 +133,7 @@ describe('a magazine', () => {
     ok(await s.reload(item, basic));
     ok(await s.reload(item, biting));
     expect(s.stock()).toEqual(['Basic 1x6 @17', 'Basic 4x1 @2', 'Biting 1x6 @17', 'Biting 4x1 @2 in']);
-    expect((await s.seen(item))?.loads).toEqual([{ item_id: expect.any(String), name: 'Basic Ammunition', rounds: 10 }, { item_id: expect.any(String), name: 'Biting Ammunition', rounds: 6 }]);
+    expect((await s.seen(item))?.loads).toEqual([{ item_id: expect.any(String), name: 'Basic Ammunition (rifle)', rounds: 10 }, { item_id: expect.any(String), name: 'Biting Ammunition (rifle)', rounds: 6 }]);
   });
 
   it('refuses what does not fit, what is in another weapon and what is not a weapon', async () => {
@@ -140,6 +141,9 @@ describe('a magazine', () => {
     const [item, other] = [s.own('Pocket Gun'), s.own('Long Gun')];
     expect(await said(s.reload(item, s.lot('Basic', 1, 'arrow')))).toEqual([400, MAGAZINE_ERRORS.WRONG_ITEM]);
     expect(await said(s.reload(item, other))).toEqual([400, MAGAZINE_ERRORS.WRONG_ITEM]);
+    for (const calibre of ['medium_pistol', 'heavy_pistol', 'very_heavy_pistol']) { // #597: the gun fires rifle rounds
+      expect(await said(s.reload(item, s.lot('Basic', 1, calibre)))).toEqual([400, MAGAZINE_ERRORS.WRONG_ITEM]);
+    }
     expect(await said(s.reload(item, null))).toEqual([409, MAGAZINE_ERRORS.NOTHING_IN]);
     const grenade = s.lot('Basic', 1, 'grenade');
     expect(() => inventoryService.attackWeapon(s.c, grenade, { states: [], injuries: [], body: 6 } as never, grenade)).toThrow(MAGAZINE_ERRORS.NO_CHOICE);
@@ -150,6 +154,17 @@ describe('a magazine', () => {
     const stranger = await scene();
     expect((await s.reload(item, stranger.lot('Basic'))).status).toBe(404);
     expect((await stranger.reload(item, null)).status).toBe(404);
+  });
+
+  it('a lot from before calibres still fits, keeps its price and is no longer sold (#597)', async () => {
+    const s = await scene();
+    const item = s.own('Pocket Gun');
+    const old = s.lot('Basic');
+    db.getDatabase().prepare("UPDATE character_inventory SET item_data = json_set(item_data, '$.ammo_type', 'bullet') WHERE id = ?").run(old);
+    ok(await s.reload(item, old));
+    expect(await s.seen(item)).toMatchObject({ rounds: { count: 4, size: 4 }, loaded: 'Basic Ammunition' });
+    expect(s.stock()).toEqual(['Basic 1x6 @17', 'Basic 4x1 @2 in']);
+    expect(() => s.lot('Basic', 1, 'bullet')).toThrow(AMMO_ERRORS.TYPE);
   });
 
   it('refuses a request that is not exactly an ammunition or null', async () => {
@@ -181,7 +196,7 @@ describe('a magazine', () => {
     expect(await said(s.sell(loaded.id))).toEqual([400, MAGAZINE_ERRORS.LOADED]);
     seed([]);
     try {
-      expect(await s.seen(item)).toMatchObject({ untracked: true, rounds: { count: 4, size: null }, loaded: 'Basic Ammunition' });
+      expect(await s.seen(item)).toMatchObject({ untracked: true, rounds: { count: 4, size: null }, loaded: 'Basic Ammunition (rifle)' });
       ok(await s.reload(item, null)); // what is in it is never trapped
       expect(s.stock()).toEqual(['Basic 1x10 @25', 'Basic 1x6 @17', 'Basic 4x1 @2']);
       expect(await s.seen(item)).not.toHaveProperty('rounds');
@@ -219,12 +234,12 @@ it('what was bought at creation is the same ammunition as from the Market, and i
   const start = (ammo_type: string) => ({ name: 'Basic Ammunition', cost: 25, category: 'Ammunition', ammo_type, quantity: 1 });
   const s = await scene({
     weapons: [{ name: 'Long Gun', damage: '2d6', rof: 2, type: 'ranged', equipped: true }, { name: 'Reed Bow', damage: '2d6', rof: 1, type: 'ranged', equipped: true }],
-    gear: [start('bullet'), start('arrow')],
+    gear: [start('rifle'), start('arrow')],
   });
   const of = (name: string) => s.rows().find((r) => r.item_name === name)!.id;
   const [item, bow] = [of('Long Gun'), of('Reed Bow')];
   expect(s.rows().find((r) => r.id === item)!.item_category).toBe('weapon');
-  const own = s.rows().find((r) => r.item_category === 'ammunition' && s.data(r).ammo_type === 'bullet')!;
+  const own = s.rows().find((r) => r.item_category === 'ammunition' && s.data(r).ammo_type === 'rifle')!;
   ok(await s.reload(item, own.id));
   ok(await s.reload(item, s.lot('Basic', 1))); // tops up, throws nothing out
   expect(await s.seen(item)).toMatchObject({ rounds: { count: 20, size: 30 }, loads: [] });
@@ -233,7 +248,7 @@ it('what was bought at creation is the same ammunition as from the Market, and i
   const f = await fight(s);
   expect((await f.shoot(bow, MISS)).ammo).toEqual({ name: 'Basic Ammunition' }); // one kind: no choice to make
   const seen = projectInventoryForGM(s.rows(), cachedCyberwareLookup(gameDataService.getCyberware()), (row) => inventoryService.magazineSize(row));
-  expect(seen.find((i) => i.item_name === 'Long Gun')?.magazine).toBe('20 of 30, Basic Ammunition');
+  expect(seen.find((i) => i.item_name === 'Long Gun')?.magazine).toBe('20 of 30, Basic Ammunition (rifle)');
 });
 
 describe('the Reload Action', () => {
@@ -334,7 +349,7 @@ it('the GM reads what is loaded, never the count from character creation', async
   await f.shoot(bow, MISS);
   const seen = projectInventoryForGM(s.rows(), cachedCyberwareLookup(gameDataService.getCyberware()), (row) => inventoryService.magazineSize(row));
   const of = (name: string) => seen.filter((i) => i.item_name.startsWith(name));
-  expect(of('Pocket Gun')[0].magazine).toBe('4 of 4, Biting Ammunition');
+  expect(of('Pocket Gun')[0].magazine).toBe('4 of 4, Biting Ammunition (rifle)');
   expect(of('Long Gun')[0].magazine).toBe('empty, holds 30');
   expect(of('Reed Bow')[0]).not.toHaveProperty('magazine');
   expect(of('Biting').map((i) => i.held_in).sort()).toEqual(['Pocket Gun', undefined]);

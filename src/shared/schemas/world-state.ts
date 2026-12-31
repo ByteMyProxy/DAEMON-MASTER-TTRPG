@@ -9,7 +9,7 @@ import { JOB_PAY_MAX } from '../rules/jobs.js';
 import { HOSPITAL_LIMITS } from '../rules/services.js';
 import { MARKET_ENTRY_ITEMS_MAX, MARKET_GOODS, MARKET_OFFER_LIMITS } from '../rules/nightMarket.js';
 import { BARTER_LIMITS, DECISIONS } from '../rules/barter.js';
-import { AMMO_TYPES } from '../data/catalogGuards.js';
+import { WEAPON_AMMO_TYPES } from '../data/catalogGuards.js';
 import { ECONOMY_LIMITS } from '../data/catalogGuards.js';
 import { HUMANITY_MAX, HUMANITY_MIN } from '../rules/humanity.js';
 import { REPUTATION_DEED_MAX, REPUTATION_MAX } from '../rules/reputation.js';
@@ -164,7 +164,7 @@ const MISSION_PAY = {
 const GOOD = {
   type: 'object' as const,
   required: ['key', 'name'] as const,
-  properties: { key: { type: 'string' as const, maxLength: 256 }, name: { type: 'string' as const, maxLength: 200 }, ammo_type: { type: 'string' as const, enum: [...AMMO_TYPES] } },
+  properties: { key: { type: 'string' as const, maxLength: 256 }, name: { type: 'string' as const, maxLength: 200 }, ammo_type: { type: 'string' as const, enum: [...WEAPON_AMMO_TYPES] } },
   additionalProperties: false,
 };
 

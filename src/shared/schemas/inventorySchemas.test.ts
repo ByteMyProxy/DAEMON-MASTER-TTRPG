@@ -50,13 +50,14 @@ describe('item key grammar', () => {
 
 describe('checkout ammoType', () => {
   it('is an optional enum', () => {
-    expect(checkout({ itemKey: 'ammunition:practice rounds', quantity: 1, ammoType: 'bullet' })).toBe(true);
+    expect(checkout({ itemKey: 'ammunition:practice rounds', quantity: 1, ammoType: 'rifle' })).toBe(true);
+    expect(checkout({ itemKey: 'ammunition:practice rounds', quantity: 1, ammoType: 'bullet' })).toBe(false); // #597
     expect(checkout({ itemKey: 'ammunition:practice rounds', quantity: 1, ammoType: 'laser' })).toBe(false);
     expect(checkout({ itemKey: 'ammunition:practice rounds', quantity: 1, ammoType: 1 })).toBe(false);
   });
 
   it('rejects extra keys', () => {
     expect(checkout({ itemKey: 'weapons:knife', quantity: 1, cost: 0 })).toBe(false);
-    expect(validateWishlist({ itemKey: 'weapons:knife', ammoType: 'bullet' })).toBe(false);
+    expect(validateWishlist({ itemKey: 'weapons:knife', ammoType: 'rifle' })).toBe(false);
   });
 });

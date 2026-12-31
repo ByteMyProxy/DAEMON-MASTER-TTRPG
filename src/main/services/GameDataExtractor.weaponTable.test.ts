@@ -90,7 +90,7 @@ describe('#475 ranged table: every printed column is kept', () => {
     expect(cannon).not.toHaveProperty('alt_fire');
   });
 
-  it('the same alt-fire text merged by Pass 5 as a 9th cell gives the same alt_fire; a split rifle kind is a bullet', async () => {
+  it('the same alt-fire text merged by Pass 5 as a 9th cell gives the same alt_fire; a split rifle kind is still a rifle', async () => {
     const repeated = Array(8).fill('Alt. Fire Modes & Special Features: Autofi re (4) • Suppressive Fire')
       .map(c => `| ${c} `).join('') + '|';
     const md = table(RANGED_HEADER, [
@@ -98,7 +98,7 @@ describe('#475 ranged table: every printed column is kept', () => {
       repeated,
     ]);
     const row = byName((await run(md)).weapons, 'Pocket Carbine')!;
-    expect(row).toMatchObject({ ammo_type: 'bullet', magazine: 12, alt_fire: { autofire: 4, suppressive_fire: true } });
+    expect(row).toMatchObject({ ammo_type: 'rifle', magazine: 12, alt_fire: { autofire: 4, suppressive_fire: true } });
   });
 
   it('a header with Single Shot Damage is not read as the magazine, hands or conceal column (C6)', async () => {
@@ -132,7 +132,7 @@ describe('#475 ligature dedup', () => {
     ] });
     expect(written.weapons).toHaveLength(1);
     expect(written.weapons[0]).toMatchObject({
-      name: 'Pocket Rifle', damage: '4d4', rof: 1, skill: 'Shoulder Arms', magazine: 5, ammo_type: 'bullet', description: 'LLM prose.',
+      name: 'Pocket Rifle', damage: '4d4', rof: 1, skill: 'Shoulder Arms', magazine: 5, ammo_type: 'rifle', description: 'LLM prose.',
     });
     expect(written.extraction_metadata.weapons.table_only_count).toBeUndefined();
   });

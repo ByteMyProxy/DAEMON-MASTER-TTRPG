@@ -1,7 +1,11 @@
 import {
   getAmmunition, getArmor, getCyberware, getFashion, getGear, getNetrunnerPrograms, getWeaponAttachments, getWeapons,
 } from '@shared/data/GameDataLoader';
-import { ammoRoundsPerPurchase, ammoUnitText, purchasableAmmoTypes } from '@shared/data/ammoUnit';
+import { ammoFamily, ammoRoundsPerPurchase, ammoUnitText, isAmmoType, purchasableAmmoTypes } from '@shared/data/ammoUnit';
+import { firesRound, loadsOf, namedWeapon } from '@shared/data/cyberweapon';
+import { feedOf, type Feed } from '@shared/data/magazine';
+import { isUnpricedKey } from '@shared/data/unpricedKey';
+import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import { isMedicalGradeRow } from '@shared/data/cyberwareCondition';
 import type { CyberwareLookup } from '@shared/data/cyberwareInstall';
 import type { CartItem } from '@/state/cartStore';
@@ -145,6 +149,34 @@ export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
   }
   return entries.sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/** #597: an owned weapon whose ammunition the Market can pick out. */
+export interface AmmoWeapon { name: string; feed: Omit<Feed, 'size'> }
+
+/** #597: the owned weapons that are known to be fed, implants with a built-in gun (#553) too, one per catalog row, by name. */
+export function ammoWeapons(items: readonly { item_key: string; item_name: string; item_category: string }[], lookup: CyberwareLookup): AmmoWeapon[] {
+  const byName = new Map<string, AmmoWeapon>();
+  const weapons = getWeapons();
+  for (const item of items) {
+    if (isUnpricedKey(item.item_key)) continue;
+    if (item.item_category === 'cyberware') {
+      const holds = lookup(item.item_name)?.holds;
+      const feed = holds?.what === 'round' ? loadsOf(namedWeapon(weapons, holds.weapon)) : null;
+      if (feed) byName.set(canonicalCyberwareName(item.item_name), { name: item.item_name, feed });
+    }
+    if (item.item_category !== 'weapons') continue;
+    const name = canonicalCyberwareName(item.item_name);
+    const weapon = byName.has(name) ? undefined : weapons.find((w) => canonicalCyberwareName(w.name) === name);
+    const feed = feedOf(weapon);
+    if (weapon && feed) byName.set(name, { name: weapon.name, feed });
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** #597: whether a line of ammunition goes into that weapon, by the rule of the reload. */
+export const fitsWeapon = (entry: Pick<CatalogEntry, 'name' | 'ammoType'>, feed: AmmoWeapon['feed']): boolean =>
+  isAmmoType(entry.ammoType)
+  && firesRound(feed, { name: entry.name, compatible_ammo_types: [ammoFamily(entry.ammoType)] }, { ammo_type: entry.ammoType });
 
 /** A cart line as the cart store takes it (quantity is set by the store). */
 export type CartLine = Omit<CartItem, 'quantity'>;
