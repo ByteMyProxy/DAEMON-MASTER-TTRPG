@@ -68,6 +68,7 @@ describe('undo of the player\'s Turn', () => {
     inventoryService.checkout(s.character, [{ itemKey: `weapons:${SYN_WEAPON_PISTOL.name.toLowerCase()}`, quantity: 1 }], 'street');
     ok(await post(`${s.url}/combatants/${(await s.who('V')).id}/condition`, { prone: true }));
     ok(await post(`${s.url}/combatants`, { name: '[EXAMPLE] Late', stats: { REF: 1 }, hp_max: 10 }), 201);
+    ok(await post('/api/game/place', { campaign_id: s.id, name: '[EXAMPLE] Dock', threat_rating: 'Combat', here: true })); // #636
     expect(dump(s.character, s.id)).not.toEqual(before);
 
     const { body } = ok(await s.undo());

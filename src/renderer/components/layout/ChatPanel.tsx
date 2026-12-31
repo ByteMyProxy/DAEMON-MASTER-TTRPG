@@ -18,6 +18,7 @@ import { useBeatChartStore } from '@/state/beatChartStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { useNpcStore } from '@/state/npcStore';
 import { useMissionStore } from '@/state/missionStore';
+import { usePlaceStore } from '@/state/placeStore';
 import { useWorldStore } from '@/state/worldStore';
 import { apiClient, createNpc, updateNpc, addNpcInteraction, addNpcRelation, createIntel, attributeIntel } from '@/lib/api';
 import {
@@ -56,6 +57,7 @@ import { applyGmReputation, awardLabel, isAward, isGmReputation } from '@/lib/gm
 import { applyGmFacedowns, facedownLabel, isGmFacedown } from '@/lib/gmFacedown';
 import { applyGmHazards, hazardLabel, isGmHazard } from '@/lib/gmHazards';
 import { applyGmGrant, grantLabel, isGrant } from '@/lib/gmGrant';
+import { applyGmPlace, isGmPlace, placeLabel } from '@/lib/gmPlace';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { InjuryPicker } from '@/components/dice/InjuryPicker';
@@ -112,7 +114,7 @@ const OUTCOME_PREFIX: Readonly<Record<GmCombatOutcome['kind'], string>> = { appl
 function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: GmCombatOutcome[] }) {
   // #472: combat changes show their own per-change outcome; the static badge is for non-combat mutations only
   // A message of another campaign applied nothing (#472), so it gets no Applied badge either
-  const nonCombat = (block.state_mutations ?? []).some((m) => !m.field.toLowerCase().startsWith('combat.') && !isGrant(m) && !isGmReputation(m) && !isGmFacedown(m))
+  const nonCombat = (block.state_mutations ?? []).some((m) => !m.field.toLowerCase().startsWith('combat.') && !isGrant(m) && !isGmReputation(m) && !isGmFacedown(m) && !isGmPlace(m))
     && !(outcomes ?? []).some((o) => o.text === GM_COMBAT_ERRORS.NO_CAMPAIGN);
   return (
     <div className="mt-2 border border-neon-cyan/30 bg-void p-2 text-xs font-mono text-text-muted">
@@ -146,7 +148,7 @@ function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: 
           <span className="text-text-muted">Mutations: </span>
           {block.state_mutations.map((m, i) => (
             <span key={i} className="block text-xs pl-2">
-              {m.field}: {isGrant(m) ? grantLabel(m) : isAward(m) ? awardLabel(m) : isGmFacedown(m) ? facedownLabel(m) : isGmHazard(m) ? hazardLabel(m) : m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
+              {m.field}: {isGrant(m) ? grantLabel(m) : isAward(m) ? awardLabel(m) : isGmFacedown(m) ? facedownLabel(m) : isGmHazard(m) ? hazardLabel(m) : isGmPlace(m) ? placeLabel(m) : m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
             </span>
           ))}
         </div>
@@ -866,6 +868,11 @@ export function ChatPanel() {
       changeHazards: async (campaignId, block) => {
         const out = await applyGmHazards(campaignId, block, (path, body) => apiClient.post(path, body));
         void useCombatStore.getState().refreshFight(campaignId);
+        return out;
+      },
+      movePlace: async (campaignId, block) => {
+        const out = await applyGmPlace(campaignId, block, (path, body) => apiClient.post(path, body));
+        void usePlaceStore.getState().load(campaignId);
         return out;
       },
       onCombatOutcomes: (id, out) => {

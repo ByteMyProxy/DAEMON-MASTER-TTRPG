@@ -2,6 +2,7 @@ import { deathOf } from '../../shared/combat/dying.js';
 import { readStasis } from '../../shared/combat/stasis.js';
 import { readWorldContext } from '../services/world/worldQueries.js';
 import { cyberpsychosisForGM } from '../../shared/rules/cyberpsychosis.js';
+import { threatRatingQuery } from '../../shared/rules/places.js';
 import { reputationForGM } from '../../shared/rules/reputation.js';
 import { recoveryView } from '../../shared/rules/therapy.js';
 import { facedownForGM } from '../../shared/combat/facedown.js';
@@ -341,13 +342,19 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const beatTypeQuery = currentBeat ? BEAT_TYPE_QUERIES[currentBeat.type] : null;
     const playerRagMaxLen = beatTypeQuery ? 2000 : 4000;
 
-    const [playerRagContext, beatRagContext] = await Promise.all([
+    const place = await svc.placeService.current(campaignId).catch(() => null); // #636
+
+    const [playerRagContext, beatRagContext, ratingContext] = await Promise.all([
       svc.ragSearch.getGMContext({ query: ragQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, playerRagMaxLen, { mapLegends: true }),
       beatTypeQuery
         ? svc.ragSearch.getGMContext({ query: beatTypeQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, 2000).catch(() => '')
         : Promise.resolve(''),
+      // What the book says of the rating of this place; an answer without a chunk is only an empty frame
+      place?.threat_rating
+        ? svc.ragSearch.getGMContext({ query: threatRatingQuery(place.threat_rating), mmr_lambda: MMR_LAMBDA_DEFAULT }, 2000).then((found) => (found.includes('<chunk') ? found : '')).catch(() => '')
+        : Promise.resolve(''),
     ]);
-    ragContext = beatRagContext ? `${playerRagContext}\n${beatRagContext}` : playerRagContext;
+    ragContext = [playerRagContext, beatRagContext, ratingContext].filter(Boolean).join('\n');
     const character = await svc.campaignManager.exportCharacter(campaignId);
     const skillBonuses = svc.combatService.skillBonuses(campaignId);
     const skillChips = svc.combatService.chipGear(campaignId).chips;
@@ -593,6 +600,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       campaign_id: campaignId,
       session_id: sessionId,
       date: dateText(dateOf(svc.campaignManager.gameTime(campaignId))), // #618
+      ...(place ? { place } : {}), // #636
       consequences_now: await svc.consequenceService.triggeredForGM(campaignId, lastSpoke).catch(() => undefined),
       // #479: role_ability_name is always set last, so a stored value never reaches the GM (undefined: no key)
       character: character && {

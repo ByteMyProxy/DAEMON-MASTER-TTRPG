@@ -41,6 +41,7 @@ function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
     awardReputation: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Reputation is now 4' }]),
     changeFacedowns: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'The opponent stands firm' }]),
     changeHazards: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'V is on fire' }]),
+    movePlace: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'Now at Dock' }]),
     onCombatOutcomes: vi.fn(),
     netrunAction: vi.fn().mockResolvedValue(undefined),
     post: vi.fn().mockResolvedValue({}),
@@ -100,6 +101,16 @@ describe('dispatchCommittedMessage (#472)', () => {
     expect(d.changeHazards).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ state_mutations: [{ field: 'hazard.fire.mild', value: { odd: true } }] }));
     expect(d.runCombat).toHaveBeenCalledTimes(1);
     expect(d.onCombatOutcomes).toHaveBeenCalledWith('h1', [{ kind: 'applied', text: 'V is on fire' }]);
+  });
+
+  it('where the character is goes to the server once, also when the entry is bad (#636)', async () => {
+    const d = deps();
+    const msg = message('p1', fence('MECHANICS', { state_mutations: [{ field: 'location.current', value: 'Dock', threat_rating: 7 }, { field: 'character.money', delta: 5 }] }));
+    for (let i = 0; i < 2; i++) await dispatchCommittedMessage(msg, d);
+    expect(d.movePlace).toHaveBeenCalledTimes(1);
+    expect(d.movePlace).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ state_mutations: [{ field: 'location.current', value: 'Dock', threat_rating: 7 }, { field: 'character.money', delta: 5 }] }));
+    expect(d.onCombatOutcomes).toHaveBeenCalledWith('p1', [{ kind: 'applied', text: 'Now at Dock' }]);
+    expect(d.mechanics).toHaveBeenCalledTimes(1);
   });
 
   it('a different message id dispatches again', async () => {

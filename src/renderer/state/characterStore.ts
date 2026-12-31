@@ -4,6 +4,7 @@ import type { CyberpunkCharacter, CharacterSummary, LibraryCharacter } from '@sh
 import { isOtherCampaign } from './activeCampaign';
 import { useCharacterLibraryStore } from './characterLibraryStore';
 import { useCombatStore } from './combatStore';
+import { usePlaceStore } from './placeStore';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -36,6 +37,7 @@ function characterReplaced(campaignId: string, removed = false): void {
   if (isOtherCampaign(campaignId)) return;
   if (removed) useCombatStore.setState({ status: null, statusFor: null }); // the server has none without a character, and a failed read keeps the old one
   void useCombatStore.getState().refreshFight(campaignId);
+  void usePlaceStore.getState().load(campaignId); // they start nowhere (#636)
 }
 
 /** The newest `fetchCharacter`: a later read, a change that settled or another campaign makes older answers stale. */

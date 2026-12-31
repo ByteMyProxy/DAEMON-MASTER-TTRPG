@@ -16,6 +16,7 @@ import { useChatStore } from '@/state/chatStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
+import { usePlaceStore } from '@/state/placeStore';
 import { useRestoreRevisionStore } from '@/state/restoreRevisionStore';
 import type { Campaign } from '@shared/types/campaign';
 import type { Session } from '@shared/types/session';
@@ -55,6 +56,7 @@ type ChatMode = 'http500' | 'sse-error' | 'success';
 
 function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, string | null>, campaign = A): Stub {
   const stub: Stub = { writes: [], release: () => { throw new Error('no chat request'); }, released: false };
+  let moved = false;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const method = (init?.method ?? 'GET').toUpperCase();
@@ -98,6 +100,8 @@ function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, st
     if (url.includes('/balance')) return json({ balance: 1000 });
     if (url.includes('/api/game/damage')) return json({});
     if (url.endsWith('/api/game/reputation')) return json({ replaced: false, previous: { base: 5 }, current: { base: 5, deed: '[EXAMPLE] old' } });
+    if (url.endsWith('/api/game/place')) moved = true;
+    if (/\/api\/game\/places?(\/|$)/.test(url)) return json({ current: moved ? '[EXAMPLE] Dock' : null, places: [{ name: '[EXAMPLE] Dock', threat_rating: 'Combat' }] });
     if (url.includes('/api/game/grant-items')) return json({ character_id: CHAR_A, results: [{ status: 'granted', name: '[EXAMPLE] Card', category: 'gear', quantity: 1, in_catalog: false }] }, 201);
     return json({}, 404);
   });
@@ -243,6 +247,16 @@ describe('ChatPanel GM Reputation (#625)', () => {
     expect(writes).toEqual(requests);
     for (const line of lines) expect(shown).toContain(line);
     expect(shown).not.toContain('Applied');
+  });
+});
+
+describe('ChatPanel GM places (#636)', () => {
+  it('moves the character once, names the place on the card and reads the places again', async () => {
+    const writes = await run({ mode: 'success', gmText: `[EXAMPLE] You arrive.\n${fence({ state_mutations: [{ field: 'location.current', value: '[EXAMPLE] Dock', threat_rating: 'Combat' }] })}`, browse: false, characters: { [A]: CHAR_A }, storeHolds: A });
+    expect(writes).toEqual(['POST /api/game/place']);
+    for (const line of ['location.current: [EXAMPLE] Dock (Combat)', 'Applied: Now at [EXAMPLE] Dock (Combat)']) expect(shown).toContain(line);
+    expect(shown).not.toMatch(/Applied(?!:)/);
+    expect(usePlaceStore.getState().view?.current).toBe('[EXAMPLE] Dock');
   });
 });
 

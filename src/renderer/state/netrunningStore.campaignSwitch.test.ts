@@ -111,7 +111,7 @@ describe('another campaign is opened (epic #586 final review)', () => {
     activate(NOW);
     expect(store()).toMatchObject({ ...EMPTY, loading: true });
     await vi.waitFor(() => expect(store().state).toEqual(own));
-    expect(api.get.mock.calls.map(([url]) => url)).toEqual([`/api/netrunning/status/${NOW}`]);
+    expect(api.get.mock.calls.map(([url]) => url).filter((url) => String(url).startsWith('/api/netrunning/'))).toEqual([`/api/netrunning/status/${NOW}`]);
   });
 
   it('a GM fence of the new campaign never uses the run of the last one', async () => {

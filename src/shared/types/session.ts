@@ -5,6 +5,7 @@ import type { SculptDone } from '../rules/bodysculpt.js';
 import type { CareDone } from '../combat/care.js';
 import type { TherapyDone } from '../rules/therapy.js';
 import type { TraumaDone } from '../rules/trauma.js';
+import type { ThreatRating } from '../rules/places.js';
 import type { ReputationEvent } from './reputation.js';
 import type { CyberpunkCharacter } from './character.js';
 import type { DefenseState, NetrunState } from './netrun.js';
@@ -120,6 +121,9 @@ export interface WorldStateLocation {
   district?: string;
   type?: string;
   description?: string;
+  /** #636: one of the five of the book. */
+  threat_rating?: ThreatRating;
+  /** Free text from before the ratings; shown, never used. */
   dangerLevel?: string;
   notable_npcs?: string[];
   notes?: string;
@@ -162,6 +166,8 @@ export interface WorldState {
   character: CyberpunkCharacter | null;
   npcs: WorldStateNPC[];
   locations: WorldStateLocation[];
+  /** #636: the name of the place the character is at; read through `currentPlace`. */
+  current_location?: string;
   facts: WorldStateFact[];
   reputation: ReputationState;
   corpo_heat: CorpoHeatState;

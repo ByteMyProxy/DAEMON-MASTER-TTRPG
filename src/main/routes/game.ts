@@ -42,6 +42,7 @@ import { LUCK_ERRORS, readLuckSpent } from '../../shared/rules/luck.js';
 import { PASS_HOURS_MAX, REPAIR_ERRORS, REPAIR_SKILLS } from '../../shared/data/itemRepair.js';
 import { GRANT_ERRORS, GRANT_LIMITS } from '../../shared/data/gmGrant.js';
 import { formatInventoryValidationErrors, validateHarvest, validateMarketEntry } from '../../shared/schemas/inventory.js';
+import { readPlaceChange } from '../../shared/rules/places.js';
 import { readAward } from '../../shared/rules/reputation.js';
 import { CARE_SKILLS, type CareSkill } from '../../shared/combat/care.js';
 import { HOSPITAL_ERRORS, SERVICE_ERRORS, SERVICE_QUANTITY_MAX } from '../../shared/rules/services.js';
@@ -1490,6 +1491,36 @@ router.post('/reputation', async (req: Request, res: Response, next: NextFunctio
     const award = readAward(body);
     if (typeof award === 'string') throw new ValidationError(award);
     res.json(await (req as ServiceRequest).services.reputationService.award(campaignId, award));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// #636: the places of the campaign, their Threat Rating and where the character is
+router.get('/places/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await (req as ServiceRequest).services.placeService.view(validateCampaignId(req.params.campaignId)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/place', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, ...body } = req.body as Record<string, unknown>;
+    const campaignId = validateCampaignId(campaign_id);
+    const change = readPlaceChange(body);
+    if (typeof change === 'string') throw new ValidationError(change);
+    res.json(await (req as ServiceRequest).services.placeService.change(campaignId, change));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/place/remove', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaign_id, name } = req.body as Record<string, unknown>;
+    res.json(await (req as ServiceRequest).services.placeService.remove(validateCampaignId(campaign_id), name));
   } catch (error) {
     next(error);
   }
