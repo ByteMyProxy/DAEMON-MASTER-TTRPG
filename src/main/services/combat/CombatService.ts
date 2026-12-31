@@ -1,5 +1,6 @@
 import { MARKET_ERRORS } from '../../../shared/rules/market.js';
 import { STAT_BLOCK_ERRORS, freeName, fromRecord, npcTemplates, templateNamed, type BlockRequest, type NpcTemplate } from '../../../shared/combat/statBlocks.js';
+import { GROUP_LIMITS, buildGroup, groupSize, type GroupSpec, type StoredGroup } from '../../../shared/combat/encounterGroup.js';
 import { blockCatalog } from '../blockCatalog.js';
 import { STASIS_ERRORS, STASIS_SKILL, chargesLeft, deviceText, isDeviceBroken, readStasis, stasisIn, stasisLevel, type Stasis, type StasisRequest } from '../../../shared/combat/stasis.js';
 import type { StasisGearView, StasisResult } from '../../../shared/types/combat.js';
@@ -3370,6 +3371,39 @@ export class CombatService {
       made = { ...block, row: { ...block.row, name: who.name ?? freeName(block.name, rows.map((c) => c.name)) } };
     }
     return { combatant: this.encounters.addNpc(campaignId, made.row, rng, undefined, made.weapons), unread: made.unread };
+  }
+
+  /**
+   * #635: the groups of an encounter entry come into the running fight, all of them or nobody. Synchronous; inside `withTurn`, like every write
+   * that can move the Turn. The entries are data of a sourcebook, so their numbers are checked before anything is built.
+   */
+  addGroups(campaignId: string, specs: readonly GroupSpec[], rng?: RngFn): { groups: (StoredGroup & { combatants: CombatantView[] })[] } {
+    const fight = this.encounters.getActive(campaignId);
+    if (!fight) throw new NotFoundError('Encounter');
+    const max = COMBATANT_LIMITS.combatants;
+    const sizes = specs.map((s) => groupSize(s.size));
+    if (specs.length < 1 || specs.length > GROUP_LIMITS.groups || specs.some((s) => (s.changes?.length ?? 0) > GROUP_LIMITS.changes)
+      || !sizes.every((n) => Number.isSafeInteger(n) && n >= 1 && n <= max)) throw new ValidationError(STAT_BLOCK_ERRORS.INVALID);
+    if (fight.combatants.length + sizes.reduce((a, b) => a + b, 0) > max) throw new ConflictError(ENCOUNTER_ERRORS.ENCOUNTER_FULL);
+    const catalog = blockCatalog(this.gameDataService);
+    const built = specs.map((s) => {
+      const group = buildGroup(s, catalog);
+      if (!group) throw new ConflictError(STAT_BLOCK_ERRORS.UNKNOWN);
+      return group;
+    });
+    const taken = fight.combatants.map((c) => c.name);
+    return this.db.getDatabase().transaction(() => {
+      const groups = built.map(({ template, size, name, block, changes, left_to_gm }) => {
+        const combatants = Array.from({ length: size }, () => {
+          const own = freeName(name, taken);
+          taken.push(own);
+          return this.encounters.addNpc(campaignId, { ...template.row, name: own }, rng, undefined, template.weapons);
+        });
+        return { name, block, changes, left_to_gm, members: combatants.map((c) => c.id), combatants };
+      });
+      this.encounters.rememberGroups(campaignId, groups);
+      return { groups };
+    })();
   }
 
   /**

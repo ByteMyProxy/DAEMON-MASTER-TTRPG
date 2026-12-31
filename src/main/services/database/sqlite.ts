@@ -244,6 +244,9 @@ export class DatabaseService {
     if (currentVersion < 68) {
       this.migrateToV68();
     }
+    if (currentVersion < 69) {
+      this.migrateToV69();
+    }
   }
 
   private migrateToV14(): void {
@@ -1815,6 +1818,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(npcs)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'stat_block')) this.db.exec('ALTER TABLE npcs ADD COLUMN stat_block TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(68);
+    })();
+  }
+
+  /** #635: which NPC rows of a fight came as one group and what is different about them (`shared/combat/encounterGroup.ts`), JSON, server-only. */
+  private migrateToV69(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'npc_groups')) this.db.exec('ALTER TABLE encounters ADD COLUMN npc_groups TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(69);
     })();
   }
 

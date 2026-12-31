@@ -67,6 +67,9 @@ describe('the persona in the GM prompt', () => {
       'add no punishment of your own',
     ]) expect(referee).toContain(rule);
   });
+  it('counts groups for one player and adds nobody (#635)', () => {
+    expect(part('## Tone')).toContain('Group sizes of the book count one player, at least one opponent; add none for solo play, change no roll.');
+  });
   it('plays the planned beat by its type', () => {
     expect(part('### Using `beat_chart`')).toContain('Play the current beat by its type');
   });

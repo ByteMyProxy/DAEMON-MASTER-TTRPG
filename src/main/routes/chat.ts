@@ -6,6 +6,7 @@ import { reputationForGM } from '../../shared/rules/reputation.js';
 import { recoveryView } from '../../shared/rules/therapy.js';
 import { facedownForGM } from '../../shared/combat/facedown.js';
 import { humanityEventsForGM } from '../../shared/rules/trauma.js';
+import { groupsForGM } from '../../shared/combat/encounterGroup.js';
 import { npcTemplates, statBlocksForGM } from '../../shared/combat/statBlocks.js';
 import { blockCatalog } from '../services/blockCatalog.js';
 import { servicesForGM } from '../../shared/rules/services.js';
@@ -126,6 +127,8 @@ function turnSummary(
       attacker: combatName(c.name), defender: combatName(byId.get(c.grapple.other)?.name ?? ''), ...(c.grapple.human_shield ? { human_shield: true as const } : {}),
     }] : []));
     const nameOf = (ids: readonly string[]) => ids.slice(0, COMBAT_QUEUE_MAX).flatMap((id) => (byId.has(id) ? [combatName(byId.get(id)!.name)] : []));
+    // #635: who came together from an encounter entry, and how they differ from their stat block
+    const groups = groupsForGM(svc.encounterService.npcGroups(campaignId), (id) => { const c = byId.get(id); return c && combatName(c.name); });
     const ambush = view.ambush && { // #528
       ambushers: nameOf(view.ambush.ambushers), victims: nameOf(view.ambush.victims), outcome: view.ambush.alarm ? 'alarm' : 'unnoticed',
       ...(view.ambush.held.length > 0 ? { still_to_attack: nameOf(view.ambush.held) } : {}), ...(view.ambush.killed.length > 0 ? { killed_at_once: nameOf(view.ambush.killed) } : {}),
@@ -135,6 +138,7 @@ function turnSummary(
       round: view.round,
       active_combatant: active ? combatName(active.name) : null,
       queue,
+      ...(groups.length > 0 ? { groups } : {}),
       ...(view.enemy_turn && active ? { enemy_turn: { who: combatName(active.name), step: view.enemy_turn.step } } : {}), // #787
       ...(view.trauma_team ? { trauma_team: view.trauma_team.rounds_left === null ? 'here' : { arrives_in_rounds: view.trauma_team.rounds_left } } : {}), // #542
       ...(ambush ? { ambush } : {}),

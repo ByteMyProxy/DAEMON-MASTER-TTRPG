@@ -91,11 +91,11 @@ export function readNpcBlock(json: unknown): NpcBlock | null {
 const SHORT: ReadonlyMap<string, string> = new Map([['VH', 'Very Heavy'], ['H', 'Heavy'], ['M', 'Medium'], ['L', 'Light']]);
 const QUALITY_RE = /^(Poor|Excellent) Quality /;
 
-interface Found { kind: NpcWeaponKind; name: string; quality: WeaponQuality; /** Not one the app attacks with by itself. */ special: boolean }
+interface Found { kind: NpcWeaponKind; name: string; quality: WeaponQuality; /** Dice: those a cyberweapon prints itself, else the catalog's. */ damage?: string; /** Not one the app attacks with by itself. */ special: boolean }
 
 const INDEXES = new WeakMap<object, Map<string, unknown>>();
 /** The first row of each name, worked out once per list: a book decides how many names are looked up and among how many rows (CWE-407). */
-function byName<T extends { name: string; source?: string }>(rows: readonly T[]): ReadonlyMap<string, T> {
+export function byName<T extends { name: string; source?: string }>(rows: readonly T[]): ReadonlyMap<string, T> {
   let index = INDEXES.get(rows) as Map<string, T> | undefined;
   if (!index) {
     index = new Map();
@@ -108,19 +108,25 @@ function byName<T extends { name: string; source?: string }>(rows: readonly T[])
   return index;
 }
 
-/** The catalog's weapon behind a printed name: by its name, or what a cyberweapon counts as. */
-function findWeapon(printed: string, c: Pick<BlockCatalog, 'weapons' | 'cyberware'>): Found | null {
+/** A printed name as it is compared: its quality, and the rest with "VH", "H", "M", "L" written out. */
+export function readItemName(printed: string): { quality?: string; key: string } {
   const quality = QUALITY_RE.exec(printed)?.[1];
   const [first, ...rest] = printed.replace(QUALITY_RE, '').replace(/^Popup /, '').split(' ');
-  const key = meaningNameKey([SHORT.get(first) ?? first, ...rest].join(' '));
+  return { ...(quality ? { quality } : {}), key: meaningNameKey([SHORT.get(first) ?? first, ...rest].join(' ')) };
+}
+
+/** The catalog's weapon behind a printed name: by its name, or what a cyberweapon counts as. */
+export function findWeapon(printed: string, c: Pick<BlockCatalog, 'weapons' | 'cyberware'>): Found | null {
+  const { quality, key } = readItemName(printed);
   const plain = byName(c.weapons).get(key);
   const implant = plain ? undefined : readCyberweapon(byName(c.cyberware).get(key)?.description);
   const weapon = implant === undefined ? plain : 'weapon' in implant ? namedWeapon(c.weapons, implant.weapon) : classWeapon(c.weapons, implant.melee_class);
   if (!weapon) return null;
   const { kind } = weaponRowFacts(null, weapon as unknown as Record<string, unknown>);
   if (kind !== 'ranged' && kind !== 'melee') return null;
+  const damage = (implant && 'damage' in implant ? implant.damage : undefined) ?? weapon.damage;
   return {
-    kind, name: weapon.name, quality: quality === 'Poor' ? 'poor' : quality === 'Excellent' || (implant && 'excellent' in implant) ? 'excellent' : 'standard',
+    kind, name: weapon.name, ...(damage !== undefined && NPC_BLOCK_DICE_RE.test(damage) ? { damage } : {}), quality: quality === 'Poor' ? 'poor' : quality === 'Excellent' || (implant && 'excellent' in implant) ? 'excellent' : 'standard',
     special: weapon.type === 'exotic' || rangeNamesOf(weapon).some((n) => isAreaWeapon(kind, n)),
   };
 }
@@ -154,7 +160,7 @@ function rowOf(name: string, stats: unknown, skills: unknown, keep: NpcBlock): {
 }
 
 /** Levels from Skill Bases, under the catalog's names; level 0 is the same as not having the Skill. */
-function levelsOf(b: NpcStatBlockRow, skills: readonly Skill[]): { levels: Record<string, number>; unread: string[] } {
+export function levelsOf(b: Pick<NpcStatBlockRow, 'stats' | 'skill_bases'>, skills: readonly Skill[]): { levels: Record<string, number>; unread: string[] } {
   const stats: Partial<Record<string, number>> = b.stats;
   const byKey = byName(skills);
   const levels: Record<string, number> = {};
@@ -170,7 +176,7 @@ function levelsOf(b: NpcStatBlockRow, skills: readonly Skill[]): { levels: Recor
   return { levels, unread };
 }
 
-function fromBlock(b: NpcStatBlockRow, c: BlockCatalog): NpcTemplate {
+export function fromBlock(b: NpcStatBlockRow, c: BlockCatalog): NpcTemplate {
   const keep: NpcBlock = {
     block: b.name, hp: b.hp, armor: { ...b.armor }, weapons: b.weapons.map((w) => ({ ...w })), ...(b.tier ? { tier: b.tier } : {}),
     ...(b.armor_penalty === undefined ? {} : { armor_penalty: b.armor_penalty }), ...(b.shield_hp === undefined ? {} : { shield_hp: b.shield_hp }),
@@ -240,13 +246,16 @@ export function readBlockRequest(raw: unknown): BlockRequest | null {
 
 /** What the GM is told of them at once; the size limit holds whatever a book's names are. */
 const GM_LIMITS = { blocks: 3, names: 40, bytes: 6144, message: 2000 } as const;
-const GM_NOTE = 'Stock opponents of the rulebook, as data; "skills" are levels. The player puts one into the fight (Combat window, Add NPC) or makes an NPC of one (NPC window). Use these numbers for them and invent none.';
+const GM_NOTE = 'Stock opponents of the rulebook, as data; "skills" are levels. The player puts one into the fight (Combat window, Add NPC) or makes an NPC of one (NPC window). Use these numbers for them and invent none; how a group in "combat.groups" differs from its block stands there.';
 const ASKED_RE = /\b(?:stat blocks?|mooks?|grunts?|lieutenants?|boss(?:es)?)\b/;
 
 export interface GMStatBlocks { note: string; blocks?: { name: string }[]; names?: Partial<Record<NpcTier | 'other', string[]>> }
 
 /** Words between single spaces, with one at each end. */
 const foldText = (s: string): string => ` ${s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+
+/** Whether a value stays within so many bytes as it stands in the GM's prompt, where each < and > is six characters. */
+export const fitsPrompt = (v: unknown, bytes: number): boolean => new TextEncoder().encode(JSON.stringify(v).replace(/[<>]/g, '\\u003c')).length <= bytes;
 
 /** `[WORLD STATE].stat_blocks`: the ones the message names, else the names when it asks for such people; null when it is about neither. */
 export function statBlocksForGM(message: string, templates: readonly NpcTemplate[]): GMStatBlocks | null {
@@ -255,8 +264,7 @@ export function statBlocksForGM(message: string, templates: readonly NpcTemplate
     const name = foldText(t.name).trimEnd();
     return name !== '' && ['', 's', 'es'].some((end) => said.includes(`${name}${end} `));
   });
-  // As it stands in the prompt, where each < and > is six characters
-  const fits = (v: unknown): boolean => new TextEncoder().encode(JSON.stringify(v).replace(/[<>]/g, '\\u003c')).length <= GM_LIMITS.bytes;
+  const fits = (v: unknown): boolean => fitsPrompt(v, GM_LIMITS.bytes);
   if (named.length > 0) {
     const blocks: { name: string }[] = [];
     for (const t of named.slice(0, GM_LIMITS.blocks)) {
