@@ -218,7 +218,7 @@ describe('npc-stat-blocks extraction', () => {
   });
 
   const failing: Reader = async () => { throw new Error('/secret/path.pdf timed out'); };
-  const entries = Object.fromEntries(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'skills', 'weapons'].map((c) => [c, { status: 'success', count: 0 }]));
+  const entries = Object.fromEntries(['lifepath', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'encounters', 'skills', 'weapons'].map((c) => [c, { status: 'success', count: 0 }]));
   const book = (meta: Record<string, unknown>, rows: unknown[] = []) => ({ sourcebook: CORE, [CAT]: rows, extraction_metadata: { ...entries, extracted_at: '2026-01-01T00:00:00.000Z', normalization_version: 4, ...meta } });
 
   it.each([true, false])('a failed read keeps the rows the file had (upgrade run: %s)', async (keep) => {

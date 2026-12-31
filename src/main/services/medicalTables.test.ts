@@ -166,7 +166,7 @@ describe('medical-services extraction', () => {
   });
 
   it('UPGRADE_VERSION 30 re-extracts it for a Core file from before the Trauma Team rows (#542)', () => {
-    const file = (rows: unknown[]) => ({ [CAT]: rows, extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, [CAT]: {}, upgrade_version: 29 } });
+    const file = (rows: unknown[]) => ({ [CAT]: rows, extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, [CAT]: {}, upgrade_version: 29 } });
     expect(upgradeCategories(file([SYN_MEDICAL[0]]), 30, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories(file([...SYN_MEDICAL]), 30, 'cyberpunk-red')).toEqual([]);
     expect(upgradeCategories(file([SYN_MEDICAL[0]]), 30, 'example-supplement')).toEqual([]);
@@ -174,7 +174,7 @@ describe('medical-services extraction', () => {
 
   it('UPGRADE_VERSION 19 re-extracts only this category, for a Core file without its entry', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(19);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, upgrade_version: 18 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'range-table': {}, 'special-moves': {}, economy: {}, hazards: {}, 'npc-stat-blocks': {}, encounters: {}, upgrade_version: 18 };
     expect(upgradeCategories({ extraction_metadata: meta }, 19, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 19, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 19, 'cyberpunk-red')).toEqual([]);

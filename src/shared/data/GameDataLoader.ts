@@ -1,5 +1,5 @@
 import { CATALOG_CATEGORIES } from '../types/gamedata.js';
-import type { EconomyRow, HazardRow, NpcStatBlockRow, Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, SituationalModifier, NetArchitectureRow, ItemRepairRow, MedicalServiceRow, RangeTableRow, SpecialMoveRow, RoleTemplate, Vehicle, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+import type { EconomyRow, EncounterRow, HazardRow, NpcStatBlockRow, Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, SituationalModifier, NetArchitectureRow, ItemRepairRow, MedicalServiceRow, RangeTableRow, SpecialMoveRow, RoleTemplate, Vehicle, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 
 import { CATALOG_VALIDATORS } from './catalogGuards.js';
 import { normalizeCriticalInjuries } from './criticalInjuries.js';
@@ -31,7 +31,7 @@ function emptySnapshot(): Snapshot {
     weapons: [], armor: [], cyberware: [], gear: [], fashion: [], programs: [], vehicles: [],
     skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [], lifepath: [],
     'situational-modifiers': [], 'role-templates': [],
-    'net-architecture': [], 'item-repair': [], 'medical-services': [], 'range-table': [], 'special-moves': [], economy: [], hazards: [], 'npc-stat-blocks': [],
+    'net-architecture': [], 'item-repair': [], 'medical-services': [], 'range-table': [], 'special-moves': [], economy: [], hazards: [], 'npc-stat-blocks': [], encounters: [],
   };
 }
 
@@ -205,6 +205,11 @@ export function getHazards(): HazardRow[] {
 /** #634: the stock opponents, from the player's Core Rulebook; [] until it is imported. */
 export function getNpcStatBlocks(): NpcStatBlockRow[] {
   return read('npc-stat-blocks').filter(r => r.source !== 'template');
+}
+
+/** #637: the street encounter tables (Core Rulebook PDF p.418-426). */
+export function getEncounters(): EncounterRow[] {
+  return read('encounters').filter(r => r.source !== 'template');
 }
 
 /** #495: DV and time of an Item Repair per Price Category, from the player's Core Rulebook; [] until it is imported. */

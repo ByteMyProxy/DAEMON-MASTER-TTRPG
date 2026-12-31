@@ -1,5 +1,6 @@
 import type { SpecialMoveId } from '../combat/specialMoves.js';
 import type { CharacterStats, CyberpunkRole } from './character.js';
+import type { BlockChange, GroupSize } from '../combat/encounterGroup.js';
 import { DEFENSE_KINDS, type DefenseKind, type NetRating } from './netrun.js';
 import type { AMMO_TYPES, MELEE_CLASSES } from '../data/catalogGuards.js';
 
@@ -482,6 +483,8 @@ export const CATALOG_CATEGORIES = [
   'hazards',
   // #634: the stock opponents, ready to be put into a fight (Core PDF p.413-417); not purchasable
   'npc-stat-blocks',
+  // #637: who is met on the street by time of day (Core PDF p.418-426); not purchasable
+  'encounters',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -619,6 +622,41 @@ export interface NpcStatBlockRow {
   source?: string;
 }
 
+export const ENCOUNTER_TABLES = ['daytime', 'evening', 'midnight'] as const;
+export type EncounterTable = typeof ENCOUNTER_TABLES[number];
+
+/** #637: people of an entry, exactly one of `block` (the name as printed, see `encounterTarget`) and `reroll` (they are somebody else on the table). */
+export interface EncounterGroup {
+  block?: string;
+  reroll?: true;
+  /** What the entry calls them. */
+  name?: string;
+  changes?: Exclude<BlockChange, { kind: 'block' }>[];
+  /** Absent: the entry does not say how many, the GM does. */
+  size?: GroupSize;
+  /** They only turn up with the outcome that begins at this number. */
+  on?: number;
+}
+export interface EncounterOutcome { from: number; to: number; text: string }
+
+/** #637: an entry of a street encounter table (Core Rulebook PDF p.418-426), rolled for with a percentile die. */
+export interface EncounterRow {
+  /** Unique, made by the app: titles repeat. */
+  name: string;
+  table: EncounterTable;
+  from: number;
+  to: number;
+  title: string;
+  /** The whole entry as printed. */
+  text: string;
+  /** Two sides that fight each other: everybody in `groups` is there once for each. Never together with `each_side`. */
+  sides?: 2;
+  groups?: EncounterGroup[];
+  /** 1d10. `each_side`: rolled once for each of two sides, and each roll says who that side is. */
+  follow_up?: { each_side?: true; outcomes: EncounterOutcome[] };
+  source?: string;
+}
+
 export type HazardRow = FireHazardRow | DiceHazardRow | RadiationHazardRow | FallHazardRow | PoisonHazardRow | DrugHazardRow;
 
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow | TraumaTeamRow | TraumaCallRow;
@@ -646,6 +684,7 @@ export interface CatalogItemMap {
   economy: EconomyRow;
   hazards: HazardRow;
   'npc-stat-blocks': NpcStatBlockRow;
+  encounters: EncounterRow;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -658,7 +697,10 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers', 'role-templates', 'net-architecture', 'item-repair', 'medical-services', 'range-table', 'special-moves', 'economy', 'hazards', 'npc-stat-blocks', 'encounters'] as const satisfies readonly CatalogCategory[];
+
+/** Categories whose rows are looked up by a roll on a table: a table comes from one source, and from one reading, as a whole (#260 A7, #637). */
+export const WHOLE_TABLE_CATEGORIES: ReadonlySet<CatalogCategory> = new Set<CatalogCategory>(['lifepath', 'encounters']);
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -760,6 +802,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   if (category === 'item-repair') return typeof item.category === 'string' ? item.category : undefined;
   if (category === 'economy') return typeof item.kind === 'string' && typeof item.name === 'string' ? `${item.kind}|${typeof item.who === 'string' ? item.who : typeof item.rank === 'number' ? item.rank : typeof item.from === 'number' ? item.from : meaningNameKey(item.name)}` : undefined;
   if (category === 'hazards') return typeof item.kind === 'string' ? `${item.kind}|${typeof item.intensity === 'string' ? item.intensity : typeof item.zone === 'string' ? item.zone : ''}` : undefined;
+  if (category === 'encounters') return typeof item.table === 'string' && isKeyPart(item.from) ? `${item.table}|${item.from}` : undefined;
   if (category === 'npc-stat-blocks') return typeof item.name === 'string' ? dedupNameKey(item.name) : undefined;
   if (category === 'special-moves') return typeof item.move === 'string' ? item.move : undefined;
   if (category === 'range-table') return typeof item.mode === 'string' && typeof item.weapon === 'string' ? `${item.mode}|${meaningNameKey(item.weapon)}` : undefined;

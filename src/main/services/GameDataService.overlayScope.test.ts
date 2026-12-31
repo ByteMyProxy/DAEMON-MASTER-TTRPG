@@ -214,6 +214,26 @@ describe('overlay precedence: lifepath table owner and core raw program names (F
     expect(byId(store, c.id).stale_reason).toBe('invalid_item');
   });
 
+  // #637: the encounter tables are rolled on by range too
+  const met = (table: string, from: number, to: number) => ({ name: `${table} ${from}-${to}: [EXAMPLE]`, table, from, to, title: '[EXAMPLE]', text: '[EXAMPLE] x' });
+  it('a supplement can neither fill nor break an encounter table of the Core, and a lifepath table of the same name is another one', () => {
+    const { svc, store } = setup({ expansions: {
+      'cyberpunk-red': { encounters: [met('daytime', 1, 40), met('daytime', 61, 100)], lifepath: [lp('friends', 1)] },
+      supp: { encounters: [met('daytime', 2, 3), met('daytime', 41, 60), met('evening', 1, 100)], lifepath: [lp('daytime', 1)] },
+    } });
+    const foreign = upsert(store, 'supp', 'encounters', 'daytime 50-51: [EXAMPLE]', met('daytime', 50, 51));
+    const moved = patch(store, 'supp', 'encounters', 'evening 1-100: [EXAMPLE]', 'table', 'evening', 'daytime');
+    const own = upsert(store, 'cyberpunk-red', 'encounters', 'daytime 41-60: [EXAMPLE]', met('daytime', 41, 60));
+    const started = upsert(store, 'cyberpunk-red', 'encounters', 'midnight 1-50: [EXAMPLE]', met('midnight', 1, 50));
+    const late = upsert(store, 'supp', 'encounters', 'midnight 51-100: [EXAMPLE]', met('midnight', 51, 100));
+    svc.init();
+    expect(rows(svc, 'encounters').map((r) => `${r.source} ${r.table} ${r.from}`).sort()).toEqual(['cyberpunk-red daytime 1', 'cyberpunk-red daytime 41', 'cyberpunk-red daytime 61', 'cyberpunk-red midnight 1', 'supp evening 1']);
+    expect([foreign, own, started, late].map((c) => byId(store, c.id).stale_reason)).toEqual(['invalid_item', null, null, 'invalid_item']);
+    expect(byId(store, moved.id).stale_reason).toBe('invalid_item');
+    expect(rows(svc, 'lifepath').map((r) => r.table)).toEqual(['friends', 'daytime']);
+    expect([met('daytime', 41, 60), met('evening', 1, 100)].map((r) => svc.precedenceShadowed('encounters', 'supp', { ...r, source: 'supp' }))).toEqual([true, false]);
+  });
+
   it('a lifepath upsert into a table its own slug owns still applies', () => {
     const { svc, store } = setup({ expansions: { 'cyberpunk-red': { lifepath: [lp('friends', 1)] }, supp: { lifepath: [lp('supp_table', 1)] } } });
     const c = upsert(store, 'supp', 'lifepath', 'supp_table:2', lp('supp_table', 2));

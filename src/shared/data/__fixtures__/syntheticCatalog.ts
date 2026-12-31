@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CATALOG_CATEGORIES, INSTALL_VENUES, PRICE_CATEGORIES } from '../../types/gamedata.js';
-import type { CatalogCategory, EconomyRow, HazardRow, HustleRow, MedicalServiceRow, NpcStatBlockRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
+import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, HustleRow, MedicalServiceRow, NpcStatBlockRow, RangeTableRow, SpecialMoveRow } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { NET_RATINGS } from '../../types/netrun.js';
@@ -486,6 +486,25 @@ export const SYN_STAT_BLOCKS: readonly NpcStatBlockRow[] = [
   },
 ];
 
+/** #637: three whole tables of invented entries: with and without a roll, two sides, somebody else from the table, a fixed number and shares. */
+export const SYN_ENCOUNTERS: readonly EncounterRow[] = [
+  {
+    name: 'Daytime 1-60: [EXAMPLE] Kite Sellers', table: 'daytime', from: 1, to: 60, title: '[EXAMPLE] Kite Sellers', text: '[EXAMPLE] A number of kite sellers equal to the Players. Roll 1d10. 1-4, they sell. 5-10, a porter shouts at them.',
+    groups: [{ block: 'Dock Rowdies', name: 'Kite Sellers', size: { per_player: 1 }, changes: [{ kind: 'remove', item: 'Practice Baton' }] }, { block: 'Rust Captain', name: 'Porter', size: { count: 1 }, on: 5 }],
+    follow_up: { outcomes: [{ from: 1, to: 4, text: 'they sell.' }, { from: 5, to: 10, text: 'a porter shouts at them.' }] },
+  },
+  { name: 'Daytime 61-100: [EXAMPLE] Fog', table: 'daytime', from: 61, to: 100, title: '[EXAMPLE] Fog', text: '[EXAMPLE] Fog, and nobody in it.' },
+  {
+    name: 'Evening 1-100: [EXAMPLE] Boat Race', table: 'evening', from: 1, to: 100, title: '[EXAMPLE] Boat Race', text: '[EXAMPLE] Each side has a number of rowers equal to half the Players (Minimum 2).',
+    sides: 2, groups: [{ block: 'Dock Rowdies', name: 'Rowers', size: { per_player: 0.5, at_least: 2 } }],
+  },
+  {
+    name: 'Midnight 1-99: [EXAMPLE] Lantern Walk', table: 'midnight', from: 1, to: 99, title: '[EXAMPLE] Lantern Walk', text: '[EXAMPLE] 6 walkers, and whoever they meet.',
+    groups: [{ block: 'Glass Twins', name: 'Walkers', size: { count: 6 } }, { reroll: true, name: 'Whoever' }],
+  },
+  { name: 'Midnight 100: [EXAMPLE] Moonrise', table: 'midnight', from: 100, to: 100, title: '[EXAMPLE] Moonrise', text: '[EXAMPLE] A tall figure.', groups: [{ block: 'Tall Order', size: { count: 1 } }] },
+];
+
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
   weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
@@ -514,6 +533,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   economy: SYN_ECONOMY,
   hazards: SYN_HAZARDS,
   'npc-stat-blocks': SYN_STAT_BLOCKS,
+  encounters: SYN_ENCOUNTERS,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

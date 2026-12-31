@@ -106,7 +106,7 @@ describe('hazards extraction', () => {
 
   it('UPGRADE_VERSION 29 re-extracts only this category, for a Core file without its entry', () => {
     expect(UPGRADE_VERSION).toBeGreaterThanOrEqual(29);
-    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, 'npc-stat-blocks': {}, upgrade_version: 28 };
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, 'npc-stat-blocks': {}, encounters: {}, upgrade_version: 28 };
     expect(upgradeCategories({ extraction_metadata: meta }, 29, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 29, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 29, 'cyberpunk-red')).toEqual([]);
