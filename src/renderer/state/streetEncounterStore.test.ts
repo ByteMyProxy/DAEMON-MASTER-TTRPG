@@ -8,6 +8,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import { ApiError, apiClient } from '@/lib/api';
 import { timePassed } from '@/lib/campaignCharacter';
+import { applyGmEncounter } from '@/lib/gmEncounter';
 import { readAgain } from '@/lib/readAgain';
 import { ENCOUNTER_ERRORS } from '@shared/combat/combatants';
 import { ENCOUNTER_ROLL_ERRORS } from '@shared/combat/encounterRoll';
@@ -15,6 +16,7 @@ import type { Campaign } from '@shared/types/campaign';
 import { useCampaignStore } from './campaignStore';
 import { useChatStore } from './chatStore';
 import { useCombatStore } from './combatStore';
+import { useInventoryStore } from './inventoryStore';
 import { useRestoreRevisionStore } from './restoreRevisionStore';
 import { useSessionStore } from './sessionStore';
 import { useStreetEncounterStore } from './streetEncounterStore';
@@ -40,6 +42,7 @@ beforeEach(async () => {
   api.get.mockReset().mockImplementation(async (url: string) => {
     if (url.startsWith('/api/game/encounter/')) return { encounter: fight };
     if (url.includes('combat-status')) return { inventory_character_id: owner };
+    if (url.startsWith('/api/game/character/')) return { character: { name: 'V' }, source_character_id: 'v', campaign_character_id: 'v' };
     if (!url.startsWith('/api/encounters/')) return {};
     const answer = views[url.split('/').at(-1)!];
     if (answer instanceof Error) throw answer;
@@ -97,6 +100,19 @@ describe('acting', () => {
     expect(await store().act({ act: 'fight', id: ID })).toBe(true);
     expect(api.post).toHaveBeenCalledWith('/api/encounters/fight/a', { id: ID });
     expect(useCombatStore.getState().encounter?.id).toBe('f');
+  });
+  it.each([['paid', true], ['refused', false]])('a bounty of the GM that was %s has the character and their money read again (#639)', async (_what, paid) => {
+    if (!paid) api.post.mockRejectedValue(new ApiError(409, ENCOUNTER_ROLL_ERRORS.BOUNTY_PAID));
+    const act = { act: 'bounty', id: ID, eb: 300 } as const;
+    const { outcome, answer } = await applyGmEncounter('a', 's', act, (path, body) => apiClient.post(path, body));
+    expect(api.post).toHaveBeenCalledWith('/api/encounters/bounty/a', { id: ID, eb: 300 });
+    expect(outcome).toEqual(paid ? { kind: 'applied', text: 'Bounty paid: 300 eb' } : { kind: 'refused', text: ENCOUNTER_ROLL_ERRORS.BOUNTY_PAID });
+    useInventoryStore.setState({ characterId: 'v' });
+    api.get.mockClear();
+    await store().follow('a', 'bounty', answer);
+    expect(api.get.mock.calls.flat()).toEqual(expect.arrayContaining(['/api/encounters/a', '/api/game/character/a']));
+    expect(api.get.mock.calls.flat().filter((u) => String(u).startsWith('/api/inventory/v'))).not.toEqual([]);
+    useInventoryStore.setState({ characterId: null });
   });
   it('says why nothing was rolled', async () => {
     api.post.mockResolvedValue({ ...NONE, text: ENCOUNTER_ROLL_ERRORS.NOTHING_HERE });

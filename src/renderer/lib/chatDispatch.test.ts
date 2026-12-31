@@ -220,6 +220,35 @@ describe('dispatchCommittedMessage (#472)', () => {
   });
 });
 
+describe('a bounty (#639)', () => {
+  const bounty = '<!--ENCOUNTER {"act":"bounty","id":"0a1b2c3d","eb":300} ENCOUNTER-->';
+  const days = fence('MECHANICS', { state_mutations: [{ field: 'time.days', delta: 2 }] });
+  it('is paid before anything else of the message, also when that lets days pass', async () => {
+    const done: string[] = [];
+    const encounter = vi.fn(async () => { await Promise.resolve(); done.push('bounty'); return [{ kind: 'applied' as const, text: 'Bounty paid: 300 eb' }]; });
+    const d = deps({ encounter, mechanics: vi.fn(() => { done.push('mechanics'); }), other: vi.fn(() => { done.push('other'); }) });
+    await dispatchCommittedMessage(message('bounty-days', `${days}\n${bounty}`), d);
+    expect(done).toEqual(['bounty', 'mechanics', 'other']);
+    expect(encounter.mock.calls).toEqual([[CAMPAIGN, 's', { act: 'bounty', id: '0a1b2c3d', eb: 300 }]]);
+    expect(d.onCombatOutcomes).toHaveBeenCalledWith('bounty-days', [{ kind: 'applied', text: 'Bounty paid: 300 eb' }]);
+    await dispatchCommittedMessage(message('bounty-days', bounty), d);
+    expect(encounter).toHaveBeenCalledTimes(1);
+  });
+  it('that is refused costs the message nothing else', async () => {
+    const d = deps({ encounter: vi.fn().mockResolvedValue([{ kind: 'refused', text: 'no' }]) });
+    await dispatchCommittedMessage(message('bounty-refused', `${days}\n${bounty}`), d);
+    expect(d.mechanics).toHaveBeenCalledTimes(1);
+  });
+  it('dispatches nothing more once the campaign has changed or a snapshot was restored', async () => {
+    let campaign: string = CAMPAIGN;
+    const switched = deps({ currentCampaignId: () => campaign, encounter: vi.fn(async () => { campaign = OTHER; return []; }) });
+    const restored = deps({ encounter: vi.fn(async () => { useRestoreRevisionStore.getState().bump(); return []; }) });
+    await dispatchCommittedMessage(message('bounty-switch', `${days}\n${bounty}`), switched);
+    await dispatchCommittedMessage(message('bounty-restore', `${days}\n${bounty}`), restored);
+    for (const d of [switched, restored]) expect([d.mechanics, d.other].map((f) => (f as ReturnType<typeof vi.fn>).mock.calls.length)).toEqual([0, 0]);
+  });
+});
+
 describe('a street encounter (#638)', () => {
   const street = fence('ENCOUNTER', { act: 'roll', time: 'evening' });
   const place = fence('MECHANICS', { state_mutations: [{ field: 'location.current', value: '[EXAMPLE] Dock', threat_rating: 'Combat' }] });

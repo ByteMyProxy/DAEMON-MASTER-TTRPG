@@ -1,4 +1,4 @@
-// #638: the GM's ENCOUNTER fence asks for a roll on a street encounter table, says that it comes to blows, or that they part. The server checks and rolls.
+// #638: the GM's ENCOUNTER fence asks for a roll on a street encounter table, says that it comes to blows, that they part, or what share of a bounty the character has earned (#639). The server checks and rolls.
 import type { ChatMessage } from '@shared/types/chat';
 import { ENCOUNTER_ROLL_ERRORS, ENCOUNTER_ROLL_REFUSALS, rollLine, type EncounterAct, type StreetEncounterView } from '@shared/combat/encounterRoll';
 import { ENCOUNTER_ERRORS } from '@shared/combat/combatants';
@@ -12,6 +12,7 @@ export const encounterPath = (campaignId: string, act?: EncounterAct['act']): st
 
 /** `sessionId`: where the roll is written into the chat. */
 export function encounterBody(act: EncounterAct, sessionId?: string): Record<string, unknown> {
+  if (act.act === 'bounty') return { id: act.id, eb: act.eb };
   if (act.act !== 'roll') return { id: act.id };
   return { ...(act.time ? { time: act.time } : {}), ...(act.whole_table ? { whole_table: true } : {}), ...(sessionId ? { session_id: sessionId } : {}) };
 }
@@ -28,7 +29,7 @@ export async function applyGmEncounter(campaignId: string, sessionId: string, ac
   try {
     const answer = await post(encounterPath(campaignId, act.act), encounterBody(act, sessionId)) as EncounterAnswer;
     const e = answer.encounter;
-    const text = act.act === 'fight' ? 'The people of the encounter are on the board' : act.act === 'over' ? 'The encounter is over' : answer.text ?? (e ? `Rolled an encounter: ${e.table}, 1d100 ${rollLine(e)}` : ENCOUNTER_ROLL_ERRORS.FAILED);
+    const text = act.act === 'fight' ? 'The people of the encounter are on the board' : act.act === 'over' ? 'The encounter is over' : act.act === 'bounty' ? `Bounty paid: ${act.eb} eb` : answer.text ?? (e ? `Rolled an encounter: ${e.table}, 1d100 ${rollLine(e)}` : ENCOUNTER_ROLL_ERRORS.FAILED);
     return { outcome: { kind: act.act === 'roll' && (answer.text !== undefined || !e) ? 'refused' : 'applied', text }, answer };
   } catch (err) {
     return { outcome: { kind: 'refused', text: encounterFailure(err) } };

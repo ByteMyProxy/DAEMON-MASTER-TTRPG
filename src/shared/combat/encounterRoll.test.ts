@@ -1,7 +1,7 @@
 // #638: rolling on a street encounter table. Every name and number here is invented; the parts of a table are those of Core Rulebook PDF p.418.
 import { describe, expect, it } from 'vitest';
 import {
-  ENCOUNTER_ROLL_ERRORS, encounterForGM, encounterText, fightGroups, partOf, readEncounterFence, readStreetEncounter, rollEncounter, rowOf, tableAt, withoutEncounterFences,
+  ENCOUNTER_ROLL_ERRORS, bountyLimit, bountyOf, encounterForGM, endsWithTime, hasBounty, peopleOf, readBounty, encounterText, fightGroups, partOf, readEncounterFence, readStreetEncounter, rollEncounter, rowOf, tableAt, withoutEncounterFences,
   ENCOUNTER_GM_BYTES, type StreetEncounter,
 } from './encounterRoll.js';
 import type { EncounterCatalog } from './encounters.js';
@@ -126,9 +126,9 @@ describe('the people of a fight', () => {
     for (const n of names) expect(n.length).toBeLessThanOrEqual(96);
   });
   it('leaves everybody the app cannot build to the GM', () => {
-    const e = roll('midnight', dice(7));
     const rows = SYN_ENCOUNTERS.map((r) => (r.table === 'midnight' ? { ...r, groups: [...(r.groups ?? []), { block: 'Nobody Known', size: { count: 1 } }, { block: 'Dock Rowdys' }] } : r));
-    const { specs, left } = fightGroups(rowOf(rows, { ...e, row_key: roll('midnight', dice(7), { rows }).row_key })!, e, CATALOG);
+    const { subject: _none, ...e } = roll('midnight', dice(7, 100), { rows }); // as #638 stored it
+    const { specs, left } = fightGroups(rowOf(rows, e)!, e, CATALOG);
     expect(specs.map((s) => s.block)).toEqual(['Glass Twin']);
     expect(left).toEqual(['Whoever: roll again', 'Nobody Known (not in the catalog): 1', 'Dock Rowdys: the GM says how many']);
   });
@@ -186,4 +186,142 @@ describe('the fence of the GM', () => {
     expect(readEncounterFence(fence(body))).toBeNull();
   });
   it('goes out of the shown text', () => { expect(withoutEncounterFences(fence('{"act":"roll"}'))).toBe('The street is loud.'); });
+});
+
+// ── #639 ──
+
+const entry = (from: number, to: number, title: string, more: Partial<EncounterRow> = {}): EncounterRow => ({ name: `Evening ${from}-${to}: ${title}`, table: 'evening', from, to, title: `[EXAMPLE] ${title}`, text: `[EXAMPLE] ${title}.`, ...more });
+const CREW = [{ block: 'Dock Rowdys', name: 'Film Crew', size: { count: 2 } }, { reroll: true as const, name: 'Subject', on: 1 }];
+/** 1-40 has a story-subject on 1-5, 41-50 one without a roll, 51-60 pays a bounty, 61-100 are gangs with an outcome each. */
+const STORIES: readonly EncounterRow[] = [
+  entry(1, 40, 'Film Crew', { groups: CREW, follow_up: { outcomes: [{ from: 1, to: 5, text: 'their subject sees them.' }, { from: 6, to: 10, text: 'they film you.' }] } }),
+  entry(41, 50, 'Paperazzi', { groups: [{ reroll: true }] }),
+  entry(51, 60, 'Tracker', { text: '[EXAMPLE] A tracker. There is a big Bounty on 2 rowdies.', groups: [{ block: 'Rust Captain', name: 'Tracker', size: { count: 1 } }], follow_up: { outcomes: [{ from: 1, to: 10, text: 'they ask you along.' }] } }),
+  entry(61, 100, 'Smugglers', { groups: [{ block: 'Glass Twins', name: 'Smugglers', size: { count: 3 } }], follow_up: { outcomes: [{ from: 1, to: 4, text: 'they do not care.' }, { from: 5, to: 10, text: 'they attack.' }] } }),
+];
+const story = (rng: ReturnType<typeof dice>, more: { rating?: ThreatRating; wholeTable?: boolean } = {}) => roll('evening', rng, { rows: STORIES, ...more });
+const why = (rolls: StreetEncounter['rolls']) => rolls.map((r) => [r.total, r.again ? 'again' : r.skipped ? 'area' : 'stands']);
+
+describe('the story-subject (#639)', () => {
+  it('is somebody else on the table, with their own second roll, when the outcome has them', () => {
+    const rng = dice(7, { d10: 5 }, 70, { d10: 6 });
+    const e = story(rng);
+    expect(e.subject).toEqual({ rolls: [{ tens: 7, ones: 0, total: 70 }], from: 61, to: 100, title: '[EXAMPLE] Smugglers', text: '[EXAMPLE] Smugglers.', second: [{ d10: 6, from: 5, text: 'they attack.' }], row_key: expect.stringMatching(/^[0-9a-f]{8}$/) as unknown });
+    expect(rng.left()).toBe(0);
+  });
+  it('is not rolled for the other outcome, nor for an entry without one', () => {
+    expect(story(dice(7, { d10: 6 }))).not.toHaveProperty('subject');
+    expect(story(dice(70, { d10: 6 }))).not.toHaveProperty('subject');
+  });
+  it('needs no second roll where the entry has none', () => { expect(story(dice(45, 70, { d10: 1 })).subject?.from).toBe(61); });
+  it('is rolled in the same part of the table, or in the whole one', () => {
+    expect(why(story(dice(7, { d10: 1 }, 70, 51, 45, 3, 50, ...Array<number>(4).fill(1), 99, { d10: 1 }), { rating: 'Corporate' }).subject!.rolls)).toEqual([[70, 'area'], [51, 'area'], [45, 'again'], [3, 'again'], [50, 'again'], ...Array<unknown>(4).fill([1, 'again']), [99, 'stands']]);
+    expect(why(story(dice(7, { d10: 1 }, 70, { d10: 1 }), { rating: 'Corporate', wholeTable: true }).subject!.rolls)).toEqual([[70, 'stands']]);
+  });
+  it('says an area first where both would be a reason', () => {
+    const rows = [...STORIES.slice(0, 3), entry(61, 70, 'Second Crew', { groups: [{ reroll: true, on: 9 }] }), entry(71, 100, 'Rain')];
+    const e = roll('evening', dice(7, { d10: 1 }, 65, 55, ...Array<number>(8).fill(65)), { rows: rows.map((r) => (r.from === 51 ? { ...r, groups: undefined } : r)), rating: 'Corporate' });
+    expect(why(e.subject!.rolls).slice(0, 2)).toEqual([[65, 'area'], [55, 'area']]);
+  });
+  it('stands after ten entries with a subject of their own, and goes no deeper', () => {
+    const rng = dice(7, { d10: 1 }, ...Array<number>(10).fill(20), { d10: 2 });
+    const { subject } = story(rng);
+    expect(why(subject!.rolls)).toEqual([...Array<unknown>(9).fill([20, 'again']), [20, 'stands']]);
+    expect(subject).not.toHaveProperty('subject');
+    // Nothing more is rolled for them, so nobody is told to
+    expect(peopleOf(STORIES, story(dice(7, { d10: 1 }, ...Array<number>(9).fill(20), 45)), CATALOG)!.left).toEqual([]);
+    expect(rng.left()).toBe(0);
+  });
+  it('is shown with every die and why it was rolled again', () => {
+    const text = encounterText(story(dice(7, { d10: 1 }, 45, 70, { d10: 6 })));
+    expect(text.split('\n').slice(-3)).toEqual(['Story-subject, 1d100: 45 (they have a story-subject too, rolled again), 70', '61-100: [EXAMPLE] Smugglers', '1d10: 6, they attack.']);
+  });
+  it('brings its people into the fight, and nobody has to roll them again', () => {
+    const e = story(dice(7, { d10: 1 }, 70, { d10: 6 }));
+    expect(peopleOf(STORIES, e, CATALOG)).toEqual({ specs: [expect.objectContaining({ name: 'Film Crew' }), expect.objectContaining({ name: 'Smugglers', size: { count: 3 } })], left: [] });
+  });
+  it.each([1, 61])('is nobody any more when the entry from %i has changed', (from) => {
+    const e = story(dice(7, { d10: 1 }, 70, { d10: 6 }));
+    expect(peopleOf(STORIES.map((r) => (r.from === from ? { ...r, text: '[EXAMPLE] New.' } : r)), e, CATALOG)).toBeNull();
+  });
+});
+
+describe('the Trauma Team of an entry (#639)', () => {
+  const rows = [entry(1, 100, 'Landing', { groups: [{ block: 'Trauma Team', changes: [{ kind: 'note', text: '[EXAMPLE] tired' }] }, { block: 'Trauma Team', on: 9 }] })];
+  const people = (c: EncounterCatalog) => peopleOf(rows, roll('evening', dice(7), { rows }), c)!;
+  it('comes as the crew it is, each member as often as the crew has them', () => {
+    const { specs, left } = people(CATALOG);
+    expect(specs.map((s) => [s.block, s.size, s.changes])).toEqual([['[EXAMPLE] Team Doctor', { count: 1 }, [{ kind: 'note', text: '[EXAMPLE] tired' }]], ['[EXAMPLE] Team Guard', { count: 2 }, undefined]]);
+    expect(left).toEqual([]);
+  });
+  it.each<[string, Partial<EncounterCatalog>]>([
+    ['a member', { medical: SYN_MEDICAL.filter((r) => !(r.kind === 'team' && r.medtech)) }], ['the arrival die', { medical: SYN_MEDICAL.filter((r) => r.kind !== 'team-call') }],
+    ['their own name', { blocks: [...SYN_STAT_BLOCKS, { ...SYN_STAT_BLOCKS[0], name: '[EXAMPLE] Team Guard' }] }],
+  ])('is the GM’s when %s is missing', (_what, change) => {
+    const { specs, left } = people({ ...CATALOG, ...change });
+    expect([specs, left]).toEqual([[], ['Trauma Team: the GM says how many']]);
+  });
+});
+
+describe('a bounty (#639)', () => {
+  const PAY = [{ name: '[EXAMPLE] job', kind: 'job-pay', danger: 'dangerous', description: '', pay: 1430 }] as never;
+  const tracker = () => story(dice(55, { d10: 1 }));
+  it.each([['A Bounty on them.', true], ['two bounties', true], ['bountiful', false], ['no pay', false]])('"%s": %s', (text, has) => { expect(hasBounty({ ...tracker(), text })).toBe(has); });
+  it('can be that of the story-subject', () => { expect(hasBounty(story(dice(7, { d10: 1 }, 55, { d10: 1 })))).toBe(true); });
+  it('is at most what a dangerous job pays; nobody knows it without that row', () => {
+    expect([bountyLimit(PAY), bountyLimit([]), bountyLimit([{ ...(PAY as object[])[0], pay: 5_000_000 }] as never)]).toEqual([1430, undefined, 1_000_000]);
+    expect([bountyOf(tracker(), 1430), bountyOf(tracker(), undefined), bountyOf({ ...tracker(), bounty: 90 }, 1430), bountyOf(story(dice(70, { d10: 1 })), 1430)]).toEqual([{ at_most: 1430 }, { unknown: true }, { paid: 90 }, null]);
+  });
+  it('keeps an encounter through hours only after its fight and while it is open', () => {
+    const e = tracker();
+    const kept = { ...e, on_board: true as const, fight_over: true as const };
+    expect([endsWithTime(e, 1), endsWithTime(kept, 23), endsWithTime(kept, 24), endsWithTime({ ...kept, bounty: 5 }, 1), endsWithTime({ ...kept, text: 'nothing' }, 1), endsWithTime(null, 1)]).toEqual([true, false, true, true, true, true]);
+  });
+  it.each<[object, boolean]>([
+    [{ id: '0a1b2c3d', eb: 1 }, true], [{ id: '0a1b2c3d', eb: 1_000_000 }, true], [{ id: '0a1b2c3d', eb: 0 }, false], [{ id: '0a1b2c3d', eb: 1.5 }, false], [{ id: '0a1b2c3d', eb: 1_000_001 }, false], [{ id: '0a1b2c3d', eb: '5' }, false],
+    [{ id: '0a1b2c3d' }, false], [{ id: 'x', eb: 5 }, false], [{ id: '0a1b2c3d', eb: 5, more: 1 }, false],
+  ])('reads %j', (body, good) => {
+    expect(readBounty(body) !== null).toBe(good);
+    expect(readEncounterFence(`<!--ENCOUNTER ${JSON.stringify({ act: 'bounty', ...body })} ENCOUNTER-->`)).toEqual(good ? { act: 'bounty', ...body } : null);
+  });
+});
+
+describe('what is stored and told of it (#639)', () => {
+  const full = (): StreetEncounter => ({ ...story(dice(7, { d10: 1 }, 45, 55, { d10: 3 })), on_board: true, fight_over: true, bounty: 200 });
+  it('gives back what was stored', () => { expect(readStreetEncounter(JSON.parse(JSON.stringify(full())))).toEqual(full()); });
+  it('drops the end of a fight nobody was in, and keys it does not know', () => {
+    const { on_board: _no, ...rest } = full();
+    expect(readStreetEncounter(rest)).not.toHaveProperty('fight_over');
+    expect(readStreetEncounter({ ...full(), subject: { ...full().subject, evil: 1 } })).toEqual(full());
+  });
+  it.each<[string, (e: any) => void]>([
+    ['a subject of a subject', (e) => { e.subject.subject = e.subject; }], ['a broken subject', (e) => { e.subject.from = 0; }], ['a subject that is no object', (e) => { e.subject = 'x'; }],
+    ['"again" without "skipped"', (e) => { delete e.subject.rolls[0].skipped; }], ['a bounty of 0', (e) => { e.bounty = 0; }], ['half a eurobuck', (e) => { e.bounty = 1.5; }], ['too much', (e) => { e.bounty = 1_000_001; }],
+  ])('is no encounter with %s', (_what, spoil) => {
+    const e = JSON.parse(JSON.stringify(full())); spoil(e);
+    expect(readStreetEncounter(e)).toBeNull();
+  });
+  it('tells the GM who the subject is, the bounty, and that the fight is over', () => {
+    const e = full();
+    expect(encounterForGM(e, peopleOf(STORIES, e, CATALOG), 1430)).toMatchObject({
+      title: '[EXAMPLE] Film Crew', fight_over: true, bounty: { paid: 200 }, story_subject: { title: '[EXAMPLE] Tracker', second_roll: ['1d10: 3, they ask you along.'], text: STORIES[2].text }, text: STORIES[0].text,
+    });
+    expect(encounterForGM(e, null, 1430)).not.toHaveProperty('on_the_board');
+    // Nobody can be put on the board a second time
+    for (const key of ['app_can_place', 'yours']) expect(encounterForGM(e, { specs: peopleOf(STORIES, e, CATALOG)!.specs, left: ['x'] }, 1430)).not.toHaveProperty(key);
+    expect(encounterForGM({ ...e, fight_over: undefined, bounty: undefined }, null, 1430)).toMatchObject({ on_the_board: true, bounty: { at_most: 1430 } });
+    expect(encounterForGM({ ...e, bounty: undefined }, null, 1430, true)).not.toHaveProperty('bounty');
+  });
+  it('keeps its size with everything at its cap, and never loses the titles, the bounty or the end of the fight', () => {
+    const big = (n: number) => '<'.repeat(n);
+    const second = Array.from({ length: 11 }, () => ({ d10: 1, from: 1, text: big(2000) }));
+    const e: StreetEncounter = { ...full(), title: big(100), text: `bounty ${big(3900)}`, second, subject: { ...full().subject!, title: big(100), text: big(4000), second } };
+    const told = encounterForGM(e, { specs: Array.from({ length: 24 }, () => ({ block: big(100), size: { count: 1 } })), left: Array<string>(24).fill(big(200)) }, 1430);
+    expect(fitsPrompt(told, ENCOUNTER_GM_BYTES)).toBe(true);
+    expect(told).toMatchObject({ id: e.id, title: big(100), story_subject: { title: big(100) }, bounty: { paid: 200 }, fight_over: true, more: true });
+    const both = encounterForGM({ ...e, second: undefined, subject: { ...e.subject!, second: undefined } }, null, 1430);
+    expect(fitsPrompt(both, ENCOUNTER_GM_BYTES)).toBe(true);
+    expect(both.text!.length).toBeGreaterThan(100);
+    expect(both.story_subject!.text!.length).toBeGreaterThan(100);
+  });
 });

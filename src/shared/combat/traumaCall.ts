@@ -42,13 +42,17 @@ export function splitCombatNumber(n: number): { stat: number; skill: number } | 
   return Number.isInteger(n) && stat >= COMBATANT_LIMITS.stat[0] && skill <= COMBATANT_LIMITS.skill[1] ? { stat, skill } : null;
 }
 
+/** The rows of the members, medics first. */
+export const teamRows = (rows: readonly MedicalServiceRow[]): TraumaTeamRow[] =>
+  rows.filter((r): r is TraumaTeamRow => r.kind === 'team').sort((a, b) => Number(b.medtech === true) - Number(a.medtech === true));
+
 /** The sides of the die and the team, medics first; null: a row is missing or cannot be used. */
 export function traumaTeam(rows: readonly MedicalServiceRow[], weapons: readonly Weapon[], armor: readonly Armor[]): { sides: number; team: TeamMember[] } | null {
   const call = rows.find((r) => r.kind === 'team-call');
-  const members = rows.filter((r): r is TraumaTeamRow => r.kind === 'team');
+  const members = teamRows(rows);
   if (!call || !members.some((m) => m.medtech)) return null;
   const team: TeamMember[] = [];
-  for (const m of [...members].sort((a, b) => Number(b.medtech === true) - Number(a.medtech === true))) {
+  for (const m of members) {
     const numbers = splitCombatNumber(m.combat_number);
     if (!numbers) return null;
     const { stat, skill } = numbers;

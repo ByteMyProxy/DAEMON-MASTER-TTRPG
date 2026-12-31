@@ -3,6 +3,7 @@ import { STABILIZATION_LOST } from '../../../shared/combat/rules.js';
 import { deviceText } from '../../../shared/combat/stasis.js';
 import { COMBATANT_LIMITS } from '../../../shared/combat/combatants.js';
 import { deathOf } from '../../../shared/combat/dying.js';
+import { hasBounty, readStreetEncounter } from '../../../shared/combat/encounterRoll.js';
 import { injuryTerms } from '../../../shared/combat/injuryEffects.js';
 import { injuryTitle } from '../../../shared/combat/injuredParts.js';
 import { fellText } from '../../../shared/combat/injuries.js';
@@ -2720,8 +2721,10 @@ ${table}`;
     const settled = this.combatService.settleShorted(campaignId, state); // #555: an outage from before the fight ends with it too
     this.encounters.end(campaignId);
     this.combatService.gatherArrows(campaignId);
-    const parted = state.street_encounter?.on_board === true; // #638: these were the people of the encounter
-    if (parted) delete state.street_encounter;
+    const met = readStreetEncounter(state.street_encounter);
+    const parted = state.street_encounter !== undefined && (!met || met.on_board === true); // #638: these were the people of the encounter
+    if (parted && met && hasBounty(met) && deathOf(state.character) === null) state.street_encounter = { ...met, fight_over: true }; // #639: it can be paid now, or is known to be
+    else if (parted) delete state.street_encounter;
     return this.combatService.breatheAgain(state) || settled || parted; // #537: hazards end with the fight
   }
 

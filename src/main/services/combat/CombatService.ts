@@ -153,6 +153,7 @@ import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, grabHurtHand, handsFree, isUnarmed, namedHurtHand, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { CARE_DONE_MAX, CARE_ERRORS, CARE_SKILLS, CARE_TIME, careForGM, careOptions, knowsSkill, treaterNumbers, type CareDone, type CareSkill, type HelperSkill, type TreaterRecord, careName, isInFight } from '../../../shared/combat/care.js';
 import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../../../shared/combat/dying.js';
+import { endsWithTime, readStreetEncounter } from '../../../shared/combat/encounterRoll.js';
 import { cannotDodge, headMultiplier, hurtByMoving, isSense, readInjuryEffects, stoppedByMoving, type Involves } from '../../../shared/combat/injuryEffects.js';
 import { INJURY_ERRORS, injurySide, injuryTitle, openSides, whatFalls, type Held, type InjurySide } from '../../../shared/combat/injuredParts.js';
 import { canSuffer, isSuffered, withInjuries } from '../../../shared/combat/injuries.js';
@@ -3658,7 +3659,7 @@ export class CombatService {
     const time = addHours(before, hours); // #618
     triggerByDate(state, dateOf(time));
     if (state.night_market) state.night_market = marketAfterHours(state.night_market, hours); // #121
-    delete state.street_encounter; // #638: whoever was in the street has gone
+    if (endsWithTime(readStreetEncounter(state.street_encounter), hours)) delete state.street_encounter; // #638: whoever was in the street has gone
     const next = this.validateAndWrite(state);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     return this.db.getDatabase().transaction(() => {

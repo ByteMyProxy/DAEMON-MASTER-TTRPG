@@ -38,6 +38,10 @@ describe('the history in the GM prompt', () => {
     for (const part of ['[WORLD STATE].street_encounter', '<!--ENCOUNTER\n{"act":"roll"}\nENCOUNTER-->', '{"act":"fight","id":"<its id>"}', '{"act":"over","id":"<its id>"}', 'never in the Executive Zone']) expect(prompt).toContain(part);
     expect(stripProtocolFences('We part.\n<!--ENCOUNTER {"act":"over","id":"0a1b2c3d"} ENCOUNTER-->')).toBe('We part.');
   });
+  it('says when a bounty is paid, that it is paid once and never as money too (#639)', async () => {
+    const prompt = await build([]);
+    for (const part of ['"story_subject"', '{"act":"bounty","id":"<its id>","eb":<their share, up to at_most>} once', 'never use character.money for it', 'while one without "fight_over" is present', 'A new roll ends the encounter before it, so send an earned bounty first, in a message of its own.']) expect(prompt).toContain(part);
+  });
   it('both copies of the instructions allow every mutation they ask for', async () => {
     const prompt = await build([]);
     // One line can name several fields: `- "a", "b" (...)` in one copy, `| \`a\`, \`b\` |` in the other
