@@ -91,3 +91,13 @@ it('the GM reads what lies on the ground, and only while it does (#521)', () => 
   const blade = { item_name: '[EXAMPLE] Blade', item_category: 'weapons', item_data: '{"dropped":true}' };
   expect(projectInventoryForGM([row(blade), row({ ...blade, equipped: 1 })], noCyberware).map((p) => p.on_the_ground)).toEqual([true, undefined]);
 });
+
+it('#598: what is special about an exotic, once per kind of weapon and within its share', () => {
+  const guns = (n: number, key: (i: number) => string) => Array.from({ length: n }, (_, i) => ({ ...row({ item_name: `[EXAMPLE] ${i}`, item_category: 'weapons', item_data: '{}' }), id: String(i), item_key: key(i) }));
+  const rules = (rows: ReturnType<typeof guns>, lines: readonly string[]) => projectInventoryForGM(rows, noCyberware, undefined, () => lines).map((r) => r.rules);
+  expect(rules(guns(2, () => 'weapons:x'), ['No Aimed Shots', 'No attachments'])).toEqual(['No Aimed Shots. No attachments', undefined]);
+  expect(rules(guns(1, () => 'weapons:x'), [])).toEqual([undefined]);
+  const long = rules(guns(10, (i) => `weapons:${i}`), ['x'.repeat(2000)]).map((r) => r?.length ?? 0);
+  expect(long[0]).toBe(600);
+  expect(long.reduce((a, b) => a + b, 0)).toBe(4096);
+});

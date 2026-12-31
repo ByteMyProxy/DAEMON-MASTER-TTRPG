@@ -734,11 +734,11 @@ describe('#475 finishWeaponRows', () => {
     expect(r).not.toHaveProperty('alt_fire');
   });
 
-  it('quality as printed wins over the LLM; past the 4000-char cap it is average; ordinary rows get none', () => {
+  it('only a printed quality counts (#598); past the 4000-char cap it is average; ordinary rows get none', () => {
     expect(finish(exotic({ quality: 'average', description: 'It is an Excellent Quality pocket pistol.' })).rows[0])
       .toMatchObject({ quality: 'excellent' });
     expect(finish(exotic({ notes: 'A Poor  Quality copy.' })).rows[0]).toMatchObject({ quality: 'poor' });
-    expect(finish(exotic({ quality: 'excellent', description: 'A pocket pistol.' })).rows[0]).toMatchObject({ quality: 'excellent' });
+    expect(finish(exotic({ quality: 'excellent', description: 'A pocket pistol.' })).rows[0]).toMatchObject({ quality: 'average' }); // #598
     expect(finish(exotic({ description: 'x'.repeat(4000) + ' Excellent Quality' })).rows[0]).toMatchObject({ quality: 'average' });
     const plain = finishWeaponRows([{ ...POCKET }], []).rows[0];
     expect(plain).not.toHaveProperty('quality');

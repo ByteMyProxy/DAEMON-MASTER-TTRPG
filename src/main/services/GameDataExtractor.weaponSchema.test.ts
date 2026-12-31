@@ -2,6 +2,7 @@
 // so the guard is never stricter than the schema and every written row also loads. Invented [EXAMPLE] rows only.
 import Ajv from 'ajv';
 import { GameDataExtractor, WEAPON_SCHEMA, WEAPONS_GUARD_ERROR } from './GameDataExtractor.js';
+import { EXOTIC_FLAGS, EXOTIC_LIMITS, EXOTIC_NUMBERS } from '../../shared/combat/exoticRules.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 
 const RANGED = {
@@ -9,6 +10,12 @@ const RANGED = {
 };
 const MELEE = { name: '[EXAMPLE] Pipe', type: 'melee', damage: '2d4', rof: 2, cost: 40, availability: 'costly' };
 const EXOTIC = { name: '[EXAMPLE] Glow Sling', type: 'exotic', cost: 50, availability: 'premium' };
+
+const RULES = {
+  ...Object.fromEntries(EXOTIC_FLAGS.map((k) => [k, true])), ...Object.fromEntries(EXOTIC_NUMBERS.map((k) => [k, EXOTIC_LIMITS[k][1]])),
+  battery: { shots: 5, hours: 3, cost: 0 }, loads: { type: 'shell', only: 'named', named: 'glowing' }, check: { dv: 14, skill: 'Resist Torture/Drugs', injury: 'Cracked Example', disables: 3 },
+  lowers_sp: { by: 2, with: 'glue' }, shooter: { without: 'eye', injury: 'Cracked Example' }, built_in: 'Example Lamp',
+};
 
 /** JSON-parsed, so a `__proto__` key is an own property (as in an LLM answer). */
 const protoAltFire = JSON.parse('{"name":"[EXAMPLE] Proto","type":"ranged","damage":"3d4","rof":2,"cost":70,'
@@ -27,6 +34,8 @@ const ACCEPTED: Array<[string, Record<string, unknown>]> = [
   ['alt_fire every flag', { ...RANGED, alt_fire: { autofire: 10, suppressive_fire: true, shotgun_shell: true, explosive: true } }],
   ['ranged damage "special" (a printed string)', { ...RANGED, damage: 'special' }],
   ['exotic that burns and spares (#773)', { ...EXOTIC, burns: 20, no_critical_injury: true }],
+  ['exotic whose text was read (#598)', { ...EXOTIC, exotic_rules: {} }],
+  ['exotic with every rule', { ...EXOTIC, exotic_rules: RULES }],
   ['counterpart of 200 characters', { ...EXOTIC, counterpart: 'x'.repeat(200) }],
 ];
 
@@ -53,6 +62,11 @@ const REJECTED: Array<[string, Record<string, unknown>]> = [
   ['burns 21', { ...EXOTIC, burns: 21 }],
   ['burns 1.5', { ...EXOTIC, burns: 1.5 }],
   ['no_critical_injury false', { ...EXOTIC, no_critical_injury: false }],
+  ...[
+    { other: 1 }, { magazine: 0 }, { magazine: 201 }, { magazine: 1.5 }, { magazine: '6' }, { no_aimed: false }, { battery: {} }, { battery: { shots: 5, more: 1 } }, { battery: [] }, { loads: { type: 'bullet', only: 'any' } },
+    { loads: { type: 'shell' } }, { check: { dv: 14 } }, { check: { dv: 31, skill: 'Cybertech' } }, { lowers_sp: 2 }, { lowers_sp: { by: 2, with: '<b>' } }, { shooter: { without: 'nose', injury: 'Cracked Example' } },
+    { built_in: 'a\nb' }, { built_in: 'x'.repeat(61) }, JSON.parse('{"__proto__": {"magazine": 6}}'), [], null, 'x',
+  ].map((exotic_rules): [string, Record<string, unknown>] => [`exotic_rules ${JSON.stringify(exotic_rules).slice(0, 80)}`, { ...EXOTIC, exotic_rules }]),
   ['counterpart of 201 characters', { ...EXOTIC, counterpart: 'x'.repeat(201) }],
   ['counterpart ""', { ...EXOTIC, counterpart: '' }],
   ['exotic rof -1', { ...EXOTIC, rof: -1 }],

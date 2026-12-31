@@ -29,6 +29,8 @@ interface GMInventoryItem {
   held_in?: string;
   /** What is in the magazine of a weapon (#522), e.g. "5 of 12, Basic Ammunition". */
   magazine?: string;
+  /** #598: what is special about an exotic weapon, as the app shows it; once per kind of weapon. */
+  rules?: string;
   /** Arrows that were shot and are found again after the fight (#522). */
   fired?: true;
   /** The vial applied to a cyberweapon (#552). */
@@ -51,6 +53,10 @@ type ProjectionRow = {
   acquired_at?: string;
 };
 
+/** #598: characters of the rules of one exotic, and of all of them, in the GM's inventory. */
+const EXOTIC_TEXT_MAX = 600;
+const EXOTIC_TEXT_TOTAL = 4096;
+
 /**
  * O2: Project inventory to GM-relevant fields only. item_data is a full JSON blob (up to 4KB per
  * item); the GM needs name/category/qty/equipped, not the raw item definition. Saves ~1,000-1,500
@@ -64,6 +70,8 @@ export function projectInventoryForGM(
   cyberwareLookup: CyberwareLookup,
   /** #522: the size of a weapon's magazine; null when it has none or nobody knows. */
   magazineSize: (row: { item_key: string }) => number | null = () => null,
+  /** #598: what is special about an exotic, in plain words. */
+  exoticLines: (row: { item_key: string }) => readonly string[] = () => [],
 ): GMInventoryItem[] {
   const ammunition = items.map((i) => ({ ...i, item_key: i.item_key ?? '' }));
   const cyberwareRows = items.filter(i => i.item_category === 'cyberware');
@@ -75,6 +83,15 @@ export function projectInventoryForGM(
       cyberwareLookup,
     ).map(s => [s.id, s]),
   );
+  const told = new Set<string>();
+  let room = EXOTIC_TEXT_TOTAL;
+  const rulesOf = (item_key: string): string | undefined => {
+    if (told.has(item_key)) return undefined;
+    told.add(item_key);
+    const text = exoticLines({ item_key }).join('. ').slice(0, Math.min(EXOTIC_TEXT_MAX, room));
+    room -= text.length;
+    return text || undefined;
+  };
   return items.map(({ id, item_name, item_category, quantity, equipped, item_data, item_key }) => {
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
     if ((item_category === 'cyberware' ? equipped !== 1 : item_category === 'programs') && readLooseArm(item_data)) projected.in_loose_arm = true;
@@ -100,7 +117,10 @@ export function projectInventoryForGM(
       if (weapon) projected.held_in = weapon.item_name;
       if (isFired(item_data)) projected.fired = true;
     }
-    const size = (item_category === 'weapons' || item_category === 'weapon') && item_key ? magazineSize({ item_key }) : null;
+    const isWeapon = item_category === 'weapons' || item_category === 'weapon';
+    const rules = isWeapon && item_key ? rulesOf(item_key) : undefined;
+    if (rules) projected.rules = rules;
+    const size = isWeapon && item_key ? magazineSize({ item_key }) : null;
     if (size !== null) {
       const inside = loadedRows(ammunition, id);
       projected.magazine = inside.length === 0 ? `empty, holds ${size}` : `${inside.reduce((sum, r) => sum + roundsOf(r), 0)} of ${size}, ${ammoName(inside[0])}`;

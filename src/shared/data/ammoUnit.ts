@@ -3,6 +3,7 @@
 // bought in lots of ten. PDF p.95: basic ammunition is priced per lot of ten. So a grenade or rocket purchase
 // is always 1, whatever the row's extracted `cost_unit`; any other type follows `cost_unit` (lot of 10 or 1).
 // Pure and renderer-safe (no Node APIs): the server checkout, the Market and the wizard share it.
+import { EXOTIC_ATTACHMENT } from '../combat/exoticRules.js';
 import { AMMO_TYPES, BULLET_CALIBRES, WEAPON_AMMO_TYPES } from './catalogGuards.js';
 
 export type AmmoType = typeof WEAPON_AMMO_TYPES[number];
@@ -10,7 +11,7 @@ export type AmmoType = typeof WEAPON_AMMO_TYPES[number];
 /** Fixed error texts (never echo client input). */
 export const AMMO_ERRORS = { TYPE: 'Invalid ammunition type' } as const;
 /** Fixed error texts for weapon attachments (#474 A5: fitting comes with the Gear epic). */
-export const ATTACHMENT_ERRORS = { EQUIP: 'Attachments cannot be equipped yet' } as const;
+export const ATTACHMENT_ERRORS = { EQUIP: 'Attachments cannot be equipped yet', EXOTIC: EXOTIC_ATTACHMENT } as const;
 
 /** Rounds in one lot of ammunition (Core PDF p.345, p.95). */
 export const AMMO_LOT_SIZE = 10;

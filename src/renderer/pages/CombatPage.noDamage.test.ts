@@ -79,6 +79,19 @@ describe('AttackForm with a weapon without damage (#662)', () => {
     expect(container.textContent).toContain(NOTICE);
   });
 
+  it('an exotic that deals no damage attacks all the same, without dice (#598)', async () => {
+    vi.mocked(apiClient.post).mockRejectedValue(new Error('stub'));
+    show(weapon({ no_damage: true, skill: 'Melee Weapon', kind: 'melee' }));
+    expect(container.textContent).not.toContain(NOTICE);
+    expect(container.querySelector(DAMAGE_INPUT)).toBeNull();
+    expect(container.textContent).toContain('Damage: none, the GM says what a hit does');
+    expect(attack().disabled).toBe(false);
+    await act(async () => { attack().click(); });
+    const [url, body] = vi.mocked(apiClient.post).mock.calls[0];
+    expect(url).toBe('/api/game/attack');
+    expect(body).not.toHaveProperty('weapon_damage');
+  });
+
   it('Brawling stays available and its dice do not leak back to the weapon', async () => {
     show(weapon({ damage_missing: true }));
     await chooseCard('Brawling');

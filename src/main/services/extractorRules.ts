@@ -779,10 +779,9 @@ export const MAX_EXOTICS_RESOLVED = 200;
 export const EXOTIC_TEXT_MAX_CHARS = 4000;
 
 /** Weapon facts only a printed table cell (or, for an exotic, its counterpart) may set; never the LLM (A8/S1). */
-const LLM_WEAPON_FACT_KEYS = ['alt_fire', 'ammo_type', 'melee_class', 'counterpart', 'burns', 'no_critical_injury'] as const;
+const LLM_WEAPON_FACT_KEYS = ['alt_fire', 'ammo_type', 'melee_class', 'counterpart', 'burns', 'no_critical_injury', 'exotic_rules'] as const;
 /** Fields an exotic takes from its counterpart when it has none of its own (never alt_fire or quality). */
 const COUNTERPART_FILL_KEYS = ['damage', 'skill', 'rof', 'magazine', 'ammo_type', 'hands', 'concealable', 'melee_class'] as const;
-const WEAPON_QUALITY_VALUES: readonly unknown[] = ['poor', 'average', 'excellent'];
 
 /** #475 A8/S1: an LLM or routed weapon row without the code-set facts (a new object; non-objects pass through). */
 export function stripLlmWeaponFacts<T>(row: T): T {
@@ -972,7 +971,7 @@ export function finishWeaponRows(
     if (printed !== undefined) {
       if (o.quality !== printed) derived.add('quality');
       o.quality = printed;
-    } else if (!WEAPON_QUALITY_VALUES.includes(o.quality)) {
+    } else if (o.quality !== 'average') { // #598: only what is printed makes it another quality (Core PDF p.343)
       o.quality = 'average';
       derived.add('quality');
     }

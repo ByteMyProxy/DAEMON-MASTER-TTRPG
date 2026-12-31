@@ -209,8 +209,9 @@ export class EnemyTurnService {
   }
 
   private options(view: EncounterView, me: CombatantView): EnemyOptions {
-    const weapons = enemyWeapons(this.gameData.getAll().weapons as Weapon[], this.gameData.getRangeTables());
-    return enemyOptions(me, view.combatants, weapons, { handFree: npcHands(me) >= 1, arms: handsFree([], false, me.critical_injuries), taken: (by) => this.encounters.holds(view.campaign_id, by) });
+    const catalog = this.gameData.getAll().weapons as Weapon[];
+    const weapons = enemyWeapons(catalog, this.gameData.getRangeTables());
+    return enemyOptions(me, view.combatants, weapons, { handFree: npcHands(me) >= 1, arms: handsFree([], false, me.critical_injuries), taken: (by) => this.encounters.holds(view.campaign_id, by), inCatalog: (name) => catalog.some((w) => w.name === name) });
   }
 
   /** Rolls what waits as long as the target has no choice in it. */

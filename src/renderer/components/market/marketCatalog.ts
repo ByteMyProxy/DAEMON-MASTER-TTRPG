@@ -1,3 +1,4 @@
+import { exoticRuleLines } from '@shared/combat/exoticRules';
 import {
   getAmmunition, getArmor, getCyberware, getFashion, getGear, getNetrunnerPrograms, getWeaponAttachments, getWeapons,
 } from '@shared/data/GameDataLoader';
@@ -28,6 +29,8 @@ export interface CatalogEntry {
   description?: string;
   damage?: string;
   rof?: number;
+  /** #598: what is special about an exotic weapon. */
+  rules?: string[];
   sp?: number;
   hp?: number;
   humanity_loss?: string;
@@ -121,6 +124,7 @@ export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
           ...(category === 'weapons' && {
             damage: typeof item.damage === 'string' ? item.damage : undefined,
             rof: typeof item.rof === 'number' ? item.rof : undefined,
+            ...(category === 'weapons' && item.type === 'exotic' ? { rules: exoticRuleLines(item) } : {}),
           }),
           // armor
           ...(category === 'armor' && {

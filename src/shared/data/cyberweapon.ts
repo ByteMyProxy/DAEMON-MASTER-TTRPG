@@ -13,6 +13,7 @@ import type { AmmoType } from './ammoUnit.js';
 import type { MeleeClass } from '../netrunning/defenseStats.js';
 import type { Weapon } from '../types/gamedata.js';
 import { isWeaponDamageDice, weaponRowFacts } from '../combat/derivedStats.js';
+import { exoticRulesOf } from '../combat/exoticRules.js';
 import { isShield } from './shields.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 
@@ -92,29 +93,49 @@ export function namedWeapon(weapons: readonly Weapon[], name: string): Weapon | 
   return weapons.find((w) => w.source !== 'template' && sameName(w.name, name));
 }
 
+/** Which ammunition of its type goes in; absent: all of it. A named one is the beginning of the ammunition's name. */
+export type LoadsOnly = 'basic' | 'non_basic' | { named: string };
+export interface Loads { type: AmmoType; only?: LoadsOnly }
+
 /**
- * What a gun fires (#553): what its own text says, since an exotic's `ammo_type` is that of the weapon it is like; else that.
+ * What a gun fires (#553). An exotic whose text was read (#598) loads what that says, else Basic Ammunition of the weapon it is like
+ * (Core PDF p.343, p.348). Before that: what the short text says, since the `ammo_type` is then that of the weapon it is like; else that.
  * Null: nobody can say, so nothing goes in (#252).
  */
-export function loadsOf(weapon: Pick<Weapon, 'description' | 'ammo_type'> | undefined): { type: AmmoType; nonBasic: boolean } | null {
+export function loadsOf(weapon: Pick<Weapon, 'type' | 'description' | 'ammo_type' | 'exotic_rules'> | undefined): Loads | null {
+  const rules = exoticRulesOf(weapon);
+  if (rules) {
+    if (rules.feed_unclear || rules.battery) return null;
+    const { loads } = rules;
+    if (loads?.only === 'any') return { type: loads.type };
+    if (loads?.only === 'named') return loads.named === undefined ? null : { type: loads.type, only: { named: loads.named } };
+    if (loads) return { type: loads.type, only: 'non_basic' };
+    return weapon?.ammo_type ? { type: weapon.ammo_type, only: 'basic' } : null;
+  }
   const said = FIRES_RE.exec((weapon?.description ?? '').slice(0, TEXT_MAX));
   if (said) {
     const type = said[2].toLowerCase() as AmmoType;
     // #597: a text that only says "bullets" does not take away the calibre the row has
     const own = weapon?.ammo_type && ammoFamily(weapon.ammo_type) === type ? weapon.ammo_type : type;
-    return { type: own, nonBasic: said[1] !== undefined };
+    return { type: own, ...(said[1] !== undefined ? { only: 'non_basic' as const } : {}) };
   }
-  return weapon?.ammo_type ? { type: weapon.ammo_type, nonBasic: false } : null;
+  return weapon?.ammo_type ? { type: weapon.ammo_type } : null;
 }
 
 export const isBasicAmmo = (name: unknown): boolean => /^Basic\b/i.test(String(name));
 
+function isAllowed(only: LoadsOnly | undefined, name: unknown): boolean {
+  if (only === undefined) return true;
+  if (typeof only === 'object') return typeof name === 'string' && name.trim().toLowerCase().startsWith(only.named.toLowerCase());
+  return isBasicAmmo(name) === (only === 'basic');
+}
+
 /** Whether an ammunition (its live catalog row and what it was bought as) goes into something that is fed so. */
-export function firesRound(loads: { type: AmmoType; also?: AmmoType; nonBasic: boolean }, item: Record<string, unknown>, itemData: unknown): boolean {
+export function firesRound(loads: Loads & { also?: AmmoType }, item: Record<string, unknown>, itemData: unknown): boolean {
   const types = ownValue(item, 'compatible_ammo_types');
   const type = ownValue(asObject(itemData), 'ammo_type');
   return isAmmoType(type) && (sameAmmo(type, loads.type) || type === loads.also) && Array.isArray(types) && types.includes(ammoFamily(type))
-    && !(loads.nonBasic && isBasicAmmo(ownValue(item, 'name')));
+    && isAllowed(loads.only, ownValue(item, 'name'));
 }
 
 /** The category of the owned items an implant takes. */

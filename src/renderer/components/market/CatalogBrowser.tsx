@@ -316,6 +316,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
           {entry.description && (
             <p className="text-[10px] text-text-muted/80 leading-relaxed">{entry.description}</p>
           )}
+          {entry.rules?.map((r) => <p key={r} className="text-[10px] text-text-muted leading-relaxed">{r}</p>)}
           {trade && !beyond && !isOwned && (
             <Button variant="outline" size="sm" className="h-7 px-2 text-[10px]" onClick={() => trade(entry)}>Offer trade…</Button>
           )}

@@ -31,7 +31,7 @@ export const leftOf = (attacker: Actor, round: number | null, attack: { kind: At
 export function weaponCards(weapons: readonly InventoryWeaponStatus[], attacker: Actor, round: number | null): ActionCard[] {
   return weapons.map((w) => ({
     key: weaponKey(w.inventory_id), name: w.name,
-    info: line(w.damage ?? 'Damage not known', w.quality !== 'standard' && QUALITY_LABELS[w.quality], roundsText(w), w.loaded, w.coated_with),
+    info: line(w.damage ?? (w.no_damage ? 'Deals no damage' : 'Damage not known'), w.quality !== 'standard' && QUALITY_LABELS[w.quality], roundsText(w), w.loaded, w.coated_with),
     left: leftOf(attacker, round, { kind: weaponAttackKinds(w.skill, w.kind)[0], rof: w.rof }), problem: weaponProblem(w),
   }));
 }
@@ -39,6 +39,6 @@ export function weaponCards(weapons: readonly InventoryWeaponStatus[], attacker:
 /** The same for a campaign without an inventory. */
 export const legacyCards = (weapons: readonly { name: string; facts: LegacyWeaponFacts }[], attacker: Actor, round: number | null): ActionCard[] =>
   weapons.map(({ name, facts }) => ({
-    key: weaponKey(name), name, info: facts.damage ?? 'Damage not known',
+    key: weaponKey(name), name, info: facts.damage ?? (facts.no_damage ? 'Deals no damage' : 'Damage not known'),
     left: leftOf(attacker, round, { kind: weaponAttackKinds(facts.skill, facts.type)[0], rof: facts.rof }), problem: facts.damage_missing ? 'No damage' : undefined,
   }));

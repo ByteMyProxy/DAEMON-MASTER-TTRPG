@@ -31,6 +31,7 @@
 | `counterpart` | string? | Exotics only, set by code: the ordinary weapon whose missing stats it took (Core PDF p.96, p.348) |
 | `burns` | number? | Exotics only, set by code from the weapon's own text (#773): HP that a target it set on fire loses at the end of each Turn (1-20) |
 | `no_critical_injury` | true? | Exotics only, set by code the same way: its damage causes no Critical Injury |
+| `exotic_rules` | object? | Exotics only, set by code the same way (#598): what the weapon's own text says of its magazine, ammunition, firing and hits (`ExoticRules`, `src/shared/combat/exoticRules.ts`). There, even as `{}`, means that the text was read, so what it does not say is as with the `counterpart` |
 | `notes` | string? | Special rules or restrictions |
 | `description` | string? | Brief mechanical description |
 | `flavorText` | string? | Narrative description from sourcebook |

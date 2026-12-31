@@ -11,8 +11,8 @@ import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, I
 export type FireMode = 'single' | 'autofire' | AreaMode;
 
 /** The ways this weapon can fire now, the default first. What is loaded in an own shotgun decides (`shell`); where nobody counts the ammunition, the player does. */
-export function fireModes(weapon: { autofire?: number; shells?: true; shell?: true; suppressive?: true } | undefined): FireMode[] {
-  if (weapon?.shell) return ['shell'];
+export function fireModes(weapon: { autofire?: number; shells?: true; shell?: true; shell_only?: true; suppressive?: true } | undefined): FireMode[] {
+  if (weapon?.shell || weapon?.shell_only) return ['shell'];
   return ['single', ...(weapon?.autofire !== undefined ? ['autofire' as const] : []), ...(weapon?.suppressive ? ['suppressive' as const] : []), ...(weapon?.shells ? ['shell' as const] : [])];
 }
 

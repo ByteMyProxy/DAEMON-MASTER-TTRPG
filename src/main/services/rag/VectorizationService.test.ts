@@ -309,6 +309,14 @@ describe('VectorizationService - syncGameData', () => {
     expect(texts[0]).toContain('Handgun');
   });
 
+  it('serializes what is special about an exotic weapon (#598)', async () => {
+    mockGameDataService.getAll.mockReturnValueOnce({ weapons: [{ name: 'Odd Pistol', type: 'exotic', rof: 1, cost: 100, availability: 'everyday', exotic_rules: { no_aimed: true, no_damage: true } }] });
+    await syncVectorService.syncGameData('weapons');
+    const [[texts]] = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls;
+    expect(texts[0]).toContain('Damage: —');
+    expect(texts[0]).toContain('No Aimed Shots. Deals no damage');
+  });
+
   it('serializes a skill to its documented text (#253)', async () => {
     await syncVectorService.syncGameData('skills');
     const [[texts]] = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls;

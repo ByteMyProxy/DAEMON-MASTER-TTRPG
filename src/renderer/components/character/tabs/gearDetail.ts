@@ -3,6 +3,7 @@
  * catalog has it, else from the row's stored `item_data`. Named fields with type guards only; a row is emitted
  * only for a defined, correctly-typed field.
  */
+import { exoticRuleLines } from '@shared/combat/exoticRules';
 import { allowedArmorSlots } from '@shared/combat/armorSources';
 
 export const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -68,6 +69,9 @@ export function detailDescription(entry: unknown, parsed: Rec): string | null {
   if (isRec(entry) && str(entry.description)) return entry.description;
   return str(parsed.description) ? parsed.description : null;
 }
+
+/** #598: what is special about an exotic, from the live catalog row only. */
+export const detailRules = (entry: unknown): string[] => exoticRuleLines(entry);
 
 /**
  * Equip control for a worn armor row (#270): 'either' (H/B picker, forced slot) only when the row may be worn on head
