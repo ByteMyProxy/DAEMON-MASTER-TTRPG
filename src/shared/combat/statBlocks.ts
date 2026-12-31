@@ -15,7 +15,7 @@ import { isAreaWeapon } from './aimedShot.js';
 import { COMBATANT_LIMITS, cleanCombatantSkills, cleanCombatantStats } from './combatants.js';
 import { weaponRowFacts, type WeaponQuality } from './derivedStats.js';
 import { rangeNamesOf } from './rangeTable.js';
-import { traumaTeam } from './traumaCall.js';
+import { teamRows, traumaTeam } from './traumaCall.js';
 
 export const STAT_BLOCK_ERRORS = Object.freeze({
   /** 400s */
@@ -191,24 +191,26 @@ export function fromBlock(b: NpcStatBlockRow, c: BlockCatalog): NpcTemplate {
   };
 }
 
-/** One of each kind of Trauma Team member; nobody when a row of the team is missing (#542). */
-function teamTemplates(c: BlockCatalog): NpcTemplate[] {
+/** Each kind of Trauma Team member and how many the crew has of them; nobody when a row of the team is missing (#542). */
+export function teamCrew(c: Pick<BlockCatalog, 'medical' | 'weapons' | 'armor' | 'cyberware'>): { template: NpcTemplate; count: number }[] {
   const one = c.medical.map((r) => (r.kind === 'team' ? { ...r, count: 1 } : r));
-  return (traumaTeam(one, c.weapons, c.armor)?.team ?? []).map(({ row, weapon }) => {
+  const counts = teamRows(c.medical).map((r) => r.count);
+  return (traumaTeam(one, c.weapons, c.armor)?.team ?? []).map(({ row, weapon }, i) => {
     const damage = c.weapons.find((w) => w.name === weapon?.name)?.damage;
     const weapons = weapon && damage && NPC_BLOCK_DICE_RE.test(damage) ? [{ name: weapon.name, damage }] : [];
     const sp = { head: row.armor?.head?.max ?? 0, body: row.armor?.body?.max ?? 0 };
-    return {
+    const template: NpcTemplate = {
       name: row.name, row, weapons: armsOf(weapons, c).weapons, unread: [],
       keep: { block: row.name, hp: row.hp_max!, armor: { name: 'Armor', ...sp }, weapons, ...(row.shield ? { shield_hp: row.shield.max } : {}) },
     };
+    return { template, count: counts[i] };
   });
 }
 
 /** Everybody who can be put on the board or made an NPC by name: the stat blocks, then Trauma Team. */
 export function npcTemplates(c: BlockCatalog): NpcTemplate[] {
   const seen = new Set<string>();
-  return [...c.blocks.map((b) => fromBlock(b, c)), ...teamTemplates(c)].filter((t) => !seen.has(meaningNameKey(t.name)) && seen.add(meaningNameKey(t.name)));
+  return [...c.blocks.map((b) => fromBlock(b, c)), ...teamCrew(c).map((m) => m.template)].filter((t) => !seen.has(meaningNameKey(t.name)) && seen.add(meaningNameKey(t.name)));
 }
 
 export const templateNamed = (templates: readonly NpcTemplate[], name: string): NpcTemplate | undefined => templates.find((t) => meaningNameKey(t.name) === meaningNameKey(name));
@@ -254,8 +256,9 @@ export interface GMStatBlocks { note: string; blocks?: { name: string }[]; names
 /** Words between single spaces, with one at each end. */
 const foldText = (s: string): string => ` ${s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
 
-/** Whether a value stays within so many bytes as it stands in the GM's prompt, where each < and > is six characters. */
-export const fitsPrompt = (v: unknown, bytes: number): boolean => new TextEncoder().encode(JSON.stringify(v).replace(/[<>]/g, '\\u003c')).length <= bytes;
+/** The bytes of a value as it stands in the GM's prompt, where each < and > is six characters. */
+export const promptBytes = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v).replace(/[<>]/g, '\\u003c')).length;
+export const fitsPrompt = (v: unknown, bytes: number): boolean => promptBytes(v) <= bytes;
 
 /** `[WORLD STATE].stat_blocks`: the ones the message names, else the names when it asks for such people; null when it is about neither. */
 export function statBlocksForGM(message: string, templates: readonly NpcTemplate[]): GMStatBlocks | null {

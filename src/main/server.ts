@@ -379,7 +379,7 @@ const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
 // #472: the routes' CombatService, so Black ICE brain damage and fire share its one player hit writer
 const netrunningService = new NetrunningService(db, campaignManager, llmClient, gameDataService, getDataDir(), combatService, encounterService);
 // #787: the player waits for these answers, so one try and a short timeout; whoever gets none plays the Turn by hand
-const streetEncounterService = new StreetEncounterService(campaignManager, netrunningService, encounterService, gameDataService, chatService); // #638
+const streetEncounterService = new StreetEncounterService(campaignManager, netrunningService, encounterService, gameDataService, chatService, inventoryService); // #638
 const enemyTurnService = new EnemyTurnService(db, combatService, encounterService, gameDataService, chatService, netrunningService, new LLMClient({ maxRetries: 0, cliTimeout: 60_000, rateLimitMaxRequests: 20 }));
 // #789: an undo that a crash cut off is done before anything else reads the campaign
 const turnUndoService = new TurnUndoService(db, getDataDir());

@@ -1,11 +1,12 @@
 import path from 'path';
 import { randomBytes } from 'crypto';
 import {
-  ENCOUNTER_ROLL_ERRORS, encounterForGM, encounterText, fightGroups, placedLines, readStreetEncounter, rollEncounter, rowOf, tableAt,
+  ENCOUNTER_ROLL_ERRORS, bountyLimit, bountyOf, encounterForGM, encounterText, hasBounty, peopleOf, placedLines, plain, readStreetEncounter, rollEncounter, tableAt,
   type FightGroups, type GMEncounter, type StreetEncounter, type StreetEncounterView,
 } from '../../../shared/combat/encounterRoll.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../../shared/errors.js';
 import type { RngFn } from '../../../shared/dice/index.js';
+import { deathOf } from '../../../shared/combat/dying.js';
 import { currentPlace } from '../../../shared/rules/places.js';
 import { ENCOUNTER_ERRORS } from '../../../shared/combat/combatants.js';
 import type { ChatMessage } from '../../../shared/types/chat.js';
@@ -18,6 +19,7 @@ import { blockCatalog } from '../blockCatalog.js';
 import type { CampaignManager } from '../campaign/CampaignManager.js';
 import type { ChatService } from '../chat/ChatService.js';
 import type { GameDataService } from '../GameDataService.js';
+import type { InventoryService } from '../inventory/InventoryService.js';
 import type { NetrunningService } from '../netrunning/NetrunningService.js';
 import type { EncounterService } from './EncounterService.js';
 
@@ -33,43 +35,51 @@ export class StreetEncounterService {
     private readonly encounters: Pick<EncounterService, 'getActive'>,
     private readonly gameData: GameDataService,
     private readonly chat: Pick<ChatService, 'persistMessage'>,
+    private readonly money: Pick<InventoryService, 'adjustBalance'>,
     private readonly dataDir: string = getDataDir(),
   ) {}
 
-  private async read(campaignId: string): Promise<StreetEncounter | null> {
+  private async read(campaignId: string): Promise<{ e: StreetEncounter | null; dead: boolean }> {
     if (!isValidUUID(campaignId)) throw new ValidationError('Invalid campaign ID format');
     if (!(await this.campaigns.get(campaignId))) throw new NotFoundError('Campaign');
     // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID (above)
     const state = await readJson<WorldState>(path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'), EMPTY, this.dataDir);
-    return readStreetEncounter(state.street_encounter);
+    return { e: readStreetEncounter(state.street_encounter), dead: deathOf(state.character) !== null };
   }
 
-  /** Who is in it by the row of now; null: the catalog has another row in its place. */
+  /** Who is in it by the rows of now; null: the catalog has another row in the place of one. */
   private people(e: StreetEncounter): FightGroups | null {
-    const row = rowOf(this.gameData.getEncounters(), e);
-    return row && fightGroups(row, e, { ...blockCatalog(this.gameData), defenses: this.gameData.getNetArchitecture() });
+    return peopleOf(this.gameData.getEncounters(), e, { ...blockCatalog(this.gameData), defenses: this.gameData.getNetArchitecture() });
   }
 
-  private viewOf(campaignId: string, e: StreetEncounter | null): StreetEncounterView {
+  private bountyMax(): number | undefined { return bountyLimit(this.gameData.getEconomy()); }
+
+  private viewOf(campaignId: string, e: StreetEncounter | null, dead: boolean): StreetEncounterView {
     const now = tableAt(this.campaigns.gameTime(campaignId));
     const people = e && this.people(e);
-    return { encounter: e, now, people: people && { app_can_place: placedLines(people.specs), yours: people.left } };
+    const bounty = e && bountyOf(e, this.bountyMax(), dead);
+    return { encounter: e, now, people: people && { app_can_place: placedLines(people.specs), yours: people.left }, ...(bounty ? { bounty } : {}) };
   }
 
-  async view(campaignId: string): Promise<StreetEncounterView> { return this.viewOf(campaignId, await this.read(campaignId)); }
+  async view(campaignId: string): Promise<StreetEncounterView> {
+    const { e, dead } = await this.read(campaignId);
+    return this.viewOf(campaignId, e, dead);
+  }
 
   /** For the GM. */
   async forGM(campaignId: string): Promise<GMEncounter | null> {
-    const e = await this.read(campaignId);
-    return e && encounterForGM(e, this.people(e));
+    const { e, dead } = await this.read(campaignId);
+    return e && encounterForGM(e, this.people(e), this.bountyMax(), dead);
   }
 
   /** One roll. In the Executive Zone nothing is rolled or changed, and `text` says so. */
   async roll(campaignId: string, order: RollOrder, rng?: RngFn): Promise<StreetEncounterView & { message?: ChatMessage; text?: string }> {
     let made: StreetEncounter | null = null;
     let quiet: string | undefined;
+    let dead = false;
     await this.netrunning.changeStreetEncounter(campaignId, (state) => {
       if (this.encounters.getActive(campaignId)) throw new ConflictError(ENCOUNTER_ROLL_ERRORS.IN_FIGHT);
+      dead = deathOf(state.character) !== null;
       const here = currentPlace(state);
       const rolled = rollEncounter({
         rows: this.gameData.getEncounters(), table: order.time ?? tableAt(this.campaigns.gameTime(campaignId)), wholeTable: order.whole_table === true,
@@ -85,7 +95,7 @@ export class StreetEncounterService {
       state.street_encounter = made;
     }, rng);
     const message = made && quiet === undefined && order.sessionId !== undefined ? this.say(campaignId, order.sessionId, made) : undefined;
-    return { ...this.viewOf(campaignId, made), ...(message ? { message } : {}), ...(quiet ? { text: quiet } : {}) };
+    return { ...this.viewOf(campaignId, made, dead), ...(message ? { message } : {}), ...(quiet ? { text: quiet } : {}) };
   }
 
   /** The session can have been deleted meanwhile: what was rolled stands without the line. */
@@ -110,10 +120,12 @@ export class StreetEncounterService {
   /** It comes to blows: everybody the app can build is put on the board, once. */
   async fight(campaignId: string, id: string, rng?: RngFn): Promise<StreetEncounterView> {
     let now!: StreetEncounter;
+    let dead = false;
     await this.netrunning.changeStreetEncounter(campaignId, (state) => {
       const e = this.standing(state, id);
       if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
       if (e.on_board) throw new ConflictError(ENCOUNTER_ROLL_ERRORS.ON_BOARD);
+      dead = deathOf(state.character) !== null;
       const people = this.people(e);
       if (!people) throw new ConflictError(ENCOUNTER_ROLL_ERRORS.CHANGED);
       if (people.specs.length === 0) throw new ConflictError(ENCOUNTER_ROLL_ERRORS.NOBODY);
@@ -121,7 +133,27 @@ export class StreetEncounterService {
       state.street_encounter = now;
       return people.specs;
     }, rng);
-    return this.viewOf(campaignId, now);
+    return this.viewOf(campaignId, now, dead);
+  }
+
+  /** #639: the GM says that the character has earned a share: paid once for each encounter, never more than a dangerous job pays. */
+  async bounty(campaignId: string, id: string, eb: number): Promise<StreetEncounterView> {
+    let now!: StreetEncounter;
+    await this.netrunning.changeStreetEncounter(campaignId, (state) => {
+      const e = this.standing(state, id);
+      if (!hasBounty(e)) throw new ConflictError(ENCOUNTER_ROLL_ERRORS.NO_BOUNTY);
+      if (e.bounty !== undefined) throw new ConflictError(ENCOUNTER_ROLL_ERRORS.BOUNTY_PAID);
+      const most = this.bountyMax();
+      if (most === undefined) throw new ConflictError(ENCOUNTER_ROLL_ERRORS.NO_PAY);
+      if (eb > most) throw new ConflictError(ENCOUNTER_ROLL_ERRORS.BOUNTY_MAX);
+      const character = this.campaigns.getCampaignCharacterId(campaignId);
+      if (!character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      if (deathOf(state.character) !== null) throw new ConflictError(ENCOUNTER_ROLL_ERRORS.DEAD);
+      this.money.adjustBalance(character, eb, `Bounty: ${plain(e.title)}`, 'income');
+      now = { ...e, bounty: eb };
+      state.street_encounter = now;
+    });
+    return this.viewOf(campaignId, now, false);
   }
 
   /** They part. A fight that is on goes on. */
@@ -130,6 +162,6 @@ export class StreetEncounterService {
       this.standing(state, id);
       delete state.street_encounter;
     });
-    return this.viewOf(campaignId, null);
+    return this.viewOf(campaignId, null, false);
   }
 }

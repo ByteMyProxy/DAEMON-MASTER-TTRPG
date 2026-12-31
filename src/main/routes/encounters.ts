@@ -1,6 +1,6 @@
 // #638: street encounters. The dice are the server's; a request says only when, and which encounter it means.
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { ENCOUNTER_ROLL_ERRORS, isEncounterId, readRollRequest } from '../../shared/combat/encounterRoll.js';
+import { ENCOUNTER_ROLL_ERRORS, isEncounterId, readBounty, readRollRequest } from '../../shared/combat/encounterRoll.js';
 import { ValidationError } from '../../shared/errors.js';
 import { ownValue } from '../../shared/utils/rawObject.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
@@ -45,5 +45,12 @@ router.post('/roll/:campaignId', answer(async (req, id) => {
 
 router.post('/fight/:campaignId', answer((req, id) => service(req).fight(id, idOf(req))));
 router.post('/over/:campaignId', answer((req, id) => service(req).over(id, idOf(req))));
+
+// #639: sent for the GM's fence; there is no button for it
+router.post('/bounty/:campaignId', answer((req, id) => {
+  const share = readBounty(bodyOf(req, ['id', 'eb']));
+  if (!share) throw new ValidationError(ENCOUNTER_ROLL_ERRORS.INVALID);
+  return service(req).bounty(id, share.id, share.eb);
+}));
 
 export default router;

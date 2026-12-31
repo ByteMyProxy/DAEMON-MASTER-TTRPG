@@ -58,7 +58,7 @@ export interface ChatDispatchDeps {
   /** Where the GM says the character is (#636), for the message's own campaign; it never rejects. */
   movePlace: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
   /**
-   * The street encounter (#638), for the message's own campaign and session; it never rejects. It comes last: the roll goes by the place and the
+   * The street encounter (#638), for the message's own campaign and session; it never rejects. A bounty comes first of all (#639), everything else last: the roll goes by the place and the
    * hour the same message says. `daysPassed` settles when its days have.
    */
   encounter: (campaignId: string, sessionId: string, act: EncounterAct) => Promise<GmCombatOutcome[]>;
@@ -91,6 +91,11 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
 
   const pending: Promise<unknown>[] = [];
   const restoredMeanwhile = restoredSince();
+  const act = readEncounterFence(last.content);
+  if (act?.act === 'bounty') { // #639: money comes first, since the days this message lets pass can end the encounter
+    deps.onCombatOutcomes(last.id, await deps.encounter(campaignId, last.session_id, act));
+    if (deps.currentCampaignId() !== campaignId || restoredMeanwhile()) return;
+  }
 
   if (validBlock !== null) {
     deps.mechanics(campaignId, validBlock);
@@ -143,8 +148,7 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
   deps.other(last, campaignId);
   await Promise.all(pending);
 
-  const act = readEncounterFence(last.content);
-  if (act === null) return;
+  if (act === null || act.act === 'bounty') return;
   await deps.daysPassed();
   if (deps.currentCampaignId() !== campaignId || restoredMeanwhile()) return;
   deps.onCombatOutcomes(last.id, await deps.encounter(campaignId, last.session_id, act));

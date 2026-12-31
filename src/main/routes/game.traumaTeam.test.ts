@@ -199,6 +199,16 @@ describe('the call', () => {
 });
 
 describe('with them', () => {
+  it('an encounter with a bounty is not left behind: it can still be paid (#639)', async () => {
+    const s = await scene();
+    await s.arrive();
+    const doctor = await s.named('Team Doctor');
+    face = 9;
+    ok(await post('/api/game/stabilize', { campaign_id: s.id, combatant_id: doctor.id, skill: 'Paramedic' }));
+    await s.change({}, { street_encounter: { id: '0a1b2c3d', at: 'now', table: 'evening', rolls: [{ tens: 0, ones: 7, total: 7 }], from: 1, to: 9, title: '[EXAMPLE] Pier', text: '[EXAMPLE] There is a bounty.', row_key: '00000000', on_board: true } });
+    ok(await s.leave());
+    expect((await world(s.id)).street_encounter).toMatchObject({ id: '0a1b2c3d', fight_over: true });
+  });
   it('a medic gives first aid with their Combat Number, and the team leaves with a stabilized client: the fight is over, the hospital covered', async () => {
     const s = await scene();
     await no(s.leave(), CALL_ERRORS.NOT_HERE);

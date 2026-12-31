@@ -123,6 +123,35 @@ describe('the card', () => {
     expect([button('Start the fight'), button('It is over')]).toEqual([undefined, undefined]);
     expect(host.textContent).toContain('on the board');
   });
+  it('shows who the story-subject is, as text (#639)', async () => {
+    view = { ...MET, encounter: { ...MET.encounter!, subject: { rolls: [{ tens: 4, ones: 5, total: 45, skipped: true, again: true }, { tens: 9, ones: 5, total: 95 }], from: 91, to: 100, title: '[EXAMPLE] <i>Smugglers</i>', text: 'x', second: [{ d10: 6, from: 5, text: 'they attack.' }], row_key: '00000000' } } };
+    await open();
+    for (const part of ['Story-subject, 1d100: 45 (they have a story-subject too, rolled again), 95', '1d10: 6, they attack.', 'Smugglers']) expect(host.textContent).toContain(part);
+    expect(host.querySelector('i')).toBeNull();
+  });
+  it.each<[string, StreetEncounterView['bounty'], string]>([
+    ['open', { at_most: 1430 }, 'There is a bounty. The GM pays your share when you have earned it, at most 1,430 eb.'], ['paid', { paid: 300 }, 'Bounty paid: 300 eb.'], ['unknown', { unknown: true }, ENCOUNTER_ROLL_ERRORS.NO_PAY],
+  ])('says of a bounty that it is %s, and has no button for it (#639)', async (_what, bounty, text) => {
+    view = { ...MET, bounty, encounter: { ...MET.encounter!, on_board: true, fight_over: true } };
+    await open();
+    expect(host.textContent).toContain(text);
+    expect(host.textContent).not.toContain('on the board');
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Roll encounter', 'It is over']);
+  });
+  it.each<[string, Partial<NonNullable<StreetEncounterView['encounter']>>, StreetEncounterView['bounty'], string | null]>([
+    ['after its fight', { on_board: true, fight_over: true }, { at_most: 5 }, 'A new roll or 24 hours at once end this encounter, and its bounty with it.'], ['before a fight', {}, { at_most: 5 }, 'A new roll or an hour ends this encounter, and its bounty with it.'],
+    ['in the fight', { on_board: true }, { at_most: 5 }, null], ['once it is paid', { on_board: true, fight_over: true }, { paid: 5 }, null],
+  ])('says when an open bounty is lost: %s (#639)', async (_when, more, bounty, text) => {
+    view = { ...MET, bounty, encounter: { ...MET.encounter!, ...more } };
+    await open();
+    if (text === null) expect(host.textContent).not.toContain('A new roll'); else expect(host.textContent).toContain(text);
+  });
+  it('does not say that one with a bounty ends with its fight (#639)', async () => {
+    view = { ...MET, bounty: { at_most: 5 }, encounter: { ...MET.encounter!, on_board: true } };
+    await open();
+    expect(host.textContent).toContain('on the board');
+    expect(host.textContent).not.toContain('ends with the fight');
+  });
   it('without tables it asks for the book', async () => {
     setCatalogSnapshot({ ...SYNTHETIC_CORE, encounters: [] } as never);
     useCatalogStore.setState({ status: 'ready', snapshotVersion: 'v2' } as never);

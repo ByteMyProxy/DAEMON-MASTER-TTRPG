@@ -5,6 +5,7 @@ import { SCULPT_BY, SCULPT_CHANGE_MAX } from '../rules/bodysculpt.js';
 import { HARVEST_LIMITS } from '../rules/harvest.js';
 import { ENCOUNTER_ID, STREET_LIMITS } from '../combat/encounterRoll.js';
 import { THREAT_RATINGS } from '../rules/places.js';
+import { JOB_PAY_MAX } from '../rules/jobs.js';
 import { HOSPITAL_LIMITS } from '../rules/services.js';
 import { MARKET_ENTRY_ITEMS_MAX, MARKET_GOODS, MARKET_OFFER_LIMITS } from '../rules/nightMarket.js';
 import { BARTER_LIMITS, DECISIONS } from '../rules/barter.js';
@@ -24,6 +25,41 @@ import { COVER_HP_MAX } from '../combat/blast.js';
 import { COMBATANT_LIMITS } from '../combat/combatants.js';
 import { DEFENSE_KINDS, DEMON_ID_PATTERN, ICE_ID_PATTERN, NET_RATINGS, RUNNER_ID_PATTERN } from '../types/netrun.js';
 import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
+
+/** An entry of a street encounter table as it was rolled (#638). */
+const ROLLED_ENTRY = {
+  rolls: {
+    type: 'array' as const, minItems: 1, maxItems: STREET_LIMITS.rolls,
+    items: {
+      type: 'object' as const,
+      required: ['tens', 'ones', 'total'] as const,
+      properties: {
+        tens: { type: 'integer' as const, minimum: 0, maximum: 9 }, ones: { type: 'integer' as const, minimum: 0, maximum: 9 },
+        total: { type: 'integer' as const, minimum: 1, maximum: 100 }, skipped: { type: 'boolean' as const, enum: [true] }, again: { type: 'boolean' as const, enum: [true] },
+      },
+      additionalProperties: false,
+    },
+  },
+  from: { type: 'integer' as const, minimum: 1, maximum: 100 },
+  to: { type: 'integer' as const, minimum: 1, maximum: 100 },
+  title: { type: 'string' as const, maxLength: STREET_LIMITS.title },
+  text: { type: 'string' as const, maxLength: STREET_LIMITS.text },
+  second: {
+    type: 'array' as const, minItems: 1, maxItems: STREET_LIMITS.second,
+    items: {
+      type: 'object' as const,
+      required: ['d10', 'from', 'text'] as const,
+      properties: {
+        d10: { type: 'integer' as const, minimum: 1, maximum: STREET_LIMITS.die },
+        from: { type: ['integer', 'null'] as const, minimum: 1, maximum: STREET_LIMITS.die },
+        text: { type: ['string', 'null'] as const, maxLength: STREET_LIMITS.outcomeText },
+        skipped: { type: 'boolean' as const, enum: [true] },
+      },
+      additionalProperties: false,
+    },
+  },
+  row_key: { type: 'string' as const, pattern: ENCOUNTER_ID },
+};
 
 const demonStat = (key: keyof typeof DEMON_STAT_LIMITS) =>
   ({ type: 'integer' as const, minimum: DEMON_STAT_LIMITS[key].min, maximum: DEMON_STAT_LIMITS[key].max });
@@ -306,38 +342,11 @@ export const WorldStateSchema = {
         table: { type: 'string' as const, enum: [...ENCOUNTER_TABLES] },
         place: { type: 'string' as const, maxLength: STREET_LIMITS.place },
         rating: { type: 'string' as const, enum: [...THREAT_RATINGS] },
-        rolls: {
-          type: 'array' as const, minItems: 1, maxItems: STREET_LIMITS.rolls,
-          items: {
-            type: 'object' as const,
-            required: ['tens', 'ones', 'total'] as const,
-            properties: {
-              tens: { type: 'integer' as const, minimum: 0, maximum: 9 }, ones: { type: 'integer' as const, minimum: 0, maximum: 9 },
-              total: { type: 'integer' as const, minimum: 1, maximum: 100 }, skipped: { type: 'boolean' as const, enum: [true] },
-            },
-            additionalProperties: false,
-          },
-        },
-        from: { type: 'integer' as const, minimum: 1, maximum: 100 },
-        to: { type: 'integer' as const, minimum: 1, maximum: 100 },
-        title: { type: 'string' as const, maxLength: STREET_LIMITS.title },
-        text: { type: 'string' as const, maxLength: STREET_LIMITS.text },
-        second: {
-          type: 'array' as const, minItems: 1, maxItems: STREET_LIMITS.second,
-          items: {
-            type: 'object' as const,
-            required: ['d10', 'from', 'text'] as const,
-            properties: {
-              d10: { type: 'integer' as const, minimum: 1, maximum: STREET_LIMITS.die },
-              from: { type: ['integer', 'null'] as const, minimum: 1, maximum: STREET_LIMITS.die },
-              text: { type: ['string', 'null'] as const, maxLength: STREET_LIMITS.outcomeText },
-              skipped: { type: 'boolean' as const, enum: [true] },
-            },
-            additionalProperties: false,
-          },
-        },
-        row_key: { type: 'string' as const, pattern: ENCOUNTER_ID },
+        ...ROLLED_ENTRY,
+        subject: { type: 'object' as const, required: ['rolls', 'from', 'to', 'title', 'text', 'row_key'] as const, properties: ROLLED_ENTRY, additionalProperties: false }, // #639
         on_board: { type: 'boolean' as const, enum: [true] },
+        fight_over: { type: 'boolean' as const, enum: [true] },
+        bounty: { type: 'integer' as const, minimum: 1, maximum: JOB_PAY_MAX },
       },
       additionalProperties: false,
     },

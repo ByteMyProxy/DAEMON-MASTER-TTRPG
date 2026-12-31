@@ -10,12 +10,15 @@ import { useSessionStore } from '@/state/sessionStore';
 import { useStreetEncounterStore } from '@/state/streetEncounterStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { rangeText } from '@shared/combat/encounters';
-import { ENCOUNTER_ROLL_ERRORS, partOf, rollLine, secondLines } from '@shared/combat/encounterRoll';
+import { ENCOUNTER_ROLL_ERRORS, partOf, rollLine, secondLines, subjectLines, type BountyView } from '@shared/combat/encounterRoll';
 import { getEncounters } from '@shared/data/GameDataLoader';
 import { ENCOUNTER_TABLES, type EncounterTable } from '@shared/types/gamedata';
 import { stripInvisible } from '@shared/utils/displayText';
 
 const NAMES: Readonly<Record<EncounterTable, string>> = { daytime: 'Daytime', evening: 'Evening', midnight: 'Midnight' };
+
+const bountyText = (b: BountyView): string => ('paid' in b ? `Bounty paid: ${b.paid.toLocaleString('en-US')} eb.`
+  : 'at_most' in b ? `There is a bounty. The GM pays your share when you have earned it, at most ${b.at_most.toLocaleString('en-US')} eb.` : ENCOUNTER_ROLL_ERRORS.NO_PAY);
 
 /** #638: a roll on the street encounter tables, and the encounter the character is in. Give it the campaign's id as its key. */
 export function EncounterCard() {
@@ -71,17 +74,22 @@ export function EncounterCard() {
             <p className="font-mono text-xs text-text-muted">{NAMES[e.table]}, 1d100: {rollLine(e)}</p>
             <p className="font-semibold text-text break-words">{stripInvisible(e.title)}</p>
             {secondLines(e).map((line, i) => <p key={i} className="text-text break-words">{line}</p>)}
-            {view.people === null && <p className="text-xs text-warning">{ENCOUNTER_ROLL_ERRORS.CHANGED}</p>}
-            {view.people && view.people.app_can_place.length > 0 && (
+            {e.subject && <div className="border-l border-border pl-3">{subjectLines(e).map((line, i) => <p key={i} className="text-text break-words">{line}</p>)}</div>}
+            {view.bounty && <p className="text-text">{bountyText(view.bounty)}</p>}
+            {view.bounty && 'at_most' in view.bounty && (!e.on_board || e.fight_over) && (
+              <p className="text-xs text-text-muted">A new roll or {e.fight_over ? '24 hours at once end' : 'an hour ends'} this encounter, and its bounty with it.</p>
+            )}
+            {view.people === null && !e.fight_over && <p className="text-xs text-warning">{ENCOUNTER_ROLL_ERRORS.CHANGED}</p>}
+            {view.people && !e.fight_over && view.people.app_can_place.length > 0 && (
               <div><p className="text-xs text-text-muted">In a fight the app adds:</p><ul className="list-disc pl-5">{view.people.app_can_place.map((l, i) => <li key={i} className="break-words">{l}</li>)}</ul></div>
             )}
-            {view.people && view.people.yours.length > 0 && (
+            {view.people && !e.fight_over && view.people.yours.length > 0 && (
               <div><p className="text-xs text-text-muted">The GM settles, and you add them yourself:</p><ul className="list-disc pl-5">{view.people.yours.map((l, i) => <li key={i} className="break-words">{l}</li>)}</ul></div>
             )}
             <div className="flex flex-wrap gap-2">
               {!e.on_board && (view.people?.app_can_place.length ?? 0) > 0 && <Button size="sm" disabled={busy} onClick={() => { void fight(e.id); }}>Start the fight</Button>}
-              {e.on_board && <span className="text-xs text-text-muted">These people are on the board. The encounter ends with the fight.</span>}
-              {!e.on_board && <Button size="sm" variant="outline" disabled={busy} onClick={() => { void act({ act: 'over', id: e.id }); }}>It is over</Button>}
+              {e.on_board && <span className="text-xs text-text-muted">{e.fight_over ? 'The fight is over.' : `These people are on the board.${view.bounty ? '' : ' The encounter ends with the fight.'}`}</span>}
+              {(!e.on_board || e.fight_over) && <Button size="sm" variant="outline" disabled={busy} onClick={() => { void act({ act: 'over', id: e.id }); }}>It is over</Button>}
             </div>
           </section>
         )}

@@ -73,12 +73,12 @@ describe('readyGroups', () => {
       { block: 'Rust Captain' }, { block: 'Trauma Team', size: { count: 1 }, on: 1 }, { block: DEFENSE, size: { count: 2 }, on: 6 }, { block: 'Moon Folk', size: { count: 1 } }, { reroll: true, on: 6 },
     ],
   });
-  it('gives a spec only for a known block with a size, by the name of its row', () => {
+  it('gives a spec only for a known block with a size, by the name of its row, and for each member of a team (#639)', () => {
     const [first, ...rest] = readyGroups(r, 1, CATALOG);
     expect(first.spec).toEqual({ block: 'Pierwalker', name: 'Watch', size: { per_player: 1, plus: 2 }, changes: r.groups![0].changes });
     const built = buildGroup(first.spec!, CATALOG)!;
     expect([built.name, built.size, built.changes]).toEqual(['Watch', groupSize({ count: 3 }), ['Remove Practice Baton']]);
-    expect(rest.map((g) => [g.group.block, g.target?.kind ?? null, g.spec])).toEqual([['Rust Captain', 'block', undefined], ['Trauma Team', 'team', undefined], ['Moon Folk', null, undefined]]);
+    expect(rest.map((g) => [g.group.block, g.target?.kind ?? null, g.spec])).toEqual([['Rust Captain', 'block', undefined], ['Trauma Team', 'team', { block: '[EXAMPLE] Team Doctor', size: { count: 1 } }], ['Trauma Team', 'team', { block: '[EXAMPLE] Team Guard', size: { count: 2 } }], ['Moon Folk', null, undefined]]);
   });
   it('leaves out who belongs to another outcome', () => {
     expect(readyGroups(r, 6, CATALOG).map((g) => g.group.block ?? 'again')).toEqual(['Pierwalks', 'Rust Captain', DEFENSE, 'Moon Folk', 'again']);

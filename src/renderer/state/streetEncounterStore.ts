@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
+import { characterChanged, readCampaignCharacter } from '@/lib/campaignCharacter';
 import { encounterBody, encounterFailure, encounterPath, type EncounterAnswer } from '@/lib/gmEncounter';
 import { useStreetEncounterChanges } from '@/lib/streetEncounterChanges';
 import type { EncounterAct, StreetEncounterView } from '@shared/combat/encounterRoll';
 import { isOtherCampaign, onCampaignChange } from './activeCampaign';
 import { useChatStore } from './chatStore';
 import { useCombatStore } from './combatStore';
+import { refreshInventoryOf } from './inventoryStore';
 import { restoredSince } from './restoreRevisionStore';
 
 /** #638: the street encounter of the active campaign. */
@@ -51,7 +53,12 @@ export const useStreetEncounterStore = create<StreetEncounterStore>((set, get) =
   follow: async (campaignId, act, answer) => {
     if (isOtherCampaign(campaignId)) return;
     if (answer?.message) useChatStore.getState().receiveMessage(campaignId, answer.message);
-    await Promise.all([get().load(campaignId), act === 'fight' ? useCombatStore.getState().refreshFight(campaignId) : undefined]);
+    await Promise.all([
+      get().load(campaignId),
+      act === 'fight' ? useCombatStore.getState().refreshFight(campaignId) : undefined,
+      // Also after a failure: the server may have paid all the same
+      act === 'bounty' ? Promise.all([characterChanged(campaignId), readCampaignCharacter(campaignId).then((c) => refreshInventoryOf(c.characterId))]).catch(() => undefined) : undefined,
+    ]);
   },
 
   act: async (act, sessionId) => {
