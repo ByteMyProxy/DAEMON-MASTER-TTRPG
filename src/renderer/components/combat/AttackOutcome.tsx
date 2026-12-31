@@ -39,7 +39,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
           <div>
             Raw damage: {result.damage.raw_damage} | Armor SP:{' '}
             {result.damage.armor_sp}
-            {result.damage.effective_sp !== undefined && result.damage.effective_sp !== result.damage.armor_sp
+            {result.damage.armor_ignored ? ' (ignored)' : result.damage.effective_sp !== undefined && result.damage.effective_sp !== result.damage.armor_sp
               ? ` (effective ${result.damage.effective_sp})`
               : ''}{' '}
             → {result.damage.sp_after_ablation}

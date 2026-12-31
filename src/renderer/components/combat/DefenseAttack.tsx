@@ -76,7 +76,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
   const inArea = blast ? [attacker, ...targets] : targets; // a blast can catch the Defense itself
   const pick = area.of === weapon?.name ? area.pick : NOBODY;
   const dodges = (c: CombatantView) => targetDodges(c, [attacker, ...targets], defenses, own);
-  const location = areaAttack ? 'body' : aimedAt;
+  const location = areaAttack || weapon?.no_aimed ? 'body' : aimedAt; // #602
   const canDodge = ranged && !areaAttack && target !== undefined && dodges(target);
   const avoids = avoid?.of === target?.id ? avoid?.how : undefined; // the target also changes by itself
   const dodge = canDodge && avoids === 'dodge';
@@ -143,7 +143,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
         {!areaAttack && (
           <Chips
             id="drone-location-label" label="Aim at" columns="grid-cols-2" value={location} onChange={setLocation}
-            chips={[{ value: 'body', label: 'Body', sub: 'not aimed' }, { value: 'head', label: 'Head', sub: '-8' }]}
+            chips={[{ value: 'body', label: 'Body', sub: 'not aimed' }, { value: 'head', label: 'Head', sub: '-8', ...(weapon?.no_aimed ? { off: 'not with this weapon' } : {}) }]}
           />
         )}
         {ranged && weapon.area !== 'shell' && (

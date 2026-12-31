@@ -7,7 +7,7 @@ import { app, campaignManager, combatService, db, encounterService, gameDataServ
 import { getDataDir } from '../utils/dataDir.js';
 import { installKit } from '../services/netrunning/__fixtures__/dive.js';
 import { SYNTHETIC_CORE, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
-import { FIRE_ERRORS } from '../../shared/combat/fireModes.js';
+import { FIRE_ERRORS, tooFewText } from '../../shared/combat/fireModes.js';
 import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { AIM_ERRORS } from '../../shared/combat/aimedShot.js';
 import { CONTROL_ERRORS } from '../../shared/rules/cyberpsychosis.js';
@@ -186,7 +186,7 @@ describe('Suppressive Fire', () => {
     const s = await scene();
     const rifle = s.load(s.own('Cover Rifle'));
     inventoryService.useRound(s.c, inventoryService.getInventory(s.c).find((r) => JSON.parse(r.item_data).in_weapon === rifle)!);
-    expect(await said(s.http(rifle))).toEqual([409, FIRE_ERRORS.TOO_FEW]);
+    expect(await said(s.http(rifle))).toEqual([409, tooFewText()]);
     expect(await s.rounds(rifle)).toBe(9);
     const mark = (key: string) => db.getDatabase().prepare(`UPDATE character_inventory SET item_data = json_set(item_data, '$.${key}', json('true')) WHERE id = ?`).run(rifle);
     mark('jammed');

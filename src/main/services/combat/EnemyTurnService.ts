@@ -296,7 +296,7 @@ export class EnemyTurnService {
   private question(me: CombatantView, options: EnemyOptions, campaignId: string, sessionId?: string): string {
     const weapon = (w: EnemyWeapon): string => {
       const far = (row: EnemyWeapon['range']) => Math.max(0, ...(row?.bands ?? []).filter((b) => b.dv !== null).map((b) => b.to));
-      const notes = [w.range ? `to ${far(w.range)} m/yds` : '', w.rof === 2 ? 'twice' : '', w.burst ? `burst to ${far(w.burst)} m/yds` : ''].filter(Boolean);
+      const notes = [w.range ? `to ${far(w.range)} m/yds` : '', w.rof === 2 ? 'twice' : '', w.burst ? `burst to ${far(w.burst)} m/yds` : '', w.limits?.no_aimed ? 'never at the head or a leg' : ''].filter(Boolean);
       return `${clean(w.name)}${notes.length > 0 ? ` (${notes.join(', ')})` : ''}`;
     };
     const history = sessionId === undefined ? [] : this.chat.getHistory(campaignId, sessionId, HISTORY.messages)

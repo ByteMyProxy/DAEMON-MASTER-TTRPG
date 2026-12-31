@@ -6,6 +6,7 @@ import { AreaTargets } from '@/components/combat/AreaTargets';
 import { DefenseAttack, droneWeapon } from '@/components/combat/DefenseAttack';
 import { InTheWay } from '@/components/combat/InTheWay';
 import { LoadGun } from '@/components/combat/LoadGun';
+import { KeyLine } from '@/components/combat/KeyLine';
 import { MagazineLine } from '@/components/combat/MagazineLine';
 import { useNpcRecord } from '@/components/combat/Stasis';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
@@ -13,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { leftOf, legacyCards, weaponCards, weaponKey, weaponProblem } from '@/lib/actionCards';
+import { leftOf, legacyCards, tooWeak, weaponCards, weaponKey, weaponProblem, type Shooter } from '@/lib/actionCards';
 import { ambushStops, isUnseen } from '@/lib/ambush';
 import { apiClient } from '@/lib/api';
 import { attackLogText } from '@/lib/attackText';
@@ -48,6 +49,7 @@ import { effectiveStat } from '@shared/combat/derivedStats';
 import { INJURY_ERRORS } from '@shared/combat/injuredParts';
 import { cannotDodge, withLegsOut } from '@shared/combat/injuryEffects';
 import { AUTOFIRE_DICE, AUTOFIRE_SKILL, FIRE_ERRORS, SHELL } from '@shared/combat/fireModes';
+import { limitProblem } from '@shared/combat/exoticRules';
 import { GRAPPLE_ERRORS, GRAPPLE_PENALTY, shieldProblem } from '@shared/combat/grapple';
 import { throwRow } from '@shared/combat/rangeTable';
 import { npcWeaponKind, usesRange, type AttackKind } from '@shared/combat/rules';
@@ -162,6 +164,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const [area, setArea] = useState<{ of: string; pick: AreaPick }>({ of: '', pick: NOBODY });
   const [reach, setReach] = useState({ of: '', ok: true });
   const [npcArms, setNpcArms] = useState<ReadonlySet<string>>(new Set());
+  const setCondition = useCombatStore((s) => s.setCondition);
   const clearNpcJam = useCombatStore((s) => s.clearNpcJam);
   const pickUpNpcWeapon = useCombatStore((s) => s.pickUpNpcWeapon);
   const setEquipped = useInventoryStore((s) => s.setEquipped);
@@ -273,7 +276,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   // #521: an area attack is never aimed (FAQ), and a drone has no legs or hands
   const held = heldItems(target, status);
   const aimOff = (a: AttackArea): string | undefined =>
-    (a === 'body' ? undefined : burst ? 'not a burst' : a === 'head' ? undefined : target && target.defense_spot !== null ? 'has none' : a === 'held_item' && held.length === 0 ? 'nothing held' : undefined);
+    (a === 'body' ? undefined : burst ? 'not a burst' : activeKind === 'ranged' && weaponFacts?.limits?.no_aimed ? 'not with this weapon' : a === 'head' ? undefined : target && target.defense_spot !== null ? 'has none' : a === 'held_item' && held.length === 0 ? 'nothing held' : undefined);
   const location: AttackArea = wide || aimOff(aimedAt) !== undefined ? 'body' : aimedAt;
   const heldItem = held.find((i) => i.value === heldChoice) ?? held[0];
   const distance = ranged && shot.band ? rangeDistance(shot, rangeChoice) : undefined;
@@ -336,6 +339,9 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const out = !attacker ? 'Nobody can act.' : attacker.death_save_due ? `${DYING_ERRORS.DUE}.` : attacker.unconscious ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : '';
   const stops = gmPlays || out;
   const ambushed = ambushStops(encounter, attacker?.id, blast ? null : wide ? [...areaPick.hit] : target ? [target.id] : null); // #528
+  // #602: the BODY a heavy exotic takes, and how it may be fired
+  const shooter: Shooter = { body: (isPlayerAttacker ? status?.effective_stats?.BODY : attacker?.stats.BODY) ?? null, mounted: attacker?.mounted === true || (attacker !== undefined && attacker.defense_spot !== null) };
+  const limited = activeKind === 'ranged' ? limitProblem(weaponFacts?.limits, { mode: burst ? 'autofire' : wide ? 'area' : 'single', aimed: isAimed(location), ...shooter }) : null;
   /** The first reason why the button is off. */
   const why = stops || [
     ambushed && `${ambushed}.`,
@@ -348,7 +354,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     handsProblem && `${handsProblem}.`,
     empty && 'It is empty: load it first.',
     arrows?.length === 0 && 'You have no arrow to shoot.',
-    (burst || suppress) && burstProblem(invWeapon) && `${burstProblem(invWeapon)}.`,
+    limited && `${limited}.`,
+    (burst || suppress) && burstProblem(invWeapon, burst ? invWeapon?.burst : undefined) && `${burstProblem(invWeapon, burst ? invWeapon?.burst : undefined)}.`,
     usesBody && bodyDice === null && "The damage of this attack needs the attacker's BODY.",
     needsSkillChoice && chosenSkill === '' && 'Choose the weapon skill.',
     ranged && (rows.length === 0 ? 'The range table is missing.' : !shot.row ? 'Choose the weapon type.' : !shot.band && `${RANGE_REQUIRED}.`),
@@ -401,7 +408,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
 
   const cannotGrab = grabStops(attacker, target, status);
   const cards: ActionCard[] = attacker ? [
-    ...(isPlayerAttacker ? (invChoices === null ? legacyCards(legacyChoices, attacker, encounter.round) : weaponCards(invChoices, attacker, encounter.round))
+    ...(isPlayerAttacker ? (invChoices === null ? legacyCards(legacyChoices, attacker, encounter.round, shooter) : weaponCards(invChoices, attacker, encounter.round, shooter))
       : (['ranged', 'melee', 'thrown'] as const).map((k): ActionCard => {
           const weapon = npcWeaponOf(k);
           const mine = k === 'thrown' && weapon === 'Grenade' ? null : npcWeaponFor(attacker, k);
@@ -432,8 +439,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     const named = namedWeapons(catalogWeapons, 'ranged').find((w) => w.name === npcWeaponOf('ranged'));
     const guns: { key: string; name: string; facts: Parameters<typeof fireModes>[0]; problem?: string }[] = !isPlayerAttacker
       ? (named ? [{ key: named.name, name: named.name, facts: named.facts, problem: npcWeaponFor(attacker, 'ranged')?.jammed ? 'Jammed' : npcWeaponFor(attacker, 'ranged')?.dropped ? 'Not in the hand' : undefined }] : [])
-      : invChoices === null ? legacyChoices.map((w) => ({ key: w.name, name: w.name, facts: w.facts, problem: w.facts.damage_missing ? 'No damage' : undefined }))
-        : invChoices.map((w) => ({ key: w.inventory_id, name: w.name, facts: w, problem: weaponProblem(w) ?? ((m === 'suppressive' && burstProblem(w)) || undefined) }));
+      : invChoices === null ? legacyChoices.map((w) => ({ key: w.name, name: w.name, facts: w.facts, problem: w.facts.damage_missing ? 'No damage' : tooWeak(w.facts, shooter) }))
+        : invChoices.map((w) => ({ key: w.inventory_id, name: w.name, facts: w, problem: weaponProblem(w) ?? tooWeak(w, shooter) ?? ((m === 'suppressive' && burstProblem(w)) || undefined) }));
     const able = guns.filter((w) => fireModes(w.facts).includes(m));
     return able.find((w) => w.key === selectedKey && !w.problem) ?? able.find((w) => !w.problem) ?? able[0];
   };
@@ -698,7 +705,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
               <Chips id="attack-way-label" label={`With ${attackLabel}`} columns="grid-cols-3" value={activeKind} onChange={setKind} chips={ways.map((k) => ({ value: k, label: WAY_LABELS[k] ?? ATTACK_KIND_LABELS[k] }))} />
             )}
             {modes.length > 1 && (
-              <Chips id="attack-fire-label" label="Fire mode" columns="grid-cols-3" value={mode} onChange={(m) => setFire({ of: weaponOf, mode: m })} chips={modes.map((m) => ({ value: m, ...FIRE_CHIPS[m] }))} />
+              <Chips id="attack-fire-label" label="Fire mode" columns="grid-cols-3" value={mode} onChange={(m) => setFire({ of: weaponOf, mode: m })} chips={modes.map((m) => ({ value: m, ...FIRE_CHIPS[m], ...(m === 'autofire' && weaponFacts?.burst !== undefined ? { sub: `${weaponFacts.burst} rounds` } : {}) }))} />
             )}
             {npcChoices.length > 0 && (
               <div className="space-y-1">
@@ -755,8 +762,20 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {isPlayerAttacker && activeKind === 'ranged' && invWeapon?.rounds && status?.inventory_character_id && (
             <MagazineLine
               key={invWeapon.inventory_id} characterId={status.inventory_character_id} weaponId={invWeapon.inventory_id} disabled={gmControlled || loading}
-              rounds={invWeapon.rounds} loaded={invWeapon.loaded} loads={invWeapon.loads}
+              rounds={invWeapon.rounds} loaded={invWeapon.loaded} loads={invWeapon.loads} reload={invWeapon.reload}
             />
+          )}
+          {activeKind === 'ranged' && weaponFacts?.limits?.mountable && attacker && attacker.defense_spot === null && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={attacker.mounted === true} disabled={loading}
+                onCheckedChange={(v) => { setCondition(campaignId, attacker.id, { mounted: v === true }).catch((err: unknown) => setError(err instanceof Error ? err.message : 'Failed')); }}
+              />
+              It is mounted (takes BODY {weaponFacts.limits.min_body} otherwise)
+            </label>
+          )}
+          {!isPlayerAttacker || activeKind !== 'melee' || !invWeapon?.key || !status?.inventory_character_id ? null : (
+            <KeyLine characterId={status.inventory_character_id} weaponId={invWeapon.inventory_id} isSet={invWeapon.key === 'set'} disabled={gmControlled || loading} />
           )}
           {isPlayerAttacker && activeKind === 'ranged' && invWeapon?.untracked && (
             <p className="text-xs text-muted-foreground" role="status">The app does not track the ammunition of this weapon: count its shots with the GM.</p>

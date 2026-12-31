@@ -1,17 +1,20 @@
 /** #271: how the Attack form offers Autofire, shotgun shells, Suppressive Fire and explosives (#524). Pure; the server decides. */
 import { STABILIZATION_LOST } from '@shared/combat/rules';
 import { COVER_HP_MAX } from '@shared/combat/blast';
-import { BURST_ROUNDS, FIRE_ERRORS, SUPPRESSION, type AreaMode } from '@shared/combat/fireModes';
+import { BURST_ROUNDS, SUPPRESSION, tooFewText, type AreaMode } from '@shared/combat/fireModes';
 import { fellText, injuryNames } from '@shared/combat/injuries';
 import { shieldUp } from '@shared/combat/shield';
 import { ammoText, defenseLogText, fireText, poolBreakdown, resistText, shieldText, shooterText } from '@/pages/combatHelpers';
+import { spText } from '@/lib/damageText';
 import { humanShieldText } from '@/lib/grapple';
+import type { ShotLimits } from '@shared/combat/exoticRules';
 import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, InventoryWeaponStatus, SuppressionResult } from '@shared/types/combat';
 
 export type FireMode = 'single' | 'autofire' | AreaMode;
 
 /** The ways this weapon can fire now, the default first. What is loaded in an own shotgun decides (`shell`); where nobody counts the ammunition, the player does. */
-export function fireModes(weapon: { autofire?: number; shells?: true; shell?: true; shell_only?: true; suppressive?: true } | undefined): FireMode[] {
+export function fireModes(weapon: { autofire?: number; shells?: true; shell?: true; shell_only?: true; suppressive?: true; limits?: ShotLimits } | undefined): FireMode[] {
+  if (weapon?.limits?.autofire_only && weapon.autofire !== undefined) return ['autofire']; // #602
   if (weapon?.shell || weapon?.shell_only) return ['shell'];
   return ['single', ...(weapon?.autofire !== undefined ? ['autofire' as const] : []), ...(weapon?.suppressive ? ['suppressive' as const] : []), ...(weapon?.shells ? ['shell' as const] : [])];
 }
@@ -22,9 +25,9 @@ export const FIRE_CHIPS: Readonly<Record<FireMode, { label: string; sub: string 
   suppressive: { label: 'Suppressive Fire', sub: `${BURST_ROUNDS} rounds, hurts nobody` }, shell: { label: 'Shotgun shell', sub: 'everybody in front' }, blast: { label: 'Blast', sub: '' },
 };
 
-/** Why a burst or Suppressive Fire cannot be fired from this magazine; '' when it can, or when nobody counts its rounds. */
-export const burstProblem = (own: Pick<InventoryWeaponStatus, 'rounds' | 'untracked'> | undefined): string =>
-  (own?.rounds && !own.untracked && own.rounds.count < BURST_ROUNDS ? FIRE_ERRORS.TOO_FEW : '');
+/** Why a burst (`takes`: an exotic's own number, #602) or Suppressive Fire cannot be fired from this magazine; '' when it can, or when nobody counts its rounds. */
+export const burstProblem = (own: Pick<InventoryWeaponStatus, 'rounds' | 'untracked'> | undefined, takes: number = BURST_ROUNDS): string =>
+  (own?.rounds && !own.untracked && own.rounds.count < takes ? tooFewText(takes) : '');
 
 /** Who stands in the area, who of them dodges, puts a shield in the way (#525), and the HP of what they are behind, as typed (#524). */
 export interface AreaPick { hit: ReadonlySet<string>; dodge: ReadonlySet<string>; shield: ReadonlySet<string>; cover: ReadonlyMap<string, string> }
@@ -62,7 +65,7 @@ export function areaTargetText(t: AreaTargetResult, { attack, area }: Pick<AreaA
     ...(t.shield ? [shieldText(t.shield)] : []),
     ...(defense ? [`did not dodge (${defense})`] : []),
     ...(t.cover ? ['the cover is destroyed'] : []),
-    ...(resisted ? [resisted] : t.damage ? [`${t.damage.raw_damage} against SP ${t.damage.armor_sp}`] : ['the GM settles what it does']),
+    ...(resisted ? [resisted] : t.damage ? [`${t.damage.raw_damage} against ${spText(t.damage)}`] : ['the GM settles what it does']),
     ...(t.hp_before !== t.hp_after || t.damage ? [`HP ${t.hp_before} → ${t.hp_after}`] : []),
     ...(t.critical_injuries ? [`Critical Injury: ${injuryNames(t.critical_injuries)}`] : []),
     ...(t.aimed_injury ? [`Critical Injury: ${injuryNames([t.aimed_injury])}`] : []), // #601

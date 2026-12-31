@@ -1,6 +1,8 @@
 // #598: what an exotic weapon's own text says. Invented [EXAMPLE] texts in the wording the reader knows; no book text.
 import { describe, expect, it } from 'vitest';
-import { attachmentProblem, EXOTIC_ATTACHMENT, exoticRuleLines, exoticRulesOf, isExoticRules, readExoticText } from './exoticRules.js';
+import { weaponEffect } from './ammoEffects.js';
+import { weaponRowFacts } from './derivedStats.js';
+import { attachmentProblem, BIOMETRIC_KEY, EXOTIC_ATTACHMENT, EXOTIC_ERRORS, exoticRuleLines, exoticRulesOf, isExoticRules, limitProblem, readExoticText, shotLimits, tooWeakText } from './exoticRules.js';
 
 const rules = (text: string) => readExoticText(`An Exotic Example. ${text}`)?.rules;
 
@@ -92,5 +94,43 @@ describe('the stored rules', () => {
     expect(attachmentProblem({ type: 'ranged' })).toBeNull();
     expect(attachmentProblem({ type: 'exotic' })).toBe(EXOTIC_ATTACHMENT);
     expect(attachmentProblem({ type: 'exotic', exotic_rules: { attachment_slots: 2 } })).toBeNull();
+  });
+});
+
+describe('limitProblem (#602)', () => {
+  const at = (limits: Parameters<typeof limitProblem>[0], o: Partial<Parameters<typeof limitProblem>[1]> = {}) => limitProblem(limits, { mode: 'single', aimed: false, body: 6, mounted: false, ...o });
+  it('an ordinary weapon has no limits', () => {
+    expect(shotLimits(undefined)).toBeUndefined();
+    expect(shotLimits({ magazine: 4 })).toBeUndefined();
+    expect(at(undefined, { aimed: true, body: null })).toBeNull();
+  });
+  it('BODY: the minimum is enough; a mount takes its place only when the text says so', () => {
+    const heavy = shotLimits({ min_body: 7, mountable: true })!;
+    expect([7, 8, 6].map((body) => at(heavy, { body }))).toEqual([null, null, tooWeakText(heavy)]);
+    expect(tooWeakText(heavy)).toContain('BODY 7 unless it is mounted');
+    expect([at(heavy, { mounted: true }), at(heavy, { body: null, mounted: true }), at(heavy, { body: null })]).toEqual([null, null, EXOTIC_ERRORS.BODY_UNKNOWN]);
+    expect(at({ min_body: 7 }, { mounted: true })).toBe('Firing this weapon takes BODY 7');
+  });
+  it('how it is fired', () => {
+    expect([at({ no_aimed: true }), at({ no_aimed: true }, { aimed: true })]).toEqual([null, EXOTIC_ERRORS.AIMED]);
+    expect((['single', 'area', 'autofire'] as const).map((mode) => at({ autofire_only: true }, { mode }))).toEqual([EXOTIC_ERRORS.AUTOFIRE_ONLY, EXOTIC_ERRORS.AUTOFIRE_ONLY, null]);
+  });
+});
+
+describe('what a catalog row gives an attack (#602)', () => {
+  const facts = (exotic_rules: object, more: object = {}, data: object | null = null) => weaponRowFacts(data, { type: 'exotic', skill: 'Heavy Weapons', damage: '4d6', exotic_rules, ...more });
+  it('Autofire: its own rounds and maximum, taken away, or unreadable', () => {
+    expect(facts({ autofire_only: true, autofire_rounds: 7, autofire_max: 6 })).toMatchObject({ autofire: 6, burst: 7, limits: { autofire_only: true } });
+    expect(facts({ autofire_only: true }, { alt_fire: { autofire: 3, suppressive_fire: true, shotgun_shell: true } })).toEqual({ quality: 'standard', own: { read: true }, damage: '4d6', skill: 'Heavy Weapons', kind: 'ranged', limits: { autofire_only: true } });
+    const off = facts({ no_autofire: true }, { alt_fire: { autofire: 3, suppressive_fire: true, shotgun_shell: true } });
+    expect([off.autofire, off.suppressive, off.shells]).toEqual([undefined, undefined, true]);
+  });
+  it('the key counts only as the server wrote it, and the weapon says when it is needed', () => {
+    const blade = { type: 'exotic', melee_class: 'heavy', damage: '3d6', exotic_rules: { ignores_sp_below: 6, needs_key: true } };
+    expect([true, 1, 'yes', false].map((v) => weaponRowFacts({ [BIOMETRIC_KEY]: v }, blade).keyed)).toEqual([true, undefined, undefined, undefined]);
+    const { own } = weaponRowFacts(null, blade);
+    expect(own).toEqual({ read: true, ignoresBelow: 6, needsKey: true });
+    expect([weaponEffect({}, own), weaponEffect({}, own, true)]).toEqual([{}, { ignoresBelow: 6 }]);
+    expect(weaponEffect({ ablate: 2 }, weaponRowFacts(null, { ...blade, exotic_rules: { ignores_sp_below: 6 } }).own)).toEqual({ ablate: 2, ignoresBelow: 6 });
   });
 });

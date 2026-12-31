@@ -351,7 +351,7 @@ router.post('/:characterId/weapons/:inventoryId/reload', byPlayer, async (req: R
     const { item_id } = (req.body ?? {}) as { item_id: string | null };
     if (!validateReload(req.body) || (item_id !== null && !isValidUUID(item_id))) throw new ValidationError(MAGAZINE_ERRORS.INVALID);
     const { inventoryService, netrunningService } = (req as ServiceRequest).services;
-    const act = () => inventoryService.reloadWeapon(characterId, inventoryId, item_id);
+    const act = (_counts?: boolean, scope: string | null = null) => inventoryService.reloadWeapon(characterId, inventoryId, item_id, scope);
     const campaignId = inventoryService.campaignOf(characterId);
     res.json(campaignId === null ? act() : await netrunningService.ownAction(campaignId, act, 'RELOAD: a weapon'));
   } catch (error) { next(error); }
@@ -369,6 +369,16 @@ router.post('/:characterId/weapons/:inventoryId/coat', byPlayer, async (req: Req
     const act = () => inventoryService.coatWeapon(characterId, inventoryId, item_id);
     const campaignId = item_id === null ? null : inventoryService.campaignOf(characterId);
     res.json(campaignId === null ? act() : await netrunningService.ownAction(campaignId, act, 'COAT: a blade'));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/weapons/:inventoryId/key — its biometric key is set to the character, or to nobody; no Action (#602)
+router.post('/:characterId/weapons/:inventoryId/key', byPlayer, (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateCoat(req.body)) throw new ValidationError(CYBERWEAPON_ERRORS.INVALID);
+    res.json((req as ServiceRequest).services.inventoryService.setBiometricKey(req.params.characterId, req.params.inventoryId, (req.body as { on: boolean }).on));
   } catch (error) { next(error); }
 });
 

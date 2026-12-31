@@ -102,6 +102,7 @@ export interface DefenseWeaponView {
   kind?: 'ranged' | 'melee';
   ammo?: number;
   area?: 'shell' | 'blast'; // it hits everybody in an area (#773)
+  no_aimed?: true;        // its own text forbids Aimed Shots (#602)
   problem?: string;       // why it cannot attack
 }
 

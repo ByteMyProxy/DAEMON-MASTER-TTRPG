@@ -214,6 +214,42 @@ export function exoticRulesOf(weapon: unknown): ExoticRules | undefined {
   return isExoticRules(weapon.exotic_rules) ? weapon.exotic_rules as ExoticRules : undefined;
 }
 
+/** #602: what a weapon's own text asks of whoever fires it, and how it may be fired; empty for every other weapon. */
+export interface ShotLimits {
+  min_body?: number;
+  mountable?: true;
+  no_aimed?: true;
+  autofire_only?: true;
+}
+export function shotLimits(rules: ExoticRules | undefined): ShotLimits | undefined {
+  if (!rules) return undefined;
+  const { min_body, mountable, no_aimed, autofire_only } = rules;
+  const limits = { ...(min_body === undefined ? {} : { min_body }), ...(mountable ? { mountable } : {}), ...(no_aimed ? { no_aimed } : {}), ...(autofire_only ? { autofire_only } : {}) };
+  return Object.keys(limits).length > 0 ? limits : undefined;
+}
+
+/** #602, `item_data` of an owned weapon, server only: its biometric key is set to the character. */
+export const BIOMETRIC_KEY = 'biometric_key';
+
+export const EXOTIC_ERRORS = {
+  AIMED: 'This weapon cannot make Aimed Shots',
+  AUTOFIRE_ONLY: 'This weapon only fires with Autofire',
+  BODY_UNKNOWN: 'This weapon needs a minimum BODY, and nobody knows the BODY of whoever fires it',
+  NO_KEY: 'This weapon has no biometric key',
+  DEFENSE_MOUNT: 'A Defense is a mount of its own',
+} as const;
+export const tooWeakText = ({ min_body, mountable }: ShotLimits): string => `Firing this weapon takes BODY ${min_body}${mountable ? ' unless it is mounted' : ''}`;
+
+/** Why it cannot be fired like that by somebody with this BODY (null: nobody knows it), or null. */
+export function limitProblem(limits: ShotLimits | undefined, shot: { mode: 'single' | 'autofire' | 'area'; aimed: boolean; body: number | null | undefined; mounted: boolean }): string | null {
+  if (!limits) return null;
+  if (limits.autofire_only && shot.mode !== 'autofire') return EXOTIC_ERRORS.AUTOFIRE_ONLY;
+  if (limits.no_aimed && shot.aimed) return EXOTIC_ERRORS.AIMED;
+  if (limits.min_body === undefined || (limits.mountable && shot.mounted)) return null;
+  if (shot.body == null) return EXOTIC_ERRORS.BODY_UNKNOWN;
+  return shot.body < limits.min_body ? tooWeakText(limits) : null;
+}
+
 export const EXOTIC_ATTACHMENT = 'An exotic weapon takes no attachments';
 /** Why no attachment can be fitted, or null (Core PDF p.343, p.348). */
 export function attachmentProblem(weapon: { type?: unknown; exotic_rules?: unknown }): string | null {

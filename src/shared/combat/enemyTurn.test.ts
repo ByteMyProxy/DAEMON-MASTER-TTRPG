@@ -56,6 +56,17 @@ describe('what an NPC can do', () => {
     expect(options(view('X'), others).targets).toHaveLength(3);
   });
 
+  it('a heavy exotic only for who has the BODY or a mount, never aimed where its text forbids it; one that only fires bursts is played by hand (#602)', () => {
+    const heavy = (name: string, exotic_rules: object) => ({ name, type: 'exotic', counterpart: '[EXAMPLE] Rifle', damage: '5d6', rof: 1, skill: 'Shoulder Arms', hands: 2, exotic_rules }) as unknown as Weapon;
+    const arms = enemyWeapons([heavy('[EXAMPLE] Big', { min_body: 8, mountable: true, no_aimed: true }), heavy('[EXAMPLE] Spitter', { autofire_only: true, autofire_max: 4 })], RANGES.map((x) => (x.name === 'r' ? { ...x, weapon: '[EXAMPLE] Rifle' } : x)));
+    expect(arms.map((w) => w.name)).toEqual(['[EXAMPLE] Big']);
+    const of = (more: object) => enemyOptions(view('X', more), [view('B')], arms, known);
+    expect([{}, { stats: { REF: 6, DEX: 6 } }, { stats: { REF: 6, DEX: 6, BODY: 8 } }, { mounted: true }].map((m) => of(m).kinds.ranged?.length)).toEqual([undefined, undefined, 1, 1]);
+    const shot = (area?: string) => readIntent({ ...SHOT, weapon: '[EXAMPLE] Big', ...(area ? { area } : {}) }, LETTERS, of({ mounted: true }), 'X');
+    expect(shot()).toMatchObject({ weapon: '[EXAMPLE] Big', area: 'body' });
+    expect([shot('head'), shot('leg')]).toEqual([ENEMY_TURN_ERRORS.NOT_POSSIBLE, ENEMY_TURN_ERRORS.NOT_POSSIBLE]);
+  });
+
   it('goes by the arms an injury leaves (#533)', () => {
     const names = (arms: number) => enemyOptions(view('X'), [view('B')], ARMS, { ...known, arms }).kinds.ranged?.map((w) => w.name);
     expect([names(2), names(1), names(0)]).toEqual([['[EXAMPLE] Pistol', '[EXAMPLE] Rifle'], ['[EXAMPLE] Pistol'], undefined]);

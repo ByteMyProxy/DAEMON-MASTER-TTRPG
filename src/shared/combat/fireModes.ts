@@ -36,7 +36,6 @@ export const FIRE_ERRORS = {
   NO_DODGE: 'Nobody dodges Suppressive Fire',
   /** 409s */
   NO_AUTOFIRE: 'This weapon has no Autofire',
-  TOO_FEW: `This takes ${BURST_ROUNDS} rounds in the magazine: reload first`,
   NO_SUPPRESSIVE: 'This weapon has no Suppressive Fire',
   NOT_ON_FOOT: 'A Defense does not take cover from Suppressive Fire',
   UNCONSCIOUS: 'Somebody Unconscious cannot get to cover from Suppressive Fire',
@@ -46,6 +45,9 @@ export const FIRE_ERRORS = {
   BLAST_GONE: 'That blast has already gone off',
   SLUG_LOADED: 'No shotgun shell is loaded: reload first',
 } as const;
+
+/** 409: a burst that takes more rounds than there are; an exotic may take its own number (#602). */
+export const tooFewText = (rounds: number = BURST_ROUNDS): string => `This takes ${rounds} rounds in the magazine: reload first`;
 
 /** `alt_fire` of a catalog row, for `weaponRowFacts`; anything unreadable is left out (#252). */
 export function readAltFire(altFire: unknown): { autofire?: number; shells?: true; suppressive?: true } {

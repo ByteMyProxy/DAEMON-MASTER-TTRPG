@@ -10,7 +10,7 @@
  * - EMP is lowered by Humanity (`loweredEmp`, never above the base) when the character has a Humanity value.
  * - Weapon facts of an inventory row: the live catalog row first, then the row's own item_data keys.
  */
-import { exoticRulesOf } from './exoticRules.js';
+import { BIOMETRIC_KEY, exoticRulesOf, shotLimits, type ExoticRules, type ShotLimits } from './exoticRules.js';
 import { weaponDamage, type WeaponDamage } from './ammoEffects.js';
 import { readAltFire } from './fireModes.js';
 import { readRof, type Rof } from './attackAction.js';
@@ -161,6 +161,10 @@ export interface WeaponRowFacts {
   own?: WeaponDamage;
   /** #598: it deals no damage; what a hit does is said another way. */
   no_damage?: true;
+  /** #602, exotics only: what firing it asks for, the rounds of a burst when they are its own, and the biometric key that is set. */
+  limits?: ShotLimits;
+  burst?: number;
+  keyed?: true;
 }
 
 const DAMAGE_RE = /^(\d{1,2})d(\d{1,2})$/;
@@ -254,6 +258,21 @@ export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, un
   if (rof !== undefined) out.rof = rof;
   const hands = ownValue(src, 'hands');
   if (hands === 1 || hands === 2) out.hands = hands;
-  const shellOnly = cat && exoticRulesOf(cat)?.loads?.type === 'shell' ? { shells: true as const, shell_only: true as const } : {};
-  return kind === 'ranged' && cat ? { ...out, ...readAltFire(ownValue(cat, 'alt_fire')), ...shellOnly } : out;
+  if (ownValue(data, BIOMETRIC_KEY) === true) out.keyed = true; // written by the server only
+  return kind === 'ranged' && cat ? { ...out, ...fireOf(cat, exoticRulesOf(cat)) } : out;
+}
+
+/** How a ranged weapon of the catalog can be fired; an exotic's own text goes before `alt_fire` (#598, #602). */
+function fireOf(cat: object, rules: ExoticRules | undefined): Partial<WeaponRowFacts> {
+  const limits = shotLimits(rules);
+  const { autofire, suppressive, shells } = readAltFire(ownValue(cat, 'alt_fire'));
+  if (rules?.autofire_only) { // without a readable maximum it has no Autofire at all (#252)
+    return { limits, ...(rules.autofire_max === undefined ? {} : { autofire: rules.autofire_max }), ...(rules.autofire_rounds === undefined ? {} : { burst: rules.autofire_rounds }) };
+  }
+  return {
+    ...(limits ? { limits } : {}),
+    ...(rules?.no_autofire ? {} : { ...(autofire === undefined ? {} : { autofire }), ...(suppressive ? { suppressive } : {}) }),
+    ...(shells ? { shells } : {}),
+    ...(rules?.loads?.type === 'shell' ? { shells: true as const, shell_only: true as const } : {}),
+  };
 }

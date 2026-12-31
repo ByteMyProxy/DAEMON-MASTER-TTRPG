@@ -7,7 +7,7 @@
  */
 import { ammoFamily, ammoTypeText, isAmmoType, isLotRounds, type AmmoType } from './ammoUnit.js';
 import { firesRound, heldIn, isBasicAmmo, loadsOf, type Loads } from './cyberweapon.js';
-import { exoticRulesOf } from '../combat/exoticRules.js';
+import { EXOTIC_LIMITS, exoticRulesOf } from '../combat/exoticRules.js';
 import { readAltFire } from '../combat/fireModes.js';
 import type { Weapon } from '../types/gamedata.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
@@ -15,6 +15,9 @@ import { asObject, ownValue } from '../utils/rawObject.js';
 export const IN_WEAPON_KEY = 'in_weapon';
 /** A Basic Arrow that was shot: it is found again when the fight is over (p.175). */
 export const FIRED_KEY = 'fired';
+
+/** #602: a reload that takes several Actions has begun (server-only, on the weapon): with what, how many are done, in which fight or run. */
+export const RELOAD_KEY = 'reload_started';
 
 export const MAGAZINE_ERRORS = {
   INVALID: 'Invalid request',
@@ -81,6 +84,18 @@ export function isLoose(row: AmmoRow, rows: readonly AmmoRow[]): boolean {
   if (isFired(row.item_data)) return false;
   const holder = linkOf(row.item_data) ?? heldIn(row.item_data);
   return holder === null || !rows.some((r) => r.id === holder);
+}
+
+/** Actions a reload takes in a fight or a run (Core PDF p.349-350): one, unless an exotic's own text says more. */
+export const reloadActions = (weapon: unknown): number => exoticRulesOf(weapon)?.reload_actions ?? 1;
+
+export interface ReloadStarted { with: string; done: number; at: string }
+/** Actions already spent on this reload, 0 when none was begun in the same fight or run (`at`) or it cannot be read. `ammo`: the `ammoKey`; absent: whatever it is. */
+export function reloadBegun(itemData: unknown, at: string | null, ammo?: string): number {
+  const raw = asObject(ownValue(asObject(itemData), RELOAD_KEY));
+  const [kind, done, where] = ['with', 'done', 'at'].map((k) => ownValue(raw, k));
+  if (at === null || where !== at || typeof kind !== 'string' || (ammo !== undefined && kind !== ammo)) return 0;
+  return typeof done === 'number' && Number.isInteger(done) && done >= 1 && done < EXOTIC_LIMITS.reload_actions[1] ? done : 0;
 }
 
 const typeOf = (row: Pick<AmmoRow, 'item_data'>): string => {

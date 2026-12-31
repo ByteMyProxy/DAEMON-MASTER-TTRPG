@@ -117,3 +117,33 @@ it('a vial goes on a Light Melee Weapon, and comes off when the 30 minutes are o
   await press('30 minutes are over');
   expect(coatWeapon).toHaveBeenLastCalledWith('c', '1', null);
 });
+
+it('sets the biometric key of a weapon that has one, and says how far a reload is (#602)', async () => {
+  const exotic = (name: string, more: object) => ({ name, type: 'exotic', damage: '3d6', rof: 1, cost: 10, availability: 'cheap', description: '[EXAMPLE]', ...more });
+  setCatalogSnapshot({ weapons: [
+    exotic('[EXAMPLE] Key Blade', { skill: 'Melee Weapon', melee_class: 'heavy', exotic_rules: { ignores_sp_below: 7, needs_key: true } }),
+    exotic('[EXAMPLE] Rail', { skill: 'Shoulder Arms', magazine: 1, ammo_type: 'rifle', exotic_rules: { ignores_sp_below: 11, reload_actions: 2 } }),
+  ] } as never);
+  const setWeaponKey = vi.fn(async () => undefined);
+  const base = { character_id: 'c', acquired_at: '2026-01-01T00:00:00Z', equipped: 1, slot: null, quantity: 1, purchase_price: null, item_category: 'weapons' };
+  const items = (key: string) => [
+    { ...base, id: '1', item_key: 'weapons:[EXAMPLE] Key Blade', item_name: '[EXAMPLE] Key Blade', item_data: key },
+    { ...base, id: '2', item_key: 'weapons:[EXAMPLE] Rail', item_name: '[EXAMPLE] Rail', item_data: '{}' },
+  ];
+  useInventoryStore.setState({ items: items('{}'), fetchInventory: async () => {}, setWeaponKey } as never);
+  useCombatStore.setState({ status: { inventory_character_id: 'c', weapons: [{ inventory_id: '2', reload: { done: 1, of: 2, with: 'Basic' } }] }, statusFor: null } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === label);
+  const open = (name: string) => act(async () => { [...container.querySelectorAll('span')].find((e) => e.textContent === name)!.click(); });
+  await open('[EXAMPLE] Rail');
+  expect(container.textContent).toContain('Reload begun with Basic');
+  expect(button('Set the key')).toBeUndefined();
+  await open('[EXAMPLE] Key Blade');
+  await act(async () => { button('Set the key')!.click(); });
+  expect(setWeaponKey).toHaveBeenCalledWith('c', '1', true);
+  await act(async () => { useInventoryStore.setState({ items: items('{"biometric_key":true}') } as never); });
+  expect(container.textContent).toContain('Its biometric key is set to this character');
+  await act(async () => { button('Clear the key')!.click(); });
+  expect(setWeaponKey).toHaveBeenLastCalledWith('c', '1', false);
+});

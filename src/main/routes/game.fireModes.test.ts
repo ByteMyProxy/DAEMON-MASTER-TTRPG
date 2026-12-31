@@ -7,7 +7,7 @@ import { app, campaignManager, combatService, db, gameDataService, inventoryServ
 import { getDataDir } from '../utils/dataDir.js';
 import { installKit } from '../services/netrunning/__fixtures__/dive.js';
 import { SYNTHETIC_CORE, SYN_BODY_ARMOR, atDv, SYN_PROGRAM_CYBERDECK, SYN_RANGE_TABLE, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
-import { FIRE_ERRORS } from '../../shared/combat/fireModes.js';
+import { FIRE_ERRORS, tooFewText } from '../../shared/combat/fireModes.js';
 import { ATTACK_ERRORS } from '../../shared/combat/attackAction.js';
 import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 import { RANGE_ERRORS } from '../../shared/combat/rangeTable.js';
@@ -130,7 +130,7 @@ describe('Autofire', () => {
     const missed = await s.burst(item, [2]);
     expect(missed).toMatchObject({ attack: { hit: false }, autofire: { rounds: 10, max: 4 }, ammo: { left: 9 }, hp_after: 200 });
     expect(missed.autofire).not.toHaveProperty('times');
-    expect(await said(s.http(item, { luck_spent: 2 }))).toEqual([409, FIRE_ERRORS.TOO_FEW]);
+    expect(await said(s.http(item, { luck_spent: 2 }))).toEqual([409, tooFewText()]);
     expect((await s.seen(item)).rounds?.count).toBe(9);
   });
 
