@@ -48,7 +48,7 @@ export interface InjuryEffects {
 const TEXT_MAX = 500;
 const MINUS = '[-\u2212\u2013]';
 const FAR = 'further than (\\d{1,3}) ?m(?:/yds)? on foot';
-const re = (source: string): RegExp => new RegExp(`^${source}`, 'i');
+const re = (source: string): RegExp => new RegExp(`^${source}`, 'i'); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- only called with the constants of this file
 
 /** One scope of a penalty, and whether another one follows it. */
 const SCOPE_RE = re(`(?:(all Actions)|(Ranged Attacks)|(Melee Attacks)|([A-Z][\\w/ ]{0,40}?) Checks)(?: involving (vision|hearing|speech|that hand)\\b)?`);
@@ -168,6 +168,10 @@ export function hurtHands(injuries: readonly Record_[] | undefined): number {
   const { sides } = deadArms(inEffect(injuries).map((i) => i.injury));
   return hurt.filter(({ injury }) => !sides.has(injurySide(injury)!)).length;
 }
+
+/** #601: the injuries with the legs that are out of order in place of whatever else is wrong with those legs; for dodging and MOVE only. */
+export const withLegsOut = <T extends { name?: string; side?: unknown }>(injuries: readonly T[] = [], out: readonly T[] = []): T[] =>
+  [...injuries.filter((i) => !(/\bleg\b/i.test(i.name ?? '') && out.some((o) => o.side === i.side))), ...out];
 
 /** #533: "You cannot dodge attacks", neither a shot nor a Melee Attack (the book calls the Evasion against one a dodge too, p.180). */
 export const cannotDodge = (injuries: readonly Record_[] | undefined): boolean => inEffect(injuries).some(({ effects }) => effects.noDodge);

@@ -46,6 +46,13 @@ describe('attackOdds (#785)', () => {
     expect(odds(BLOW, bare, [drone({ controller: 'runner' })])).toMatchObject({ against: { bonus: 6 } }); // the character's own DEX
   });
 
+  it('a Cyberleg that is out keeps the character from dodging (#601)', () => {
+    const gone = [{ name: 'Lost Leg', side: 'left', effect: 'You cannot dodge attacks.', treated: false }];
+    const facts = (legs_out: object[]) => ({ ...FACTS, status: { ...FACTS.status!, effective_stats: { REF: 8, DEX: 6, MOVE: 5, EMP: 5 }, critical_injuries: [], legs_out } }) as OwnFacts;
+    const blow = (legs: object[]) => attackOdds(NPC, YOU, BLOW, [YOU, NPC], [], facts(legs));
+    expect([blow([]), blow(gone)]).toEqual([expect.objectContaining({ against: expect.anything() }), { sure: true }]);
+  });
+
   it('a place has only its DV; a Grab is rolled by both', () => {
     expect(areaOdds(YOU, { ...SHOT, dv: 15 }, FACTS)).toMatchObject({ bonus: 10, against: { dv: 15 } });
     expect(grabOdds(YOU, NPC, { unseen: false, modifiers: [] }, FACTS)).toMatchObject({ bonus: 8, against: { bonus: 7 } });

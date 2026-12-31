@@ -20,6 +20,10 @@ export interface Resisted {
   meat?: true;
   /** A flashbang (p.347): who is immune to its light or its noise does not suffer the injury of that sense (p.352, p.361, p.363). */
   flash?: true;
+  /** #601 (EMP, p.346, p.349): so many pieces of cyberware or carried electronics, the GM's pick, are out of order for a minute. */
+  disables?: number;
+  /** #601 (Shrieker, p.350): one Critical Injury that lasts, with its Bonus Damage: its text waives neither (FAQ p.5). */
+  injury?: string;
 }
 export interface ResistedDamage extends Resisted { dice: { count: number; sides: 6 | 10 } }
 
@@ -54,6 +58,7 @@ const SPARES_RES = [/\bcannot cause a Critical Injury\b/i, /\bcannot ablate armo
 const NEEDS_RE = /^([A-Z][A-Za-z -]{2,40}) Cyberware(?: is required\b|\.?$)/;
 const INJURIES_RE = /\bfails suffers the ([A-Za-z ,]{1,120}?) Critical Injur(?:y|ies)\b(?: ?\([^)]{0,40}\))? for the next minute\b/i;
 const SLEEP_RE = /\bfails is now Prone(?: ?\([^)]{0,40}\))? and Unconscious for (\d{1,2}) minutes? or until they are woken by taking damage, or by someone else using an Action that touches them\b/i;
+const DISABLES_RE = /\bIf they fail, the GM chooses (\d{1,2}) pieces of their cyberware or carried electronics to become inoperable for (?:1|a|one) minute\b/i;
 /** "Meat eyes" says something about the eyes only. */
 const MEAT_RE = /\bmeat\b(?! eyes?\b)/i;
 const EYES_RE = /\bAnyone with meat eyes\b/i;
@@ -97,6 +102,15 @@ function readSleep(text: string): Resisted | null {
   return check && dv > 0 && minutes >= 1 && minutes <= SLEEP_MAX ? { dv, skill: check[2], sleep: { minutes }, ...(MEAT_RE.test(t) ? { meat: true as const } : {}) } : null;
 }
 
+/** Most pieces one check can put out of order. Invented; the book's is 2. */
+export const DISABLES_MAX = 10;
+/** #601 (p.346): the check against an EMP. */
+function readDisables(text: string): Resisted | null {
+  const check = CHECK_RE.exec(text);
+  const [dv, disables] = [Number(check?.[1]), Number(DISABLES_RE.exec(text)?.[1])];
+  return check && dv > 0 && disables >= 1 && disables <= DISABLES_MAX ? { dv, skill: check[2], disables } : null;
+}
+
 /** Cap of what a fire does each Turn; the book's worst is 6 (p.180). */
 export const FIRE_MAX = 20;
 function readBurns(text: string): number | undefined {
@@ -116,16 +130,24 @@ export interface WeaponDamage {
   burns?: number;
   noInjury?: true;
   noDamage?: true;
+  /** #601: what a target it hits has to beat instead of taking damage. */
+  check?: Resisted;
+  /** #601: what every shot does to a shooter without protection for that sense. */
+  shooter?: { without: 'ear' | 'eye'; injury: string };
   /** Its text was read, so what it does not say is as with any weapon. */
   read?: true;
 }
 export function weaponDamage(weapon: object): WeaponDamage {
   const { burns, no_critical_injury } = weapon as { burns?: unknown; no_critical_injury?: unknown };
   const rules = exoticRulesOf(weapon);
+  const { dv, skill, injury, disables } = rules?.no_damage && rules.check ? rules.check : {};
+  const asks = dv !== undefined && skill !== undefined && (injury !== undefined || disables !== undefined);
   return {
     ...(typeof burns === 'number' && Number.isInteger(burns) && burns >= 1 && burns <= FIRE_MAX ? { burns } : {}),
     ...(no_critical_injury === true ? { noInjury: true as const } : {}),
     ...(rules ? { read: true as const } : {}), ...(rules?.no_damage ? { noDamage: true as const } : {}),
+    ...(asks ? { check: { dv, skill, ...(injury === undefined ? {} : { injury }), ...(disables === undefined ? {} : { disables }) } } : {}),
+    ...(rules?.shooter ? { shooter: rules.shooter } : {}),
   };
 }
 
@@ -139,7 +161,7 @@ export function weaponEffect(effect: AmmoEffect, own: WeaponDamage | undefined):
   const burns = own.burns ?? (own.read ? lesser : undefined);
   return {
     ...rest, ...(burns === undefined ? {} : { burns }), ...(own.noInjury ? { noInjury: true as const } : {}),
-    ...(own.noDamage ? { noDamage: true as const } : {}),
+    ...(own.noDamage ? { noDamage: true as const } : {}), ...(own.check ? { resist: own.check } : {}),
     ...(lesser !== undefined && burns === undefined ? { other: true as const } : {}),
   };
 }
@@ -158,7 +180,7 @@ export function readAmmoEffect(effect: unknown, name?: unknown): AmmoEffect {
   if (typeof effect !== 'string') return { other: true };
   const text = effect.slice(0, TEXT_MAX);
   if (NO_DAMAGE_RE.test(text)) {
-    const resist: Resisted | null = readResist(text) ?? readResistedInjuries(text) ?? readSleep(text);
+    const resist: Resisted | null = readResist(text) ?? readResistedInjuries(text) ?? readSleep(text) ?? readDisables(text);
     if (resist?.injuries && typeof name === 'string' && /\bflashbang\b/i.test(name)) resist.flash = true;
     return { noDamage: true, ...(resist ? { resist } : { other: true }) };
   }

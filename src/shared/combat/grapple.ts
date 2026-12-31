@@ -7,7 +7,7 @@ import type { AttackKind } from './rules.js';
 import { usesRange } from './rules.js';
 import { handsFree } from './closeCombat.js';
 import { MOVED_MAX } from './injuredParts.js';
-import { FIRE_MAX, SLEEP_MAX } from './ammoEffects.js';
+import { DISABLES_MAX, FIRE_MAX, SLEEP_MAX } from './ammoEffects.js';
 import { readDrugged, type Drugged } from './doses.js';
 import { cleanDice, type Dice } from './hazards.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
@@ -32,7 +32,7 @@ export const GRAPPLE_ERRORS = {
   ITEM: 'item names what to take, and only that',
   ACT: 'act must be choke, throw, human_shield, release or drop_body',
   NO_ROLL: 'Nothing is rolled for this, so it takes no modifiers',
-  CONDITION: 'prone, unconscious, asleep or machine must be true or false',
+  CONDITION: 'prone, unconscious, asleep or machine must be true or false, outage false',
   CONTRADICTION: 'unconscious and asleep do not go together: send one of them',
   WAKE: 'target_id names who is woken',
   /** 409s */
@@ -67,8 +67,14 @@ export const GRAPPLE_ERRORS = {
 /** One Grapple as stored: rows of the encounter it is stored with. `human_shield`: the defender is equipped as one; the BODY they leave behind. */
 export interface StoredGrapple { attacker: string; defender: string; chokes?: { count: number; round: number }; human_shield?: number }
 
+/** #601 (Core PDF p.346): pieces of cyberware or electronics a failed check still puts out of order. `until`: the last Round of their minute, 0 as long as nobody counts Rounds. */
+export interface Outage { pieces: number; until: number }
+/** Failed checks somebody can have at once. Invented; the oldest one goes first. */
+export const OUTAGES_MAX = 10;
+export const openOutages = ({ outage = [] }: StoredConditions, round: number | null): Outage[] => outage.filter((o) => o.until === 0 || round === null || round <= o.until);
+
 /** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). `save_due`: the Round of a Turn that begins with a Death Save (#531). */
-export interface StoredConditions { /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; /** #600: they sleep (so many minutes, as `unconscious` counts them): damage or a touch wakes them. */ asleep?: number; /** #600 (FAQ p.10): an NPC with nothing of flesh, on the table's word. */ machine?: true; corpse?: { of: string; current: number; max: number } }
+export interface StoredConditions { /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; /** #600: they sleep (so many minutes, as `unconscious` counts them): damage or a touch wakes them. */ asleep?: number; /** #600 (FAQ p.10): an NPC with nothing of flesh, on the table's word. */ machine?: true; /** #601 */ outage?: Outage[]; corpse?: { of: string; current: number; max: number } }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -125,6 +131,11 @@ export function readConditions(json: unknown): StoredConditions {
   const stasis = readStasis(ownValue(o, 'stasis'));
   const [noAction, noMove] = [intIn(o, 'no_action', 1, ROUND_MAX), intIn(o, 'no_move', 1, ROUND_MAX)];
   const walk = asObject(ownValue(o, 'moved'));
+  const emp = ownValue(o, 'outage');
+  const outage = (Array.isArray(emp) ? emp : []).slice(0, OUTAGES_MAX).flatMap((e): Outage[] => {
+    const [pieces, last] = [intIn(asObject(e), 'pieces', 1, DISABLES_MAX), intIn(asObject(e), 'until', 0, ROUND_MAX)];
+    return pieces === undefined || last === undefined ? [] : [{ pieces, until: last }];
+  });
   const [m, round] = [intIn(walk, 'm', 1, MOVED_MAX), intIn(walk, 'round', 1, ROUND_MAX)];
   return {
     ...(burning === undefined ? {} : { burning }), ...(noAction === undefined ? {} : { no_action: noAction, ...(ownValue(o, 'no_action_next') === true ? { no_action_next: true as const } : {}) }), ...(noMove === undefined ? {} : { no_move: noMove }),
@@ -136,7 +147,7 @@ export function readConditions(json: unknown): StoredConditions {
     ...(ownValue(o, 'dead') === true ? { dead: true as const } : {}),
     ...(saveDue === undefined ? {} : { save_due: saveDue }), ...(savedIn === undefined ? {} : { saved_in: savedIn }),
     ...(unconscious === undefined ? {} : { unconscious, ...(asleep === undefined ? {} : { asleep }) }),
-    ...(ownValue(o, 'machine') === true ? { machine: true as const } : {}),
+    ...(ownValue(o, 'machine') === true ? { machine: true as const } : {}), ...(outage.length > 0 ? { outage } : {}),
     ...(of && max !== undefined && current !== undefined ? { corpse: { of, current, max } } : {}),
   };
 }

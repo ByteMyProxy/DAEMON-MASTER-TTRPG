@@ -10,7 +10,7 @@ export interface DeviceChoice extends Chip<string> { kind: StasisKind }
 export const deviceChoices = (gear: readonly StasisGearView[], theirs: boolean, brings: readonly StasisKind[] = STASIS_KINDS): DeviceChoice[] => [
   ...gear.map((g): DeviceChoice => ({
     value: g.item_id, kind: g.kind, label: g.name, sub: g.kind === 'pump' ? `${g.charges}/${g.max_charges} charges, no roll` : `${STASIS_SKILL} DV ${g.dv}`,
-    off: g.broken ? 'Broken' : g.occupied ? 'In use' : g.kind === 'pump' && (g.charges ?? 0) < 1 ? 'No charge left' : undefined,
+    off: g.broken ? 'Broken' : g.shorted ? 'Shorted out' : g.occupied ? 'In use' : g.kind === 'pump' && (g.charges ?? 0) < 1 ? 'No charge left' : undefined,
   })),
   ...(theirs ? brings.map((k): DeviceChoice => ({ value: k, kind: k, label: `Their own Cryo${k}`, sub: k === 'pump' ? 'no roll' : STASIS_SKILL })) : []),
 ];

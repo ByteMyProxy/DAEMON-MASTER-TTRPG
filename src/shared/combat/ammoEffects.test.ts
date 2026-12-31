@@ -25,3 +25,19 @@ it('reads the second injury and the second chance, and leaves other wording to t
   expect(readAmmoEffect(SECOND)).toEqual({ second: { by: 3, adds: 8 } });
   for (const text of [AGAIN.replace('no Bonus', 'Bonus'), SECOND.replace('LUCK', 'skill'), SECOND.replace('by 3', 'by 30'), SECOND.replace('add 8', 'add 0'), SECOND.replace('single shot', 'any')]) expect(readAmmoEffect(text), text).toEqual({ other: true });
 });
+
+// #601: invented texts in the book's wording (Core PDF p.346, p.349-350)
+const PULSE = 'They deal no damage. Anyone hit must beat a DV12 Grit Check. If they fail, the GM chooses 2 pieces of their cyberware or carried electronics to become inoperable for 1 minute.';
+it('reads how many pieces an EMP puts out, and leaves other wording to the GM', () => {
+  expect(readAmmoEffect(PULSE)).toEqual({ noDamage: true, resist: { dv: 12, skill: 'Grit', disables: 2 } });
+  for (const text of [PULSE.replace('1 minute', '1 hour'), PULSE.replace('chooses 2', 'chooses 11'), PULSE.replace('chooses 2', 'chooses 0'), PULSE.replace(' a DV12 Grit Check', ' it')]) expect(readAmmoEffect(text), text).toEqual({ noDamage: true, other: true });
+});
+it("a weapon's own check goes before that of its round, and only when it deals no damage", () => {
+  const rules = (more: object) => weaponDamage({ type: 'exotic', exotic_rules: { no_damage: true, ...more } });
+  expect(rules({ check: { dv: 12, skill: 'Grit', disables: 2 } })).toEqual({ read: true, noDamage: true, check: { dv: 12, skill: 'Grit', disables: 2 } });
+  const shooter = { without: 'ear', injury: 'Dull Ear' };
+  expect(rules({ check: { dv: 12, skill: 'Grit', injury: 'Dull Ear' }, shooter })).toMatchObject({ check: { injury: 'Dull Ear' }, shooter });
+  expect(rules({ check: { dv: 12, skill: 'Grit' } })).not.toHaveProperty('check'); // it does not say what a failure does
+  expect(weaponDamage({ type: 'exotic', exotic_rules: { check: { dv: 12, skill: 'Grit', disables: 2 } } })).not.toHaveProperty('check');
+  expect(weaponEffect(readAmmoEffect(PULSE), rules({ check: { dv: 15, skill: 'Grit', disables: 3 } })).resist).toEqual({ dv: 15, skill: 'Grit', disables: 3 });
+});

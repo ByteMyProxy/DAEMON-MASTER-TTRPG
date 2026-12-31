@@ -44,6 +44,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
   setLastResult: (result: CombatResult | AreaAttackResult, logEntry: string, campaignId: string, fight?: string) => void; onAttacked: () => Promise<void>;
 }) {
   const defenses = useNetrunningStore((s) => s.defenses);
+  const own = useCombatStore((s) => (s.statusFor === campaignId ? s.status : null));
   const attack = useNetrunningStore((s) => s.defenseAttack);
   const encounter = useCombatStore((s) => s.encounter);
   const [dv, setDv] = useState('');
@@ -74,7 +75,7 @@ export function DefenseAttack({ campaignId, drone, attacker, targets, target, we
   const blast = weapon?.area === 'blast';
   const inArea = blast ? [attacker, ...targets] : targets; // a blast can catch the Defense itself
   const pick = area.of === weapon?.name ? area.pick : NOBODY;
-  const dodges = (c: CombatantView) => targetDodges(c, [attacker, ...targets], defenses);
+  const dodges = (c: CombatantView) => targetDodges(c, [attacker, ...targets], defenses, own);
   const location = areaAttack ? 'body' : aimedAt;
   const canDodge = ranged && !areaAttack && target !== undefined && dodges(target);
   const avoids = avoid?.of === target?.id ? avoid?.how : undefined; // the target also changes by itself

@@ -131,6 +131,10 @@ export interface CombatResult {
   ignited?: number;
   /** #598: the weapon deals no damage, so the GM says what the hit does. */
   gm_effect?: true;
+  /** #601: what the hit does cannot reach a Defense. */
+  no_effect?: true;
+  /** #601: what the shot did to the shooter. `protected`: their ears or eyes are; `open`: nobody knows, the GM's. Else `hp_after`, and `suffered` unless both sides are hurt already. */
+  shooter?: { injury: string; protected?: true; open?: true; suffered?: string; hp_after?: number; stabilization_lost?: true };
   /** #552: the hit carried this poison instead of the weapon's damage. Without `resist`: nothing alive was hit, or the GM settles it. */
   coated_with?: string;
   /** #497: the weapon is out of the attacker's hands now, or the grenade in `ammo` is used up. */
@@ -146,7 +150,7 @@ export interface CombatResult {
 }
 
 /** #271: what an area attack did to one combatant. */
-export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'ignited' | 'critical_injuries' | 'dropped_by_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
+export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist' | 'no_effect' | 'ignited' | 'critical_injuries' | 'aimed_injury' | 'dropped_by_injury' | 'stabilization_lost' | 'defense' | 'hp_before' | 'hp_after' | 'death_save_required'> {
   target_id: string;
   target_kind: CombatantKind;
   name: string;
@@ -163,7 +167,7 @@ export interface AreaTargetResult extends Pick<CombatResult, 'damage' | 'resist'
 }
 
 /** #271: `POST /api/game/area-attack`: one attack roll, one roll of the damage, everybody in the area. */
-export interface AreaAttackResult extends Pick<CombatResult, 'attack' | 'ammo' | 'gm_effect' | 'weapon_jammed' | 'jammed_inventory_id' | 'range' | 'thrown'> {
+export interface AreaAttackResult extends Pick<CombatResult, 'attack' | 'ammo' | 'gm_effect' | 'shooter' | 'weapon_jammed' | 'jammed_inventory_id' | 'range' | 'thrown'> {
   area: AreaMode;
   attacker_id: string;
   /** As rolled, the same for everybody; absent when the attack missed. */
@@ -206,6 +210,10 @@ export interface ResistOutcome {
   sleep?: { minutes: number };
   out_already?: true;
   meat?: true;
+  /** #601: so many pieces of cyberware or carried electronics for a minute; the GM picks them. */
+  disables?: number;
+  /** #601: one Critical Injury that lasts. */
+  injury?: string;
   /** #773: nothing to resist: they have no such eye, or both senses are protected. `machine` (#600): nothing of them is flesh. */
   immune?: true;
   machine?: true;
@@ -294,6 +302,8 @@ export interface CombatantView {
   asleep?: true;
   /** #600 (FAQ p.10): an NPC with nothing of flesh, as the table said; a Defense is one without this. */
   machine?: true;
+  /** #601: an EMP: pieces of the character the GM still has to pick, or of an NPC that are out. One entry per failed check. */
+  outage?: { pieces: number; last_round?: number }[];
   /** #531: dead, so `defeated` too. */
   dead: boolean;
   /** #531: their Turn began at 0 HP: a Death Save comes before anything else they do, and before the Turn ends. */
@@ -438,6 +448,8 @@ export interface StasisGearView {
   kind: StasisKind;
   quantity: number;
   broken: boolean;
+  /** #601: an EMP put it out of order for a minute. */
+  shorted?: true;
   /** Somebody is in it. */
   occupied: boolean;
   charges?: number;
@@ -544,6 +556,8 @@ export interface InventoryWeaponStatus {
   damage?: string;
   /** #662: the catalog lists it without damage dice, so an attack is refused. */
   damage_missing?: true;
+  /** #601: an EMP put it out of order for a minute. */
+  shorted?: true;
   skill?: string;
   kind?: 'ranged' | 'thrown' | 'melee';
   /** #519: Rate of Fire, when the catalog (or the row) says it. */
@@ -766,6 +780,8 @@ export interface CombatStatus {
   cyberarm: boolean;
   /** #555: cyberware that is out of order after an EMP (at most 100). */
   shorted: ShortedView[];
+  /** #601: a Cyberleg that is out of order acts as a dismembered leg: for dodging and MOVE, next to `critical_injuries`. */
+  legs_out: ActiveCriticalInjury[];
   /** #557: extreme cyberpsychosis: the GM plays the character. */
   gm_controlled: boolean;
   /** #557: the message whose Humanity Loss was taken last; null without one. */
@@ -778,7 +794,7 @@ export interface CombatStatus {
   vials: { item_id: string; name: string; quantity: number }[];
 }
 
-/** Cyberware an EMP shorted out (#555). `last_round`: the last Round of this fight it is out; absent while no Rounds count. */
+/** Cyberware or carried electronics (#601) an EMP shorted out (#555). `last_round`: the last Round of this fight it is out; absent while no Rounds count. */
 export interface ShortedView { id: string; name: string; last_round?: number }
 
 /** The other side of an opposed check (#493): their own STAT + Skill + 1d10 with criticals. */

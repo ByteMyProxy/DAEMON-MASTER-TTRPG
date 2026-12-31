@@ -21,6 +21,8 @@ import { isDropped } from '@shared/combat/aimedShot';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { ammoChoices, ammoName, feedOf, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
 import { looseVials } from '@/lib/vials';
+import { readShorted } from '@shared/data/cyberwareCondition';
+import { EmpLine } from '@/components/combat/Emp';
 import { CoatLine } from '@/components/combat/CoatLine';
 import { MagazineLine } from '@/components/combat/MagazineLine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
@@ -375,6 +377,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
           {isUnpricedKey(item.item_key) && <span className="ml-1.5 text-[10px] text-warning font-mono">(not in catalog)</span>}
           {parsed[GM_GRANTED_KEY] === true && <span className="ml-1.5 text-[10px] text-text-muted font-mono">(from the GM)</span>}
           {fired && <span className="ml-1.5 text-[10px] text-warning font-mono">(shot: found again after the fight)</span>}
+          {readShorted(parsed) && <span className="ml-1.5 text-[10px] text-warning font-mono">(shorted out)</span>}
           {onTheGround && <span className="ml-1.5 text-[10px] text-warning font-mono">(on the ground)</span>}
         </span>
         <StatChips item={item} />
@@ -491,6 +494,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
           <CoatLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} {...coat} />
         </div>
       )}
+      {expanded && <EmpLine item={item} />}
       {expanded && <DetailPanel item={item} onNavigate={onNavigate} />}
     </div>
   );

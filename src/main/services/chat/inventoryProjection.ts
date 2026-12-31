@@ -1,3 +1,4 @@
+import { readShorted } from '../../../shared/data/cyberwareCondition.js';
 import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
@@ -63,7 +64,7 @@ const EXOTIC_TEXT_TOTAL = 4096;
  * tokens per turn. Shield rows add their own current/max HP; item_data is never projected.
  * Cyberware (#288) is projected as equipped only when its install state is working; an installed
  * row that is not working is projected `equipped: false, inactive: true` plus its enum `inactive_reason` (#293); a
- * destroyed, shorted out (#555) or medical-grade row carries `condition` (#293).
+ * destroyed, shorted out (#555, also carried electronics, #601) or medical-grade row carries `condition` (#293).
  */
 export function projectInventoryForGM(
   items: ReadonlyArray<ProjectionRow>,
@@ -95,6 +96,7 @@ export function projectInventoryForGM(
   return items.map(({ id, item_name, item_category, quantity, equipped, item_data, item_key }) => {
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
     if ((item_category === 'cyberware' ? equipped !== 1 : item_category === 'programs') && readLooseArm(item_data)) projected.in_loose_arm = true;
+    if (item_category !== 'cyberware' && readShorted(parseJsonObject(item_data))) projected.condition = 'shorted out'; // #601
     if (item_category === 'cyberware') {
       const state = states.get(id);
       projected.equipped = state?.working === true;

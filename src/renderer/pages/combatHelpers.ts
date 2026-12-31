@@ -10,12 +10,12 @@ import { NPC_SHIELD_HP } from '@shared/combat/shield';
 import { GRAPPLE_PENALTY } from '@shared/combat/grapple';
 import { injurySide, injuryTitle } from '@shared/combat/injuredParts';
 import { fellText } from '@shared/combat/injuries';
-import { cannotDodge, headMultiplier, moveInjuries } from '@shared/combat/injuryEffects';
+import { cannotDodge, headMultiplier, moveInjuries, withLegsOut } from '@shared/combat/injuryEffects';
 import { isUnarmed, unarmedDice } from '@shared/combat/closeCombat';
 import {
   hasCyberarm, injuryEffectActive, parseTreatmentOptions,
   stabilizationDv, woundState,
-  npcWeaponKind, usesRange,
+  npcWeaponKind, usesRange, STABILIZATION_LOST,
 } from '@shared/combat/rules';
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
 import { lostPartFoundation, lostPartHasSide, type InjuredCyberware, type PartReplacement } from '@shared/data/cyberwareCondition';
@@ -415,8 +415,8 @@ export function aimEffect(area: AttackArea, target: CombatantView | undefined): 
 export const fireText = (damage: number): string => `On fire: ${damage} straight to HP at the end of each Turn until an Action puts it out`;
 
 /** #521, #527: what an Aimed Shot or a strike of Martial Arts did besides its damage. */
-export function aimedText(r: Pick<CombatResult, 'aimed_injury' | 'dropped' | 'dropped_by_injury' | 'special_move' | 'prone' | 'ignited'>): string {
-  return [r.ignited && fireText(r.ignited), r.aimed_injury && `Critical Injury: ${injuryTitle(r.aimed_injury)}${r.special_move ? '' : ' (Aimed Shot)'}`, r.prone && 'Prone', r.dropped && `Dropped: ${r.dropped.name}. Picking it up takes an Action`, fellText(r.dropped_by_injury)].filter(Boolean).join('; ');
+export function aimedText(r: Pick<CombatResult, 'aimed_injury' | 'dropped' | 'dropped_by_injury' | 'special_move' | 'prone' | 'ignited'> & Partial<Pick<CombatResult, 'resist'>>): string {
+  return [r.ignited && fireText(r.ignited), r.aimed_injury && `Critical Injury: ${injuryTitle(r.aimed_injury)}${r.special_move || r.resist ? '' : ' (Aimed Shot)'}`, r.prone && 'Prone', r.dropped && `Dropped: ${r.dropped.name}. Picking it up takes an Action`, fellText(r.dropped_by_injury)].filter(Boolean).join('; ');
 }
 
 /** #551: what the cyberoptics do for the attack as it stands, or what is missing for the bonus at long range; '' = nothing. */
@@ -484,7 +484,7 @@ export const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], s
  * to Actions`. A STAT equal to its base prints alone; a missing effective STAT is left out.
  */
 export function effectiveStatLine(
-  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties' | 'wound_ignored' | 'critical_injuries'>>,
+  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties' | 'wound_ignored' | 'critical_injuries' | 'legs_out'>>,
   base: Readonly<Partial<Record<'REF' | 'DEX' | 'MOVE', number>>>,
 ): string {
   const parts: string[] = [];
@@ -496,7 +496,7 @@ export function effectiveStatLine(
     const why = (status.timed_penalties ?? []).filter((p) => p.stat === name).map((p) => `${p.label} -${p.value}`);
     if (status.armor_penalty !== 0) why.push(`armor ${status.armor_penalty}`);
     if (name === 'MOVE' && status.wound_state === 'mortal') why.push('Mortally Wounded');
-    if (name === 'MOVE') why.push(...moveInjuries(status.critical_injuries)); // #532
+    if (name === 'MOVE') why.push(...moveInjuries(withLegsOut(status.critical_injuries, status.legs_out))); // #532, #601
     parts.push(b !== undefined && b !== eff ? `${name} ${eff} (${b}, ${why.join(', ')})` : `${name} ${eff}`);
   }
   const label = status.wound_state === 'serious' ? 'Seriously Wounded' : status.wound_state === 'mortal' ? 'Mortally Wounded' : null;
@@ -569,27 +569,39 @@ export function shieldText(shield: ShieldInterposeResult | undefined): string {
 }
 
 /** #533: whoever runs a drone does it with their skill, so an injury that keeps their own body from dodging does not count for it. */
-const legsAside = (c: CombatantView): boolean => cannotDodge(c.critical_injuries) && !c.unconscious
-  && c.stats.REF !== undefined && effectiveStat('REF', c.stats.REF, { armorPenalty: c.armor_penalty, timed: c.timed_penalties }) >= DODGE_MIN_REF;
+const legsAside = (c: CombatantView, own: OwnLegs): boolean => cannotDodge(withLegsOut(c.critical_injuries, own?.legs_out)) && !c.unconscious
+  && (own?.effective_stats?.REF ?? (c.stats.REF === undefined ? 0 : effectiveStat('REF', c.stats.REF, { armorPenalty: c.armor_penalty, timed: c.timed_penalties }))) >= DODGE_MIN_REF;
+/** The character's own combat status: a leg that is out (#601), and REF as it is now. */
+type OwnLegs = Partial<Pick<CombatStatus, 'legs_out' | 'effective_stats'>> | null;
 
 /** Whether a target can dodge a shot; a drone without a DEX of its own does it as whoever runs it (#582), an emplaced Defense never (#583). */
-export function targetDodges(target: CombatantView, all: readonly CombatantView[], defenses: readonly DefenseView[]): boolean {
+export function targetDodges(target: CombatantView, all: readonly CombatantView[], defenses: readonly DefenseView[], own: OwnLegs = null): boolean {
   if (defenses.some((d) => d.combatant_id === target.id && d.kind === 'emplaced')) return false;
   const drone = target.stats.DEX === undefined ? defenses.find((d) => d.combatant_id === target.id && d.kind === 'active') : undefined;
   if (!drone) return target.can_dodge;
-  return drone.problem === undefined && droneDodges(drone.controller, all.some((c) => c.kind === 'player' && (c.can_dodge || legsAside(c))));
+  return drone.problem === undefined && droneDodges(drone.controller, all.some((c) => c.kind === 'player' && (c.can_dodge || legsAside(c, own))));
 }
 
 /** #582: the check against what a hit carries, or null. #552: poison on a cyberweapon says so also without a check. */
-export function resistText({ resist, coated_with, attack, target_kind }: Pick<CombatResult, 'resist' | 'coated_with' | 'target_kind'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
+export function resistText({ resist, coated_with, no_effect, attack, target_kind }: Pick<CombatResult, 'resist' | 'coated_with' | 'no_effect' | 'target_kind'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
+  if (no_effect) return 'It does nothing to a Defense'; // #601
   if (!resist) return coated_with !== undefined && attack?.hit ? `${coated_with} instead of weapon damage: it does nothing to a machine, else the GM settles it` : null;
-  const { dv, skill, dice, injuries, eyes, flash, immune, machine, sleep, out_already, total, passed, damage } = resist;
+  const { dv, skill, dice, injuries, eyes, flash, immune, machine, sleep, disables, injury, out_already, total, passed, damage } = resist;
   const suffers = `${injuries?.join(', ')} for a minute${eyes && target_kind !== 'player' ? ' (not with two cybereyes)' : flash && target_kind !== 'player' ? ' (not a sense that is protected)' : ''}`; // #773: the app knows only the player's cyberware
-  const fails = sleep ? (out_already ? 'Prone, and Unconscious already' : `Prone and asleep for ${sleep.minutes === 1 ? 'a minute' : `${sleep.minutes} minutes`}, until damage or a touch wakes them`) : suffers;
+  const fails = injury !== undefined ? injury : disables !== undefined ? `${disables} ${disables === 1 ? 'piece' : 'pieces'} of cyberware or carried electronics out of order for a minute, the GM picks` : sleep ? (out_already ? 'Prone, and Unconscious already' : `Prone and asleep for ${sleep.minutes === 1 ? 'a minute' : `${sleep.minutes} minutes`}, until damage or a touch wakes them`) : suffers;
   if (machine) return 'A machine: it does nothing'; // #600
-  if (immune) return flash ? 'Protected against its light and noise: it does nothing' : 'Both eyes are cyberware: it does nothing';
+  if (immune) return injury !== undefined ? `Protected against it: no ${injury}` : flash ? 'Protected against its light and noise: it does nothing' : 'Both eyes are cyberware: it does nothing';
   if (total === undefined) return `${skill} DV ${dv}, or ${dice ? `${dice.count}d${dice.sides} straight to HP` : fails}: the GM settles it`;
   return `${skill}: ${total}${modifierNote(resist.applied_modifiers)} vs DV ${dv} — ${passed ? 'resisted' : dice ? `${damage} straight to HP` : fails}`;
+}
+
+/** #601: what such a weapon did to whoever fired it, hit or miss. */
+export function shooterText(shooter: CombatResult['shooter']): string | null {
+  if (!shooter) return null;
+  const { injury, open, suffered, hp_after } = shooter;
+  if (shooter.protected) return `The shooter is protected: no ${injury}`;
+  if (open) return `The shooter suffers a ${injury} unless they are protected: the GM settles it`;
+  return suffered ? `The shooter is not protected: ${suffered}, HP ${hp_after}${shooter.stabilization_lost ? `; ${STABILIZATION_LOST}` : ''}` : `The shooter has a ${injury} on both sides already`;
 }
 
 /** #553: the round a built-in gun fired, hit or miss, or null; #497: what was thrown. What the server does not work out is the GM's, also on a miss (a second chance to hit). */

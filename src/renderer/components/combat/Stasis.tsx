@@ -77,12 +77,12 @@ function Device({ campaignId, characterId, item, inFight }: { campaignId: string
     <li className="space-y-1 border border-border p-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold">{item.name}{item.quantity > 1 ? ` x${item.quantity}` : ''}</span>
-        <span className="text-muted-foreground">{[item.kind === 'pump' ? `${item.charges}/${item.max_charges} charges` : `DV ${item.dv}`, item.occupied && 'in use', item.broken && 'broken'].filter(Boolean).join(', ')}</span>
+        <span className="text-muted-foreground">{[item.kind === 'pump' ? `${item.charges}/${item.max_charges} charges` : `DV ${item.dv}`, item.occupied && 'in use', item.broken && 'broken', item.shorted && 'shorted out'].filter(Boolean).join(', ')}</span>
         {item.broken && (
           <Button size="sm" variant="outline" disabled={pending} aria-label={`${item.name} works again`} onClick={() => void send('stasis/mend', { item_id: item.item_id }, () => `${item.name} works again.`)}>Works again</Button>
         )}
       </div>
-      {room > 0 && !item.broken && (
+      {room > 0 && !item.broken && !item.shorted && (
         <div className="flex flex-wrap items-center gap-2">
           <Input className="w-16" inputMode="numeric" maxLength={2} value={count} onChange={(e) => setCount(e.target.value)} aria-label={`Charges for the ${item.name}`} />
           <Button

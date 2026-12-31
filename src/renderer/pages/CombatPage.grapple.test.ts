@@ -221,6 +221,14 @@ describe('the details of a combatant', () => {
     expect(api.post).toHaveBeenLastCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/you/condition`, { unconscious: true });
   });
 
+  it('what an EMP put out, and that it is over (#601)', async () => {
+    await render(allDetails(CAMPAIGN, view([YOU, { ...THUG, outage: [{ pieces: 2, last_round: 7 }, { pieces: 1, last_round: 9 }] }])));
+    expect(container.textContent).toContain('EMP: 3 pieces out of order (until the end of Round 9)');
+    api.get.mockResolvedValue({ encounter: null });
+    await click(container.querySelector<HTMLElement>('[aria-label="[EXAMPLE] thug: the EMP is over"]')!);
+    expect(api.post).toHaveBeenLastCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/thug/condition`, { outage: false });
+  });
+
   it('Asleep and Machine, on the table\'s word (#600)', async () => {
     await render(allDetails(CAMPAIGN, view([YOU, { ...THUG, prone: true, unconscious: true, asleep: true }, { ...GUARD, machine: true }])));
     expect(container.textContent).toContain('Prone · Asleep');

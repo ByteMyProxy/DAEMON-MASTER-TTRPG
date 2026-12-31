@@ -3,6 +3,8 @@ import { programNameKey, type NetArchitectureRow } from '../types/gamedata.js';
 import { DEFAULT_NET_RATING, type ActiveProgram, type DemonNode, type EnemyRunner, type ICENode, type NetFloor, type NetRating, type NetrunState } from '../types/netrun.js';
 import { isPursuer } from '../data/pursuit.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from '../data/cyberwareInstall.js';
+import { readShorted } from '../data/cyberwareCondition.js';
+import { parseJsonObject } from '../utils/rawObject.js';
 import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
 
 /** Every refusal here is a 409 with one of these fixed texts. */
@@ -128,7 +130,7 @@ export function netrunningKit(rows: readonly KitRow[], lookup: CyberwareLookup):
     readCyberware(rows.filter((r) => r.item_category === 'cyberware'), lookup).filter((s) => s.working).map((s) => canon(s.name)),
   );
   const seesMeatspace = working.has(VIEWERS.cyberware)
-    || rows.some((r) => r.item_category === 'gear' && canon(r.item_name) === VIEWERS.gear);
+    || rows.some((r) => r.item_category === 'gear' && canon(r.item_name) === VIEWERS.gear && readShorted(parseJsonObject(r.item_data)) === null);
   const error = !working.has(NEURAL_LINK) ? NETRUN_ERRORS.NO_NEURAL_LINK : !working.has(PLUGS) ? NETRUN_ERRORS.NO_PLUGS : null;
   return { error, seesMeatspace };
 }

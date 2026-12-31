@@ -55,6 +55,7 @@ export const WEAPON_ERRORS = {
   EMPTY: 'This cyberweapon is empty: load it first',
   AMMO_NEEDS: 'This ammunition does not fire without the cyberware it needs',
   JAMMED: 'Weapon is jammed',
+  SHORTED: 'An EMP put this weapon out of order',
   NO_DAMAGE: 'Weapon has no damage dice in the catalog',
   MISMATCH: 'Weapon does not match the attack',
   JAM_TOO_LARGE: 'Weapon data too large to record a jam',

@@ -4,7 +4,7 @@ import { COVER_HP_MAX } from '@shared/combat/blast';
 import { BURST_ROUNDS, FIRE_ERRORS, SUPPRESSION, type AreaMode } from '@shared/combat/fireModes';
 import { fellText, injuryNames } from '@shared/combat/injuries';
 import { shieldUp } from '@shared/combat/shield';
-import { ammoText, defenseLogText, fireText, poolBreakdown, resistText, shieldText } from '@/pages/combatHelpers';
+import { ammoText, defenseLogText, fireText, poolBreakdown, resistText, shieldText, shooterText } from '@/pages/combatHelpers';
 import { humanShieldText } from '@/lib/grapple';
 import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, InventoryWeaponStatus, SuppressionResult } from '@shared/types/combat';
 
@@ -65,6 +65,7 @@ export function areaTargetText(t: AreaTargetResult, { attack, area }: Pick<AreaA
     ...(resisted ? [resisted] : t.damage ? [`${t.damage.raw_damage} against SP ${t.damage.armor_sp}`] : ['the GM settles what it does']),
     ...(t.hp_before !== t.hp_after || t.damage ? [`HP ${t.hp_before} → ${t.hp_after}`] : []),
     ...(t.critical_injuries ? [`Critical Injury: ${injuryNames(t.critical_injuries)}`] : []),
+    ...(t.aimed_injury ? [`Critical Injury: ${injuryNames([t.aimed_injury])}`] : []), // #601
     ...(t.dropped_by_injury ? [fellText(t.dropped_by_injury)] : []),
     ...(t.ignited ? [fireText(t.ignited)] : []),
     ...(t.death_save_required ? ['Death Save required'] : []),
@@ -107,6 +108,7 @@ export function areaLogText(attacker: string, weapon: string, r: AreaAttackResul
     ...(r.damage_rolls ? [`damage ${r.damage_rolls.join(' + ')}`] : []),
     ...r.targets.map((t) => areaTargetText(t, r)),
     ...(ammo ? [ammo] : []),
+    ...(r.shooter ? [shooterText(r.shooter)!] : []),
     ...(r.weapon_jammed ? ['[WEAPON JAMMED]'] : []),
   ].join('; ');
 }

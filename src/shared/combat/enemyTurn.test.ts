@@ -150,6 +150,9 @@ describe('the record', () => {
     expect(said(result({ damage: undefined, shield: { name: '[EXAMPLE] Buckler', destroyed: true } }), 'shield')).toContain('it hit what was in the way ([EXAMPLE] Buckler), which is destroyed, nobody was hurt');
     expect(said(result({ damage: undefined, shield: { name: '[EXAMPLE] Chill Vat', destroyed: false } }))).toContain('([EXAMPLE] Chill Vat), nobody was hurt'); // a stasis device (#540)
     expect(said(result({ damage: { penetrating_damage: 0 } }))).toContain('the armor stopped it');
+    const resist = { dv: 12, skill: 'Grit', disables: 2 }; // #601
+    expect(said(result({ damage: undefined, hp_after: 30, resist: { ...resist, passed: false } }))).toContain("an EMP puts 2 of B's pieces out of order for a minute");
+    expect(said(result({ damage: undefined, hp_after: 30, resist: { ...resist, passed: true } }))).toContain('B resisted what it does');
     expect(said(result({ hp_after: 0, critical_injuries: [{ name: '[EXAMPLE] Cut' }, { name: '[EXAMPLE] Bruise' }] }))).toMatch(/Critical Injury: \[EXAMPLE\] Cut, \[EXAMPLE\] Bruise; B is Mortally Wounded at 0 HP, but not dead/);
     expect(turnFacts({ ...TURN, shots: [{ reaction: 'none', result: result() }, { reaction: 'none', result: result() }] }, 'X', 'B')).toMatch(/Attack 1: .*Attack 2: .* HP\.$/);
     expect(turnFacts({ ...TURN, grab: { won: true } as never }, 'X', 'B')).toBe('X grabbed for B: B is held now.');

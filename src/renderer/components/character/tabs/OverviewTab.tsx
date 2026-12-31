@@ -13,6 +13,8 @@ import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { statDisplay } from '@/lib/statDisplay';
+import { withLegsOut } from '@shared/combat/injuryEffects';
+import { useCombatStore } from '@/state/combatStore';
 import { useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows';
 import { useCharacterTrackers } from '@/lib/useCharacterTrackers';
 import { trackerText } from '@/lib/trackers';
@@ -68,6 +70,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // #653: this character's own rows; switching characters shows the base values until the new rows arrive.
+  const legsOut = useCombatStore((s) => (characterId && s.status?.inventory_character_id === characterId ? s.status.legs_out : undefined)); // #601
   const inventory = useInventoryRows(characterId, useInventoryVersion());
   const { rows } = inventory;
   const trackers = useCharacterTrackers(character, inventory);
@@ -126,7 +129,7 @@ export function OverviewTab({ character, characterId, campaignId }: OverviewTabP
           <div className="grid grid-cols-5 gap-1.5">
             {CHARACTER_STATS.map((stat) => {
               // Effective value: armor penalty and wounds (#653), EMP lowered by Humanity (#471); base when it differs
-              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: bodyEffects.working, timed, injuries: character.critical_injuries });
+              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: bodyEffects.working, timed, injuries: withLegsOut(character.critical_injuries, legsOut) });
               // #488: LUCK and EMP as current / maximum
               const tracker = stat === 'LUCK' ? trackers.luck : stat === 'EMP' ? trackers.emp : null;
               const value = tracker?.current ?? shown.value ?? undefined;

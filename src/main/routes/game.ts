@@ -23,6 +23,8 @@ import { AREA_MODES, FIRE_ERRORS, type AreaMode } from '../../shared/combat/fire
 import { COVER_HP_MAX } from '../../shared/combat/blast.js';
 import type { AreaAttackRequest, AreaTarget } from '../services/combat/CombatService.js';
 import { asObject, ownValue } from '../../shared/utils/rawObject.js';
+import { isSide } from '../../shared/data/cyberwareMounts.js';
+import { SHORTED_ERRORS } from '../../shared/data/cyberwareCondition.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
 import { DOSE_ERRORS, readDoseRequest, readDrugEnd } from '../../shared/combat/doses.js';
 import { EXPOSURE_ERRORS } from '../../shared/combat/exposure.js';
@@ -762,6 +764,16 @@ router.post('/fall', async (req: Request, res: Response, next: NextFunction) => 
   } catch (error) { next(error); }
 });
 
+// #601 (Core PDF p.346): the GM names a piece that a failed check against an EMP puts out of order. No Action, no Turn.
+router.post('/emp', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const [name, side] = [ownValue(asObject(req.body), 'name'), ownValue(asObject(req.body), 'side')];
+    if (typeof name !== 'string' || name.trim() === '' || name.length > 200 || (side !== undefined && !isSide(side))) throw new ValidationError(SHORTED_ERRORS.INVALID);
+    res.json(await (req as ServiceRequest).services.combatService.pickShorted(campaignId, name, side));
+  } catch (error) { next(error); }
+});
+
 // #539 (Core PDF p.182): somebody gets a poison or a drug and has to resist it, or a drug is over. No Action, no Turn.
 router.post('/dose', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -803,7 +815,8 @@ router.post('/encounter/:campaignId/combatants/:combatantId/condition', async (r
     const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
     const body = asObject(req.body);
     const flag = (key: 'prone' | 'unconscious' | 'asleep' | 'machine') => validateOptionalBoolean(ownValue(body, key), key);
-    const change = { prone: flag('prone'), unconscious: flag('unconscious'), asleep: flag('asleep'), machine: flag('machine') };
+    const change = { prone: flag('prone'), unconscious: flag('unconscious'), asleep: flag('asleep'), machine: flag('machine'), outage: ownValue(body, 'outage') as false | undefined };
+    if (change.outage !== undefined && change.outage !== false) throw new ValidationError(GRAPPLE_ERRORS.CONDITION); // #601: a failed check begins one
     if (Object.values(change).every((v) => v === undefined)) throw new ValidationError(GRAPPLE_ERRORS.CONDITION);
     if (change.unconscious !== undefined && change.asleep !== undefined) throw new ValidationError(GRAPPLE_ERRORS.CONTRADICTION);
     const { prone, unconscious, asleep, machine } = svc.encounterService.setCondition(campaignId, combatantId, change);

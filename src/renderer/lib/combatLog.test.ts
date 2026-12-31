@@ -24,6 +24,8 @@ describe('resultTag', () => {
     [{ ...hit, hp_after: 20, damage: undefined, resist: { sleep: { minutes: 1 }, passed: false } }, 'ASLEEP'], // #600
     [{ ...hit, hp_after: 20, damage: undefined, resist: { sleep: { minutes: 1 }, passed: true } }, 'NO DAMAGE'],
     [{ ...hit, hp_after: 20, damage: undefined, resist: { sleep: { minutes: 1 }, passed: false, out_already: true } }, 'NO DAMAGE'],
+    [{ ...hit, hp_after: 20, damage: undefined, resist: { disables: 2, passed: false } }, 'EMP'], // #601
+    [{ ...hit, hp_after: 20, damage: undefined, resist: { disables: 2, passed: true } }, 'NO DAMAGE'],
     [{ area: 'blast', attack: { hit: true }, targets: [{ hp_before: 9, hp_after: 9 }, { hp_before: 9, hp_after: 9, resist: { sleep: { minutes: 1 }, passed: false } }] }, 'ASLEEP'],
     [{ ...hit, shield: {} }, 'SHIELD'],
     [{ ...hit, human_shield: { hp_before: 9, hp_after: 4 } }, '-5 HP, IN THE WAY'],

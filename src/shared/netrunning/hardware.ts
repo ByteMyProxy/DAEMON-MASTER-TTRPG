@@ -15,7 +15,7 @@ export interface HardwareEffect {
   saves?: true;
   /** DV to get past the lock without its key (DNA Lock). */
   lockDv?: number;
-  /** Only Black ICE can disable the deck (Hardened Circuitry). Shown only: no effect in the app disables a deck. */
+  /** Only Black ICE can disable the deck (Hardened Circuitry): an EMP cannot put it out of order (#601). */
   hardened?: true;
   /** No program sets it on fire (Insulated Wiring). */
   insulated?: true;
