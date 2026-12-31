@@ -161,9 +161,11 @@ export function readArm(option: string, lookup: ArmLookup): DefenseArm {
   // An exotic fires shells when the weapon it works like does (#773)
   const like = weapon!.type === 'exotic' && weapon!.counterpart ? lookup.weapons.find((w) => w.type !== 'exotic' && words(w.name) === words(weapon!.counterpart!)) : weapon;
   if (shell && like?.alt_fire?.shotgun_shell !== true) return unreadable;
+  // #599: it has no cyberware that a second chance needs, so that is the GM's
+  const { second, ...effect } = readAmmoEffect(ammo.effect, ammo.name);
   const area = shell ? 'shell' as const : isAreaWeapon(kind, option) ? 'blast' as const : undefined;
   return {
-    ...base, skill: facts.skill, rounds: Number(loaded[2]), ammo: ammo.name, effect: weaponEffect(readAmmoEffect(ammo.effect, ammo.name), facts.own),
+    ...base, skill: facts.skill, rounds: Number(loaded[2]), ammo: ammo.name, effect: weaponEffect(second ? { ...effect, other: true } : effect, facts.own),
     ...(area ? { area } : {}), ...(shell ? { damage: `${SHELL.dice.count}d${SHELL.dice.sides}` } : {}),
   };
 }

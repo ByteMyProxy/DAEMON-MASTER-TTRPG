@@ -280,7 +280,7 @@ describe('VectorizationService - syncGameData', () => {
           { name: 'Broken Ribs', location: 'body', roll: 5, effect: 'Movement -2.', quick_fix: 'Paramedic DV13', treatment: 'Paramedic DV15 or Surgery DV13', death_save_penalty: 0 },
           { name: 'Whiplash', location: 'head', roll: 8, effect: 'Death Save +1.', quick_fix: 'Paramedic DV13', treatment: 'Paramedic or Surgery DV13', death_save_penalty: 1 },
         ],
-        ammunition: [{ name: 'Basic Pistol Ammo', cost: 10, cost_unit: 'per_10_units', availability: 'everyday', compatible_ammo_types: ['bullet'], effect: 'Standard.' }],
+        ammunition: [{ name: 'Basic Pistol Ammo', cost: 10, cost_unit: 'per_10_units', availability: 'everyday', compatible_ammo_types: ['bullet'], effect: `Standard.\nIt\u200b hums. ${'x'.repeat(900)}`, requirements: 'Needs an [EXAMPLE] implant.' }],
         'weapon-attachments': [{ name: 'Smartgun Link', cost: 500, availability: 'expensive', slot_cost: 1, eligible_weapons: ['all_ranged'], prevents_concealment: false, effect: '+1 to hit.' }],
       }),
     };
@@ -358,6 +358,12 @@ describe('VectorizationService - syncGameData', () => {
     await syncVectorService.syncGameData('ammunition');
     const allTexts = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls.flat(2) as string[];
     expect(allTexts.some(t => t.includes('Ammunition'))).toBe(true);
+    // #599: what it does and needs, each on one line of bounded length
+    const lines = allTexts.find(t => t.startsWith('Basic Pistol Ammo'))!.split('\n');
+    const effect = lines.find(l => l.startsWith('Standard.'))!;
+    expect(effect.startsWith('Standard. It hums. xxx')).toBe(true);
+    expect(effect).toHaveLength(600);
+    expect(lines).toContain('Needs an [EXAMPLE] implant.');
   });
 
   it('serializes weapon attachments with slot_cost and eligible weapons', async () => {

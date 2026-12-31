@@ -16,13 +16,20 @@ const FACES: ReadonlyArray<readonly [number, number]> = (() => {
   return [...count];
 })();
 
-/** Chance (0 to 1) that a check with this bonus beats a DV. */
-export const chanceAgainst = (bonus: number, dv: number): number =>
-  FACES.reduce((sum, [die, n]) => sum + (checkAgainstDV(bonus + die, dv) ? n : 0), 0) / 100;
+/** #599: a check that misses by at most `by` is rolled again at once, with this bonus and nothing else. */
+export interface SecondCheck { by: number; bonus: number }
 
-/** Chance that it beats another check; a tie goes to the other side, as it does for every defender. */
-export const chanceOpposed = (bonus: number, other: number): number =>
-  FACES.reduce((sum, [die, n]) => sum + n * chanceAgainst(bonus, other + die), 0) / 100;
+/** Chance (0 to 1) that a check with this bonus beats a DV. */
+export const chanceAgainst = (bonus: number, dv: number, second?: SecondCheck): number => within(bonus, dv, second && { by: second.by, chance: chanceAgainst(second.bonus, dv) });
+
+const within = (bonus: number, dv: number, second?: { by: number; chance: number }): number =>
+  FACES.reduce((sum, [die, n]) => sum + n * (checkAgainstDV(bonus + die, dv) ? 1 : second && dv - bonus - die <= second.by ? second.chance : 0), 0) / 100;
+
+/** Chance that it beats another check; a tie goes to the other side, as it does for every defender. The other side rolls again against a second check. */
+export const chanceOpposed = (bonus: number, other: number, second?: SecondCheck): number => {
+  const again = second && { by: second.by, chance: chanceOpposed(second.bonus, other) };
+  return FACES.reduce((sum, [die, n]) => sum + n * within(bonus, other + die, again), 0) / 100;
+};
 
 /** The least the die has to show to beat a DV, criticals counted: 11 to 20 needs a natural 10 first, 1 or less fails after a natural 1 only. */
 export const dieNeeded = (bonus: number, dv: number): number => dv - bonus + 1;

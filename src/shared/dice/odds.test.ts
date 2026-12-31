@@ -25,6 +25,22 @@ describe('the chance of a check (#785)', () => {
     expect(chanceOpposed(5, 5)).toBeLessThan(0.5);
   });
 
+  it('with a second check for a near miss (#599)', () => {
+    const second = { by: 3, bonus: 8 };
+    const again = totals(second.bonus);
+    for (const [bonus, dv] of [[5, 13], [10, 13], [-3, 15], [0, 25]]) {
+      const other = share(again.map((t) => t > dv));
+      const want = totals(bonus).reduce((sum, t) => sum + (t > dv ? 1 : dv - t <= 3 ? other : 0), 0) / 100;
+      expect(chanceAgainst(bonus, dv, second), `${bonus} vs ${dv}`).toBeCloseTo(want, 10);
+    }
+    for (const [mine, theirs] of [[5, 9], [14, 6]]) {
+      const [a, d] = [totals(mine), totals(theirs)];
+      const other = share(again.flatMap((t) => d.map((o) => t > o))); // the other side rolls again too
+      const want = a.reduce((sum, t) => sum + d.reduce((n, o) => n + (t > o ? 1 : o - t <= 3 ? other : 0), 0), 0) / 10000;
+      expect(chanceOpposed(mine, theirs, second), `${mine} vs ${theirs}`).toBeCloseTo(want, 10);
+    }
+  });
+
   it('known by hand: criticals both ways', () => {
     expect(chanceAgainst(5, 6)).toBeCloseTo(0.9, 10); // everything but a natural 1
     expect(chanceAgainst(0, 9)).toBeCloseTo(0.1, 10); // only a 10, whatever comes after

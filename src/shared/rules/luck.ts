@@ -56,6 +56,7 @@ export const LUCK_ERRORS = Object.freeze({
   INVALID: 'luck_spent must be a whole number from 0 to 20',
   TOO_MUCH: 'Not enough Luck left',
   ROLL_TYPE: 'Luck cannot be spent on this roll',
+  NO_SECOND: 'Luck for a second chance needs a single shot with ammunition that has one',
   NO_POOL: 'This campaign has no character with a LUCK STAT',
 } as const);
 

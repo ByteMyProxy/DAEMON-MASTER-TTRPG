@@ -65,20 +65,20 @@ export function PairFields({ live, attacker, targets, target, instead, setActor,
 }
 
 /** Points of Luck for the next roll (#494), a click at a time; nothing without a pool. */
-export function LuckStepper({ pool, points, onChange, disabled }: { pool: LuckPool | null; points: number; onChange: (points: number) => void; disabled?: boolean }) {
+export function LuckStepper({ pool, points, onChange, disabled, second }: { /** #599: for the second chance of the shot. */ second?: boolean; pool: LuckPool | null; points: number; onChange: (points: number) => void; disabled?: boolean }) {
   if (!pool) return null;
   const now = luckToSpend(points, pool);
   const off = disabled || pool.left === 0;
   return (
     <div className="flex items-center gap-1.5 text-sm">
-      <span>Luck</span>
-      <Button variant="outline" size="icon" aria-label="Less Luck" disabled={off || now === 0} onClick={() => onChange(luckToSpend(now - 1, pool))}>−</Button>
+      <span>{second ? 'Luck for it' : 'Luck'}</span>
+      <Button variant="outline" size="icon" aria-label={second ? 'Less Luck for the second chance' : 'Less Luck'} disabled={off || now === 0} onClick={() => onChange(luckToSpend(now - 1, pool))}>−</Button>
       <input
-        type="number" min={0} max={pool.left} step={1} value={now} disabled={off} aria-label="Luck to spend on this roll"
+        type="number" min={0} max={pool.left} step={1} value={now} disabled={off} aria-label={second ? 'Luck to put aside for the second chance' : 'Luck to spend on this roll'}
         onChange={(e) => onChange(luckToSpend(Math.trunc(Number(e.target.value)) || 0, pool))}
         className="h-9 w-10 border border-border bg-void text-center text-sm font-bold text-text-primary [appearance:textfield] focus:border-input focus:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none"
       />
-      <Button variant="outline" size="icon" aria-label="More Luck" disabled={off || now === pool.left} onClick={() => onChange(luckToSpend(now + 1, pool))}>+</Button>
+      <Button variant="outline" size="icon" aria-label={second ? 'More Luck for the second chance' : 'More Luck'} disabled={off || now === pool.left} onClick={() => onChange(luckToSpend(now + 1, pool))}>+</Button>
       <span className="text-xs text-muted-foreground">of {pool.left}</span>
     </div>
   );
