@@ -18,6 +18,7 @@
  */
 import { readGroups, storedGroups, type StoredGroup } from '../../../shared/combat/encounterGroup.js';
 import { callView, readCall, teamRole, type TraumaCall } from '../../../shared/combat/traumaCall.js';
+import { policeView, readPolice, type PoliceCall } from '../../../shared/combat/corpPolice.js';
 import type { Stasis } from '../../../shared/combat/stasis.js';
 import { DYING_ERRORS } from '../../../shared/combat/dying.js';
 import { INJURY_ERRORS } from '../../../shared/combat/injuredParts.js';
@@ -511,6 +512,7 @@ export class EncounterService {
     if (state === null) return null;
     const combatants = this.views(state);
     const blast = this.waitingBlast(campaignId);
+    const police = policeView(this.corpPolice(campaignId));
     return {
       id: state.id,
       campaign_id: campaignId,
@@ -524,6 +526,7 @@ export class EncounterService {
       fears: fearPairs(this.facedowns.read(campaignId).fears, combatants.find((c) => c.kind === 'player')?.id, new Set(combatants.map((c) => c.id))),
       enemy_turn: this.enemyTurnOf(state),
       trauma_team: callView(this.traumaCall(campaignId), state.round, combatants),
+      ...(police ? { corp_police: police } : {}), // #640: nothing before they are here
       undo: state.active !== null && this.db.prepare('SELECT 1 FROM turn_undo WHERE campaign_id = ? AND turn = ? AND restoring = 0').get(campaignId, `${state.id}/${state.round}/${state.active}`) !== undefined,
     };
   }
@@ -1571,6 +1574,17 @@ export class EncounterService {
   /** Inside the caller's transaction. */
   setTraumaCall(campaignId: string, call: TraumaCall): void {
     this.db.prepare("UPDATE encounters SET trauma_team = ? WHERE campaign_id = ? AND status = 'active'").run(JSON.stringify(call), campaignId);
+  }
+
+  // ── #640 Corporate police ────────────────────────────────────────────────
+
+  corpPolice(campaignId: string): PoliceCall | null {
+    return readPolice(this.db.prepare("SELECT corp_police FROM encounters WHERE campaign_id = ? AND status = 'active'").pluck().get(campaignId));
+  }
+
+  /** Inside the caller's transaction. */
+  setCorpPolice(campaignId: string, call: PoliceCall): void {
+    this.db.prepare("UPDATE encounters SET corp_police = ? WHERE campaign_id = ? AND status = 'active'").run(JSON.stringify(call), campaignId);
   }
 
   /** The team comes with this Round, on top of the Initiative queue (Core PDF p.225), as many as the tracker has room for. No dice. A stored row that cannot be used stays away: it must never stop the queue. */

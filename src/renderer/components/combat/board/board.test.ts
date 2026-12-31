@@ -108,6 +108,17 @@ describe('the board', () => {
     for (const text of ['Round 3', 'Your Turn', 'Action 1 left', 'HP 32/40', 'Head SP 7/7', 'Body SP 9/11']) expect(line).toContain(text);
   });
 
+  it('says that Corporate police are here, and whom of them the app could not add, as plain text (#640)', async () => {
+    const line = () => container.querySelector('header')!;
+    await board(view([YOU, npc('a')], { round: 3 }));
+    expect(line().textContent).not.toMatch(/police/i);
+    await act(async () => { useCombatStore.setState({ encounter: view([YOU, npc('a')], { round: 3, corp_police: { since: 3, left: [] } }) }); });
+    expect(line().textContent).toContain('Corporate police are here');
+    expect(line().textContent).not.toContain('could not add');
+    await act(async () => { useCombatStore.setState({ encounter: view([YOU, npc('a')], { round: 3, corp_police: { since: 3, left: ['[EXAMPLE] <b>Guard</b>: 2', '[EXAMPLE] Dog: 1'] } }) }); });
+    expect(line().textContent).toContain('Corporate police the app could not add: [EXAMPLE] <b>Guard</b>: 2; [EXAMPLE] Dog: 1');
+  });
+
   it('a card says how somebody is, and a click on it chooses the target of every panel', async () => {
     await board(view([YOU, npc('a'), npc('b', { sort: 2, hp: { current: 4, max: 20 }, prone: true })]));
     expect(card('b').textContent).toContain('4/20 HP');
