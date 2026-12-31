@@ -29,6 +29,8 @@ const WINDOW_KEYS: ComponentKey[] = [
   'diceTray',
   'journal',
   'architectureGenerator',
+  'sessionPlanner',
+  'maps',
 ]
 
 // Admin-only window keys — rendered in a separate "Admin" group, de-emphasised

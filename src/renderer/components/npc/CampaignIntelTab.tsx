@@ -104,11 +104,14 @@ export function CampaignIntelTab() {
   const [resolvedOpen, setResolvedOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => { setItems([]); setError(null); }, [campaignId]); // nothing of a campaign that was left
   useEffect(() => {
-    if (!campaignId) return;
+    if (!campaignId) return undefined;
+    let gone = false;
     listIntel(campaignId)
-      .then((data) => setItems(data))
-      .catch((err) => setError(String(err)));
+      .then((data) => { if (!gone) { setItems(data); setError(null); } })
+      .catch((err) => { if (!gone) setError(String(err)); });
+    return () => { gone = true; };
   }, [campaignId, revision]);
 
   if (error) {
@@ -122,6 +125,7 @@ export function CampaignIntelTab() {
 
   function handleUpdate(updated: IntelRow) {
     setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+    useIntelRevisionStore.getState().bump(); // the Agent counts what is open (#117)
   }
 
   return (
@@ -149,6 +153,7 @@ export function CampaignIntelTab() {
             campaignId={campaignId}
             onSave={(item) => {
               setItems((prev) => [item, ...prev]);
+              useIntelRevisionStore.getState().bump();
               setShowAddForm(false);
             }}
             onCancel={() => setShowAddForm(false)}

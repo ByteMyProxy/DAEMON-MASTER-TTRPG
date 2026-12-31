@@ -26,9 +26,13 @@ import { CoreGate } from '@/components/onboarding/CoreGate';
 interface CharacterPageProps {
   defaultTab?: string
   campaignId?: string
+  /** A character of the library. */
+  characterId?: string
+  /** Changes with every link that is pressed, so the same link works again. */
+  opened?: string
 }
 
-export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: CharacterPageProps = {}) {
+export function CharacterPage({ defaultTab, campaignId: linkedCampaignId, characterId: linkedCharacterId, opened }: CharacterPageProps = {}) {
   const [wizardState, setWizardState] = useState<{ mode: 'create' | 'edit'; editId?: string } | null>(null);
 
   const { campaignId: heldCampaignId, activeCharacter, sourceCharacterId, campaignCharacterId, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
@@ -80,15 +84,20 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
     pushHistory('library');
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Apply campaignId from openWindow props — only on first provision (ref prevents re-lock)
-  const appliedInitialProps = useRef(false);
+  // Each link (`openWindow`) is followed once, the first one too (#117). The shown route is asked for now, since the effect
+  // above may have pushed one; the same route is not pushed again. A character that is gone changes nothing.
+  const followed = useRef<string | null>(null);
   useEffect(() => {
-    if (!appliedInitialProps.current && initialCampaignId) {
-      setSelectedCampaignId(initialCampaignId);
-      pushHistory(`campaign:${initialCampaignId}`);
-      appliedInitialProps.current = true;
-    }
-  }, [initialCampaignId]); // eslint-disable-line react-hooks/exhaustive-deps
+    const char = useCharacterLibraryStore.getState().libraryCharacters.find((c) => c.id === linkedCharacterId);
+    const route = linkedCampaignId ? `campaign:${linkedCampaignId}` : char ? `lib:${char.id}` : null;
+    const link = `${route}/${opened ?? ''}`;
+    if (!route || followed.current === link) return;
+    followed.current = link;
+    setSelectedCampaignId(linkedCampaignId ?? null); // the campaign shown can have been cleared under its own route
+    setSelectedLibraryChar(linkedCampaignId ? null : char ?? null);
+    const w = useWindowManagerStore.getState().windows.find((win) => win.id === windowId);
+    if (w?.history[w.historyIndex] !== route) pushHistory(route);
+  }, [linkedCampaignId, linkedCharacterId, opened]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync view from back/forward navigation
   useEffect(() => {
@@ -294,6 +303,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
               characterId={characterIdForInventory ?? undefined}
               campaignId={selectedCampaignId ?? undefined}
               defaultTab={defaultTab}
+              opened={opened}
               onCharacterChanged={refreshCampaignCharacter}
               hlActionsEnabled={campaignCharacterId != null}
             />
@@ -309,6 +319,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
       {showingLibraryDetail && (
         <CoreGate feature="Character sheets">
           <CharacterSheet
+            key={selectedLibraryChar!.id}
             character={selectedLibraryChar!.data}
             characterId={selectedLibraryChar!.id}
             onCharacterChanged={refreshLibraryCharacter}

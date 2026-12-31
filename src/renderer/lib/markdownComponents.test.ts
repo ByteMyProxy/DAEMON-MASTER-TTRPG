@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // #704: a malformed npc link in GM text is plain text; it never throws while the chat renders.
 import { it, expect } from 'vitest';
+import { useCharacterLibraryStore } from '@/state/characterLibraryStore';
 import { useMissionStore } from '@/state/missionStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { act } from 'react';
@@ -39,5 +40,18 @@ it('a person of a job opens that job on the Mission Board (#24)', async () => {
   await act(async () => { root.render(createElement(ReactMarkdown, { components: GM_MARKDOWN_COMPONENTS, urlTransform: gmTransformLinkUri, transformLinkUri: gmTransformLinkUri, children: '[Ada B](entity://missions/Ada%20B)' } as never)); });
   await act(async () => { box.querySelector('button')!.click(); });
   expect(useWindowManagerStore.getState().windows.map((w) => [w.componentKey, w.initialProps?.missionId])).toEqual([['missions', 'm1']]);
+  await act(async () => { root.unmount(); });
+});
+
+it('a character of the library opens with their own id, not as a campaign (#117)', async () => {
+  registerComponents();
+  useWindowManagerStore.setState({ windows: [] });
+  useCharacterLibraryStore.setState({ libraryCharacters: [{ id: 'lib-1', name: '[EXAMPLE] Vee' }] as never });
+  const box = document.createElement('div');
+  const root = createRoot(box);
+  await act(async () => { root.render(createElement(ReactMarkdown, { components: GM_MARKDOWN_COMPONENTS, urlTransform: gmTransformLinkUri, transformLinkUri: gmTransformLinkUri, children: '[Vee](entity://character/%5BEXAMPLE%5D%20Vee)' } as never)); });
+  await act(async () => { box.querySelector('button')!.click(); });
+  const [w] = useWindowManagerStore.getState().windows;
+  expect([w.componentKey, w.initialProps?.characterId, w.initialProps?.campaignId]).toEqual(['character', 'lib-1', undefined]);
   await act(async () => { root.unmount(); });
 });

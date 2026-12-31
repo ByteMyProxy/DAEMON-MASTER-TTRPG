@@ -117,6 +117,11 @@ describe('getEntityCandidates', () => {
     expect(vasquezCandidates[0].componentKey).toBe('character')
   })
 
+  it('a library character is linked by its own id, not as a campaign (#117)', () => {
+    useCharacterLibraryStore.setState({ libraryCharacters: [makeLibraryChar('lib-1', 'Vasquez')] })
+    expect(getEntityCandidates()[0].props).toEqual({ characterId: 'lib-1' })
+  })
+
   it('excludes player combatants', () => {
     // All entries in combatStore have isPlayer: false (NpcCombatant type)
     // This test verifies the filter does not add NPCs that happen to share
