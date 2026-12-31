@@ -21,6 +21,7 @@ import { TURN_ERRORS } from '../../../shared/combat/combatants.js';
 import { handsFree } from '../../../shared/combat/closeCombat.js';
 import { drugEffects } from '../../../shared/combat/doses.js';
 import { npcHands } from '../../../shared/combat/grapple.js';
+import { POLICE_NOTE } from '../../../shared/combat/corpPolice.js';
 import { usesRange, type AttackKind } from '../../../shared/combat/rules.js';
 import {
   ENEMY_LINE_MAX, ENEMY_NAME_MAX, ENEMY_STORY_MAX, ENEMY_TURN_ERRORS, actionLeft, enemyOptions, enemyWeapons, goesOn, letterOf, plainLine, readIntent, turnFacts,
@@ -302,7 +303,8 @@ export class EnemyTurnService {
     const fear = this.encounters.facedowns.read(campaignId).fears.find((f) => f.by === 'npc' && f.row === me.id);
     const note = [me.hp ? `${me.hp.current} of ${me.hp.max} HP` : '', me.prone ? 'prone' : '', me.grapple ? (me.grapple.role === 'attacker' ? 'holds somebody' : 'is held by somebody') : '', ...drugEffects(me).map((e) => `drugged: ${e}`), me.burning !== null ? 'on fire' : '', me.hot_zone !== null ? 'in a radiation hot zone' : '', me.breath ? (me.breath.rounds_left > 0 ? 'holding their breath' : 'without air') : '', me.electric ? 'being electrocuted' : '', me.must_take_cover ? 'must take cover with the next Move Action' : '',
       fear ? `lost a Facedown to the player's character${fear.backed_down ? ' and backed down' : ''}` : '',
-      me.trauma_team ? "of Trauma Team, called for the player's character: gets them out alive and shoots only at whoever is in the way of that" : ''].filter(Boolean).join(', ');
+      me.trauma_team ? "of Trauma Team, called for the player's character: gets them out alive and shoots only at whoever is in the way of that" : '',
+      this.encounters.corpPolice(campaignId)?.here?.ids.includes(me.id) ? POLICE_NOTE : ''].filter(Boolean).join(', ');
     return [
       history.length > 0 ? `<chat>\n${history.join('\n')}\n</chat>` : '',
       `The NPC whose Turn it is: ${clean(me.name)} (${note}).`,

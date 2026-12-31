@@ -30,7 +30,7 @@ import Ajv from 'ajv';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { updateJson, readJson } from '../../utils/json.js';
-import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
+import { AppError, ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { Armor, Skill, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -153,7 +153,9 @@ import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
 import { CLOSE_ERRORS, canHold, grabHurtHand, handsFree, isUnarmed, namedHurtHand, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { CARE_DONE_MAX, CARE_ERRORS, CARE_SKILLS, CARE_TIME, careForGM, careOptions, knowsSkill, treaterNumbers, type CareDone, type CareSkill, type HelperSkill, type TreaterRecord, careName, isInFight } from '../../../shared/combat/care.js';
 import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../../../shared/combat/dying.js';
-import { endsWithTime, readStreetEncounter } from '../../../shared/combat/encounterRoll.js';
+import { endsWithTime, readStreetEncounter, tableAt } from '../../../shared/combat/encounterRoll.js';
+import { POLICE_DIE, policeCall, policeDue, policeGroups, policeHere, policeLines, policeRow } from '../../../shared/combat/corpPolice.js';
+import { currentPlace } from '../../../shared/rules/places.js';
 import { cannotDodge, headMultiplier, hurtByMoving, isSense, readInjuryEffects, stoppedByMoving, type Involves } from '../../../shared/combat/injuryEffects.js';
 import { INJURY_ERRORS, injurySide, injuryTitle, openSides, whatFalls, type Held, type InjurySide } from '../../../shared/combat/injuredParts.js';
 import { canSuffer, isSuffered, withInjuries } from '../../../shared/combat/injuries.js';
@@ -2326,6 +2328,8 @@ export class CombatService {
     if (!created) return { created, encounter };
     this.settleDying(campaignId, state);
     this.endCovered(state);
+    // #640: once, by where it breaks out
+    if (currentPlace(state)?.threat_rating === 'Corporate') this.encounters.setCorpPolice(campaignId, policeCall(aside('corp-police/roll', () => rollDice(1, POLICE_DIE).total)));
     return { created, encounter: this.encounters.getActive(campaignId)! };
   }
 
@@ -3405,6 +3409,36 @@ export class CombatService {
       this.encounters.rememberGroups(campaignId, groups);
       return { groups };
     })();
+  }
+
+  /** #640: the Round of the Corporate police is on, and they are not here yet. */
+  policeDue(campaignId: string): boolean {
+    const call = this.encounters.corpPolice(campaignId);
+    return policeDue(call, call && this.encounters.getActive(campaignId)!.round);
+  }
+
+  /**
+   * #640: they come, by their entry in the table of the hour. Whoever cannot be put on the board is named, and no Turn stops because of it; in a
+   * full tracker they wait for room. Synchronous, a step of the queue (`turnStep`).
+   */
+  policeArrive(campaignId: string, rng?: RngFn): void {
+    const [call, fight] = [this.encounters.corpPolice(campaignId), this.encounters.getActive(campaignId)];
+    if (!call || !fight || fight.round === null) return;
+    const catalog = { ...blockCatalog(this.gameDataService), defenses: this.gameDataService.getNetArchitecture() };
+    const people = policeGroups(policeRow(this.gameDataService.getEncounters(), tableAt(this.campaignManager.gameTime(campaignId))), catalog);
+    const here = (ids: string[], left: string[]) => this.encounters.setCorpPolice(campaignId, policeHere(call, fight.round!, ids, left));
+    const count = people.specs.reduce((n, s) => n + groupSize(s.size), 0);
+    if (count < 1 || count > COMBATANT_LIMITS.combatants - 1) return here([], policeLines(people)); // there is never room for so many next to the character
+    let ids: string[];
+    try {
+      ids = aside('corp-police/arrive', () => this.addGroups(campaignId, people.specs, rng)).groups.flatMap((g) => g.members);
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      if (error.message === ENCOUNTER_ERRORS.ENCOUNTER_FULL) return;
+      console.warn('[Combat] the Corporate police could not be put on the board');
+      return here([], policeLines(people));
+    }
+    here(ids, people.left);
   }
 
   /**

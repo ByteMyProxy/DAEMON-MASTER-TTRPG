@@ -25,6 +25,7 @@ import type { RollModifier } from '../dice/modifiers.js';
 import type { OpposedSide } from '../dice/opposed.js';
 import type { SpeedwareView } from '../data/speedware.js';
 import type { RepairJob, RepairRule, RepairSkill, RepairView } from '../data/itemRepair.js';
+import type { PoliceView } from '../combat/corpPolice.js';
 
 /** Encounter attacks: `rollResult` against `dv`. */
 export interface AttackResolution {
@@ -335,6 +336,8 @@ export interface EncounterView {
   undo: boolean;
   /** #542: Trauma Team was called in this fight. */
   trauma_team?: TraumaCallView | null;
+  /** #640: Corporate police are here; absent as long as they are not, whatever the server knows. */
+  corp_police?: PoliceView;
 }
 
 /** #542: `rounds_left` null: they are here. `medic`: one of their medics is on their feet. */

@@ -247,6 +247,9 @@ export class DatabaseService {
     if (currentVersion < 69) {
       this.migrateToV69();
     }
+    if (currentVersion < 70) {
+      this.migrateToV70();
+    }
   }
 
   private migrateToV14(): void {
@@ -1827,6 +1830,15 @@ export class DatabaseService {
       const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
       if (!columns.some((c) => c.name === 'npc_groups')) this.db.exec('ALTER TABLE encounters ADD COLUMN npc_groups TEXT');
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(69);
+    })();
+  }
+
+  /** #640: when Corporate police come to this fight, and that they have (`src/shared/combat/corpPolice.ts`); server-only. NULL: nobody comes. */
+  private migrateToV70(): void {
+    this.db.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(encounters)').all() as Array<{ name: string }>;
+      if (!columns.some((c) => c.name === 'corp_police')) this.db.exec('ALTER TABLE encounters ADD COLUMN corp_police TEXT');
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(70);
     })();
   }
 

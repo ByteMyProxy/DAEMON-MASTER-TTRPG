@@ -64,6 +64,7 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
       {restState(status) && <span className="text-muted-foreground">{restState(status)!.label}</span>}
       {!encounter && status?.unconscious && !status.dead && <b className="text-warning">{status.stasis ? 'In stasis' : 'Unconscious'}</b>}
       {encounter?.trauma_team && <b className="text-neon-cyan">Trauma Team {encounter.trauma_team.rounds_left === null ? 'is here' : `in ${encounter.trauma_team.rounds_left} ${encounter.trauma_team.rounds_left === 1 ? 'Round' : 'Rounds'}`}</b>}
+      {encounter?.corp_police && <b className="text-warning">Corporate police are here</b>}
       {conditions && <b className="text-warning">{conditions}</b>}
       {injuries > 0 && <b className="text-danger">{injuries} Critical {injuries === 1 ? 'Injury' : 'Injuries'}</b>}
       <span className="ml-auto flex items-center gap-2">
@@ -75,6 +76,7 @@ export function StatusBar({ campaignId, name, status, encounter, children }: {
         )}
       </span>
       {active && <MovedField key={`${key}/${active.moved}`} campaignId={campaignId} active={active} />}
+      {(encounter?.corp_police?.left.length ?? 0) > 0 && <p className="w-full text-xs text-warning">Corporate police the app could not add: {encounter!.corp_police!.left.join('; ')}</p>}
       {waiting && <p className="w-full text-xs text-warning" role="status">{ENEMY_TURN_ERRORS.OPEN}.</p>}
       {due && <p className="w-full text-xs text-warning" role="status">{DYING_ERRORS.DUE}.</p>}
       {blast && <p className="w-full text-xs text-warning" role="status">{FIRE_ERRORS.BLAST_WAITS}.</p>}

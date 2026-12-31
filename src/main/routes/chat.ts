@@ -8,6 +8,7 @@ import { recoveryView } from '../../shared/rules/therapy.js';
 import { facedownForGM } from '../../shared/combat/facedown.js';
 import { humanityEventsForGM } from '../../shared/rules/trauma.js';
 import { groupsForGM } from '../../shared/combat/encounterGroup.js';
+import { policeForGM } from '../../shared/combat/corpPolice.js';
 import { npcTemplates, statBlocksForGM } from '../../shared/combat/statBlocks.js';
 import { blockCatalog } from '../services/blockCatalog.js';
 import { servicesForGM } from '../../shared/rules/services.js';
@@ -134,6 +135,7 @@ function turnSummary(
       ambushers: nameOf(view.ambush.ambushers), victims: nameOf(view.ambush.victims), outcome: view.ambush.alarm ? 'alarm' : 'unnoticed',
       ...(view.ambush.held.length > 0 ? { still_to_attack: nameOf(view.ambush.held) } : {}), ...(view.ambush.killed.length > 0 ? { killed_at_once: nameOf(view.ambush.killed) } : {}),
     };
+    const police = policeForGM(svc.encounterService.corpPolice(campaignId)); // #640
     return {
       time: 'Combat Time',
       round: view.round,
@@ -142,6 +144,7 @@ function turnSummary(
       ...(groups.length > 0 ? { groups } : {}),
       ...(view.enemy_turn && active ? { enemy_turn: { who: combatName(active.name), step: view.enemy_turn.step } } : {}), // #787
       ...(view.trauma_team ? { trauma_team: view.trauma_team.rounds_left === null ? 'here' : { arrives_in_rounds: view.trauma_team.rounds_left } } : {}), // #542
+      ...(police ? { corporate_police: police } : {}),
       ...(ambush ? { ambush } : {}),
       ...(kept.length > 0 ? { must_take_cover: kept } : {}),
       ...(shielded.length > 0 ? { behind_shield: shielded } : {}),

@@ -2593,17 +2593,24 @@ ${table}`;
 
   /**
    * A queue change, in a run or not. It changes `state` and says whether it did; a run in it must have been read (`getNetrun`). A Turn that comes to
-   * somebody Unconscious passes over them (#531), with everything the end of a Turn does.
+   * somebody Unconscious passes over them (#531), with everything the end of a Turn does. Corporate police whose Round is on join after each step,
+   * before it is decided who can act (#640).
    */
   private turnStep<T>(campaignId: string, state: WorldState, act: () => T, rng?: RngFn): { result: T; changed: boolean } {
     const step = this.oneStep(campaignId, state, act, rng);
     let [changed, reached] = [step.changed, step.reached];
-    // Whoever is awake can only become fewer on the way, so it ends at the latest after one Round
-    for (let i = 0; i <= COMBATANT_LIMITS.combatants && reached !== null && this.encounters.passesOver(campaignId, reached); i++) {
+    // They come into the queue by their Initiative. Only when it is nobody's Turn does one of them get it, and somebody who just came is never passed over
+    const police = () => {
+      if (this.combatService.policeDue(campaignId)) changed = this.oneStep(campaignId, state, () => this.combatService.policeArrive(campaignId, rng), rng).changed || changed;
+    };
+    police();
+    // Whoever is awake can only become fewer on the way, but for the police, who come once: so it ends at the latest after one Round more
+    for (let i = 0; i <= 2 * COMBATANT_LIMITS.combatants && reached !== null && this.encounters.passesOver(campaignId, reached); i++) {
       const id = reached;
       const next = this.oneStep(campaignId, state, () => this.encounters.endTurnIfActive(campaignId, id), rng);
       changed ||= next.changed;
       reached = next.reached;
+      police();
     }
     return { result: step.result, changed };
   }
