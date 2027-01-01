@@ -398,6 +398,11 @@ function isAmmunition(i: unknown): i is CatalogItemMap['ammunition'] {
     optStr(i.description, 2000);
 }
 
+/** #604: one column of the Clip Chart (Core PDF p.345); invented bounds, shared with the Ajv schema. */
+export const CLIP_SIZE_LIMITS = { entries: 40, name: 100, size: 200 } as const;
+const isClipSize = (v: unknown): boolean => isRec(v) && Object.keys(v).every((k) => k === 'weapon' || k === 'size') && str(v.weapon, CLIP_SIZE_LIMITS.name)
+  && Number.isInteger(v.size) && (v.size as number) >= 1 && (v.size as number) <= CLIP_SIZE_LIMITS.size;
+
 function isWeaponAttachment(i: unknown): i is CatalogItemMap['weapon-attachments'] {
   return isRec(i) && base(i) &&
     validCost(i.cost) &&
@@ -410,6 +415,7 @@ function isWeaponAttachment(i: unknown): i is CatalogItemMap['weapon-attachments
     optStr(i.special_requirements, 1000) &&
     optStr(i.restrictions, 1000) &&
     optStrArray(i.does_not_stack_with, 50, 200) &&
+    (i.clip_sizes === undefined || (Array.isArray(i.clip_sizes) && i.clip_sizes.length >= 1 && i.clip_sizes.length <= CLIP_SIZE_LIMITS.entries && i.clip_sizes.every(isClipSize))) &&
     optStr(i.description, 2000);
 }
 

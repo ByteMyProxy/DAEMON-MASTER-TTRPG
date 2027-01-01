@@ -169,6 +169,15 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(v21([{ name: 'Club', type: 'melee', damage: '2d6', rof: 2, melee_class: 'medium' }]), 34, CORE)).toEqual([]);
   });
 
+  it('(#604) weapon-attachments: a Core file whose magazines have no sizes', () => {
+    const clip = { name: '[EXAMPLE] Clip', cost: 5, slot_cost: 1 };
+    const v34 = (attachments: unknown[], upgrade_version = 34) => cleanFile({ upgrade_version }, { 'weapon-attachments': attachments });
+    expect(upgradeCategories(v34([clip]), 35, CORE)).toEqual(['weapon-attachments']);
+    expect(upgradeCategories(v34([clip]), 35, 'some-book')).toEqual([]);
+    expect(upgradeCategories(v34([clip], 35), 35, CORE)).toEqual([]);
+    expect(upgradeCategories(v34([clip, { ...clip, name: 'x', clip_sizes: [{ weapon: 'Pop', size: 7 }] }]), 35, CORE)).toEqual([]);
+  });
+
   it('(#597) weapons: a file whose guns fire plain bullets and that names no calibre, whatever the book', () => {
     const gun = (ammo_type: string, type = 'ranged') => ({ name: `[EXAMPLE] ${ammo_type} ${type}`, type, damage: '2d6', hands: 1, ammo_type });
     const v32 = (weapons: unknown[], upgrade_version = 32) => cleanFile({ upgrade_version }, { weapons });

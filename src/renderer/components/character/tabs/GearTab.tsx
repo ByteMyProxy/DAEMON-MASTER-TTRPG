@@ -20,7 +20,10 @@ import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 import { isDropped } from '@shared/combat/aimedShot';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { batteryOf, batteryStatus, packBattery, shotsLeft } from '@shared/data/battery';
-import { ammoChoices, ammoName, feedOf, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
+import { attachedMelee, endsConcealment, feedWith, fittedOn } from '@shared/data/attachments';
+import { AttachmentLine } from './AttachmentLine';
+import { attachmentEntry, useFitted } from '@/lib/attachments';
+import { ammoChoices, ammoName, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
 import { looseVials } from '@/lib/vials';
 import { readShorted } from '@shared/data/cyberwareCondition';
 import { EmpLine } from '@/components/combat/Emp';
@@ -247,6 +250,8 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
 
   const p = safeParseItemData(item.item_data);
   const description = detailDescription(entry, p);
+  const fitted = useFitted(item);
+  const inImplant = useHolderName(item) !== null; // #604: a popup option is concealed with whatever is on its weapon (Core PDF p.366)
 
   function StatRow({ label, value }: { label: string; value: React.ReactNode }) {
     return (
@@ -262,7 +267,9 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
   if (shield) {
     rows.push(<StatRow key="hp" label="HP" value={`${shield.current}/${shield.max}${shield.destroyed ? ' destroyed' : ''}`} />);
   }
-  for (const r of detailStatRows(cat, entry, p)) {
+  for (const r of detailStatRows(cat, entry, p, cat !== 'weapon' || fitted.length === 0 ? {} : {
+    magazine: feedWith(entry as Weapon | undefined, fitted.map((f) => f.entry))?.size, notConcealable: !inImplant && fitted.some((f) => endsConcealment(f.entry)),
+  })) {
     rows.push(<StatRow key={r.key} label={r.label} value={r.value} />);
   }
   if (item.purchase_price != null)
@@ -303,9 +310,9 @@ interface InventoryRowProps {
   onNavigate?: GearTabProps['onNavigate'];
 }
 
-/** #552: the implant a row is in, or the weapon a round is in (#522); its link counts only while that is owned. */
+/** #552: the implant a row is in, or the weapon a round is in (#522) or an attachment is on (#604); its link counts only while that is owned. */
 function useHolderName(item: InventoryItem): string | null {
-  return useInventoryStore((s) => s.items.find((i) => (i.item_category === 'cyberware' && i.id === heldIn(item.item_data))
+  return useInventoryStore((s) => fittedOn(item, s.items)?.item_name ?? s.items.find((i) => (i.item_category === 'cyberware' && i.id === heldIn(item.item_data))
     || (item.item_category === 'ammunition' && i.id === inWeapon(item.item_data)))?.item_name ?? null);
 }
 
@@ -317,7 +324,7 @@ function useMagazine(item: InventoryItem, entry: unknown) {
     if (effectiveCategory(item) !== 'weapon') return null;
     const battery = batteryOf(entry);
     if (battery) return { ...batteryStatus(item.item_data, (entry as Weapon).name, battery, rows), loaded: undefined }; // #603
-    const feed = feedOf(entry as Weapon | undefined);
+    const feed = feedWith(entry as Weapon | undefined, rows.filter((r) => fittedOn(r, [item])).map(attachmentEntry));
     const inside = loadedRows(rows, item.id);
     if (!feed?.size && inside.length === 0) return null;
     const ammunition = getAmmunition();
@@ -346,7 +353,8 @@ function useCoat(item: InventoryItem, entry: unknown) {
   const rows = useInventoryStore((s) => s.items);
   return useMemo(() => {
     const coat = coatedWith(item.item_data);
-    const light = effectiveCategory(item) === 'weapon' && !isUnpricedKey(item.item_key) && (entry as Weapon | undefined)?.melee_class === 'light' && vialPoison(item.item_name) === null;
+    const light = fittedOn(item, rows) ? attachedMelee(attachmentEntry(item)) === 'light' // #604: a bayonet
+      : effectiveCategory(item) === 'weapon' && !isUnpricedKey(item.item_key) && (entry as Weapon | undefined)?.melee_class === 'light' && vialPoison(item.item_name) === null;
     if (item.item_category === 'cyberware' || (coat === null && !light)) return null;
     const vials = looseVials(rows);
     return coat === null && vials.length === 0 ? null : { coat, vials };
@@ -416,7 +424,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
               ×{item.quantity}{holding !== null && ` (${holding})`}
             </span>
           )}
-          {holder !== null && <span className="text-[10px] text-text-muted font-mono px-1">In {holder}</span>}
+          {holder !== null && <span className="text-[10px] text-text-muted font-mono px-1">{item.item_category === 'weapon-attachments' ? 'On' : 'In'} {holder}</span>}
           {holder !== null && !isShieldItem ? null : isCyberware ? (
             <Button
               variant="ghost"
@@ -510,6 +518,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
           <MagazineLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} reload={reload} {...magazine} />
         </div>
       )}
+      {expanded && effectiveCategory(item) === 'weapon' && !onTheGround && <AttachmentLine weapon={item} entry={entry as Weapon | undefined} builtIn={holder !== null} disabled={gmControlled} />}
       {expanded && facts?.own?.needsKey && !onTheGround && (
         <div className="mt-0.5 mx-1 px-3 py-1.5">
           <KeyLine characterId={item.character_id} weaponId={item.id} isSet={facts.keyed === true} disabled={gmControlled} />

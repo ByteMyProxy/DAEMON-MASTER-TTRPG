@@ -211,7 +211,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const maTrained = attackSkillLevel('martial_arts', undefined, attackerSkills);
   const maLevel = maTrained + (chipFor('martial_arts', undefined, maTrained)?.value ?? 0);
   // Player: the weapon decides (its skill, else its type). NPC: every kind, Martial Arts only with the skill.
-  const ways: AttackKind[] = hasWeapon ? weaponWays(ownFacts.skill, invWeapon ? invWeapon.kind : legacyWeapon?.facts.type, invWeapon?.cyberweapon) : [];
+  const ways: AttackKind[] = hasWeapon ? weaponWays(ownFacts.skill, invWeapon ? invWeapon.kind : legacyWeapon?.facts.type, invWeapon?.cyberweapon || invWeapon?.attached) : [];
   const unarmed: AttackKind[] = ['brawling', ...(maLevel >= 1 ? ['martial_arts' as const] : [])];
   const kindOptions: AttackKind[] = isPlayerAttacker ? [...ways, ...unarmed.filter((k) => !ways.includes(k))] : ['ranged', 'melee', 'thrown', ...unarmed];
   // Default (and fallback when the weapon changes): the selected weapon's own kind, else unarmed Brawling

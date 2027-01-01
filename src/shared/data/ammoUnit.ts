@@ -10,8 +10,8 @@ export type AmmoType = typeof WEAPON_AMMO_TYPES[number];
 
 /** Fixed error texts (never echo client input). */
 export const AMMO_ERRORS = { TYPE: 'Invalid ammunition type' } as const;
-/** Fixed error texts for weapon attachments (#474 A5: fitting comes with the Gear epic). */
-export const ATTACHMENT_ERRORS = { EQUIP: 'Attachments cannot be equipped yet', EXOTIC: EXOTIC_ATTACHMENT } as const;
+/** Fixed error texts for weapon attachments; those of fitting one are `FIT_ERRORS` (#604). */
+export const ATTACHMENT_ERRORS = { EQUIP: 'An attachment is fitted to a weapon, in the details of that weapon', EXOTIC: EXOTIC_ATTACHMENT } as const;
 
 /** Rounds in one lot of ammunition (Core PDF p.345, p.95). */
 export const AMMO_LOT_SIZE = 10;

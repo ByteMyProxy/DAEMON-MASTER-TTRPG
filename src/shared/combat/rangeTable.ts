@@ -16,7 +16,7 @@ export const RANGE_ERRORS = {
   DV_FROM_TABLE: 'The DV of an attack comes from the range table',
 } as const;
 
-const wordsOf = (name: string): string[] => meaningNameKey(name.replace(/\([^)]{0,60}\)/g, ' ')).split(' ').filter((w) => w !== '');
+export const wordsOf = (name: string): string[] => meaningNameKey(name.replace(/\([^)]{0,60}\)/g, ' ')).split(' ').filter((w) => w !== '');
 
 export function rangeRowByLabel(rows: readonly RangeTableRow[], label: string, mode: RangeMode = 'single'): RangeTableRow | undefined {
   const key = meaningNameKey(label);
@@ -24,21 +24,29 @@ export function rangeRowByLabel(rows: readonly RangeTableRow[], label: string, m
 }
 
 /**
+ * The entry of a weapon type whose words all stand in the first of these names that any entry fits. The one with the most words wins; two
+ * that fit equally well are no answer.
+ */
+export function mostWords<T extends { weapon: string }>(entries: readonly T[], names: readonly (string | null | undefined)[]): T | undefined {
+  const known = entries.map((entry) => ({ entry, words: wordsOf(entry.weapon) })).filter(({ words }) => words.length > 0);
+  for (const name of names) {
+    if (typeof name !== 'string' || name === '') continue;
+    const have = new Set(wordsOf(name.slice(0, 200)));
+    const fits = known.filter(({ words }) => words.every((w) => have.has(w)));
+    if (fits.length === 0) continue;
+    const most = Math.max(...fits.map((f) => f.words.length));
+    const best = fits.filter((f) => f.words.length === most);
+    return best.length === 1 ? best[0].entry : undefined;
+  }
+  return undefined;
+}
+
+/**
  * The row of a weapon: the one whose words all stand in the first of these names that any row fits (an exotic's
  * counterpart, then its own name). The row with the most words wins; two that fit equally well are no answer.
  */
 export function rangeRowFor(rows: readonly RangeTableRow[], names: readonly (string | null | undefined)[], mode: RangeMode = 'single'): RangeTableRow | undefined {
-  for (const name of names) {
-    if (typeof name !== 'string' || name === '') continue;
-    const have = new Set(wordsOf(name.slice(0, 200)));
-    const fits = rows.filter((r) => r.mode === mode).map((row) => ({ row, words: wordsOf(row.weapon) }))
-      .filter(({ words }) => words.length > 0 && words.every((w) => have.has(w)));
-    if (fits.length === 0) continue;
-    const most = Math.max(...fits.map((f) => f.words.length));
-    const best = fits.filter((f) => f.words.length === most);
-    return best.length === 1 ? best[0].row : undefined;
-  }
-  return undefined;
+  return mostWords(rows.filter((r) => r.mode === mode), names);
 }
 
 /** Nothing is thrown farther (#497, Core PDF p.177), in m/yds. */

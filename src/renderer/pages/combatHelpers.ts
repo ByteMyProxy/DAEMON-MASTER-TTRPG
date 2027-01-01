@@ -398,7 +398,7 @@ export function heldItems(target: CombatantView | undefined, status: Pick<Combat
     ];
   }
   return [
-    ...(status?.weapons ?? []).filter((w) => w.equipped && !w.cyberweapon && !w.grenade),
+    ...(status?.weapons ?? []).filter((w) => w.equipped && !w.cyberweapon && !w.attached && !w.grenade),
     ...(status?.shields ?? []).filter((s) => s.equipped && !s.held_in),
   ].map((i) => ({ value: i.inventory_id, name: i.name }));
 }

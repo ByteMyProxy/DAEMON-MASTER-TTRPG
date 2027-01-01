@@ -31,9 +31,9 @@ const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 
 /**
  * Stat rows for an expanded Gear row. `cat` is the normalised category ('weapon', 'armor', 'cyberware',
- * 'programs'); the catalog `entry` wins as a whole, else `parsed` item_data is read.
+ * 'programs'); the catalog `entry` wins as a whole, else `parsed` item_data is read. `fitted` (#604): what the attachments of a weapon change.
  */
-export function detailStatRows(cat: string, entry: unknown, parsed: Rec): DetailStatRow[] {
+export function detailStatRows(cat: string, entry: unknown, parsed: Rec, fitted: { magazine?: number | null; notConcealable?: boolean } = {}): DetailStatRow[] {
   const src: Rec = isRec(entry) ? entry : parsed;
   const rows: DetailStatRow[] = [];
   const add = (key: string, label: string, value: string) => rows.push({ key, label, value });
@@ -41,9 +41,10 @@ export function detailStatRows(cat: string, entry: unknown, parsed: Rec): Detail
   if (cat === 'weapon') {
     if (str(src.damage)) add('dmg', 'Damage', src.damage);
     if (fin(src.rof)) add('rof', 'ROF', String(src.rof));
-    if (fin(src.magazine)) add('mag', 'Magazine', String(src.magazine));
+    const magazine = fitted.magazine ?? src.magazine;
+    if (fin(magazine)) add('mag', 'Magazine', String(magazine));
     if (str(src.skill)) add('sk', 'Skill', src.skill);
-    if (typeof src.concealable === 'boolean') add('con', 'Conceal', src.concealable ? 'Yes' : 'No');
+    if (typeof src.concealable === 'boolean') add('con', 'Conceal', !src.concealable ? 'No' : fitted.notConcealable ? 'No, with what is on it' : 'Yes');
   } else if (cat === 'armor') {
     if (fin(src.sp)) add('sp', 'SP', String(src.sp));
     if (Array.isArray(src.covers) && src.covers.every(str)) add('cov', 'Covers', src.covers.join(' / '));

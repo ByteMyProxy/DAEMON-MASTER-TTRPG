@@ -7,6 +7,7 @@ import { GearTab } from './GearTab';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCombatStore } from '@/state/combatStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
+import { FIT_ERRORS } from '@shared/data/attachments';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -90,6 +91,7 @@ it('a gun says what is loaded and offers to reload; loaded and shot ammunition i
   expect([...container.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t === 'Sell')).toHaveLength(2); // the gun and the loose ones
   await act(async () => { [...container.querySelectorAll('span')].find((e) => e.textContent === '[EXAMPLE] Popper')!.click(); });
   expect(container.textContent).toContain('Magazine: 2 of 6');
+  expect(container.textContent).toContain('Attachments: 0 of 3 slots'); // #604
   expect(container.querySelector('select[aria-label="Ammunition to reload with"]')!.textContent).toBe('[EXAMPLE] Pellets (7)');
 });
 
@@ -164,4 +166,49 @@ it('shows the battery pack of a weapon and changes it for the spare one (#603)',
   expect(container.textContent).toContain('Battery pack: 2 of 8 shots');
   await act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent === 'Change the pack')!.click(); });
   expect(reloadWeapon).toHaveBeenCalledWith('c', '1', '2');
+});
+
+it('an attachment is fitted in the details of a weapon, which says what it changes (#604)', async () => {
+  const all = ['All Non-Exotic Ranged Weapons'];
+  const part = (name: string, more: object = {}) => ({ name, cost: 10, availability: 'cheap', slot_cost: 1, eligible_weapons: all, prevents_concealment: false, effect: '[EXAMPLE]', ...more });
+  setCatalogSnapshot({
+    weapons: [{ name: 'Popper', type: 'ranged', damage: '2d6', rof: 2, magazine: 6, cost: 10, skill: 'Handgun', concealable: true, availability: 'cheap', ammo_type: 'bullet', description: '[EXAMPLE]' }],
+    'weapon-attachments': [
+      part('Long Clip', { prevents_concealment: true, effect: '[EXAMPLE] equal to its Extended entry on the Clip Chart', clip_sizes: [{ weapon: 'Popper', size: 11 }] }), part('Glass'),
+      part('Blade', { eligible_weapons: [`${all[0]} fired with the Shoulder Arms Skill`] }),
+    ],
+  } as never);
+  const changeAttachment = vi.fn(async () => undefined);
+  const row = { character_id: 'c', item_data: '{}', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, purchase_price: 1, quantity: 1 };
+  const of = (id: string, category: string, name: string, data: object = {}) => ({ ...row, id, item_key: `${category}:${name.toLowerCase()}`, item_name: name, item_category: category, item_data: JSON.stringify(data) });
+  useInventoryStore.setState({
+    items: [of('g', 'weapons', 'Popper'), of('1', 'weapon-attachments', 'Long Clip', { attached_to: 'g' }), of('2', 'weapon-attachments', 'Glass'), of('3', 'weapon-attachments', 'Blade')],
+    fetchInventory: async () => {}, changeAttachment,
+  } as never);
+  useCombatStore.setState({ status: null, statusFor: null } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  const button = (label: string) => [...container.querySelectorAll('button')].filter((b) => b.textContent === label);
+  expect(container.textContent).toContain('On Popper');
+  expect(button('Sell')).toHaveLength(3); // not the one that is on the gun
+  expect(container.textContent).toContain('0/11 empty');
+  await act(async () => { [...container.querySelectorAll('span')].find((e) => e.textContent === 'Popper')!.click(); });
+  expect(container.textContent).toContain('Attachments: 1 of 3 slots');
+  expect(container.textContent).toContain('No, with what is on it');
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="Attachment to fit"]')!;
+  const pick = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(button('Fit')[0].disabled).toBe(true);
+  await pick('3');
+  expect(container.textContent).toContain(FIT_ERRORS.NOT_MADE_FOR);
+  expect(button('Fit')[0].disabled).toBe(true);
+  await pick('2');
+  await act(async () => { button('Fit')[0].click(); });
+  expect(changeAttachment).toHaveBeenLastCalledWith('c', 'g', 'attach', '2');
+  changeAttachment.mockRejectedValueOnce(new Error('Not now') as never);
+  await act(async () => { button('Take off')[0].click(); });
+  expect(changeAttachment).toHaveBeenLastCalledWith('c', 'g', 'detach', '1');
+  expect(container.querySelector('[role=alert]')!.textContent).toBe('Not now');
 });

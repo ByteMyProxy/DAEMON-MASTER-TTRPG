@@ -247,7 +247,7 @@ it('what was bought at creation is the same ammunition as from the Market, and i
   expect((await s.seen(bow))?.arrows).toEqual([{ item_id: expect.any(String), name: 'Basic Ammunition', rounds: 20 }]);
   const f = await fight(s);
   expect((await f.shoot(bow, MISS)).ammo).toEqual({ name: 'Basic Ammunition' }); // one kind: no choice to make
-  const seen = projectInventoryForGM(s.rows(), cachedCyberwareLookup(gameDataService.getCyberware()), (row) => inventoryService.magazineSize(row));
+  const seen = projectInventoryForGM(s.rows(), cachedCyberwareLookup(gameDataService.getCyberware()), (row) => inventoryService.magazineSizes(s.rows())(row));
   expect(seen.find((i) => i.item_name === 'Long Gun')?.magazine).toBe('20 of 30, Basic Ammunition (rifle)');
 });
 
@@ -347,7 +347,7 @@ it('the GM reads what is loaded, never the count from character creation', async
   const f = await fight(s);
   s.lot('Basic', 1, 'arrow');
   await f.shoot(bow, MISS);
-  const seen = projectInventoryForGM(s.rows(), cachedCyberwareLookup(gameDataService.getCyberware()), (row) => inventoryService.magazineSize(row));
+  const seen = projectInventoryForGM(s.rows(), cachedCyberwareLookup(gameDataService.getCyberware()), (row) => inventoryService.magazineSizes(s.rows())(row));
   const of = (name: string) => seen.filter((i) => i.item_name.startsWith(name));
   expect(of('Pocket Gun')[0].magazine).toBe('4 of 4, Biting Ammunition (rifle)');
   expect(of('Long Gun')[0].magazine).toBe('empty, holds 30');

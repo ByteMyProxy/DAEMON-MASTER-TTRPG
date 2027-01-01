@@ -165,6 +165,7 @@ export function upgradeCategories(
     };
     if (lacks('fashion', 'style_descriptors')) needs.add('fashion');
     if (lacks('vehicles', 'sdp')) needs.add('vehicles');
+    if (lacks('weapon-attachments', 'clip_sizes')) needs.add('weapon-attachments'); // #604
     const programs = rows('programs').filter(isRecord);
     if (programs.some(r => own(r, 'type') === 'demon') && !programs.some(r => Object.hasOwn(r, 'demon_stats'))) {
       needs.add('programs');

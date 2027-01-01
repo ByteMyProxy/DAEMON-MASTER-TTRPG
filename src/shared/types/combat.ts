@@ -574,6 +574,8 @@ export interface InventoryWeaponStatus {
   quality: 'poor' | 'standard' | 'excellent';
   jammed: boolean;
   equipped: boolean;
+  /** #604: on a weapon that is listed by itself, a bayonet: never thrown, and nobody takes it out of a hand. */
+  attached?: true;
   /** #521: on the ground; picking it up takes an Action. */
   dropped?: true;
   /** #526: the combatant who took it out of the hand. */

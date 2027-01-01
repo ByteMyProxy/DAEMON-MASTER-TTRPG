@@ -114,6 +114,13 @@ describe('array caps', () => {
     expect(isAmmo({ ...AMMO, compatible_ammo_types: [...AMMO_TYPES, 'bullet'] })).toBe(false);
   });
 
+  it('clip_sizes: absent, or 1 to 40 types with a size of 1 to 200 (#604)', () => {
+    const sizes = (clip_sizes: unknown) => isAttachment({ ...ATTACHMENT, clip_sizes });
+    const one = { weapon: 'Pop', size: 7 };
+    expect([sizes([one]), sizes(Array(40).fill(one)), sizes([{ ...one, size: 200 }])]).toEqual([true, true, true]);
+    for (const bad of [[], Array(41).fill(one), [{ ...one, size: 0 }], [{ ...one, size: 201 }], [{ ...one, size: 1.5 }], [{ weapon: '', size: 7 }], [{ weapon: 'x'.repeat(101), size: 7 }], [null], [7], {}, 'x', null]) expect(sizes(bad), JSON.stringify(bad)?.slice(0, 60)).toBe(false);
+  });
+
   it('rejects a weapon attachment with 51 eligible_weapons and accepts 50', () => {
     expect(isAttachment({ ...ATTACHMENT, eligible_weapons: Array.from({ length: 50 }, (_, i) => `w${i}`) })).toBe(true);
     expect(isAttachment({ ...ATTACHMENT, eligible_weapons: Array.from({ length: 51 }, (_, i) => `w${i}`) })).toBe(false);
