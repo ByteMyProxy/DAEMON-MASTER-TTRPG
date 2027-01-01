@@ -51,6 +51,7 @@ import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
 import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
 import type { Drugged } from '../../../shared/combat/doses.js';
+import type { ActiveDrug } from '../../../shared/rules/streetDrugs.js';
 import { breathLeft, diceText, HAZARD_ERRORS, withoutVacuum, withVacuum } from '../../../shared/combat/hazards.js';
 import { addTimedPenalties, readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
 import { defaultRng, rollPool } from '../../../shared/dice/index.js';
@@ -355,6 +356,7 @@ function toView(row: CombatantRow): CombatantView {
     breath: conditions.breath ? { rounds_left: breathLeft(conditions.breath.until, round), vacuum: conditions.breath.vacuum ? diceText(conditions.breath.vacuum) : null } : null,
     electric: conditions.electric ? diceText(conditions.electric) : null,
     drugged: conditions.drugged ?? [], // #539: the character's are not kept here
+    street_drugs: conditions.street_drugs ?? [], // #611: likewise
     stasis,
     ...(team ? { trauma_team: team } : {}),
     unconscious,
@@ -685,6 +687,11 @@ export class EncounterService {
   /** #539: the drugs in an NPC. Inside the caller's transaction. */
   setDrugs(campaignId: string, id: string, drugged: Drugged[]): void {
     this.writeConditions(this.requireCombatantRow(campaignId, id), { drugged: drugged.length > 0 ? drugged : undefined });
+  }
+
+  /** #611: the street drugs in an NPC. */
+  setStreetDrugs(campaignId: string, id: string, drugs: ActiveDrug[]): void {
+    this.writeConditions(this.requireCombatantRow(campaignId, id), { street_drugs: drugs.length > 0 ? drugs : undefined });
   }
 
   /** #540: into a device or out of it. Whoever goes in lets go and is let go of, and has no Death Save to roll. */

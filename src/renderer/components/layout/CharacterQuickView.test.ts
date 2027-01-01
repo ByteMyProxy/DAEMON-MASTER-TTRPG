@@ -105,6 +105,12 @@ afterEach(async () => {
 });
 
 describe('content', () => {
+  it('names the street drugs in the character (#611)', async () => {
+    api.get.mockImplementation(async (url: string) => (url.startsWith('/api/game/combat-status/') ? { ...(answer(url) as object), street_drugs: [{ name: '[EXAMPLE] Fizz', hours_left: 1, ends: '2045-01-01T09' }] } : answer(url)));
+    await render();
+    expect(text()).toContain('[EXAMPLE] Fizz: 1 hour left');
+  });
+
   it('shows name, role, HP, trackers, SP, money and IP of the active campaign, not of the open sheet', async () => {
     useCharacterStore.setState({ activeCharacter: { name: '[EXAMPLE] Sheet of another campaign' } as never });
     await render();

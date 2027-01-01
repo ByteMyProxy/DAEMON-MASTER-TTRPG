@@ -9,6 +9,7 @@ import { handsFree } from './closeCombat.js';
 import { MOVED_MAX } from './injuredParts.js';
 import { DISABLES_MAX, FIRE_MAX, SLEEP_MAX } from './ammoEffects.js';
 import { readDrugged, type Drugged } from './doses.js';
+import { readActiveDrugs, type ActiveDrug } from '../rules/streetDrugs.js';
 import { cleanDice, type Dice } from './hazards.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 import { readStasis, type Stasis } from './stasis.js';
@@ -74,7 +75,7 @@ export const OUTAGES_MAX = 10;
 export const openOutages = ({ outage = [] }: StoredConditions, round: number | null): Outage[] => outage.filter((o) => o.until === 0 || round === null || round <= o.until);
 
 /** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). `save_due`: the Round of a Turn that begins with a Death Save (#531). */
-export interface StoredConditions { /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; /** #600: they sleep (so many minutes, as `unconscious` counts them): damage or a touch wakes them. */ asleep?: number; /** #600 (FAQ p.10): an NPC with nothing of flesh, on the table's word. */ machine?: true; /** #602, on the table's word: they fire from a mount. */ mounted?: true; /** #601 */ outage?: Outage[]; corpse?: { of: string; current: number; max: number } }
+export interface StoredConditions { /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #611: likewise; their hours are not counted. */ street_drugs?: ActiveDrug[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; /** #600: they sleep (so many minutes, as `unconscious` counts them): damage or a touch wakes them. */ asleep?: number; /** #600 (FAQ p.10): an NPC with nothing of flesh, on the table's word. */ machine?: true; /** #602, on the table's word: they fire from a mount. */ mounted?: true; /** #601 */ outage?: Outage[]; corpse?: { of: string; current: number; max: number } }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -128,6 +129,7 @@ export function readConditions(json: unknown): StoredConditions {
   const saveDue = intIn(o, 'save_due', 1, ROUND_MAX);
   const savedIn = intIn(o, 'saved_in', 1, ROUND_MAX);
   const drugged = readDrugged(ownValue(o, 'drugged'));
+  const street = readActiveDrugs(ownValue(o, 'street_drugs'));
   const stasis = readStasis(ownValue(o, 'stasis'));
   const [noAction, noMove] = [intIn(o, 'no_action', 1, ROUND_MAX), intIn(o, 'no_move', 1, ROUND_MAX)];
   const walk = asObject(ownValue(o, 'moved'));
@@ -142,7 +144,7 @@ export function readConditions(json: unknown): StoredConditions {
     ...(hotZone === undefined ? {} : { hot_zone: hotZone }), ...(until === undefined ? {} : { breath: { until, ...(vacuum ? { vacuum } : {}) } }),
     ...(electric ? { electric: { ...electric, ...(ownValue(asObject(ownValue(o, 'electric')), 'skip') === true ? { skip: true as const } : {}) } } : {}),
     ...(m === undefined || round === undefined ? {} : { moved: { m, round } }),
-    ...(drugged.length > 0 ? { drugged } : {}), ...(stasis ? { stasis } : {}),
+    ...(drugged.length > 0 ? { drugged } : {}), ...(street.length > 0 ? { street_drugs: street } : {}), ...(stasis ? { stasis } : {}),
     ...(ownValue(o, 'prone') === true ? { prone: true as const } : {}),
     ...(ownValue(o, 'dead') === true ? { dead: true as const } : {}),
     ...(saveDue === undefined ? {} : { save_due: saveDue }), ...(savedIn === undefined ? {} : { saved_in: savedIn }),

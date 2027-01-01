@@ -39,6 +39,7 @@ import { roleAbilityName } from '../../shared/types/character.js';
 import { lifepathForGM } from '../../shared/data/lifepath.js';
 import { timedPenaltiesForGM } from '../../shared/combat/timedPenalties.js';
 import { drugEffects, readDrugged } from '../../shared/combat/doses.js';
+import { readActiveDrugs } from '../../shared/rules/streetDrugs.js';
 import { readExposure } from '../../shared/combat/exposure.js';
 import { diceText } from '../../shared/combat/hazards.js';
 import { dateOf, dateText } from '../../shared/rules/calendar.js';
@@ -125,7 +126,9 @@ function turnSummary(
       ...(c.breath ? { [c.breath.vacuum ? 'vacuum' : 'drowning']: c.breath.rounds_left > 0 ? { rounds_of_breath_left: c.breath.rounds_left } : { out_of_breath: true } } : {}),
     }));
     // #539: NPCs only; the character's stand with the character
-    const drugged = view.combatants.filter((c) => !c.defeated && drugEffects(c).length > 0).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), effects: drugEffects(c) }));
+    const drugged = view.combatants.filter((c) => !c.defeated && drugEffects({ drugged: c.drugged }).length > 0).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), effects: drugEffects({ drugged: c.drugged }) }));
+    // #611: on their own, since the GM's `dose.end` does not end them
+    const streetDrugs = view.combatants.filter((c) => !c.defeated && c.street_drugs.length > 0).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), on: c.street_drugs.map((d) => d.name) }));
     // #540: the character's stands with the character
     const stasis = view.combatants.filter((c) => c.kind === 'npc' && !c.defeated && c.stasis).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), device: c.stasis!.name, device_hp: c.stasis!.hp }));
     const grapples = view.combatants.flatMap((c) => (c.grapple?.role === 'attacker' ? [{
@@ -155,6 +158,7 @@ function turnSummary(
       ...(burning.length > 0 ? { on_fire: burning } : {}),
       ...(hazards.length > 0 ? { hazards } : {}),
       ...(drugged.length > 0 ? { drugged } : {}),
+      ...(streetDrugs.length > 0 ? { on_street_drugs: streetDrugs } : {}),
       ...(stasis.length > 0 ? { in_stasis: stasis } : {}),
       ...(prone.length > 0 ? { prone } : {}),
       ...(out.length > 0 ? { unconscious: out } : {}),
@@ -606,6 +610,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const exposed = death === null ? readExposure(character?.exposed) : null; // #538
     const stasis = death === null ? readStasis(character?.stasis) : null; // #540
     const drugs = death === null ? drugEffects({ drugged: readDrugged(character?.drugged) }) : [];
+    const street_drugs = death === null ? readActiveDrugs(character?.street_drugs) : []; // #611
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
@@ -639,6 +644,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         // #538: rebuilt the same way (undefined: no key)
         exposed: exposed ? { hp_each_day: diceText(exposed) } : undefined,
         drugged: drugs.length > 0 ? drugs : undefined, // #539
+        street_drugs: street_drugs.length > 0 ? street_drugs : undefined,
         stasis: stasis ? { device: stasis.name, device_hp: stasis.hp, ...(stasis.hours === undefined ? {} : { hours_left: stasis.hours }) } : undefined, // #540
         // #556: the drugs the character got clean of within a year (undefined: no key)
         addiction_recovery: recoveryView(character.addiction_recovery),

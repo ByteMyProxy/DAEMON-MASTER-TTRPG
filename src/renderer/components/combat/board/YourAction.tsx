@@ -398,7 +398,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const everybody = drone ? arm?.area !== undefined : wide && !grabbing;
   const pairFields = (
     <ActionPair>
-      <PairFields live={live} attacker={attacker} targets={targets} target={target} instead={more !== '' ? (more === 'moves' ? undefined : '') : everybody ? 'at everybody in the area' : undefined} setActor={setActor} setTarget={setTarget} />
+      <PairFields live={live} attacker={attacker} targets={targets} target={target} instead={more !== '' ? (more === 'moves' || more === 'drug' ? undefined : '') : everybody ? 'at everybody in the area' : undefined} setActor={setActor} setTarget={setTarget} />
     </ActionPair>
   );
   if (drone && attacker) {
@@ -499,7 +499,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     try {
       const { text, result } = await work();
       showResult(result ?? null, text, campaignId, encounter.id);
-      if (more === 'moves' || more === 'ambush' || more === 'facedown') setPicker(EMPTY_PICKER); // conditions belong to one roll
+      if (more === 'moves' || more === 'ambush' || more === 'facedown' || more === 'drug') setPicker(EMPTY_PICKER); // conditions belong to one roll
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed');
     } finally {
@@ -631,6 +631,10 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     hurtHand: usesBody || !attacker ? false : invWeapon ? invWeapon.hurt_hand === true
       : namedHurtHand(catalogWeapons, weaponName ?? (ranged && !shot.known ? rangeChoice.type : undefined), (isPlayerAttacker ? status?.effective_stats?.BODY : attacker.stats.BODY) ?? null, isPlayerAttacker ? status?.critical_injuries ?? [] : attacker.critical_injuries),
   };
+  const meleeOdds = (behind: boolean): Odds | null => (!attacker || !target ? null : extras.error ? { missing: extras.error } : attackOdds(attacker, target, { // #611
+    attackKind: 'melee', location: 'body', dodge: false, interpose: behind, unseen: isUnseen(encounter, target.id), modifiers: extras.resolved, afraid: isAfraid(encounter.fears, attacker.id, [target.id]),
+    skill: 'Melee Weapon', level: attackSkillLevel('melee', undefined, attackerSkills), mode: 'single', hurtHand: status?.hurt_hand === true,
+  }, encounter.combatants, defenses, facts));
   const areaDv = shells ? SHELL.dv : roll.dv;
   const odds: Odds | null = !attacker || (!wide && !target) || suppress ? null
     : extras.error ? { missing: extras.error }
@@ -667,7 +671,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           <MoreAction
             key={more} which={more} campaignId={campaignId} encounter={encounter} status={status} sheet={sheet} actor={attacker} target={target} weapons={inHand} weaponId={selectedKey}
             card={others.find((c) => c.key === more)} out={out} gm={gmPlays} used={actionNow(attacker.turn_action, encounter.round) !== null ? `${ATTACK_ERRORS.USED}.` : ''}
-            extras={extras} luck={luckStepper} busy={loading} run={runMore}
+            extras={extras} luck={luckStepper} busy={loading} run={runMore} meleeOdds={meleeOdds}
           />
         </div>
       ) : <div className="grid items-start gap-3 @3xl:grid-cols-2">
@@ -839,7 +843,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
         </>
       )}
       {more !== 'pick_up' && groundRows}
-      {(more === '' || more === 'moves' || more === 'ambush') && modifierField}
+      {(more === '' || more === 'moves' || more === 'ambush' || more === 'drug') && modifierField}
       {error && <p className="text-sm text-danger" role="alert">{error}</p>}
 
       {attacking && (

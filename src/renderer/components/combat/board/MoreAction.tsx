@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { apiClient } from '@/lib/api';
 import { coatable, fallenItems, jammedWeapons, reloadable, sleepers, type MoreKey } from '@/lib/moreActions';
+import type { Odds } from '@/lib/attackOdds';
 import type { OwnSheet } from '@/lib/specialMoves';
 import { stabilizeDvFor, stabilizeText, woundLabel } from '@/pages/combatHelpers';
 import { useCombatStore, type CombatActionResult } from '@/state/combatStore';
@@ -23,6 +24,7 @@ import { Chips, type ActionCard } from './Chips';
 import type { RollExtras } from './GrabAction';
 import { GrappleAction } from './GrappleAction';
 import { SpecialMoveAction } from './SpecialMoveAction';
+import { StreetDrugAction } from './StreetDrugAction';
 import { StasisAction } from './StasisAction';
 import { TraumaTeamAction } from './TraumaTeamAction';
 
@@ -45,6 +47,8 @@ export interface MoreProps {
   used: string;
   extras: RollExtras;
   luck: ReactNode;
+  /** #611: the chance of a Melee Attack of the character's at the target, without a weapon's own terms. */
+  meleeOdds: (interpose: boolean) => Odds | null;
   busy: boolean;
   /** Sends it, shows the result and reads the fight again; `spend`: the Luck in it. */
   run: (work: () => Promise<{ text: string; result?: CombatActionResult }>, spend?: number) => Promise<void>;
@@ -74,6 +78,7 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
     case 'get_up': return <GetUpAction {...props} />;
     case 'wake': return <WakeAction {...props} />;
     case 'coat': return <CoatAction {...props} />;
+    case 'drug': return <StreetDrugAction {...props} />;
     case 'fire': return <PutOutAction {...props} />;
     case 'defense': return <DefensePanel campaignId={props.campaignId} fetches={false} />;
     default: return null; // Suppressive Fire and a shell are ways to fire the weapon

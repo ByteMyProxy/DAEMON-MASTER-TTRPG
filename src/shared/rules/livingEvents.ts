@@ -7,9 +7,9 @@ import { isGameDate } from './calendar.js';
 export const MONTHLY_BILLS = ['lifestyle', 'rent'] as const;
 export const BILLS = [...MONTHLY_BILLS, 'hospital', 'trauma_team'] as const; // in the order they are paid
 export type BillKind = typeof BILLS[number];
-export const LIVING_EVENT_KINDS = ['paid', 'unpaid', 'unknown', 'evicted', 'death_save', 'hustle', 'service', 'hospital', 'sale', 'barter', 'lapsed', 'rescued'] as const;
+export const LIVING_EVENT_KINDS = ['paid', 'unpaid', 'unknown', 'evicted', 'death_save', 'hustle', 'service', 'hospital', 'sale', 'barter', 'lapsed', 'rescued', 'drug'] as const;
 
-/** `rescued`: Trauma Team took the character out of a fight (#542). `lapsed`: the Trauma Team coverage ended (#541), with `eb` because that was not there to pay. `barter`: gear for gear at a Night Market (#122). `sale`: an item went to a Fixer or through one (#621). `service`: something from the services list was paid (#623); `hospital`: a visit ended, `eb` was paid and `owed` put off. `unknown`: the catalog does not say what it costs: nothing was charged, and the month counts as settled (#252). */
+/** `drug`: a street drug wore off; `name` is the whole sentence (#611). `rescued`: Trauma Team took the character out of a fight (#542). `lapsed`: the Trauma Team coverage ended (#541), with `eb` because that was not there to pay. `barter`: gear for gear at a Night Market (#122). `sale`: an item went to a Fixer or through one (#621). `service`: something from the services list was paid (#623); `hospital`: a visit ended, `eb` was paid and `owed` put off. `unknown`: the catalog does not say what it costs: nothing was charged, and the month counts as settled (#252). */
 export interface LivingEvent {
   date: string;
   kind: typeof LIVING_EVENT_KINDS[number];
@@ -65,6 +65,7 @@ export function livingEventText(e: LivingEvent): string {
     case 'service': return `Paid for ${e.name ?? 'a service'}:${eb}.`;
     case 'sale': return `Sold ${e.name ?? 'an item'}.`;
     case 'rescued': return `Trauma Team (${e.name ?? 'coverage'}) took the character out of the fight and to a hospital.`;
+    case 'drug': return e.name ?? 'A street drug wore off.';
     case 'barter': return `Traded ${e.name ?? 'gear'}.`;
     case 'hospital': return `Left the hospital (${e.name ?? 'treatment'}). Paid:${eb}.${e.owed === undefined ? '' : ` Still owed: ${e.owed.toLocaleString('en-US')} eb, due when the next month begins.`}`;
     case 'hustle': return `Hustled for a week${e.roll === undefined ? '' : `, rolled ${e.roll}`}: ${e.name ?? ''} Earned:${eb}.`;

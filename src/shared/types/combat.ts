@@ -4,6 +4,7 @@ import type { HazardIntensity } from './gamedata.js';
 import type { DoseKind, Drugged } from '../combat/doses.js';
 import type { Exposure, ExposureDone } from '../combat/exposure.js';
 import type { Stasis, StasisKind } from '../combat/stasis.js';
+import type { ActiveDrug, AirhypoView, Dosed, DrugDose, StreetDrugView } from '../rules/streetDrugs.js';
 import type { HazardName } from '../combat/hazards.js';
 import type { HospitalView } from '../rules/services.js';
 import type { LivingEvent } from '../rules/livingEvents.js';
@@ -144,6 +145,10 @@ export interface CombatResult {
   shooter?: { injury: string; protected?: true; open?: true; suffered?: string; hp_after?: number; stabilization_lost?: true };
   /** #552: the hit carried this poison instead of the weapon's damage. Without `resist`: nothing alive was hit, or the GM settles it. */
   coated_with?: string;
+  /** #611: the dose the Airhypo gave. */
+  dosed?: Dosed;
+  /** #611: the dose went into the shield, and is used up. */
+  dose_wasted?: string;
   /** #497: the weapon is out of the attacker's hands now, or the grenade in `ammo` is used up. */
   thrown?: true;
   /** #520: the dice of an unarmed attack, by the attacker's BODY. */
@@ -291,6 +296,8 @@ export interface CombatantView {
   burning: number | null;
   /** #539 */
   drugged: Drugged[];
+  /** #611: the street drugs in them; the hours of an NPC's are not counted. */
+  street_drugs: ActiveDrug[];
   /** #540 */
   stasis: Stasis | null;
   /** #542: came with Trauma Team; `medic`: a Medtech with a Cryopump. */
@@ -750,6 +757,10 @@ export interface CombatStatus {
   exposed: Exposure | null;
   /** #539: the drugs in the character, until the table ends them. */
   drugged: Drugged[];
+  /** #611: the street drugs in the character, the doses they own and the Airhypo that gives them; null: they own none. */
+  street_drugs: StreetDrugView[];
+  drug_doses: DrugDose[];
+  airhypo: AirhypoView | null;
   /** #540: what the character is in, and the devices they own. */
   stasis: Stasis | null;
   stasis_gear: StasisGearView[];

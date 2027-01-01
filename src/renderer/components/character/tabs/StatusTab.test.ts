@@ -72,6 +72,13 @@ describe('sheet Status (#487)', () => {
     useCampaignStore.setState({ activeCampaign: null });
   });
 
+  it('says what street drug the character is on, and until when (#611)', async () => {
+    api.get.mockImplementation(async (url: string) => (url.endsWith('/items') ? { items } : url.includes('/game/character/')
+      ? { character: sheet(), street_drugs: [{ name: '[EXAMPLE] Fizz', hours_left: 4, ends: '2045-01-01T12' }] } : { balance: 100 }));
+    await render({ character: sheet(), characterId: ID, campaignId: CAMP });
+    expect(container.textContent).toContain('On [EXAMPLE] Fizz: 4 hours left, until Sun, January 1, 2045');
+  });
+
   it.each([
     [40, 'Full Health', 'No wound penalty'],
     [20, 'Lightly Wounded', 'No wound penalty'],

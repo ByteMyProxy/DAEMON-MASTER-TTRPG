@@ -76,8 +76,8 @@ export function readDrugged(raw: unknown): Drugged[] {
     return effect === '' ? [] : [{ intensity, effect }];
   });
 }
-/** The effects of the drugs in somebody, as names. */
-export const drugEffects = (c: { drugged?: readonly Drugged[] }): string[] => (c.drugged ?? []).map((d) => d.effect);
+/** The effects of the drugs in somebody and the street drugs they are on (#611), as names. */
+export const drugEffects = (c: { drugged?: readonly Drugged[]; street_drugs?: readonly { name: string }[] }): string[] => [...(c.drugged ?? []).map((d) => d.effect), ...(c.street_drugs ?? []).map((d) => d.name)];
 export const druggedText = (drugged: readonly Drugged[] | undefined): string | null => (drugged?.length ? `Drugged: ${drugEffects({ drugged }).join(', ')}` : null);
 
 /** So that the outcome after them still fits into what the GM is told (`TOLD_TEXT_MAX`). */

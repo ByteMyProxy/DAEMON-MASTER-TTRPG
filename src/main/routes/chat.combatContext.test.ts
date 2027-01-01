@@ -336,16 +336,20 @@ describe('GM [WORLD STATE].combat (#469)', () => {
     expect((await request(app).post('/api/game/encounter').send({ campaign_id: cId })).status).toBe(201);
     const npc = await request(app).post(`/api/game/encounter/${cId}/combatants`).send({ name: '[EXAMPLE] Clerk', stats: { REF: 5 }, skills: {}, hp_max: 20, armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } } });
     encounterService.setDrugs(cId, npc.body.combatant.id, [{ intensity: 'mild', effect: '[EXAMPLE] Giggles' }]);
+    encounterService.setStreetDrugs(cId, npc.body.combatant.id, [{ name: '[EXAMPLE] Zap', hours_left: 4 }]);
     const set = (character: object) => updateJson(path.join(getDataDir(), 'campaigns', cId, 'world-state.json'), (s) => ({ // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture ids
       ...s, character: { ...(s as { character?: object }).character, ...character }, doses_done: [{ text: '[EXAMPLE] resisted', at: new Date(Date.now() + 60_000).toISOString() }],
     }), {}, getDataDir());
-    await set({ drugged: [{ intensity: 'strong', effect: '[EXAMPLE] Tells secrets' }] });
+    await set({ drugged: [{ intensity: 'strong', effect: '[EXAMPLE] Tells secrets' }], street_drugs: [{ name: '[EXAMPLE] <b>Fizz', hours_left: 4, extra: 'x' }, 7] });
     const { world, prompt } = await send(cId);
+    expect((world.character as { street_drugs: unknown }).street_drugs).toEqual([{ name: '[EXAMPLE] b Fizz', hours_left: 4 }]); // #611
+    expect((world.combat as { on_street_drugs: unknown }).on_street_drugs).toEqual([{ name: '[EXAMPLE] Clerk', on: ['[EXAMPLE] Zap'] }]);
     expect([(world.character as { drugged: unknown }).drugged, (world.combat as { drugged: unknown }).drugged, world.doses]).toEqual([['[EXAMPLE] Tells secrets'], [{ name: '[EXAMPLE] Clerk', effects: ['[EXAMPLE] Giggles'] }], ['[EXAMPLE] resisted']]);
     expect(prompt).toContain('[WORLD STATE].doses');
     await set({ dead: { at: 'x', cause: 'fall' } });
     vi.restoreAllMocks();
-    expect(((await send(cId)).world.character as { drugged?: unknown }).drugged).toBeUndefined();
+    const dead = (await send(cId)).world.character as { drugged?: unknown; street_drugs?: unknown };
+    expect([dead.drugged, dead.street_drugs]).toEqual([undefined, undefined]);
   });
 
   it('an ambush: both sides by clean names, who still attacks, who died at once (#528)', async () => {
@@ -386,7 +390,7 @@ describe('GM [WORLD STATE].combat (#469)', () => {
       id: `id-${i}`, kind: 'npc', name: `[EXAMPLE] ${'N'.repeat(150)} ${i}`, npc_id: null, sort: i,
       hp: { current: 10, max: 10 }, armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } },
       stats: { REF: 5 }, skills: {}, critical_injuries: [], death_save_penalty: 0, defeated: false, can_dodge: false,
-      initiative: 10, initiative_roll: null,
+      initiative: 10, initiative_roll: null, street_drugs: [],
     } as CombatantView));
     const fake: EncounterView = {
       id: 'enc', campaign_id: cId, combatants, round: 2, active_combatant_id: 'id-0', turn_version: 5,

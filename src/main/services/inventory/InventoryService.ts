@@ -67,7 +67,8 @@ import {
 import { ACTION_STAT_ERRORS } from '../../../shared/combat/rules.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import type { HlDice } from '../../../shared/rules/humanity.js';
-import { readAddictions } from '../../../shared/data/sheetNotes.js';
+import { readAddictions, SHEET_LIMITS } from '../../../shared/data/sheetNotes.js';
+import { DRUG_ERRORS, drugName, isAirhypo, readStreetDrug, withAddiction, type AirhypoView, type DrugDose, type DrugOver, type StreetDrug } from '../../../shared/rules/streetDrugs.js';
 import { resolveSkillRoll } from '../rolls/modifierPipeline.js';
 import {
   ablationTargets, allowedArmorSlots, clampCurrentSp, cyberwareArmorSp, resolveArmorSlot, wornArmorCovers, wornArmorSp,
@@ -2120,6 +2121,81 @@ export class InventoryService {
     if (characterId === null) return false;
     const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ? AND campaign_id IS NOT NULL').get(characterId) as { data: string } | undefined;
     return isGmControlled(row?.data);
+  }
+
+  // ── Street drugs (#611, Core PDF p.353, p.358) ──────────────────────────────
+
+  /** A gear row as the dose it is, by its live catalog text; null: no drug the app can give. */
+  private doseOf(row: InventoryItem): (StreetDrug & { name: string }) | null {
+    const drug = row.item_category === 'gear' ? readStreetDrug(this.gameDataService.gearText(row.item_key)) : null;
+    const name = drug ? drugName(this.gameDataService.getItemByKey(row.item_key)?.item.name) : '';
+    return drug && name !== '' ? { ...drug, name } : null;
+  }
+
+  private isAirhypoRow(row: InventoryItem): boolean {
+    return row.item_category === 'gear' && isAirhypo(this.gameDataService.gearText(row.item_key));
+  }
+
+  /** The doses at hand. */
+  drugDoses(characterId: string): DrugDose[] {
+    return this.getInventory(characterId).flatMap((row): DrugDose[] => {
+      const dose = this.doseOf(row);
+      return dose && !outOfHand(row.item_data).dropped ? [{ inventory_id: row.id, quantity: row.quantity, ...dose }] : [];
+    }).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 50);
+  }
+
+  /** The Airhypo the character gives a dose with: one that works, or the first one with the reason why it does not; null: they own none. */
+  airhypoOf(characterId: string, injuries: WeaponHold['injuries']): AirhypoView | null {
+    const all = this.getInventory(characterId).filter((row) => this.isAirhypoRow(row));
+    const works = all.find((row) => !isShorted(row) && !outOfHand(row.item_data).dropped);
+    if (!works) return all.length > 0 ? { inventory_id: all[0].id, problem: DRUG_ERRORS.AIRHYPO_OUT } : null;
+    return { inventory_id: works.id, ...(this.freeHands(characterId, injuries) < 1 ? { problem: CLOSE_ERRORS.HANDS } : {}) };
+  }
+
+  /** The row of an attack when it is an Airhypo: it works and a hand is free for it, else a 409. Null: another item. */
+  airhypoRow(characterId: string, inventoryId: string, injuries: WeaponHold['injuries']): InventoryItem | null {
+    const row = this.getInventory(characterId).find((r) => r.id === inventoryId);
+    if (!row || !this.isAirhypoRow(row)) return null;
+    this.assertNotTaken(characterId, row.item_data);
+    if (isShorted(row) || outOfHand(row.item_data).dropped) throw new ConflictError(DRUG_ERRORS.AIRHYPO_OUT);
+    if (this.freeHands(characterId, injuries) < 1) throw new ConflictError(CLOSE_ERRORS.HANDS);
+    return row;
+  }
+
+  /** One of the character's doses; a foreign or unknown row is a 404, what the app cannot give a 409. */
+  drugDose(characterId: string, itemId: string): StreetDrug & { name: string } {
+    const row = this.ownRow(characterId, itemId);
+    const dose = this.doseOf(row);
+    if (!dose) throw new ConflictError(DRUG_ERRORS.UNREADABLE);
+    this.assertNotTaken(characterId, row.item_data);
+    if (outOfHand(row.item_data).dropped) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
+    return dose;
+  }
+
+  /** A drug of the catalog by its name, for a dose that is not the character's own. */
+  catalogDrug(name: string): (StreetDrug & { name: string }) | null {
+    for (const item of this.gameDataService.getAll().gear as { name: string; description?: unknown }[]) {
+      if (dedupNameKey(item.name) !== dedupNameKey(name)) continue;
+      const [drug, shown] = [readStreetDrug(ownValue(item, 'description')), drugName(item.name)];
+      if (drug && shown !== '') return { ...drug, name: shown };
+    }
+    return null;
+  }
+
+  /** One dose is used up. Inside the caller's transaction. */
+  useDose(characterId: string, itemId: string): void {
+    const db = this.db.getDatabase();
+    const left = db.prepare('UPDATE character_inventory SET quantity = quantity - 1 WHERE id = ? AND character_id = ? AND quantity > 1').run(itemId, characterId).changes;
+    if (left === 1) return;
+    if (db.prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(itemId, characterId).changes !== 1) throw new NotFoundError('Inventory item');
+  }
+
+  /** A Secondary Effect that was not resisted: an addiction on the sheet until therapy (#556). Inside the caller's transaction. */
+  addAddiction(characterId: string, drug: string): NonNullable<DrugOver['addicted']> {
+    const { data } = this.readCharacterRecord(characterId);
+    const { addicted, list } = withAddiction(readAddictions(data), drug, SHEET_LIMITS.addictions);
+    if (addicted === 'new') this.writeCharacterRecord(characterId, { ...data, addictions: list });
+    return addicted;
   }
 
   /** Hours pass on the year after an addiction therapy (#556); true when the list changed. */

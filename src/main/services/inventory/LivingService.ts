@@ -6,11 +6,12 @@ import {
   type HomeAct, type Living, type Resident,
 } from '../../../shared/rules/living.js';
 import { CLOCK_ERRORS, dateOf, daysBegun, monthOf, nextMonth, readGameTime } from '../../../shared/rules/calendar.js';
-import { BILL_TEXT, LIVING_EVENTS_MAX, type BillKind, type LivingEvent } from '../../../shared/rules/livingEvents.js';
+import { BILL_TEXT, EVENT_NAME_MAX, LIVING_EVENTS_MAX, type BillKind, type LivingEvent } from '../../../shared/rules/livingEvents.js';
 import { BILL_ERRORS, dueBills, firstStop, payLate, settleDays, undated, type Bill, type DeathSaveRoll } from '../../../shared/rules/settlement.js';
 import { TIER_TEXT, changeCoverage, type TraumaTier } from '../../../shared/rules/traumaTeam.js';
 import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { capCodePoints } from '../../../shared/utils/displayText.js';
 
 /** The character's home and Lifestyle (#616): the only writer of `characters.data.living` after creation. */
 export class LivingService {
@@ -117,6 +118,11 @@ export class LivingService {
   /** #542: out of a fight with Trauma Team. Inside the caller's transaction. */
   rescued(characterId: string, date: string, tier: string): LivingEvent {
     return this.note(characterId, { date, kind: 'rescued', name: tier });
+  }
+
+  /** #611: a street drug wore off. Inside the caller's transaction. */
+  woreOff(characterId: string, date: string, text: string): LivingEvent {
+    return this.note(characterId, { date, kind: 'drug', name: capCodePoints(text, EVENT_NAME_MAX) });
   }
 
   /** #122: gear for gear. Inside the caller's transaction. */

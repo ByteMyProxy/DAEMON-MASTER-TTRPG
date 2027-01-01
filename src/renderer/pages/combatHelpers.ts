@@ -2,6 +2,7 @@
  * Pure CombatPage helpers (no React), so the page logic is testable without a component harness.
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
+import { dosedText } from '@shared/rules/streetDrugs';
 import { exposedText } from '@shared/combat/exposure';
 import type { ShotLimits } from '@shared/combat/exoticRules';
 import type { DeathSaveResult } from '@shared/types/combat';
@@ -599,7 +600,9 @@ export function targetDodges(target: CombatantView, all: readonly CombatantView[
 }
 
 /** #582: the check against what a hit carries, or null. #552: poison on a cyberweapon says so also without a check. */
-export function resistText({ resist, coated_with, no_effect, attack, target_kind }: Pick<CombatResult, 'resist' | 'coated_with' | 'no_effect' | 'target_kind'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
+export function resistText({ resist, coated_with, no_effect, attack, target_kind, dosed, dose_wasted }: Pick<CombatResult, 'resist' | 'coated_with' | 'no_effect' | 'target_kind' | 'dosed' | 'dose_wasted'> & Partial<Pick<CombatResult, 'attack'>>): string | null {
+  if (dosed) return dosedText(dosed).replace(/\.$/, ''); // #611
+  if (dose_wasted !== undefined) return `${dose_wasted} is used up and does nothing`;
   if (no_effect) return 'It does nothing to a Defense'; // #601
   if (!resist) return coated_with !== undefined && attack?.hit ? `${coated_with} instead of weapon damage: it does nothing to a machine, else the GM settles it` : null;
   const { dv, skill, dice, injuries, eyes, flash, immune, machine, sleep, disables, injury, out_already, total, passed, damage } = resist;

@@ -13,7 +13,7 @@ import { OTHER_ACTION, actionNow, attackRof, type Rof } from '../../../shared/co
 import { AMBUSH_ERRORS, isSilent, notices, notYet } from '../../../shared/combat/ambush.js';
 import { RANGE_ERRORS, bandAt, rangeNamesOf, rangeRowByLabel, rangeRowFor, throwRow } from '../../../shared/combat/rangeTable.js';
 import { actionTaken } from '../../../shared/netrunning/rules.js';
-import { THERAPY_HOURS, therapyForGM, type TherapyOrder } from '../../../shared/rules/therapy.js';
+import { readRecovery, THERAPY_HOURS, therapyForGM, type TherapyOrder } from '../../../shared/rules/therapy.js';
 import { SCULPT_FAILED_HOURS, SCULPT_HOURS, sculptForGM, type SculptOrder } from '../../../shared/rules/bodysculpt.js';
 import { CONTROL_ERRORS } from '../../../shared/rules/cyberpsychosis.js';
 import { readHumanityLossFence, TRAUMA_ERRORS, traumaForGM, traumaRow, traumaTaken } from '../../../shared/rules/trauma.js';
@@ -85,6 +85,8 @@ import { defensePool } from '../../../shared/netrunning/defenses.js';
 import { breathUntil, diceText, fireDamage, hazardDice, HAZARD_ERRORS, readDice, vacuumKills, VACUUM_STATS, withoutVacuum, withVacuum, type HazardName, type HazardRequest } from '../../../shared/combat/hazards.js';
 import { FALL_ERRORS, FALL_SKILL, fallText, fallTimes, type FallRequest } from '../../../shared/combat/falling.js';
 import { DOSE_ERRORS, doseRule, doseText, readDrugged, RESIST_SKILL, type DoseRequest, type Drugged, type DrugEndRequest } from '../../../shared/combat/doses.js';
+import { afterHours, dosedText, DRUG_ERRORS, drugOverText, readActiveDrugs, withAddiction, withDose, type ActiveDrug, type Dosed, type DrugOver, type DrugRequest, type StreetDrug, type StreetDrugView } from '../../../shared/rules/streetDrugs.js';
+import { readAddictions, SHEET_LIMITS } from '../../../shared/data/sheetNotes.js';
 import { tell, toldForGM } from '../../../shared/utils/toldOnce.js';
 import { capCodePoints } from '../../../shared/utils/displayText.js';
 import { EXPOSURE_ERRORS, exposureDice, readExposure, weatherOf, type ExposureDone, type Weather } from '../../../shared/combat/exposure.js';
@@ -222,6 +224,8 @@ export interface AttackRequest {
   weaponInventoryId?: string;
   /** #522: which owned arrow a bow shoots; needed when the character has several kinds. */
   arrowId?: string;
+  /** #611: the dose the character forces on the target; `weaponInventoryId` is then their Airhypo. */
+  drugId?: string;
   /** Request terms already validated and resolved by the route (#468); attacker pool only. */
   modifiers?: RollModifier[];
   /** #494: points of Luck the player spends on this attack. */
@@ -241,7 +245,7 @@ export interface AttackRequest {
 }
 
 /** What is asked of the weapon of an attack. */
-type WeaponRequest = Pick<AttackRequest, 'weaponInventoryId' | 'weaponDamage' | 'weaponSkill' | 'arrowId' | 'attackKind' | 'location' | 'fireMode'>;
+type WeaponRequest = Pick<AttackRequest, 'weaponInventoryId' | 'weaponDamage' | 'weaponSkill' | 'arrowId' | 'attackKind' | 'location' | 'fireMode' | 'drugId'>;
 
 /** #271: one attack at everybody in an area. The caller says who that is, since the app has no map. */
 export interface AreaAttackRequest extends Pick<AttackRequest, 'encounterId' | 'attackerId' | 'weaponInventoryId' | 'weaponName' | 'modifiers' | 'luck' | 'secondLuck'
@@ -1032,6 +1036,8 @@ export class CombatService {
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
   private checkedWeaponRow(characterId: string, hold: WeaponHold, req: WeaponRequest): CheckedWeapon {
+    const airhypo = this.airhypoAttack(characterId, hold, req);
+    if (airhypo) return airhypo;
     const { row, facts, jammed, coat, round, rangeNames, builtIn, hurtHand, charges, gear } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold, req.arrowId);
     if (builtIn && req.attackKind === 'thrown') throw new ValidationError(WEAPON_ERRORS.NOT_THROWN);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
@@ -1045,6 +1051,17 @@ export class CombatService {
     if (req.attackKind === 'thrown' && (round !== null) !== (req.fireMode === 'blast')) throw new ValidationError(round ? FIRE_ERRORS.BLAST_ONLY : FIRE_ERRORS.NO_BLAST); // #524
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
     return { row, weapon, coat, rangeNames, bonuses: gear?.attack_bonuses ?? [], ...(powered ? { powered } : {}), ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
+  }
+
+  /** #611 (Core PDF p.353): an Airhypo forces a dose on somebody with a Melee Attack of its own, without damage. Null: another weapon. */
+  private airhypoAttack(characterId: string, hold: WeaponHold, req: WeaponRequest): CheckedWeapon | null {
+    const row = this.inventoryService.airhypoRow(characterId, req.weaponInventoryId as string, hold.injuries);
+    if (!row && req.drugId === undefined) return null;
+    if (!row || req.attackKind !== 'melee' || isAimed(req.location) || req.fireMode !== undefined || req.weaponDamage !== undefined || req.arrowId !== undefined) throw new ValidationError(DRUG_ERRORS.AIRHYPO_ONLY);
+    if (req.drugId === undefined) throw new ValidationError(DRUG_ERRORS.NO_DOSE);
+    this.inventoryService.drugDose(characterId, req.drugId);
+    const weapon: AttackWeapon = { damage: '', skill: 'Melee Weapon', rof: 1, own: { noDamage: true }, hurtHand: grabHurtHand(this.inventoryService.arms(characterId, hold.injuries), hold.injuries) } as AttackWeapon;
+    return { row, weapon, coat: null, rangeNames: [], bonuses: [] };
   }
 
   /** What the character's hands, arms and plugs are like for a weapon. A run and a Linear Frame take their sets of Interface Plugs (#605, #610). */
@@ -1753,6 +1770,111 @@ export class CombatService {
     this.setDrugs(campaignId, state, target, before.filter((d) => !ended.includes(d)));
     return { combatant_id: row?.id ?? null, name: target.name, ended };
   }
+
+  // ── Street drugs (#611, Core PDF p.353, p.358) ──────────────────────────────
+
+  private streetDrugsOf(state: WorldState, target: CombatantView): ActiveDrug[] {
+    return target.kind === 'player' ? readActiveDrugs(state.character?.street_drugs) : target.street_drugs ?? [];
+  }
+
+  private setStreetDrugs(campaignId: string, state: WorldState, target: CombatantView, drugs: ActiveDrug[]): void {
+    if (target.kind !== 'player') this.encounters.setStreetDrugs(campaignId, target.id, drugs);
+    else if (drugs.length > 0) state.character!.street_drugs = drugs;
+    else delete state.character!.street_drugs;
+  }
+
+  /** The list with one more dose, or a 409: a machine, somebody in stasis, somebody down, too many. Changes nothing. */
+  private checkDrug(state: WorldState, target: CombatantView, { name, hours }: StreetDrug & { name: string }): ActiveDrug[] {
+    if (target.kind === 'player') this.assertAlive(state);
+    else if (target.defense_spot !== null) throw new ConflictError(DRUG_ERRORS.DEFENSE);
+    if (target.machine) throw new ConflictError(DRUG_ERRORS.MACHINE);
+    if (target.defeated) throw new ConflictError(HAZARD_ERRORS.DOWN);
+    if (target.kind === 'player' ? readStasis(state.character?.stasis) : target.stasis) throw new ConflictError(STASIS_ERRORS.INSIDE);
+    const list = withDose(this.streetDrugsOf(state, target), name, hours);
+    if (typeof list === 'string') throw new ConflictError(list);
+    return list;
+  }
+
+  /** The one way a dose gets into somebody, asked for or not; the GM hears of it once. What the drug does to them: #612. */
+  private giveDrug(campaignId: string, state: WorldState, target: CombatantView, drug: StreetDrug & { name: string }): Dosed {
+    const list = this.checkDrug(state, target, drug);
+    this.setStreetDrugs(campaignId, state, target, list);
+    const left = list.find((d) => dedupNameKey(d.name) === dedupNameKey(drug.name))!.hours_left;
+    const dosed: Dosed = { name: target.name, drug: drug.name, ...(target.kind === 'player' ? { hours_left: left } : {}) };
+    state.doses_done = tell(state.doses_done, dosedText(dosed));
+    return dosed;
+  }
+
+  /**
+   * #611: a dose somebody wants: out of the character's own things with their Airhypo, for themself or a combatant (their Action in a fight); or a
+   * drug somebody else gave the character, on the table's word, which costs nothing. Every refusal comes before the Action and the dose.
+   */
+  async streetDrug(campaignId: string, req: DrugRequest): Promise<Dosed> {
+    return this.inCareWrite(campaignId, (state) => {
+      const own = 'item' in req;
+      const { row, target } = this.victim(campaignId, state, own && req.patient !== undefined ? { id: req.patient } : undefined);
+      if (!own) {
+        const drug = this.inventoryService.catalogDrug(req.name);
+        if (!drug) throw new ConflictError(DRUG_ERRORS.UNKNOWN);
+        if (row) this.encounters.wakeSleeper(campaignId, row.id);
+        return this.giveDrug(campaignId, state, target, drug);
+      }
+      const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+      if (characterId === null) throw new NotFoundError('Inventory item');
+      this.assertPlayerControls(characterId, state);
+      const dose = this.inventoryService.drugDose(characterId, req.item);
+      const airhypo = this.inventoryService.airhypoOf(characterId, this.getInjuries(state));
+      if (!airhypo) throw new ConflictError(DRUG_ERRORS.NO_AIRHYPO);
+      if (airhypo.problem) throw new ConflictError(airhypo.problem);
+      this.checkDrug(state, target, dose);
+      const me = this.playerRow(campaignId);
+      if (me) this.encounters.takeAidAction(campaignId, me.id);
+      if (row) this.encounters.wakeSleeper(campaignId, row.id); // #600: a touch
+      this.inventoryService.useDose(characterId, req.item);
+      return this.giveDrug(campaignId, state, target, dose);
+    });
+  }
+
+  /** #611: a street drug is out of somebody, on the table's word: no roll. */
+  async endStreetDrug(campaignId: string, { name, combatant }: { name: string; combatant?: string }): Promise<{ name: string; drug: string }> {
+    return this.inCareWrite(campaignId, (state) => {
+      const { target } = this.victim(campaignId, state, combatant === undefined ? undefined : { id: combatant });
+      const before = this.streetDrugsOf(state, target);
+      const ended = before.find((d) => dedupNameKey(d.name) === dedupNameKey(name));
+      if (!ended) throw new ConflictError(DRUG_ERRORS.NOT_ON);
+      this.setStreetDrugs(campaignId, state, target, before.filter((d) => d !== ended));
+      return { name: target.name, drug: ended.name };
+    });
+  }
+
+  /** The street drugs in the character, with the game time at which each ends. */
+  streetDrugs(campaignId: string, character: { street_drugs?: unknown } | null | undefined): StreetDrugView[] {
+    const now = this.campaignManager.gameTime(campaignId);
+    return readActiveDrugs(character?.street_drugs).map((d) => ({ ...d, ends: addHours(now, d.hours_left) }));
+  }
+
+  /**
+   * #611: the Primary Effects that end in these hours, in that order, each taken off before the character resists its Secondary Effect. Less than a
+   * year after therapy nobody resists (Core PDF p.230). Answers what came of each; the addictions are the caller's to write down.
+   */
+  private drugsWearOff(campaignId: string, state: WorldState, hours: number): (DrugOver & { hours: number })[] {
+    const character = state.character;
+    if (!character || character.street_drugs === undefined || deathOf(character) !== null) return [];
+    const { over, left } = afterHours(readActiveDrugs(character.street_drugs), hours);
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const clean = readRecovery((characterId ? this.characterData(characterId) : character)?.addiction_recovery);
+    const { target } = this.victim(campaignId, state, undefined);
+    const done = over.map((d, i): DrugOver & { hours: number } => {
+      this.setStreetDrugs(campaignId, state, target, [...over.slice(i + 1), ...left]);
+      if (clean.some((r) => dedupNameKey(r.name) === dedupNameKey(d.name) && r.hours_left >= d.hours_left)) return { drug: d.name, check: null, clean: true, hours: d.hours_left };
+      const dv = this.inventoryService.catalogDrug(d.name)?.dv;
+      const roll = dv === undefined ? null : this.ownCheck(campaignId, state, target, { dv, skill: RESIST_SKILL });
+      return { drug: d.name, ...(dv === undefined ? {} : { dv }), check: roll && { total: roll.total, passed: roll.passed }, hours: d.hours_left };
+    });
+    if (over.length === 0) this.setStreetDrugs(campaignId, state, target, left);
+    return done;
+  }
+  private static failedDrug = (d: DrugOver): boolean => d.clean === true || d.check?.passed === false;
 
   /** The character's drugs outlast a fight, an NPC's go with their row. */
   private drugsOf(state: WorldState, target: CombatantView): Drugged[] {
@@ -2740,6 +2862,7 @@ export class CombatService {
     if (unarmed && req.weaponDamage !== undefined) throw new ValidationError(CLOSE_ERRORS.DICE);
     if ((req.weaponInventoryId !== undefined || req.weaponName !== undefined) && !armed) throw new ValidationError(WEAPON_ERRORS.UNARMED);
     if (req.weaponInventoryId !== undefined && req.weaponName !== undefined) throw new ValidationError(WEAPON_ERRORS.NAME_AND_ROW);
+    if (req.drugId !== undefined && req.weaponInventoryId === undefined) throw new ValidationError(DRUG_ERRORS.AIRHYPO_ONLY);
 
     const { encounterId, attackerId, targetId, attackKind, location } = req;
     const burst = req.fireMode === 'autofire'; // #271
@@ -2917,6 +3040,8 @@ export class CombatService {
         const effect: AmmoEffect = coat !== null ? { noDamage: true } : weaponEffect(weaponRow?.ammo ?? {}, own, (weaponRow?.weapon ?? weapon0)?.keyed, req.filled); // #598, #603
         const second = this.secondRoll(campaignId, burst || isAimed(location) ? undefined : effect.second, req.secondLuck);
         this.checkLimits(campaignId, state0, attacker, weaponRow?.weapon ?? weapon0, req);
+        const dose = req.drugId !== undefined && weaponRow ? this.inventoryService.drugDose(weaponRow.characterId, req.drugId) : null; // #611
+        if (dose) this.checkDrug(state0, target, dose);
         takeAttack(weaponRow?.weapon ?? weapon0);
         const r = roll(side, npcDefender(target), unseen, spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack', req.secondLuck), second);
         const thrown = attackKind === 'thrown';
@@ -2950,13 +3075,18 @@ export class CombatService {
         }
         if (!r.attack.hit) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
 
+        if (dose && weaponRow) { // #611: used up by a hit, whatever it lands in
+          this.inventoryService.useDose(weaponRow.characterId, req.drugId!);
+          if (req.interpose) common.dose_wasted = dose.name; // a person held in the way stops no Melee Attack
+          else common.dosed = this.giveDrug(campaignId, state0, target, dose);
+        }
         let hit: HitInput | null;
         if (req.interpose || target.stasis) { // #525, #540: neither the poison nor what the round does gets past the shield
           const dice = { rolls: effect.noDamage ? [] : rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times, attackKind };
           return { result: { ...common, ...this.hitInTheWay(campaignId, state0, target, dice, effect, rng), hp_after: hpBefore, death_save_required: false } };
         }
         this.touched(campaignId, targetId, attackKind); // before what is on the blade, which may put them to sleep again
-        if (own?.noDamage && !own.check && effect.lowersSp === undefined) common.gm_effect = true;
+        if (own?.noDamage && !own.check && effect.lowersSp === undefined && !dose) common.gm_effect = true;
         if (effect.noDamage) {
           // #552, #553 (Core PDF p.345, p.355, FAQ): the poison instead of the weapon's damage, and only for what is alive
           if (coat !== null) common.coated_with = coat;
@@ -2989,8 +3119,8 @@ export class CombatService {
         req.commit?.(done);
         return done;
       })();
-      if (!req.interpose && !shooter) return unit();
-      // #526: the person in the way may be the player, and so may the shooter (#601), whose HP are in the world-state
+      if (!req.interpose && !shooter && req.drugId === undefined) return unit();
+      // #611: what a dose did is told through the world-state. #526: the person in the way may be the player, and so may the shooter (#601), whose HP are in the world-state
       let inWay: CombatResult | undefined;
       await updateJson<WorldState>(wsPath, (state) => this.db.getDatabase().transaction(() => {
         state0 = state;
@@ -3966,8 +4096,19 @@ export class CombatService {
     comeDue(state, dateOf(time)); // #849
     if (state.night_market) state.night_market = marketAfterHours(state.night_market, hours); // #121
     if (endsWithTime(readStreetEncounter(state.street_encounter), hours)) delete state.street_encounter; // #638: whoever was in the street has gone
-    const next = this.validateAndWrite(state);
+    const wornOff = this.drugsWearOff(campaignId, state, hours); // #611
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) { // nobody but the world-state keeps their addictions
+      for (const drug of wornOff) {
+        if (CombatService.failedDrug(drug)) {
+          const { addicted, list } = withAddiction(readAddictions(state.character!), drug.drug, SHEET_LIMITS.addictions);
+          Object.assign(drug, { addicted });
+          state.character!.addictions = list;
+        }
+        state.doses_done = tell(state.doses_done, drugOverText(drug));
+      }
+    }
+    const next = this.validateAndWrite(state);
     return this.db.getDatabase().transaction(() => {
       this.campaignManager.setGameTime(campaignId, time);
       const date = dateOf(time);
@@ -3982,11 +4123,18 @@ export class CombatService {
       const recovering = this.inventoryService.passRecovery(characterId, hours); // #556
       // Whoever is dead owes nothing and does not starve, whatever they died of
       const living = deathOf(next.character) !== null ? { changed: false, events: [] } : this.livingService.passDays(characterId, before, time, inside ? undefined : (rolls) => this.rollHungerSave(campaignId, next, rolls)); // #618
+      // #611: whoever starved meanwhile resists nothing any more
+      const starved = wornOff.length > 0 && readLiving(this.characterData(characterId)?.living)?.hunger?.failed === true;
+      const drugs = (starved ? [] : wornOff).map((drug) => {
+        if (CombatService.failedDrug(drug)) drug.addicted = this.inventoryService.addAddiction(characterId, drug.drug);
+        return this.livingService.woreOff(characterId, dateOf(addHours(before, drug.hours)), drugOverText(drug));
+      });
       // A repaired implant can move the maximum HP and the Death Save (#487)
       const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
       const data = parseJsonObject(row?.data);
-      if ((repairs.length > 0 || recovering || living.changed) && data && next.character) mirrorVitals(data, next.character);
-      return { next, reverted, date, living: living.events, deck_jobs, repairs, ...weathered };
+      if ((repairs.length > 0 || recovering || living.changed || drugs.length > 0) && data && next.character) mirrorVitals(data, next.character);
+      const events = drugs.length === 0 ? living.events : [...living.events, ...drugs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      return { next, reverted, date, living: events, deck_jobs, repairs, ...weathered };
     })();
   }
 
@@ -4758,6 +4906,7 @@ export class CombatService {
         skills,
         critical_injuries: status.critical_injuries,
         drugged: status.drugged, // #539
+        street_drugs: status.street_drugs, // #611
         death_save_penalty: status.death_save_penalty,
         armor_penalty: status.armor_penalty,
         weapons: null,
@@ -4895,6 +5044,9 @@ export class CombatService {
       frame: this.framesOf(campaignId, state)[0] ?? null,
       exposed: readExposure(state.character?.exposed), // #538
       drugged: readDrugged(state.character?.drugged), // #539
+      street_drugs: this.streetDrugs(campaignId, state.character), // #611
+      drug_doses: inventoryCharacterId ? this.inventoryService.drugDoses(inventoryCharacterId) : [],
+      airhypo: inventoryCharacterId ? this.inventoryService.airhypoOf(inventoryCharacterId, this.getInjuries(state)) : null,
       stasis: readStasis(state.character?.stasis), // #540
       stasis_gear: inventoryCharacterId ? this.stasisGear(inventoryCharacterId, this.occupied(campaignId, state)) : [],
       on_fire: deathOf(state.character) === null && (isBurning(state.netrun_state, inventoryCharacterId ?? null) || typeof this.playerRow(campaignId)?.burning === 'number'), // #773

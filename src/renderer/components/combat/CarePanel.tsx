@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { withoutTemplates } from '@/components/catalog/catalogAvailability';
 import { AttackKindSelect, DamageTargetSelect } from '@/components/combat/DamagePickers';
+import { StreetDrugs } from '@/components/combat/StreetDrugs';
 import { DoseForm } from '@/components/combat/Doses';
 import { ExposureSwitch, FallForm } from '@/components/combat/Falling';
 import { HospitalNight } from '@/components/combat/HospitalNight';
@@ -490,6 +491,7 @@ export function CarePanel({ campaignId, characterName, status, setLastResult: sh
                 <>
                   <FallForm campaignId={campaignId} name="your character" />
                   <DoseForm campaignId={campaignId} name="your character" drugged={status?.drugged} />
+                  <StreetDrugs campaignId={campaignId} name="your character" drugs={status?.street_drugs} own={status} given />
                 </>
               )}
               <ExposureSwitch campaignId={campaignId} exposed={status?.exposed} />

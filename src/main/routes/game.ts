@@ -27,6 +27,7 @@ import { isSide } from '../../shared/data/cyberwareMounts.js';
 import { SHORTED_ERRORS } from '../../shared/data/cyberwareCondition.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
 import { DOSE_ERRORS, readDoseRequest, readDrugEnd } from '../../shared/combat/doses.js';
+import { DRUG_ERRORS, readDrugOver, readDrugRequest } from '../../shared/rules/streetDrugs.js';
 import { EXPOSURE_ERRORS } from '../../shared/combat/exposure.js';
 import { FALL_ERRORS, readFallRequest } from '../../shared/combat/falling.js';
 import { HAZARD_ERRORS, readHazardRequest } from '../../shared/combat/hazards.js';
@@ -361,7 +362,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const svc = (req as ServiceRequest).services;
     const {
       campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge,
-      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item, ammo_inventory_id, fire_mode, interpose, filled,
+      weapon_inventory_id, distance, weapon_type, weapon_name, in_reach, cyberarm, held_item, ammo_inventory_id, fire_mode, interpose, filled, drug_inventory_id,
     } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
@@ -375,6 +376,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       ? undefined
       : validateUuidField(weapon_inventory_id, 'weapon_inventory_id');
     const arrowId = ammo_inventory_id === undefined ? undefined : validateUuidField(ammo_inventory_id, 'ammo_inventory_id'); // #522
+    const drugId = drug_inventory_id === undefined ? undefined : validateUuidField(drug_inventory_id, 'drug_inventory_id'); // #611
     if (dv !== undefined) throw new ValidationError(RANGE_ERRORS.DV_FROM_TABLE); // #519
     const weaponName = optionalName(weapon_name, WEAPON_ERRORS.NAME);
     const area = location === undefined ? 'body' : validateOneOf(location, ATTACK_AREAS, AIM_ERRORS.AREA);
@@ -403,7 +405,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 
     const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, weaponName, weaponType, distance: validDistance,
-      location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, interpose: validateOptionalBoolean(interpose, 'interpose'), modifiers, weaponInventoryId, arrowId, luck, secondLuck, cyberarm: npcCyberarm, filled: validateOptionalBoolean(filled, 'filled'), // #603
+      location: area, heldItem: held_item as string | undefined, attackKind: validKind, fireMode, dodge: validDodge, interpose: validateOptionalBoolean(interpose, 'interpose'), modifiers, weaponInventoryId, arrowId, drugId, luck, secondLuck, cyberarm: npcCyberarm, filled: validateOptionalBoolean(filled, 'filled'), // #603
     });
     const result = await rowAction(svc, validCampaignId, attackerId, attack, false, true);
     await afterSilentKill(svc, validCampaignId, result);
@@ -793,6 +795,30 @@ router.post('/dose/end', async (req: Request, res: Response, next: NextFunction)
     const svc = (req as ServiceRequest).services;
     const result = await svc.netrunningService.endDrug(campaignId, request);
     res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+
+// #611: a street drug somebody wants (the character's own dose, their Action in a fight), or one the table says the character was given. Forced on somebody: `/attack`.
+router.post('/street-drug', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readDrugRequest(req.body, isValidUUID);
+    if (!request) throw new ValidationError(DRUG_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const act = () => svc.combatService.streetDrug(campaignId, request);
+    if ('item' in request) await checkByPlayer(svc, campaignId);
+    const dosed = await ('item' in request ? svc.netrunningService.meatAction(campaignId, act) : act());
+    res.json({ dosed, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+router.post('/street-drug/end', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readDrugOver(req.body, isValidUUID);
+    if (!request) throw new ValidationError(DRUG_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const ended = await svc.combatService.endStreetDrug(campaignId, request);
+    res.json({ ended, encounter: await svc.combatService.getEncounterView(campaignId) });
   } catch (error) { next(error); }
 });
 
@@ -1511,6 +1537,7 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
       source_character_id: data.source_character_id,
       campaign_character_id: data.campaign_character_id,
       game_date: dateOf(svc.campaignManager.gameTime(campaignId)), // #618
+      street_drugs: svc.combatService.streetDrugs(campaignId, data.character), // #611
       skill_bonuses: svc.combatService.skillBonuses(campaignId), // #549: what the cyberware adds to Skills
       attack_bonuses: svc.combatService.attackGear(campaignId).bonuses, // #551: what cyberoptics add to attacks
       skill_chips: svc.combatService.chipGear(campaignId).chips, // #550: the Skills on working Skill Chips

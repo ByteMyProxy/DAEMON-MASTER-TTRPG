@@ -17,6 +17,8 @@ const cw = (name: string, more: object = {}) => ({ name, type: 'neuralware', hum
 const skill = (name: string, stat: string, more: object = {}) => ({ name, stat, category: 'technique', description: 'A synthetic skill.', ...more });
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
+    gear: [...SYNTHETIC_CORE.gear, { name: 'Puffer', category: 'Tools', cost: 50, availability: 'premium', description: '[EXAMPLE] Gives a single dose of a desired drug to a willing target, or as a Melee Weapon Attack to an unwilling target.' },
+      { name: 'Fizz', category: 'Street Drugs', cost: 20, availability: 'everyday', description: 'Primary Effect: Lasts 4 Hours. [EXAMPLE]. Secondary Effect (DV13): [EXAMPLE]' }],
     armor: [...SYNTHETIC_CORE.armor, { ...SYN_BODY_ARMOR, name: '[EXAMPLE] Heavy Coat', penalty: -2 }],
     weapons: [...SYNTHETIC_CORE.weapons, { ...SYN_WEAPON_PISTOL, name: '[EXAMPLE] Fine Pistol', quality: 'excellent', magazine: undefined }],
     cyberware: [
@@ -85,7 +87,7 @@ async function scene() {
     expect(shown).toMatchObject({ bonus: bonusOf(res.attack), against: res.defense.mode === 'dv' ? { dv: res.defense.dv } : { bonus: bonusOf(res.defense) } });
     return res;
   };
-  return { id, read, compare };
+  return { id, buy, read, compare };
 }
 const NPC_GUN = { weapon_type: 'Pistol', weapon_damage: '1d6' };
 const FAR = 30;
@@ -138,6 +140,15 @@ describe('the chance and the roll have the same numbers', () => {
       const held = await s.compare(by, { attackKind: 'brawling' }, {});
       for (const side of [held.attack, held.defense]) expect(side.applied_modifiers!.map((t) => t.source)).toContain('grapple');
     }
+  });
+
+  it('a dose forced on somebody (#611): a wound, a modifier and a Grapple count, no quality', async () => {
+    const s = await scene();
+    const dose = { weapon_inventory_id: s.buy('gear:puffer'), drug_inventory_id: s.buy('gear:fizz') };
+    ok(await post('/api/game/damage', { campaign_id: s.id, amount: 24 }));
+    const modifiers: RollModifier[] = [{ source: 'manual', label: '[EXAMPLE] Smoke', value: -3 }];
+    const r = await s.compare('you', { attackKind: 'melee', skill: 'Melee Weapon', modifiers }, { ...dose, modifiers });
+    expect(r.attack.applied_modifiers!.map((m) => m.source)).toEqual(['wound', 'manual']);
   });
 
   it('who cannot dodge (#533): a shot has its DV to beat, a Melee Attack is sure', async () => {

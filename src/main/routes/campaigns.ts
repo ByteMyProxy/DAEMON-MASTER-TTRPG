@@ -188,6 +188,7 @@ router.post(
       delete exported.timed_penalties; // #570: an hour of the campaign's own time
       delete exported.exposed; // #538
       delete exported.drugged; // #539
+      delete exported.street_drugs; // #611
       delete exported.stasis; // #540
       if (Array.isArray(exported.critical_injuries)) exported.critical_injuries = exported.critical_injuries.filter((i) => !i?.until); // #584: a minute of it
       if (typeof exported.death_save === 'number') {
