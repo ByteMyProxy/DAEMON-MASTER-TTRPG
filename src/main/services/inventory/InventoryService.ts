@@ -48,9 +48,11 @@ import {
   REPLACEMENT_ERRORS, SHORTED_ERRORS, SHORTED_KEY, isMedicalGradeRow, lostPartHasSide, readCyberwareCondition, readShorted, settledShorted, type Shorted,
 } from '../../../shared/data/cyberwareCondition.js';
 import {
-  cachedCyberwareLookup, hasNoPlace, readCyberware, uninstallBlock, uninstallCascade, validateInstall,
+  WORN_IN_KEY, cachedCyberwareLookup, hasNoPlace, isFitted, readCyberware, readWornIn, uninstallBlock, uninstallCascade, validateInstall, wornInstallError,
   type CyberwareRowInput, type CyberwareState, type InstallError, type InstallOptions, type Side,
 } from '../../../shared/data/cyberwareInstall.js';
+import { isSide } from '../../../shared/data/cyberwareMounts.js';
+import { WORN_ERRORS, gloveSide, hostOf, hostProblem, keptByWearing, type WornHost } from '../../../shared/data/wornHosts.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import {
   addRecovery, recoveryAfterHours, THERAPY_ERRORS, THERAPY_LABELS, therapyDice, therapyOrderProblem, therapyPrice, therapyRow, type TherapyOrder,
@@ -59,7 +61,7 @@ import { cleanChange, SCULPT_ERRORS, SCULPT_LABELS, sculptOrderProblem, sculptPr
 import { isGmControlled, withHumanity } from '../../../shared/rules/cyberpsychosis.js';
 import { comesOffFree, HARVEST_ERRORS, isQuickArm, type HarvestPiece } from '../../../shared/rules/harvest.js';
 import {
-  installNeed, installOrderProblem, installRow, SURGERY_ERRORS, surgeonProblem, venueOf, type SurgeryOrder,
+  installNeed, installOrderProblem, installRow, paidBefore, SURGERY_ERRORS, surgeonProblem, venueOf, type SurgeryOrder,
 } from '../../../shared/rules/surgery.js';
 import { ACTION_STAT_ERRORS } from '../../../shared/combat/rules.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
@@ -113,7 +115,7 @@ import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import { guidedMethod, guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
 import { completeKit, roleKit, type KitCatalog, type KitItem } from '../../../shared/data/roleKits.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
-import type { EconomyRow } from '../../../shared/types/gamedata.js';
+import type { EconomyRow, InstallServiceRow, InstallVenue } from '../../../shared/types/gamedata.js';
 import type {
   ClearJamResult, InventoryWeaponStatus, RepairDone, ShieldInterposeResult, ShieldSummary, ShieldView, ShortedView,
 } from '../../../shared/types/combat.js';
@@ -148,6 +150,7 @@ const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
   location_full: LOCATION_FULL_TEXT,
   speedware_limit: SPEEDWARE_LIMIT_TEXT,
   mount_missing: MOUNT_ERRORS.MISSING,
+  in_worn_item: WORN_ERRORS.TAKE_OUT,
 };
 
 /** The catalog program an inventory row resolves to, by its key only (S2: never by name; an `unpriced:` key never resolves). */
@@ -397,6 +400,8 @@ const isShorted = (row: Pick<InventoryItem, 'item_data'>): boolean => readShorte
 /** Room for the Round an outage gets later, too. */
 const LONGEST_OUTAGE = (id: string): Shorted => ({ until: { encounter: id, round: Number.MAX_SAFE_INTEGER } });
 const isWeapon = (row: Pick<InventoryItem, 'item_category'>): boolean => row.item_category === 'weapon' || row.item_category === 'weapons';
+/** The catalog category of a weapon or gear row: weapons bought at creation say `weapon`. */
+const catalogCategoryOf = (row: Pick<InventoryItem, 'item_category'>): string => (isWeapon(row) ? 'weapons' : row.item_category);
 
 /** What an item is worth, `price` null when nothing says (#621). `lot`: the rounds of one, when the quantity counts lots of ammunition. */
 export interface Worth { name: string; quantity: number; lot: number | null; price: number | null; broken: boolean }
@@ -686,6 +691,8 @@ export class InventoryService {
       if (item.item_category === 'cyberware' && item.equipped === 1) {
         throw new ValidationError('Uninstall cyberware before selling');
       }
+      const kept = keptByWearing(item, this.getInventory(characterId)); // #609
+      if (kept) throw new ValidationError(kept);
       if (this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
       this.assertNotTaken(characterId, item.item_data); // #526
       if (isDropped(parseJsonObject(item.item_data))) throw new ValidationError(AIM_ERRORS.SALE); // #521
@@ -799,8 +806,9 @@ export class InventoryService {
    * When equipping armor, auto-unequips any existing armor that covers the same slot.
    * Shields (#286) go to slot 'shield' (at most one equipped) and never evict or get evicted by head/body armor.
    * `actionsCount` (#525): in a fight or a run nothing is swapped for free, so a second shield is refused.
+   * `runDeck` (#609): the deck of a run that is going on.
    */
-  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'shield' | Side, actionsCount = false): { equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] } {
+  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'shield' | Side, actionsCount = false, runDeck?: string): { equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] } {
     // SEC: ownership check — item must belong to this character
     const item = this.db.getDatabase()
       .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
@@ -820,6 +828,9 @@ export class InventoryService {
     if (item.item_category === 'weapon-attachments') {
       throw new ValidationError(ATTACHMENT_ERRORS.EQUIP);
     }
+    const host = this.wornHostOf(item);
+    if (host || gloveSide(item) !== null) return this.wear(characterId, item, host?.kind ?? 'arm', equipped, forcedSlot, runDeck);
+    if (isSide(forcedSlot)) throw new ValidationError(WORN_ERRORS.NO_ARM);
     const holder = equipped ? this.holderOf(characterId, item) : undefined;
     if (holder && !shieldRow) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
     // #553 (Core PDF p.366): a Popup Shield comes out while its option works and it has HP left
@@ -912,6 +923,104 @@ export class InventoryService {
     return result;
   }
 
+  // ── Worn things that hold cyberware (#609, Core PDF p.348, p.355) ──────────
+
+  /** What a row can hold while it is worn, by its live catalog row. */
+  private wornHostOf(row: Pick<InventoryItem, 'item_key' | 'item_category'>): WornHost | null {
+    if (row.item_category !== 'gear' && !isWeapon(row)) return null;
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    return hit && hit.catalogCategory === catalogCategoryOf(row) ? hostOf(hit.catalogCategory, hit.item) : null;
+  }
+
+  /** A weapon for a hand. A glove is listed as a weapon, but it is worn and no hand holds it. */
+  private isHandWeapon(row: Pick<InventoryItem, 'item_key' | 'item_category' | 'item_data' | 'equipped' | 'slot'>): boolean {
+    return isWeapon(row) && gloveSide(row) === null && this.wornHostOf(row) === null;
+  }
+
+  /** Whether putting this on or taking it off is an Action: a glove, and only when that changes something. */
+  gloveTakesAction(characterId: string, id: string, equipped: boolean): boolean {
+    const row = this.ownRow(characterId, id);
+    return (gloveSide(row) !== null || this.wornHostOf(row)?.kind === 'arm') && (gloveSide(row) !== null) !== equipped;
+  }
+
+  /** The natural sides whose Cyberarm hangs there: destroyed or shorted out. */
+  private static hangingArms(states: readonly CyberwareState[]): Set<Side> {
+    return new Set(states.flatMap((s) => (s.installed && s.side !== null && isNaturalSide(s.side) && limbKindOf(s.name) === 'arm' && s.instanceKey !== null && (s.destroyed || s.shorted) ? [s.side] : [])));
+  }
+
+  /** Puts a glove or glasses on, or takes them off. Popup Shields in and under a glove follow (`withVitals`). */
+  private wear(characterId: string, item: InventoryItem, kind: WornHost['kind'], equipped: boolean, slot: string | undefined, runDeck: string | undefined): { equipped: InventoryItem; unequipped: InventoryItem[] } {
+    const side = gloveSide(item);
+    const before = this.getInventory(characterId);
+    this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
+      const others = before.filter((r) => r.id !== item.id && r.equipped === 1);
+      let place: Side | null = null;
+      if (equipped && kind === 'arm') {
+        if (slot !== 'left' && slot !== 'right') throw new ValidationError(WORN_ERRORS.ARM);
+        if (side !== null && side !== slot) throw new ConflictError(WORN_ERRORS.MOVE);
+        if (others.some((r) => gloveSide(r) === slot)) throw new ConflictError(WORN_ERRORS.ARM_TAKEN);
+        const states = this.cyberwareStates(characterId);
+        if (this.armsOff(characterId, before, states).includes(slot)) throw new ConflictError(WORN_ERRORS.ARM_OFF);
+        const deck = runDeck === undefined ? undefined : before.find((r) => r.id === runDeck);
+        if (side === null && deck && deckSide(deck) === slot) throw new ConflictError(WORN_ERRORS.DECK_IN_USE);
+        place = slot;
+      } else {
+        if (slot !== undefined && equipped) throw new ValidationError(WORN_ERRORS.NO_ARM);
+        if (equipped && others.some((r) => this.wornHostOf(r)?.kind === kind)) throw new ConflictError(WORN_ERRORS.ONE_PAIR);
+      }
+      if (equipped) this.splitStack(characterId, item);
+      const itemJson = equipped && isDropped(parseJsonObject(item.item_data)) ? inHandAgain(item.item_data) : item.item_data;
+      if (itemJson !== item.item_data) this.assertNotTaken(characterId, item.item_data);
+      this.db.getDatabase().prepare('UPDATE character_inventory SET equipped = ?, slot = ?, item_data = ? WHERE id = ? AND character_id = ?')
+        .run(equipped ? 1 : 0, place, itemJson, item.id, characterId);
+    }))();
+    const now = this.getInventory(characterId);
+    const folded = new Set(before.filter((r) => r.equipped === 1 && r.id !== item.id).map((r) => r.id));
+    return { equipped: now.find((r) => r.id === item.id)!, unequipped: now.filter((r) => r.equipped !== 1 && folded.has(r.id)) };
+  }
+
+  /**
+   * Puts a piece of cyberware into a glove or glasses, or takes it out. The first installation is in the price of the piece (Core PDF p.348: as in a
+   * Cyberarm); one that was installed before costs the fee of its venue. Nothing goes into the body, so there is no Humanity Loss. Every refusal comes
+   * before the money; taking out is never refused for what the catalog says. Not in a fight or a run: the caller's.
+   */
+  hostOption(characterId: string, hostId: string, itemId: string, on: boolean): { items: InventoryItem[]; price: number; balance: number } {
+    return this.db.getDatabase().transaction(() => {
+      const price = this.withVitals(characterId, () => {
+        const host = this.ownRow(characterId, hostId);
+        const item = this.ownedCyberwareRow(characterId, itemId);
+        const { [WORN_IN_KEY]: inside, ...data } = parseCyberwareData(item.item_data);
+        if (!on) {
+          if (inside !== hostId || item.equipped === 1) throw new ConflictError(WORN_ERRORS.NOT_IN_IT);
+          this.setItemData(characterId, itemId, data);
+          return 0;
+        }
+        const holds = this.wornHostOf(host);
+        if (!holds) throw new ValidationError(WORN_ERRORS.NO_HOST);
+        if (isDropped(parseJsonObject(host.item_data))) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
+        if (this.looseArmOf(characterId, item)) throw new ConflictError(LOOSE_ARM_ERRORS.PIECE);
+        const states = this.cyberwareStates(characterId);
+        const piece = states.find((s) => s.id === itemId)!;
+        const problem = hostProblem(holds, piece, states.filter((s) => s.wornIn === hostId), cachedCyberwareLookup(this.gameDataService.getCyberware()));
+        if (problem) throw new ConflictError(problem);
+        const asked = wornInstallError(states, piece, this.installStats(characterId, readCharacterStats(this.readCharacterRecord(characterId).data)));
+        if (asked) throw new ValidationError(INSTALL_ERROR_MESSAGES[asked]);
+        const fee = paidBefore(item.item_data) ? this.installVenue(item).row.cost : 0;
+        if (fee > this.getBalanceForUpdate(characterId)) throw new ValidationError(SURGERY_ERRORS.FUNDS);
+        delete data[LOOSE_ARM_KEY];
+        delete data.installed_in;
+        const itemJson = JSON.stringify({ ...data, [HL_PAID_KEY]: true, [WORN_IN_KEY]: hostId });
+        assertItemDataCap(itemJson);
+        this.splitStack(characterId, host);
+        this.splitStack(characterId, item);
+        this.setItemData(characterId, itemId, itemJson);
+        if (fee > 0) this.adjustBalance(characterId, -fee, `Installation (${InventoryService.weaponName(item.item_name)})`);
+        return fee;
+      });
+      return { items: this.getInventory(characterId), price, balance: this.getBalanceForUpdate(characterId) };
+    })();
+  }
+
   /** #526: the character's row in the campaign's fight: the Grapple they are in and the body they hold. */
   private fighterOf(characterId: string): CombatantView | undefined {
     const campaignId = this.campaignOf(characterId);
@@ -933,7 +1042,7 @@ export class InventoryService {
   /** #520: something in hand (or `only` this) that cannot be used as things are (a shield takes one arm). */
   private handsWarning(characterId: string, only?: string): { warnings?: string[] } {
     const grip = this.bareGrip(characterId);
-    const stuck = this.getInventory(characterId).some((r) => (only === undefined ? r.equipped === 1 : r.id === only) && isWeapon(r) && !canHold(this.weaponFacts(r), grip.free, grip.body));
+    const stuck = this.getInventory(characterId).some((r) => (only === undefined ? r.equipped === 1 : r.id === only) && this.isHandWeapon(r) && !canHold(this.weaponFacts(r), grip.free, grip.body));
     return stuck ? { warnings: ['two_handed_weapon'] } : {};
   }
 
@@ -1129,9 +1238,11 @@ export class InventoryService {
 
   // ── Cyberware install (#288) ───────────────────────────────────────────────
 
+  /** The cyberware, and what the character can wear that holds some (#609). */
   private cyberwareRows(characterId: string): CyberwareRowInput[] {
     return this.db.getDatabase()
-      .prepare(`SELECT id, item_name, item_key, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category = 'cyberware'`)
+      .prepare(`SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory
+                WHERE character_id = ? AND item_category IN ('cyberware', 'gear', 'weapon', 'weapons')`)
       .all(characterId) as CyberwareRowInput[];
   }
 
@@ -1310,7 +1421,7 @@ export class InventoryService {
   /** Whether an implant in the body is a gun with a single round: loading and unloading it is an Action (#553, Core PDF p.170). */
   isLoadable(characterId: string, holderId: string): boolean {
     const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
-    return state?.installed === true && state.rules.holds?.what === 'round';
+    return state !== undefined && isFitted(state) && state.rules.holds?.what === 'round';
   }
 
   /**
@@ -1338,8 +1449,10 @@ export class InventoryService {
    */
   private settleShields(characterId: string): void {
     const states = this.cyberwareStates(characterId);
-    for (const { id, installed, rules: { holds } } of states) {
-      if (holds?.what !== 'shield' || !installed) continue;
+    const hanging = InventoryService.hangingArms(states);
+    for (const state of states) {
+      const { id, rules: { holds } } = state;
+      if (holds?.what !== 'shield' || !isFitted(state)) continue;
       const option = this.ownedCyberwareRow(characterId, id);
       const key = `armor:${holds.name.toLowerCase()}`;
       const hit = this.gameDataService.getItemByKey(key);
@@ -1352,7 +1465,7 @@ export class InventoryService {
     for (const row of this.getInventory(characterId)) {
       if (row.item_category !== 'armor' || row.equipped !== 1) continue;
       const holder = states.find((s) => s.id === heldIn(row.item_data));
-      if (holder && !holder.working) this.fold(characterId, row.id);
+      if (holder && (!holder.working || (holder.wornIn !== undefined && holder.side !== null && hanging.has(holder.side)))) this.fold(characterId, row.id);
     }
   }
 
@@ -1384,6 +1497,7 @@ export class InventoryService {
       const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
       if (!state?.rules.holds) throw new ValidationError(CYBERWEAPON_ERRORS.NOT_A_HOLDER);
       if (state.destroyed) throw new ValidationError(CYBERWEAPON_ERRORS.BROKEN);
+      if (state.inactiveReason === 'covered') throw new ConflictError(WORN_ERRORS.COVERED);
       const inside = this.heldBy(characterId, holderId);
       const round = state.rules.holds.what === 'round';
       if (inside && !round) throw new ConflictError(CYBERWEAPON_ERRORS.FULL);
@@ -1411,8 +1525,9 @@ export class InventoryService {
       const item = this.ownRow(characterId, itemId);
       if (heldIn(item.item_data) !== holderId) throw new NotFoundError('Inventory item');
       // #553 (Core PDF p.366): a ranged weapon is built in; an arm that is off still has its options in it
-      const builtIn = this.cyberwareStates(characterId).find((s) => s.id === holderId)?.rules.holds?.what === 'ranged';
-      if (builtIn && (holder.equipped === 1 || this.looseArmOf(characterId, holder))) throw new ConflictError(CYBERWEAPON_ERRORS.FIXED);
+      const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
+      if (state?.inactiveReason === 'covered') throw new ConflictError(WORN_ERRORS.COVERED);
+      if (state?.rules.holds?.what === 'ranged' && (isFitted(state) || this.looseArmOf(characterId, holder))) throw new ConflictError(CYBERWEAPON_ERRORS.FIXED);
       this.setItemData(characterId, itemId, withoutKey(item.item_data, IN_CYBERWARE_KEY));
       this.fold(characterId, itemId);
       return { items: this.getInventory(characterId) };
@@ -1449,9 +1564,9 @@ export class InventoryService {
 
   /** The name of a loose vial, by its live catalog row: the book lists them as gear and as exotic weapons. Null: it is something else. */
   private vialName(characterId: string, row: InventoryItem): string | null {
-    if ((row.item_category !== 'gear' && row.item_category !== 'weapons') || row.quantity < 1 || this.holderOf(characterId, row)) return null;
+    if ((row.item_category !== 'gear' && !isWeapon(row)) || row.quantity < 1 || this.holderOf(characterId, row)) return null;
     const hit = this.gameDataService.getItemByKey(row.item_key);
-    return hit?.catalogCategory === row.item_category && vialPoison(hit.item.name) !== null ? InventoryService.weaponName(String(hit.item.name)) : null;
+    return hit?.catalogCategory === catalogCategoryOf(row) && vialPoison(hit.item.name) !== null ? InventoryService.weaponName(String(hit.item.name)) : null;
   }
 
   /** #600: the vials a blade can be coated with. */
@@ -1742,6 +1857,16 @@ export class InventoryService {
     }
   }
 
+  /** Where a piece is installed and what that costs or asks for (#558); refused when the catalog does not say. */
+  private installVenue(item: InventoryItem): { venue: InstallVenue; row: InstallServiceRow } {
+    const hit = this.gameDataService.getItemByKey(item.item_key);
+    const venue = venueOf(hit?.catalogCategory === 'cyberware' ? hit.item : null, item.item_data);
+    if (!venue) throw new ConflictError(SURGERY_ERRORS.NO_VENUE);
+    const row = installRow(this.gameDataService.getMedicalServices(), venue);
+    if (!row) throw new ConflictError(SURGERY_ERRORS.NO_TABLE);
+    return { venue, row };
+  }
+
   /**
    * Installs one owned cyberware row. #558 (Core PDF p.111, p.227): what was bought and never installed is in its price; everything
    * else needs `order`: a hospital takes the fee of the venue, a Medtech rolls TECH + Surgery against its DV, and a failure
@@ -1761,11 +1886,7 @@ export class InventoryService {
       }
       this.planInstall(characterId, item, side, host, injuries); // the placement is refused before anybody asks for a surgeon
       if (!order) throw new ValidationError(SURGERY_ERRORS.CHOOSE);
-      const hit = this.gameDataService.getItemByKey(item.item_key);
-      const venue = venueOf(hit?.catalogCategory === 'cyberware' ? hit.item : null, item.item_data);
-      if (!venue) throw new ConflictError(SURGERY_ERRORS.NO_VENUE);
-      const row = installRow(this.gameDataService.getMedicalServices(), venue);
-      if (!row) throw new ConflictError(SURGERY_ERRORS.NO_TABLE);
+      const { venue, row } = this.installVenue(item);
       const { data, campaignId } = this.readCharacterRecord(characterId);
       const problem = installOrderProblem(order, venue, data);
       if (problem) throw new ValidationError(problem);
@@ -1846,7 +1967,7 @@ export class InventoryService {
       const hlLookup = makeHumanityLossLookup(this.gameDataService.getCyberware());
       const record = this.takeHumanityLoss(characterId, item, paid, hlLookup);
 
-      const { [LOOSE_ARM_KEY]: _link, ...itemData } = parseCyberwareData(item.item_data);
+      const { [LOOSE_ARM_KEY]: _link, [WORN_IN_KEY]: _host, ...itemData } = parseCyberwareData(item.item_data); // #609: a link to an item that is gone
       // #477 (R-S5): the host is stored only for a cyberlimb or multi-host placement (`<host>:<side>`, or the bare
       // host when unsided); otherwise a stale `installed_in` is dropped so it never steers placement.
       if (check.host !== undefined) itemData.installed_in = check.side !== null ? `${check.host}:${check.side}` : check.host;
@@ -2010,6 +2131,8 @@ export class InventoryService {
       const states = this.cyberwareStates(characterId);
       const block = uninstallBlock(states, inventoryId); // #554
       if (block) throw new ValidationError(block);
+      const arm = states.find((s) => s.id === inventoryId); // #609: nothing is left for the glove to be on
+      if (arm && arm.side !== null && limbKindOf(arm.name) === 'arm' && this.getInventory(characterId).some((r) => gloveSide(r) === arm.side)) throw new ConflictError(WORN_ERRORS.GLOVE_ON);
       const ids = uninstallCascade(states, inventoryId);
       const side = states.find((s) => s.id === inventoryId)?.side ?? null;
       const link: LooseArm | null = side !== null && comesOffWhole(states, inventoryId) ? { arm: inventoryId, side } : null;
@@ -2079,11 +2202,12 @@ export class InventoryService {
         if (item.item_category === 'programs' && this.isHardened(characterId, item.id)) throw new ValidationError(SHORTED_ERRORS.HARDENED);
         if (item.item_category === 'programs' && this.inShieldedArm(characterId, item)) throw new ValidationError(SHORTED_ERRORS.SHIELDED);
         assertItemDataCap(JSON.stringify({ ...data, [SHORTED_KEY]: LONGEST_OUTAGE(inventoryId) }));
-        this.splitStack(characterId, item, item.equipped);
+        if (this.shieldedHost(characterId, item.id)) throw new ValidationError(SHORTED_ERRORS.SHIELDED);
+        this.splitStack(characterId, item, this.wornHostOf(item) ? 0 : item.equipped);
         item.quantity = 1;
       } else if (shorted) {
         const state = this.cyberwareStates(characterId).find((s) => s.id === inventoryId);
-        if (!state?.installed || state.inactiveReason === 'invalid_placement') throw new ValidationError(SHORTED_ERRORS.NOT_INSTALLED);
+        if (!state || !isFitted(state) || state.inactiveReason === 'invalid_placement') throw new ValidationError(SHORTED_ERRORS.NOT_INSTALLED);
         if (state.destroyed) throw new ValidationError(SHORTED_ERRORS.DESTROYED);
         if (state.medicalGrade) throw new ValidationError(SHORTED_ERRORS.MEDICAL_GRADE);
         if (state.shielded) throw new ValidationError(SHORTED_ERRORS.SHIELDED);
@@ -2113,14 +2237,19 @@ export class InventoryService {
     return side !== null && this.cyberwareStates(characterId).some((s) => s.installed && s.side === side && s.shielded && limbKindOf(s.name) === 'arm');
   }
 
+  /** #609: a glove with a shielding in it (Core PDF p.348, p.367). */
+  private shieldedHost(characterId: string, hostId: string): boolean {
+    return this.cyberwareStates(characterId).some((s) => s.wornIn === hostId && s.shielded);
+  }
+
   /** #601: the piece the GM named: one in the body first, then a carried one; always one that still works. */
   findShortable(characterId: string, name: string, side?: Side): string {
     const wanted = dedupNameKey(name);
-    const body = this.cyberwareStates(characterId).filter((s) => s.installed && !s.shorted && !s.destroyed && !s.shielded && !s.medicalGrade && s.inactiveReason !== 'invalid_placement'
+    const body = this.cyberwareStates(characterId).filter((s) => isFitted(s) && !s.shorted && !s.destroyed && !s.shielded && !s.medicalGrade && s.inactiveReason !== 'invalid_placement'
       && dedupNameKey(s.name) === wanted && (side === undefined || s.side === side));
     if (new Set(body.map((s) => s.side)).size > 1) throw new ConflictError(SHORTED_ERRORS.WHICH);
     const id = body[0]?.id ?? (side !== undefined ? undefined : this.getInventory(characterId).find((r) => r.item_category !== 'cyberware' && dedupNameKey(r.item_name) === wanted
-      && this.canBeShorted(r) && !isShorted(r) && !(r.item_category === 'programs' && (this.isHardened(characterId, r.id) || this.inShieldedArm(characterId, r))))?.id);
+      && this.canBeShorted(r) && !isShorted(r) && !this.shieldedHost(characterId, r.id) && !(r.item_category === 'programs' && (this.isHardened(characterId, r.id) || this.inShieldedArm(characterId, r))))?.id);
     if (id === undefined) throw new ConflictError(SHORTED_ERRORS.UNKNOWN);
     return id;
   }
@@ -2673,6 +2802,7 @@ export class InventoryService {
       .get(inventoryId, characterId) as InventoryItem | undefined;
     if (!row) throw new NotFoundError('Inventory item');
     if (arrowId !== undefined && !isWeapon(row)) throw new ValidationError(MAGAZINE_ERRORS.NO_CHOICE);
+    if (isWeapon(row) && !this.isHandWeapon(row)) throw new NotFoundError('Inventory item'); // #609
     if (row.item_category === 'ammunition') {
       if (!this.isGrenade(characterId, row)) throw new NotFoundError('Inventory item');
       return { row, facts: held(this.grenadeFacts()), jammed: false, coat: null, round: row, rangeNames: [], builtIn: false, hurtHand: needsHurtHand(this.grenadeFacts(), grip.arms, grip.body, hold.injuries) };
@@ -2726,7 +2856,7 @@ export class InventoryService {
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
   private grip(characterId: string, hold: WeaponHold): {
-    free: number; /** #533: the sides whose arm is out of use because of an injury. */ dead: ReadonlySet<Side>; /** #532: whatever they hold. */ arms: number; /** Without the shield. */ shieldless: number; armless: boolean; /** #605: arms out of use because of an injury that does not say which. */ lost: number; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
+    free: number; /** #533: the sides whose arm is out of use because of an injury. */ dead: ReadonlySet<Side>; /** #609: those of a Cyberarm out of order. */ hanging: ReadonlySet<Side>; /** #532: whatever they hold. */ arms: number; /** Without the shield. */ shieldless: number; armless: boolean; /** #605: arms out of use because of an injury that does not say which. */ lost: number; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
   } {
     const fighter = this.fighterOf(characterId);
     const busy = fighter ? handsBusy(fighter) : 0;
@@ -2734,17 +2864,16 @@ export class InventoryService {
     const rows = this.getInventory(characterId);
     const shield = rows.find((r) => r.equipped === 1 && shieldRowHp(r) !== null);
     const option = shield && heldIn(shield.item_data);
-    const off = rows.flatMap((r) => {
-      const link = r.item_category === 'cyberware' ? this.looseArmOf(characterId, r) : null;
-      return link?.arm === r.id && !states.some((s) => s.installed && s.side === link.side && limbKindOf(s.name) === 'arm') ? [link.side] : [];
-    });
+    const off = this.armsOff(characterId, rows, states);
     const arms = handsFree(states, false, hold.injuries, off);
     const { sides: dead, unsided: lost } = deadArms(hold.injuries);
+    const hanging = InventoryService.hangingArms(states);
     const holder = option && states.find((s) => s.id === option);
-    const inTheWay = shield !== undefined && !(holder && InventoryService.inDeadArm({ dead }, holder)); // #533: that arm counts once
+    const inTheWay = shield !== undefined && !(holder && InventoryService.inDeadArm({ dead, hanging }, holder)); // #533: that arm counts once
     return {
       free: Math.max(0, handsFree(states, inTheWay, hold.injuries, off) - busy),
       dead,
+      hanging,
       arms,
       shieldless: Math.max(0, arms - busy),
       armless: arms === 0,
@@ -2755,13 +2884,21 @@ export class InventoryService {
     };
   }
 
-  /** #533: built into an arm that an injury put out of use. */
-  private static inDeadArm({ dead }: { dead: ReadonlySet<Side> }, { side, rules }: Pick<CyberwareState, 'rules' | 'side'>): boolean {
-    return side !== null && dead.has(side) && rules.hosts?.some((h) => limbKindOf(h) === 'arm') === true;
+  /** The sides whose Cyberarm was taken off whole (#546). */
+  private armsOff(characterId: string, rows: readonly InventoryItem[], states: readonly CyberwareState[]): Side[] {
+    return rows.flatMap((r) => {
+      const link = r.item_category === 'cyberware' ? this.looseArmOf(characterId, r) : null;
+      return link?.arm === r.id && !states.some((s) => s.installed && s.side === link.side && limbKindOf(s.name) === 'arm') ? [link.side] : [];
+    });
+  }
+
+  /** #533: built into an arm that an injury put out of use; #609: or in a glove over a Cyberarm that hangs there. */
+  private static inDeadArm({ dead, hanging }: { dead: ReadonlySet<Side>; hanging: ReadonlySet<Side> }, { side, rules, wornIn }: Pick<CyberwareState, 'rules' | 'side' | 'wornIn'>): boolean {
+    return side !== null && (dead.has(side) || (wornIn !== undefined && hanging.has(side))) && rules.hosts?.some((h) => limbKindOf(h) === 'arm') === true;
   }
 
   /** Why the character cannot use this weapon as things are; `implant`: what it is built into or held by. */
-  private static gripProblem(grip: ReturnType<InventoryService['grip']>, facts: WeaponRowFacts, implant: Pick<CyberwareState, 'parentKey' | 'rules' | 'side'> | undefined): string | null {
+  private static gripProblem(grip: ReturnType<InventoryService['grip']>, facts: WeaponRowFacts, implant: Pick<CyberwareState, 'parentKey' | 'rules' | 'side' | 'wornIn'> | undefined): string | null {
     if (implant) {
       if (InventoryService.inDeadArm(grip, implant)) return CLOSE_ERRORS.HANDS;
       if (grip.shieldArm !== null && implant.parentKey === grip.shieldArm) return CLOSE_ERRORS.SHIELD_ARM;
@@ -3051,7 +3188,7 @@ export class InventoryService {
   /** A weapon of the character that can be worked on: here, and not part of an implant. */
   private workbench(characterId: string, weaponId: string): InventoryItem {
     const weapon = this.ownRow(characterId, weaponId);
-    if (!isWeapon(weapon)) throw new NotFoundError('Inventory item');
+    if (!this.isHandWeapon(weapon)) throw new NotFoundError('Inventory item');
     if (this.holderOf(characterId, weapon)) throw new ConflictError(FIT_ERRORS.BUILT_IN);
     this.assertNotTaken(characterId, weapon.item_data);
     if (isDropped(parseJsonObject(weapon.item_data))) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
@@ -3171,7 +3308,7 @@ export class InventoryService {
   /** #521: an equipped weapon or shield in a hand: nothing that is part of an arm, and no other row. */
   private heldRow(characterId: string, id: string): InventoryItem | undefined {
     const row = this.getInventory(characterId).find((r) => r.id === id);
-    return row && row.equipped === 1 && (isWeapon(row) || shieldRowHp(row) !== null) && !this.holderOf(characterId, row) ? row : undefined;
+    return row && row.equipped === 1 && (this.isHandWeapon(row) || shieldRowHp(row) !== null) && !this.holderOf(characterId, row) ? row : undefined;
   }
 
   isHeld(characterId: string, id: string): boolean {
@@ -3305,6 +3442,7 @@ export class InventoryService {
         return mounted && !(mounted.under && isDropped(parseJsonObject(mounted.on.item_data))) ? [{ row, usable: mounted.usable, mounted }] : [];
       }
       if (row.item_category === 'ammunition') return this.isGrenade(characterId, row) ? [{ row, usable: true }] : [];
+      if (isWeapon(row) && !this.isHandWeapon(row)) return []; // #609
       const implant = states.get(row.item_category === 'cyberware' ? row.id : heldIn(row.item_data) ?? '');
       const works = implant?.working === true && !implant.medicalGrade;
       if (row.item_category === 'cyberware' && !(works && implant.rules.cyberweapon)) return [];
@@ -3643,6 +3781,11 @@ export class InventoryService {
         if (weapon !== null) {
           const free = withoutKey(place.item_data!, IN_WEAPON_KEY);
           place.item_data = idOf.has(weapon) ? JSON.stringify({ ...parseJsonObject(free), [IN_WEAPON_KEY]: idOf.get(weapon) }) : free;
+        }
+        const host = place.item_data === null ? null : readWornIn(parseJsonObject(place.item_data)); // #609
+        if (host !== null) {
+          const free = withoutKey(place.item_data!, WORN_IN_KEY);
+          place.item_data = idOf.has(host) ? JSON.stringify({ ...parseJsonObject(free), [WORN_IN_KEY]: idOf.get(host) }) : free;
         }
         const gun = place.item_data === null ? null : fittedOn({ ...item, item_data: place.item_data }, guns); // #604
         if (gun) place.item_data = JSON.stringify({ ...parseJsonObject(place.item_data!), [ATTACHED_KEY]: idOf.get(gun.id) });

@@ -17,6 +17,7 @@ import { armorSections } from './armorSections';
 import { initialFoundationStep } from './initialFoundation';
 import { TradeContext, useCannotBuy } from './marketAccess';
 import { canAddPair } from './pairedAdd';
+import { ownsGlasses } from '@/lib/wornHosts';
 import { PURCHASEABLE_CATEGORIES, ammoWeapons, buildCatalogEntries, fitsWeapon, ownedCopies, ownedLimit, snapshotCategories, type CatalogEntry } from './marketCatalog';
 import { useCatalogStore } from '@/state/catalogStore';
 import { catalogAvailability } from '@/components/catalog/catalogAvailability';
@@ -159,7 +160,10 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   const isOwned = limit !== undefined && ownedCount >= limit;
 
   // Paired cyberware (one per eye/leg) is sold as a two-copy pair at the per-copy price (#288).
-  const isPaired = entry.category === 'cyberware' && entry.paired === true;
+  // #609 (Core PDF p.355): in glasses one copy is a pair, so whoever has some buys single ones.
+  const pairedEntry = entry.category === 'cyberware' && entry.paired === true;
+  const single = pairedEntry && fitsFoundation(lookup, entry.name, 'Cybereye') && ownsGlasses(inventoryItems);
+  const isPaired = pairedEntry && !single;
   // A pair is two copies: never offer it when only one more copy fits under the limit.
   const pairBlocked = isPaired && !isOwned && !canAddPair(ownedCount, limit);
 
@@ -266,7 +270,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
                 ${variant === 'danger' ? 'border-danger text-danger hover:border-danger hover:text-danger' : ''}
                 ${variant === 'default' ? 'text-text-muted hover:text-neon-cyan' : ''}
               `}
-              title={isPaired ? 'Add a pair (one per side) to cart' : 'Add to cart'}
+              title={isPaired ? 'Add a pair (one per side) to cart' : single ? 'Add one to cart: enough for glasses, your own eyes need two' : 'Add to cart'}
             >
               {isPaired ? 'Add pair (2)' : (
                 <>
@@ -387,9 +391,7 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
   // Install state of the owned cyberware, shared with the Cyberware tab (#288)
   const cyberwareStates = useMemo(() =>
     readCyberware(
-      inventoryItems
-        .filter((i) => i.item_category === 'cyberware')
-        .map((i) => ({ ...i, slot: i.slot ?? null })),
+      inventoryItems.map((i) => ({ ...i, slot: i.slot ?? null })),
       lookup,
     ),
     [inventoryItems, lookup]

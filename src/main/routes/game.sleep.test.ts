@@ -360,6 +360,8 @@ describe('a vial on a Light Melee Weapon', () => {
     const toxin = s.buy('weapons:vial of biotoxin', { quantity: 2 });
     const poison = s.buy('gear:vial of poison');
     expect((await s.status()).vials.map((v) => v.name).sort()).toEqual(['Vial of Biotoxin', 'Vial of Poison']);
+    db.getDatabase().prepare("UPDATE character_inventory SET item_category = 'weapon' WHERE item_category = 'weapons'").run(); // as bought at creation
+    expect((await s.status()).vials.map((v) => v.name).sort()).toEqual(['Vial of Biotoxin', 'Vial of Poison']);
     expect(await said(s.coat(toxin, poison))).toEqual([400, COAT_ERRORS.NOT_LIGHT]);
     ok(await s.coat(knives, toxin));
     const rows = inventoryService.getInventory(s.c).filter((r) => r.item_name === 'Tin Knife');

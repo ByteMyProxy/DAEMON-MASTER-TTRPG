@@ -4338,6 +4338,18 @@ export class CombatService {
     };
   }
 
+  /** #609: a piece of cyberware goes into a glove or glasses, or comes out: outside a fight and a run, in no time. */
+  async hostOption(characterId: string, hostId: string, itemId: string, on: boolean): Promise<ReturnType<InventoryService['hostOption']>> {
+    const campaignId = this.inventoryService.campaignOf(characterId);
+    if (campaignId === null) return this.inventoryService.hostOption(characterId, hostId, itemId, on);
+    return this.spendTime(campaignId, (state, own) => {
+      if (own !== characterId) throw new NotFoundError('Character');
+      this.assertPlayerControls(characterId, state);
+      this.assertTimeCanPass(campaignId, state);
+      return { result: this.inventoryService.hostOption(characterId, hostId, itemId, on), next: state };
+    });
+  }
+
   /**
    * #604, #605: an attachment goes onto a weapon or comes off it, outside a fight and a run. In a campaign an hour passes for one that takes an
    * hour (a Smartgun Link, Core PDF p.345); the character does nothing else in it.

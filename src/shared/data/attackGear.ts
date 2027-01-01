@@ -10,11 +10,10 @@ export interface AttackGear { bonuses: readonly AttackBonusView[]; plugs: number
 
 export const NO_ATTACK_GEAR: AttackGear = Object.freeze({ bonuses: Object.freeze([]), plugs: 0, grips: Object.freeze([]) });
 
-/** Working pieces only; rows of other categories are ignored. */
-export function attackGear(rows: readonly (CyberwareRowInput & { item_category?: string })[], lookup: CyberwareLookup): AttackGear {
-  const cyberware = rows.filter((r) => r.item_category === undefined || r.item_category === 'cyberware');
-  if (cyberware.length === 0) return NO_ATTACK_GEAR;
-  const states = readCyberware(cyberware, lookup);
+/** Working pieces only. Takes all rows: some pieces are in something the character wears (#609). */
+export function attackGear(rows: readonly CyberwareRowInput[], lookup: CyberwareLookup): AttackGear {
+  const states = readCyberware(rows, lookup);
+  if (states.length === 0) return NO_ATTACK_GEAR;
   const working = states.filter((s) => s.working && !s.medicalGrade);
   // Both need the Neural Link; the plugs sit in it, a grip only takes one of its slots
   const connectors = working.filter((s) => s.rules.smartgun === true && s.crossKeys.every((key) => states.some((o) => o.instanceKey === key && o.working)));

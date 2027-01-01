@@ -8,6 +8,9 @@ import type { SculptOrder } from '@shared/rules/bodysculpt';
 import type { SurgeryOrder } from '@shared/rules/surgery';
 import type { HlRollResult, InstallResult, SculptResult, TherapyResult } from '@shared/types/humanity';
 
+/** Where something is worn; an arm only for a glove (#609). */
+export type EquipSlot = 'head' | 'body' | 'set' | 'shield' | 'left' | 'right';
+
 export interface InventoryItem {
   id: string;
   character_id: string;
@@ -78,7 +81,9 @@ interface InventoryState {
   /** On the street, through a Fixer (#619), or at the open Night Market (#620). */
   checkout: (characterId: string, lineItems: CheckoutLineItem[], where?: { npcId?: string; nightMarket?: boolean }) => Promise<void>;
   /** Resolves to the server's warnings (e.g. 'two_handed_weapon'); [] when none. */
-  setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'shield') => Promise<string[]>;
+  setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: EquipSlot) => Promise<string[]>;
+  /** #609: a cyberware option goes into something worn (`on`) or comes out of it; refetches the inventory and balance afterwards. */
+  hostOption: (characterId: string, hostId: string, itemId: string, on: boolean) => Promise<void>;
   /** Installs a program or hardware on a deck, or takes it off (#567): an hour each. */
   installProgram: (characterId: string, inventoryId: string, deckId: string) => Promise<void>;
   uninstallProgram: (characterId: string, inventoryId: string) => Promise<void>;
@@ -217,9 +222,9 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
     }
   },
 
-  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'shield') => {
+  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean, slot?: EquipSlot) => {
     try {
-      const body: { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'shield' } = { equipped };
+      const body: { equipped: boolean; slot?: EquipSlot } = { equipped };
       if (slot) body.slot = slot;
       const result = await apiClient.patch<{ equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] }>(
         `/api/inventory/${encodeURIComponent(characterId)}/items/${encodeURIComponent(inventoryId)}`,
@@ -227,6 +232,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
       );
       const { equipped: equippedItem, unequipped } = result;
       const unequippedIds = new Set(unequipped.map((i) => i.id));
+      const split = get().items.some((i) => i.id === equippedItem.id && i.quantity !== equippedItem.quantity); // #609: one of a stack is worn
       apply(characterId, (state) => ({
         items: state.items.map((i) => {
           if (i.id === equippedItem.id) return equippedItem;
@@ -234,6 +240,7 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
           return i;
         }),
       }));
+      if (split) await refreshInventoryOf(characterId);
       return Array.isArray(result.warnings) ? result.warnings : [];
     } catch (err) {
       console.error('[inventoryStore] setEquipped:', err);
@@ -318,6 +325,17 @@ export const useInventoryStore = create<InventoryState>((set, get) => {
       return done?.hours ?? 0;
     } catch (err) {
       console.error('[inventoryStore] changeAttachment:', err);
+      throw err;
+    } finally {
+      await refreshInventoryOf(characterId);
+    }
+  },
+
+  hostOption: async (characterId, hostId, itemId, on) => {
+    try {
+      await apiClient.post(`/api/inventory/${encodeURIComponent(characterId)}/worn/${encodeURIComponent(hostId)}/option`, { item_id: itemId, on });
+    } catch (err) {
+      console.error('[inventoryStore] hostOption:', err);
       throw err;
     } finally {
       await refreshInventoryOf(characterId);

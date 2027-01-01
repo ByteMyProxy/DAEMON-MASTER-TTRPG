@@ -123,11 +123,12 @@ function itemDataOf(item: Record<string, unknown>): string {
   return typeof item.item_data === 'string' ? item.item_data : '';
 }
 
-/** Slot allowed for a restored row: a side only on cyberware, head/body/set/shield only on armor
+/** Slot allowed for a restored row: a side only on cyberware and, left or right, on a glove (#609), head/body/set/shield only on armor
  *  (shield only on a shield row), always NULL when unequipped. */
 function restoredSlot(category: unknown, slot: unknown, equipped: number, itemData: string): string | null {
   if (equipped !== 1 || typeof slot !== 'string') return null;
   if (category === 'cyberware') return isSide(slot) ? slot : null;
+  if (category === 'weapons' || category === 'weapon') return slot === 'left' || slot === 'right' ? slot : null;
   if (category === 'armor') {
     if (slot === 'head' || slot === 'body' || slot === 'set') return slot;
     if (slot === 'shield') return shieldRowHp({ item_category: 'armor', item_data: itemData }) ? 'shield' : null;

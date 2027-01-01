@@ -156,14 +156,14 @@ export const readWorksAs = (description: unknown): string | undefined =>
 export const gearSkillBonuses = (name: string, description: unknown): SkillBonus[] =>
   (typeof description === 'string' && /^\s*Primary Effect\b/i.test(description) ? [] : readSkillBonuses(name, description));
 
-interface Piece { name: string; working: boolean; medicalGrade?: boolean; gear?: boolean; rules: { skill_bonuses?: readonly SkillBonus[] } }
+interface Piece { name: string; working: boolean; medicalGrade?: boolean; gear?: boolean; wornIn?: string; rules: { skill_bonuses?: readonly SkillBonus[]; paired?: boolean } }
 
 /** What the working pieces give now. Copies of a piece, also one carried and one in the body, and two pieces that ask for each other, give their bonus once. */
 export function skillBonusViews(pieces: readonly Piece[], skillNames: readonly string[]): SkillBonusView[] {
   const known = knownSkills(skillNames);
   const count = new Map<string, number>();
   const working = pieces.filter((p) => p.working && !p.medicalGrade);
-  for (const p of working) count.set(meaningNameKey(p.name), (count.get(meaningNameKey(p.name)) ?? 0) + 1);
+  for (const p of working) count.set(meaningNameKey(p.name), (count.get(meaningNameKey(p.name)) ?? 0) + (p.wornIn !== undefined && p.rules.paired ? 2 : 1)); // #609: a pair in one row
   const done = new Set<string>();
   const out: SkillBonusView[] = [];
   for (const { name, rules, gear } of working) {

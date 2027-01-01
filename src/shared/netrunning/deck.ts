@@ -91,7 +91,7 @@ const byAge = (a: DeckRow, b: DeckRow): number =>
 export function ownedDecks<R extends DeckRow>(rows: readonly R[], programOf: ProgramOf, lookup: CyberwareLookup): OwnedDeck<R>[] {
   const decks = rows.filter((r) => r.item_category === 'programs' && !isUnpricedKey(r.item_key) && programOf(r)?.type === 'cyberdeck').sort(byAge);
   const arms = decks.some((d) => deckSide(d) !== null)
-    ? new Set(readCyberware(rows.filter((r) => r.item_category === 'cyberware'), lookup)
+    ? new Set(readCyberware(rows, lookup)
       .filter((s) => s.installed && s.working && isArmDeckOption(s.name)).map((s) => s.side))
     : new Set<Side | null>();
   return decks.map((row) => {

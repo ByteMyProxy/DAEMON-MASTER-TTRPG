@@ -185,6 +185,13 @@ export const validateHeldItem = ajv.compile({
   additionalProperties: false,
   properties: { item_id: { type: 'string', maxLength: 60 } },
 });
+/** #609: the piece of cyberware that goes into something worn (`on`) or comes out of it. */
+export const validateHostOption = ajv.compile({
+  type: 'object',
+  required: ['item_id', 'on'],
+  additionalProperties: false,
+  properties: { item_id: { type: 'string', maxLength: 60 }, on: { type: 'boolean' } },
+});
 /** #522: the ammunition to reload with, null to empty the magazine. */
 export const validateReload = ajv.compile({
   type: 'object',

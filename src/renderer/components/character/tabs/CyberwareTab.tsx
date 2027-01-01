@@ -66,6 +66,7 @@ import { useNetrunningStore } from '@/state/netrunningStore';
 import { parseJsonObject } from '@shared/utils/rawObject';
 import { LOOSE_ARM_ERRORS, changesWithAnAction, comesOffWhole, readLooseArm, wholeArm } from '@shared/data/quickChange';
 import {
+  isFitted,
   readCyberware,
   foundationInstances,
   installCandidates,
@@ -532,7 +533,9 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     });
   }, [characterId, items, character.cyberware]);
 
-  const states = useMemo(() => readCyberware(rows, lookup), [rows, lookup]);
+  // #609: with everything the character has, since some of it is in something they wear or under a glove
+  const states = useMemo(() => readCyberware(characterId ? items.map((i) => ({ ...i, slot: i.slot ?? null })) : rows, lookup), [characterId, items, rows, lookup]);
+  const wornPieces = states.filter((s) => s.wornIn !== undefined);
   // #487: a STAT minimum counts BODY with the implants already working, as the server does.
   const installStats = useMemo(
     () => character?.stats && raisedStats(character.stats, inventoryBodyEffects(rows, lookup)), [character?.stats, rows, lookup],
@@ -588,7 +591,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     return result;
   }, [states, instances, displayById]);
 
-  const notInstalled = useMemo(() => states.filter((s) => !s.installed), [states]);
+  const notInstalled = useMemo(() => states.filter((s) => !isFitted(s)), [states]);
 
   // Dynamic filter categories derived from the rows' types
   const filterCategories = useMemo(() => [
@@ -1345,6 +1348,22 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                 <CoatLine characterId={characterId} weaponId={s.id} coat={coatedWith(items.find((i) => i.id === s.id)?.item_data)} vials={vials} disabled={!canAct || gmControlled} />
               </div>
             ))}
+          </div>
+        </ScanPanel>
+      )}
+
+      {wornPieces.length > 0 && (
+        <ScanPanel>
+          <SectionLabel label="In something you wear" sub={`${wornPieces.length} items`} />
+          <div className="px-3 py-2 space-y-1 text-[10px] text-[#8ab4c4]" style={MONO}>
+            {wornPieces.map((s) => (
+              <div key={s.id} className="flex flex-wrap items-center gap-2">
+                <span>{s.name}: in {itemById.get(s.wornIn!)?.item_name}{sideSuffix(s.side)}{s.working ? '' : `, ${inactiveLabel(s)}`}</span>
+                {worksAgainButton(s)}
+                {s.destroyed && repairButton(s.id, false)}
+              </div>
+            ))}
+            <p style={RAJ}>They cost no Humanity. Put them in and take them out on the Gear tab.</p>
           </div>
         </ScanPanel>
       )}

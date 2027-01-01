@@ -127,7 +127,7 @@ const VIEWERS = { gear: canon('Virtuality Goggles'), cyberware: canon('Virtualit
  */
 export function netrunningKit(rows: readonly KitRow[], lookup: CyberwareLookup): { error: string | null; seesMeatspace: boolean } {
   const working = new Set(
-    readCyberware(rows.filter((r) => r.item_category === 'cyberware'), lookup).filter((s) => s.working).map((s) => canon(s.name)),
+    readCyberware(rows, lookup).filter((s) => s.working).map((s) => canon(s.name)),
   );
   const seesMeatspace = working.has(VIEWERS.cyberware)
     || rows.some((r) => r.item_category === 'gear' && canon(r.item_name) === VIEWERS.gear && readShorted(parseJsonObject(r.item_data)) === null);

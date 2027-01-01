@@ -502,7 +502,9 @@ describe('snapshot cyberware install state (#288)', () => {
     assignA();
     const shield = { hp: 10, covers: ['body'] };
     await restoreEnvelope(envelope(4, [
-      item('weapon', 'weapon', {}, 1, { slot: 'left' }),
+      item('weapon', 'weapon', {}, 1, { slot: 'mount-1' }),
+      item('glove', 'weapons', {}, 1, { slot: 'left' }), // #609: the arm a glove is on
+      item('glove-off', 'weapons', {}, 0, { slot: 'left' }),
       item('cw', 'cyberware', {}, 1, { slot: 'shield' }),
       item('armor-right', 'armor', { sp: 11, covers: ['body'] }, 1, { slot: 'right' }),
       item('s1', 'armor', shield, 1, { slot: 'shield', acquired_at: '2026-01-01T00:00:00.000Z' }),
@@ -510,6 +512,8 @@ describe('snapshot cyberware install state (#288)', () => {
       item('head-off', 'armor', { sp: 11, covers: ['head'] }, 0, { slot: 'head' }),
     ]));
     expect(row('weapon')).toMatchObject({ equipped: 1, slot: null });
+    expect(row('glove')).toMatchObject({ equipped: 1, slot: 'left' });
+    expect(row('glove-off')).toMatchObject({ equipped: 0, slot: null });
     expect(row('cw')).toMatchObject({ equipped: 1, slot: null });
     expect(row('armor-right')).toMatchObject({ slot: null });
     expect(row('s1')).toMatchObject({ equipped: 1, slot: 'shield' });

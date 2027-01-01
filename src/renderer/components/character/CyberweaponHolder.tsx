@@ -6,7 +6,7 @@ import { readLooseArm } from '@shared/data/quickChange';
 import { parseJsonObject } from '@shared/utils/rawObject';
 import { boughtQuality, qualityName } from '@shared/data/weaponQuality';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
-import type { CyberwareState } from '@shared/data/cyberwareInstall';
+import { isFitted, type CyberwareState } from '@shared/data/cyberwareInstall';
 import type { InventoryItem } from '@/state/inventoryStore';
 import { useCatalogStore } from '@/state/catalogStore';
 import { findCatalogByName } from './create/compliance';
@@ -51,7 +51,7 @@ export function CyberweaponHolder({ state, items, disabled, onChange }: Cyberwea
   const own = items.find((i) => i.id === state.id)?.item_data;
   const coat = coatedWith(own);
   // A gun stays in its option while that is in the body or in an arm that is off
-  const builtIn = holds.what === 'ranged' && (state.installed || readLooseArm(own) !== null);
+  const builtIn = holds.what === 'ranged' && (isFitted(state) || readLooseArm(own) !== null);
   const fitting = useMemo(() => {
     const implants = new Set(items.filter((i) => i.item_category === 'cyberware').map((i) => i.id));
     const category = holdsCategory(holds);

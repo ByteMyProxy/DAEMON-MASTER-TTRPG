@@ -43,8 +43,11 @@ type InstallNeed = 'action' | 'included' | 'surgery';
 
 export function installNeed(states: readonly CyberwareState[], id: string, itemData: unknown, lookup: CyberwareLookup): InstallNeed {
   if (changesWithAnAction(states, id, itemData, lookup)) return 'action';
-  return isHlPaid(itemData) || ownValue(asObject(itemData), GM_GRANTED_KEY) === true ? 'surgery' : 'included';
+  return paidBefore(itemData) ? 'surgery' : 'included';
 }
+
+/** It was installed once, or came from the GM: no price covers its installation any more. */
+export const paidBefore = (itemData: unknown): boolean => isHlPaid(itemData) || ownValue(asObject(itemData), GM_GRANTED_KEY) === true;
 
 /** Where it is usually installed: the live catalog row, else the copy the item was stored with. */
 export function venueOf(catalogItem: unknown, itemData: unknown): InstallVenue | null {
