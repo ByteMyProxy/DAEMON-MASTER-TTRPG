@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { CyberpunkCharacter, CharacterWeapon } from '@shared/types/character';
 import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
-import { getWeaponByName, getCyberwareByName, getAmmunition, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
+import { getWeaponByName, getCyberwareByName, getAmmunition, getWeapons, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
 import type { Weapon, Armor, Cyberware, NetrunnerProgram } from '@shared/types/gamedata';
 import { useCombatStore } from '@/state/combatStore';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -19,6 +19,7 @@ import { coatedWith, heldIn, vialPoison } from '@shared/data/cyberweapon';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 import { isDropped } from '@shared/combat/aimedShot';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
+import { batteryOf, batteryStatus, packBattery, shotsLeft } from '@shared/data/battery';
 import { ammoChoices, ammoName, feedOf, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
 import { looseVials } from '@/lib/vials';
 import { readShorted } from '@shared/data/cyberwareCondition';
@@ -314,6 +315,8 @@ function useMagazine(item: InventoryItem, entry: unknown) {
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   return useMemo(() => {
     if (effectiveCategory(item) !== 'weapon') return null;
+    const battery = batteryOf(entry);
+    if (battery) return { ...batteryStatus(item.item_data, (entry as Weapon).name, battery, rows), loaded: undefined }; // #603
     const feed = feedOf(entry as Weapon | undefined);
     const inside = loadedRows(rows, item.id);
     if (!feed?.size && inside.length === 0) return null;
@@ -326,6 +329,16 @@ function useMagazine(item: InventoryItem, entry: unknown) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
   }, [item, entry, rows, catalogVersion]);
+}
+
+/** #603: what is left in a spare battery pack, since two of them look the same; null for any other row. */
+function usePackCharge(item: InventoryItem): string | null {
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  return useMemo(() => {
+    const battery = packBattery(item, getWeapons());
+    return battery ? `${shotsLeft(item.item_data, battery)}/${battery.shots} shots` : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  }, [item, catalogVersion]);
 }
 
 /** #600: what is on a Light Melee Weapon, and the vials that can go on it; null for any other row. */
@@ -363,6 +376,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   const fired = isFired(item.item_data); // #522
   const entry = useCatalogEntry(effectiveCategory(item), item);
   const magazine = useMagazine(item, entry);
+  const packCharge = usePackCharge(item);
   const coat = useCoat(item, entry);
   // #602: a reload that takes several Actions, as the running fight counts them, and the biometric key
   const reload = useCombatStore((s) => (s.status?.inventory_character_id === item.character_id ? s.status.weapons?.find((w) => w.inventory_id === item.id)?.reload : undefined));
@@ -387,9 +401,10 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
           {onTheGround && <span className="ml-1.5 text-[10px] text-warning font-mono">(on the ground)</span>}
         </span>
         <StatChips item={item} />
+        {packCharge && <span className="text-[10px] shrink-0 font-mono text-text-muted">{packCharge}</span>}
         {magazine && (
           <span className={`text-[10px] shrink-0 font-mono ${magazine.rounds.count === 0 ? 'text-warning' : 'text-text-muted'}`}>
-            {magazine.rounds.count}{magazine.rounds.size === null ? '' : `/${magazine.rounds.size}`}{magazine.loaded ? ` ${magazine.loaded}` : ' empty'}
+            {magazine.rounds.count}{magazine.rounds.size === null ? '' : `/${magazine.rounds.size}`}{'battery' in magazine ? ' shots' : magazine.loaded ? ` ${magazine.loaded}` : ' empty'}
           </span>
         )}
         <div className="flex items-center gap-1 shrink-0" onClick={e => e.stopPropagation()}>

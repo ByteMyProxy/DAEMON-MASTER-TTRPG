@@ -1,6 +1,6 @@
 /** #526: how the Combat window shows and offers a Grab, a Grapple and a Human Shield. Pure; the server decides. */
 import { stasisLine } from '@shared/combat/stasis';
-import { spText } from '@/lib/damageText';
+import { KNOCKED_OUT, loweredText, spText } from '@/lib/damageText';
 import { STABILIZATION_LOST } from '@shared/combat/rules';
 import { fireText, poolBreakdown, resistText } from '@/pages/combatHelpers';
 import { activeHazards } from '@/lib/hazards';
@@ -88,11 +88,12 @@ export function humanShieldText(h: HumanShieldHit | undefined): string {
   if (!h) return '';
   const resisted = resistText(h);
   return [
-    `${h.name} is in the way and takes the hit${h.damage && !resisted ? `: ${h.damage.raw_damage} against ${spText(h.damage)}` : ''}`,
+    `${h.name} is in the way and takes the hit${h.damage?.armor_lowered ? `: ${loweredText(h.damage)}` : h.damage && !resisted ? `: ${h.damage.raw_damage} against ${spText(h.damage)}` : ''}`,
     ...(resisted ? [resisted] : []),
     `HP ${h.hp_before} → ${h.hp_after}`,
     ...(h.critical_injuries ? [`Critical Injury: ${injuryNames(h.critical_injuries)}`] : []),
     ...(h.dropped_by_injury ? [fellText(h.dropped_by_injury)] : []),
+    ...(h.unconscious ? [KNOCKED_OUT] : []),
     ...(h.ignited ? [fireText(h.ignited)] : []),
     ...(h.death_save_required ? ['Death Save required'] : []),
     ...(h.stabilization_lost ? [STABILIZATION_LOST] : []),

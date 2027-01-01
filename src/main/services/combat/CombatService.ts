@@ -160,6 +160,7 @@ import { currentPlace } from '../../../shared/rules/places.js';
 import { cannotDodge, headMultiplier, hurtByMoving, isSense, readInjuryEffects, stoppedByMoving, withLegsOut, type Involves } from '../../../shared/combat/injuryEffects.js';
 import { INJURY_ERRORS, injurySide, injuryTitle, openSides, whatFalls, type Held, type InjurySide } from '../../../shared/combat/injuredParts.js';
 import { canSuffer, isSuffered, withInjuries } from '../../../shared/combat/injuries.js';
+import { BATTERY_ERRORS } from '../../../shared/data/battery.js';
 import { GRAPPLE_ERRORS, KNOCKOUT_CHOKES, chokeSpares, npcHands, isHumanShield, shieldProblem, type GrabGoal, type GrappleAct } from '../../../shared/combat/grapple.js';
 import type { GameDataService } from '../GameDataService.js';
 import { spendLuck } from '../rolls/luckPool.js';
@@ -228,6 +229,8 @@ export interface AttackRequest {
   secondLuck?: number;
   /** #520: an NPC with a Cyberarm (Brawling only); the server knows the player's. */
   cyberarm?: boolean;
+  /** #603: the paintballs are filled with what the weapon's text names, as whoever fires it says: both cost the same. */
+  filled?: boolean;
   /** #527: a strike of Martial Arts instead of an ordinary attack; set by `specialMove` only. */
   move?: { id: SpecialMoveId; moved: boolean };
   /** #787: this is the attack of an enemy Turn that waits for its reaction. */
@@ -307,6 +310,8 @@ interface AttackWeapon {
   /** #532: needs the hand that is hurt. */
   hurtHand?: boolean;
 }
+
+const BATTERY_NAME = 'Battery pack';
 
 const sum = (rolls: readonly number[]): number => rolls.reduce((total, r) => total + r, 0);
 
@@ -414,7 +419,7 @@ export interface DefenseStrike {
 export interface DefenseAreaStrike extends Pick<DefenseStrike, 'combatantId' | 'arm' | 'combatNumber' | 'dv' | 'modifiers'> { targets: readonly AreaTarget[] }
 
 /** The player's weapon row for an attack; `round` and `ammo`: what a built-in gun fires with it (#553). */
-interface CheckedWeapon { row: InventoryItem; weapon: AttackWeapon; rangeNames: string[]; coat: string | null; round?: InventoryItem; ammo?: AmmoEffect }
+interface CheckedWeapon { row: InventoryItem; weapon: AttackWeapon; rangeNames: string[]; coat: string | null; round?: InventoryItem; ammo?: AmmoEffect; /** #603: it shoots out of its battery pack. */ powered?: true }
 
 /** What a hit reads from its target (#272 `applyHit`). */
 export interface HitTarget {
@@ -450,6 +455,10 @@ export type HitInput =
     again?: string;
     /** #602: armor whose SP is lower counts for nothing and is not worn down (Core PDF p.349-350). */
     ignoresBelow?: number;
+    /** #603: a stun weapon: whoever it would leave below 1 HP is Unconscious at 1 HP instead (Core PDF p.350). */
+    stuns?: true;
+    /** #603: the armor at the location loses `ablate` SP although nothing gets through (acid, Core PDF p.348). */
+    armorOnly?: true;
     /** #521: aimed at a leg, so damage through SP breaks it. */
     aim?: 'leg';
     /** #527: a Critical Injury this hit gives whatever armor stops, unless the target has it untreated (Core PDF p.180-181). */
@@ -472,6 +481,8 @@ export interface HitOutcome {
   ablate: boolean;
   /** Damage reached HP (through SP, or the Critical Injury bonus); the one definition (#472 A7). */
   damaged: boolean;
+  /** #603: left at 1 HP by a stun weapon, and Unconscious: the caller's to write (`knockOut`). */
+  stunned?: true;
 }
 
 /** One hit written to the player's world-state (#472 `applyHitToPlayer`). */
@@ -515,7 +526,7 @@ function facedownRoll({ stat, skill, modifier, total, applied_modifiers, d10Roll
 const newInjuries = ({ injuries, aimedInjury }: HitOutcome): ActiveCriticalInjury[] => (aimedInjury ? [...injuries, aimedInjury] : injuries);
 
 /** What a round changes of an ordinary hit. */
-const roundOf = ({ ablate, spares, noInjury, again, ignoresBelow }: AmmoEffect): Pick<Extract<HitInput, { kind: 'attack' }>, 'ablate' | 'spares' | 'noInjury' | 'again' | 'ignoresBelow'> => ({ ablate, spares, noInjury, again, ignoresBelow });
+const roundOf = ({ ablate, spares, noInjury, again, ignoresBelow, stuns }: AmmoEffect): Pick<Extract<HitInput, { kind: 'attack' }>, 'ablate' | 'spares' | 'noInjury' | 'again' | 'ignoresBelow' | 'stuns'> => ({ ablate, spares, noInjury, again, ignoresBelow, stuns });
 
 /** #530: the injuries of a hit as its answer lists them; absent without any. */
 const injuriesSaid = ({ injuries }: HitOutcome): Pick<CombatResult, 'critical_injuries'> => (injuries.length > 0 ? { critical_injuries: injuries.map((i) => ({ ...i })) } : {});
@@ -977,10 +988,10 @@ export class CombatService {
     if (held.kind === 'human') {
       const person = this.inFight(campaignId, held.of!);
       const hp = person.kind === 'player' ? this.getCharacterHp(state).current : person.hp!.current;
-      const { damage, hp_after, critical_injuries, dropped_by_injury, resist, ignited, stabilization_lost, death_save_required } = this.landRound(campaignId, state, person, { ...dice, location: 'body' }, effect, rng);
+      const { damage, hp_after, critical_injuries, dropped_by_injury, resist, ignited, stabilization_lost, death_save_required, unconscious } = this.landRound(campaignId, state, person, { ...dice, location: 'body' }, effect, rng);
       return { human_shield: {
         id: person.id, name: person.name, hp_before: hp, hp_after: hp_after ?? hp, death_save_required: death_save_required ?? false,
-        ...(damage ? { damage } : {}), ...(critical_injuries ? { critical_injuries } : {}), ...(dropped_by_injury ? { dropped_by_injury } : {}), ...(resist ? { resist } : {}), ...(ignited ? { ignited } : {}), ...(stabilization_lost ? { stabilization_lost } : {}),
+        ...(damage ? { damage } : {}), ...(critical_injuries ? { critical_injuries } : {}), ...(dropped_by_injury ? { dropped_by_injury } : {}), ...(resist ? { resist } : {}), ...(ignited ? { ignited } : {}), ...(unconscious ? { unconscious } : {}), ...(stabilization_lost ? { stabilization_lost } : {}),
       } };
     }
     const amount = effect.noDamage ? 0 : sum(dice.rolls) * (dice.times ?? 1);
@@ -998,15 +1009,18 @@ export class CombatService {
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
   private checkedWeaponRow(characterId: string, hold: WeaponHold, req: WeaponRequest): CheckedWeapon {
-    const { row, facts, jammed, coat, round, rangeNames, builtIn, hurtHand } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold, req.arrowId);
+    const { row, facts, jammed, coat, round, rangeNames, builtIn, hurtHand, charges } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string, hold, req.arrowId);
     if (builtIn && req.attackKind === 'thrown') throw new ValidationError(WEAPON_ERRORS.NOT_THROWN);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
     if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
     const weapon: AttackWeapon = { ...mergeWeaponFacts(facts, req), hurtHand };
-    checkFire(req.fireMode, weapon, round ?? undefined, round ? this.inventoryService.roundsLeft(characterId, row) : undefined);
+    checkFire(req.fireMode, weapon, round ?? undefined, round ? this.inventoryService.roundsLeft(characterId, row) : charges);
+    const powered = charges !== undefined && req.attackKind === 'ranged'; // #603
+    if (powered && charges < 1) throw new ConflictError(BATTERY_ERRORS.EMPTY);
+    if (powered && !this.inventoryService.chargeFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
     if (req.attackKind === 'thrown' && (round !== null) !== (req.fireMode === 'blast')) throw new ValidationError(round ? FIRE_ERRORS.BLAST_ONLY : FIRE_ERRORS.NO_BLAST); // #524
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
-    return { row, weapon, coat, rangeNames, ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
+    return { row, weapon, coat, rangeNames, ...(powered ? { powered } : {}), ...(round ? { round, ammo: this.roundEffect(characterId, round) } : {}) };
   }
 
   /** #519: a weapon of the catalog by its name; its facts go before what the client typed. */
@@ -1146,7 +1160,7 @@ export class CombatService {
     const effectiveSp = ignored ? 0 : halves ? Math.ceil(currentSp / 2) : currentSp;
     const throughSp = safeNumber(Math.max(0, raw - effectiveSp));
     // Armor ablates only "if you ended up taking any damage"
-    const ablate = throughSp > 0 && !ignored && hit.ablate !== 0;
+    const ablate = hit.armorOnly ? currentSp > 0 : throughSp > 0 && !ignored && hit.ablate !== 0;
     const newSp = ablate ? safeNumber(Math.max(0, currentSp - (hit.ablate ?? 1))) : currentSp;
     const aimed = location === 'head';
     const multiplier = aimed ? headMultiplier(target.injuries) : 1;
@@ -1177,14 +1191,15 @@ export class CombatService {
     const aimedInjury = named ?? (leg && CombatService.sided(leg, suffered, target.id));
     if (aimedInjury) bonus += CRITICAL_BONUS_DAMAGE;
     const left = hpBefore - penetrating - bonus;
-    const hpAfter = safeNumber(hit.spares && hpBefore > 1 && left < 0 ? 1 : Math.max(0, left));
+    const stunned = hit.stuns === true && hpBefore >= 1 && left < 1;
+    const hpAfter = safeNumber(stunned || (hit.spares && hpBefore > 1 && left < 0) ? 1 : Math.max(0, left));
 
     return {
       damage: {
         kind: 'attack',
         raw_damage: raw,
         armor_sp: currentSp,
-        ...(ignored ? { armor_ignored: true as const } : {}),
+        ...(ignored ? { armor_ignored: true as const } : {}), ...(hit.armorOnly ? { armor_lowered: true as const } : {}),
         effective_sp: effectiveSp,
         sp_after_ablation: newSp,
         multiplier,
@@ -1202,6 +1217,7 @@ export class CombatService {
       mortal,
       ablate,
       damaged: penetrating > 0 || bonus > 0,
+      ...(stunned ? { stunned: true as const } : {}),
     };
   }
 
@@ -1510,6 +1526,25 @@ export class CombatService {
     return inArea.filter(({ view }) => !held.includes(view.id));
   }
 
+  /** #603 (Core PDF p.348): the armor at that place loses SP, and nobody is hurt. */
+  private static acid(by: number, location: 'head' | 'body', attackKind: AttackKind): HitInput {
+    return { kind: 'attack', damage: { amount: 0 }, location, attackKind, ablate: by, armorOnly: true };
+  }
+
+  /** #603 (Core PDF p.350): Unconscious at 1 HP, for a minute as after a Choke. There is nobody in a Defense to go out. After the hit is written. */
+  private knockOut(campaignId: string, view: Pick<CombatantView, 'id' | 'defense_spot'>, { stunned }: HitOutcome): Pick<CombatResult, 'unconscious'> {
+    if (!stunned || view.defense_spot !== null) return {};
+    this.encounters.setUnconscious(campaignId, view.id, true);
+    return { unconscious: true };
+  }
+
+  /** #603: what a shot takes out of the battery pack, hit or miss; undefined for a weapon without one. Inside the attack unit; `own.row` is read again. */
+  private spendCharge(own: CheckedWeapon & { characterId: string }, count: number): CombatResult['ammo'] {
+    if (!own.powered) return undefined;
+    own.row = this.inventoryService.spendCharge(own.characterId, own.row, count);
+    return { name: BATTERY_NAME, left: this.inventoryService.roundsLeft(own.characterId, own.row) };
+  }
+
   /** What a round that hits does to its target, written at once: its dice, or the check its text asks for (no dice are needed then). Same terms as `land`. */
   private landRound(
     campaignId: string, state: WorldState, target: CombatantView, dice: { rolls: number[]; sides: number; times?: number; location: 'head' | 'body'; attackKind: AttackKind }, effect: AmmoEffect, rng?: RngFn,
@@ -1519,6 +1554,7 @@ export class CombatService {
       const hit = this.land(campaignId, state, target, { kind: 'attack', damage: { rolls, sides, times }, location, attackKind, ...roundOf(effect) }, rng);
       return { ...hit, ...this.catchFire(campaignId, target.id, effect, hit.damage) };
     }
+    if (effect.lowersSp !== undefined) return this.land(campaignId, state, target, CombatService.acid(effect.lowersSp, location, attackKind), rng); // #603
     if (!effect.resist) return {};
     if (target.defense_spot !== null) return { no_effect: true }; // nothing that lives in a Defense, and no cyberware (FAQ p.4)
     const resist = this.resistCheck(campaignId, state, target, effect.resist, rng);
@@ -2621,13 +2657,13 @@ export class CombatService {
       const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
       const fell = applied.finalize();
       return {
-        ...fell, damage: applied.damage, hp_after: applied.outcome.hpAfter, ...injuriesSaid(applied.outcome), aimed_injury: applied.outcome.aimedInjury,
+        ...fell, ...this.knockOut(campaignId, target, applied.outcome), damage: applied.damage, hp_after: applied.outcome.hpAfter, ...injuriesSaid(applied.outcome), aimed_injury: applied.outcome.aimedInjury,
         death_save_required: applied.outcome.hpAfter <= 0, ...(applied.stabilizationLost ? { stabilization_lost: true } : {}),
       };
     }
     return this.encounters.withActiveNpc(campaignId, target.id, (row) => {
       const { out, damage, update } = this.npcHit(row, hit, rng);
-      return { result: { damage, hp_after: out.hpAfter, ...injuriesSaid(out), ...this.npcLosesParts(campaignId, state, row, out), aimed_injury: out.aimedInjury, death_save_required: out.hpAfter <= 0 }, update };
+      return { result: { damage, hp_after: out.hpAfter, ...injuriesSaid(out), ...this.knockOut(campaignId, row, out), ...this.npcLosesParts(campaignId, state, row, out), aimed_injury: out.aimedInjury, death_save_required: out.hpAfter <= 0 }, update };
     });
   }
 
@@ -2733,6 +2769,7 @@ export class CombatService {
     if (req.weaponName !== undefined) ({ weapon: weapon0, rangeNames } = this.namedCatalogWeapon(req.weaponName, req));
     if (burst) checkFire('autofire', weapon0);
     this.checkLimits(campaignId, state0, attacker0, weapon0, req);
+    if (req.filled && weapon0?.own?.lowersSp?.with === undefined) throw new ValidationError(EXOTIC_ERRORS.NOT_FILLED); // #603
     const shooter = weapon0?.own?.shooter; // #601
     const damage0 = unarmed ? null : weapon0 !== null ? weaponDice(weapon0) : parseWeaponDamage(req.weaponDamage);
     const skill0 = weapon0?.skill ?? req.weaponSkill;
@@ -2844,7 +2881,7 @@ export class CombatService {
         const coat = weaponRow?.coat ?? null;
         const own = (weaponRow?.weapon ?? weapon0)?.own;
         if (own?.shooter && !shooter) throw new ConflictError(WEAPON_ERRORS.CHANGED);
-        const effect: AmmoEffect = coat !== null ? { noDamage: true } : weaponEffect(weaponRow?.ammo ?? {}, own, (weaponRow?.weapon ?? weapon0)?.keyed); // #598
+        const effect: AmmoEffect = coat !== null ? { noDamage: true } : weaponEffect(weaponRow?.ammo ?? {}, own, (weaponRow?.weapon ?? weapon0)?.keyed, req.filled); // #598, #603
         const second = this.secondRoll(campaignId, burst || isAimed(location) ? undefined : effect.second, req.secondLuck);
         this.checkLimits(campaignId, state0, attacker, weaponRow?.weapon ?? weapon0, req);
         takeAttack(weaponRow?.weapon ?? weapon0);
@@ -2852,6 +2889,7 @@ export class CombatService {
         const thrown = attackKind === 'thrown';
         // #497: out of the hand, hit or miss, and before a jam, which is then on the thrown one
         if (weaponRow !== null && thrown) weaponRow.row = this.inventoryService.throwWeapon(weaponRow.characterId, weaponRow.row);
+        const charge = weaponRow && this.spendCharge(weaponRow, burst ? burstRounds(weaponRow.weapon) : 1); // before a jam, which is then on the same one
         // A Poor weapon jams on a natural 1, hit or miss (stored before the miss return)
         let jammedId: string | undefined;
         if (weaponRow !== null && weaponRow.weapon.quality === 'poor' && r.fumble) {
@@ -2870,6 +2908,7 @@ export class CombatService {
           common.jammed_inventory_id = jammedId;
         }
         if (npcJammed) common.weapon_jammed = true;
+        if (charge) common.ammo = charge;
         if (weaponRow?.round) { // #553, #522: fired, hit or miss
           if (burst) this.inventoryService.useRounds(weaponRow.characterId, weaponRow.row, burstRounds(weaponRow.weapon));
           else this.inventoryService.useRound(weaponRow.characterId, weaponRow.round);
@@ -2884,14 +2923,14 @@ export class CombatService {
           return { result: { ...common, ...this.hitInTheWay(campaignId, state0, target, dice, effect, rng), hp_after: hpBefore, death_save_required: false } };
         }
         this.touched(campaignId, targetId, attackKind); // before what is on the blade, which may put them to sleep again
-        if (own?.noDamage && !own.check) common.gm_effect = true;
+        if (own?.noDamage && !own.check && effect.lowersSp === undefined) common.gm_effect = true;
         if (effect.noDamage) {
           // #552, #553 (Core PDF p.345, p.355, FAQ): the poison instead of the weapon's damage, and only for what is alive
           if (coat !== null) common.coated_with = coat;
           const poison = target.defense_spot !== null ? undefined : coat !== null ? this.inventoryService.poisonOf(coat) : effect.resist;
           if (poison) common.resist = this.resistCheck(campaignId, state0, target, poison, rng);
           else if (effect.resist && target.defense_spot !== null) common.no_effect = true;
-          hit = common.resist ? this.failedHit(common.resist) : null;
+          hit = common.resist ? this.failedHit(common.resist) : effect.lowersSp !== undefined ? CombatService.acid(effect.lowersSp, landing.location, attackKind) : null; // #603
         } else hit = { kind: 'attack', damage: { rolls: rollDamage(dmg.count, dmg.sides, rng).rolls, sides: dmg.sides, times: common.autofire?.times }, ...landing, attackKind, ...roundOf(effect), named };
         if (hit === null) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
         const applied = this.npcHit(target, hit, rng);
@@ -2904,6 +2943,7 @@ export class CombatService {
           death_save_required: applied.out.hpAfter <= 0,
           ...(hit.kind === 'attack' ? this.catchFire(campaignId, targetId, effect, applied.damage) : {}),
         };
+        Object.assign(result, this.knockOut(campaignId, target, applied.out)); // #603
         if (silentKill(unseen, hpBefore, applied.out.hpAfter, weaponRow?.weapon.skill ?? skill0)) Object.assign(result, { death_save_required: false, death_save_failed: true });
         if (req.move?.id === 'flying_kick') { this.encounters.setProne(campaignId, targetId, true); result.prone = true; }
         if (drop && hit.kind === 'attack' && applied.damage.penetrating_damage > 0) result.dropped = drop();
@@ -2961,7 +3001,7 @@ export class CombatService {
         return state;
       }
 
-      const effect = weaponEffect({}, weapon0?.own, weapon0?.keyed); // #598
+      const effect = weaponEffect({}, weapon0?.own, weapon0?.keyed, req.filled); // #598, #603
       const rolls = effect.noDamage ? [] : rollDamage(dmg.count, dmg.sides, rng).rolls;
       if (req.interpose || target.stasis) {
         result = {
@@ -2974,8 +3014,8 @@ export class CombatService {
       this.touched(campaignId, targetId, attackKind);
       if (effect.noDamage) {
         result = {
-          ...common, ...(effect.resist ? {} : { gm_effect: true as const }), hp_after: hp.current, death_save_required: false,
-          ...this.landRound(campaignId, state, target, { rolls, sides: dmg.sides, location: 'body', attackKind }, effect, rng), // #601
+          ...common, ...(effect.resist || effect.lowersSp !== undefined ? {} : { gm_effect: true as const }), hp_after: hp.current, death_save_required: false,
+          ...this.landRound(campaignId, state, target, { rolls, sides: dmg.sides, location: landing.location, attackKind }, effect, rng), // #601
         };
         if (jamNpc(side, r.attack)) result.weapon_jammed = true;
         return this.validateAndWrite(state);
@@ -2992,6 +3032,7 @@ export class CombatService {
         death_save_required: applied.outcome.hpAfter <= 0,
         ...this.catchFire(campaignId, targetId, effect, applied.damage),
       };
+      Object.assign(result, this.knockOut(campaignId, target, applied.outcome)); // #603
       if (silentKill(unseen, hp.current, applied.outcome.hpAfter, skill0)) {
         Object.assign(result, { death_save_required: false, death_save_failed: true });
         this.rollDeathSave(campaignId, state, { forceFail: 'silent_kill' });
@@ -3092,6 +3133,8 @@ export class CombatService {
     const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'attack', req.secondLuck);
     const { attack, fumble } = this.rollAttack(campaignId, side, CombatService.square(attacker), { attackKind, location: 'body', dodge: false, dv: range?.dv ?? SHELL.dv, modifiers: [...(req.modifiers ?? []), ...luck], at: req.targets.map((t) => t.id), second }, rng);
     const result: AreaAttackResult = { area: req.mode, attacker_id: attackerId, attack, targets: [], ...(range ? { range } : {}), ...(attackKind === 'thrown' ? { thrown: true as const } : {}) };
+    const charge = own && this.spendCharge(own, 1); // #603
+    if (charge) result.ammo = charge;
     if (weapon.quality === 'poor' && fumble && (own || attacker.kind === 'npc')) { // a weapon without a row has no jam to keep
       if (own) result.jammed_inventory_id = this.inventoryService.markJammed(own.characterId, own.row);
       else this.encounters.markNpcJammed(campaignId, encounterId, attackerId, 'ranged');
@@ -3205,6 +3248,8 @@ export class CombatService {
     const luck = spendLuck(this.db.getDatabase(), campaignId, req.luck ?? 0, 'skill_check');
     const suppression = CombatService.rollOwn({ ...shooter, terms: [...shooter.terms, ...luck] }, rng);
     const result: SuppressionResult = { suppression, attacker_id: req.attackerId, targets: [] };
+    const charge = own && this.spendCharge(own, BURST_ROUNDS); // #603
+    if (charge) result.ammo = charge;
     if (own?.round) {
       this.inventoryService.useRounds(own.characterId, own.row, BURST_ROUNDS);
       this.inventoryService.dropReload(own.characterId, own.row.id); // #602
@@ -3899,6 +3944,7 @@ export class CombatService {
       if (!characterId) return { next, reverted, date, living: [], deck_jobs: [], repairs: [], ...weathered };
       this.inventoryService.endCoats(characterId);
       this.inventoryService.gatherArrows(characterId);
+      this.inventoryService.rechargePacks(characterId, hours); // #603
       const deck_jobs = idle ? [] : this.inventoryService.passDeckHours(characterId, hours);
       const repairs = this.inventoryService.passRepairHours(characterId, idle ? 0 : hours - deck_jobs.length, hours);
       const recovering = this.inventoryService.passRecovery(characterId, hours); // #556

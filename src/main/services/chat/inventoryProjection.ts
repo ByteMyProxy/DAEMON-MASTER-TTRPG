@@ -73,6 +73,8 @@ export function projectInventoryForGM(
   magazineSize: (row: { item_key: string }) => number | null = () => null,
   /** #598: what is special about an exotic, in plain words. */
   exoticLines: (row: { item_key: string }) => readonly string[] = () => [],
+  /** #603: the battery pack in a weapon that runs on one. */
+  batteryLeft: (row: { item_key: string; item_data: string }) => { left: number; shots: number } | null = () => null,
 ): GMInventoryItem[] {
   const ammunition = items.map((i) => ({ ...i, item_key: i.item_key ?? '' }));
   const cyberwareRows = items.filter(i => i.item_category === 'cyberware');
@@ -129,6 +131,8 @@ export function projectInventoryForGM(
       const inside = loadedRows(ammunition, id);
       projected.magazine = inside.length === 0 ? `empty, holds ${size}` : `${inside.reduce((sum, r) => sum + roundsOf(r), 0)} of ${size}, ${ammoName(inside[0])}`;
     }
+    const battery = isWeapon && item_key ? batteryLeft({ item_key, item_data }) : null;
+    if (battery) projected.magazine = `${battery.left} of ${battery.shots} shots left in its battery pack`;
     if (equipped !== 1 && isDropped(parseJsonObject(item_data))) projected[ownValue(parseJsonObject(item_data), 'taken_by') === undefined ? 'on_the_ground' : 'taken_from_hand'] = true;
     const hp = shieldRowHp({ item_category, item_data });
     if (hp) projected.shield_hp = { current: hp.current, max: hp.max };

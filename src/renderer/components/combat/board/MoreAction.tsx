@@ -137,10 +137,10 @@ function ReloadAction({ status, actor, weapons, weaponId, card, out, gm, used, b
   if (!gun || !characterId) return null;
   const loads = gun.loads ?? [];
   const name = picked.of === gun.inventory_id ? picked.name : '';
-  const unload = name === UNLOAD && (gun.rounds?.count ?? 0) > 0;
+  const unload = !gun.battery && name === UNLOAD && (gun.rounds?.count ?? 0) > 0;
   const { choice, wanted } = gun.rounds ? loadChoice(gun, name) : { choice: loads.find((l) => l.name === name) ?? loads[0], wanted: undefined };
   const full = !unload && choice !== undefined && gun.rounds !== undefined && gun.rounds.count >= (gun.rounds.size ?? 0) && choice.name === gun.loaded;
-  const why = firstOf(out, gm, unload ? '' : loads.length === 0 ? sentence(card?.problem) || 'You own no ammunition for it.' : !choice ? (wanted ? `No more ${wanted}: choose the ammunition.` : 'Choose the ammunition.') : full && 'It is fully loaded.', used);
+  const why = firstOf(out, gm, unload ? '' : loads.length === 0 ? sentence(card?.problem) || (gun.battery ? 'You own no fuller spare pack.' : 'You own no ammunition for it.') : !choice ? (wanted ? `No more ${wanted}: choose the ammunition.` : 'Choose the ammunition.') : full && 'It is fully loaded.', used);
   const go = () => run(async () => {
     let begun: { done: number; of: number } | undefined; // #602
     if (gun.rounds) begun = (await reloadWeapon(characterId, gun.inventory_id, unload ? null : choice!.item_id))?.reload;
@@ -157,12 +157,12 @@ function ReloadAction({ status, actor, weapons, weaponId, card, out, gm, used, b
       <div className="grid items-start gap-3 @3xl:grid-cols-2">
         <Chips
           id="more-gun-label" label="Weapon" columns="grid-cols-2" value={gun.inventory_id} onChange={setChosen}
-          chips={guns.map((w) => ({ value: w.inventory_id, label: w.name, sub: w.rounds ? `${w.rounds.count}/${w.rounds.size} rounds${w.loaded ? `, ${w.loaded}` : ''}` : 'Empty' }))}
+          chips={guns.map((w) => ({ value: w.inventory_id, label: w.name, sub: w.rounds ? `${w.rounds.count}/${w.rounds.size} ${w.battery ? 'shots' : 'rounds'}${w.loaded ? `, ${w.loaded}` : ''}` : 'Empty' }))}
         />
-        {(loads.length > 0 || (gun.rounds?.count ?? 0) > 0) && (
+        {(loads.length > 0 || (!gun.battery && (gun.rounds?.count ?? 0) > 0)) && (
           <Chips
-            id="more-ammo-label" label="Ammunition" columns="grid-cols-2" value={unload ? UNLOAD : choice?.name ?? ''} onChange={(n) => setPicked({ of: gun.inventory_id, name: n })}
-            chips={[...loads.map((l) => ({ value: l.name, label: l.name, sub: l.rounds === undefined ? 'one round' : `${l.rounds} owned` })), ...((gun.rounds?.count ?? 0) > 0 ? [{ value: UNLOAD, label: 'Nothing', sub: 'take the rounds out' }] : [])]}
+            id="more-ammo-label" label={gun.battery ? 'Spare pack' : 'Ammunition'} columns="grid-cols-2" value={unload ? UNLOAD : choice?.name ?? ''} onChange={(n) => setPicked({ of: gun.inventory_id, name: n })}
+            chips={[...loads.map((l) => ({ value: l.name, label: l.name, sub: l.rounds === undefined ? 'one round' : gun.battery ? `${l.rounds} shots` : `${l.rounds} owned` })), ...(!gun.battery && (gun.rounds?.count ?? 0) > 0 ? [{ value: UNLOAD, label: 'Nothing', sub: 'take the rounds out' }] : [])]}
           />
         )}
       </div>

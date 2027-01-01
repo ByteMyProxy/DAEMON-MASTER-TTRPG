@@ -13,9 +13,9 @@ export const weaponKey = (key: string): string => `weapon:${key}`;
 const line = (...parts: (string | false | null | undefined)[]): string => parts.filter(Boolean).join(' · ');
 
 /** The rounds in a weapon, or what else it shoots; '' when nobody counts them. */
-export function roundsText(w: Pick<InventoryWeaponStatus, 'rounds' | 'arrows' | 'loaded' | 'empty' | 'quantity' | 'grenade'>): string {
+export function roundsText(w: Pick<InventoryWeaponStatus, 'rounds' | 'arrows' | 'loaded' | 'empty' | 'quantity' | 'grenade' | 'battery'>): string {
   if (w.arrows) return `${w.arrows.reduce((n, a) => n + a.rounds, 0)} arrows`;
-  if (w.rounds) return `${w.rounds.count}${w.rounds.size === null ? '' : `/${w.rounds.size}`} rounds`;
+  if (w.rounds) return `${w.rounds.count}${w.rounds.size === null ? '' : `/${w.rounds.size}`} ${w.battery ? 'shots' : 'rounds'}`;
   if (w.grenade) return `${w.quantity} left`;
   return w.loaded !== undefined ? '1 round' : '';
 }

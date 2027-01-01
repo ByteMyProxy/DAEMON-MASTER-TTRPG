@@ -48,6 +48,10 @@ export interface AmmoEffect {
   second?: SecondChance;
   /** #602: armor with less SP than this counts for nothing against it (what the weapon says, p.349-350). */
   ignoresBelow?: number;
+  /** #603 (stun weapons, p.350): whoever it would leave below 1 HP is Unconscious at 1 HP instead. */
+  stuns?: true;
+  /** #603 (paintballs with acid, p.348): no damage, but the armor it hits loses so much SP. */
+  lowersSp?: number;
   /** It does something the server does not work out: the GM's to describe. */
   other?: true;
 }
@@ -139,6 +143,10 @@ export interface WeaponDamage {
   /** #602: armor below this SP counts for nothing; `needsKey`: only in the hand its biometric key is set to. */
   ignoresBelow?: number;
   needsKey?: true;
+  /** #603: see `AmmoEffect`; `with`: only when it is filled so. */
+  stuns?: true;
+  noAblation?: true;
+  lowersSp?: { by: number; with?: string };
   /** Its text was read, so what it does not say is as with any weapon. */
   read?: true;
 }
@@ -154,15 +162,17 @@ export function weaponDamage(weapon: object): WeaponDamage {
     ...(asks ? { check: { dv, skill, ...(injury === undefined ? {} : { injury }), ...(disables === undefined ? {} : { disables }) } } : {}),
     ...(rules?.shooter ? { shooter: rules.shooter } : {}),
     ...(rules?.ignores_sp_below === undefined ? {} : { ignoresBelow: rules.ignores_sp_below, ...(rules.needs_key ? { needsKey: true as const } : {}) }),
+    ...(rules?.leaves_at_one ? { stuns: true as const } : {}), ...(rules?.no_ablation ? { noAblation: true as const } : {}),
+    ...(rules?.no_damage && rules.lowers_sp ? { lowersSp: rules.lowers_sp } : {}),
   };
 }
 
 /**
  * What a hit does: what the weapon says goes before the ammunition; `own` is there for an exotic only. One whose text was not read and
  * whose round burns is the GM's (#252): nobody knows whether the weapon has a fire of its own. `keyed`: it is in the hand its biometric
- * key is set to (#602); whoever does not say so gets the plain weapon.
+ * key is set to (#602); whoever does not say so gets the plain weapon. `filled`: with what its text says it can be filled with (#603).
  */
-export function weaponEffect(effect: AmmoEffect, own: WeaponDamage | undefined, keyed = false): AmmoEffect {
+export function weaponEffect(effect: AmmoEffect, own: WeaponDamage | undefined, keyed = false, filled = false): AmmoEffect {
   if (!own) return effect;
   const { burns: lesser, ...rest } = effect;
   const burns = own.burns ?? (own.read ? lesser : undefined);
@@ -170,6 +180,8 @@ export function weaponEffect(effect: AmmoEffect, own: WeaponDamage | undefined, 
     ...rest, ...(burns === undefined ? {} : { burns }), ...(own.noInjury ? { noInjury: true as const } : {}),
     ...(own.noDamage ? { noDamage: true as const } : {}), ...(own.check ? { resist: own.check } : {}),
     ...(own.ignoresBelow === undefined || (own.needsKey && !keyed) ? {} : { ignoresBelow: own.ignoresBelow }),
+    ...(own.noAblation ? { ablate: 0 } : {}), ...(own.stuns ? { stuns: true as const } : {}),
+    ...(own.lowersSp && (filled || own.lowersSp.with === undefined) ? { lowersSp: own.lowersSp.by } : {}),
     ...(lesser !== undefined && burns === undefined ? { other: true as const } : {}),
   };
 }

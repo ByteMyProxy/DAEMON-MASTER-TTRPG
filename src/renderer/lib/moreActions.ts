@@ -79,8 +79,8 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   if (guns.length > 0) {
     const [first] = guns;
     const full = guns.every((w) => w.rounds && w.rounds.count >= (w.rounds.size ?? 0));
-    add('reload', 'Reload', guns.length > 1 ? count(guns.length, 'weapon', 'weapons') : first.rounds ? `${first.rounds.count}/${first.rounds.size} rounds` : 'Empty',
-      guns.some(canTake) ? (full ? 'Fully loaded' : undefined) : 'No ammunition for it');
+    add('reload', 'Reload', guns.length > 1 ? count(guns.length, 'weapon', 'weapons') : first.rounds ? `${first.rounds.count}/${first.rounds.size} ${first.battery ? 'shots' : 'rounds'}` : 'Empty',
+      guns.some(canTake) ? (full ? 'Fully loaded' : undefined) : guns.every((w) => w.battery) ? (full ? 'Fully charged' : 'No fuller spare pack') : 'No ammunition for it');
   }
   const vials = status?.vials ?? [];
   if (player && vials.length > 0 && weapons.some((w) => w.coatable || w.coated_with)) { // #600

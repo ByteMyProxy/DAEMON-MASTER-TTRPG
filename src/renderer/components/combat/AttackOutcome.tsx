@@ -1,6 +1,7 @@
 import type { CombatResult } from '@shared/types/combat';
 import { injuryTitle } from '@shared/combat/injuredParts';
 import { rangeText } from '@/lib/attackRange';
+import { KNOCKED_OUT, loweredText } from '@/lib/damageText';
 import { burstText } from '@/lib/fireModes';
 import { humanShieldText } from '@/lib/grapple';
 import { STABILIZATION_LOST_LINE, againstText, aimedText, ammoText, defenseLogText, poolBreakdown, resistText, shieldText, shooterText } from '@/pages/combatHelpers';
@@ -34,7 +35,8 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
       {result.shield && <div>{shieldText(result.shield)}</div>}
       {result.human_shield && <div className="text-warning">{humanShieldText(result.human_shield)}</div>}
       {resisted && <div className="text-warning">{resisted}</div>}
-      {result.damage && !resisted && (
+      {result.damage?.armor_lowered && <div>The hit: {loweredText(result.damage)}</div>}
+      {result.damage && !result.damage.armor_lowered && !resisted && (
         <>
           <div>
             Raw damage: {result.damage.raw_damage} | Armor SP:{' '}
@@ -59,6 +61,7 @@ export function AttackOutcome({ result }: { result: CombatResult }) {
       {result.critical_injuries?.map((injury, i) => (
         <div key={i} className="text-warning">Critical Injury: {injuryTitle(injury)}</div>
       ))}
+      {result.unconscious && <div className="text-warning">{KNOCKED_OUT}: a stun weapon leaves nobody below that.</div>}
       {aimed && <div className="text-warning">{aimed}</div>}
       {result.shooter && <div className="text-warning">{shooterText(result.shooter)}</div>}
       {result.death_save_failed && <div className="text-danger font-semibold">A silent weapon from an unnoticed ambush: the Death Save fails at once.</div>}

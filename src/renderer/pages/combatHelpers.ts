@@ -332,6 +332,8 @@ export interface AttackRequestInput {
   weaponInventoryId?: string;
   /** #522: which arrow a bow shoots. */
   arrowId?: string;
+  /** #603: with what the weapon's text says it can be filled with. */
+  filled?: boolean;
   /** #271: a burst instead of one shot. */
   autofire?: boolean;
 }
@@ -354,6 +356,7 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
     body.weapon_skill = i.weaponSkill;
     if (i.weaponType !== undefined) body.weapon_type = i.weaponType;
     if (i.autofire) body.fire_mode = 'autofire';
+    if (i.filled) body.filled = true; // #603
   }
   if (usesRange(i.kind)) {
     body.distance = i.distance;
@@ -444,6 +447,8 @@ export interface LegacyWeaponFacts {
   damage_missing?: true;
   /** #598 */
   no_damage?: true;
+  /** #603 */
+  filling?: string;
   shell_only?: true;
   skill?: string;
   type?: CharacterWeapon['type'] | 'thrown';
@@ -476,6 +481,7 @@ export function legacyWeaponFacts(weapon: CharacterWeapon, catalogRow: Weapon | 
   if (facts.damage !== undefined) out.damage = facts.damage;
   if (facts.damage_missing) out.damage_missing = true;
   if (facts.no_damage) out.no_damage = true;
+  if (facts.filling !== undefined) out.filling = facts.filling;
   if (facts.shell_only) out.shell_only = true;
   if (facts.skill !== undefined) out.skill = facts.skill;
   return out;

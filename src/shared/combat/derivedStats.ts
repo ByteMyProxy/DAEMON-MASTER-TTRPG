@@ -161,6 +161,8 @@ export interface WeaponRowFacts {
   own?: WeaponDamage;
   /** #598: it deals no damage; what a hit does is said another way. */
   no_damage?: true;
+  /** #603: what its paintballs can be filled with, which takes SP off the armor they hit. */
+  filling?: string;
   /** #602, exotics only: what firing it asks for, the rounds of a burst when they are its own, and the biometric key that is set. */
   limits?: ShotLimits;
   burst?: number;
@@ -252,6 +254,7 @@ export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, un
   if (own?.noDamage) out.no_damage = true; // no gap: it has no dice
   else if (damage !== undefined) out.damage = damage;
   else if (cat) out.damage_missing = true;
+  if (own?.lowersSp?.with !== undefined) out.filling = own.lowersSp.with;
   if (skill !== undefined) out.skill = skill;
   if (kind !== undefined) out.kind = kind;
   const rof = readRof(ownValue(src, 'rof'), kind === 'melee' ? MELEE_CLASSES.find((c) => c === meleeClass) : undefined);

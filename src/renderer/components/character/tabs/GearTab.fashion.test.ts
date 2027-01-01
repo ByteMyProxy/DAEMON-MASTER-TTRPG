@@ -147,3 +147,21 @@ it('sets the biometric key of a weapon that has one, and says how far a reload i
   await act(async () => { button('Clear the key')!.click(); });
   expect(setWeaponKey).toHaveBeenLastCalledWith('c', '1', false);
 });
+
+it('shows the battery pack of a weapon and changes it for the spare one (#603)', async () => {
+  setCatalogSnapshot({ weapons: [{ name: '[EXAMPLE] Zapper', type: 'exotic', damage: '3d6', rof: 1, cost: 10, availability: 'cheap', description: '[EXAMPLE]', skill: 'Handgun', exotic_rules: { battery: { shots: 8, hours: 1, cost: 50 } } }] } as never);
+  const reloadWeapon = vi.fn(async () => undefined);
+  const base = { character_id: 'c', acquired_at: '2026-01-01T00:00:00Z', equipped: 1, slot: null, quantity: 1, purchase_price: null };
+  useInventoryStore.setState({ items: [
+    { ...base, id: '1', item_category: 'weapons', item_key: 'weapons:[example] zapper', item_name: '[EXAMPLE] Zapper', item_data: '{"battery_used":6}' },
+    { ...base, id: '2', equipped: 0, item_category: 'gear', item_key: 'gear:battery pack ([example] zapper)', item_name: 'Battery Pack ([EXAMPLE] Zapper)', item_data: '{"battery_used":1}' },
+  ], fetchInventory: async () => {}, reloadWeapon } as never);
+  useCombatStore.setState({ status: null, statusFor: null } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  for (const charge of ['2/8 shots', '7/8 shots']) expect(container.textContent).toContain(charge); // the weapon and the spare one
+  await act(async () => { [...container.querySelectorAll('span')].find((e) => e.textContent === '[EXAMPLE] Zapper')!.click(); });
+  expect(container.textContent).toContain('Battery pack: 2 of 8 shots');
+  await act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent === 'Change the pack')!.click(); });
+  expect(reloadWeapon).toHaveBeenCalledWith('c', '1', '2');
+});

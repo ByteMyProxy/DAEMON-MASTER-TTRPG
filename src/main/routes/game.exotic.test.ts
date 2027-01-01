@@ -81,12 +81,12 @@ describe('what goes into an exotic (Core PDF p.343)', () => {
     inventoryService.reloadWeapon(s.c, item, s.lot('Biting', 'arrow'));
     expect((await s.seen(item)).rounds).toEqual({ count: 3, size: 3 });
   });
-  it('nobody counts for one whose text was not read, or that runs on a battery', async () => {
+  it('nobody counts for one whose text was not read, and one that runs on a battery fires no rounds', async () => {
     const s = await scene();
-    for (const name of ['Mute Oddity', 'Humming Oddity']) {
+    for (const [name, seen, left] of [['Mute Oddity', { untracked: true }, undefined], ['Humming Oddity', { battery: true, rounds: { count: 5, size: 5 } }, { name: 'Battery pack', left: 4 }]] as const) { // #603
       const item = s.own(name);
-      expect(await s.seen(item)).toMatchObject({ untracked: true });
-      expect((await s.attack({ weaponInventoryId: item }, 9, 3, 4, 5)).ammo).toBeUndefined();
+      expect(await s.seen(item)).toMatchObject(seen);
+      expect((await s.attack({ weaponInventoryId: item }, 9, 3, 4, 5)).ammo).toEqual(left);
       inventoryService.setEquipped(s.c, item, false);
     }
   });

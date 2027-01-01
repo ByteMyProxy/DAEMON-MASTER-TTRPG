@@ -38,6 +38,7 @@ describe('moreCards', () => {
   it.each([
     ['held by somebody', { ...YOU, grapple: { role: 'defender', other: 'npc' } }, facts(), 'grapple', 'Held: Grab to break free'],
     ['Initiative is rolled', YOU, facts({}, {}, { round: 1 }), 'ambush', 'Before Initiative only'],
+    ['a battery pack without a spare one', YOU, facts({ weapons: [{ inventory_id: 'g', battery: true, rounds: { count: 2, size: 8 }, loads: [] }] as never }), 'reload', 'No fuller spare pack'],
     ['a full magazine', YOU, facts({ weapons: [{ inventory_id: 'g', rounds: { count: 8, size: 8 }, loads: [{}] }] as never }), 'reload', 'Fully loaded'],
     ['no ammunition', YOU, facts({ weapons: [{ inventory_id: 'g', empty: true, loads: [] }] as never }), 'reload', 'No ammunition for it'],
     ['Speedware that cools down', YOU, facts({}, { speedware: { kind: 'activated', active: false, cooldown_hours: 2 } }), 'speedware', 'Cooling down: 2 h'],

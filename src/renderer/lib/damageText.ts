@@ -45,12 +45,19 @@ export function npcDamageBody(amount: number, target: DamageTarget, attackKind: 
 /** The armor a hit met; #602: a weapon may ignore armor this weak. */
 export const spText = ({ armor_sp, armor_ignored }: Pick<DamageBreakdown, 'armor_sp' | 'armor_ignored'>): string => `SP ${armor_sp}${armor_ignored ? ' (ignored)' : ''}`;
 
+/** #603: a hit that only takes SP off the armor. */
+export const loweredText = (d: Pick<DamageBreakdown, 'armor_sp' | 'sp_after_ablation'>): string =>
+  (d.armor_sp > 0 ? `no damage, armor SP ${d.armor_sp} → ${d.sp_after_ablation}` : 'no damage, and no armor there to lose SP');
+/** #603: a stun weapon stops at 1 HP. */
+export const KNOCKED_OUT = 'Unconscious at 1 HP';
+
 /** The hit itself: `raw N vs SP s: HP a → b` for an attack, `N direct: HP a → b` otherwise, plus the injury. */
 export function damageSummary(result: CombatResult): string {
   const d = result.damage;
   const hp = `HP ${result.hp_before} → ${result.hp_after}`;
   let text: string;
-  if (d && d.location !== undefined && d.kind !== 'direct' && d.kind !== 'brain') {
+  if (d?.armor_lowered) text = loweredText(d); // #603
+  else if (d && d.location !== undefined && d.kind !== 'direct' && d.kind !== 'brain') {
     const sp = d.armor_ignored ? spText(d) : `SP ${d.effective_sp ?? d.armor_sp}`;
     const mult = d.multiplier !== undefined && d.multiplier > 1 ? ` x${d.multiplier}` : '';
     text = `raw ${d.raw_damage} vs ${sp}${mult}: ${hp}`;
@@ -60,6 +67,7 @@ export function damageSummary(result: CombatResult): string {
   if (d?.bonus_damage) text += ` (+${d.bonus_damage} Critical Injury bonus)`;
   const injury = (result.critical_injuries ?? []).map((i) => injuryNameText(injuryTitle(i))).filter(Boolean).join(', ');
   if (injury) text += `, Critical Injury: ${injury}`;
+  if (result.unconscious) text += `, ${KNOCKED_OUT}`; // #603
   if (result.dropped_by_injury) text += `, ${fellText(result.dropped_by_injury)}`; // #533
   return text;
 }

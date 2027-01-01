@@ -163,6 +163,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const [fire, setFire] = useState<{ of: string; mode: FireMode }>({ of: '', mode: 'single' });
   const [area, setArea] = useState<{ of: string; pick: AreaPick }>({ of: '', pick: NOBODY });
   const [reach, setReach] = useState({ of: '', ok: true });
+  const [filledOf, setFilledOf] = useState(''); // #603: the weapon whose paintballs are filled
   const [npcArms, setNpcArms] = useState<ReadonlySet<string>>(new Set());
   const setCondition = useCombatStore((s) => s.setCondition);
   const clearNpcJam = useCombatStore((s) => s.clearNpcJam);
@@ -295,7 +296,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   // Not in the catalog and no stored damage: the player types it
   const asksDamage = !usesBody && !noDamage && weaponFacts?.damage === undefined && !weaponFacts?.no_damage && (hasWeapon || !isPlayerAttacker);
   const damage = usesBody ? bodyDice ?? '' : asksDamage ? damageText.trim() : weaponFacts?.damage ?? '';
-  const shownDamage = suppress ? 'none' : burst ? dice(AUTOFIRE_DICE) : shells ? dice(SHELL.dice) : damage || (!usesBody && weaponFacts?.no_damage ? 'none, the GM says what a hit does' : '—');
+  const filled = weaponFacts?.filling !== undefined && filledOf === weaponOf;
+  const shownDamage = suppress ? 'none' : burst ? dice(AUTOFIRE_DICE) : shells ? dice(SHELL.dice) : damage || (!usesBody && weaponFacts?.no_damage ? (filled ? 'none, a hit takes SP off the armor' : 'none, the GM says what a hit does') : '—');
   const attackLabel = usesBody ? ATTACK_KIND_LABELS[activeKind] : isPlayerAttacker ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : npcWeapon?.name ?? ATTACK_KIND_LABELS[activeKind];
   const dodges = (c: CombatantView) => !isUnseen(encounter, c.id) && targetDodges(c, live, defenses, status); // #528: nobody dodges what they do not sense
   const surprised = !wide && isUnseen(encounter, target?.id);
@@ -352,7 +354,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
     jammed && 'The weapon is jammed.',
     npcDropped && 'The weapon is not in their hand.',
     handsProblem && `${handsProblem}.`,
-    empty && 'It is empty: load it first.',
+    empty && (invWeapon?.battery ? 'The battery pack is empty: change it or let it recharge.' : 'It is empty: load it first.'),
     arrows?.length === 0 && 'You have no arrow to shoot.',
     limited && `${limited}.`,
     (burst || suppress) && burstProblem(invWeapon, burst ? invWeapon?.burst : undefined) && `${burstProblem(invWeapon, burst ? invWeapon?.burst : undefined)}.`,
@@ -596,7 +598,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
         location, heldItem: heldItem?.value, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dodge, interpose,
         cyberarm: npcArm, distance: far?.distance, weaponType: ranged && !shot.known ? rangeChoice.type : undefined, weaponName,
         modifiers, luck: spend, secondLuck, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
-        arrowId: arrow?.item_id, autofire: burst,
+        arrowId: arrow?.item_id, autofire: burst, filled: filled && !wide,
       }));
       setPicker(EMPTY_PICKER); // conditions and the aim belong to one roll
       setLocation('body');
@@ -762,8 +764,14 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
           {isPlayerAttacker && activeKind === 'ranged' && invWeapon?.rounds && status?.inventory_character_id && (
             <MagazineLine
               key={invWeapon.inventory_id} characterId={status.inventory_character_id} weaponId={invWeapon.inventory_id} disabled={gmControlled || loading}
-              rounds={invWeapon.rounds} loaded={invWeapon.loaded} loads={invWeapon.loads} reload={invWeapon.reload}
+              rounds={invWeapon.rounds} loaded={invWeapon.loaded} loads={invWeapon.loads} reload={invWeapon.reload} battery={invWeapon.battery}
             />
+          )}
+          {activeKind === 'ranged' && weaponFacts?.filling !== undefined && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={filled} disabled={loading} onCheckedChange={(v) => setFilledOf(v === true ? weaponOf : '')} />
+              Filled with {weaponFacts.filling}: a hit takes SP off the armor there
+            </label>
           )}
           {activeKind === 'ranged' && weaponFacts?.limits?.mountable && attacker && attacker.defense_spot === null && (
             <label className="flex items-center gap-2 text-sm">

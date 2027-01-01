@@ -12,6 +12,14 @@ it('the weapon before the round: its fire, no Critical Injury, no damage', () =>
   expect(weaponEffect({ ablate: 3 }, { read: true, noDamage: true })).toEqual({ ablate: 3, noDamage: true });
 });
 
+it('#603: a stun weapon wears no armor down, and acid does so only when it is filled', () => {
+  expect(weaponEffect({ ablate: 3 }, { read: true, stuns: true, noAblation: true })).toEqual({ ablate: 0, stuns: true });
+  const paint = { read: true, noDamage: true, lowersSp: { by: 2, with: 'acid' } } as const;
+  expect(weaponEffect({}, paint)).toEqual({ noDamage: true });
+  expect(weaponEffect({}, paint, false, true)).toEqual({ noDamage: true, lowersSp: 2 });
+  expect(weaponEffect({}, { ...paint, lowersSp: { by: 2 } })).toEqual({ noDamage: true, lowersSp: 2 });
+});
+
 it('is read from a live row only as it should be there', () => {
   expect(weaponDamage({ type: 'exotic', burns: 4, no_critical_injury: true, exotic_rules: { no_damage: true } })).toEqual({ burns: 4, noInjury: true, read: true, noDamage: true });
   for (const bad of [{ burns: 0 }, { burns: 1.5 }, { burns: 999 }, { no_critical_injury: 'yes' }, { type: 'exotic', exotic_rules: { magazine: 0 } }]) expect(weaponDamage(bad)).toEqual({});

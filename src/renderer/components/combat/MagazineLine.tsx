@@ -10,7 +10,7 @@ type MagazineLineProps = {
   weaponId: string;
   /** #557: the GM plays the character. */
   disabled?: boolean;
-} & Required<Pick<InventoryWeaponStatus, 'rounds'>> & Pick<InventoryWeaponStatus, 'loaded' | 'loads' | 'reload'>;
+} & Required<Pick<InventoryWeaponStatus, 'rounds'>> & Pick<InventoryWeaponStatus, 'loaded' | 'loads' | 'reload' | 'battery'>;
 
 /** #785: what each weapon was last loaded with: an empty one does not say it any more. */
 const lastLoaded = new Map<string, string>();
@@ -27,7 +27,7 @@ export const reloadLabel = (reload: InventoryWeaponStatus['reload'], choice: str
   (reload ? `Reload (Action ${reload.done > 0 && reload.with === choice ? reload.done + 1 : 1} of ${reload.of})` : 'Reload');
 
 /** #522: the magazine of an owned weapon and its Reload Action (Core PDF p.170-171), in the Attack form and on the Gear tab. The server decides. */
-export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = [], reload, disabled = false }: MagazineLineProps) {
+export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = [], reload, battery, disabled = false }: MagazineLineProps) {
   const reloadWeapon = useInventoryStore((s) => s.reloadWeapon);
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,19 +57,19 @@ export function MagazineLine({ characterId, weaponId, rounds, loaded, loads = []
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <span className={rounds.count === 0 ? 'text-warning' : 'text-muted-foreground'} role="status">
-        Magazine: {rounds.count}{rounds.size === null ? '' : ` of ${rounds.size}`}{loaded ? `, ${loaded}` : ''}
+        {battery ? 'Battery pack' : 'Magazine'}: {rounds.count}{rounds.size === null ? '' : ` of ${rounds.size}`}{battery ? ' shots' : loaded ? `, ${loaded}` : ''}
       </span>
       {loads.length > 0 ? (
         <>
-          <select aria-label="Ammunition to reload with" className="bg-transparent border border-border py-1 pl-2 pr-8 text-xs" value={choice?.name ?? ''} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
+          <select aria-label={battery ? 'Spare battery pack' : 'Ammunition to reload with'} className="bg-transparent border border-border py-1 pl-2 pr-8 text-xs" value={choice?.name ?? ''} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
             {!choice && <option value="" disabled>Choose the ammunition</option>}
             {loads.map((l) => <option key={l.name} value={l.name}>{l.name} ({l.rounds})</option>)}
           </select>
           {!choice && wanted !== undefined && <span className="text-warning">No more {wanted}.</span>}
-          <Button variant="outline" size="sm" title="An Action in combat" disabled={busy || disabled || nothingToDo} onClick={() => { void change(choice!.item_id); }}>{reloadLabel(reload, choice?.name)}</Button>
+          <Button variant="outline" size="sm" title="An Action in combat" disabled={busy || disabled || nothingToDo} onClick={() => { void change(choice!.item_id); }}>{battery ? 'Change the pack' : reloadLabel(reload, choice?.name)}</Button>
         </>
-      ) : rounds.size !== null && <span className="text-muted-foreground">You own no {rounds.count > 0 ? 'more ' : ''}ammunition for it.</span>}
-      {rounds.count > 0 && <Button variant="ghost" size="sm" title="An Action in combat" disabled={busy || disabled} onClick={() => { void change(null); }}>Unload</Button>}
+      ) : battery ? rounds.count < (rounds.size ?? 0) && <span className="text-muted-foreground">You own no fuller spare pack. It recharges with time.</span> : rounds.size !== null && <span className="text-muted-foreground">You own no {rounds.count > 0 ? 'more ' : ''}ammunition for it.</span>}
+      {rounds.count > 0 && !battery && <Button variant="ghost" size="sm" title="An Action in combat" disabled={busy || disabled} onClick={() => { void change(null); }}>Unload</Button>}
       {reload && reload.done > 0 && <span className="text-warning">Reload begun with {reload.with}: firing the weapon loses it.</span>}
       {error && <span role="alert" className="text-danger">{error}</span>}
     </div>

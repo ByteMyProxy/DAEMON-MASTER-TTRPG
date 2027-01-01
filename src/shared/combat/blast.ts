@@ -42,6 +42,7 @@ function readEffect(o: object | null): AmmoEffect | null {
   const [disables, injury] = [intIn(raw, 'disables', 1, DISABLES_MAX), text(raw, 'injury')]; // #601
   if (raw && (dv === undefined || skill === undefined || (!dice && !injuries && minutes === undefined && disables === undefined && injury === undefined))) return null;
   const [burns, ignoresBelow] = [intIn(o, 'burns', 1, FIRE_MAX), intIn(o, 'ignoresBelow', ...EXOTIC_LIMITS.ignores_sp_below)];
+  const lowersSp = intIn(o, 'lowersSp', ...EXOTIC_LIMITS.by); // #603
   return {
     ...(ablate === undefined ? {} : { ablate }),
     ...(raw ? { resist: {
@@ -51,6 +52,7 @@ function readEffect(o: object | null): AmmoEffect | null {
       ...(ownValue(raw, 'eyes') === true ? { eyes: true as const } : {}), ...(ownValue(raw, 'flash') === true ? { flash: true as const } : {}),
     } } : {}),
     ...(burns === undefined ? {} : { burns }), ...(ignoresBelow === undefined ? {} : { ignoresBelow }),
+    ...(lowersSp === undefined ? {} : { lowersSp }), ...(ownValue(o, 'stuns') === true ? { stuns: true as const } : {}),
     ...(ownValue(o, 'noInjury') === true ? { noInjury: true as const } : {}),
     ...(ownValue(o, 'spares') === true ? { spares: true as const } : {}),
     ...(ownValue(o, 'noDamage') === true ? { noDamage: true as const } : {}),
