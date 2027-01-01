@@ -1,0 +1,80 @@
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { useCombatStore } from '@/state/combatStore';
+import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
+import { useFitted, useLooseAttachments } from '@/lib/attachments';
+import { fitProblem, isClip, slotCost, slotsOf, usedSlots } from '@shared/data/attachments';
+import type { Weapon } from '@shared/types/gamedata';
+
+interface AttachmentLineProps {
+  weapon: InventoryItem;
+  /** Its live catalog row. */
+  entry: Weapon | undefined;
+  /** It is in an implant: what is on it stays on it. */
+  builtIn: boolean;
+  /** #557: the GM plays the character. */
+  disabled?: boolean;
+}
+
+/** #604 (Core PDF p.343-345): what is fitted to a weapon, and what the character has for it, on the Gear tab. The server decides. */
+export function AttachmentLine({ weapon, entry, builtIn, disabled = false }: AttachmentLineProps) {
+  const changeAttachment = useInventoryStore((s) => s.changeAttachment);
+  const fitted = useFitted(weapon);
+  const loose = useLooseAttachments();
+  const [picked, setPicked] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const slots = entry ? slotsOf(entry) : 0;
+  if (fitted.length === 0 && slots === 0) return null;
+
+  const choice = loose.find((l) => l.row.id === picked) ?? (loose.length === 1 ? loose[0] : undefined);
+  const problem = choice && fitProblem(entry, choice.entry, fitted.map((f) => f.entry));
+  const change = async (what: 'attach' | 'detach', itemId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await changeAttachment(weapon.character_id, weapon.id, what, itemId);
+      setPicked('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The change failed');
+    }
+    const { status, statusFor, refreshFight } = useCombatStore.getState();
+    if (statusFor && status?.inventory_character_id === weapon.character_id) await refreshFight(statusFor).catch(() => undefined);
+    setBusy(false);
+  };
+
+  return (
+    <div className="mt-0.5 mx-1 px-3 py-1.5 space-y-1 text-xs">
+      <p className="text-muted-foreground">Attachments: {usedSlots(fitted.map((f) => f.entry))} of {slots} slots{builtIn ? '. The weapon is in an implant, so nothing is changed on it' : ''}</p>
+      {fitted.map(({ row, entry: item }) => (
+        <div key={row.id} className="flex flex-wrap items-center gap-2">
+          <span>{row.item_name}{(slotCost(item) ?? 1) > 1 ? ` (${slotCost(item)} slots)` : ''}</span>
+          {!builtIn && (
+            <Button
+              variant="outline" size="sm" aria-label={`Take off ${row.item_name}`} disabled={busy || disabled}
+              title={isClip(item) ? 'The rounds in it go back to the inventory' : undefined} onClick={() => { void change('detach', row.id); }}
+            >
+              Take off
+            </Button>
+          )}
+        </div>
+      ))}
+      {!builtIn && slots > 0 && loose.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Attachment to fit" className="bg-transparent border border-border py-1 pl-2 pr-8 text-xs" value={choice?.row.id ?? ''} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
+            {!choice && <option value="" disabled>Choose the attachment</option>}
+            {loose.map(({ row }) => <option key={row.id} value={row.id}>{row.item_name}{row.quantity > 1 ? ` (${row.quantity})` : ''}</option>)}
+          </select>
+          <Button
+            variant="outline" size="sm" disabled={busy || disabled || !choice || problem !== null}
+            title={isClip(choice?.entry) ? 'The rounds in the weapon go back to the inventory' : undefined} onClick={() => { void change('attach', choice!.row.id); }}
+          >
+            Fit
+          </Button>
+          {problem && <span className="text-warning">{problem}</span>}
+        </div>
+      )}
+      {error && <span role="alert" className="text-danger">{error}</span>}
+    </div>
+  );
+}

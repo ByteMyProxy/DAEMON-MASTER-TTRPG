@@ -46,12 +46,13 @@ export interface WeaponAttachment {
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   slot_cost: number;                          // 1-2 attachment slots required
-  eligible_weapons: string[];                 // e.g., ['shoulder_arms'], ['all_ranged'], ['all_ranged_except_bows_crossbows']
+  eligible_weapons: string[];                 // as printed, e.g. ['All Non-Exotic Ranged Weapons except Bows/Crossbows']; read by isMadeFor (#604)
   prevents_concealment: boolean;              // true if attachment prevents weapon from being concealed
   effect: string;
   special_requirements?: string;              // e.g., "Requires Interface Plugs + Neural Link"
   restrictions?: string;                      // e.g., "Only one clip attachment per weapon"
   does_not_stack_with?: string[];            // e.g., ["TeleOptics Cyberware"]
+  clip_sizes?: { weapon: string; size: number }[]; // #604: a magazine's column of the Clip Chart (code only, never the LLM)
   description?: string;
 }
 

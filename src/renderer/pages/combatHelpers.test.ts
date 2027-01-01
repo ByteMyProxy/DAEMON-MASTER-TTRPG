@@ -581,7 +581,7 @@ describe('Aimed Shots (#521)', () => {
   it('nothing that is part of an arm, and no grenade, is a held item', () => {
     const you = { kind: 'player', defense_spot: null } as CombatantView;
     const w = { equipped: true, inventory_id: 'a', name: 'Blade' };
-    const own = { weapons: [w, { ...w, name: 'Claw', cyberweapon: true }, { ...w, name: 'Bomb', grenade: true }, { ...w, name: 'Spare', equipped: false }], shields: [{ inventory_id: 's', name: 'Popup', equipped: true, held_in: 'Arm' }] };
+    const own = { weapons: [w, { ...w, name: 'Claw', cyberweapon: true }, { ...w, name: 'Bayonet (Rifle)', attached: true }, { ...w, name: 'Bomb', grenade: true }, { ...w, name: 'Spare', equipped: false }], shields: [{ inventory_id: 's', name: 'Popup', equipped: true, held_in: 'Arm' }] };
     expect(heldItems(you, own as unknown as CombatStatus)).toEqual([{ value: 'a', name: 'Blade' }]);
     expect(heldItems({ ...you, defense_spot: 'top' }, own as unknown as CombatStatus)).toEqual([]);
   });

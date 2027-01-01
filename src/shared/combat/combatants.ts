@@ -60,7 +60,7 @@ export const WEAPON_ERRORS = {
   MISMATCH: 'Weapon does not match the attack',
   JAM_TOO_LARGE: 'Weapon data too large to record a jam',
   CHANGED: 'Weapon changed during the attack',
-  NOT_THROWN: 'A weapon in an implant cannot be thrown',
+  NOT_THROWN: 'A weapon in an implant or on another weapon cannot be thrown',
   NAME: 'weapon_name must name a weapon of the catalog',
   NAME_AND_ROW: 'An inventory weapon needs no weapon_name',
 } as const;

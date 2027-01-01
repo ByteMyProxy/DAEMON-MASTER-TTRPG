@@ -86,7 +86,7 @@ describe('display texts', () => {
 
   it('error texts are fixed', () => {
     expect(AMMO_ERRORS.TYPE).toBe('Invalid ammunition type');
-    expect(ATTACHMENT_ERRORS.EQUIP).toBe('Attachments cannot be equipped yet');
+    expect(ATTACHMENT_ERRORS.EQUIP).toBe('An attachment is fitted to a weapon, in the details of that weapon');
   });
 });
 

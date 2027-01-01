@@ -9,6 +9,7 @@ import type { EconomyRow, ServiceRow } from '../types/gamedata.js';
 import { ammoHoldingText, ammoRoundsPerPurchase, isLotRounds } from '../data/ammoUnit.js';
 import { validCost } from '../data/catalogGuards.js';
 import { repairCost } from '../data/itemRepair.js';
+import { fittedOn } from '../data/attachments.js';
 import { isLoose, type AmmoRow } from '../data/magazine.js';
 import { chipSkillOf } from '../data/skillChip.js';
 import { readCyberwareCondition } from '../data/cyberwareCondition.js';
@@ -74,9 +75,9 @@ export function isBroken(row: Pick<SaleRow, 'item_category' | 'item_data'>): boo
   return isDeviceBroken(row.item_data) || (shieldRowHp(row)?.destroyed ?? false);
 }
 
-/** Whether a row can leave the inventory as it is: nothing loaded, held by an implant, on the ground or installed. The server checks the rest. */
+/** Whether a row can leave the inventory as it is: nothing loaded, fitted to a weapon (#604), held by an implant, on the ground or installed. The server checks the rest. */
 export const canLeave = (row: AmmoRow & { equipped: number }, rows: readonly AmmoRow[]): boolean =>
-  isLoose(row, rows) && !isDropped(parseJsonObject(row.item_data)) && !(row.item_category === 'cyberware' && row.equipped === 1);
+  isLoose(row, rows) && fittedOn(row, rows) === null && !isDropped(parseJsonObject(row.item_data)) && !(row.item_category === 'cyberware' && row.equipped === 1);
 
 /** The least and the most a Fixer of this rank takes when they win, in percent: what the Haggle rows of the ranks reached say. */
 export function cutRange(rank: number, rows: readonly EconomyRow[]): [number, number] | null {

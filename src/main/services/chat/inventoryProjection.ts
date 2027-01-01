@@ -1,8 +1,10 @@
 import { readShorted } from '../../../shared/data/cyberwareCondition.js';
 import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
+import { attachmentsByWeapon, endsConcealment, fittedOn } from '../../../shared/data/attachments.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
 import { isDropped } from '../../../shared/combat/aimedShot.js';
+import { stripInvisible } from '../../../shared/utils/displayText.js';
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import {
@@ -26,7 +28,10 @@ interface GMInventoryItem {
   emp_shielded?: true;
   /** A Cyberarm taken off with its Quick Change Mount, and what is in it (#546). */
   in_loose_arm?: true;
-  /** The implant a weapon or a vial is in (#552). */
+  /** #604: what is fitted to a weapon; `concealable` only when that ends it. */
+  attachments?: string[];
+  concealable?: false;
+  /** The implant a weapon or a vial is in (#552), or the weapon an attachment is on (#604). */
   held_in?: string;
   /** What is in the magazine of a weapon (#522), e.g. "5 of 12, Basic Ammunition". */
   magazine?: string;
@@ -70,12 +75,15 @@ export function projectInventoryForGM(
   items: ReadonlyArray<ProjectionRow>,
   cyberwareLookup: CyberwareLookup,
   /** #522: the size of a weapon's magazine; null when it has none or nobody knows. */
-  magazineSize: (row: { item_key: string }) => number | null = () => null,
+  magazineSize: (row: { id: string; item_key: string }) => number | null = () => null,
   /** #598: what is special about an exotic, in plain words. */
   exoticLines: (row: { item_key: string }) => readonly string[] = () => [],
   /** #603: the battery pack in a weapon that runs on one. */
   batteryLeft: (row: { item_key: string; item_data: string }) => { left: number; shots: number } | null = () => null,
+  /** #604: the live catalog row of an attachment. */
+  attachment: (row: { item_key: string }) => unknown = () => undefined,
 ): GMInventoryItem[] {
+  const fitted = attachmentsByWeapon(items);
   const ammunition = items.map((i) => ({ ...i, item_key: i.item_key ?? '' }));
   const cyberwareRows = items.filter(i => i.item_category === 'cyberware');
   const states = new Map<string, CyberwareState>(
@@ -116,6 +124,8 @@ export function projectInventoryForGM(
     }
     const holder = states.get(heldIn(item_data) ?? '');
     if (holder) projected.held_in = holder.name;
+    const on = fittedOn({ id, item_category, item_data }, items);
+    if (on) projected.held_in = on.item_name;
     if (item_category === 'ammunition') {
       const weapon = items.find((i) => i.id === inWeapon(item_data));
       if (weapon) projected.held_in = weapon.item_name;
@@ -126,7 +136,11 @@ export function projectInventoryForGM(
     const isWeapon = item_category === 'weapons' || item_category === 'weapon';
     const rules = isWeapon && item_key ? rulesOf(item_key) : undefined;
     if (rules) projected.rules = rules;
-    const size = isWeapon && item_key ? magazineSize({ item_key }) : null;
+    const attachments = fitted.get(id) ?? [];
+    if (attachments.length > 0) projected.attachments = attachments.map((a) => stripInvisible(a.item_name).slice(0, 100));
+    // A popup option is concealed with whatever is on its weapon (Core PDF p.366)
+    if (!holder && attachments.some((a) => endsConcealment(attachment({ item_key: a.item_key ?? '' })))) projected.concealable = false;
+    const size = isWeapon && item_key ? magazineSize({ id, item_key }) : null;
     if (size !== null) {
       const inside = loadedRows(ammunition, id);
       projected.magazine = inside.length === 0 ? `empty, holds ${size}` : `${inside.reduce((sum, r) => sum + roundsOf(r), 0)} of ${size}, ${ammoName(inside[0])}`;

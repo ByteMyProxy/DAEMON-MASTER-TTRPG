@@ -12,6 +12,7 @@ import { SHIELD_ERRORS } from '../../shared/combat/shield.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
+import { FIT_ERRORS } from '../../shared/data/attachments.js';
 import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
@@ -338,6 +339,22 @@ for (const change of ['hold', 'release'] as const) {
       // Last await before the write: a fight or run that starts meanwhile is seen.
       await combatService.assertNoFightOrRun(characterId);
       res.json(act());
+    } catch (error) { next(error); }
+  });
+}
+
+/** #604: an attachment goes onto a weapon or comes off it, outside a fight and a run. */
+for (const change of ['attach', 'detach'] as const) {
+  router.post(`/:characterId/weapons/:inventoryId/${change}`, byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { characterId, inventoryId } = req.params;
+      if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+      if (!isValidUUID(inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+      const { item_id } = (req.body ?? {}) as { item_id: string };
+      if (!validateHeldItem(req.body) || !isValidUUID(item_id)) throw new ValidationError(FIT_ERRORS.INVALID);
+      const { combatService, inventoryService } = (req as ServiceRequest).services;
+      await combatService.assertNoFightOrRun(characterId); // the last await before the write
+      res.json(inventoryService[change](characterId, inventoryId, item_id));
     } catch (error) { next(error); }
   });
 }

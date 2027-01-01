@@ -350,6 +350,16 @@ describe('ammunition and weapon-attachments', () => {
     expect(written.extraction_metadata.weapons.dropped_count).toBe(1);
   });
 
+  it('the sizes of a magazine come from the Clip Chart, never from the model (#604)', async () => {
+    const clip = (name: string, column: string) => ({ ...VALID_ATTACHMENT, name, effect: `[EXAMPLE] equal to its ${column} entry on the Clip Chart.`, clip_sizes: [{ weapon: 'Pop', size: 99 }] });
+    const rows = (cat: string) => (cat === 'weapon-attachments' ? [clip('Long Clip', 'Extended'), clip('Round Clip', 'Drum'), { ...VALID_ATTACHMENT, clip_sizes: 'lots' }] : []);
+    const text = '# Attachments\nCost: 100eb Eligible';
+    const { written } = await run(`${text}\n\n| Type | Standard | Extended | Drum |\n|---|---|---|---|\n| Pop | 3 | 7 | 9 |\n`, rows);
+    expect((written['weapon-attachments'] as any[]).map((a) => a.clip_sizes)).toEqual([[{ weapon: 'Pop', size: 7 }], [{ weapon: 'Pop', size: 9 }], undefined]);
+    const without = (await run(text, rows)).written;
+    expect((without['weapon-attachments'] as any[]).map((a) => 'clip_sizes' in a)).toEqual([false, false, false]);
+  });
+
   it('gear claim pass drops gear names already claimed by ammunition and weapon-attachments', async () => {
     const { written } = await run('# Gear\nCost: 50eb', cat => {
       if (cat === 'ammunition') return [VALID_AMMO];

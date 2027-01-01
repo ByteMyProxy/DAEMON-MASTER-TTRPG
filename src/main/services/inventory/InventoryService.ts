@@ -22,6 +22,7 @@ import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
 import { BATTERY_ERRORS, BATTERY_KEY, batteryOf, batteryStatus, packBattery, shotsLeft, sparePacks, usedAfterHours, usedAfterShots, type Battery } from '../../../shared/data/battery.js';
+import { ATTACHED_KEY, FIT_ERRORS, attachedMelee, attachmentsByWeapon, feedWith, fitProblem, fittedOn, isClip, type FitWeapon } from '../../../shared/data/attachments.js';
 import { BIOMETRIC_KEY, EXOTIC_LIMITS, EXOTIC_ERRORS, exoticRuleLines } from '../../../shared/combat/exoticRules.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, isBuyableAmmo, purchasableAmmoTypes, isLotRounds } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
@@ -660,11 +661,15 @@ export class InventoryService {
       this.assertNotTaken(characterId, item.item_data); // #526
       if (isDropped(parseJsonObject(item.item_data))) throw new ValidationError(AIM_ERRORS.SALE); // #521
       if (isFired(item.item_data)) throw new ValidationError(MAGAZINE_ERRORS.FIRED);
+      if (fittedOn(item, this.getInventory(characterId))) throw new ValidationError(FIT_ERRORS.FITTED);
       if (!isLoose(item, this.getInventory(characterId))) throw new ValidationError(MAGAZINE_ERRORS.LOADED);
       if (quantity !== undefined && quantity > item.quantity) throw new ValidationError(SALE_ERRORS.QUANTITY);
       const rest = item.quantity - (quantity ?? item.quantity);
       const worth = this.worth({ ...item, quantity: item.quantity - rest });
-      if (rest === 0) this.emptyMagazine(characterId, item.id); // #522: the rounds stay the seller's
+      if (rest === 0) { // the rounds stay the seller's (#522), and so do the attachments (#604)
+        this.emptyMagazine(characterId, item.id);
+        for (const on of attachmentsByWeapon(this.getInventory(characterId)).get(item.id) ?? []) this.takeOff(characterId, on);
+      }
       // #553: an option that brought its own shield goes with a shield in it, or a bought and sold one would leave a free shield
       const inside = this.heldBy(characterId, item.id);
       const withShield = item.item_category === 'cyberware' && cameWith(item.item_data);
@@ -724,8 +729,10 @@ export class InventoryService {
     return this.db.getDatabase().transaction(() => {
       const gave: Worth[] = [];
       // #553: an implant goes last, or it would take along a loose shield that is offered by itself
-      const chrome = new Set(this.getInventory(characterId).filter((r) => r.item_category === 'cyberware').map((r) => r.id));
-      for (const { inventoryId, quantity } of [...give].sort((a, b) => Number(chrome.has(a.inventoryId)) - Number(chrome.has(b.inventoryId)))) {
+      // #604: an attachment after the weapon it is on, which frees it
+      const last = new Map(this.getInventory(characterId).map((r) => [r.id, r.item_category === 'cyberware' ? 2 : r.item_category === 'weapon-attachments' ? 1 : 0]));
+      const turn = (g: Given) => last.get(g.inventoryId) ?? 0;
+      for (const { inventoryId, quantity } of [...give].sort((a, b) => turn(a) - turn(b))) {
         this.letGo(characterId, inventoryId, quantity, (worth) => {
           if (worth.broken) throw new ConflictError(BARTER_ERRORS.BROKEN);
           gave.push(worth);
@@ -776,7 +783,7 @@ export class InventoryService {
     if (item.item_category === 'cyberware') {
       throw new ValidationError('Install cyberware from the Cyberware tab');
     }
-    // #474 A5: attachments are fitted in the Gear epic; until then they are never equipped (equip and unequip alike).
+    // #474 A5: attachments are fitted to a weapon (#604), never equipped (equip and unequip alike).
     if (item.item_category === 'weapon-attachments') {
       throw new ValidationError(ATTACHMENT_ERRORS.EQUIP);
     }
@@ -1396,7 +1403,8 @@ export class InventoryService {
   }
 
   /** #600 (Core PDF p.356): any Light Melee Weapon, by its live catalog row; also an implant that is one, while it works (not one with vials of its own, #552). */
-  private isLightBlade(row: InventoryItem, implant: CyberwareState | undefined): boolean {
+  private isLightBlade(characterId: string, row: InventoryItem, implant: CyberwareState | undefined, rows?: readonly InventoryItem[]): boolean {
+    if (row.item_category === 'weapon-attachments') return this.mountedWeapon(characterId, row, rows) !== null && attachedMelee(this.attachmentItem(row)) === 'light';
     if (row.item_category === 'cyberware') {
       const piece = implant?.working && !implant.medicalGrade ? implant.rules.cyberweapon : undefined;
       return piece !== undefined && 'melee_class' in piece && piece.melee_class === 'light' && implant?.rules.holds?.what !== 'vial';
@@ -1417,9 +1425,10 @@ export class InventoryService {
         return { items: this.getInventory(characterId) };
       }
       const implant = weapon.item_category === 'cyberware' ? this.cyberwareStates(characterId).find((s) => s.id === weaponId) : undefined;
-      if (!this.isLightBlade(weapon, implant)) throw new ValidationError(COAT_ERRORS.NOT_LIGHT);
-      this.assertNotTaken(characterId, weapon.item_data);
-      if (outOfHand(weapon.item_data).dropped) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
+      if (!this.isLightBlade(characterId, weapon, implant)) throw new ValidationError(COAT_ERRORS.NOT_LIGHT);
+      const place = fittedOn(weapon, this.getInventory(characterId)) ?? weapon; // #604: a bayonet is where its gun is
+      this.assertNotTaken(characterId, place.item_data);
+      if (outOfHand(place.item_data).dropped) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
       if (coatedWith(weapon.item_data) !== null) throw new ConflictError(COAT_ERRORS.COATED);
       const vial = this.ownRow(characterId, vialId);
       const name = this.vialName(characterId, vial);
@@ -2600,13 +2609,20 @@ export class InventoryService {
     };
     const row = this.db.getDatabase()
       .prepare(`SELECT * FROM character_inventory WHERE id = ? AND character_id = ?
-                AND item_category IN ('weapon', 'weapons', 'cyberware', 'ammunition') AND quantity >= 1`)
+                AND item_category IN ('weapon', 'weapons', 'cyberware', 'ammunition', 'weapon-attachments') AND quantity >= 1`)
       .get(inventoryId, characterId) as InventoryItem | undefined;
     if (!row) throw new NotFoundError('Inventory item');
     if (arrowId !== undefined && !isWeapon(row)) throw new ValidationError(MAGAZINE_ERRORS.NO_CHOICE);
     if (row.item_category === 'ammunition') {
       if (!this.isGrenade(characterId, row)) throw new NotFoundError('Inventory item');
       return { row, facts: held(this.grenadeFacts()), jammed: false, coat: null, round: row, rangeNames: [], builtIn: false, hurtHand: needsHurtHand(this.grenadeFacts(), grip.arms, grip.body, hold.injuries) };
+    }
+    if (row.item_category === 'weapon-attachments') {
+      const mounted = this.mountedWeapon(characterId, row);
+      if (!mounted) throw new NotFoundError('Inventory item');
+      if (!mounted.usable) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
+      held(mounted.gun);
+      return { row, facts: mounted.facts, jammed: false, coat: coatedWith(row.item_data), round: null, rangeNames: [], builtIn: true, hurtHand: needsHurtHand(mounted.gun, grip.arms, grip.body, hold.injuries) };
     }
     const implant = row.item_category === 'cyberware' ? row : this.holderOf(characterId, row);
     let by: CyberwareState | undefined;
@@ -2624,6 +2640,16 @@ export class InventoryService {
     const facts = held(this.weaponFacts(row), by);
     const battery = facts.kind === 'ranged' ? this.batteryOfRow(row) : undefined;
     return { row, facts, jammed: InventoryService.isJammed(row.item_data), coat: coatedWith(row.item_data), round: this.nextRound(characterId, row, facts, arrowId), rangeNames: this.rangeNames(row), builtIn: implant !== undefined, hurtHand: implant === undefined && needsHurtHand(facts, grip.arms, grip.body, hold.injuries), ...(battery ? { charges: shotsLeft(row.item_data, battery) } : {}) };
+  }
+
+  /**
+   * #604 (Core PDF p.344): an attachment that is a weapon itself, a bayonet: what it does, and the weapon it is on, whose facts say which hands
+   * it takes. Usable while that weapon is in hand. Null: a loose one, or an attachment that is no weapon.
+   */
+  private mountedWeapon(characterId: string, row: InventoryItem, rows?: readonly InventoryItem[]): { on: InventoryItem; gun: WeaponRowFacts; facts: WeaponRowFacts; usable: boolean } | null {
+    const melee_class = attachedMelee(this.attachmentItem(row));
+    const on = melee_class && fittedOn(row, rows ?? this.getInventory(characterId));
+    return on ? { on, gun: this.weaponFacts(on), facts: this.cyberweaponFacts({ melee_class }), usable: on.equipped === 1 } : null;
   }
 
   /** #520: what is free to hold a weapon, and the Cyberarm an extended popup shield takes up (Core PDF p.366). */
@@ -2705,10 +2731,19 @@ export class InventoryService {
     return isLoose(row, this.getInventory(characterId));
   }
 
-  private feedOfRow(row: Pick<InventoryItem, 'item_key'>): Feed | null {
+  /** #604: `rows`: the character's inventory, or its attachments by weapon when many weapons are read. */
+  private feedOfRow(row: Pick<InventoryItem, 'id' | 'item_key'>, rows: InventoryItem[] | Map<string, InventoryItem[]>): Feed | null {
     const hit = this.gameDataService.getItemByKey(row.item_key);
-    return hit?.catalogCategory === 'weapons' ? feedOf(hit.item as unknown as Weapon) : null;
+    if (hit?.catalogCategory !== 'weapons') return null;
+    const on = (rows instanceof Map ? rows : attachmentsByWeapon(rows)).get(row.id) ?? [];
+    return feedWith(hit.item as unknown as FitWeapon, on.map(this.attachmentItem));
   }
+
+  /** #604: the live catalog row of an attachment. */
+  attachmentItem = (row: Pick<InventoryItem, 'item_key'>): Record<string, unknown> | undefined => {
+    const hit = this.gameDataService.getItemByKey(row.item_key);
+    return hit?.catalogCategory === 'weapon-attachments' ? hit.item : undefined;
+  };
 
   private ammoItem = (row: Pick<InventoryItem, 'item_key'>): Record<string, unknown> | undefined => {
     const hit = this.gameDataService.getItemByKey(row.item_key);
@@ -2726,9 +2761,10 @@ export class InventoryService {
     return row.item_category === 'ammunition' && item !== undefined && roundsOf(row) > 0 && firesRound(feed, item, row.item_data);
   }
 
-  /** The size of the magazine of an owned weapon; null: it has none, or the catalog does not say. */
-  magazineSize(row: Pick<InventoryItem, 'item_key'>): number | null {
-    return this.feedOfRow(row)?.size ?? null;
+  /** The size of the magazine of each of these weapons; null: it has none, or the catalog does not say. */
+  magazineSizes(rows: InventoryItem[]): (row: Pick<InventoryItem, 'id' | 'item_key'>) => number | null {
+    const by = attachmentsByWeapon(rows);
+    return (row) => this.feedOfRow(row, by)?.size ?? null;
   }
 
   // ── Battery packs (#603, Core PDF p.349-350) ──
@@ -2802,15 +2838,16 @@ export class InventoryService {
     if (row.item_category === 'cyberware') return this.roundIn(characterId, row.id) ? 1 : 0;
     const battery = this.batteryLeft(row);
     if (battery) return battery.left;
-    return this.magazineSize(row) === null ? undefined : loadedRows(this.getInventory(characterId), row.id).reduce((sum, r) => sum + roundsOf(r), 0);
+    const rows = this.getInventory(characterId);
+    return this.feedOfRow(row, rows)?.size == null ? undefined : loadedRows(rows, row.id).reduce((sum, r) => sum + roundsOf(r), 0);
   }
 
   /** What the next shot fires: the round in the magazine or an arrow; null when the weapon's ammunition is not tracked. */
   private nextRound(characterId: string, row: InventoryItem, facts: WeaponRowFacts, arrowId: string | undefined): InventoryItem | null {
-    const feed = facts.kind === 'ranged' ? this.feedOfRow(row) : null;
+    const rows = this.getInventory(characterId);
+    const feed = facts.kind === 'ranged' ? this.feedOfRow(row, rows) : null;
     if (arrowId !== undefined && feed?.size !== null) throw new ValidationError(MAGAZINE_ERRORS.NO_CHOICE);
     if (!feed) return null;
-    const rows = this.getInventory(characterId);
     if (feed.size !== null) {
       const [round] = loadedRows(rows, row.id);
       if (!round) throw new ConflictError(MAGAZINE_ERRORS.EMPTY);
@@ -2893,7 +2930,7 @@ export class InventoryService {
         this.dropReload(characterId, weaponId);
         return { items: this.getInventory(characterId), loaded: false };
       }
-      const feed = this.feedOfRow(weapon);
+      const feed = this.feedOfRow(weapon, this.getInventory(characterId));
       if (!feed) throw new ConflictError(MAGAZINE_ERRORS.UNTRACKED);
       if (feed.size === null) throw new ValidationError(MAGAZINE_ERRORS.NO_MAGAZINE);
       const chosen = this.ownRow(characterId, itemId);
@@ -2921,6 +2958,66 @@ export class InventoryService {
       }
       this.dropReload(characterId, weaponId);
       return { items: this.getInventory(characterId), loaded: true };
+    })();
+  }
+
+  // ── Attachments (#604, Core PDF p.343-345) ──
+
+  /** The link goes, and what is in the attachment itself. Inside the caller's transaction. */
+  private takeOff(characterId: string, attachment: InventoryItem): void {
+    this.emptyMagazine(characterId, attachment.id);
+    this.setItemData(characterId, attachment.id, withoutKey(attachment.item_data, ATTACHED_KEY));
+  }
+
+  /** A weapon of the character that can be worked on: here, and not part of an implant. */
+  private workbench(characterId: string, weaponId: string): InventoryItem {
+    const weapon = this.ownRow(characterId, weaponId);
+    if (!isWeapon(weapon)) throw new NotFoundError('Inventory item');
+    if (this.holderOf(characterId, weapon)) throw new ConflictError(FIT_ERRORS.BUILT_IN);
+    this.assertNotTaken(characterId, weapon.item_data);
+    if (isDropped(parseJsonObject(weapon.item_data))) throw new ConflictError(MAGAZINE_ERRORS.ON_THE_GROUND);
+    return weapon;
+  }
+
+  /** The magazine comes off with the rounds in it. */
+  private changeClip(characterId: string, weaponId: string): void {
+    this.emptyMagazine(characterId, weaponId);
+    this.dropReload(characterId, weaponId);
+  }
+
+  /** Fits an attachment to a weapon: one of a stack of each. Every refusal comes before the first write; time and place are the caller's. */
+  attach(characterId: string, weaponId: string, itemId: string): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const weapon = this.workbench(characterId, weaponId);
+      const attachment = this.ownRow(characterId, itemId);
+      const rows = this.getInventory(characterId);
+      if (attachment.item_category !== 'weapon-attachments') throw new ValidationError(FIT_ERRORS.NO_ATTACHMENT);
+      if (fittedOn(attachment, rows)) throw new ConflictError(FIT_ERRORS.FITTED);
+      const hit = this.gameDataService.getItemByKey(weapon.item_key);
+      const item = this.attachmentItem(attachment);
+      const problem = fitProblem(hit?.catalogCategory === 'weapons' ? hit.item as unknown as FitWeapon : undefined, item,
+        (attachmentsByWeapon(rows).get(weaponId) ?? []).map(this.attachmentItem));
+      if (problem !== null) throw new ConflictError(problem);
+      const itemJson = JSON.stringify({ ...parseJsonObject(attachment.item_data), [ATTACHED_KEY]: weaponId });
+      assertItemDataCap(itemJson);
+      if (isClip(item)) this.changeClip(characterId, weaponId);
+      this.splitStack(characterId, this.ownRow(characterId, weaponId), weapon.equipped);
+      this.splitStack(characterId, attachment);
+      this.setItemData(characterId, itemId, itemJson);
+      return { items: this.getInventory(characterId) };
+    })();
+  }
+
+  /** Takes an attachment off its weapon; what the catalog says of it is never a reason against that. */
+  detach(characterId: string, weaponId: string, itemId: string): { items: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      this.workbench(characterId, weaponId);
+      const attachment = this.ownRow(characterId, itemId);
+      if (fittedOn(attachment, this.getInventory(characterId))?.id !== weaponId) throw new ConflictError(FIT_ERRORS.NOT_ON_IT);
+      const item = this.attachmentItem(attachment);
+      if (!item || isClip(item)) this.changeClip(characterId, weaponId);
+      this.takeOff(characterId, attachment);
+      return { items: this.getInventory(characterId) };
     })();
   }
 
@@ -3118,20 +3215,26 @@ export class InventoryService {
   getWeaponStatus(characterId: string, hold: WeaponHold, scope: string | null = null): InventoryWeaponStatus[] {
     const grip = this.grip(characterId, hold);
     const rows = this.db.getDatabase()
-      .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category IN ('weapon', 'weapons', 'cyberware', 'ammunition')
+      .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category IN ('weapon', 'weapons', 'cyberware', 'ammunition', 'weapon-attachments')
                 AND quantity >= 1 ORDER BY acquired_at, id`)
       .all(characterId) as InventoryItem[];
     const states = new Map(this.cyberwareStates(characterId).map((s) => [s.id, s]));
-    const listed = rows.flatMap((row) => {
-      if (row.item_category === 'ammunition') return this.isGrenade(characterId, row) ? [{ row, implant: undefined, usable: true }] : [];
+    const listed = rows.flatMap((row): { row: InventoryItem; implant?: CyberwareState; usable: boolean; mounted?: NonNullable<ReturnType<InventoryService['mountedWeapon']>> }[] => {
+      if (row.item_category === 'weapon-attachments') {
+        const mounted = this.mountedWeapon(characterId, row, rows);
+        return mounted ? [{ row, usable: mounted.usable, mounted }] : [];
+      }
+      if (row.item_category === 'ammunition') return this.isGrenade(characterId, row) ? [{ row, usable: true }] : [];
       const implant = states.get(row.item_category === 'cyberware' ? row.id : heldIn(row.item_data) ?? '');
       const works = implant?.working === true && !implant.medicalGrade;
       if (row.item_category === 'cyberware' && !(works && implant.rules.cyberweapon)) return [];
       return [{ row, implant, usable: implant ? works : row.equipped === 1 }];
     });
-    const order = (l: { row: InventoryItem; usable: boolean }) => (l.row.item_category === 'ammunition' ? 1 : l.usable ? 0 : 2); // grenades never push a weapon in hand off the list
+    // Grenades never push a weapon in hand off the list, and the gun comes before its bayonet (#604)
+    const order = (l: (typeof listed)[number]) => (l.row.item_category === 'ammunition' ? 2 : !l.usable ? 3 : l.mounted ? 1 : 0);
     listed.sort((a, b) => order(a) - order(b));
     const all = this.getInventory(characterId);
+    const fitted = attachmentsByWeapon(all);
     const choices = new Map<string, AmmoChoice[]>(); // the same for every weapon that is fed the same
     const fitting = (feed: Feed): AmmoChoice[] => {
       const key = JSON.stringify([feed.type, feed.also, feed.only]);
@@ -3145,7 +3248,7 @@ export class InventoryService {
         const { loads, ...pack } = batteryStatus(row.item_data, this.catalogName(row), battery, all);
         return { ...pack, loads: loads.map((l) => ({ ...l, name: InventoryService.weaponName(l.name) })), ...(pack.rounds.count === 0 ? { empty: true as const } : {}) };
       }
-      const feed = this.feedOfRow(row);
+      const feed = this.feedOfRow(row, fitted);
       const inside = loadedRows(all, row.id);
       const loaded = inside.length > 0 ? { loaded: InventoryService.weaponName(ammoName(inside[0])), ...(isShell(inside[0]) ? { shell: true as const } : {}) } : {};
       const rounds = { count: inside.reduce((sum, r) => sum + roundsOf(r), 0), size: feed?.size ?? null };
@@ -3158,31 +3261,32 @@ export class InventoryService {
       return { rounds, ...reload, loads: fitting(feed), ...loaded, ...(rounds.count === 0 ? { empty: true as const } : this.secondOf(inside[0])) };
     };
     const handHurt = hurtHands(hold.injuries) > 0;
-    return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable }) => {
+    return listed.slice(0, MAX_WEAPON_STATUS_ROWS).map(({ row, implant, usable, mounted }) => {
       const own = row.item_category === 'cyberware';
       const grenade = row.item_category === 'ammunition';
-      const facts = own ? this.cyberweaponFacts(implant!.rules.cyberweapon!) : grenade ? this.grenadeFacts() : this.weaponFacts(row);
-      const where = [own ? null : implant?.name, implant?.side && sideText(implant.side)].filter(Boolean).join(', ');
+      const facts = own ? this.cyberweaponFacts(implant!.rules.cyberweapon!) : grenade ? this.grenadeFacts() : mounted?.facts ?? this.weaponFacts(row);
+      const where = [mounted?.on.item_name, own ? null : implant?.name, implant?.side && sideText(implant.side)].filter(Boolean).join(', ');
       const coat = coatedWith(row.item_data);
       const round = own && implant!.rules.holds?.what === 'round' ? this.roundIn(characterId, row.id) ?? null : undefined;
       const out: InventoryWeaponStatus = {
         inventory_id: row.id,
         name: InventoryService.weaponName(row.item_name) + (where ? ` (${InventoryService.weaponName(where)})` : grenade ? ' (grenade)' : ''),
         quality: facts.quality,
-        jammed: !own && InventoryService.isJammed(row.item_data),
+        jammed: !own && !mounted && InventoryService.isJammed(row.item_data),
         ...(!own && isShorted(row) ? { shorted: true as const } : {}),
         equipped: usable,
         quantity: row.quantity,
-        ...(!usable ? outOfHand(row.item_data) : {}),
+        ...(!usable && !mounted ? outOfHand(row.item_data) : {}), // #604: the row of the gun says where a bayonet is
+        ...(mounted ? { attached: true as const } : {}),
         ...(grenade ? { grenade: true as const, ...this.secondOf(row) } : {}),
         ...(implant ? { cyberweapon: true as const } : {}),
-        ...(coat !== null ? { coated_with: coat } : this.isLightBlade(row, implant) ? { coatable: true as const } : {}),
+        ...(coat !== null ? { coated_with: coat } : (!mounted || usable) && this.isLightBlade(characterId, row, implant, rows) ? { coatable: true as const } : {}),
         ...(round ? { loaded: InventoryService.weaponName(round.item_name), ...this.secondOf(round) } : round === null ? { empty: true as const, loads: this.loadsFor(characterId, implant!.rules.holds!) } : {}),
       };
       if (!own && !grenade && facts.kind === 'ranged') Object.assign(out, magazine(row));
-      const problem = usable ? InventoryService.gripProblem(grip, facts, implant) : null;
+      const problem = usable ? InventoryService.gripProblem(grip, mounted?.gun ?? facts, implant) : null;
       if (problem !== null) out.hands_problem = problem;
-      if (handHurt && !implant && needsHurtHand(facts, grip.arms, grip.body, hold.injuries)) out.hurt_hand = true;
+      if (handHurt && !implant && needsHurtHand(mounted?.gun ?? facts, grip.arms, grip.body, hold.injuries)) out.hurt_hand = true;
       if (facts.damage !== undefined) out.damage = facts.damage;
       if (facts.damage_missing) out.damage_missing = true;
       if (facts.skill !== undefined) out.skill = facts.skill;
@@ -3441,6 +3545,7 @@ export class InventoryService {
       items.sort((a, b) => (a.acquired_at !== b.acquired_at ? (a.acquired_at < b.acquired_at ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const newIds = items.map(() => uuidv4()).sort();
       const idOf = new Map(items.map((item, i) => [item.id, newIds[i]]));
+      const guns = items.flatMap((i) => (i.item_category.startsWith('weapon') ? [{ ...i, item_data: '' }] : []));
       items.forEach((item, i) => {
         const place = item.item_category === 'programs' && item.item_data !== null
           ? clonedProgram({ ...item, item_data: item.item_data }, items, idOf, fromId, toId) : { item_data: withoutRepair(item.item_data), equipped: item.equipped };
@@ -3457,6 +3562,9 @@ export class InventoryService {
           const free = withoutKey(place.item_data!, IN_WEAPON_KEY);
           place.item_data = idOf.has(weapon) ? JSON.stringify({ ...parseJsonObject(free), [IN_WEAPON_KEY]: idOf.get(weapon) }) : free;
         }
+        const gun = place.item_data === null ? null : fittedOn({ ...item, item_data: place.item_data }, guns); // #604
+        if (gun) place.item_data = JSON.stringify({ ...parseJsonObject(place.item_data!), [ATTACHED_KEY]: idOf.get(gun.id) });
+        else if (ownValue(parseJsonObject(place.item_data), ATTACHED_KEY) !== undefined) place.item_data = withoutKey(place.item_data!, ATTACHED_KEY);
         if (isFired(place.item_data)) place.item_data = withoutKey(place.item_data!, FIRED_KEY); // #522: a copy is in no fight
         if (isDropped(parseJsonObject(place.item_data))) place.item_data = inHandAgain(place.item_data!); // #521
         if (coatedWith(place.item_data) !== null) place.item_data = withoutKey(place.item_data!, COATED_KEY);

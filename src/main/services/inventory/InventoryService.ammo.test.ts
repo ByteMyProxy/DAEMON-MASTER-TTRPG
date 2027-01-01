@@ -167,7 +167,7 @@ describe('weapon attachments', () => {
     const before = svc.getInventory(c)[0];
     const err = caught(() => svc.setEquipped(c, before.id, equipped));
     expect(err).toBeInstanceOf(ValidationError);
-    expect(err.message).toBe('Attachments cannot be equipped yet');
+    expect(err.message).toBe('An attachment is fitted to a weapon, in the details of that weapon');
     expect(svc.getInventory(c)[0]).toEqual(before);
   });
 });
