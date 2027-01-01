@@ -2,17 +2,28 @@
 // p.409 (cyberware armor covers head and body, ablates, recovers by rest). Rows are invented [EXAMPLE] data.
 import {
   MAX_ARMOR_SP,
-  ablationTargets,
   allowedArmorSlots,
   clampCurrentSp,
-  cyberwareArmorSp,
+  cyberwareArmorParts,
   effectiveSp,
   resolveArmorSlot,
   wornArmorCovers,
-  wornArmorSp,
+  lostSpText,
+  storedSp,
+  wornArmorParts,
+  type ArmorPart,
   type ArmorSource,
   type WornRowInput,
 } from './armorSources.js';
+
+/** The one SP of a row whose locations are all the same. */
+const same = (parts: ArmorPart[]) => {
+  if (parts.length === 0) return null;
+  expect(new Set(parts.map((p) => `${p.current}/${p.max}`)).size).toBe(1);
+  return { current: parts[0].current, max: parts[0].max };
+};
+const wornArmorSp = (r: WornRowInput) => same(wornArmorParts(r));
+const cyberwareArmorSp = (...args: Parameters<typeof cyberwareArmorParts>) => same(cyberwareArmorParts(...args));
 
 const worn = (over: Partial<ArmorSource>): ArmorSource => ({
   kind: 'worn', inventoryId: 'w1', name: '[EXAMPLE] Vest', covers: ['body'], current: 11, max: 11, ...over,
@@ -68,18 +79,27 @@ describe('armorSources (#270)', () => {
     });
   });
 
-  describe('ablationTargets', () => {
-    it('lowers every covering source with SP left; a source at 0 is not a target but stays in the list', () => {
-      const zero = worn({ inventoryId: 'z', name: '[EXAMPLE] Torn Vest', current: 0, max: 11 });
-      const headOnly = worn({ inventoryId: 'h', covers: ['head'] });
-      const sources = [worn({}), cyber(), zero, headOnly];
-      expect(ablationTargets(sources, 'body')).toEqual([
-        { inventoryId: 'w1', after: 10 },
-        { inventoryId: 'c1', after: 6 },
-      ]);
-      expect(sources).toHaveLength(4);
-      expect(sources).toContain(zero);
-      expect(effectiveSp(sources, 'body').current).toBe(11);
+  describe('SP per location (#613)', () => {
+    const suit = (current_sp: unknown, catalog: Record<string, unknown> | null = SUIT) => wornArmorParts(row({ current_sp }, 'set', catalog)).map((p) => [p.loc, p.current]);
+
+    it('reads one number for both, or one per location', () => {
+      expect(suit(4)).toEqual([['head', 4], ['body', 4]]);
+      expect(suit({ head: 3, body: 10 })).toEqual([['head', 3], ['body', 10]]);
+      expect(cyberwareArmorParts({ sp: 7, current_sp: { head: 7, body: 2 } })).toEqual([{ loc: 'head', current: 7, max: 7 }, { loc: 'body', current: 2, max: 7 }]);
+      expect(wornArmorParts(row({ current_sp: 5 }, null, HELMET))).toEqual([{ loc: 'head', current: 5, max: 11 }]);
+    });
+
+    it('what is missing or no number is full, and everything stays within 0 and the maximum', () => {
+      for (const junk of [undefined, null, 'x', [], [1, 2], {}, NaN, { head: 'x', body: null }]) expect(suit(junk)).toEqual([['head', 11], ['body', 11]]);
+      expect(suit({ head: -4, body: 99 })).toEqual([['head', 0], ['body', 11]]);
+      expect(suit(Object.create({ head: 1, body: 1 }))).toEqual([['head', 11], ['body', 11]]);
+      expect(suit(JSON.parse('{"__proto__":{"head":1},"body":6.9}'))).toEqual([['head', 11], ['body', 6]]);
+    });
+
+    it('stores a number while they are the same, and says both once they differ', () => {
+      const at = (head: number, body: number): ArmorPart[] => [{ loc: 'head', current: head, max: 11 }, { loc: 'body', current: body, max: 11 }];
+      expect([storedSp(at(8, 8)), storedSp(at(8, 11)), storedSp(at(8, 8).slice(0, 1))]).toEqual([8, { head: 8, body: 11 }, 8]);
+      expect([lostSpText(at(8, 8)), lostSpText(at(8, 11)), lostSpText(at(11, 11)), lostSpText([])]).toEqual(['SP 8/11', 'SP head 8/11, body 11/11', null, null]);
     });
   });
 

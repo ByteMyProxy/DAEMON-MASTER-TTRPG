@@ -9,6 +9,8 @@
  *   2. stored `sp` in item_data (server-written at checkout from a catalog row since gone);
  *   3. legacy wizard snapshot (`head_sp`/`body_sp`, written only by seeds before #270);
  *   4. anything else: no SP; coverage from item_data `covers`/`is_set`, else its `slot`.
+ * Each location has an SP of its own (#613, Core PDF p.350, p.362-368): a row that covers head and body gives one source per
+ * location, and its `current_sp` is a number while both are the same, `{head, body}` once they differ.
  * Every item_data input is untrusted: read only through `asObject`/`ownValue`.
  */
 import { isShield } from '../data/shields.js';
@@ -54,6 +56,25 @@ const readObj = (itemData: unknown): object => asObject(itemData) ?? {};
 export function clampCurrentSp(value: unknown, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return max;
   return Math.min(max, Math.max(0, Math.floor(value)));
+}
+
+/** SP of one armor row at one location. */
+export interface ArmorPart { loc: ArmorLocation; current: number; max: number }
+
+const partsOf = (stored: unknown, max: number, covers: readonly ArmorLocation[]): ArmorPart[] =>
+  covers.map((loc) => ({ loc, current: clampCurrentSp(isPlain(stored) ? ownValue(stored, loc) : stored, max), max }));
+
+/** What is stored as `current_sp` for ALL locations of a row: one number while they are the same. */
+export function storedSp(parts: readonly ArmorPart[]): number | Partial<Record<ArmorLocation, number>> {
+  if (parts.every((p) => p.current === parts[0].current)) return parts[0].current;
+  return Object.fromEntries(parts.map((p) => [p.loc, p.current]));
+}
+
+/** "SP 8/11", or both locations by name once they differ; null when nothing is lost. */
+export function lostSpText(parts: readonly ArmorPart[]): string | null {
+  if (parts.every((p) => p.current >= p.max)) return null;
+  if (parts.every((p) => p.current === parts[0].current)) return `SP ${parts[0].current}/${parts[0].max}`;
+  return `SP ${parts.map((p) => `${p.loc} ${p.current}/${p.max}`).join(', ')}`;
 }
 
 /** Valid `covers` as head/body in that order, or null (not an array, empty, or a non-location member). */
@@ -148,20 +169,20 @@ function snapshotMax(data: object, loc: ArmorLocation): number | null {
   return Math.min(MAX_ARMOR_SP, Math.max(0, Math.floor(max)));
 }
 
-/** Current/max SP of a worn armor row, or null when it is not an SP source (shield, no valid SP). */
-export function wornArmorSp(r: WornRowInput): { current: number; max: number } | null {
+/** SP of a worn armor row per location it covers; empty when it is no SP source (shield, no valid SP). */
+export function wornArmorParts(r: WornRowInput): ArmorPart[] {
   const f = rowFacts(r);
   let max: number | null = null;
   switch (f.tier) {
     case 'catalog':
     case 'stored': {
-      if (isShield(f.facts)) return null;
+      if (isShield(f.facts)) return [];
       const sp = ownValue(f.facts, 'sp');
       max = validSp(sp) ? sp : null;
       break;
     }
     case 'snapshot': {
-      if (isShield(f.data)) return null;
+      if (isShield(f.data)) return [];
       if (f.snapshotSlot === 'set') {
         const head = snapshotMax(f.data, 'head');
         const body = snapshotMax(f.data, 'body');
@@ -172,10 +193,9 @@ export function wornArmorSp(r: WornRowInput): { current: number; max: number } |
       break;
     }
     case 'other':
-      return null;
+      return [];
   }
-  if (max === null) return null;
-  return { current: clampCurrentSp(ownValue(f.data, 'current_sp'), max), max };
+  return max === null ? [] : partsOf(ownValue(f.data, 'current_sp'), max, wornArmorCovers(r));
 }
 
 /** Max SP from an object's valid `sp`, else an armour-mentioning description with exactly one distinct SP value. */
@@ -194,18 +214,14 @@ function cyberwareMaxSp(o: object): number | null {
 }
 
 /**
- * Current/max SP of a cyberware row, or null when it is not armor. A live catalog row alone decides max SP; only
+ * SP of a cyberware row at head and body (it covers both), empty when it is not armor. A live catalog row alone decides max SP; only
  * without one is item_data read for it. `current_sp` and `destroyed` always come from item_data.
  */
-export function cyberwareArmorSp(
-  itemData: unknown,
-  catalogItem?: Record<string, unknown> | null,
-): { current: number; max: number } | null {
+export function cyberwareArmorParts(itemData: unknown, catalogItem?: Record<string, unknown> | null): ArmorPart[] {
   const data = readObj(itemData);
-  if (readCyberwareCondition(data).destroyed) return null;
+  if (readCyberwareCondition(data).destroyed) return [];
   const max = cyberwareMaxSp(catalogItem ?? data);
-  if (max === null) return null;
-  return { current: clampCurrentSp(ownValue(data, 'current_sp'), max), max };
+  return max === null ? [] : partsOf(ownValue(data, 'current_sp'), max, ['head', 'body']);
 }
 
 const kindRank = (s: ArmorSource): number => (s.kind === 'cyberware' ? 1 : 0);
@@ -229,14 +245,4 @@ export function effectiveSp(
     if (best === null || better(s, best)) best = s;
   }
   return best ? { current: best.current, max: best.max, source: best } : { current: 0, max: 0, source: null };
-}
-
-/** Sources that lose 1 SP when damage gets through at `loc`: every covering source with SP left. */
-export function ablationTargets(
-  sources: readonly ArmorSource[],
-  loc: ArmorLocation,
-): Array<{ inventoryId: string | null; after: number }> {
-  return sources
-    .filter(s => s.covers.includes(loc) && s.current > 0)
-    .map(s => ({ inventoryId: s.inventoryId, after: s.current - 1 }));
 }

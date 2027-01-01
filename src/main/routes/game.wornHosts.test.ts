@@ -346,8 +346,8 @@ describe('a cyberdeck in the arm', () => {
     const g = s.glove();
     const usable = () => netrunningService['decksOf'](netrunningService['deckRows'](s.c)).map((d) => d.usable);
     expect(usable()).toEqual([true]);
-    expect(() => inventoryService.setEquipped(s.c, g, true, 'left', true, deck)).toThrow(WORN_ERRORS.DECK_IN_USE);
-    inventoryService.setEquipped(s.c, g, true, 'right', true, deck);
+    expect(() => inventoryService.setEquipped(s.c, g, true, 'left', true, { deck })).toThrow(WORN_ERRORS.DECK_IN_USE);
+    inventoryService.setEquipped(s.c, g, true, 'right', true, { deck });
     ok(await s.takeOff(g));
     ok(await s.wear(g, 'left'));
     expect(usable()).toEqual([false]);

@@ -83,11 +83,13 @@ export interface ArmorSpChange {
   /** Null for an NPC combatant's armor (#272: no inventory row). */
   inventory_id: string | null;
   name: string;
+  /** #613: which part, for a piece that covers head and body. */
+  location?: 'head' | 'body';
   sp_before: number;
   sp_after: number;
 }
 
-/** One armor SP source reported by combat status (#270). */
+/** One armor SP source reported by combat status (#270): one per location of a piece (#613). */
 export interface ArmorSourceSummary {
   inventory_id: string | null;
   name: string;

@@ -31,6 +31,7 @@ export const DECK_ERRORS = {
   NOT_LOCKED: 'No DNA Lock keeps you out of this cyberdeck',
   UNLOCK_IN_RUN: 'Jack out before you work on a lock',
   ARM_SALE: 'A cyberdeck built into a Cyberarm cannot be sold',
+  SUIT_IN_RUN: 'The suit holds hardware of the cyberdeck in use: jack out before you take it off',
   SALE_IN_RUN: 'It is in use: jack out before you sell it',
   SURGERY_IN_RUN: 'Jack out before anyone works on your cyberware',
   TIME_IN_RUN: 'Jack out before time can pass',
@@ -150,6 +151,12 @@ export const isSaved = (row: Pick<DeckRow, 'item_data' | 'equipped'>): boolean =
 export const wearsSuit = (rows: readonly Pick<DeckRow, 'item_category' | 'item_key' | 'item_name' | 'item_data' | 'equipped'>[]): boolean =>
   rows.some((r) => r.item_category === 'armor' && r.equipped === 1 && !isUnpricedKey(r.item_key)
     && isBodyweightSuit({ ...parseJsonObject(r.item_data), name: r.item_name }));
+
+/** What a run that is going on uses of the things the character wears and carries. */
+export interface EquipRun { deck?: string; hardware?: readonly { in_suit?: boolean }[] }
+
+/** #613: the worn suit holds hardware of this run, so it stays on (off, nobody could access that piece, Core PDF p.350). */
+export const suitInUse = (run: EquipRun | undefined): boolean => run?.hardware?.some((h) => h.in_suit === true) === true;
 
 /** A piece a Bodyweight Suit can hold. */
 export const fitsSuit = (piece: { type?: unknown; slot_cost?: unknown }): boolean => piece.type === 'hardware' && slotCostOf(piece) === 1;

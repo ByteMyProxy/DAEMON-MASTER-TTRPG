@@ -16,6 +16,7 @@ import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
 import { FIT_ERRORS } from '../../shared/data/attachments.js';
 import { WORN_ERRORS } from '../../shared/data/wornHosts.js';
 import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
+import { DECK_ERRORS, suitInUse, type EquipRun } from '../../shared/netrunning/deck.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
 import type { BillKind } from '../../shared/rules/livingEvents.js';
@@ -234,10 +235,12 @@ router.post('/:characterId/sell', async (req: Request, res: Response, next: Next
       const { newBalance } = svc.inventoryService.sellItem(characterId, inventoryId, undefined, quantity);
       return { route: 'discard', base: 0, eb: 0, newBalance, text: `${name} is gone` };
     };
-    if (campaignId === null || !svc.inventoryService.isShieldRow(characterId, inventoryId)) return res.json(discard());
+    const suit = svc.inventoryService.isWornSuit(characterId, inventoryId);
+    if (campaignId === null || (!suit && !svc.inventoryService.isShieldRow(characterId, inventoryId))) return res.json(discard());
     // #525: throwing a shield away is no way past the Action of dropping it; it takes none itself
-    res.json(await svc.netrunningService.ownAction(campaignId, (actionsCount) => {
-      if (actionsCount && svc.inventoryService.shieldTakesAction(characterId, inventoryId, false)) throw new ConflictError(SHIELD_ERRORS.ONE);
+    res.json(await svc.netrunningService.ownAction(campaignId, (actionsCount, _scope, { netrun_state: run }) => {
+      if (suit && run?.active && suitInUse(run)) throw new ConflictError(DECK_ERRORS.SALE_IN_RUN); // #613: read again under the lock
+      if (!suit && actionsCount && svc.inventoryService.shieldTakesAction(characterId, inventoryId, false)) throw new ConflictError(SHIELD_ERRORS.ONE);
       return discard();
     }, '', () => false));
   } catch (error) { next(error); }
@@ -254,7 +257,7 @@ router.patch('/:characterId/items/:inventoryId', byPlayer, async (req: Request, 
     const { equipped, slot } = req.body as { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'shield' | Side };
     const svc = (req as ServiceRequest).services;
     const { characterId, inventoryId } = req.params;
-    const equip = (actionsCount = false, runDeck?: string) => svc.inventoryService.setEquipped(characterId, inventoryId, equipped, slot, actionsCount, runDeck);
+    const equip = (actionsCount = false, run?: EquipRun) => svc.inventoryService.setEquipped(characterId, inventoryId, equipped, slot, actionsCount, run);
     const onTheGround = () => svc.inventoryService.isOnTheGround(characterId, inventoryId);
     const campaignId = svc.inventoryService.campaignOf(characterId);
     // #521: picking something up is an Action (Core PDF p.127)
@@ -263,9 +266,11 @@ router.patch('/:characterId/items/:inventoryId', byPlayer, async (req: Request, 
     const shield = svc.inventoryService.isShieldRow(characterId, inventoryId);
     // #609 (Core PDF p.348): and putting a glove on or taking it off
     const glove = () => svc.inventoryService.gloveTakesAction(characterId, inventoryId, equipped);
-    if (campaignId === null || (!shield && !pickUp() && !glove())) return res.json(equip());
+    // #613: while a suit is worn, what is changed about armor is asked of the run too; it takes no Action
+    const suited = svc.inventoryService.mayTakeSuitOff(characterId, inventoryId);
+    if (campaignId === null || (!shield && !pickUp() && !glove() && !suited)) return res.json(equip());
     const log = glove() ? `GLOVE: ${equipped ? 'put on' : 'taken off'}` : pickUp() ? 'PICK UP: an item from the ground' : equipped ? 'SHIELD: taken in hand' : 'SHIELD: dropped';
-    res.json(await svc.netrunningService.ownAction(campaignId, (counts, _scope, { netrun_state: run }) => equip(counts, run?.active ? run.deck : undefined), log, () => glove() || pickUp() || (shield && svc.inventoryService.shieldTakesAction(characterId, inventoryId, equipped))));
+    res.json(await svc.netrunningService.ownAction(campaignId, (counts, _scope, { netrun_state: run }) => equip(counts, run?.active ? run : undefined), log, () => glove() || pickUp() || (shield && svc.inventoryService.shieldTakesAction(characterId, inventoryId, equipped))));
   } catch (error) { next(error); }
 });
 

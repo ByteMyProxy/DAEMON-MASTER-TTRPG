@@ -71,7 +71,7 @@ import { readAddictions, SHEET_LIMITS } from '../../../shared/data/sheetNotes.js
 import { DRUG_ERRORS, drugName, isAirhypo, readStreetDrug, withAddiction, type AirhypoView, type DrugDose, type DrugOver, type StreetDrug } from '../../../shared/rules/streetDrugs.js';
 import { resolveSkillRoll } from '../rolls/modifierPipeline.js';
 import {
-  ablationTargets, allowedArmorSlots, clampCurrentSp, cyberwareArmorSp, resolveArmorSlot, wornArmorCovers, wornArmorSp,
+  allowedArmorSlots, clampCurrentSp, cyberwareArmorParts, lostSpText, resolveArmorSlot, storedSp, wornArmorCovers, wornArmorParts,
   type ArmorLocation, type ArmorSlot, type ArmorSource, type WornRowInput,
 } from '../../../shared/combat/armorSources.js';
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
@@ -81,7 +81,7 @@ import { FIRED_KEY, IN_WEAPON_KEY, MAGAZINE_ERRORS, RELOAD_KEY, reloadActions, r
 import { AIM_ERRORS, DROPPED_KEY, isDropped } from '../../../shared/combat/aimedShot.js';
 import { GRAPPLE_ERRORS, handsBusy } from '../../../shared/combat/grapple.js';
 import { deadArms, whatFalls, type InjurySide } from '../../../shared/combat/injuredParts.js';
-import type { CombatantView } from '../../../shared/types/combat.js';
+import type { ArmorSpChange, CombatantView } from '../../../shared/types/combat.js';
 import { EncounterService } from '../combat/EncounterService.js';
 import { isInvitation, NIGHT_MARKET_ERRORS, stockKey } from '../../../shared/rules/nightMarket.js';
 import { MARKET_ERRORS, canBuy, marketAccess, type MarketAccess } from '../../../shared/rules/market.js';
@@ -106,6 +106,7 @@ import {
   DECK_ERRORS, clonedProgram, deckData, deckJobs, deckSide, installOf, installProblem, isArmDeckOption, isSaved, ownedDecks, pickDeckForArm, savedIn,
   type DeckJob, type DeckRow, type ProgramOf,
   installedOn,
+  suitInUse, wearsSuit, type EquipRun,
 } from '../../../shared/netrunning/deck.js';
 import {
   HL_PAID_KEY, LOOSE_ARM_ERRORS, LOOSE_ARM_KEY, changesWithAnAction, comesOffWhole, isChip, isHlPaid, isQuickChangeMount, readLooseArm, wholeArm,
@@ -341,14 +342,6 @@ export interface InventoryItem {
   acquired_at: string;
   equipped: 0 | 1;
   slot: string | null;
-}
-
-/** One armor SP change written by ablateArmor / recoverCyberwareArmor (#270). */
-export interface ArmorSpChange {
-  inventory_id: string;
-  name: string;
-  sp_before: number;
-  sp_after: number;
 }
 
 export interface Transaction {
@@ -808,9 +801,9 @@ export class InventoryService {
    * When equipping armor, auto-unequips any existing armor that covers the same slot.
    * Shields (#286) go to slot 'shield' (at most one equipped) and never evict or get evicted by head/body armor.
    * `actionsCount` (#525): in a fight or a run nothing is swapped for free, so a second shield is refused.
-   * `runDeck` (#609): the deck of a run that is going on.
+   * `run`: what a run that is going on uses: its deck (#609) and the hardware in the suit (#613).
    */
-  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'shield' | Side, actionsCount = false, runDeck?: string): { equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] } {
+  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'shield' | Side, actionsCount = false, run?: EquipRun): { equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] } {
     // SEC: ownership check — item must belong to this character
     const item = this.db.getDatabase()
       .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
@@ -831,7 +824,7 @@ export class InventoryService {
       throw new ValidationError(ATTACHMENT_ERRORS.EQUIP);
     }
     const host = this.wornHostOf(item);
-    if (host || gloveSide(item) !== null) return this.wear(characterId, item, host?.kind ?? 'arm', equipped, forcedSlot, runDeck);
+    if (host || gloveSide(item) !== null) return this.wear(characterId, item, host?.kind ?? 'arm', equipped, forcedSlot, run?.deck);
     if (isSide(forcedSlot)) throw new ValidationError(WORN_ERRORS.NO_ARM);
     const holder = equipped ? this.holderOf(characterId, item) : undefined;
     if (holder && !shieldRow) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
@@ -895,6 +888,7 @@ export class InventoryService {
     }
 
     const result = this.db.getDatabase().transaction(() => {
+      const suit = suitInUse(run) ? this.wornSuit(characterId) : undefined;
       if (equipped && this.isFrame(item)) { // #610
         if (this.getInventory(characterId).some((r) => r.id !== inventoryId && r.equipped === 1 && this.isFrame(r))) throw new ConflictError(FRAME_ERRORS.ONE);
         this.splitStack(characterId, item);
@@ -920,6 +914,7 @@ export class InventoryService {
       this.db.getDatabase()
         .prepare('UPDATE character_inventory SET equipped = ?, slot = ?, item_data = ? WHERE id = ? AND character_id = ?')
         .run(equipped ? 1 : 0, equipped ? newSlot : null, item.item_data, inventoryId, characterId);
+      if (suit !== undefined && this.wornSuit(characterId) !== suit) throw new ConflictError(DECK_ERRORS.SUIT_IN_RUN); // taken off, or other armor in its place
       return {
         equipped: { ...item, equipped: (equipped ? 1 : 0) as 0 | 1, slot: equipped ? newSlot : null },
         unequipped,
@@ -928,6 +923,22 @@ export class InventoryService {
     })();
 
     return result;
+  }
+
+  /** The row of the Bodyweight Suit that is worn; never more than one (Core PDF p.350). */
+  private wornSuit(characterId: string): string | undefined {
+    return this.getInventory(characterId).find((r) => wearsSuit([r]))?.id;
+  }
+
+  /** Armor is put on or taken off while a suit is worn, which may go by it. */
+  mayTakeSuitOff(characterId: string, inventoryId: string): boolean {
+    const rows = this.getInventory(characterId);
+    return rows.some((r) => r.id === inventoryId && r.item_category === 'armor') && wearsSuit(rows);
+  }
+
+  /** This row is the suit that is worn. */
+  isWornSuit(characterId: string, inventoryId: string): boolean {
+    return this.wornSuit(characterId) === inventoryId;
   }
 
   // ── Worn things that hold cyberware (#609, Core PDF p.348, p.355) ──────────
@@ -2645,17 +2656,16 @@ export class InventoryService {
 
   /** What is wrong with an armor, shield or cyberware row (`damage` null: nothing); null for a row the app cannot repair. */
   private repairFacts(row: InventoryItem): { kind: RepairKind; damage: string | null } | null {
-    const worn = (sp: { current: number; max: number } | null) => (sp && sp.current < sp.max ? `SP ${sp.current}/${sp.max}` : null);
     if (row.item_category === 'cyberware') {
       const data = parseJsonObject(row.item_data) ?? {};
       if (readCyberwareCondition(data).destroyed) return { kind: 'cyberware', damage: InventoryService.DESTROYED };
       const hit = this.gameDataService.getItemByKey(row.item_key);
-      return { kind: 'cyberware', damage: worn(cyberwareArmorSp(data, hit?.catalogCategory === 'cyberware' ? hit.item : null)) };
+      return { kind: 'cyberware', damage: lostSpText(cyberwareArmorParts(data, hit?.catalogCategory === 'cyberware' ? hit.item : null)) };
     }
     if (row.item_category !== 'armor') return null;
     const hp = shieldRowHp(row);
     if (hp) return { kind: 'shield', damage: hp.current < hp.max ? `HP ${hp.current}/${hp.max}` : null };
-    return { kind: 'armor', damage: worn(wornArmorSp(this.wornInput(row))) };
+    return { kind: 'armor', damage: lostSpText(wornArmorParts(this.wornInput(row))) };
   }
 
   private repairView(row: InventoryItem): RepairView | null {
@@ -2801,7 +2811,7 @@ export class InventoryService {
     };
   }
 
-  /** Sources with the row each came from, ordered by acquired_at, id. Inside or outside a transaction. */
+  /** One source per location (#613) with the row it came from, ordered by acquired_at, id. Inside or outside a transaction. */
   private armorSourceRows(characterId: string): Array<{ source: ArmorSource; row: InventoryItem }> {
     const rows = this.db.getDatabase()
       .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND equipped = 1
@@ -2814,25 +2824,20 @@ export class InventoryService {
       if (row.item_category === 'armor') {
         if (shieldRowHp(row)) continue;
         const input = this.wornInput(row);
-        const sp = wornArmorSp(input);
-        if (!sp) continue;
-        const source: ArmorSource = {
-          kind: 'worn', inventoryId: row.id, name: row.item_name, covers: wornArmorCovers(input), current: sp.current, max: sp.max,
-        };
         const penalty = wornArmorPenalty(input);
-        if (penalty !== 0) source.penalty = penalty;
-        out.push({ source, row });
+        for (const { loc, current, max } of wornArmorParts(input)) {
+          const source: ArmorSource = { kind: 'worn', inventoryId: row.id, name: row.item_name, covers: [loc], current, max };
+          if (penalty !== 0) source.penalty = penalty;
+          out.push({ source, row });
+        }
       } else {
         if (misplaced.has(row.id)) continue; // #764: no room, no foundation or no partner: it does nothing
         if (readShorted(parseJsonObject(row.item_data))) continue; // #555: it stops nothing until it works again (no limb option gives SP: a shielding, #559, plays no part)
         // SEC (#474 S4): the SP read takes the catalog row only when the key names a cyberware row.
         const hit = this.gameDataService.getItemByKey(row.item_key);
-        const sp = cyberwareArmorSp(parseJsonObject(row.item_data) ?? {}, hit?.catalogCategory === 'cyberware' ? hit.item : null);
-        if (!sp) continue;
-        out.push({
-          source: { kind: 'cyberware', inventoryId: row.id, name: row.item_name, covers: ['head', 'body'], current: sp.current, max: sp.max },
-          row,
-        });
+        for (const { loc, current, max } of cyberwareArmorParts(parseJsonObject(row.item_data) ?? {}, hit?.catalogCategory === 'cyberware' ? hit.item : null)) {
+          out.push({ source: { kind: 'cyberware', inventoryId: row.id, name: row.item_name, covers: [loc], current, max }, row });
+        }
       }
     }
     return out;
@@ -3637,64 +3642,52 @@ export class InventoryService {
   }
 
   /**
-   * Write `item_data.current_sp` (clamped to [0, max]) for one source row. Skips (no write, null) a row whose result
-   * would exceed the 4 KB item_data cap. Must run inside the caller's transaction.
+   * The one writer of `item_data.current_sp`: every source `pick` takes moves by `by` SP (clamped to [0, max]), each row written once with
+   * all its locations (#613), so the one that was not hit keeps its own. Skips a row whose result would exceed the 4 KB item_data cap.
    */
-  private writeCurrentSp(characterId: string, entry: { source: ArmorSource; row: InventoryItem }, value: number): ArmorSpChange | null {
-    const after = clampCurrentSp(value, entry.source.max);
-    const itemJson = JSON.stringify({ ...(parseJsonObject(entry.row.item_data) ?? {}), current_sp: after });
-    // SEC: T4 — re-check the 4KB cap on the stored string
-    if (exceedsItemDataCap(itemJson)) {
-      console.warn('[InventoryService] armor SP not written: item_data over the size cap');
-      return null;
-    }
-    this.db.getDatabase()
-      .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
-      .run(itemJson, entry.row.id, characterId);
-    return { inventory_id: entry.row.id, name: entry.row.item_name, sp_before: entry.source.current, sp_after: after };
-  }
-
-  /** Damage got through at `loc`: every covering source with SP left loses 1, or `by` (Core p.821, p.409). One transaction. */
-  ablateArmor(characterId: string, loc: ArmorLocation, by = 1): ArmorSpChange[] {
+  private changeSp(characterId: string, by: number, pick: (source: ArmorSource) => boolean): ArmorSpChange[] {
     return this.db.getDatabase().transaction(() => {
-      const entries = this.armorSourceRows(characterId);
-      const targets = new Set(ablationTargets(entries.map(e => e.source), loc).map(t => t.inventoryId));
-      const changes: ArmorSpChange[] = [];
-      for (const e of entries) {
-        if (!targets.has(e.source.inventoryId)) continue;
-        const change = this.writeCurrentSp(characterId, e, e.source.current - by);
-        if (change) changes.push(change);
-      }
-      return changes;
+      const byRow = new Map<string, ReturnType<InventoryService['armorSourceRows']>>();
+      for (const e of this.armorSourceRows(characterId)) byRow.set(e.row.id, [...(byRow.get(e.row.id) ?? []), e]);
+      return [...byRow.values()].flatMap((entries): ArmorSpChange[] => {
+        const { row } = entries[0];
+        const parts = entries.map(({ source: s }) => ({
+          loc: s.covers[0], before: s.current, max: s.max, current: pick(s) ? clampCurrentSp(s.current + by, s.max) : s.current,
+        }));
+        const changed = parts.filter((p) => p.current !== p.before);
+        if (changed.length === 0) return [];
+        const stored = JSON.stringify({ ...(parseJsonObject(row.item_data) ?? {}), current_sp: storedSp(parts) });
+        // #495: whole again by itself, so nothing is left to repair
+        const itemJson = parts.every((p) => p.current >= p.max) ? withoutRepair(stored)! : stored;
+        // SEC: T4 — re-check the 4KB cap on the stored string
+        if (exceedsItemDataCap(itemJson)) {
+          console.warn('[InventoryService] armor SP not written: item_data over the size cap');
+          return [];
+        }
+        this.db.getDatabase().prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?').run(itemJson, row.id, characterId);
+        return changed.map((p) => ({
+          inventory_id: row.id, name: row.item_name, ...(parts.length > 1 ? { location: p.loc } : {}), sp_before: p.before, sp_after: p.current,
+        }));
+      });
     })();
   }
 
-  /** #527: every piece of worn armor loses `by` SP, each once whatever it covers; cyberware armor is not worn. One transaction. */
+  /** Damage got through at `loc`: every source there with SP left loses 1, or `by` (Core p.821, p.409). One transaction. */
+  ablateArmor(characterId: string, loc: ArmorLocation, by = 1): ArmorSpChange[] {
+    return this.changeSp(characterId, -by, (s) => s.covers.includes(loc));
+  }
+
+  /** #527: every piece of worn armor loses `by` SP, at each location it covers; cyberware armor is not worn. One transaction. */
   ablateWorn(characterId: string, by: number): ArmorSpChange[] {
-    return this.db.getDatabase().transaction(() => this.armorSourceRows(characterId)
-      .filter((e) => e.source.kind === 'worn' && e.source.current > 0)
-      .flatMap((e) => this.writeCurrentSp(characterId, e, e.source.current - by) ?? []))();
+    return this.changeSp(characterId, -by, (s) => s.kind === 'worn');
   }
 
   /**
-   * Rest: installed cyberware armor recovers `amount` SP (floored, default 1), never above max (Core p.409). Worn armor
-   * is untouched. Returns the rows that changed. One transaction.
+   * Rest: installed cyberware armor recovers `amount` SP (floored, default 1) at head and body, never above max (Core p.409). Worn armor
+   * is untouched. Returns what changed. One transaction.
    */
   recoverCyberwareArmor(characterId: string, amount = 1): ArmorSpChange[] {
-    const step = Math.max(0, Math.floor(safeNumber(amount)));
-    return this.db.getDatabase().transaction(() => {
-      const changes: ArmorSpChange[] = [];
-      if (step === 0) return changes;
-      for (const e of this.armorSourceRows(characterId)) {
-        if (e.source.kind !== 'cyberware' || e.source.current >= e.source.max) continue;
-        const change = this.writeCurrentSp(characterId, e, e.source.current + step);
-        if (!change) continue;
-        changes.push(change);
-        // #495: whole again by itself, so nothing is left to repair
-        if (change.sp_after >= e.source.max) this.setItemData(characterId, e.row.id, parseJsonObject(withoutRepair(this.ownRow(characterId, e.row.id).item_data)) ?? {});
-      }
-      return changes;
-    })();
+    return this.changeSp(characterId, Math.max(0, Math.floor(safeNumber(amount))), (s) => s.kind === 'cyberware');
   }
 
   getTransactions(characterId: string): Transaction[] {

@@ -1,6 +1,6 @@
 /** #527: how the Combat window offers and shows the Special Moves of Martial Arts. Pure; the server decides with the same rule. */
 import { hitDamageText } from '@/lib/combatLog';
-import { againstText, aimText, defenseLogText, poolBreakdown, resistText, shieldText, aimedText } from '@/pages/combatHelpers';
+import { againstText, aimText, defenseLogText, poolBreakdown, resistText, shieldText, aimedText, armorPart } from '@/pages/combatHelpers';
 import { SPECIAL_MOVES, SPECIAL_MOVE_IDS, formSkill, moveProblem, type SpecialMoveId } from '@shared/combat/specialMoves';
 import { fellText, injuryNames } from '@shared/combat/injuries';
 import { effectiveStat } from '@shared/combat/derivedStats';
@@ -74,7 +74,7 @@ export function moveResultText(r: SpecialMoveResult, head: boolean, attacker: st
   const t = r.target;
   return [
     `${title}: works (${roll})`,
-    r.ablated && (r.ablated.length > 0 ? r.ablated.map((a) => `${a.name} SP ${a.sp_before} → ${a.sp_after}`).join(', ') : 'no worn armor to wear down'),
+    r.ablated && (r.ablated.length > 0 ? r.ablated.map((a) => `${armorPart(a)} SP ${a.sp_before} → ${a.sp_after}`).join(', ') : 'no worn armor to wear down'),
     r.move === 'grab_escape' && 'out of the Grapple', r.injury && `Critical Injury: ${injuryNames([r.injury])}`, fellText(t?.dropped_by_injury),
     t && t.damage > 0 && `${t.damage} straight to HP (${t.hp_before} → ${t.hp_after})`, r.move === 'counter_throw' && 'Prone',
     t?.death_save_required && 'Death Save required', t?.stabilization_lost && STABILIZATION_LOST,

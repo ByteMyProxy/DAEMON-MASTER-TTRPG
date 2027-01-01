@@ -9,7 +9,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { InventoryService, type InventoryItem } from './InventoryService.js';
 import { ValidationError } from '../../../shared/errors.js';
-import { wornArmorSp } from '../../../shared/combat/armorSources.js';
+import { wornArmorParts } from '../../../shared/combat/armorSources.js';
 import {
   SYNTHETIC_CORE, SYN_CYBER_SINGLE, SYN_SHIELD, synKey, writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
@@ -127,7 +127,8 @@ describe('InventoryService armor sources (#270)', () => {
     expect(sourceSummary(c)).toEqual([
       { name: HEAD7.name, kind: 'worn', covers: ['head'], current: 7, max: 7 },
       { name: BODY11.name, kind: 'worn', covers: ['body'], current: 11, max: 11 },
-      { name: SKIN.name, kind: 'cyberware', covers: ['head', 'body'], current: 7, max: 7 },
+      { name: SKIN.name, kind: 'cyberware', covers: ['head'], current: 7, max: 7 },
+      { name: SKIN.name, kind: 'cyberware', covers: ['body'], current: 7, max: 7 },
     ]);
     expect(svc.getArmorSources(c).every(s => typeof s.inventoryId === 'string')).toBe(true);
   });
@@ -149,13 +150,13 @@ describe('InventoryService armor sources (#270)', () => {
     const changes = svc.ablateArmor(a, 'body');
     expect(changes).toEqual([
       { inventory_id: ids.body, name: BODY11.name, sp_before: 11, sp_after: 10 },
-      { inventory_id: ids.skin, name: SKIN.name, sp_before: 7, sp_after: 6 },
+      { inventory_id: ids.skin, name: SKIN.name, location: 'body', sp_before: 7, sp_after: 6 },
     ]);
     expect(data(ids.body).current_sp).toBe(10);
-    expect(data(ids.skin).current_sp).toBe(6);
+    expect(data(ids.skin).current_sp).toEqual({ head: 7, body: 6 }); // #613
     expect(data(ids.head)).not.toHaveProperty('current_sp');
     // persisted: a fresh read sees the new values
-    expect(sourceSummary(a).map(s => s.current)).toEqual([7, 10, 6]);
+    expect(sourceSummary(a).map(s => s.current)).toEqual([7, 10, 7, 6]);
     // another character's rows untouched
     for (const id of Object.values(other)) expect(data(id)).not.toHaveProperty('current_sp');
   });
@@ -180,7 +181,7 @@ describe('InventoryService armor sources (#270)', () => {
     const c = insertCharacter();
     const body = insertRow(c, { row: BODY11, data: { ...BODY11, current_sp: 9 }, equipped: 1, slot: 'body' });
     const skin = insertRow(c, { category: 'cyberware', row: SKIN, data: { name: SKIN.name, current_sp: 6 }, equipped: 1 });
-    expect(svc.recoverCyberwareArmor(c)).toEqual([{ inventory_id: skin, name: SKIN.name, sp_before: 6, sp_after: 7 }]);
+    expect(svc.recoverCyberwareArmor(c)).toEqual(['head', 'body'].map((location) => ({ inventory_id: skin, name: SKIN.name, location, sp_before: 6, sp_after: 7 })));
     expect(data(skin).current_sp).toBe(7);
     expect(svc.recoverCyberwareArmor(c)).toEqual([]);
     expect(data(skin).current_sp).toBe(7);
@@ -209,10 +210,10 @@ describe('InventoryService armor sources (#270)', () => {
     writeSyntheticCore(expansionsDir, { armor: [HEAD7, BODY4], cyberware: CYBERWARE });
     gameDataService.reloadGameData();
     expect(gameDataService.getItemByKey(synKey('armor', CARRY))).toBeUndefined();
-    expect(wornArmorSp({ itemData: getRow(row.id).item_data, slot: 'body', catalogItem: null })).toEqual({ current: 6, max: 6 });
+    expect(wornArmorParts({ itemData: getRow(row.id).item_data, slot: 'body', catalogItem: null })).toEqual([{ loc: 'body', current: 6, max: 6 }]);
     expect(sourceSummary(c)).toEqual([{ name: CARRY.name, kind: 'worn', covers: ['body'], current: 6, max: 6 }]);
     const { sp: _sp, ...noSp } = stored;
-    expect(wornArmorSp({ itemData: JSON.stringify(noSp), slot: 'body', catalogItem: null })).toBeNull();
+    expect(wornArmorParts({ itemData: JSON.stringify(noSp), slot: 'body', catalogItem: null })).toEqual([]);
   });
 
   it('installCyberware and cloneInventory keep current_sp', () => {
@@ -220,12 +221,64 @@ describe('InventoryService armor sources (#270)', () => {
     const skin = insertRow(c, { category: 'cyberware', row: SKIN, data: { name: SKIN.name, current_sp: 3 }, equipped: 0 });
     installAverage(svc, c, skin);
     expect(data(skin).current_sp).toBe(3);
-    expect(sourceSummary(c)).toEqual([{ name: SKIN.name, kind: 'cyberware', covers: ['head', 'body'], current: 3, max: 7 }]);
+    expect(sourceSummary(c)).toEqual(['head', 'body'].map((loc) => ({ name: SKIN.name, kind: 'cyberware', covers: [loc], current: 3, max: 7 })));
     const to = insertCharacter();
     svc.cloneInventory(c, to);
     const [copy] = svc.getInventory(to);
     expect(JSON.parse(copy.item_data).current_sp).toBe(3);
-    expect(sourceSummary(to).map(s => s.current)).toEqual([3]);
+    expect(sourceSummary(to).map(s => s.current)).toEqual([3, 3]);
+  });
+
+  describe('a piece that covers head and body (#613)', () => {
+    const suit = (c: string, more: object = {}) => insertRow(c, { row: SET, data: { ...SET, ...more }, equipped: 1, slot: 'set' });
+    const skinOf = (c: string, more: object = {}) => insertRow(c, { category: 'cyberware', row: SKIN, data: { name: SKIN.name, ...more }, equipped: 1 });
+
+    it('each location wears down by itself, also for a row from before', () => {
+      const c = insertCharacter();
+      const id = suit(c);
+      expect(svc.ablateArmor(c, 'head')).toEqual([{ inventory_id: id, name: SET.name, location: 'head', sp_before: 11, sp_after: 10 }]);
+      expect([bestAt(c, 'head'), bestAt(c, 'body')]).toEqual([10, 11]);
+      svc.ablateArmor(c, 'body', 3);
+      expect(data(id).current_sp).toEqual({ head: 10, body: 8 });
+      const old = insertCharacter();
+      const worn = suit(old, { current_sp: 5 });
+      svc.ablateArmor(old, 'body');
+      expect(data(worn).current_sp).toEqual({ head: 5, body: 4 });
+      svc.ablateArmor(old, 'head');
+      expect(data(worn).current_sp).toBe(4);
+    });
+
+    it('Armor Breaking takes its points from both, never below 0, and not from armor in the body', () => {
+      const c = insertCharacter();
+      const id = suit(c, { current_sp: { head: 1, body: 9 } });
+      const skin = skinOf(c);
+      expect(svc.ablateWorn(c, 2).map((x) => [x.location, x.sp_after])).toEqual([['head', 0], ['body', 7]]);
+      expect(svc.ablateWorn(c, 2).map((x) => [x.location, x.sp_after])).toEqual([['body', 5]]);
+      expect(data(id).current_sp).toEqual({ head: 0, body: 5 });
+      expect(data(skin)).not.toHaveProperty('current_sp');
+    });
+
+    it('a rest gives both locations a point; a repair is dropped only when all of it is whole', () => {
+      const c = insertCharacter();
+      const skin = skinOf(c, { current_sp: { head: 5, body: 7 }, repair_job: { hours: 9, by: 'self' } });
+      expect(svc.recoverCyberwareArmor(c).map((x) => [x.location, x.sp_before, x.sp_after])).toEqual([['head', 5, 6]]);
+      expect(data(skin)).toMatchObject({ current_sp: { head: 6, body: 7 }, repair_job: { hours: 9 } });
+      svc.recoverCyberwareArmor(c);
+      expect(data(skin).current_sp).toBe(7);
+      expect(data(skin)).not.toHaveProperty('repair_job');
+    });
+
+    it('a copy keeps both, and a second suit takes the first one off', () => {
+      const c = insertCharacter();
+      const first = suit(c, { current_sp: { head: 2, body: 9 } });
+      const to = insertCharacter();
+      svc.cloneInventory(c, to);
+      expect(sourceSummary(to).map((s) => s.current)).toEqual([2, 9]);
+      const second = insertRow(c, { row: SET, data: { ...SET } });
+      expect(svc.setEquipped(c, second, true).unequipped.map((r) => r.id)).toEqual([first]);
+      expect([bestAt(c, 'head'), bestAt(c, 'body')]).toEqual([11, 11]);
+      expect(data(first).current_sp).toEqual({ head: 2, body: 9 });
+    });
   });
 });
 
@@ -250,11 +303,12 @@ describe('seedFromCreation armor (#270)', () => {
       expect(d).not.toHaveProperty('body_sp');
     }
     // seeded rows share one acquired_at, so their order is by id: compare as a set
-    expect(sourceSummary(c)).toHaveLength(3);
+    expect(sourceSummary(c)).toHaveLength(4);
     expect(sourceSummary(c)).toEqual(expect.arrayContaining([
       { name: HEAD7.name, kind: 'worn', covers: ['head'], current: 7, max: 7 },
       { name: BODY4.name, kind: 'worn', covers: ['body'], current: 4, max: 4 },
-      { name: SKIN.name, kind: 'cyberware', covers: ['head', 'body'], current: 7, max: 7 },
+      { name: SKIN.name, kind: 'cyberware', covers: ['head'], current: 7, max: 7 },
+      { name: SKIN.name, kind: 'cyberware', covers: ['body'], current: 7, max: 7 },
     ]));
     expect(bestAt(c, 'head')).toBe(7);
     // 'Example Unknown Ware' has no catalog row: not armor
