@@ -1,7 +1,7 @@
 // #604 (Core Rulebook PDF p.343-345): which attachment goes on which weapon. Invented weapons and numbers.
 import { describe, expect, it } from 'vitest';
 import {
-  attachedMelee, attachmentsByWeapon, clipColumn, clipSize, feedWith, FIT_ERRORS, fitProblem, fittedOn, isClip, isMadeFor, readUnderbarrel, slotCost, slotsOf, underbarrelOf, usedSlots, type FitWeapon,
+  attachedMelee, attachmentsByWeapon, clipColumn, clipSize, feedWith, FIT_ERRORS, fitProblem, fittedOn, implantFitProblem, isClip, isMadeFor, readUnderbarrel, slotCost, slotsOf, underbarrelOf, usedSlots, type FitWeapon,
 } from './attachments.js';
 import { EXOTIC_ATTACHMENT } from '../combat/exoticRules.js';
 
@@ -121,4 +121,20 @@ describe('which weapon it is on', () => {
     expect([...attachmentsByWeapon(rows)].map(([id, on]) => [id, on.map((r) => r.id)])).toEqual([['g', ['a']]]);
     expect(fittedOn({ id: 'x', item_category: 'weapon-attachments', item_data: 'no json' }, rows)).toBeNull();
   });
+});
+
+it('on a gun built into cyberware (#872): the one its text names and nothing that is a weapon or a magazine', () => {
+  const link = item('Dream Link™');
+  expect(implantFitProblem('Dream Link', link, 0)).toBeNull();
+  expect(implantFitProblem('Dream Link', undefined, 0)).toBe(FIT_ERRORS.NO_ATTACHMENT);
+  expect(implantFitProblem(undefined, link, 0)).toBe(FIT_ERRORS.NO_SLOTS);
+  expect(implantFitProblem('Dream Link', item('Scope'), 0)).toBe(FIT_ERRORS.ONLY_ONE);
+  expect(implantFitProblem('Dream Link', link, 1)).toBe(FIT_ERRORS.TWICE);
+  for (const effect of ['The weapon can also be used as a Light Melee Weapon.', 'Only one clip can be attached.', 'When wielded in two hands, the weapon can also be used as a Thumper, with only 2 shots in its magazine.']) {
+    expect(implantFitProblem('Dream Link', item('Dream Link', { effect }), 0)).toBe(FIT_ERRORS.NOT_MADE_FOR);
+  }
+  const arm = { id: 'a', item_category: 'cyberware', item_data: '{}' };
+  const on = { id: 'l', item_category: 'weapon-attachments', item_data: '{"attached_to":"a"}' };
+  expect(fittedOn(on, [arm, on])).toBe(arm);
+  expect(attachmentsByWeapon([arm, on]).get('a')).toEqual([on]);
 });

@@ -118,6 +118,8 @@ export function projectInventoryForGM(
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
     if ((item_category === 'cyberware' ? equipped !== 1 : item_category === 'programs') && readLooseArm(item_data)) projected.in_loose_arm = true;
     if (item_category !== 'cyberware' && readShorted(parseJsonObject(item_data))) projected.condition = 'shorted out'; // #601
+    const attachments = fitted.get(id) ?? [];
+    if (attachments.length > 0) projected.attachments = attachments.map((a) => stripInvisible(a.item_name).slice(0, 100)); // also on a gun in the arm (#872)
     const place = deckPlace({ item_category, item_data }, items); // #865
     if (place) {
       projected.worn_in = stripInvisible(place.host.item_name).slice(0, 100);
@@ -158,8 +160,6 @@ export function projectInventoryForGM(
     if (rules) projected.rules = rules;
     const frame = frames.find((f) => f.id === id);
     if (frame) projected.linear_frame = { body: frame.body, plugged_in: frame.working, ...(frame.problem === undefined ? {} : { problem: frame.problem }) };
-    const attachments = fitted.get(id) ?? [];
-    if (attachments.length > 0) projected.attachments = attachments.map((a) => stripInvisible(a.item_name).slice(0, 100));
     if (gloveSide({ item_category, equipped, slot, item_data }) !== null) projected.concealable = false; // #609 (Core PDF p.348)
     // A popup option is concealed with whatever is on its weapon (Core PDF p.366)
     if (!holder && attachments.some((a) => endsConcealment(attachment({ item_key: a.item_key ?? '' })))) projected.concealable = false;

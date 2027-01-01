@@ -55,6 +55,8 @@ const NAMED_RE = /(?:^|\. ?)(?:An? )?(?:One-Handed )?([A-Z][A-Za-z' -]{2,40}?)(?
 const HOLDS_RANGED_RE = /\bOne-Handed Ranged Weapon [^.]{0,120}\bis permanently installed\b/i;
 const HOLDS_SHIELD_RE = /(?:^|\. ?)An? ([A-Z][A-Za-z-]{2,30} Shield) which is concealed\b/;
 const FIRES_RE = new RegExp(String.raw`\b(?:fires|can only load) (Non-Basic )?(${AMMO_TYPES.join('|')})s?\b`, 'i');
+/** One name and its end: a list, or a name that runs on, says nothing. */
+const TAKES_RE = /\bincompatible with all Weapon Attachments except (?:an? |the )?([A-Za-z][A-Za-z -]{2,59}?)(?= is installed\b|[.,;])/i;
 const HOLDS_VIAL_RE = /\bVial of (\w{3,20}) or (\w{3,20})\b[^]{0,120}\bstored\b/i;
 
 const meleeClass = (printed: string): MeleeClass => printed.toLowerCase().replace(' ', '_') as MeleeClass;
@@ -84,6 +86,12 @@ export function readHolds(text: unknown): CyberwareHolds | undefined {
   if (shield) return { what: 'shield', name: shield[1] };
   const vial = HOLDS_VIAL_RE.exec(t);
   return vial ? { what: 'vial', names: [vial[1], vial[2]].map((n) => `Vial of ${n}`) } : undefined;
+}
+
+/** #872 (Core PDF p.366): the one weapon attachment a built-in gun takes, by name. */
+export function readTakes(text: unknown): string | undefined {
+  const name = typeof text === 'string' ? TAKES_RE.exec(text.slice(0, TEXT_MAX))?.[1] : undefined;
+  return name === undefined || /\b(?:and|or)\b/i.test(name) ? undefined : name;
 }
 
 const sameName = (a: unknown, b: string): boolean => typeof a === 'string' && a.trim().toLowerCase() === b.toLowerCase();

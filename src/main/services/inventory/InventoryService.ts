@@ -26,7 +26,7 @@ import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
 import { BATTERY_ERRORS, BATTERY_KEY, batteryOf, batteryStatus, packBattery, shotsLeft, sparePacks, usedAfterHours, usedAfterShots, type Battery } from '../../../shared/data/battery.js';
-import { ATTACHED_KEY, FIT_ERRORS, attachedMelee, attachmentsByWeapon, feedWith, fitProblem, fittedOn, isClip, readUnderbarrel, underbarrelOf, type FitWeapon } from '../../../shared/data/attachments.js';
+import { ATTACHED_KEY, FIT_ERRORS, attachedMelee, attachmentsByWeapon, feedWith, fitProblem, fittedOn, implantFitProblem, isClip, readUnderbarrel, underbarrelOf, type FitWeapon } from '../../../shared/data/attachments.js';
 import { BIOMETRIC_KEY, EXOTIC_LIMITS, EXOTIC_ERRORS, exoticRuleLines, exoticRulesOf } from '../../../shared/combat/exoticRules.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase, isBuyableAmmo, purchasableAmmoTypes, isLotRounds } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
@@ -1544,7 +1544,7 @@ export class InventoryService {
       const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
       if (!state?.rules.holds) throw new ValidationError(CYBERWEAPON_ERRORS.NOT_A_HOLDER);
       if (state.destroyed) throw new ValidationError(CYBERWEAPON_ERRORS.BROKEN);
-      if (state.inactiveReason === 'covered') throw new ConflictError(WORN_ERRORS.COVERED);
+      if (state.covered) throw new ConflictError(WORN_ERRORS.COVERED);
       const inside = this.heldBy(characterId, holderId);
       const round = state.rules.holds.what === 'round';
       if (inside && !round) throw new ConflictError(CYBERWEAPON_ERRORS.FULL);
@@ -1573,7 +1573,7 @@ export class InventoryService {
       if (heldIn(item.item_data) !== holderId) throw new NotFoundError('Inventory item');
       // #553 (Core PDF p.366): a ranged weapon is built in; an arm that is off still has its options in it
       const state = this.cyberwareStates(characterId).find((s) => s.id === holderId);
-      if (state?.inactiveReason === 'covered') throw new ConflictError(WORN_ERRORS.COVERED);
+      if (state?.covered) throw new ConflictError(WORN_ERRORS.COVERED);
       if (state?.rules.holds?.what === 'ranged' && (isFitted(state) || this.looseArmOf(characterId, holder))) throw new ConflictError(CYBERWEAPON_ERRORS.FIXED);
       this.setItemData(characterId, itemId, withoutKey(item.item_data, IN_CYBERWARE_KEY));
       this.fold(characterId, itemId);
@@ -2955,7 +2955,9 @@ export class InventoryService {
       if (implant === row) {
         const round = this.isLoadable(characterId, row.id) ? this.roundIn(characterId, row.id) : null;
         if (round === undefined) throw new ConflictError(WEAPON_ERRORS.EMPTY);
-        return { row, facts: held(this.cyberweaponFacts(state.rules.cyberweapon!), by), jammed: false, coat: coatedWith(row.item_data), round, rangeNames: this.rangeNames(row, state.rules.cyberweapon), builtIn: true, hurtHand: false };
+        const facts = held(this.cyberweaponFacts(state.rules.cyberweapon!), by);
+        return { row, facts, jammed: false, coat: coatedWith(row.item_data), round, rangeNames: this.rangeNames(row, state.rules.cyberweapon), builtIn: true, hurtHand: false,
+          ...(facts.kind === 'ranged' ? { gear: this.gunGear(row, attachmentsByWeapon(this.getInventory(characterId)).get(row.id) ?? [], this.attackGear(characterId), { ...grip, plugsInUse: hold.plugsInUse ?? 0, implant: true }) } : {}) }; // #872
       }
     } else if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
     if (isShorted(row)) throw new ConflictError(WEAPON_ERRORS.SHORTED); // #601
@@ -3315,9 +3317,15 @@ export class InventoryService {
     this.setItemData(characterId, attachment.id, withoutKey(attachment.item_data, ATTACHED_KEY));
   }
 
-  /** A weapon of the character that can be worked on: here, and not part of an implant. */
+  /** A weapon of the character that can be worked on: here, and not part of an implant. Or cyberware with a gun that takes an attachment or has one on it (#872). */
   private workbench(characterId: string, weaponId: string): InventoryItem {
     const weapon = this.ownRow(characterId, weaponId);
+    if (weapon.item_category === 'cyberware') {
+      const state = this.cyberwareStates(characterId).find((s) => s.id === weaponId);
+      if (state?.rules.takes === undefined && !attachmentsByWeapon(this.getInventory(characterId)).has(weaponId)) throw new NotFoundError('Inventory item');
+      if (state?.covered) throw new ConflictError(WORN_ERRORS.COVERED);
+      return weapon;
+    }
     if (!this.isHandWeapon(weapon)) throw new NotFoundError('Inventory item');
     if (this.holderOf(characterId, weapon)) throw new ConflictError(FIT_ERRORS.BUILT_IN);
     this.assertNotTaken(characterId, weapon.item_data);
@@ -3341,8 +3349,11 @@ export class InventoryService {
       if (fittedOn(attachment, rows)) throw new ConflictError(FIT_ERRORS.FITTED);
       const hit = this.gameDataService.getItemByKey(weapon.item_key);
       const item = this.attachmentItem(attachment);
-      const problem = fitProblem(hit?.catalogCategory === 'weapons' ? hit.item as unknown as FitWeapon : undefined, item,
-        (attachmentsByWeapon(rows).get(weaponId) ?? []).map(this.attachmentItem));
+      const fitted = attachmentsByWeapon(rows).get(weaponId) ?? [];
+      const implant = weapon.item_category === 'cyberware' ? this.cyberwareStates(characterId).find((s) => s.id === weaponId) : undefined;
+      if (implant?.destroyed) throw new ConflictError(CYBERWEAPON_ERRORS.BROKEN);
+      const problem = implant ? implantFitProblem(implant.rules.takes, item, fitted.length)
+        : fitProblem(hit?.catalogCategory === 'weapons' ? hit.item as unknown as FitWeapon : undefined, item, fitted.map(this.attachmentItem));
       if (problem !== null) throw new ConflictError(problem);
       const itemJson = JSON.stringify({ ...parseJsonObject(attachment.item_data), [ATTACHED_KEY]: weaponId });
       assertItemDataCap(itemJson);
@@ -3632,7 +3643,7 @@ export class InventoryService {
         ...(coat !== null ? { coated_with: coat } : (!mounted || usable) && this.isLightBlade(characterId, row, implant, rows) ? { coatable: true as const } : {}),
         ...(round ? { loaded: InventoryService.weaponName(round.item_name), ...this.secondOf(round) } : round === null ? { empty: true as const, loads: this.loadsFor(characterId, implant!.rules.holds!) } : {}),
       };
-      if (!own && !grenade && facts.kind === 'ranged') Object.assign(out, magazine(row), this.gunGear(mounted?.on ?? row, fitted.get(mounted?.on.id ?? row.id) ?? [], gear, { ...grip, plugsInUse: hold.plugsInUse ?? 0, implant: implant !== undefined }));
+      if (!grenade && facts.kind === 'ranged') Object.assign(out, own ? {} : magazine(row), this.gunGear(mounted?.on ?? row, fitted.get(mounted?.on.id ?? row.id) ?? [], gear, { ...grip, plugsInUse: hold.plugsInUse ?? 0, implant: implant !== undefined }));
       const problem = usable ? InventoryService.gripProblem(grip, mounted?.holds ?? facts, implant) : null;
       if (problem !== null) out.hands_problem = problem;
       if (handHurt && !implant && needsHurtHand(mounted?.holds ?? facts, grip.arms, grip.body, hold.injuries)) out.hurt_hand = true;
@@ -3883,7 +3894,7 @@ export class InventoryService {
       items.sort((a, b) => (a.acquired_at !== b.acquired_at ? (a.acquired_at < b.acquired_at ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const newIds = items.map(() => uuidv4()).sort();
       const idOf = new Map(items.map((item, i) => [item.id, newIds[i]]));
-      const guns = items.flatMap((i) => (i.item_category.startsWith('weapon') ? [{ ...i, item_data: '' }] : []));
+      const guns = items.flatMap((i) => (i.item_category.startsWith('weapon') || i.item_category === 'cyberware' ? [{ ...i, item_data: '' }] : []));
       items.forEach((item, i) => {
         const place = item.item_category === 'programs' && item.item_data !== null
           ? clonedProgram({ ...item, item_data: item.item_data }, items, idOf, fromId, toId) : { item_data: withoutRepair(item.item_data), equipped: item.equipped };

@@ -1,6 +1,6 @@
 import { CoatLine } from '@/components/combat/CoatLine';
 import { looseVials } from '@/lib/vials';
-import { coatedWith } from '@shared/data/cyberweapon';
+import { CYBERWEAPON_ERRORS, coatedWith } from '@shared/data/cyberweapon';
 import { SellDialog } from '../SellDialog';
 import { NATURAL_SIDES, sideShort, sideSuffix } from '@shared/data/cyberwareMounts';
 import { deckSide, isArmDeckOption, ownedDecks, pickDeckForArm } from '@shared/netrunning/deck';
@@ -9,6 +9,9 @@ import { useState, useEffect, useMemo } from 'react';
 import { chipSkillOf } from '@shared/data/skillChip';
 import { ChipSkillPicker } from '../ChipSkillPicker';
 import { CyberweaponHolder } from '../CyberweaponHolder';
+import { AttachmentLine } from './AttachmentLine';
+import { attachmentsByWeapon } from '@shared/data/attachments';
+import { WORN_ERRORS } from '@shared/data/wornHosts';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -554,6 +557,8 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
     if (s.rules.holds?.what === 'vial' || !weapon || !('melee_class' in weapon)) return false;
     return coatedWith(items.find((i) => i.id === s.id)?.item_data) !== null || (weapon.melee_class === 'light' && s.working && !s.medicalGrade && vials.length > 0);
   }) : [];
+  const fittedOnWare = attachmentsByWeapon(items);
+  const guns = characterId ? states.filter((s) => s.rules.takes !== undefined || fittedOnWare.has(s.id)) : []; // #872
   const holders = characterId ? states.filter((s) => s.rules.holds !== undefined) : []; // #552
   const stateById = useMemo(() => new Map(states.map((s) => [s.id, s])), [states]);
   const instanceByKey = useMemo(() => new Map(instances.map((i) => [i.key, i])), [instances]);
@@ -1326,7 +1331,7 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
         </ScanPanel>
       )}
 
-      {characterId && holders.length + blades.length > 0 && (
+      {characterId && holders.length + blades.length + guns.length > 0 && (
         <ScanPanel>
           <SectionLabel label="Cyberweapons" />
           <div className="px-3 py-2 space-y-2 text-[10px] text-[#8ab4c4]" style={MONO}>
@@ -1341,6 +1346,15 @@ export function CyberwareTab({ character, characterId, campaignId, onNavigate, o
                   onCharacterChanged?.();
                 })}
               />
+            ))}
+            {guns.map((s) => (
+              <div key={`gun-${s.id}`}>
+                <span>{s.name}{sideSuffix(s.side)}</span>
+                <AttachmentLine
+                  campaignId={campaignId} weapon={items.find((i) => i.id === s.id)!} entry={undefined} builtIn={false} disabled={!canAct || gmControlled}
+                  implant={{ takes: s.rules.takes, ...(s.destroyed ? { noFit: CYBERWEAPON_ERRORS.BROKEN } : {}), ...(s.covered ? { noChange: WORN_ERRORS.COVERED } : {}) }}
+                />
+              </div>
             ))}
             {blades.map((s) => (
               <div key={`coat-${s.id}`}>

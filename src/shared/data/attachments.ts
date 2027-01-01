@@ -3,13 +3,14 @@
  *
  * A fitted attachment is an inventory row of its own that says which weapon it is on (`item_data.attached_to`, the weapon's row id; one row
  * is one attachment). What it does is read from its live catalog row when it is needed; wording that is not known here does nothing (#252).
+ * #872: a gun built into cyberware can carry the one attachment its text names; the link is then to the cyberware row.
  * Pure, server and UI.
  */
 import { attachmentProblem, EXOTIC_LIMITS, exoticRulesOf } from '../combat/exoticRules.js';
 import { RANGED_WEAPON_SKILLS } from '../combat/combatants.js';
 import { mostWords, rangeNamesOf, wordsOf } from '../combat/rangeTable.js';
 import type { MeleeClass } from '../netrunning/defenseStats.js';
-import type { Weapon } from '../types/gamedata.js';
+import { meaningNameKey, type Weapon } from '../types/gamedata.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { namedWeapon } from './cyberweapon.js';
 import { feedOf, type Feed } from './magazine.js';
@@ -25,6 +26,7 @@ export const FIT_ERRORS = {
   NO_WEAPON: 'The catalog does not know this weapon',
   NO_SLOTS: 'This weapon has no attachment slots',
   NOT_MADE_FOR: 'The rulebook data does not list this weapon for that attachment',
+  ONLY_ONE: 'The gun in this cyberware takes no attachment but the one its text names',
   TWICE: 'There is one of these on the weapon already',
   ONE_CLIP: 'There is another magazine on the weapon already',
   NO_CHART: 'The rulebook data does not say how much this magazine holds. Import the Core Rulebook again',
@@ -144,6 +146,16 @@ export function fitProblem(weapon: FitWeapon | undefined, item: Record<string, u
   return usedSlots(fitted) + cost > slots ? FIT_ERRORS.NO_ROOM : null;
 }
 
+/** #872: the same for a gun built into cyberware. `takes`: the attachment its text names; `fitted`: how many are on it, known to the catalog or not. */
+export function implantFitProblem(takes: string | undefined, item: Record<string, unknown> | undefined, fitted: number): string | null {
+  if (!item) return FIT_ERRORS.NO_ATTACHMENT;
+  if (takes === undefined) return FIT_ERRORS.NO_SLOTS;
+  if (meaningNameKey(String(item.name)) !== meaningNameKey(takes)) return FIT_ERRORS.ONLY_ONE;
+  // What is a weapon or a magazine itself needs a weapon that somebody holds or loads
+  if (isClip(item) || attachedMelee(item) !== undefined || readUnderbarrel(item)) return FIT_ERRORS.NOT_MADE_FOR;
+  return fitted > 0 ? FIT_ERRORS.TWICE : null;
+}
+
 /** One nobody can read still takes a slot. */
 export const usedSlots = (fitted: readonly unknown[]): number => fitted.reduce((sum: number, f) => sum + (slotCost(f) ?? 1), 0);
 
@@ -157,17 +169,18 @@ export function feedWith(weapon: FitWeapon | null | undefined, fitted: readonly 
 }
 
 export interface AttachRow { id: string; item_category: string; item_data: string }
-const isWeaponRow = (row: Pick<AttachRow, 'item_category'>): boolean => row.item_category === 'weapon' || row.item_category === 'weapons';
+/** What an attachment can be on: a weapon, or cyberware with a gun in it (#872). */
+const isHost = (row: Pick<AttachRow, 'item_category'>): boolean => ['weapon', 'weapons', 'cyberware'].includes(row.item_category);
 const linkOf = (row: AttachRow): string | null => {
   if (row.item_category !== 'weapon-attachments') return null;
   const id = ownValue(asObject(row.item_data), ATTACHED_KEY);
   return typeof id === 'string' && id !== '' && id.length <= 100 ? id : null;
 };
 
-/** The weapon an attachment is on; null: it is loose, or that weapon is not among these rows. The one answer to "is it fitted". */
+/** The weapon (or cyberware, #872) an attachment is on; null: it is loose, or that weapon is not among these rows. The one answer to "is it fitted". */
 export function fittedOn<T extends AttachRow>(row: AttachRow, rows: readonly T[]): T | null {
   const id = linkOf(row);
-  return (id !== null && rows.find((r) => r.id === id && isWeaponRow(r))) || null;
+  return (id !== null && rows.find((r) => r.id === id && isHost(r))) || null;
 }
 
 /** The attachments of every weapon, by the weapon's row id; only attachment rows are read. */
@@ -175,7 +188,7 @@ export function attachmentsByWeapon<T extends AttachRow>(rows: readonly T[]): Ma
   const weapons = new Set<string>();
   const links: { id: string; row: T }[] = [];
   for (const row of rows) {
-    if (isWeaponRow(row)) weapons.add(row.id);
+    if (isHost(row)) weapons.add(row.id);
     const id = linkOf(row);
     if (id !== null) links.push({ id, row });
   }

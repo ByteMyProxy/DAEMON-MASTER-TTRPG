@@ -25,7 +25,7 @@ import { readBodyEffect, type BodyEffect } from '../rules/derived.js';
 import { readSkillBonuses, readWorksAs, type SkillBonus } from './skillBonus.js';
 import { readChipLevel, readPainEditor } from './skillChip.js';
 import { readAttackBonus, readsSmartgun, type AttackBonus } from './attackBonus.js';
-import { readCyberweapon, readHolds, type Cyberweapon, type CyberwareHolds } from './cyberweapon.js';
+import { readCyberweapon, readHolds, readTakes, type Cyberweapon, type CyberwareHolds } from './cyberweapon.js';
 import { readSpeedware, type Speedware } from './speedware.js';
 import {
   MOUNT_ERRORS, NATURAL_SIDES, SIDES, isNaturalSide, isSide, readExtraSlots, readMount, type Mount, type Side,
@@ -123,6 +123,8 @@ interface CyberwareRules {
   cyberweapon?: Cyberweapon;
   /** Derived (#552): the piece holds one owned item (a popup weapon or shield, the round of a built-in gun, the vial of the fangs). */
   holds?: CyberwareHolds;
+  /** Derived (#872): the one weapon attachment a built-in gun takes, by name. */
+  takes?: string;
   /** Derived (#554): the places it adds for arms or eyes. */
   mount?: Mount;
   /** Derived (#554): the Option Slots it adds to the foundation it is in. */
@@ -154,6 +156,8 @@ export interface CyberwareState {
   /** #554: row id of the mount this arm or eye is on, or of the array whose extra slots this option is in; else null. */
   carrierId: string | null;
   working: boolean;
+  /** #609: in the arm under a worn glove, whatever else is the matter with it. */
+  covered?: true;
   inactiveReason?: InactiveReason;
   acquired_at: string;
   /** `item_data.destroyed === true` (own key), or the `isDestroyed` option (#293). */
@@ -370,6 +374,8 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver, know
   if (cyberweapon) r.cyberweapon = cyberweapon;
   const holds = readHolds(ownValue(src, 'description'));
   if (holds) r.holds = holds;
+  const takes = cyberweapon && 'weapon' in cyberweapon ? readTakes(ownValue(src, 'description')) : undefined;
+  if (takes !== undefined) r.takes = takes;
   const mount = r.foundational === true || isOption(r) ? undefined : readMount(ownValue(src, 'description'));
   if (mount) r.mount = mount;
   const extra = r.foundational !== true && r.hosts?.length === 1 ? readExtraSlots(ownValue(src, 'description')) : undefined;
@@ -955,11 +961,13 @@ export function readCyberware(
     const s = w.state;
     let reason: InactiveReason | undefined;
     if (!s.installed) { s.working = false; return; }
+    const covered = isCovered(w);
+    if (covered) s.covered = true;
     if (w.unreadable) reason = 'requirement_missing'; // C4: wins over every other reason
     else if (w.invalid) reason = 'invalid_placement';
     else if (s.destroyed) reason = 'destroyed';
     else if (s.shorted) reason = 'shorted';
-    else if (isCovered(w)) reason = 'covered';
+    else if (covered) reason = 'covered';
     else if (w.parentMissing) reason = 'parent_missing';
     else if ((w.parent && !w.parent.working) || (w.carrier && !w.carrier.state.working && (carrierDown(w) || w.carrier.state.inactiveReason !== 'shorted'))) reason = 'parent_not_working';
     else if (w.crossMissing) reason = 'cross_slot_missing';
