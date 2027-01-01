@@ -2,12 +2,14 @@
 import type { ActionCard } from '@/components/combat/board/Chips';
 import { grappleActs } from '@/lib/grapple';
 import { callProblem, isHurt } from '@shared/combat/traumaCall';
+import { DRIVING_ERRORS, drivingText } from '@shared/combat/driving';
+import { startProblem, type VehicleView } from '@shared/data/vehicleState';
 import { speedwareReady } from '@shared/data/speedware';
 import { readLiving } from '@shared/rules/living';
 import { TIER_TEXT, type TraumaTier } from '@shared/rules/traumaTeam';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind } from '@shared/types/combat';
 
-export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat' | 'drug';
+export type MoreKey = 'shield' | 'reload' | 'suppressive' | 'shell' | 'first_aid' | 'grapple' | 'moves' | 'get_up' | 'pick_up' | 'jam' | 'fire' | 'speedware' | 'ambush' | 'facedown' | 'defense' | 'stasis' | 'trauma' | 'wake' | 'coat' | 'drug' | 'vehicle' | 'run';
 
 export const CARE_TARGET = 'Choose who it is for as the target.';
 
@@ -60,6 +62,15 @@ export const coatable = (weapons: readonly InventoryWeaponStatus[]): InventoryWe
 export const sleepers = (encounter: EncounterView, actor: CombatantView): CombatantView[] => encounter.combatants.filter((c) => c.asleep && !c.defeated && c.id !== actor.id);
 const canTake = (w: InventoryWeaponStatus) => (w.loads?.length ?? 0) > 0;
 
+/** #589: the character's vehicles, and why one cannot be started. */
+export function drivable(encounter: EncounterView, status: Pick<CombatStatus, 'vehicles'> | null): (VehicleView & { problem?: string })[] {
+  return (status?.vehicles ?? []).map((v) => {
+    const driver = encounter.combatants.find((c) => c.driving?.item === v.inventory_id);
+    const problem = startProblem(v) ? 'Destroyed' : v.move === null ? 'MOVE unknown' : driver ? `${driver.name} drives it` : undefined;
+    return { ...v, ...(problem ? { problem } : {}) };
+  });
+}
+
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The cards for this actor, always in the same order. One that never matters to them is left out; one that is not possible now says why. */
@@ -107,6 +118,10 @@ export function moreCards(actor: CombatantView, facts: MoreFacts): ActionCard[] 
   const asleep = sleepers(encounter, actor);
   if (!defense && asleep.length > 0) add('wake', 'Wake', asleep.map((c) => c.name).join(', ')); // #600
   if (!defense) add('get_up', 'Get up', 'Prone', actor.prone ? undefined : 'Standing');
+  const vehicles = drivable(encounter, status); // #589
+  if (!defense && actor.driving) add('vehicle', 'Stop vehicle', drivingText(actor.driving));
+  else if (!defense && (status?.vehicles ?? []).length > 0) add('vehicle', 'Start vehicle', count(vehicles.length, 'vehicle', 'vehicles'), vehicles.some((v) => !v.problem) ? undefined : vehicles[0].problem);
+  if (!defense) add('run', 'Run', 'One more Move Action', actor.driving ? DRIVING_ERRORS.RUN_DRIVER : actor.can_move ? undefined : 'Cannot move');
   const fallen = fallenItems(actor, facts);
   if (!defense) add('pick_up', 'Pick up', count(fallen.length, 'item', 'items'), fallen.length === 0 ? 'Nothing on the ground' : fallen.every((i) => i.takenBy) ? 'Taken: Grab it back' : undefined);
   const jammed = jammedWeapons(actor, weapons);

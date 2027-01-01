@@ -67,6 +67,7 @@ import { FEAR_PENALTY, ROUNDS_PER_MINUTE } from '../../../shared/combat/rules.js
 import type { SpeedwareView } from '../../../shared/data/speedware.js';
 import { CombatService, type AreaOutcome, type AreaTarget, type TrapOutcome } from '../combat/CombatService.js';
 import type { ResistedDamage } from '../../../shared/combat/ammoEffects.js';
+import { wheelPlugs } from '../../../shared/combat/driving.js';
 import { EncounterService } from '../combat/EncounterService.js';
 import { TurnUndoService } from '../combat/TurnUndoService.js';
 import { asOpponent, aside, underWay } from '../../utils/turnDice.js';
@@ -1920,8 +1921,9 @@ ${table}`;
     if (characterId === undefined) return { runnerId: undefined, rank, owned: null, seesMeatspace: true };
     const rows = this.deckRows(characterId);
     const lookup = cachedCyberwareLookup(this.gameDataService.getCyberware());
-    const [frame] = wornFrames(rows, lookup, (r) => this.gameDataService.gearText(r.item_key), 0); // #610
-    const kit = netrunningKit(rows, lookup, frame?.working ? frame.plugs : 0);
+    const wheel = wheelPlugs(this.encounters.getActive(campaignId)?.combatants.find((c) => c.kind === 'player')?.driving); // #589
+    const [frame] = wornFrames(rows, lookup, (r) => this.gameDataService.gearText(r.item_key), wheel); // #610
+    const kit = netrunningKit(rows, lookup, wheel + (frame?.working ? frame.plugs : 0));
     if (kit.error) throw new ConflictError(kit.error);
     return { runnerId: characterId, rank, owned: this.inventoryDeck(rows, characterId, wantedDeck), seesMeatspace: kit.seesMeatspace };
   }

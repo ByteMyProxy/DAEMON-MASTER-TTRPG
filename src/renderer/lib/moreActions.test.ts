@@ -1,13 +1,15 @@
 // #786: which cards stand under "More actions", and why one is dimmed. Invented [EXAMPLE] data.
 import { describe, expect, it } from 'vitest';
 import type { CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus } from '@shared/types/combat';
+import { DRIVING_ERRORS } from '@shared/combat/driving';
 import { fallenItems, moreCards, type MoreFacts } from './moreActions';
 
 const row = (id: string, extra: object = {}) => ({
-  id, kind: 'npc', name: `[EXAMPLE] ${id}`, defense_spot: null, shield: null, grapple: null, prone: false, unconscious: false, defeated: false, burning: null, hot_zone: null, breath: null, electric: null, turn_action: null,
+  id, kind: 'npc', name: `[EXAMPLE] ${id}`, defense_spot: null, shield: null, grapple: null, prone: false, unconscious: false, defeated: false, burning: null, hot_zone: null, breath: null, electric: null, turn_action: null, can_move: true,
   weapons: { ranged: { quality: 'standard', jammed: false }, melee: { quality: 'standard', jammed: false } }, ...extra,
 }) as unknown as CombatantView;
 const YOU = row('you', { kind: 'player', weapons: null });
+const CAR = { inventory_id: 'car', name: 'Cart', destroyed: false, move: 20 };
 const facts = (more: Partial<MoreFacts> = {}, status: object = {}, fight: object = {}): MoreFacts => ({
   encounter: { round: null, ambush: null, combatants: [YOU, row('npc')], ...fight } as unknown as EncounterView,
   status: { inventory_character_id: 'c', hp: { current: 40, max: 40 }, shields: [], weapons: [], on_fire: false, speedware: null, ...status } as unknown as CombatStatus,
@@ -24,7 +26,7 @@ describe('moreCards', () => {
 
   it('leaves out what never matters, and says why the rest is not possible', () => {
     expect(problems(YOU, facts())).toEqual({
-      first_aid: 'You are not wounded', grapple: 'Nobody grabbed', get_up: 'Standing', pick_up: 'Nothing on the ground', jam: 'Nothing jammed', fire: 'Not on fire', ambush: undefined,
+      first_aid: 'You are not wounded', grapple: 'Nobody grabbed', get_up: 'Standing', run: undefined, pick_up: 'Nothing on the ground', jam: 'Nothing jammed', fire: 'Not on fire', ambush: undefined,
     });
     expect(problems(row('npc'), facts()).first_aid).toBe('The player is not wounded');
   });
@@ -34,9 +36,9 @@ describe('moreCards', () => {
     const actor = { ...YOU, prone: true, burning: 2, grapple: { role: 'attacker', other: 'npc', chokes: 0, human_shield: false } } as CombatantView;
     const all = problems(actor, facts(
       { weapons: [gun], moves: 2, fire: { suppressive: { name: 'Gun' }, shell: { name: 'Gun' } }, defenses: { count: 1, due: true } },
-      { hp: { current: 9, max: 40 }, shields: [{ equipped: true, current: 3, max: 10 }], weapons: [{ ...gun, inventory_id: 'x', dropped: true }], speedware: { name: 'S', kind: 'activated', bonus: 3, active: false, cooldown_hours: 0 } },
+      { vehicles: [CAR], hp: { current: 9, max: 40 }, shields: [{ equipped: true, current: 3, max: 10 }], weapons: [{ ...gun, inventory_id: 'x', dropped: true }], speedware: { name: 'S', kind: 'activated', bonus: 3, active: false, cooldown_hours: 0 } },
     ));
-    expect(Object.keys(all)).toEqual(['shield', 'reload', 'suppressive', 'shell', 'first_aid', 'grapple', 'moves', 'get_up', 'pick_up', 'jam', 'fire', 'speedware', 'ambush', 'facedown', 'defense']);
+    expect(Object.keys(all)).toEqual(['shield', 'reload', 'suppressive', 'shell', 'first_aid', 'grapple', 'moves', 'get_up', 'vehicle', 'run', 'pick_up', 'jam', 'fire', 'speedware', 'ambush', 'facedown', 'defense']);
     expect(Object.values(all).every((p) => p === undefined)).toBe(true);
     expect(moreCards(actor, facts({ defenses: { count: 2, due: true } })).at(-1)!.info).toBe('2 in play: see to them');
   });
@@ -50,6 +52,19 @@ describe('moreCards', () => {
     ['Speedware that cools down', YOU, facts({}, { speedware: { kind: 'activated', active: false, cooldown_hours: 2 } }), 'speedware', 'Cooling down: 2 h'],
     ['taken by somebody', row('npc', { weapons: { ranged: { dropped: true, taken_by: 'you' }, melee: {} } }), facts(), 'pick_up', 'Taken: Grab it back'],
   ] as [string, CombatantView, MoreFacts, string, string][])('%s', (_what, actor, f, key, problem) => expect(problems(actor, f)[key]).toBe(problem));
+
+  it('starting, stopping and Run (#589)', () => {
+    const cards = (actor: CombatantView, vehicles: object[], fight: object = {}) => moreCards(actor, facts({}, { vehicles }, fight)).filter((c) => ['vehicle', 'run'].includes(c.key)).map((c) => [c.name, c.info, c.problem]);
+    const run = (problem?: string) => ['Run', 'One more Move Action', problem];
+    expect(cards(YOU, [])).toEqual([run()]);
+    expect(cards(YOU, [CAR, { ...CAR, inventory_id: 'b', destroyed: true }])).toEqual([['Start vehicle', '2 vehicles', undefined], run()]);
+    expect(cards(YOU, [{ ...CAR, destroyed: true }])[0][2]).toBe('Destroyed');
+    expect(cards(YOU, [{ ...CAR, move: null }])[0][2]).toBe('MOVE unknown');
+    const driving = { driving: { item: 'car', name: 'Cart', move: 20 } };
+    expect(cards(YOU, [CAR], { combatants: [YOU, row('npc', driving)] })[0][2]).toBe('[EXAMPLE] npc drives it');
+    expect(cards({ ...YOU, ...driving }, [CAR])).toEqual([['Stop vehicle', 'Drives Cart, MOVE 20', undefined], run(DRIVING_ERRORS.RUN_DRIVER)]);
+    expect(cards({ ...YOU, can_move: false }, [])).toEqual([run('Cannot move')]);
+  });
 
   it('an NPC never reloads or has Speedware; a person held in front is no shield to drop', () => {
     const npc = row('npc', { shield: { kind: 'human', in_hand: true, current: 0, max: 0 } });

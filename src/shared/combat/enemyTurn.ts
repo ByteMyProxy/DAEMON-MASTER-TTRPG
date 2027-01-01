@@ -9,6 +9,7 @@ import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue, parseJsonObject } from '../utils/rawObject.js';
 import { hasWholeLeg, isAreaWeapon, isAimed } from './aimedShot.js';
 import { ATTACK_ERRORS, actionNow, attackRof, type Rof } from './attackAction.js';
+import { wheelHands } from './driving.js';
 import { canHold } from './closeCombat.js';
 import { drugEffects } from './doses.js';
 import { fellText, injuryNames } from './injuries.js';
@@ -188,7 +189,7 @@ export function enemyOptions(me: CombatantView, others: readonly CombatantView[]
   const kinds: EnemyOptions['kinds'] = {};
   const armed = (kind: NpcWeaponKind): EnemyWeapon[] => {
     if (!arms || arms[kind].jammed || arms[kind].dropped || arms[kind].none) return [];
-    const usable = weapons.filter((w) => w.kind === kind && canHold(w, Math.min(known.arms, me.grapple === null ? 2 : 1), me.stats.BODY ?? null)
+    const usable = weapons.filter((w) => w.kind === kind && canHold(w, Math.min(known.arms, me.grapple === null ? 2 : 1) - wheelHands(me.driving), me.stats.BODY ?? null)
       && limitProblem(w.limits, { mode: 'single', aimed: false, body: me.stats.BODY, mounted: me.mounted === true }) === null); // #602
     const own = arms[kind].name;
     if (me.trauma_team && own === undefined) return []; // what they carry is known

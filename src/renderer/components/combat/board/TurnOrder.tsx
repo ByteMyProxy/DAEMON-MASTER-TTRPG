@@ -23,6 +23,9 @@ function Turn({ initiative, name, note, active, defeated, title, testId }: {
 const noteOf = (r: QueueRow, held: readonly string[]): string | undefined => (
   r.defeated ? 'down' : r.kind === 'player' ? (r.refMissing ? '(you) REF needed' : '(you)') : r.refMissing ? 'REF needed' : held.includes(r.id) ? 'ambush' : r.defense ? 'Defense' : undefined);
 
+/** #589 */
+const placeOf = (r: QueueRow): string | false => r.top !== undefined && (r.top === 'now' ? 'Placed on top of the queue' : 'On top of the queue from the next Round on');
+
 /** Who acts when (#469): the server's queue. What a netrun brings (Black ICE, Demons, Netrunners) acts first (#562, #576). */
 export function TurnOrder({ encounter }: { encounter: EncounterView }) {
   const dive = useNetrunningStore((s) => s.state);
@@ -38,8 +41,8 @@ export function TurnOrder({ encounter }: { encounter: EncounterView }) {
       {ice.map((i) => <Turn key={i.id} testId="ice-row" initiative={i.initiative} name={i.name} note={programKind(i)} />)}
       {rows.map((r) => (
         <Turn
-          key={r.id} initiative={r.initiative} name={r.name} active={r.isActive} defeated={r.defeated} note={noteOf(r, held)}
-          title={[r.name, r.tie_breaks.length > 0 && `Tie-break rolls: ${r.tie_breaks.join(', ')}`].filter(Boolean).join('. ')}
+          key={r.id} initiative={r.initiative} name={r.name} active={r.isActive} defeated={r.defeated} note={[noteOf(r, held), !r.defeated && r.top && (r.top === 'now' ? 'on top' : 'top next Round')].filter(Boolean).join(', ') || undefined}
+          title={[r.name, placeOf(r), r.tie_breaks.length > 0 && `Tie-break rolls: ${r.tie_breaks.join(', ')}`].filter(Boolean).join('. ')}
         />
       ))}
     </ol>

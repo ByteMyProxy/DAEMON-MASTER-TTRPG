@@ -11,7 +11,7 @@ export function MovedField({ campaignId, active }: { campaignId: string; active:
   const [text, setText] = useState(active.moved > 0 ? String(active.moved) : '');
   const [error, setError] = useState('');
   const costs = movingCosts(active.critical_injuries);
-  if (costs.length === 0 || active.defeated || active.defense_spot !== null || active.can_move === false) return null;
+  if (costs.length === 0 || active.defeated || active.defense_spot !== null || active.can_move === false || active.driving) return null; // #589: a driver is not on foot
   const typed = text.trim();
   const distance = /^\d{1,4}$/.test(typed) ? Number(typed) : typed === '' ? 0 : NaN;
   const save = () => {

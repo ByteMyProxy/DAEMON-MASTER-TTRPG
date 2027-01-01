@@ -89,7 +89,10 @@ export class CampaignManager {
     new FacedownStore(db).forgetCharacter(campaignId); // #626
     const players = db.prepare("SELECT c.id FROM encounter_combatants c JOIN encounters e ON e.id = c.encounter_id WHERE e.campaign_id = ? AND e.status = 'active' AND c.kind = 'player'").all(campaignId) as { id: string }[];
     for (const { id } of players) leaveDefenses(state, id);
-    db.prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0, conditions = NULL, turn_log = NULL, defeated = 0 WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
+    // #589: a place in the queue stays, or somebody would lose a Turn or have two
+    db.prepare("UPDATE encounter_combatants SET turn_action = NULL, take_cover = 0, conditions = CASE WHEN json_valid(conditions) AND json_type(conditions, '$.on_top') = 'object' THEN json_object('on_top', json_extract(conditions, '$.on_top')) END, turn_log = NULL, defeated = 0 WHERE kind = 'player' AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
+    // #589: the vehicles were the other character's
+    db.prepare("UPDATE encounter_combatants SET conditions = json_remove(conditions, '$.driving') WHERE json_valid(conditions) AND encounter_id IN (SELECT id FROM encounters WHERE campaign_id = ?)").run(campaignId);
     db.prepare('UPDATE encounters SET trauma_team = NULL WHERE campaign_id = ?').run(campaignId); // #542: they came for somebody else
     // #787: an attack that waits for a reaction was made at whoever was there before. The NPC still has their Action.
     db.prepare("UPDATE encounters SET enemy_turn = NULL WHERE campaign_id = ? AND json_valid(enemy_turn) AND json_extract(enemy_turn, '$.step') = 'reaction'").run(campaignId);

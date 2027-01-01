@@ -54,6 +54,24 @@ describe('EncounterService: Defenses in the queue', () => {
     expect(view(c).round).toBe(3);
   });
 
+  it('goes along with whoever is placed on top; nobody acts twice or is left out when the last one goes at the end of the Round (#589)', () => {
+    const { c, vee, ganger, guard, turret } = fight();
+    svc.setDefenseSpot(c, turret, guard);
+    svc.startVehicle(c, guard, { item: 'i', name: 'Cart', move: 9 });
+    expect([next(c), next(c), next(c)]).toEqual(['Ganger', 'Guard', 'Turret']);
+    expect(next(c)).toBe('Guard');
+    expect(names(c)).toEqual(['Guard', 'Turret', 'Vee', 'Ganger']);
+    expect([next(c), next(c)]).toEqual(['Turret', 'Vee']);
+    svc.startVehicle(c, vee, { item: 'j', name: 'Cart', move: 9 });
+    expect(next(c)).toBe('Ganger');
+    svc.patch(c, ganger, { defeated: true }); // the last of Round 2
+    expect([view(c).round, active(c)]).toEqual([3, 'Vee']);
+    expect([next(c), next(c), next(c)]).toEqual(['Guard', 'Turret', 'Vee']);
+    // whoever was on top leaves: what hangs from them goes after the one before
+    svc.setDefenseSpot(c, guard, '');
+    expect(names(c)).toEqual(['Vee', 'Turret', 'Ganger']);
+  });
+
   it('gives the Turn on when it loses its place, and takes no Turn at 0 HP', () => {
     const { c, vee, turret } = fight();
     svc.setDefenseSpot(c, turret, vee);

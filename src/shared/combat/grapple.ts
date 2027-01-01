@@ -2,6 +2,7 @@
  * Grab, Grapple, Choke, Throw and Human Shield (#526, Core Rulebook PDF p.128-129, p.168-170, p.177-178, p.183-185, FAQ p.4). Pure, shared by
  * server and renderer. A combatant is in one Grapple at a time, as its attacker or its defender.
  */
+import { readDriving, readOnTop, wheelHands, type Driving, type OnTop } from './driving.js';
 import type { GrappleView, ShieldView } from '../types/combat.js';
 import type { AttackKind } from './rules.js';
 import { usesRange } from './rules.js';
@@ -75,7 +76,7 @@ export const OUTAGES_MAX = 10;
 export const openOutages = ({ outage = [] }: StoredConditions, round: number | null): Outage[] => outage.filter((o) => o.until === 0 || round === null || round <= o.until);
 
 /** What else is the matter with a combatant. `unconscious`: the Round it ends with, 0 as long as nobody counts Rounds. `corpse`: held as a shield. `burning`: what a fire does each Turn (#773). `save_due`: the Round of a Turn that begins with a Death Save (#531). */
-export interface StoredConditions { /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #611: likewise; their hours are not counted. */ street_drugs?: ActiveDrug[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; /** #600: they sleep (so many minutes, as `unconscious` counts them): damage or a touch wakes them. */ asleep?: number; /** #600 (FAQ p.10): an NPC with nothing of flesh, on the table's word. */ machine?: true; /** #602, on the table's word: they fire from a mount. */ mounted?: true; /** #601 */ outage?: Outage[]; corpse?: { of: string; current: number; max: number } }
+export interface StoredConditions { /** #589: the vehicle they drive, and their place on top of the queue. */ driving?: Driving; on_top?: OnTop; /** #540: of the character too, copied from the world state. */ stasis?: Stasis; /** #539: of an NPC. */ drugged?: Drugged[]; /** #611: likewise; their hours are not counted. */ street_drugs?: ActiveDrug[]; /** #533: the Round in which a Critical Injury costs the Action, and the Move Action. */ no_action?: number; /** The Action of the Round after it too. */ no_action_next?: true; no_move?: number; /** #533: m/yds on foot in their Turn of this Round. */ moved?: { m: number; round: number }; prone?: true; dead?: true; save_due?: number; /** The Round in which one was rolled. */ saved_in?: number; burning?: number; /** #537: HP each Turn while they stay in a hot zone. */ hot_zone?: number; /** #537: the last Round their breath lasts; in space without air, what each Turn takes from their STATs. */ breath?: { until: number; vacuum?: Dice }; /** #537: at a source of electricity; `skip`: not at the end of the Turn it began in. */ electric?: Dice & { skip?: true }; unconscious?: number; /** #600: they sleep (so many minutes, as `unconscious` counts them): damage or a touch wakes them. */ asleep?: number; /** #600 (FAQ p.10): an NPC with nothing of flesh, on the table's word. */ machine?: true; /** #602, on the table's word: they fire from a mount. */ mounted?: true; /** #601 */ outage?: Outage[]; corpse?: { of: string; current: number; max: number } }
 
 const intIn = (o: object | null, key: string, lo: number, hi: number): number | undefined => {
   const v = ownValue(o, key);
@@ -131,6 +132,7 @@ export function readConditions(json: unknown): StoredConditions {
   const drugged = readDrugged(ownValue(o, 'drugged'));
   const street = readActiveDrugs(ownValue(o, 'street_drugs'));
   const stasis = readStasis(ownValue(o, 'stasis'));
+  const [driving, onTop] = [readDriving(ownValue(o, 'driving')), readOnTop(ownValue(o, 'on_top'))];
   const [noAction, noMove] = [intIn(o, 'no_action', 1, ROUND_MAX), intIn(o, 'no_move', 1, ROUND_MAX)];
   const walk = asObject(ownValue(o, 'moved'));
   const emp = ownValue(o, 'outage');
@@ -144,6 +146,7 @@ export function readConditions(json: unknown): StoredConditions {
     ...(hotZone === undefined ? {} : { hot_zone: hotZone }), ...(until === undefined ? {} : { breath: { until, ...(vacuum ? { vacuum } : {}) } }),
     ...(electric ? { electric: { ...electric, ...(ownValue(asObject(ownValue(o, 'electric')), 'skip') === true ? { skip: true as const } : {}) } } : {}),
     ...(m === undefined || round === undefined ? {} : { moved: { m, round } }),
+    ...(driving ? { driving } : {}), ...(onTop ? { on_top: onTop } : {}),
     ...(drugged.length > 0 ? { drugged } : {}), ...(street.length > 0 ? { street_drugs: street } : {}), ...(stasis ? { stasis } : {}),
     ...(ownValue(o, 'prone') === true ? { prone: true as const } : {}),
     ...(ownValue(o, 'dead') === true ? { dead: true as const } : {}),
@@ -174,12 +177,12 @@ export function heldBody(grapples: readonly StoredGrapple[], conditions: StoredC
   return c ? { name: 'Corpse shield', current: c.current, max: c.max, in_hand: true, kind: 'corpse', of: c.of } : null;
 }
 
-/** What of somebody's hands a Grapple or a body takes: one for either. */
-export const handsBusy = (view: { grapple: GrappleView | null; shield: ShieldView | null }): number =>
-  (view.grapple?.role === 'attacker' ? 1 : 0) + (view.shield?.kind === 'corpse' ? 1 : 0);
+/** What of somebody's hands a Grapple, a body or a wheel (#589) takes: one for each. */
+export const handsBusy = (view: { grapple: GrappleView | null; shield: ShieldView | null; driving?: Driving | null }): number =>
+  (view.grapple?.role === 'attacker' ? 1 : 0) + (view.shield?.kind === 'corpse' ? 1 : 0) + wheelHands(view.driving);
 
 /** Hands an NPC has free; what they hold is known only for a shield, a Grapple and a body. A weapon does not count: it can be let go at any time (p.127). */
-export const npcHands = (view: { grapple: GrappleView | null; shield: ShieldView | null; critical_injuries: Parameters<typeof handsFree>[2] }): number =>
+export const npcHands = (view: { grapple: GrappleView | null; shield: ShieldView | null; driving?: Driving | null; critical_injuries: Parameters<typeof handsFree>[2] }): number =>
   handsFree([], view.shield !== null && !view.shield.kind && view.shield.in_hand, view.critical_injuries) - handsBusy(view);
 
 /** Held in front of somebody: no dodging a Ranged Attack (p.185). */

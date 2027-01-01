@@ -20,6 +20,7 @@ import { DECK_ERRORS } from '@shared/netrunning/deck';
 import { BLIND_IN_MEATSPACE, NETRUN_ERRORS } from '@shared/netrunning/rules';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
+import { useCombatStore } from '@/state/combatStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
 
@@ -169,6 +170,17 @@ describe('jack-in window deck (#658)', () => {
     await pickArchitecture();
     expect(button('Start Dive').disabled).toBe(true);
     expect(container.querySelector('[role=note]')?.textContent).toBe(text);
+  });
+
+  it('the vehicle the character drives has the only Interface Plugs (#589)', async () => {
+    inventory = async () => ({ items: [...KIT, deckRow(NEW)] });
+    await mount();
+    await pickArchitecture();
+    expect(button('Start Dive').disabled).toBe(false);
+    await act(async () => { useCombatStore.setState({ encounter: { combatants: [{ kind: 'player', driving: { item: 'i', name: 'Cart', move: 9, plugs: true } }] } as never }); });
+    expect(button('Start Dive').disabled).toBe(true);
+    expect(container.querySelector('[role=note]')?.textContent).toBe(NETRUN_ERRORS.PLUGS_IN_USE);
+    await act(async () => { useCombatStore.setState({ encounter: null }); });
   });
 
   it('a worn Linear Frame has the only Interface Plugs (#610)', async () => {

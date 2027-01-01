@@ -141,6 +141,43 @@ describe('the cards', () => {
   });
 });
 
+describe('a vehicle (#589)', () => {
+  const CAR = { inventory_id: 'car', name: '[EXAMPLE] Cart', destroyed: false, move: 20 };
+  it('is chosen and started, with or without plugs; the driver stops it, and has no Run', async () => {
+    await show(status({ vehicles: [{ ...CAR, inventory_id: 'wreck', name: '[EXAMPLE] Wreck', destroyed: true }, CAR] }), [YOU, NPC], 2);
+    await more('Start vehicle');
+    expect(text()).toContain('on top of the queue');
+    await choose('vehicle', '[EXAMPLE] Wreck');
+    expect(why()).toBe('Destroyed.');
+    await choose('vehicle', '[EXAMPLE] Cart');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/start-vehicle`, { inventory_id: 'car' });
+    expect(logText()).toContain('[EXAMPLE] you starts [EXAMPLE] Cart: MOVE 20');
+    await click(container.querySelector<HTMLElement>('[role="checkbox"]')!);
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/start-vehicle`, { inventory_id: 'car', plugs: true });
+    await show(status({ vehicles: [CAR], effective_stats: { REF: 7, DEX: 6, MOVE: 20, EMP: 5, BODY: 6 } }), [{ ...YOU, driving: { item: 'car', name: '[EXAMPLE] Cart', move: 20 } } as CombatantView, NPC], 2);
+    expect(text()).toContain('MOVE 20');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/stop-vehicle`);
+    await more('Run');
+    expect(why()).toBe('Nobody Runs while they drive.');
+  });
+  it('an NPC at the wheel has one hand for a two-handed weapon', async () => {
+    act(() => { setCatalogSnapshot({ weapons: [{ ...SYN_WEAPON_PISTOL, name: '[EXAMPLE] Long Gun', hands: 2 }], 'range-table': SYN_RANGE_TABLE } as never); });
+    const shooter = { ...NPC, weapons: { ranged: { quality: 'standard', jammed: false, name: '[EXAMPLE] Long Gun' }, melee: { quality: 'standard', jammed: false } } };
+    const reason = async (more: object) => { await show(status(), [YOU, { ...shooter, ...more } as CombatantView]); await act(async () => { useCombatStore.getState().setActor('npc'); }); return text().includes(CLOSE_ERRORS.HANDS); };
+    expect(await reason({})).toBe(false);
+    expect(await reason({ driving: { item: 'i', name: 'Cart', move: 9 } })).toBe(true);
+  });
+  it('Run takes the Action', async () => {
+    await show(status(), [YOU, NPC], 2);
+    await more('Run');
+    await go();
+    expect(api.post).toHaveBeenCalledWith(`${AT}/combatants/you/run`);
+  });
+});
+
 describe('a shield', () => {
   const send = () => api.patch.mock.calls.at(-1);
   it('is taken in hand and dropped with an Action, and a hand too few is said', async () => {

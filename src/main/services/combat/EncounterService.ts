@@ -35,6 +35,7 @@ import {
   COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, INITIATIVE_LIMITS, TURN_ERRORS, cleanCombatantSkills, cleanCombatantStats,
 } from '../../../shared/combat/combatants.js';
 import { MAX_STORED_INJURIES } from '../../../shared/combat/injuries.js';
+import { DRIVING_ERRORS, topIn, withTop, type Driving } from '../../../shared/combat/driving.js';
 import { AID_ERRORS, initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import { ROUNDS_PER_MINUTE, type QueueEntry } from '../../../shared/combat/rules.js';
 import { FIRE_ERRORS } from '../../../shared/combat/fireModes.js';
@@ -371,6 +372,8 @@ function toView(row: CombatantRow): CombatantView {
     no_action: noAction,
     no_move: noMove,
     moved: round !== null && conditions.moved?.round === round ? conditions.moved.m : 0,
+    ...(conditions.driving && !unconscious && row.defeated !== 1 ? { driving: conditions.driving } : {}), // #589
+    ...(conditions.on_top ? { on_top: conditions.on_top } : {}),
   };
 }
 
@@ -383,9 +386,13 @@ function queueEntries(views: readonly CombatantView[]): QueueEntry[] {
   return out;
 }
 
+/** The rolled rows of a Round, whoever was placed on top first (#589). */
+const rolledOrder = (views: readonly CombatantView[], round: number | null): string[] =>
+  withTop(queueOrder(queueEntries(views)), new Map(views.map((v) => [v.id, v.on_top])), round ?? 0);
+
 /** The Initiative queue: the rolled rows, and every Defense with a Turn of its own on top or right after its row (FAQ p.4). */
-function orderOf(views: readonly CombatantView[]): string[] {
-  const rolled = queueOrder(queueEntries(views));
+function orderOf(views: readonly CombatantView[], round: number | null): string[] {
+  const rolled = rolledOrder(views, round);
   const defenses = views.filter((v) => v.defense_spot);
   const at = (spot: string) => defenses.filter((v) => v.defense_spot === spot).map((v) => v.id);
   const lost = defenses.filter((v) => !rolled.includes(v.defense_spot as string)).map((v) => v.id);
@@ -405,6 +412,9 @@ function eligibleIds(views: readonly CombatantView[], except?: string): Set<stri
 function liveActive(state: TurnState, views: readonly CombatantView[]): string | null {
   return state.active !== null && views.some((v) => v.id === state.active) ? state.active : null;
 }
+
+/** #589: the number of whoever was placed on top of the queue last; 0: nobody was. */
+const lastPlaced = (views: readonly CombatantView[]): number => Math.max(0, ...views.map((v) => v.on_top?.seq ?? 0));
 
 /** A plain JSON copy of a validated map (own keys only, through an `Object.create(null)` map). */
 function mapJson(map: Record<string, number> | undefined): string {
@@ -532,7 +542,7 @@ export class EncounterService {
       round: state.round,
       active_combatant_id: liveActive(state, combatants),
       turn_version: state.version,
-      order: orderOf(combatants),
+      order: orderOf(combatants, state.round),
       blast: blast && blastView(blast),
       ambush: this.ambushOf(state.id),
       fears: fearPairs(this.facedowns.read(campaignId).fears, combatants.find((c) => c.kind === 'player')?.id, new Set(combatants.map((c) => c.id))),
@@ -756,7 +766,7 @@ export class EncounterService {
 
   /** The Defenses that come after a row that leaves the queue come after the one before it from now on. */
   private anchorBefore(state: TurnState, leavingId: string): void {
-    const rolled = queueOrder(queueEntries(this.views(state)));
+    const rolled = rolledOrder(this.views(state), state.round);
     this.db.prepare('UPDATE encounter_combatants SET defense_spot = ? WHERE defense_spot = ? AND encounter_id = ?')
       .run(rolled[rolled.indexOf(leavingId) - 1] ?? TOP_SPOT, leavingId, state.id);
   }
@@ -1129,7 +1139,7 @@ export class EncounterService {
   loseAction(campaignId: string, id: string): void {
     const row = this.requireCombatantRow(campaignId, id);
     const state = this.requireTurnState(campaignId);
-    const order = orderOf(this.views(state));
+    const order = orderOf(this.views(state), state.round);
     const toCome = state.round === null || (state.active !== null && order.indexOf(id) > order.indexOf(state.active));
     this.markLost(row, (state.round ?? 1) + (toCome ? 0 : 1));
   }
@@ -1164,6 +1174,7 @@ export class EncounterService {
       if (typeof row.defense_spot === 'string') throw new ConflictError(FIRE_ERRORS.NOT_ON_FOOT);
       const { round, active } = this.requireTurnState(campaignId);
       if (round === null || active !== row.id) throw new ConflictError(INJURY_ERRORS.NOT_THEIR_TURN);
+      if (distance > 0 && toView(row).driving) throw new ConflictError(DRIVING_ERRORS.ON_FOOT); // #589
       if (distance > 0 && readConditions(row.conditions).no_move === round) throw new ConflictError(INJURY_ERRORS.NO_MOVE);
       this.writeConditions(row, { moved: distance > 0 ? { m: distance, round } : undefined });
       return this.getCombatant(campaignId, row.encounter_id, row.id);
@@ -1284,7 +1295,9 @@ export class EncounterService {
   /** `undefined` takes a condition away. */
   private writeConditions(row: Pick<CombatantRow, 'id' | 'encounter_id'>, change: { [K in keyof StoredConditions]: StoredConditions[K] | undefined }): void {
     const stored = this.db.prepare('SELECT conditions FROM encounter_combatants WHERE id = ? AND encounter_id = ?').get(row.id, row.encounter_id) as { conditions: unknown } | undefined;
-    const next = JSON.stringify({ ...readConditions(stored?.conditions), ...change });
+    // #589: whoever is out drives no more, also when they wake
+    const out = change.unconscious !== undefined || change.stasis !== undefined || change.dead !== undefined;
+    const next = JSON.stringify({ ...readConditions(stored?.conditions), ...change, ...(out ? { driving: undefined } : {}) });
     this.db.prepare('UPDATE encounter_combatants SET conditions = ? WHERE id = ? AND encounter_id = ?').run(next === '{}' ? null : next, row.id, row.encounter_id);
   }
 
@@ -1473,6 +1486,62 @@ export class EncounterService {
     })();
   }
 
+  // ── #589 Starting, stopping and driving a vehicle (Core PDF p.128-129, p.192-193) ──
+
+  private onTheirFeet(row: CombatantRow): CombatantRow {
+    if (typeof row.defense_spot === 'string') throw new ConflictError(DRIVING_ERRORS.DEFENSE);
+    if (row.defeated === 1) throw new ConflictError(DRIVING_ERRORS.DOWN);
+    return row;
+  }
+
+  /** Their Action; from the next Round on they are on top of the queue. Before Initiative there is no queue and no Action. Inside the caller's transaction, which has checked the vehicle. */
+  startVehicle(campaignId: string, id: string, driving: Driving): CombatantView {
+    const row = this.onTheirFeet(this.requireCombatantRow(campaignId, id));
+    const state = this.requireTurnState(campaignId);
+    const views = this.views(state);
+    if (views.some((v) => v.id === id && v.driving)) throw new ConflictError(DRIVING_ERRORS.ALREADY);
+    if (views.some((v) => v.driving?.item === driving.item)) throw new ConflictError(DRIVING_ERRORS.TAKEN);
+    this.useAction(campaignId, row);
+    const was = topIn(readConditions(row.conditions).on_top, state.round ?? 0);
+    this.writeConditions(row, { driving, ...(state.round === null ? {} : { on_top: { seq: lastPlaced(views) + 1, from: state.round + 1, ...(was === undefined ? {} : { was }) } }) });
+    return this.getCombatant(campaignId, row.encounter_id, id);
+  }
+
+  /** Their Action. The place in the queue stays. */
+  stopVehicle(campaignId: string, id: string): CombatantView {
+    return this.db.transaction(() => {
+      const row = this.onTheirFeet(this.requireCombatantRow(campaignId, id));
+      if (!toView(row).driving) throw new ConflictError(DRIVING_ERRORS.NOT_DRIVING);
+      this.useAction(campaignId, row);
+      this.writeConditions(row, { driving: undefined });
+      return this.getCombatant(campaignId, row.encounter_id, id);
+    })();
+  }
+
+  /** Who drives this vehicle in the fight that is on. */
+  driverOf(campaignId: string, item: string): CombatantView | null {
+    return this.getActive(campaignId)?.combatants.find((c) => c.driving?.item === item) ?? null;
+  }
+
+  /** It cannot move any more: no Action. */
+  vehicleStopped(campaignId: string, item: string): void {
+    const driver = this.driverOf(campaignId, item);
+    if (driver) this.writeConditions(this.requireCombatantRow(campaignId, driver.id), { driving: undefined });
+  }
+
+  /** Run (Core PDF p.128): an Action for one more Move Action, which the app does not count. Not for a driver, nor for somebody who cannot move. */
+  run(campaignId: string, id: string): CombatantView {
+    return this.db.transaction(() => {
+      const row = this.onTheirFeet(this.requireCombatantRow(campaignId, id));
+      const view = toView(row);
+      if (view.driving) throw new ConflictError(DRIVING_ERRORS.RUN_DRIVER);
+      this.assertAwake(row);
+      if (!view.can_move) throw new ConflictError(DRIVING_ERRORS.RUN_STUCK);
+      this.useAction(campaignId, row);
+      return this.getCombatant(campaignId, row.encounter_id, id);
+    })();
+  }
+
   /** An NPC's weapon or shield goes into somebody else's hands, or back into their own. */
   moveNpcItem(campaignId: string, id: string, item: NpcWeaponKind | 'shield', takenBy: string | null): void {
     const row = this.requireCombatantRow(campaignId, id);
@@ -1644,7 +1713,7 @@ export class EncounterService {
 
   /** Move to the next eligible combatant after the live active one (wrap -> round + 1); false when none is eligible. */
   private advance(state: TurnState, views: readonly CombatantView[]): boolean {
-    const next = nextInQueue(orderOf(views), eligibleIds(views), liveActive(state, views));
+    const next = nextInQueue(orderOf(views, state.round), eligibleIds(views), liveActive(state, views));
     if (next.id === null) return false;
     this.turnEnded(state);
     this.passTo(state, next);
@@ -1658,19 +1727,20 @@ export class EncounterService {
   private moveActiveFrom(state: TurnState, leavingId: string): void {
     if (state.active !== leavingId) return;
     const views = this.views(state);
-    const next = nextInQueue(orderOf(views), eligibleIds(views, leavingId), leavingId);
+    const next = nextInQueue(orderOf(views, state.round), eligibleIds(views, leavingId), leavingId);
     this.turnEnded(state);
     if (next.id === null) this.writeTurn(state, null, state.round);
     else this.passTo(state, next, leavingId);
   }
 
-  /** The Turn goes to `next`, in a new Round when the queue is through. Whoever comes with that Round (#542) stands on top of the queue and may be first. */
+  /** The Turn goes to `next`, in a new Round when the queue is through. Whoever comes with that Round (#542), or gets their place on top with it (#589), may be first. */
   private passTo(state: TurnState, next: { id: string | null; wrapped: boolean }, leavingId?: string): void {
     const round = (state.round ?? 1) + (next.wrapped ? 1 : 0);
     let first = next.id;
-    if (next.wrapped && this.traumaArrives(state, round)) {
+    if (next.wrapped) {
+      this.traumaArrives(state, round);
       const views = this.views(state);
-      first = nextInQueue(orderOf(views), eligibleIds(views, leavingId), null).id;
+      first = nextInQueue(orderOf(views, round), eligibleIds(views, leavingId), null).id;
     }
     this.writeTurn(state, first, round);
   }
@@ -1703,13 +1773,14 @@ export class EncounterService {
   }
 
   /** The team comes with this Round, on top of the Initiative queue (Core PDF p.225), as many as the tracker has room for. No dice. A stored row that cannot be used stays away: it must never stop the queue. */
-  private traumaArrives(state: TurnState, round: number): boolean {
+  private traumaArrives(state: TurnState, round: number): void {
     const call = this.traumaCall(state.campaign_id);
-    if (!call || call.here || round < call.round) return false;
+    if (!call || call.here || round < call.round) return;
     const views = this.views(state);
     const team = call.team.slice(0, Math.max(0, COMBATANT_LIMITS.combatants - views.length));
-    if (team.length === 0 && call.team.length > 0) return false; // no room: they come with the first Round that has some
+    if (team.length === 0 && call.team.length > 0) return; // no room: they come with the first Round that has some
     const top = Math.max(0, ...views.flatMap((v) => v.initiative ?? []));
+    const raised = lastPlaced(views);
     const here = team.flatMap(({ medic, weapon, row }, i) => {
       const weapons = readWeapons(null);
       if (weapon) weapons[weapon.kind].name = weapon.name;
@@ -1723,10 +1794,10 @@ export class EncounterService {
       }
       this.db.prepare('UPDATE encounter_combatants SET initiative = ? WHERE id = ? AND encounter_id = ?')
         .run(Math.min(INITIATIVE_LIMITS.value[1], top + team.length - i), id, state.id);
+      if (raised > 0) this.writeConditions({ id, encounter_id: state.id }, { on_top: { seq: raised + team.length - i, from: round } }); // #589: also above whoever was placed there before
       return [{ id, medic }];
     });
     this.setTraumaCall(state.campaign_id, { tier: call.tier, round: call.round, team: [], here });
-    return here.length > 0;
   }
 
   /** A8: with Initiative rolled and no live active row, the first eligible row in queue order becomes active (round unchanged). */
@@ -1734,7 +1805,7 @@ export class EncounterService {
     if (state.round === null) return;
     const views = this.views(state);
     if (liveActive(state, views) !== null) return;
-    const next = nextInQueue(orderOf(views), eligibleIds(views), null);
+    const next = nextInQueue(orderOf(views, state.round), eligibleIds(views), null);
     if (next.id !== null) this.writeTurn(state, next.id, state.round);
   }
 
@@ -1745,6 +1816,7 @@ export class EncounterService {
     if (defeated) {
       this.facedowns.defeated(campaignId, row.kind === 'player' ? { player: this.rowIds(state.id) } : { npc: row.id });
       this.endGrapplesOf(state, row.id, true);
+      this.writeConditions(row, { driving: undefined }); // #589
       const ambush = this.ambushOf(state.id);
       if (ambush?.held.includes(row.id)) this.writeAmbush(state.id, withoutHeld(ambush, row.id));
       if (!stays) this.moveActiveFrom(state, row.id);

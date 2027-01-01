@@ -117,7 +117,8 @@ function turnSummary(
     const shielded = view.combatants.filter((c) => !c.defeated && svc.combatService.canInterpose(campaignId, { character } as WorldState, c)).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
     // #526
     const named = (list: typeof view.combatants) => list.filter((c) => !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
-    const [prone, out, stuck] = [named(view.combatants.filter((c) => c.prone)), named(view.combatants.filter((c) => c.unconscious)), named(view.combatants.filter((c) => !c.can_move))];
+    const [prone, out, stuck] = [named(view.combatants.filter((c) => c.prone)), named(view.combatants.filter((c) => c.unconscious)), named(view.combatants.filter((c) => !c.can_move && !c.driving))];
+    const driving = view.combatants.filter((c) => c.driving).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), vehicle: combatName(c.driving!.name), move: c.driving!.move })); // #589
     const asleep = named(view.combatants.filter((c) => c.asleep));
     const emp = view.combatants.filter((c) => c.outage && !c.defeated).slice(0, COMBAT_QUEUE_MAX).map((c) => ({ name: combatName(c.name), [c.kind === 'player' ? 'pieces_for_you_to_pick' : 'pieces_out_of_order']: c.outage!.reduce((n, o) => n + o.pieces, 0) }));
     const dead = view.combatants.filter((c) => c.dead).slice(0, COMBAT_QUEUE_MAX).map((c) => combatName(c.name));
@@ -180,6 +181,7 @@ function turnSummary(
       ...(emp.length > 0 ? { emp } : {}), // #601
       ...(dead.length > 0 ? { dead } : {}), // #531
       ...(stuck.length > 0 ? { cannot_move: stuck } : {}),
+      ...(driving.length > 0 ? { driving } : {}),
       ...(view.blast ? { blast_to_place: { by: combatName(view.blast.attacker), weapon: combatName(view.blast.weapon) } } : {}), // #524
     };
   } catch {

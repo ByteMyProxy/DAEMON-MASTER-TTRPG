@@ -726,6 +726,31 @@ router.post('/encounter/:campaignId/combatants/:combatantId/get-up', async (req:
   } catch (error) { next(error); }
 });
 
+// #589 (Core PDF p.128-129, p.193): starting a vehicle, stopping it, and Run: an Action each.
+router.post('/encounter/:campaignId/combatants/:combatantId/start-vehicle', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const body = asObject(req.body);
+    const item = validateInventoryId(ownValue(body, 'inventory_id'));
+    const plugs = validateOptionalBoolean(ownValue(body, 'plugs'), 'plugs') ?? false;
+    const { driving } = await rowAction(svc, campaignId, combatantId, () => svc.combatService.startVehicle(campaignId, combatantId, item, plugs));
+    res.json({ driving });
+  } catch (error) { next(error); }
+});
+for (const [path, act] of [['stop-vehicle', 'stopVehicle'], ['run', 'run']] as const) {
+  router.post(`/encounter/:campaignId/combatants/:combatantId/${path}`, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+      const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+      const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+      await rowAction(svc, campaignId, combatantId, async () => svc.encounterService[act](campaignId, combatantId));
+      res.json({ done: true });
+    } catch (error) { next(error); }
+  });
+}
+
 // #600 (Core PDF p.347): waking somebody who sleeps, the Action of whoever touches them.
 router.post('/encounter/:campaignId/combatants/:combatantId/wake', async (req: Request, res: Response, next: NextFunction) => {
   try {
