@@ -2,6 +2,7 @@
  * Pure CombatPage helpers (no React), so the page logic is testable without a component harness.
  * Rules come from `@shared/combat/rules` (shared with CombatService).
  */
+import type { Driving } from '@shared/combat/driving';
 import { drugStatNotes, NO_DRUG_EFFECTS } from '@shared/rules/drugEffects';
 import { dosedText } from '@shared/rules/streetDrugs';
 import { exposedText } from '@shared/combat/exposure';
@@ -507,6 +508,7 @@ export const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], s
 export function effectiveStatLine(
   status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> & Partial<Pick<CombatStatus, 'timed_penalties' | 'drug_effects' | 'wound_ignored' | 'critical_injuries' | 'legs_out'>>,
   base: Readonly<Partial<Record<'INT' | 'REF' | 'DEX' | 'MOVE', number>>>,
+  driving?: Pick<Driving, 'name'>,
 ): string {
   const parts: string[] = [];
   const drugs = status.drug_effects ?? NO_DRUG_EFFECTS;
@@ -514,6 +516,7 @@ export function effectiveStatLine(
     const eff = status.effective_stats?.[name];
     const byDrugs = drugStatNotes(drugs, name); // #612
     if (eff === null || eff === undefined || (name === 'INT' && byDrugs.length === 0)) continue;
+    if (name === 'MOVE' && driving) { parts.push(`MOVE ${eff} (${driving.name})`); continue; } // #589: nothing of the driver's lowers it
     const b = base[name];
     // #570: each STAT names only what lowered it
     const why = (status.timed_penalties ?? []).filter((p) => p.stat === name).map((p) => `${p.label} -${p.value}`);

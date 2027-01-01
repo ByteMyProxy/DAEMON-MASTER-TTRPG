@@ -12,7 +12,7 @@ import { LOCATION_FULL_TEXT } from '../../../shared/utils/cyberware.js';
 import { SPEEDWARE_LIMIT_TEXT, type Fight, type Speedware } from '../../../shared/data/speedware.js';
 import { fittingHours, needsConnection, readAttachmentBonus } from '../../../shared/data/attackBonus.js';
 import { meaningNameKey } from '../../../shared/types/gamedata.js';
-import { FRAME_ERRORS, frameEffect, readFrame, wornFrames, type FrameView } from '../../../shared/data/linearFrame.js';
+import { FRAME_ERRORS, frameEffect, readFrame, wornFrames, workingPlugs, type FrameView } from '../../../shared/data/linearFrame.js';
 import { attackGear, isConnected, type AttackGear, type Connecting } from '../../../shared/data/attackGear.js';
 import { chipGear, type ChipGear } from '../../../shared/data/chipGear.js';
 import { CHIP_ERRORS, CHIP_SKILL_KEY, chipSkillOf, readChipSkill } from '../../../shared/data/skillChip.js';
@@ -43,7 +43,7 @@ import {
   REPAIR_ERRORS, REPAIR_JOB_KEY, REPAIR_SKILL, readRepairJob, repairCost, repairJob, repairRule,
   type RepairHelper, type RepairJob, type RepairKind, type RepairRule, type RepairSkill, type RepairView,
 } from '../../../shared/data/itemRepair.js';
-import { CURRENT_SDP_KEY, VEHICLE_STATE_ERRORS, damageLevel, sdpText, vehicleRepairRule, vehicleState, vehicleTech, type VehicleHit, type VehicleState, type VehicleView } from '../../../shared/data/vehicleState.js';
+import { CURRENT_SDP_KEY, VEHICLE_STATE_ERRORS, damageLevel, sdpText, vehicleRepairRule, startProblem, vehicleState, vehicleTech, type VehicleHit, type VehicleState, type VehicleView } from '../../../shared/data/vehicleState.js';
 import { assertPurchasable, isPerRoomVehicle, minRooms, roomsName, roomsOf, VEHICLE_ERRORS, withRooms, type SoldHit } from '../../../shared/data/vehicles.js';
 import {
   CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, isMedicalGradeFoundation,
@@ -89,6 +89,7 @@ import { MARKET_ERRORS, canBuy, marketAccess, type MarketAccess } from '../../..
 import type { NpcRole } from '../../../shared/data/npcRole.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
 import { hurtHands } from '../../../shared/combat/injuryEffects.js';
+import { DRIVING_ERRORS, vehicleLabel, vehicleMove } from '../../../shared/combat/driving.js';
 import { CLOSE_ERRORS, canHold, handsFree, needsHurtHand, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { tooFewText } from '../../../shared/combat/fireModes.js';
 import { inventoryArmorPenalty, weaponRowFacts, wornArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
@@ -698,6 +699,8 @@ export class InventoryService {
       if (kept) throw new ValidationError(kept);
       if (this.holderOf(characterId, item)) throw new ValidationError(CYBERWEAPON_ERRORS.HELD);
       this.assertNotTaken(characterId, item.item_data); // #526
+      const campaignId = item.item_category === 'vehicles' ? this.campaignOf(characterId) : null;
+      if (campaignId !== null && new EncounterService(this.db).driverOf(campaignId, item.id)) throw new ValidationError(DRIVING_ERRORS.SALE); // #589
       if (isDropped(parseJsonObject(item.item_data))) throw new ValidationError(AIM_ERRORS.SALE); // #521
       if (isFired(item.item_data)) throw new ValidationError(MAGAZINE_ERRORS.FIRED);
       if (fittedOn(item, this.getInventory(characterId))) throw new ValidationError(FIT_ERRORS.FITTED);
@@ -2703,10 +2706,28 @@ export class InventoryService {
     return row.item_category === 'vehicles' ? vehicleState(row.item_data, this.vehicleRow(row)) : null;
   }
 
+  /** #589: a vehicle that can be started: not Destroyed, with a MOVE somebody knows. Anything that is no vehicle of this character is a 404. */
+  vehicleToDrive(characterId: string, inventoryId: string): { name: string; move: number } {
+    const row = this.ownRow(characterId, inventoryId);
+    if (row.item_category !== 'vehicles') throw new NotFoundError('Inventory item');
+    const state = this.vehicleStateOf(row);
+    if (!state) throw new ConflictError(VEHICLE_STATE_ERRORS.UNKNOWN);
+    const problem = startProblem(state);
+    if (problem) throw new ConflictError(problem);
+    const move = vehicleMove(row.item_data, this.vehicleRow(row));
+    if (move === null) throw new ConflictError(DRIVING_ERRORS.NO_MOVE);
+    return { name: vehicleLabel(row.item_name), move };
+  }
+
+  /** Sets of Interface Plugs in the body that work. */
+  plugSets(characterId: string): number {
+    return workingPlugs(this.cyberwareStates(characterId));
+  }
+
   getVehicles(characterId: string): VehicleView[] {
     return this.getInventory(characterId).flatMap((row) => {
       const state = this.vehicleStateOf(row);
-      return state ? [{ inventory_id: row.id, name: InventoryService.weaponName(row.item_name), ...state }] : [];
+      return state ? [{ inventory_id: row.id, name: InventoryService.weaponName(row.item_name), ...state, move: vehicleMove(row.item_data, this.vehicleRow(row)) }] : [];
     }).slice(0, MAX_REPAIR_ROWS);
   }
 
@@ -3056,8 +3077,9 @@ export class InventoryService {
     free: number; /** #533: the sides whose arm is out of use because of an injury. */ dead: ReadonlySet<Side>; /** #609: those of a Cyberarm out of order. */ hanging: ReadonlySet<Side>; /** #532: whatever they hold. */ arms: number; /** Without the shield. */ shieldless: number; armless: boolean; /** #605: arms out of use because of an injury that does not say which. */ lost: number; shieldArm: string | null; body: number | null; /** #526 */ grappling: boolean;
   } {
     const fighter = this.fighterOf(characterId);
-    const busy = fighter ? handsBusy(fighter) : 0;
     const states = this.cyberwareStates(characterId);
+    const byHand = fighter?.driving?.plugs === true && workingPlugs(states) === 0 ? 1 : 0; // #589: the plugs went out, so a hand drives
+    const busy = (fighter ? handsBusy(fighter) : 0) + byHand;
     const rows = this.getInventory(characterId);
     const shield = rows.find((r) => r.equipped === 1 && shieldRowHp(r) !== null);
     const option = shield && heldIn(shield.item_data);

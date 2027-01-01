@@ -322,6 +322,11 @@ describe('inventory weapons and derived STATs (#470)', () => {
       .toBe('INT 7 (5, [EXAMPLE] Spark +2) · REF 5 (8, addicted to [EXAMPLE] Veil -3) · DEX 6 · MOVE 4');
   });
 
+  it('effectiveStatLine names the vehicle that is driven, and nothing that lowers the driver (#589)', () => {
+    expect(effectiveStatLine({ effective_stats: { INT: 5, REF: 4, DEX: 6, MOVE: 20, EMP: 5, BODY: 6 }, armor_penalty: -2, wound_state: 'mortal', wound_penalty: 0 }, { REF: 6, DEX: 6, MOVE: 5 }, { name: 'Cart' }))
+      .toBe('REF 4 (6, armor -2) · DEX 6 · MOVE 20 (Cart)');
+  });
+
   it('effectiveStatLine names the base, the armor penalty and the wound', () => {
     const status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> = {
       effective_stats: { INT: 5, REF: 4, DEX: 2, MOVE: 3, EMP: 5, BODY: 6 }, armor_penalty: -4, wound_state: 'serious', wound_penalty: -2,

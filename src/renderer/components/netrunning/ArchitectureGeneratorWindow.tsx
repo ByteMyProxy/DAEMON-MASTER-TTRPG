@@ -23,6 +23,8 @@ import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall'
 import { DECK_ERRORS, loadedRows, ownedDecks } from '@shared/netrunning/deck'
 import { readNetTables } from '@shared/netrunning/architecture'
 import { accessRangeM, foreignLocks } from '@shared/netrunning/hardware'
+import { wheelPlugs } from '@shared/combat/driving'
+import { useCombatStore } from '@/state/combatStore'
 import { BLIND_IN_MEATSPACE, NETRUN_ERRORS, interfaceRank, netActionsForRank, netrunningKit } from '@shared/netrunning/rules'
 
 /** ICE types the backend can run (shared ICE_TYPES); a row of another type never counts as usable. */
@@ -53,10 +55,11 @@ export function ArchitectureGeneratorWindow() {
   // The same rules the server applies at jack-in; without loaded rows the server decides about the kit.
   const sheet = interfaceRank(character)
   const [frame] = useFrames(characterId, rows) // #610
+  const wheel = useCombatStore((s) => wheelPlugs(s.encounter?.combatants.find((c) => c.kind === 'player')?.driving)) // #589
   const kit = useMemo(
-    () => (rowsStatus === 'ready' ? netrunningKit(rows, cachedCyberwareLookup(getCyberware()), frame?.working ? frame.plugs : 0) : null),
+    () => (rowsStatus === 'ready' ? netrunningKit(rows, cachedCyberwareLookup(getCyberware()), wheel + (frame?.working ? frame.plugs : 0)) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
-    [rows, rowsStatus, catalogVersion, frame],
+    [rows, rowsStatus, catalogVersion, frame, wheel],
   )
   // Usable Black ICE only: a runnable type with all five stats (matches the backend checks)
   const { programRows, usableIce, netRows, ratings } = useMemo(

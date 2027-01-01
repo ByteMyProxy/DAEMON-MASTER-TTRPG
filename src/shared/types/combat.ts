@@ -1,3 +1,4 @@
+import type { Driving, OnTop } from '../combat/driving.js';
 import type { VehicleView } from '../data/vehicleState.js';
 import type { FrameView } from '../data/linearFrame.js';
 import type { TraumaTier } from '../rules/traumaTeam.js';
@@ -336,6 +337,10 @@ export interface CombatantView {
   no_move: boolean;
   /** #533: m/yds on foot in this Turn, as somebody entered them. */
   moved: number;
+  /** #589: the vehicle they drive: its MOVE is theirs. */
+  driving?: Driving;
+  /** #589: placed on top of the Initiative Queue. */
+  on_top?: OnTop;
 }
 
 /** #526: one side of a Grapple. `chokes`: successive Rounds the attacker has Choked. */
@@ -822,6 +827,8 @@ export interface CombatStatus {
    * when the base STAT is missing.
    */
   effective_stats: Record<'INT' | 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY', number | null>;
+  /** #589: the character's own MOVE. While they drive, `effective_stats.MOVE` is the vehicle's. */
+  own_move: number | null;
   /** #317: a working Cyberarm (Brawling then does at least 2d6). */
   cyberarm: boolean;
   /** #610: the Linear Frame that is worn and counts, and whether it works; its BODY is in `effective_stats` then. */

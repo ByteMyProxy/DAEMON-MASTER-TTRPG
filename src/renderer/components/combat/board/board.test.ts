@@ -88,6 +88,10 @@ describe('the board', () => {
     api.post.mockResolvedValue({ moved: 6 });
     act(() => { root.unmount(); });
     root = createRoot(container);
+    await board(view([YOU, npc('a', { critical_injuries: dizzy, moved: 0, can_move: true, driving: { item: 'i', name: 'Cart', move: 9 } })], { round: 2, active_combatant_id: 'a' })); // #589
+    expect(field()).toBeNull();
+    act(() => { root.unmount(); });
+    root = createRoot(container);
     await board(his);
     api.post.mockClear(); // the GM was asked for their Turn
     expect(field()!.value).toBe('3');
@@ -100,6 +104,14 @@ describe('the board', () => {
     await type('6');
     await set();
     expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/a/moved`, { distance: 6 });
+  });
+
+  it('says in the turn order who is on top, or will be, and what somebody drives (#589)', async () => {
+    const driving = { item: 'i', name: 'Cart', move: 9 };
+    const order = () => [...container.querySelectorAll('[aria-label="Turn order"] li')].map((l) => l.textContent);
+    await board(view([YOU, npc('a', { initiative: 3, driving, on_top: { seq: 1, from: 2 } }), npc('b', { initiative: 9, on_top: { seq: 2, from: 3 } })], { round: 2, active_combatant_id: 'you', order: ['a', 'b'] }));
+    expect(order().slice(0, 2)).toEqual([expect.stringMatching(/^3.*on top$/), expect.stringMatching(/^9.*top next Round$/)]);
+    expect(container.textContent).toContain('Drives Cart, MOVE 9');
   });
 
   it('has the character in its first line', async () => {

@@ -5,7 +5,7 @@ import { DefensePanel } from '@/components/netrunning/DefensePanel';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { apiClient } from '@/lib/api';
-import { coatable, fallenItems, jammedWeapons, reloadable, sleepers, type MoreKey } from '@/lib/moreActions';
+import { coatable, drivable, fallenItems, jammedWeapons, reloadable, sleepers, type MoreKey } from '@/lib/moreActions';
 import type { Odds } from '@/lib/attackOdds';
 import type { OwnSheet } from '@/lib/specialMoves';
 import { stabilizeDvFor, stabilizeText, woundLabel } from '@/pages/combatHelpers';
@@ -76,6 +76,8 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
     case 'facedown': return <FacedownAction {...props} />;
     case 'speedware': return <SpeedwareAction {...props} />;
     case 'get_up': return <GetUpAction {...props} />;
+    case 'vehicle': return <VehicleAction key={props.actor.id} {...props} />;
+    case 'run': return <RunAction {...props} />;
     case 'wake': return <WakeAction {...props} />;
     case 'coat': return <CoatAction {...props} />;
     case 'drug': return <StreetDrugAction {...props} />;
@@ -272,6 +274,59 @@ function GetUpAction({ campaignId, actor, card, out, gm, used, busy, run }: More
     <>
       <Bar label="Get up (Action)" why={firstOf(out, gm, sentence(card?.problem), used)} busy={busy} onClick={() => void go()} />
       <Hint>No roll is needed.</Hint>
+    </>
+  );
+}
+
+const actPath = (campaignId: string, id: string, act: string) => `/api/game/encounter/${encodeURIComponent(campaignId)}/combatants/${encodeURIComponent(id)}/${act}`;
+
+/** #589 (Core PDF p.129, p.193): starting a vehicle of the character's, or stopping it. */
+function VehicleAction({ campaignId, encounter, status, actor, out, gm, used, busy, run }: MoreProps) {
+  const [chosen, setChosen] = useState('');
+  const [plugs, setPlugs] = useState(false);
+  const all = drivable(encounter, status);
+  const driving = actor.driving;
+  if (driving) {
+    const stop = () => run(async () => {
+      await apiClient.post(actPath(campaignId, actor.id, 'stop-vehicle'));
+      return { text: `${cut(actor.name)} stops ${driving.name}` };
+    });
+    return (
+      <>
+        <Bar label={`Stop ${driving.name} (Action)`} why={firstOf(out, gm, used)} busy={busy} onClick={() => void stop()} />
+        <Hint>{`MOVE ${driving.move}, whatever lowers their own. ${driving.plugs ? 'They drive with Interface Plugs.' : 'One hand is on the wheel and does nothing else.'} Their place in the queue stays.`}</Hint>
+      </>
+    );
+  }
+  const vehicle = all.find((v) => v.inventory_id === chosen) ?? all.find((v) => !v.problem) ?? all[0];
+  if (!vehicle) return null;
+  const start = () => run(async () => {
+    await apiClient.post(actPath(campaignId, actor.id, 'start-vehicle'), { inventory_id: vehicle.inventory_id, ...(plugs ? { plugs } : {}) });
+    return { text: `${cut(actor.name)} starts ${vehicle.name}${vehicle.move === null ? '' : `: MOVE ${vehicle.move}`}` };
+  });
+  return (
+    <>
+      <Bar label={`Start ${vehicle.name} (Action)`} why={firstOf(out, gm, sentence(vehicle.problem), used)} busy={busy} onClick={() => void start()} />
+      <Chips id="more-vehicle-label" label="Vehicle" columns="grid-cols-3" value={vehicle.inventory_id} onChange={setChosen} chips={all.map((v) => ({ value: v.inventory_id, label: v.name, sub: v.problem ?? `MOVE ${v.move}` }))} />
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox checked={plugs} onCheckedChange={(v) => setPlugs(v === true)} />
+        With Interface Plugs (no hand on the wheel)
+      </label>
+      <Hint>{`They have to sit in it already, with its key: getting in is an Action of its own. ${encounter.round === null ? '' : 'From the next Round on they are on top of the queue. '}Nobody Runs while they drive.`}</Hint>
+    </>
+  );
+}
+
+/** #589 (Core PDF p.128): the app counts no Move Actions, so this only takes the Action. */
+function RunAction({ campaignId, actor, card, out, gm, used, busy, run }: MoreProps) {
+  const go = () => run(async () => {
+    await apiClient.post(actPath(campaignId, actor.id, 'run'));
+    return { text: `${cut(actor.name)} Runs: one more Move Action` };
+  });
+  return (
+    <>
+      <Bar label="Run (Action)" why={firstOf(out, gm, sentence(card?.problem), used)} busy={busy} onClick={() => void go()} />
+      <Hint>One more Move Action this Turn. No roll is needed.</Hint>
     </>
   );
 }

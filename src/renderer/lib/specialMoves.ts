@@ -12,7 +12,7 @@ import type { CombatStatus, CombatantView, SpecialMoveResult } from '@shared/typ
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 /** What the window knows of the character's sheet; an NPC's numbers are on its row. */
-export interface OwnSheet { character: Pick<CyberpunkCharacter, 'skills' | 'stats'> | null; chips: readonly SkillChipView[]; status: Pick<CombatStatus, 'effective_stats'> | null }
+export interface OwnSheet { character: Pick<CyberpunkCharacter, 'skills' | 'stats'> | null; chips: readonly SkillChipView[]; status: Pick<CombatStatus, 'effective_stats'> & Partial<Pick<CombatStatus, 'own_move'>> | null }
 
 /** The level of a move's own form, a Skill Chip included. */
 export function formLevel(move: SpecialMoveId, actor: CombatantView, sheet: OwnSheet): number {
@@ -25,7 +25,7 @@ export function formLevel(move: SpecialMoveId, actor: CombatantView, sheet: OwnS
 export const knownMoves = (actor: CombatantView, sheet: OwnSheet): SpecialMoveId[] => SPECIAL_MOVE_IDS.filter((m) => formLevel(m, actor, sheet) > 0);
 
 function statNow(stat: 'WILL' | 'MOVE', actor: CombatantView, sheet: OwnSheet): number | null {
-  if (actor.kind === 'player') return (stat === 'MOVE' ? sheet.status?.effective_stats.MOVE : sheet.character?.stats?.WILL) ?? null;
+  if (actor.kind === 'player') return (stat === 'MOVE' ? sheet.status?.own_move ?? sheet.status?.effective_stats.MOVE : sheet.character?.stats?.WILL) ?? null;
   const base = actor.stats[stat];
   if (base === undefined) return null;
   return effectiveStat(stat, base, { armorPenalty: actor.armor_penalty, timed: actor.timed_penalties, injuries: actor.critical_injuries, wound: actor.hp ? woundState(actor.hp.current, actor.hp.max) : null });

@@ -45,6 +45,7 @@ import { ATTACK_ERRORS, actionNow } from '@shared/combat/attackAction';
 import { ATTACK_AREAS, isAimed, isAreaWeapon, type AttackArea } from '@shared/combat/aimedShot';
 import { BLAST_AREA } from '@shared/combat/blast';
 import { CLOSE_ERRORS, canHold, handsFree, isUnarmed, namedHurtHand, unarmedDice } from '@shared/combat/closeCombat';
+import { wheelHands } from '@shared/combat/driving';
 import { WEAPON_ERRORS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import { effectiveStat } from '@shared/combat/derivedStats';
 import { INJURY_ERRORS } from '@shared/combat/injuredParts';
@@ -330,8 +331,8 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const arrow = arrows?.find((a) => a.name === arrowChoice) ?? arrows?.[0];
   // #520; #526: an NPC in a Grapple has one hand for a weapon the catalog knows
   // #533: or fewer arms, because of an injury
-  const armsLeft = !isPlayerAttacker && !usesBody && attacker ? handsFree([], false, attacker.critical_injuries) : 2;
-  const npcHands = armsLeft === 0 || (armsLeft === 1 && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker?.stats.BODY ?? null)) ? CLOSE_ERRORS.HANDS
+  const armsLeft = !isPlayerAttacker && !usesBody && attacker ? handsFree([], false, attacker.critical_injuries) - wheelHands(attacker.driving) : 2;
+  const npcHands = armsLeft <= 0 || (armsLeft === 1 && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker?.stats.BODY ?? null)) ? CLOSE_ERRORS.HANDS
     : !isPlayerAttacker && !usesBody && attacker?.grapple && npcWeapon && !npcWeapon.grenade && !canHold(npcWeapon.facts, 1, attacker.stats.BODY ?? null) ? GRAPPLE_ERRORS.TWO_HANDED : undefined;
   const handsProblem = isPlayerAttacker ? (usesBody ? undefined : invWeapon?.hands_problem) : npcHands;
   const inStasis = target?.stasis ?? null; // #540
@@ -339,7 +340,7 @@ function ActionForm({ campaignId, character, encounter, setLastResult, onAttacke
   const helpless = target?.unconscious === true || lamed || defenses.some((d) => d.combatant_id === target?.id && (d.kind === 'emplaced' || (d.controller === 'nobody' && target?.stats?.DEX === undefined))); // a Melee Attack lands
   const derivedLine = !isPlayerAttacker
     ? attacker ? npcAttackLine(attacker, activeKind) : ''
-    : status ? effectiveStatLine(status, character.stats ?? {}) : '';
+    : status ? effectiveStatLine(status, character.stats ?? {}, attacker?.driving) : '';
 
   const gmPlays = gmControlled ? `${CONTROL_ERRORS.GM}.` : '';
   const out = !attacker ? 'Nobody can act.' : attacker.death_save_due ? `${DYING_ERRORS.DUE}.` : attacker.unconscious ? `${GRAPPLE_ERRORS.UNCONSCIOUS}: no Action.` : '';

@@ -1,3 +1,4 @@
+import { topIn } from '@shared/combat/driving';
 import { STABILIZATION_LOST } from '@shared/combat/rules';
 import { luckChanged, withLuck } from '@/lib/luckPool';
 import { create } from 'zustand';
@@ -92,6 +93,8 @@ export interface QueueRow {
   kind: CombatantView['kind'];
   initiative: number | null;
   /** Tie-break Initiative totals (ordering only; the displayed Initiative stays `initiative`). */
+  /** #589: placed on top of the queue, now or with the next Round. */
+  top?: 'now' | 'next';
   tie_breaks: readonly number[];
   defeated: boolean;
   hp: { current: number; max: number };
@@ -130,6 +133,7 @@ export function queueRows(view: EncounterView | null): QueueRow[] {
     name: c.name,
     kind: c.kind,
     initiative: c.initiative,
+    ...(c.on_top && view.round !== null ? { top: topIn(c.on_top, view.round) === undefined ? 'next' as const : 'now' as const } : {}),
     tie_breaks: c.initiative_roll?.tie_breaks ?? [],
     applied_modifiers: c.initiative_roll?.applied_modifiers ?? [],
     defeated: c.defeated,

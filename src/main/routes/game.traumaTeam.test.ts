@@ -93,6 +93,15 @@ describe('the call', () => {
     expect((await s.named('V')).trauma_team).toBeUndefined();
   });
 
+  it('comes in above somebody who was placed on top before, in the same Round too (#589)', async () => {
+    const s = await scene();
+    encounterService.startVehicle(s.id, s.ids.thug, { item: 'i', name: 'Cart', move: 9 });
+    await s.arrive();
+    const v = await s.view();
+    expect(v.order.map((id) => v.combatants.find((c) => c.id === id)!.name)).toEqual(['[EXAMPLE] Team Doctor', '[EXAMPLE] Team Guard 1', '[EXAMPLE] Team Guard 2', '[EXAMPLE] Thug', '[EXAMPLE] V', '[EXAMPLE] Friend']);
+    expect(await s.active()).toBe('[EXAMPLE] Team Doctor');
+  });
+
   it('a stored member that cannot be used stays away, and the queue goes on', async () => {
     const s = await scene();
     const row = { name: '[EXAMPLE] Medic', stats: { REF: 5 }, skills: {}, hp_max: 9, armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } } };

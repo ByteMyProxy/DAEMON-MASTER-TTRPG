@@ -72,6 +72,11 @@ describe('what an NPC can do', () => {
     expect([names(2), names(1), names(0)]).toEqual([['[EXAMPLE] Pistol', '[EXAMPLE] Rifle'], ['[EXAMPLE] Pistol'], undefined]);
   });
 
+  it('the wheel takes a hand, Interface Plugs do not (#589)', () => {
+    const names = (more: object) => options(view('X', { driving: { item: 'i', name: 'Cart', move: 9, ...more } })).kinds.ranged?.map((w) => w.name);
+    expect([names({}), names({ plugs: true })]).toEqual([['[EXAMPLE] Pistol'], ['[EXAMPLE] Pistol', '[EXAMPLE] Rifle']]);
+  });
+
   it('keeps the weapon the NPC was seen with, and leaves out two-handed ones in a Grapple', () => {
     const armed = (name: string) => options(view('X', { weapons: { ranged: { quality: 'standard', jammed: false, name }, melee: { quality: 'standard', jammed: false } } })).kinds.ranged?.map((w) => w.name);
     expect(armed('[EXAMPLE] Rifle')).toEqual(['[EXAMPLE] Rifle']);

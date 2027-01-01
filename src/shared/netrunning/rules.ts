@@ -13,7 +13,7 @@ export const NETRUN_ERRORS = {
   RANK_MISSING: 'The character sheet has no Interface rank.',
   NO_NEURAL_LINK: 'Jacking in needs an installed, working Neural Link.',
   NO_PLUGS: 'Jacking in needs installed, working Interface Plugs.',
-  PLUGS_IN_USE: 'Your Interface Plugs are in the Linear Frame you wear: take it off first.',
+  PLUGS_IN_USE: 'Your Interface Plugs are in the Linear Frame you wear or the vehicle you drive: free them first.',
   NO_DECK: 'Jacking in needs a cyberdeck you own. With several, equip or pick one.',
   NO_NET_ACTIONS: 'No NET Actions left this Turn.',
   NOT_YOUR_TURN: 'It is not your Turn in the Initiative queue.',

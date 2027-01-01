@@ -9,7 +9,7 @@ import type { BodyEffect } from '../rules/derived.js';
 import { readCount } from '../combat/exoticRules.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { readShorted } from './cyberwareCondition.js';
-import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from './cyberwareInstall.js';
+import { readCyberware, type CyberwareLookup, type CyberwareRowInput, type CyberwareState } from './cyberwareInstall.js';
 
 export interface LinearFrame { body: number; plugs: number }
 /** A frame that is worn. `plugs`: the sets of Interface Plugs it takes. `problem`: why it does nothing. */
@@ -20,7 +20,7 @@ export const FRAME_ERRORS = {
   ONE: 'You can wear only one Linear Frame: take the other one off first',
   SHORTED: 'It is shorted out',
   NO_PLUGS: 'You have not enough working Interface Plugs for it',
-  PLUGS_IN_USE: 'Your Interface Plugs are in the cyberdeck',
+  PLUGS_IN_USE: 'Your Interface Plugs are in something else (a cyberdeck or a vehicle)',
 } as const;
 
 const TEXT_MAX = 2000;
@@ -63,7 +63,7 @@ export function wornFrames(rows: readonly CyberwareRowInput[], lookup: Cyberware
     return frame ? [{ row, frame }] : [];
   }).sort((a, b) => (a.row.acquired_at ?? '').localeCompare(b.row.acquired_at ?? '') || (a.row.id < b.row.id ? -1 : 1));
   if (worn.length === 0) return [];
-  const sets = readCyberware(rows, lookup).filter((s) => s.working && !s.medicalGrade && canonicalCyberwareName(s.name) === PLUGS).length;
+  const sets = workingPlugs(readCyberware(rows, lookup));
   return worn.map(({ row, frame }, i): FrameView => {
     const problem = i > 0 ? FRAME_ERRORS.ONE
       : readShorted(row.item_data) !== null ? FRAME_ERRORS.SHORTED
@@ -72,6 +72,10 @@ export function wornFrames(rows: readonly CyberwareRowInput[], lookup: Cyberware
     return { id: row.id, name: row.item_name, ...frame, working: problem === undefined, ...(problem === undefined ? {} : { problem }) };
   });
 }
+
+/** Sets of Interface Plugs that work, whatever they are plugged into. */
+export const workingPlugs = (states: readonly CyberwareState[]): number =>
+  states.filter((s) => s.working && !s.medicalGrade && canonicalCyberwareName(s.name) === PLUGS).length;
 
 /** What a worn frame does to BODY: with the implants' effects the highest value counts, nothing adds up. */
 export const frameEffect = (frame: FrameView | null | undefined): BodyEffect[] => (frame?.working ? [{ kind: 'set', value: frame.body }] : []);

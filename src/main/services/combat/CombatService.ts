@@ -154,6 +154,7 @@ import { AIM_ERRORS, hasWholeLeg, hitLocation, isAimed, isAreaWeapon, isBrokenLe
 import type { SpecialMoveRow } from '../../../shared/types/gamedata.js';
 import { MOVE_ERRORS, SPECIAL_MOVES, formSkill, isMeleeAttack, isStrike, moveProblem, type SpecialMoveId } from '../../../shared/combat/specialMoves.js';
 import { SHIELD_ERRORS, shieldUp } from '../../../shared/combat/shield.js';
+import { DRIVING_ERRORS, wheelHands, wheelPlugs } from '../../../shared/combat/driving.js';
 import { CLOSE_ERRORS, canHold, grabHurtHand, handsFree, isUnarmed, namedHurtHand, unarmedDice, type WeaponHold } from '../../../shared/combat/closeCombat.js';
 import { CARE_DONE_MAX, CARE_ERRORS, CARE_SKILLS, CARE_TIME, careForGM, careOptions, knowsSkill, treaterNumbers, type CareDone, type CareSkill, type HelperSkill, type TreaterRecord, careName, isInFight } from '../../../shared/combat/care.js';
 import { DYING_ERRORS, UNCONSCIOUS_MINUTES, deathOf, type DeathCause } from '../../../shared/combat/dying.js';
@@ -876,12 +877,13 @@ export class CombatService {
   /** #610: the Linear Frames the character wears, the one that counts first. */
   framesOf(campaignId: string, state: Pick<WorldState, 'netrun_state'>): FrameView[] {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-    return characterId ? this.inventoryService.frames(characterId, this.runSets(campaignId, state)) : [];
+    return characterId ? this.inventoryService.frames(characterId, this.setsTaken(campaignId, state)) : [];
   }
 
-  /** Sets of Interface Plugs in a cyberdeck: a run of this character takes one (#605, Core PDF p.116). */
-  private runSets(campaignId: string, { netrun_state: run }: Pick<WorldState, 'netrun_state'>): number {
-    return run?.active === true && (run.runner_id === undefined || run.runner_id === this.campaignManager.getCampaignCharacterId(campaignId)) ? 1 : 0;
+  /** Sets of Interface Plugs in a cyberdeck or a vehicle: a run of this character takes one (#605, Core PDF p.116), driving with them another (#589). */
+  private setsTaken(campaignId: string, { netrun_state: run }: Pick<WorldState, 'netrun_state'>): number {
+    const inRun = run?.active === true && (run.runner_id === undefined || run.runner_id === this.campaignManager.getCampaignCharacterId(campaignId));
+    return (inRun ? 1 : 0) + wheelPlugs(this.playerRow(campaignId)?.driving);
   }
 
   /** #602: a reload begun in an earlier run is lost. */
@@ -1069,7 +1071,7 @@ export class CombatService {
   /** What the character's hands, arms and plugs are like for a weapon. A run and a Linear Frame take their sets of Interface Plugs (#605, #610). */
   private holdOf(campaignId: string, state: WorldState): WeaponHold {
     const [frame] = this.framesOf(campaignId, state);
-    return { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state), plugsInUse: this.runSets(campaignId, state) + (frame?.working ? frame.plugs : 0) };
+    return { injuries: this.getInjuries(state), body: this.playerBody(campaignId, state), plugsInUse: this.setsTaken(campaignId, state) + (frame?.working ? frame.plugs : 0) };
   }
 
   /** #519: a weapon of the catalog by its name; its facts go before what the client typed. */
@@ -1103,7 +1105,9 @@ export class CombatService {
     // The character's own row was checked with what is in it; a Defense has no hands
     const arms = view.kind === 'player' || view.defense_spot !== null ? 2 : handsFree([], false, view.critical_injuries);
     if (arms === 0 && npcWeaponKind(attackKind ?? 'ranged') !== null) throw new ConflictError(CLOSE_ERRORS.HANDS);
-    if ((view.grapple === null && arms >= 2) || name === undefined) return;
+    const wheel = view.kind === 'npc' || this.campaignManager.getCampaignCharacterId(campaignId) === null ? wheelHands(view.driving) : 0; // #589
+    if (arms - wheel <= 0 && npcWeaponKind(attackKind ?? 'ranged') !== null) throw new ConflictError(CLOSE_ERRORS.HANDS);
+    if ((view.grapple === null && arms - wheel >= 2) || name === undefined) return;
     const found = namedWeapon(this.gameDataService.getAll().weapons as Weapon[], name);
     const body = view.kind === 'player' ? this.playerBody(campaignId, state) : view.stats.BODY ?? null;
     if (found && !canHold(weaponRowFacts(null, found as unknown as Record<string, unknown>), 1, body)) throw new ConflictError(view.grapple ? GRAPPLE_ERRORS.TWO_HANDED : CLOSE_ERRORS.HANDS);
@@ -4819,12 +4823,43 @@ export class CombatService {
     return { ...roll, stat_name: 'TECH', success: roll.success === true };
   }
 
-  /** #588: a vehicle of the character loses SDP on the table's word: no Action. Attacks call `InventoryService.damageVehicle` in their own write. */
+  /** #588: a vehicle of the character loses SDP on the table's word: no Action. Attacks call `hitVehicle` in their own write. */
   async damageVehicle(campaignId: string, inventoryId: string, loss: number): Promise<VehicleHit> {
     await this.validateCampaign(campaignId);
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     if (!characterId) throw new NotFoundError('Inventory item');
-    return this.inventoryService.damageVehicle(characterId, inventoryId, loss);
+    return this.hitVehicle(campaignId, inventoryId, loss);
+  }
+
+  /** #588, #589: a vehicle of the campaign's character loses SDP; Destroyed, nobody drives it any more. Synchronous, in one transaction (a savepoint inside the caller's). */
+  hitVehicle(campaignId: string, inventoryId: string, loss: number): VehicleHit {
+    return this.db.getDatabase().transaction(() => {
+      const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+      if (!characterId) throw new NotFoundError('Inventory item');
+      const hit = this.inventoryService.damageVehicle(characterId, inventoryId, loss);
+      if (hit.destroyed) this.encounters.vehicleStopped(campaignId, inventoryId);
+      return hit;
+    })();
+  }
+
+  /**
+   * #589 (Core PDF p.129, p.193): somebody in the fight starts a vehicle of the character's, their Action. That they sit in it and have its key is
+   * the table's word, and so are an NPC's Interface Plugs. Every refusal comes before the Action.
+   */
+  async startVehicle(campaignId: string, combatantId: string, inventoryId: string, plugs: boolean): Promise<CombatantView> {
+    return this.inUnit(campaignId, (state) => {
+      const view = this.inFight(campaignId, combatantId);
+      const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+      if (view.kind === 'player') this.assertPlayerControls(characterId, state);
+      if (!characterId) throw new NotFoundError('Inventory item');
+      const { name, move } = this.inventoryService.vehicleToDrive(characterId, inventoryId);
+      if (!plugs && this.handsFor(campaignId, state, view) < 1) throw new ConflictError(DRIVING_ERRORS.NO_HAND);
+      if (plugs && view.kind === 'player') {
+        const [frame] = this.framesOf(campaignId, state);
+        if (this.inventoryService.plugSets(characterId) - this.setsTaken(campaignId, state) - (frame?.working ? frame.plugs : 0) < 1) throw new ConflictError(DRIVING_ERRORS.NO_PLUGS);
+      }
+      return this.encounters.startVehicle(campaignId, combatantId, { item: inventoryId, name, move, ...(plugs ? { plugs: true as const } : {}) });
+    });
   }
 
   /** #495: stops an open repair; the hours spent are lost. */
@@ -5158,7 +5193,8 @@ export class CombatService {
       hurt_hand: grabHurtHand(this.armsOf(campaignId, state), this.getInjuries(state)),
       timed_penalties: timed,
       speedware: this.speedwareNow(campaignId, state),
-      effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
+      effective_stats: { INT: effectiveOf('INT'), REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: this.playerRow(campaignId)?.driving?.move ?? effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
+      own_move: effectiveOf('MOVE'),
       cyberarm: this.hasCyberware(campaignId, state, 'Cyberarm'),
       shorted: inventoryCharacterId ? this.inventoryService.getShorted(inventoryCharacterId) : [],
       legs_out: this.legsOut(campaignId, state),
