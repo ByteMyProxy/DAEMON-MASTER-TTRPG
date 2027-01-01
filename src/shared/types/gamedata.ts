@@ -599,7 +599,7 @@ export interface WeaponQualityRow { name: string; kind: 'weapon-quality'; cost: 
 export type EconomyRow = LifestyleRow | HousingRow | StartingLivingRow | CorporateHomeRow | OperatorRow | MarketTypeRow | MarketStockRow | JobPayRow | HustleRow | ServiceRow | WeaponQualityRow;
 
 /** #537: other ways to get hurt (Core Rulebook PDF p.181-182), by `kind`; `dice` is `<n>d<sides>`, distances in m/yds. */
-export const HAZARD_KINDS = ['fire', 'vacuum', 'electrocution', 'radiation', 'exposure', 'fall', 'poison', 'drug'] as const;
+export const HAZARD_KINDS = ['fire', 'vacuum', 'electrocution', 'radiation', 'exposure', 'fall', 'poison', 'drug', 'ram'] as const;
 export type HazardKind = typeof HAZARD_KINDS[number];
 export const HAZARD_INTENSITIES = ['mild', 'strong', 'deadly'] as const;
 export type HazardIntensity = typeof HAZARD_INTENSITIES[number];
@@ -676,7 +676,9 @@ export interface EncounterRow {
   source?: string;
 }
 
-export type HazardRow = FireHazardRow | DiceHazardRow | RadiationHazardRow | FallHazardRow | PoisonHazardRow | DrugHazardRow;
+/** #591: `dodge_dv`: of somebody on foot; `injury`: the name of the Critical Injury everybody in the crash suffers. */
+export interface RamHazardRow { name: string; kind: 'ram'; dice: string; dodge_dv: number; injury: string; source?: string }
+export type HazardRow = RamHazardRow | FireHazardRow | DiceHazardRow | RadiationHazardRow | FallHazardRow | PoisonHazardRow | DrugHazardRow;
 
 export type MedicalServiceRow = TherapyServiceRow | InstallServiceRow | SculptServiceRow | TraumaServiceRow | TraumaTeamRow | TraumaCallRow;
 

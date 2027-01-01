@@ -32,6 +32,7 @@ import { FLASH_ERRORS, readFlashRequest } from '../../shared/rules/drugEffects.j
 import { DRUG_ERRORS, readDrugOver, readDrugRequest } from '../../shared/rules/streetDrugs.js';
 import { EXPOSURE_ERRORS } from '../../shared/combat/exposure.js';
 import { FALL_ERRORS, readFallRequest } from '../../shared/combat/falling.js';
+import { RAM_ERRORS, readRamRequest } from '../../shared/combat/ramming.js';
 import { HAZARD_ERRORS, readHazardRequest } from '../../shared/combat/hazards.js';
 import { GRAB_GOALS, GRAPPLE_ACTS, GRAPPLE_ERRORS } from '../../shared/combat/grapple.js';
 import { ENEMY_REACTIONS, ENEMY_TURN_ERRORS } from '../../shared/combat/enemyTurn.js';
@@ -822,6 +823,18 @@ router.post('/fall', async (req: Request, res: Response, next: NextFunction) => 
   } catch (error) { next(error); }
 });
 
+// #591 (Core PDF p.193): a vehicle hits something: one roll for both sides, and the injury of everybody in the crash. No Action, no Turn.
+router.post('/ram', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const request = readRamRequest(req.body);
+    if (!request) throw new ValidationError(RAM_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const result = await svc.netrunningService.ram(campaignId, request);
+    res.json({ ...result, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+
 // #601 (Core PDF p.346): the GM names a piece that a failed check against an EMP puts out of order. No Action, no Turn.
 router.post('/emp', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -909,14 +922,14 @@ router.post('/encounter/:campaignId/combatants/:combatantId/condition', async (r
     const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
     const body = asObject(req.body);
     const flag = (key: 'prone' | 'unconscious' | 'asleep' | 'machine' | 'mounted') => validateOptionalBoolean(ownValue(body, key), key);
-    const [aboard, moving] = [ownValue(body, 'aboard'), ownValue(body, 'moving')]; // #590
-    if ((aboard !== undefined && aboard !== null && !(typeof aboard === 'string' && isValidUUID(aboard))) || (moving !== undefined && typeof moving !== 'boolean')) throw new ValidationError(VEHICLE_TARGET_ERRORS.CONDITION);
-    const change = { aboard: aboard as string | null | undefined, moving, prone: flag('prone'), unconscious: flag('unconscious'), asleep: flag('asleep'), machine: flag('machine'), mounted: flag('mounted'), outage: ownValue(body, 'outage') as false | undefined };
+    const [aboard, moving, outside] = [ownValue(body, 'aboard'), ownValue(body, 'moving'), ownValue(body, 'outside')]; // #590, #591
+    if ((outside !== undefined && (typeof outside !== 'boolean' || typeof aboard !== 'string')) || (aboard !== undefined && aboard !== null && !(typeof aboard === 'string' && isValidUUID(aboard))) || (moving !== undefined && typeof moving !== 'boolean')) throw new ValidationError(VEHICLE_TARGET_ERRORS.CONDITION);
+    const change = { aboard: aboard as string | null | undefined, outside, moving, prone: flag('prone'), unconscious: flag('unconscious'), asleep: flag('asleep'), machine: flag('machine'), mounted: flag('mounted'), outage: ownValue(body, 'outage') as false | undefined };
     if (change.outage !== undefined && change.outage !== false) throw new ValidationError(GRAPPLE_ERRORS.CONDITION); // #601: a failed check begins one
     if (Object.values(change).every((v) => v === undefined)) throw new ValidationError(GRAPPLE_ERRORS.CONDITION);
     if (change.unconscious !== undefined && change.asleep !== undefined) throw new ValidationError(GRAPPLE_ERRORS.CONTRADICTION);
-    const { prone, unconscious, asleep, machine, mounted, aboard: inside, vehicle } = svc.encounterService.setCondition(campaignId, combatantId, change);
-    res.json({ prone, unconscious, asleep: asleep === true, machine: machine === true, mounted: mounted === true, ...(inside ? { aboard: inside } : {}), ...(vehicle ? { moving: vehicle.moving === true } : {}) });
+    const { prone, unconscious, asleep, machine, mounted, aboard: inside, outside: onTop, vehicle } = svc.encounterService.setCondition(campaignId, combatantId, change);
+    res.json({ prone, unconscious, asleep: asleep === true, machine: machine === true, mounted: mounted === true, ...(inside ? { aboard: inside, ...(onTop ? { outside: true } : {}) } : {}), ...(vehicle ? { moving: vehicle.moving === true } : {}) });
   } catch (error) { next(error); }
 });
 

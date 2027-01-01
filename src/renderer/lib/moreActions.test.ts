@@ -78,6 +78,20 @@ describe('moreCards', () => {
     expect(cards(YOU, [van({ vehicle: { item: 'car' } })], [CAR])).toMatchObject({ 'Start vehicle': ['1 vehicle', 'Get in first'] }); // the own one is listed once
   });
 
+  it('ramming, and somebody on top of a vehicle (#591)', () => {
+    const cards = (actor: CombatantView, others: CombatantView[], more: object = {}) =>
+      Object.fromEntries(moreCards(actor, facts({}, { vehicles: [] }, { round: 2, active_combatant_id: 'you', combatants: [actor, ...others], ...more })).map((c) => [c.name, c.problem]));
+    const van = (mark: object = { moving: true }) => row('van', { defense_spot: '', vehicle: { move: 20, ...mark }, hp: { current: 9, max: 9 } });
+    const driver = { ...YOU, aboard: 'van', driving: { item: 'van', name: 'Van', move: 20 } } as CombatantView;
+    expect(cards(driver, [van()])).toMatchObject({ Ram: undefined, 'Stop vehicle': undefined });
+    expect(cards(driver, [van()], { active_combatant_id: 'x' }).Ram).toBe('Not their Turn');
+    expect([cards(driver, [van({})]).Ram, cards(driver, []).Ram]).toEqual(['It stands still', 'Not on the board']);
+    expect(cards(YOU, [van()])).not.toHaveProperty('Ram');
+    const top = cards({ ...YOU, aboard: 'van', outside: true } as CombatantView, [van()]);
+    expect(top).toMatchObject({ 'Get in or off': undefined, 'Start vehicle': 'Get in first' });
+    expect(top).not.toHaveProperty('Get out');
+  });
+
   it('an NPC never reloads or has Speedware; a person held in front is no shield to drop', () => {
     const npc = row('npc', { shield: { kind: 'human', in_hand: true, current: 0, max: 0 } });
     expect(Object.keys(problems(npc, facts({}, { speedware: { kind: 'activated' }, shields: [{ equipped: true }] })))).not.toEqual(expect.arrayContaining(['shield']));

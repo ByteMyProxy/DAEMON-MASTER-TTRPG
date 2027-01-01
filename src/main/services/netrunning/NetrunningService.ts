@@ -10,6 +10,7 @@ import { fellText } from '../../../shared/combat/injuries.js';
 import { HAZARD_ERRORS, withoutVacuum, type HazardRequest } from '../../../shared/combat/hazards.js';
 import type { DoseRequest, DrugEndRequest } from '../../../shared/combat/doses.js';
 import type { FallRequest } from '../../../shared/combat/falling.js';
+import type { RamRequest } from '../../../shared/combat/ramming.js';
 import { GRAPPLE_PENALTY } from '../../../shared/combat/grapple.js';
 import { AIM_ERRORS } from '../../../shared/combat/aimedShot.js';
 import { SHIELD_ERRORS } from '../../../shared/combat/shield.js';
@@ -33,7 +34,7 @@ import { BLACK_ICE_DATA_MISSING_ERROR, DEMON_DATA_MISSING_ERROR, NET_TABLES_MISS
 import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, deriveActivePrograms } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, DoseResult, DrugEndResult, FallResult, HazardResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
+import type { AreaAttackResult, AreaTargetResult, CombatResult, CombatantView, DeathSaveResult, DoseResult, DrugEndResult, FallResult, HazardResult, RamResult, ResistOutcome, SkillRollResponse } from '../../../shared/types/combat.js';
 import type { Ammunition, NetDefenseRow, NetrunnerProgram, Weapon } from '../../../shared/types/gamedata.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE, NET_RATINGS, isDemonId, isNetRating } from '../../../shared/types/netrun.js';
@@ -2690,6 +2691,17 @@ ${table}`;
     let result!: FallResult;
     await this.changeWorld(campaignId, (state) => {
       result = this.combatService.fall(campaignId, state, request, rng);
+      return true;
+    }, rng);
+    return result;
+  }
+
+  /** #591: a vehicle hits something. */
+  async ram(campaignId: string, request: RamRequest, rng?: RngFn): Promise<RamResult> {
+    await this.validateCampaign(campaignId);
+    let result!: RamResult;
+    await this.changeWorld(campaignId, (state) => {
+      result = this.combatService.ram(campaignId, state, request, rng);
       return true;
     }, rng);
     return result;

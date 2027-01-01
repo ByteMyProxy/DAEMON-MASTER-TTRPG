@@ -700,6 +700,7 @@ export const HAZARD_DICE_RE = /^(?:1\d|20|[1-9])d(?:1[0-2]|[2-9])$/;
 const HAZARD_FIELDS: Readonly<Record<HazardKind, readonly string[]>> = {
   fire: ['intensity', 'damage'], vacuum: ['dice'], electrocution: ['dice'], exposure: ['dice'], radiation: ['zone', 'as'],
   fall: ['edge_dv', 'from', 'per', 'dice', 'landing_dv', 'cyberleg_limit'], poison: ['intensity', 'dv', 'dice'], drug: ['intensity', 'dv', 'effect'],
+  ram: ['dice', 'dodge_dv', 'injury'],
 };
 
 /** Exactly the fields of its kind. */
@@ -713,7 +714,7 @@ function isHazardRow(i: unknown): i is CatalogItemMap['hazards'] {
     if (field === 'intensity' || field === 'as') return intensity(v);
     if (field === 'zone') return RADIATION_ZONES.some((z) => z === v);
     if (field === 'dice') return typeof v === 'string' && HAZARD_DICE_RE.test(v);
-    if (field === 'effect') return keyStr(v, HAZARD_LIMITS.textMax);
+    if (field === 'effect' || field === 'injury') return keyStr(v, HAZARD_LIMITS.textMax);
     return intIn(v, 1, field === 'damage' ? HAZARD_LIMITS.damageMax : field.endsWith('dv') ? HAZARD_LIMITS.dvMax : HAZARD_LIMITS.distanceMax);
   });
 }

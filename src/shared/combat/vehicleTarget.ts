@@ -10,8 +10,10 @@ import { isValidUUID } from '../utils/uuid.js';
 import { COMBATANT_LIMITS } from './combatants.js';
 import { DRIVING_ERRORS } from './driving.js';
 
+/** #591: what it hit in a Round (0: before Initiative), and whether that ended its movement. */
+export interface Crash { round: number; ids: string[]; stopped?: true }
 /** The mark of a vehicle's row. `item`: the character's own, whose SDP is on that inventory row (#588); `move`: of anybody else's. */
-export interface VehicleMark { item?: string; move?: number; moving?: true }
+export interface VehicleMark { item?: string; move?: number; moving?: true; crash?: Crash }
 
 /** What a Melee Attack at the weak point of a moving vehicle has to beat, and what gets past its SP counts so many times. */
 export const WEAK_POINT = { dv: 13, times: 2 } as const;
@@ -21,7 +23,7 @@ export const VEHICLE_TARGET_ERRORS = {
   REQUEST: 'A vehicle needs inventory_id, catalog, or a name with its sdp',
   VEHICLE_ID: 'vehicle_id must name a vehicle of the fight',
   ONE_ID: 'Say either inventory_id or vehicle_id',
-  CONDITION: 'aboard must be the id of a vehicle or null, and moving true or false',
+  CONDITION: 'aboard must be the id of a vehicle or null, outside goes with that id, and moving is true or false',
   /** 409s */
   AREA: 'A vehicle can only be aimed at a weak point',
   NO_WEAK_POINT: 'Only a vehicle has a weak point',
@@ -44,12 +46,27 @@ export const VEHICLE_TARGET_ERRORS = {
 
 const isMove = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= VEHICLE_LIMITS.combat_move.min && v <= VEHICLE_LIMITS.combat_move.max;
 
+function readCrash(value: unknown): Crash | undefined {
+  const o = asObject(value);
+  const [round, ids] = [ownValue(o, 'round'), ownValue(o, 'ids')];
+  if (typeof round !== 'number' || !Number.isSafeInteger(round) || round < 0) return undefined;
+  const known = (Array.isArray(ids) ? ids.slice(-COMBATANT_LIMITS.combatants) : []).filter((id): id is string => typeof id === 'string' && isValidUUID(id));
+  return { round, ids: known, ...(ownValue(o, 'stopped') === true ? { stopped: true as const } : {}) };
+}
+
+/** #591: a crash that stopped it holds for its Round: until then it does not move. */
+export function markIn(mark: VehicleMark | undefined, round: number | null): VehicleMark | undefined {
+  if (!mark?.moving || !mark.crash?.stopped || mark.crash.round !== (round ?? 0)) return mark;
+  const { moving: _stands, ...rest } = mark;
+  return rest;
+}
+
 /** The stored mark (untrusted); undefined: no vehicle. */
 export function readVehicleMark(value: unknown): VehicleMark | undefined {
   const o = asObject(value);
   if (o === null) return undefined;
-  const [item, move] = [ownValue(o, 'item'), ownValue(o, 'move')];
-  return { ...(typeof item === 'string' && isValidUUID(item) ? { item } : {}), ...(isMove(move) ? { move } : {}), ...(ownValue(o, 'moving') === true ? { moving: true as const } : {}) };
+  const [item, move, crash] = [ownValue(o, 'item'), ownValue(o, 'move'), readCrash(ownValue(o, 'crash'))];
+  return { ...(typeof item === 'string' && isValidUUID(item) ? { item } : {}), ...(isMove(move) ? { move } : {}), ...(ownValue(o, 'moving') === true ? { moving: true as const } : {}), ...(crash ? { crash } : {}) };
 }
 
 /** What `Driving.item` names: the inventory row of an owned vehicle, else the row of the fight. */
@@ -82,7 +99,7 @@ export function readNewVehicle(body: unknown): NewVehicle | null {
   return sdp === undefined ? null : { name: text, sdp, ...(sp === undefined ? {} : { sp }), ...(move === undefined ? {} : { move }) };
 }
 
-/** Everybody in this vehicle. */
+/** Everybody in this vehicle, and on top of it (#591: `outside`). */
 export const ridersOf = <T extends Pick<CombatantView, 'aboard'>>(vehicleId: string, all: readonly T[]): T[] => all.filter((c) => c.aboard === vehicleId);
 
 /** The vehicle somebody is in. */
@@ -94,16 +111,16 @@ export function withRiders(views: CombatantView[]): CombatantView[] {
   const vehicles = new Set(views.filter((v) => v.vehicle && !v.defeated).map((v) => v.id));
   return views.map((v) => {
     if (v.aboard === undefined || (vehicles.has(v.aboard) && v.defense_spot === null)) return v;
-    const { aboard: _gone, ...rest } = v;
+    const { aboard: _gone, outside: _off, ...rest } = v;
     return rest;
   });
 }
 
 /** Why somebody cannot get in now, besides their Action; null: they can. */
-export function boardProblem(who: Pick<CombatantView, 'defense_spot' | 'driving' | 'aboard' | 'grapple' | 'can_move'>, vehicle: Pick<CombatantView, 'id' | 'vehicle' | 'hp' | 'defeated'>): string | null {
+export function boardProblem(who: Pick<CombatantView, 'defense_spot' | 'driving' | 'aboard' | 'outside' | 'grapple' | 'can_move'>, vehicle: Pick<CombatantView, 'id' | 'vehicle' | 'hp' | 'defeated'>): string | null {
   if (!vehicle.vehicle) return VEHICLE_TARGET_ERRORS.NOT_A_VEHICLE;
   if (who.defense_spot !== null) return VEHICLE_TARGET_ERRORS.NO_RIDER;
-  if (who.aboard === vehicle.id) return VEHICLE_TARGET_ERRORS.ABOARD;
+  if (who.aboard === vehicle.id && !who.outside) return VEHICLE_TARGET_ERRORS.ABOARD;
   if (who.driving) return VEHICLE_TARGET_ERRORS.DRIVES;
   if (who.grapple !== null || !who.can_move) return VEHICLE_TARGET_ERRORS.HELD;
   return isWreck(vehicle) || vehicle.defeated ? VEHICLE_TARGET_ERRORS.DESTROYED : null;

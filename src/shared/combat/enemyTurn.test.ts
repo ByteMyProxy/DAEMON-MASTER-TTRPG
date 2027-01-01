@@ -93,7 +93,7 @@ describe('what an NPC can do', () => {
     const others = [van(), view('C', { aboard: 'B' })];
     const mine = options(view('X'), others);
     expect(mine.targets.map((t) => [t.id, t.vehicle, t.legs])).toEqual([['B', true, false], ['C', undefined, true]]);
-    expect(mine.targets[0].note).toMatch(/a vehicle, 40 of 50 SDP, moving, in it: \[EXAMPLE\] C/);
+    expect(mine.targets[0].note).toMatch(/a vehicle, 40 of 50 SDP, moving, with it: \[EXAMPLE\] C/);
     expect(read({ ...SHOT, area: 'weak_point' }, view('X'), others)).toMatchObject({ area: 'weak_point' });
     for (const area of ['head', 'leg']) expect(read({ ...SHOT, area }, view('X'), others)).toBe(ENEMY_TURN_ERRORS.NOT_POSSIBLE);
     expect(read({ ...SHOT, area: 'weak_point' })).toBe(ENEMY_TURN_ERRORS.NOT_POSSIBLE); // a person has none

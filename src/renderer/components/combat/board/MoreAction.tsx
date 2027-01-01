@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { loadChoice, rememberLoaded, reloadLabel } from '@/components/combat/MagazineLine';
 import { speedwareText } from '@/components/combat/SpeedwareLine';
 import { DefensePanel } from '@/components/netrunning/DefensePanel';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { apiClient } from '@/lib/api';
@@ -24,6 +25,7 @@ import { FacedownAction } from './FacedownAction';
 import { Chips, type ActionCard } from './Chips';
 import type { RollExtras } from './GrabAction';
 import { GrappleAction } from './GrappleAction';
+import { RamAction } from './RamAction';
 import { SpecialMoveAction } from './SpecialMoveAction';
 import { StreetDrugAction } from './StreetDrugAction';
 import { StasisAction } from './StasisAction';
@@ -78,6 +80,7 @@ export function MoreAction({ which, ...props }: MoreProps & { which: MoreKey }) 
     case 'speedware': return <SpeedwareAction {...props} />;
     case 'get_up': return <GetUpAction {...props} />;
     case 'vehicle': return <VehicleAction key={props.actor.id} {...props} />;
+    case 'ram': return <RamAction key={props.actor.id} {...props} />;
     case 'board': return <BoardAction key={props.actor.id} {...props} />;
     case 'run': return <RunAction {...props} />;
     case 'wake': return <WakeAction {...props} />;
@@ -324,11 +327,11 @@ function BoardAction({ campaignId, encounter, actor, card, out, gm, used, busy, 
   const setCondition = useCombatStore((s) => s.setCondition);
   const [chosen, setChosen] = useState('');
   const inside = vehicleOf(actor, encounter.combatants);
-  if (inside) {
-    const leave = () => run(async () => {
-      await setCondition(campaignId, actor.id, { aboard: null });
-      return { text: `${cut(actor.name)} gets out of ${cut(inside.name)}` };
-    });
+  const leave = () => run(async () => {
+    await setCondition(campaignId, actor.id, { aboard: null });
+    return { text: `${cut(actor.name)} gets ${actor.outside ? 'off' : 'out of'} ${cut(inside!.name)}` };
+  });
+  if (inside && !actor.outside) {
     return (
       <>
         <Bar label={`Get out of ${inside.name}`} why={firstOf(out, gm, sentence(card?.problem))} busy={busy} onClick={() => void leave()} />
@@ -337,7 +340,7 @@ function BoardAction({ campaignId, encounter, actor, card, out, gm, used, busy, 
     );
   }
   const all = boardable(encounter, actor);
-  const vehicle = all.find((v) => v.id === chosen) ?? all.find((v) => !v.problem) ?? all[0];
+  const vehicle = all.find((v) => v.id === chosen) ?? all.find((v) => v.id === inside?.id) ?? all.find((v) => !v.problem) ?? all[0];
   if (!vehicle) return null;
   const enter = () => run(async () => {
     await apiClient.post(actPath(campaignId, actor.id, 'board'), { vehicle_id: vehicle.id });
@@ -347,6 +350,7 @@ function BoardAction({ campaignId, encounter, actor, card, out, gm, used, busy, 
     <>
       <Bar label={`Get into ${vehicle.name} (Action)`} why={firstOf(out, gm, sentence(vehicle.problem), used)} busy={busy} onClick={() => void enter()} />
       <Chips id="more-board-label" label="Vehicle" columns="grid-cols-3" value={vehicle.id} onChange={setChosen} chips={all.map((v) => ({ value: v.id, label: v.name, sub: v.problem }))} />
+      {inside && <div><Button size="sm" variant="outline" disabled={busy || out !== ''} onClick={() => void leave()}>Get off {inside.name} (no Action)</Button></div>}
       <Hint>Starting it is an Action of its own. Ordinary glass is no cover: inside they are hit and dodge like on foot.</Hint>
     </>
   );

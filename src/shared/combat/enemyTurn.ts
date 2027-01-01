@@ -186,12 +186,12 @@ function noteOf(c: CombatantView): string {
 const named = (c: CombatantView): string => plainLine(c.name, ENEMY_NAME_MAX);
 /** #590: of a vehicle: what is left of it, and who is in it. */
 function vehicleNote(v: CombatantView, all: readonly CombatantView[]): string {
-  const riders = ridersOf(v.id, all).slice(0, 10).map(named);
-  return ['a vehicle', `${v.hp!.current} of ${v.hp!.max} SDP`, v.vehicle!.moving ? 'moving' : 'standing still', riders.length > 0 ? `in it: ${riders.join(' and ')}` : 'nobody in it'].join(', ');
+  const riders = ridersOf(v.id, all).slice(0, 10).map((r) => `${named(r)}${r.outside ? ' on top of it' : ''}`);
+  return ['a vehicle', `${v.hp!.current} of ${v.hp!.max} SDP`, v.vehicle!.moving ? 'moving' : 'standing still', riders.length > 0 ? `with it: ${riders.join(' and ')}` : 'nobody in it'].join(', ');
 }
 const inside = (c: CombatantView, all: readonly CombatantView[]): string => {
   const v = vehicleOf(c, all);
-  return v ? `sits in ${named(v)}, which is no cover` : '';
+  return v ? (c.outside ? `is on top of ${named(v)}` : `sits in ${named(v)}, which is no cover`) : '';
 };
 
 /** What the active NPC can do now. `handFree`, `taken`: what the server knows about their hands and about what somebody took from them. */

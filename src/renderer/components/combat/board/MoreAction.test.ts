@@ -158,6 +158,34 @@ it('into a vehicle with an Action, out of it without one, and the vehicle of som
   expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/condition`, { aboard: null });
 });
 
+describe('ramming (#591)', () => {
+  const van = row('van', { defense_spot: '', stats: {}, hp: { current: 40, max: 40 }, vehicle: { move: 20, moving: true } });
+  const driver = { ...YOU, aboard: 'van', driving: { item: 'van', name: 'Van', move: 20 } } as CombatantView;
+  const result = { vehicle: { id: 'van', name: '[EXAMPLE] van' }, driver: '[EXAMPLE] you', target: { id: 'npc', name: '[EXAMPLE] npc', kind: 'person' }, hits: [], rolled: 13, goes_on: true, may_be_on_top: true };
+  it('the target, who dodges unless somebody says no, then may be on top of it; or cover with HP', async () => {
+    await show(status({ vehicles: [] }), [driver, NPC, van]);
+    await more('Ram');
+    api.post.mockResolvedValue(result);
+    await go();
+    expect(api.post).toHaveBeenCalledWith('/api/game/ram', { campaign_id: expect.any(String), vehicle_id: 'van', target_id: NPC.id, dodge: true });
+    expect(logText()).toContain('13 damage to both');
+    const top = [...document.querySelectorAll('button')].find((b) => b.textContent === 'On top of it')!;
+    await act(async () => { top.click(); });
+    expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/${NPC.id}/condition`, { aboard: 'van', outside: true });
+    await choose('ram', 'Cover');
+    expect(why()).toContain('HP of the cover');
+  });
+  it('on top of it: in with an Action, or off', async () => {
+    await show(status({ vehicles: [] }), [{ ...YOU, aboard: 'van', outside: true } as CombatantView, NPC, van], 2);
+    await more('Get in or off');
+    await go();
+    expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/board`, { vehicle_id: 'van' });
+    const off = [...document.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Get off'))!;
+    await act(async () => { off.click(); });
+    expect(api.post).toHaveBeenLastCalledWith(`${AT}/combatants/you/condition`, { aboard: null });
+  });
+});
+
 describe('a vehicle (#589)', () => {
   const CAR = { inventory_id: 'car', name: '[EXAMPLE] Cart', destroyed: false, move: 20 };
   it('is chosen and started, with or without plugs; the driver stops it, and has no Run', async () => {

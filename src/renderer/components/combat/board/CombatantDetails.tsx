@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { EmpPicks } from '@/components/combat/Emp';
 import { outageText } from '@/lib/grapple';
 import { COVER_TEXT } from '@/lib/fireModes';
+import { OutOfControl } from './RamAction';
 import { injuryTitle } from '@shared/combat/injuredParts';
 import { INJURY_UNREAD, injuryEffectText } from '@shared/combat/injuryEffects';
 import { REPUTATION_LABEL, REPUTATION_RANGE, armorSourceLabel, injuryKey, injuryStatus, readNpcReputation, replacedText, woundLabel } from '@/pages/combatHelpers';
@@ -168,7 +169,7 @@ function VehicleOnBoard({ campaignId, encounter, vehicle, act }: { campaignId: s
   const { setCondition, changeHazard } = useCombatStore.getState();
   const riders = ridersOf(vehicle.id, encounter.combatants);
   const moving = vehicle.vehicle?.moving === true;
-  const outside = encounter.combatants.filter((c) => c.defense_spot === null && !c.defeated && c.aboard !== vehicle.id && !c.driving);
+  const outside = encounter.combatants.filter((c) => c.defense_spot === null && !c.defeated && (c.aboard !== vehicle.id || c.outside) && !c.driving);
   return (
     <div className="space-y-2" role="group" aria-label={`${vehicle.name} on the board`}>
       <div className="flex flex-wrap gap-2">
@@ -179,7 +180,7 @@ function VehicleOnBoard({ campaignId, encounter, vehicle, act }: { campaignId: s
         {riders.length === 0 && <li className="text-muted-foreground">Nobody is in it.</li>}
         {riders.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center justify-between gap-2">
-            <span>{r.name}{r.driving ? ' drives it' : ''}</span>
+            <span>{r.name}{r.driving ? ' drives it' : r.outside ? ' is on top of it' : ''}</span>
             {!r.driving && <Button size="sm" variant="outline" onClick={() => act(setCondition(campaignId, r.id, { aboard: null }))} aria-label={`${r.name} is not in ${vehicle.name}`}>Out</Button>}
           </li>
         ))}
@@ -190,6 +191,7 @@ function VehicleOnBoard({ campaignId, encounter, vehicle, act }: { campaignId: s
           {outside.map((c) => <Button key={c.id} size="sm" variant="outline" onClick={() => act(setCondition(campaignId, c.id, { aboard: vehicle.id }))} aria-label={`${c.name} is in ${vehicle.name}`}>{c.name}</Button>)}
         </div>
       )}
+      {!isWreck(vehicle) && <OutOfControl campaignId={campaignId} encounter={encounter} vehicle={vehicle} />}
     </div>
   );
 }
@@ -314,7 +316,7 @@ export function CombatantDetails({ campaignId, encounter, id, status, close }: D
 
       {!isPlayer && <NpcDamage campaignId={campaignId} id={id} name={name} hp={row.hp} vehicle={combatant.vehicle} />}
       {combatant.vehicle && !row.defeated && <VehicleOnBoard campaignId={campaignId} encounter={encounter} vehicle={combatant} act={act} />}
-      {inside && <p>In {inside.name}{combatant.driving ? ', driving it' : ''}. Ordinary glass is no cover.</p>}
+      {inside && <p>{combatant.outside ? `On top of ${inside.name}.` : `In ${inside.name}${combatant.driving ? ', driving it' : ''}. Ordinary glass is no cover.`}</p>}
 
       {!isPlayer && !row.defense && <NpcFacedown key={`${combatant.stats.COOL ?? ''}/${combatant.reputation ?? ''}`} campaignId={campaignId} combatant={combatant} />}
       {encounter.fears?.filter((f) => f.by === id).map((f) => (

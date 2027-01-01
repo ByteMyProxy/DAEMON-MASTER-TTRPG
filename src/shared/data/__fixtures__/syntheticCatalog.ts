@@ -396,6 +396,7 @@ export const SYN_HAZARDS: readonly HazardRow[] = [
   { name: 'Drug (Mild)', kind: 'drug', intensity: 'mild', dv: 9, effect: '[EXAMPLE] Giggles' },
   { name: 'Drug (Strong)', kind: 'drug', intensity: 'strong', dv: 12, effect: '[EXAMPLE] Tells secrets' },
   { name: 'Drug (Deadly)', kind: 'drug', intensity: 'deadly', dv: 14, effect: '[EXAMPLE] Sees colors' },
+  { name: 'Ramming', kind: 'ram', dice: '5d4', dodge_dv: 11, injury: SYN_INJURIES_HEAD[6].name }, // #591
 ];
 
 export const SYN_SPECIAL_MOVES: readonly SpecialMoveRow[] = [

@@ -138,6 +138,7 @@ describe('the board', () => {
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain('ann drives it');
     expect(dialog.textContent).not.toMatch(/Prone|Head SP|COOL|\+1/);
+    expect(dialog.textContent).toContain('Out of control, it hits:'); // #591
     await click(labelled('[EXAMPLE] van: stands still'));
     expect(api.post).toHaveBeenLastCalledWith(expect.stringContaining('/combatants/van/condition'), { moving: false });
     await click(labelled('[EXAMPLE] you is in [EXAMPLE] van'));

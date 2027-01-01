@@ -26,7 +26,9 @@ const FALLS = `[EXAMPLE] If an edge or ledge is nearby try a DV11 Athletics Chec
 [EXAMPLE] Those who fall 8m/yds or more take 1d4 damage for every 8m/yds and may try a DV12 Athletics Check.
 
 [EXAMPLE] Two Cyberlegs do nothing for falls greater than 24m/yds.`;
-const BOOK = ['## Other WAyS to GEt HuRt', FIRE, VACUUM, SHOCK, ZONES, COLD, FALLS, POISON, DRUG].join('\n\n');
+const CRASH = '[EXAMPLE] Bump: both your vehicle and the pedestrian take 5d4 damage, and everyone involved in the crash suffers the Neck Strain Critical Injury.';
+const JUMP = '[EXAMPLE] Against a ramming vehicle on foot: DV11 Check to dodge with DEX + Evasion.';
+const BOOK = ['## Other WAyS to GEt HuRt', FIRE, VACUUM, SHOCK, ZONES, COLD, FALLS, POISON, DRUG, CRASH, JUMP].join('\n\n');
 const kinds = (md: string) => parseHazards(md).map((r) => r.kind);
 
 describe('parseHazards', () => {
@@ -37,6 +39,7 @@ describe('parseHazards', () => {
   it.each([
     ['fire', BOOK.replace('5 damage direct to HP', 'some damage')], ['fire', BOOK.replace('BEINg on FiRE', 'Something')], ['fire', BOOK.replace('| Strong | [EXAMPLE] | 5', '| Mild | [EXAMPLE] | 5')],
     ['poison', BOOK.replace('DV9 | 1d4', 'DV9 | lots of')], ['drug', BOOK.replace('DV9 | [EXAMPLE] Giggles', 'low | [EXAMPLE] Giggles')], ['vacuum', BOOK.replace('takes 1d4 in', 'takes much in')], ['electrocution', BOOK.replace('take 4d4', 'take real')],
+    ['ram', BOOK.replace('take 5d4', 'take much')], ['ram', BOOK.replace('foot: DV11', 'foot: a')], ['ram', BOOK.replace('the Neck Strain Critical', 'a Critical')], ['ram', BOOK.replace('the Neck Strain', 'the 9 Neck')],
     ['radiation', BOOK.replace('being deadly', 'being badly')], ['exposure', BOOK.replace('deal 1d4 damage directly', 'deal damage')], ['fall', BOOK.replace('a DV12 Athletics', 'an Athletics')], ['fall', BOOK.replace('greater than 24m/yds', 'of any height')],
   ])('leaves out %s when one part of it is unclear, and nothing else', (kind, md) => {
     expect(kinds(md)).toEqual(SYN_HAZARDS.map((r) => r.kind).filter((k) => k !== kind));
@@ -44,7 +47,8 @@ describe('parseHazards', () => {
   it('gives nothing for other books', () => { expect(parseHazards('# Empty\n\n[EXAMPLE] A ledge 5m/yds up.')).toEqual([]); });
   it('stays linear on hostile text (CWE-1333)', () => {
     const start = Date.now();
-    parseHazards(`${'hot zone treated as being '.repeat(70)}\n`.repeat(3000) + `${'edge or ledge is nearby DV'.repeat(70)}\n`.repeat(3000) + `## DRUGS\n${'| a '.repeat(500)}\n`.repeat(2000));
+    parseHazards(`${'hot zone treated as being '.repeat(70)}\n`.repeat(3000) + `${'edge or ledge is nearby DV'.repeat(70)}\n`.repeat(3000) + `## DRUGS\n${'| a '.repeat(500)}\n`.repeat(2000)
+      + `${'both your vehicle and the pedestrian take 9d9 damage, and everyone involved in the crash '.repeat(20)}\n`.repeat(3000) + `everyone involved in the crash suffers the ${'a '.repeat(900)}\nramming vehicle on foot${' DV1'.repeat(480)}\n`.repeat(3000));
     expect(Date.now() - start).toBeLessThan(3000);
   });
 });
@@ -57,7 +61,7 @@ describe('hazards guard', () => {
   });
   it.each([
     [{ ...by('fire'), damage: 0 }], [{ ...by('fire'), damage: 2.5 }], [{ ...by('fire'), intensity: 'huge' }], [{ ...by('fire'), dice: '1d4' }], [{ ...by('vacuum'), dice: 'x' }], [{ ...by('radiation'), as: 'hot' }], [{ ...by('radiation'), zone: 'mild' }],
-    [{ ...by('fall'), per: 0 }], [{ ...by('poison'), dv: 99 }], [{ ...by('drug'), effect: '__proto__' }], [{ ...by('drug'), name: 'constructor' }], [{ ...by('exposure'), kind: 'flood' }],
+    [{ ...by('fall'), per: 0 }], [{ ...by('poison'), dv: 99 }], [{ ...by('drug'), effect: '__proto__' }], [{ ...by('drug'), name: 'constructor' }], [{ ...by('ram'), injury: '' }], [{ ...by('ram'), injury: '__proto__' }], [{ ...by('ram'), dodge_dv: 0 }], [{ ...by('ram'), dv: 9 }], [{ ...by('exposure'), kind: 'flood' }],
   ])('refuses %j', (bad) => { expect(CATALOG_VALIDATORS[CAT](bad)).toBe(false); });
 });
 
@@ -110,5 +114,12 @@ describe('hazards extraction', () => {
     expect(upgradeCategories({ extraction_metadata: meta }, 29, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 29, 'example-supplement')).toEqual([]);
     expect(upgradeCategories({ extraction_metadata: { ...meta, [CAT]: {} } }, 29, 'cyberpunk-red')).toEqual([]);
+  });
+
+  it('and 40 for one with rows but none for ramming (#591)', () => {
+    const meta = { lifepath: {}, 'situational-modifiers': {}, 'role-templates': {}, 'net-architecture': {}, 'item-repair': {}, 'medical-services': {}, 'range-table': {}, 'special-moves': {}, economy: {}, 'npc-stat-blocks': {}, encounters: {}, [CAT]: {}, upgrade_version: 39 };
+    const file = (hazards: unknown) => ({ [CAT]: hazards, extraction_metadata: meta });
+    expect(upgradeCategories(file(SYN_HAZARDS.filter((r) => r.kind !== 'ram')), 40, 'cyberpunk-red')).toEqual([CAT]);
+    for (const [hazards, slug] of [[SYN_HAZARDS, 'cyberpunk-red'], [[], 'cyberpunk-red'], [SYN_HAZARDS.slice(0, 3), 'example-supplement']] as const) expect(upgradeCategories(file(hazards), 40, slug)).toEqual([]);
   });
 });
