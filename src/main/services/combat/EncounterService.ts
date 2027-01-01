@@ -51,6 +51,7 @@ import { TOP_SPOT } from '../../../shared/netrunning/defenses.js';
 import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
 import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
 import type { Drugged } from '../../../shared/combat/doses.js';
+import { FLASH_ERRORS } from '../../../shared/rules/drugEffects.js';
 import type { ActiveDrug } from '../../../shared/rules/streetDrugs.js';
 import { breathLeft, diceText, HAZARD_ERRORS, withoutVacuum, withVacuum } from '../../../shared/combat/hazards.js';
 import { addTimedPenalties, readTimedPenalties, type TimedPenalty } from '../../../shared/combat/timedPenalties.js';
@@ -1130,10 +1131,30 @@ export class EncounterService {
     const state = this.requireTurnState(campaignId);
     const order = orderOf(this.views(state));
     const toCome = state.round === null || (state.active !== null && order.indexOf(id) > order.indexOf(state.active));
-    const lost = (state.round ?? 1) + (toCome ? 0 : 1);
-    // Hurt again in a Turn whose Action is lost already: both stay lost
-    if (losesAction(readConditions(row.conditions), lost - 1)) this.writeConditions(row, { no_action: lost - 1, no_action_next: true });
-    else this.writeConditions(row, { no_action: lost, no_action_next: undefined });
+    this.markLost(row, (state.round ?? 1) + (toCome ? 0 : 1));
+  }
+
+  /** The Action of this Round is lost; one that is lost already in the Round before or after stays so. */
+  private markLost(row: CombatantRow, round: number): void {
+    const before = readConditions(row.conditions);
+    if (losesAction(before, round - 1)) this.writeConditions(row, { no_action: round - 1, no_action_next: true });
+    else this.writeConditions(row, { no_action: round, no_action_next: losesAction(before, round + 1) ? true : undefined });
+  }
+
+  /**
+   * #612: whoever flashes out loses the Action of their running Turn while it is free, else that of their next Turn. `used`: the character spent it
+   * in a way their row does not show. True: this Turn's. 409 when that Action is lost already. Inside the caller's transaction.
+   */
+  flashOut(campaignId: string, id: string, used: boolean): boolean {
+    const row = this.requireCombatantRow(campaignId, id);
+    const { round, active } = this.requireTurnState(campaignId);
+    const before = readConditions(row.conditions);
+    const now = round !== null && active === row.id && !used && actionNow(readTurnAction(row.turn_action), round) === null;
+    if (now && losesAction(before, round)) throw new ConflictError(FLASH_ERRORS.LOST);
+    if (now) this.markLost(row, round);
+    else this.loseAction(campaignId, id);
+    if (!now && JSON.stringify(readConditions(this.requireCombatantRow(campaignId, id).conditions)) === JSON.stringify(before)) throw new ConflictError(FLASH_ERRORS.LOST);
+    return now;
   }
 
   /** How far somebody went on foot in the Turn that is going on, all of it. Takes no Action and never moves the Turn. */

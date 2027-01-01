@@ -6,6 +6,7 @@ import { GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import { activeHazards, HAZARD_CHOICES, hazardResultText } from '@/lib/hazards';
 import { HAZARD_ERRORS as E, readHazardRequest } from '@shared/combat/hazards';
 import { SHORTED_ERRORS } from '@shared/data/cyberwareCondition';
+import { FLASH_ERRORS } from '@shared/rules/drugEffects';
 import type { StateMutation } from '@shared/types/chat';
 import type { HazardResult } from '@shared/types/combat';
 
@@ -50,6 +51,16 @@ describe('GM hazards (#537)', () => {
     expect(out[1].text).toContain('no longer under the effect of a drug (Giggles)');
     post.mockClear();
     expect((await applyGmHazards('camp', block(m('dose.poison.strong.now', V), m('dose.drug.mild', '')), post)).map((o) => o.text)).toEqual([E.INVALID, E.INVALID]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('somebody flashes out (#612)', async () => {
+    const post = vi.fn(async (_url: string, body: unknown) => ({ flashed: { name: (body as { name: string }).name, now: true } })).mockResolvedValueOnce({ flashed: { name: V, now: false } }).mockRejectedValueOnce(new ApiError(409, FLASH_ERRORS.LOST));
+    const out = await applyGmHazards('camp', block(m('drug.flash', V), m('drug.flash', V), m('drug.flash', 'Guard')), post);
+    expect(post.mock.calls[0]).toEqual(['/api/game/flash-out', { campaign_id: 'camp', name: V }]);
+    expect(out.map((o) => o.text)).toEqual([`${V} flashes out and loses the Action of their next Turn.`, FLASH_ERRORS.LOST, 'Guard flashes out and loses the Action of this Turn.']);
+    post.mockClear();
+    expect((await applyGmHazards('camp', block(m('drug.flash.now', V), m('drug.zip', V), m('drug.flash', '')), post)).map((o) => o.text)).toEqual([E.INVALID, E.INVALID, E.INVALID]);
     expect(post).not.toHaveBeenCalled();
   });
 

@@ -15,6 +15,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { useCombatStore } from '@/state/combatStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYNTHETIC_CORE } from '@shared/data/__fixtures__/syntheticCatalog';
+import { NO_DRUG_EFFECTS, NPC_DRUG_NOTE } from '@shared/rules/drugEffects';
 import { DRUG_ERRORS } from '@shared/rules/streetDrugs';
 import type { CombatStatus } from '@shared/types/combat';
 import { StreetDrugs } from './StreetDrugs';
@@ -69,4 +70,21 @@ it('without an Airhypo no dose of their own', async () => {
   expect(button('Take the dose')!.disabled).toBe(true);
   expect(container.textContent).toContain(DRUG_ERRORS.NO_AIRHYPO);
   expect(button('Somebody else gives it')).toBeUndefined();
+});
+
+it('what the drugs do (#612): of an NPC with a word that it is by hand, of the character as the server says; somebody flashes out', async () => {
+  const prism = { ...drug('[EXAMPLE] Prism'), description: 'Primary Effect: Lasts 4 Hours. The GM will occasionally tell you when you are "flashing out," humming. You lose your ability to do an Action on a Turn while in this state. Secondary Effect (DV13): [EXAMPLE]' };
+  setCatalogSnapshot({ gear: [...SYNTHETIC_CORE.gear, prism] } as never);
+  await show({ name: 'Guard', combatantId: 'g', drugs: [{ name: '[EXAMPLE] Prism', hours_left: 4 }] });
+  expect(container.textContent).toContain('Flashes out when the GM says so');
+  expect(container.textContent).toContain(NPC_DRUG_NOTE);
+  api.post.mockResolvedValueOnce({ flashed: { name: 'Guard', now: false } });
+  await press('Guard flashes out');
+  expect(api.post).toHaveBeenLastCalledWith('/api/game/flash-out', { campaign_id: A, combatant_id: 'g' });
+  expect(useCombatStore.getState().last?.text).toBe('Guard flashes out and loses the Action of their next Turn.');
+  useCombatStore.setState({ status: { drug_effects: { ...NO_DRUG_EFFECTS, stats: [{ stat: 'REF', value: -3, drug: 'Veil', addicted: true }] } } } as never);
+  await show({ name: 'V', combatantId: 'v', given: true, drugs: [] });
+  expect(container.textContent).toContain('REF -3 (addicted to Veil)');
+  expect(container.textContent).not.toContain(NPC_DRUG_NOTE);
+  expect(button('V flashes out')).toBeUndefined();
 });

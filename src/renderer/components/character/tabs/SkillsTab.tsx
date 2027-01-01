@@ -20,6 +20,9 @@ import { useInventoryRows, useInventoryVersion } from '@/lib/useInventoryRows';
 import { chipGear } from '@shared/data/chipGear';
 import { chipTerm } from '@shared/data/skillChip';
 import { apiClient } from '@/lib/api';
+import { useDrugEffects } from '@/lib/drugEffects';
+import { drugTerms } from '@shared/rules/drugEffects';
+import { modifierNote, sumModifiers } from '@shared/dice/modifiers';
 import { useCharacterStore } from '@/state/characterStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
@@ -41,6 +44,7 @@ export function SkillsTab({ character, characterId, campaignId }: SkillsTabProps
   const about = useSkillText(catalogSkills);
   const { rows } = useInventoryRows(characterId, useInventoryVersion());
   const { chips } = useMemo(() => chipGear(rows, complianceCyberwareLookup()), [rows, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const drugs = useDrugEffects(campaignId ? character : null); // #612
   const skills = useMemo(() => buildSkillRows(getSkills(), character.skills), [character.skills, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const specialisationBases = SPECIALISATION_BASES.filter((b) => catalogMap.has(normSkillName(b)));
   const [specBase, setSpecBase] = useState<string>('');
@@ -260,6 +264,8 @@ export function SkillsTab({ character, characterId, campaignId }: SkillsTabProps
                   const isDouble = skill.mult === 2;
                   const isUpgrading = upgrading === skill.key;
                   const chip = chipTerm(chips, skill.name, skill.level);
+                  const drug = drugTerms(drugs, skill.name);
+                  const drugSum = sumModifiers(drug);
                   return (
                     <div key={skill.key} className={`px-1 -mx-1 ${skillIdx % 2 === 1 ? 'bg-[#0d1e2e]' : ''}`}>
                     <div className="flex items-center gap-2 min-h-[20px]">
@@ -306,6 +312,7 @@ export function SkillsTab({ character, characterId, campaignId }: SkillsTabProps
                         {skill.level}
                       </span>
                       {chip && <span className="text-[9px] text-[#00f0ff]" title="Used at this level because of a Skill Chip">chip {skill.level + chip.value}</span>}
+                      {drug.length > 0 && <span className="text-[9px] text-[#ffb627]" title={`Street drugs${modifierNote(drug)}`}>drug {drugSum > 0 ? '+' : ''}{drugSum}</span>}
 
                       {/* IP cost + upgrade button */}
                       <span

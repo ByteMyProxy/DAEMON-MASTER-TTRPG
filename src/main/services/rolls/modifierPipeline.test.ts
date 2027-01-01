@@ -10,6 +10,7 @@ import {
   grappleProvider,
   woundProvider,
   cyberwareSkillProvider,
+  drugProvider,
   speedwareProvider,
   qualityProvider,
   buildAppliedModifiers,
@@ -79,7 +80,7 @@ describe('modifier pipeline (#468)', () => {
     const chip = { source: 'cyberware' as const, label: 'Skill Chip', value: 3 };
     for (const kind of ['attack', 'defense', 'skill_check'] as const) {
       expect(buildAppliedModifiers(kind, { wound: 'serious', painless: true, chip }, [])).toEqual([
-        { source: 'wound', label: 'Seriously Wounded (Pain Editor)', value: 0 }, chip,
+        { source: 'wound', label: 'Seriously Wounded (ignored)', value: 0 }, chip,
       ]);
       expect(buildAppliedModifiers(kind, { wound: 'mortal', painless: true }, [])).toEqual([{ source: 'wound', label: 'Mortally Wounded', value: -4 }]);
       expect(buildAppliedModifiers(kind, { wound: 'light', painless: true, chip: null }, [])).toEqual([]);
@@ -98,7 +99,7 @@ describe('modifier pipeline (#468)', () => {
     expect(Object.keys(MODIFIER_PROVIDERS).sort()).toEqual(['attack', 'defense', 'initiative', 'skill_check']);
     expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider, woundProvider, qualityProvider, chipProvider, attackGearProvider, grappleProvider, fearProvider, expect.any(Function)]); // the last: injuries (#532)
     expect(MODIFIER_PROVIDERS.defense).toEqual([woundProvider, chipProvider, grappleProvider, expect.any(Function)]);
-    expect(MODIFIER_PROVIDERS.skill_check).toEqual([woundProvider, cyberwareSkillProvider, chipProvider, grappleProvider, fearProvider, expect.any(Function)]);
+    expect(MODIFIER_PROVIDERS.skill_check).toEqual([woundProvider, cyberwareSkillProvider, drugProvider, chipProvider, grappleProvider, fearProvider, expect.any(Function)]);
     expect(MODIFIER_PROVIDERS.initiative).toEqual([speedwareProvider]);
     expect(Object.isFrozen(MODIFIER_PROVIDERS)).toBe(true);
     expect(Object.isFrozen(MODIFIER_PROVIDERS.attack)).toBe(true);

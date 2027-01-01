@@ -74,8 +74,8 @@ it('the Action that is left', () => {
     .toEqual(['—', '1 left', '1 left', '1 more attack', 'used']);
 });
 
-it('an Action lost to an injury is said as that (#533)', () => {
-  expect(actionLeft(view([{ ...YOU, no_action: true, turn_action: { round: 2, attacks: 0, more: false } } as CombatantView], { round: 2 }))).toBe('lost to an injury');
+it('a lost Action is said as that (#533, #612)', () => {
+  expect(actionLeft(view([{ ...YOU, no_action: true, turn_action: { round: 2, attacks: 0, more: false } } as CombatantView], { round: 2 }))).toBe('lost');
 });
 
 describe('the board', () => {

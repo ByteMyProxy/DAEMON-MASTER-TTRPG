@@ -2,6 +2,7 @@
  * #785: how likely the attack or Grab on the board is to succeed. Both sides are put together from what the window has, then the
  * server's own plan (`planAttack`) says what they roll. A number nobody knows is named instead of guessed (#252). Pure.
  */
+import { drugTerms, NO_DRUG_EFFECTS } from '@shared/rules/drugEffects';
 import { isAimed } from '@shared/combat/aimedShot';
 import { withLegsOut } from '@shared/combat/injuryEffects';
 import { attackStatName, skillLookupFromMap } from '@shared/combat/combatants';
@@ -28,7 +29,7 @@ export type Odds =
 
 /** What the window knows of the campaign's character besides their row. */
 export interface OwnFacts {
-  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_ignored' | 'critical_injuries' | 'hurt_hand'> & Partial<Pick<CombatStatus, 'legs_out'>> | null;
+  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_ignored' | 'critical_injuries' | 'hurt_hand'> & Partial<Pick<CombatStatus, 'legs_out' | 'drug_effects'>> | null;
   own: Pick<CampaignCharacter, 'skillChips' | 'skillBonuses' | 'attackBonuses'> | null;
 }
 
@@ -123,7 +124,7 @@ export function grabOdds(attacker: CombatantView, target: CombatantView, req: { 
     return {
       stat, skill, terms: rollTerms('skill_check', {
         combatant: view, wound: you ? facts.status!.wound_state : viewWound(view), afraid, skill: 'Brawling', involves: hurt ? ['hand'] : [],
-        ...(you ? { injuries: facts.status!.critical_injuries, painless: facts.status!.wound_ignored, cyberware: skillBonusTerms(facts.own?.skillBonuses ?? [], 'Brawling'), chip: chipTerm(facts.own?.skillChips ?? [], 'Brawling', skill) } : {}),
+        ...(you ? { injuries: facts.status!.critical_injuries, painless: facts.status!.wound_ignored, cyberware: skillBonusTerms(facts.own?.skillBonuses ?? [], 'Brawling'), drug: drugTerms(facts.status!.drug_effects ?? NO_DRUG_EFFECTS, 'Brawling'), chip: chipTerm(facts.own?.skillChips ?? [], 'Brawling', skill) } : {}),
       }, modifiers),
     };
   };

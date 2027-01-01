@@ -18,6 +18,7 @@ import { isShield, shieldRowHp } from '../data/shields.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { loweredEmp } from '../rules/humanity.js';
 import { effectiveBody, type BodyEffect } from '../rules/derived.js';
+import { shiftStat, type DrugEffects } from '../rules/drugEffects.js';
 import { lowerStat, type TimedPenalty } from './timedPenalties.js';
 import { injuredMove } from './injuryEffects.js';
 import { MORTAL_MOVE_MIN, MORTAL_MOVE_PENALTY } from './rules.js';
@@ -96,15 +97,18 @@ export interface EffectiveStatContext {
   body?: readonly BodyEffect[];
   /** STATs lowered for an hour (#570, an NPC's #580). */
   timed?: readonly TimedPenalty[];
+  /** What street drugs and addictions do to STATs (#612): before everything else. */
+  drugs?: DrugEffects['stats'];
   /** #532: Critical Injuries, for MOVE. */
   injuries?: Parameters<typeof injuredMove>[1];
 }
 
 /**
- * One STAT after the derived input changes: INT/REF/DEX/MOVE first lowered by `timed` (minimum 1); REF/DEX `max(0, base + penalty)`; MOVE `max(0, base + penalty)`, then
+ * One STAT after the derived input changes: INT/REF/DEX/MOVE first moved by `drugs`, then lowered by `timed` (minimum 1); REF/DEX `max(0, base + penalty)`; MOVE `max(0, base + penalty)`, then
  * when Mortally Wounded `max(min(v, 1), v - 6)` and the same for each Critical Injury that lowers it; EMP lowered by Humanity when known; BODY raised by cyberware; every other STAT unchanged.
  */
-export function effectiveStat(name: string, base: number, ctx: EffectiveStatContext): number {
+export function effectiveStat(name: string, own: number, ctx: EffectiveStatContext): number {
+  const base = shiftStat(name, own, ctx.drugs ?? []);
   const penalty = readPenalty(ctx.armorPenalty);
   switch (name) {
     case 'INT':

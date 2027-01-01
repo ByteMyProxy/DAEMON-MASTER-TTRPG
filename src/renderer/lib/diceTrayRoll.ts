@@ -6,6 +6,7 @@
  * (REF/DEX/MOVE) or Humanity (EMP). Otherwise (no campaign, or no STAT key) the body is the old free roll with the
  * typed `stat`: the server refuses a campaign roll without `stat_name`. A role ability uses `roleRollBody` (#652).
  */
+import type { DrugEffects } from '@shared/rules/drugEffects';
 import { CPR_STATS, SKILL_NAME_RE } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
@@ -186,11 +187,12 @@ export function diceTrayFill(
   char: Pick<CyberpunkCharacter, 'stats' | 'humanity'> | null | undefined,
   catalogMap: SkillCatalogMap,
   body: readonly BodyEffect[] = [],
+  drugs: DrugEffects['stats'] = [],
 ): { stat: string; statName: string; skill: string } {
   const skill = String(entry.level);
   if (entry.stat === ROLE_STAT_SENTINEL) return { stat: '0', statName: ROLE_STAT_SENTINEL, skill };
   const statName = linkedStat(entry, catalogMap);
   if (statName === undefined) return { stat: '0', statName: '', skill };
-  const shown = statDisplay(statName, char?.stats?.[statName], { armorPenalty: 0, humanity: char?.humanity, body });
+  const shown = statDisplay(statName, char?.stats?.[statName], { armorPenalty: 0, humanity: char?.humanity, body, drugs });
   return { stat: shown.value !== null ? String(shown.value) : '0', statName, skill };
 }

@@ -27,6 +27,7 @@ import { isSide } from '../../shared/data/cyberwareMounts.js';
 import { SHORTED_ERRORS } from '../../shared/data/cyberwareCondition.js';
 import { AIM_ERRORS, ATTACK_AREAS } from '../../shared/combat/aimedShot.js';
 import { DOSE_ERRORS, readDoseRequest, readDrugEnd } from '../../shared/combat/doses.js';
+import { FLASH_ERRORS, readFlashRequest } from '../../shared/rules/drugEffects.js';
 import { DRUG_ERRORS, readDrugOver, readDrugRequest } from '../../shared/rules/streetDrugs.js';
 import { EXPOSURE_ERRORS } from '../../shared/combat/exposure.js';
 import { FALL_ERRORS, readFallRequest } from '../../shared/combat/falling.js';
@@ -819,6 +820,18 @@ router.post('/street-drug/end', async (req: Request, res: Response, next: NextFu
     const svc = (req as ServiceRequest).services;
     const ended = await svc.combatService.endStreetDrug(campaignId, request);
     res.json({ ended, encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+
+// #612: the GM says that somebody flashes out: an Action is lost. None is taken and no Turn moves.
+router.post('/flash-out', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const campaignId = validateCampaignId(req.body?.campaign_id);
+    const who = readFlashRequest(req.body, isValidUUID);
+    if (!who) throw new ValidationError(FLASH_ERRORS.INVALID);
+    const svc = (req as ServiceRequest).services;
+    const flashed = await svc.combatService.flashOut(campaignId, who);
+    res.json({ flashed, encounter: await svc.combatService.getEncounterView(campaignId) });
   } catch (error) { next(error); }
 });
 

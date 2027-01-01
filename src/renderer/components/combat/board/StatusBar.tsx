@@ -20,7 +20,7 @@ import { UndoTurn } from './UndoTurn';
 export function actionLeft(encounter: EncounterView | null): string {
   if (!encounter || encounter.round === null) return '—';
   const own = encounter.combatants.find((c) => c.kind === 'player');
-  if (own?.no_action) return 'lost to an injury'; // #533
+  if (own?.no_action) return 'lost'; // #533, #612
   const used = actionNow(own?.turn_action ?? null, encounter.round);
   return used === null ? '1 left' : used.more ? '1 more attack' : 'used';
 }

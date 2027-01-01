@@ -65,6 +65,10 @@ import { readEncounterFence } from '@shared/combat/encounterRoll';
 import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { InjuryPicker } from '@/components/dice/InjuryPicker';
+import { DrugNotes } from '@/components/dice/DrugNotes';
+import { linkedStat } from '@/lib/statDisplay';
+import { useDrugEffects } from '@/lib/drugEffects';
+import { NO_DRUG_EFFECTS, type DrugEffects } from '@shared/rules/drugEffects';
 import { SkillBonusPicker } from '@/components/dice/SkillBonusPicker';
 import { involvedAtFirst, involvesToSend } from '@/lib/involves';
 import { openPenalties, type Involves } from '@shared/combat/injuryEffects';
@@ -195,6 +199,8 @@ function MessageBubble({
   onRollRequest,
   luck: pool = null,
   skillBonuses = [],
+  drugs = NO_DRUG_EFFECTS,
+  statOf,
   injuries,
   rollDisabled = false,
   combatOutcomes,
@@ -212,6 +218,9 @@ function MessageBubble({
   luck?: LuckPool | null;
   /** What the character's cyberware adds to Skills (#549). */
   skillBonuses?: readonly SkillBonusView[];
+  /** #612: what street drugs do to the character, and the linked STAT of a Skill. */
+  drugs?: DrugEffects;
+  statOf?: (skill: string) => string | undefined;
   /** #532: the character's Critical Injuries. */
   injuries?: readonly ActiveCriticalInjury[];
   /** #471: a Roll Now is in flight. */
@@ -349,6 +358,7 @@ function MessageBubble({
             {rollRequest.dice && ` [${rollRequest.dice}]`}
           </button>
           <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={rollDisabled} />
+          {rollRequest.dice === '1d10' && !isDeathSave(rollRequest) && <DrugNotes effects={drugs} skill={rollRequest.skill} stat={(rollRequest.skill ? statOf?.(rollRequest.skill) : undefined) ?? rollRequest.stat} />}
           <SkillBonusPicker bonuses={bonuses} claimed={claimed} onChange={setClaimed} disabled={rollDisabled} />
           <InjuryPicker open={open} ticked={involved ?? involvedAtFirst(rollRequest.involves)} onChange={setInvolved} disabled={rollDisabled} />
           </div>
@@ -996,6 +1006,7 @@ export function ChatPanel() {
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const skillCatalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const own = useCampaignCharacter(activeCampaign?.id);
+  const drugs = useDrugEffects(own?.character); // #612
   const luckPool = useLuckPoolOf(own); // #494: known before any click, also with no sheet open
   const [rollNowBusy, setRollNowBusy] = useState(false);
   const [rollNowNote, setRollNowNote] = useState<string | null>(null);
@@ -1270,6 +1281,8 @@ export function ChatPanel() {
                 onRollRequest={(r, luck, cyberware, involves) => { void handleRollNow(r, luck, cyberware, involves); }}
                 injuries={own?.character?.critical_injuries}
                 skillBonuses={own?.skillBonuses}
+                drugs={drugs}
+                statOf={(skill) => linkedStat({ name: skill }, skillCatalogMap)}
                 luck={luckPool}
                 rollDisabled={rollNowBusy}
                 combatOutcomes={combatOutcomes.get(msg.id)}

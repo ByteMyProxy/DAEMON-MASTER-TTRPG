@@ -21,6 +21,8 @@ import { linkedStat, statDisplay, statDisplayText } from '@/lib/statDisplay';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { LuckSpinner } from '@/components/dice/LuckSpinner';
 import { InjuryPicker } from '@/components/dice/InjuryPicker';
+import { DrugNotes } from '@/components/dice/DrugNotes';
+import { useDrugEffects } from '@/lib/drugEffects';
 import { SkillBonusPicker } from '@/components/dice/SkillBonusPicker';
 import { involvedAtFirst, involvesToSend } from '@/lib/involves';
 import { openPenalties, type Involves } from '@shared/combat/injuryEffects';
@@ -96,6 +98,8 @@ function DiceTray() {
     () => [...inventoryBodyEffects(inventoryRows, complianceCyberwareLookup()).working, ...frameEffect(frame)],
     [inventoryRows, catalogVersion, frame], // eslint-disable-line react-hooks/exhaustive-deps
   );
+
+  const drugs = useDrugEffects(own?.character); // #612
 
   const augmentedSkills = useMemo<CharacterSkill[]>(() => {
     // #550: a Skill only on a chip is on no sheet
@@ -266,7 +270,7 @@ function DiceTray() {
                           const entry = augmentedSkills.find((s) => s.name === name);
                           if (entry) {
                             // #471: role entries fill STAT 0; others the linked STAT, EMP lowered by Humanity
-                            const fill = diceTrayFill(entry, activeChar, skillCatalogMap, bodyEffects);
+                            const fill = diceTrayFill(entry, activeChar, skillCatalogMap, bodyEffects, drugs.stats);
                             setSkill(fill.skill);
                             setStat(fill.stat);
                             setStatName(fill.statName);
@@ -286,7 +290,7 @@ function DiceTray() {
                           const linked = isRoleAbility ? undefined : linkedStat(s, skillCatalogMap);
                           const statText = linked === undefined
                             ? '?'
-                            : statDisplayText(statDisplay(linked, activeChar?.stats?.[linked], { armorPenalty: 0, humanity: activeChar?.humanity, body: bodyEffects }));
+                            : statDisplayText(statDisplay(linked, activeChar?.stats?.[linked], { armorPenalty: 0, humanity: activeChar?.humanity, body: bodyEffects, drugs: drugs.stats }));
                           const label = isRoleAbility
                             ? `★ ${s.name} (Rank ${s.level})`
                             : `${s.name} (${linked ?? s.stat}: ${statText} / Lvl ${s.level})`;
@@ -347,6 +351,7 @@ function DiceTray() {
               {/* Modifiers (#468) + DV always shown */}
               <ModifierPicker state={picker} onChange={setPicker} />
               {chip && <div className="text-xs text-text-muted">{modifierNote([chip]).trim()}</div>}
+              {serverStat && <DrugNotes effects={drugs} skill={selectedSkillName} stat={statName} />}
               <SkillBonusPicker bonuses={skillBonuses} claimed={claimed} onChange={setClaimed} disabled={loading} />
               <InjuryPicker open={open} ticked={ticked ?? involvedAtFirst(undefined)} onChange={(t) => setInvolved({ of: selectedSkillName, ticked: t })} disabled={loading} />
               <LuckSpinner pool={luckPool} points={luck} onChange={setLuck} disabled={loading} />

@@ -101,7 +101,7 @@ describe('PLAYER_ROLL parsing (#468)', () => {
   });
 
   it('drops all terms when the sum is outside the applied bounds', () => {
-    const terms = Array.from({ length: 10 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: -10 }));
+    const terms = Array.from({ length: 13 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: -10 }));
     expect(parsePlayerRollFence(playerFence({ ...base, modifiers: terms }))!.modifiers).toBeUndefined();
   });
 

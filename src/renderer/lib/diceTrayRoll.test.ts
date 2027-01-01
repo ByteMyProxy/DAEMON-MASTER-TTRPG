@@ -94,6 +94,7 @@ describe('#471: optional DV, server roll block, free-roll fill', () => {
     expect(diceTrayFill({ name: 'Handgun', level: 4, stat: 'COOL' }, char, map)).toEqual({ stat: '7', statName: 'REF', skill: '4' });
     expect(diceTrayFill({ name: '[EXAMPLE] Lift', level: 1, stat: 'BODY' }, { stats: { BODY: 6 } }, map, [{ kind: 'add', value: 2 }]))
       .toEqual({ stat: '8', statName: 'BODY', skill: '1' }); // #487
+    expect(diceTrayFill({ name: 'Handgun', level: 4, stat: 'REF' }, char, map, [], [{ stat: 'REF', value: 2, drug: '[EXAMPLE] Zip' }]).stat).toBe('9'); // #612
     expect(diceTrayFill({ name: 'Combat Awareness', level: 4, stat: '_role' }, char, map)).toEqual({ stat: '0', statName: '_role', skill: '4' });
     expect(diceTrayFill({ name: '[EXAMPLE] Odd', level: 2, stat: '' }, char, map)).toEqual({ stat: '0', statName: '', skill: '2' });
   });
