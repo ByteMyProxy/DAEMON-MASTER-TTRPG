@@ -140,7 +140,7 @@ export function projectInventoryForGM(
     if (attachments.length > 0) projected.attachments = attachments.map((a) => stripInvisible(a.item_name).slice(0, 100));
     // A popup option is concealed with whatever is on its weapon (Core PDF p.366)
     if (!holder && attachments.some((a) => endsConcealment(attachment({ item_key: a.item_key ?? '' })))) projected.concealable = false;
-    const size = isWeapon && item_key ? magazineSize({ id, item_key }) : null;
+    const size = (isWeapon || on) && item_key ? magazineSize({ id, item_key }) : null;
     if (size !== null) {
       const inside = loadedRows(ammunition, id);
       projected.magazine = inside.length === 0 ? `empty, holds ${size}` : `${inside.reduce((sum, r) => sum + roundsOf(r), 0)} of ${size}, ${ammoName(inside[0])}`;

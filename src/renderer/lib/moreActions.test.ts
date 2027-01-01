@@ -16,6 +16,12 @@ const facts = (more: Partial<MoreFacts> = {}, status: object = {}, fight: object
 const problems = (actor: CombatantView, f: MoreFacts) => Object.fromEntries(moreCards(actor, f).map((c) => [c.key, c.problem]));
 
 describe('moreCards', () => {
+  it('reloads nothing that lies on the ground (#606)', () => {
+    const gun = { inventory_id: 'g', name: 'Gun', rounds: { count: 2, size: 8 }, loads: [{ item_id: 'a', name: 'A', rounds: 10 }] } as unknown as InventoryWeaponStatus;
+    expect(problems(YOU, facts({ weapons: [gun] }))).toHaveProperty('reload');
+    expect(problems(YOU, facts({ weapons: [{ ...gun, dropped: true }] }))).not.toHaveProperty('reload');
+  });
+
   it('leaves out what never matters, and says why the rest is not possible', () => {
     expect(problems(YOU, facts())).toEqual({
       first_aid: 'You are not wounded', grapple: 'Nobody grabbed', get_up: 'Standing', pick_up: 'Nothing on the ground', jam: 'Nothing jammed', fire: 'Not on fire', ambush: undefined,

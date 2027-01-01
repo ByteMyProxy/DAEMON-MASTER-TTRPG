@@ -11,6 +11,7 @@ import { mostWords, rangeNamesOf, wordsOf } from '../combat/rangeTable.js';
 import type { MeleeClass } from '../netrunning/defenseStats.js';
 import type { Weapon } from '../types/gamedata.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
+import { namedWeapon } from './cyberweapon.js';
 import { feedOf, type Feed } from './magazine.js';
 
 export const ATTACHED_KEY = 'attached_to';
@@ -43,6 +44,8 @@ const CLIP_RE = /\bOnly one clip can be attached\b|\bentry on the Clip Chart\b/i
 const COLUMN_RE = /\bequal to its (Extended|Drum) entry on the Clip Chart\b/i;
 const MELEE_RE = /\bcan also be used as an? (Very Heavy|Heavy|Medium|Light) Melee Weapon\b/i;
 
+const UNDER_RE = /\bWhen wielded in two hands, the weapon can also be used as an? ([A-Za-z][A-Za-z -]{0,59}?), with only (\d{1,2}) [A-Za-z]{1,30} in its magazine\b/i;
+
 const textOf = (item: unknown): string => {
   const text = ownValue(asObject(item), 'effect');
   return typeof text === 'string' ? text.slice(0, TEXT_MAX) : '';
@@ -58,6 +61,20 @@ export const clipColumn = (item: unknown): 'Extended' | 'Drum' | undefined => {
 /** A bayonet: the weapon is also a melee weapon of this class. */
 export const attachedMelee = (item: unknown): MeleeClass | undefined =>
   MELEE_RE.exec(textOf(item))?.[1].toLowerCase().replace(' ', '_') as MeleeClass | undefined;
+/** #606 (p.344): a launcher or shotgun under the barrel: the weapon of the catalog it works as, and what its own magazine holds. */
+export function readUnderbarrel(item: unknown): { weapon: string; size: number } | undefined {
+  const [, weapon, count] = UNDER_RE.exec(textOf(item)) ?? [];
+  const size = Number(count);
+  return weapon !== undefined && size >= 1 ? { weapon, size } : undefined;
+}
+/** The catalog row an underbarrel works as and what it is fed with; null when either is not known, and then it fires nothing (#252). */
+export function underbarrelOf(item: unknown, weapons: readonly Weapon[]): { weapon: Weapon; feed: Feed } | null {
+  const says = readUnderbarrel(item);
+  const weapon = says && namedWeapon(weapons, says.weapon);
+  const shoots = weapon?.type === 'ranged' && RANGED_WEAPON_SKILLS.some((s) => s.toLowerCase() === weapon.skill?.toLowerCase()); // a wrong skill is no strike without a round
+  const feed = shoots ? feedOf({ ...weapon, magazine: says!.size }) : null;
+  return weapon && feed ? { weapon, feed } : null;
+}
 export const endsConcealment = (item: unknown): boolean => ownValue(asObject(item), 'prevents_concealment') === true;
 export const slotCost = (item: unknown): number | undefined => {
   const cost = ownValue(asObject(item), 'slot_cost');

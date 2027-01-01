@@ -1,7 +1,7 @@
 // #604 (Core Rulebook PDF p.343-345): which attachment goes on which weapon. Invented weapons and numbers.
 import { describe, expect, it } from 'vitest';
 import {
-  attachedMelee, attachmentsByWeapon, clipColumn, clipSize, feedWith, FIT_ERRORS, fitProblem, fittedOn, isClip, isMadeFor, slotCost, slotsOf, usedSlots, type FitWeapon,
+  attachedMelee, attachmentsByWeapon, clipColumn, clipSize, feedWith, FIT_ERRORS, fitProblem, fittedOn, isClip, isMadeFor, readUnderbarrel, slotCost, slotsOf, underbarrelOf, usedSlots, type FitWeapon,
 } from './attachments.js';
 import { EXOTIC_ATTACHMENT } from '../combat/exoticRules.js';
 
@@ -42,6 +42,29 @@ describe('the text of an attachment', () => {
     const melee = (text: string) => attachedMelee(item('a', { effect: text }));
     expect([melee('this weapon can also be used as a Light Melee Weapon.'), melee('can also be used as a Very Heavy Melee Weapon'), melee('is used as a club')]).toEqual(['light', 'very_heavy', undefined]);
     expect([slotCost(item('a', { slot_cost: 2 })), slotCost(item('a', { slot_cost: 0 })), slotCost(item('a', { slot_cost: '1' })), slotCost(undefined)]).toEqual([2, undefined, undefined, undefined]);
+  });
+});
+
+describe('an underbarrel (#606)', () => {
+  const says = (effect: unknown) => readUnderbarrel(item('a', { effect }));
+  const text = (weapon: string, size: number | string, unit = 'shots') => `[EXAMPLE]. When wielded in two hands, the weapon can also be used as a ${weapon}, with only ${size} ${unit} in its magazine. It is heavy.`;
+  it('is read from its whole sentence; other wording is nothing (#252)', () => {
+    expect(says(text('Shotgun', 4))).toEqual({ weapon: 'Shotgun', size: 4 });
+    expect(says(text('Grenade Launcher', 3, 'grenades').toUpperCase())).toEqual({ weapon: 'GRENADE LAUNCHER', size: 3 });
+    for (const other of [text('Shotgun', 0), text('Shotgun', 100), text('Shotgun', 'two'), text('x'.repeat(61), 4), text('Shotgun', 4).replace('two hands', 'one hand'), text('Shotgun', 4).replace(', with only 4 shots in its magazine', ''), 'can also be used as a Light Melee Weapon.', 7, undefined]) expect(says(other)).toBeUndefined();
+  });
+  it('a long text takes no long time', () => {
+    const start = Date.now();
+    says('When wielded in two hands, the weapon can also be used as a '.repeat(5000));
+    says(`When wielded in two hands, the weapon can also be used as a ${'a '.repeat(100_000)}`);
+    expect(Date.now() - start).toBeLessThan(200);
+  });
+  it('works as the catalog\'s weapon of that name, with its own magazine; an exotic, an example or one nobody feeds is none', () => {
+    const named = (more: object) => underbarrelOf(item('a', { effect: text('Shotgun', 4) }), [gun('Shotgun', { ammo_type: 'slug', alt_fire: { shotgun_shell: true }, ...more }) as never]);
+    expect(named({})!.feed).toEqual({ type: 'slug', also: 'shell', size: 4 });
+    expect(named({ magazine: undefined })!.feed.size).toBe(4);
+    for (const more of [{ type: 'exotic', exotic_rules: {} }, { type: 'melee' }, { skill: 'Melee Weapon' }, { source: 'template' }, { ammo_type: undefined }, { name: 'Other' }]) expect(named(more)).toBeNull();
+    expect(underbarrelOf(undefined, [])).toBeNull();
   });
 });
 
