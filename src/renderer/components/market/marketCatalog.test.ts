@@ -43,6 +43,21 @@ describe('market catalog from the shared snapshot (#254)', () => {
   });
 });
 
+describe('the weapons ammunition is bought for (#606)', () => {
+  it('has an owned underbarrel next to its gun, fed as the weapon it works as', async () => {
+    await load({
+      weapons: [{ ...W, ammo_type: 'heavy_pistol' }, { ...W, name: 'Thumper', skill: 'Heavy Weapons', ammo_type: 'grenade' }],
+      'weapon-attachments': [{ name: 'Under', effect: 'When wielded in two hands, the weapon can also be used as a Thumper, with only 2 shots in its magazine.', cost: 5 }, { name: 'Glass', effect: '[EXAMPLE]', cost: 5 }]
+        .map((a) => ({ ...a, slot_cost: 1, eligible_weapons: [], availability: 'cheap', prevents_concealment: false })),
+    });
+    const { ammoWeapons, fitsWeapon } = await import('./marketCatalog');
+    const own = (item_category: string, item_name: string) => ({ item_key: `${item_category}:${item_name.toLowerCase()}`, item_name, item_category });
+    const found = ammoWeapons([own('weapons', 'Test Pistol'), own('weapon-attachments', 'Under'), own('weapon-attachments', 'Glass')], () => undefined as never);
+    expect(found.map((w) => [w.name, w.feed.type])).toEqual([['Test Pistol', 'heavy_pistol'], ['Under', 'grenade']]);
+    expect([fitsWeapon({ name: 'Boom', ammoType: 'grenade' }, found[1].feed), fitsWeapon({ name: 'Boom', ammoType: 'rifle' }, found[1].feed)]).toEqual([true, false]);
+  });
+});
+
 // #474 Phase 3: ammunition is one entry per purchasable type; attachments carry their slot cost.
 describe('ammunition and weapon attachments (#474)', () => {
   async function entriesFor() {

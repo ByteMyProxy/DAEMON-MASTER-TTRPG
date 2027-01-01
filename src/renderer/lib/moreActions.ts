@@ -51,9 +51,9 @@ export const jammedWeapons = (actor: CombatantView, weapons: readonly InventoryW
   ? weapons.filter((w) => w.jammed).map((w) => ({ key: w.inventory_id, name: w.name }))
   : NPC_WEAPONS.filter((k) => actor.weapons?.[k].jammed && !actor.weapons[k].dropped).map((k) => ({ key: k, name: npcWeaponName(k) })));
 
-/** The weapons that take a Reload: with a magazine, or a built-in gun that is empty. */
+/** The weapons that take a Reload: with a magazine, or a built-in gun that is empty; none that lies on the ground. */
 export const reloadable = (weapons: readonly InventoryWeaponStatus[]): InventoryWeaponStatus[] =>
-  weapons.filter((w) => (w.rounds ? w.rounds.size !== null : w.empty === true));
+  weapons.filter((w) => !w.dropped && (w.rounds ? w.rounds.size !== null : w.empty === true));
 /** #600: the Light Melee Weapons in hand that a vial can go on. */
 export const coatable = (weapons: readonly InventoryWeaponStatus[]): InventoryWeaponStatus[] => weapons.filter((w) => w.coatable && !w.dropped);
 /** #600: whom somebody else can wake. */

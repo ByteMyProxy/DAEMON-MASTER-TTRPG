@@ -20,7 +20,7 @@ import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 import { isDropped } from '@shared/combat/aimedShot';
 import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { batteryOf, batteryStatus, packBattery, shotsLeft } from '@shared/data/battery';
-import { attachedMelee, endsConcealment, feedWith, fittedOn } from '@shared/data/attachments';
+import { attachedMelee, endsConcealment, feedWith, fittedOn, underbarrelOf } from '@shared/data/attachments';
 import { AttachmentLine } from './AttachmentLine';
 import { attachmentEntry, useFitted } from '@/lib/attachments';
 import { ammoChoices, ammoName, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
@@ -317,15 +317,16 @@ function useHolderName(item: InventoryItem): string | null {
     || (item.item_category === 'ammunition' && i.id === inWeapon(item.item_data)))?.item_name ?? null);
 }
 
-/** #522: a weapon's magazine as the server reads it; null for a row without one. */
+/** #522: a weapon's magazine as the server reads it, or that of a fitted underbarrel (#606); null for a row without one. */
 function useMagazine(item: InventoryItem, entry: unknown) {
   const rows = useInventoryStore((s) => s.items);
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   return useMemo(() => {
-    if (effectiveCategory(item) !== 'weapon') return null;
-    const battery = batteryOf(entry);
+    const on = fittedOn(item, rows);
+    if (effectiveCategory(item) !== 'weapon' && !on) return null;
+    const battery = on ? undefined : batteryOf(entry);
     if (battery) return { ...batteryStatus(item.item_data, (entry as Weapon).name, battery, rows), loaded: undefined }; // #603
-    const feed = feedWith(entry as Weapon | undefined, rows.filter((r) => fittedOn(r, [item])).map(attachmentEntry));
+    const feed = on ? underbarrelOf(attachmentEntry(item), getWeapons())?.feed : feedWith(entry as Weapon | undefined, rows.filter((r) => fittedOn(r, [item])).map(attachmentEntry));
     const inside = loadedRows(rows, item.id);
     if (!feed?.size && inside.length === 0) return null;
     const ammunition = getAmmunition();
@@ -382,6 +383,7 @@ function InventoryRow({ campaignId, item, onEquip, onSell, expanded, onToggle, o
   const holder = useHolderName(item);
   const gmControlled = useGmControlledSheet(); // #557
   const onTheGround = !isEquipped && isDropped(parsed); // #521
+  const gunOnTheGround = useInventoryStore((s) => { const on = fittedOn(item, s.items); return on !== null && on.equipped !== 1 && isDropped(safeParseItemData(on.item_data)); }); // #606
   const fired = isFired(item.item_data); // #522
   const entry = useCatalogEntry(effectiveCategory(item), item);
   const magazine = useMagazine(item, entry);
@@ -514,7 +516,7 @@ function InventoryRow({ campaignId, item, onEquip, onSell, expanded, onToggle, o
           : <ChevronRight className="w-3 h-3 text-[#3a5a6a] shrink-0" />
         }
       </div>
-      {expanded && magazine && !onTheGround && (
+      {expanded && magazine && !onTheGround && !gunOnTheGround && (
         <div className="mt-0.5 mx-1 px-3 py-1.5">
           <MagazineLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} reload={reload} {...magazine} />
         </div>

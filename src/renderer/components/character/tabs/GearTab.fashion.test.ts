@@ -216,3 +216,43 @@ it('an attachment is fitted in the details of a weapon, which says what it chang
   expect(changeAttachment).toHaveBeenLastCalledWith('c', 'g', 'detach', '1');
   expect(container.querySelector('[role=alert]')!.textContent).toBe('Not now');
 });
+
+it('an underbarrel has its magazine on its own row, unless its gun is on the ground (#606)', async () => {
+  const effect = 'When wielded in two hands, the weapon can also be used as a Thumper, with only 2 shots in its magazine.';
+  setCatalogSnapshot({
+    weapons: [
+      { name: 'Popper', type: 'ranged', damage: '2d6', rof: 2, magazine: 6, cost: 10, skill: 'Shoulder Arms', concealable: true, availability: 'cheap', ammo_type: 'rifle', description: '[EXAMPLE]' },
+      { name: 'Thumper', type: 'ranged', damage: '4d6', rof: 1, magazine: 9, cost: 10, skill: 'Heavy Weapons', concealable: false, availability: 'cheap', ammo_type: 'grenade', description: '[EXAMPLE]' },
+    ],
+    ammunition: [{ name: 'Boom', cost: 10, cost_unit: 'per_unit', availability: 'cheap', compatible_ammo_types: ['grenade'], effect: '[EXAMPLE]' }],
+    'weapon-attachments': [{ name: 'Under', cost: 10, availability: 'cheap', slot_cost: 2, eligible_weapons: [], prevents_concealment: true, effect }],
+  } as never);
+  const reloadWeapon = vi.fn(async () => ({ loaded: true }));
+  const row = { character_id: 'c', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, purchase_price: 1, quantity: 1 };
+  const of = (id: string, category: string, name: string, data: object = {}, more: object = {}) => ({ ...row, id, item_key: `${category}:${name.toLowerCase()}`, item_name: name, item_category: category, item_data: JSON.stringify(data), ...more });
+  const show = async (gunData: object, under: object, equipped = 1) => {
+    act(() => { root.unmount(); });
+    root = createRoot(container);
+    useInventoryStore.setState({
+      items: [of('g', 'weapons', 'Popper', gunData, { equipped }), of('u', 'weapon-attachments', 'Under', { attached_to: 'g' }, under), of('in', 'ammunition', 'Boom', { ammo_type: 'grenade', rounds_per_unit: 1, in_weapon: 'u' }), of('b', 'ammunition', 'Boom', { ammo_type: 'grenade', rounds_per_unit: 1 }, { quantity: 4 })],
+      fetchInventory: async () => {}, reloadWeapon,
+    } as never);
+    useCombatStore.setState({ status: null, statusFor: null } as never);
+    const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+    await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+    await act(async () => { [...container.querySelectorAll('span')].find((e) => e.textContent === ((under as { item_name?: string }).item_name ?? 'Under'))!.click(); });
+  };
+  const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === label);
+  await show({}, {});
+  expect(container.textContent).toContain('1/2 Boom');
+  expect(container.textContent).toContain('In Under');
+  await act(async () => { button('Reload')!.click(); });
+  expect(reloadWeapon).toHaveBeenLastCalledWith('c', 'u', 'b');
+  await show({ dropped: true }, {}, 0);
+  expect([button('Reload'), button('Unload')]).toEqual([undefined, undefined]);
+  // The catalog no longer knows it: what is in it can still come out
+  await show({}, { item_key: 'weapon-attachments:gone', item_name: 'Gone' });
+  expect(button('Reload')).toBeUndefined();
+  await act(async () => { button('Unload')!.click(); });
+  expect(reloadWeapon).toHaveBeenLastCalledWith('c', 'u', null);
+});

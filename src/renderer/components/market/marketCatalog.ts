@@ -4,6 +4,7 @@ import {
 } from '@shared/data/GameDataLoader';
 import { ammoFamily, ammoRoundsPerPurchase, ammoUnitText, isAmmoType, purchasableAmmoTypes } from '@shared/data/ammoUnit';
 import { firesRound, loadsOf, namedWeapon } from '@shared/data/cyberweapon';
+import { underbarrelOf } from '@shared/data/attachments';
 import { feedOf, type Feed } from '@shared/data/magazine';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
@@ -157,7 +158,7 @@ export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
 /** #597: an owned weapon whose ammunition the Market can pick out. */
 export interface AmmoWeapon { name: string; feed: Omit<Feed, 'size'> }
 
-/** #597: the owned weapons that are known to be fed, implants with a built-in gun (#553) too, one per catalog row, by name. */
+/** #597: the owned weapons that are known to be fed, implants with a built-in gun (#553) and underbarrels (#606) too, one per catalog row, by name. */
 export function ammoWeapons(items: readonly { item_key: string; item_name: string; item_category: string }[], lookup: CyberwareLookup): AmmoWeapon[] {
   const byName = new Map<string, AmmoWeapon>();
   const weapons = getWeapons();
@@ -167,6 +168,10 @@ export function ammoWeapons(items: readonly { item_key: string; item_name: strin
       const holds = lookup(item.item_name)?.holds;
       const feed = holds?.what === 'round' ? loadsOf(namedWeapon(weapons, holds.weapon)) : null;
       if (feed) byName.set(canonicalCyberwareName(item.item_name), { name: item.item_name, feed });
+    }
+    if (item.item_category === 'weapon-attachments') { // #606: a launcher or shotgun under the barrel
+      const under = underbarrelOf(getWeaponAttachments().find((a) => canonicalCyberwareName(a.name) === canonicalCyberwareName(item.item_name)), weapons);
+      if (under) byName.set(canonicalCyberwareName(item.item_name), { name: item.item_name, feed: under.feed });
     }
     if (item.item_category !== 'weapons') continue;
     const name = canonicalCyberwareName(item.item_name);
