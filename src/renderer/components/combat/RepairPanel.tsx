@@ -21,7 +21,7 @@ interface RepairPanelProps {
   setLastResult: (result: RepairResult, logEntry: string, campaignId: string) => void;
 }
 
-/** Repairing armor, shields and cyberware (#495): the check, the hours of work left and the time that passes. */
+/** Repairing armor, shields, cyberware (#495) and vehicles (#588): the check, the hours of work left and the time that passes. */
 export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelProps) {
   const [picked, setPicked] = useState<string | null>(null);
   const [who, setWho] = useState<Treater>({ ...NO_TREATER, id: SELF });
@@ -38,7 +38,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
   const repairs = status?.repairs ?? [];
   const item: RepairView | undefined = repairs.find((r) => r.inventory_id === picked) ?? repairs[0];
   useEffect(() => setWho((w) => ({ ...w, level: '' })), [item?.skill]); // a typed level is of that skill
-  const problem = item ? treaterProblem(who, helper, item.skill) : null;
+  const problem = item?.skill ? treaterProblem(who, helper, item.skill) : null;
   const open = repairs.filter((r) => r.job);
 
   /** Runs one request, then reads the status again, and the sheet's rows when they are this character's. */
@@ -63,7 +63,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
     void run(async () => {
       try {
         const result = await apiClient.post<RepairResult>('/api/game/repair', withLuck({
-          campaign_id: campaignId, inventory_id: target.inventory_id, skill: target.skill, ...treaterBody(who, helper, target.skill),
+          campaign_id: campaignId, inventory_id: target.inventory_id, ...(target.skill ? { skill: target.skill, ...treaterBody(who, helper, target.skill) } : {}),
           ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
         }, spend));
         const text = repairStartText(result);
@@ -112,7 +112,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
         <p className="text-xs text-muted-foreground">A rest also counts as a day of work. Passing time alone does not heal.</p>
       )}
 
-      {!item && <p className="text-sm text-muted-foreground">No damaged armor, shield or cyberware.</p>}
+      {!item && <p className="text-sm text-muted-foreground">No damaged armor, shield, cyberware or vehicle.</p>}
       {item && (
         <>
           <Select value={item.inventory_id} onValueChange={setPicked}>
@@ -122,7 +122,7 @@ export function RepairPanel({ campaignId, status, setLastResult }: RepairPanelPr
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground">{item.problem ?? repairRuleText(item)}</p>
-          {!item.job && !item.problem && (
+          {!item.job && !item.problem && item.skill && (
             <>
               <TreaterPicker npcs={helpers} value={who} onChange={setWho} skill={item.skill} self />
               {!byOther && <LuckSpinner pool={pool} points={points} onChange={setPoints} disabled={busy} />}

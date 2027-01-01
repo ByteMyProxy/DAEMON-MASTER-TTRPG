@@ -4,7 +4,7 @@ import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, WHOLE_TABLE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
-import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, NpcStatBlockRow, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
+import type { CatalogCategory, EconomyRow, EncounterRow, HazardRow, NpcStatBlockRow, CriticalInjuryRecord, NetrunnerProgram, ItemRepairRow, VehicleRepairRow, MedicalServiceRow, NetArchitectureRow, RangeTableRow, SpecialMoveRow, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
 import { batteryPackRows } from '../../shared/data/battery.js';
 import { requireSockets, splitChipTiers } from '../../shared/data/chipRows.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
@@ -720,7 +720,12 @@ export class GameDataService {
 
   /** #495: DV and time of an Item Repair per Price Category; hand-made template rows never count. */
   getItemRepair(): ItemRepairRow[] {
-    return (this.getAll()['item-repair'] as ItemRepairRow[]).filter(r => r.source !== 'template');
+    return (this.getAll()['item-repair'] as (ItemRepairRow | VehicleRepairRow)[]).filter((r): r is ItemRepairRow => r.source !== 'template' && 'category' in r);
+  }
+
+  /** #588: DV and time of repairing a vehicle by how badly it is damaged. */
+  getVehicleRepair(): VehicleRepairRow[] {
+    return (this.getAll()['item-repair'] as (ItemRepairRow | VehicleRepairRow)[]).filter((r): r is VehicleRepairRow => r.source !== 'template' && 'damage' in r);
   }
 
   /** #556: therapy, install surgery, bodysculpting and mental trauma (Core PDF p.227-232). */

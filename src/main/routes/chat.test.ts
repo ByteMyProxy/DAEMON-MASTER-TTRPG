@@ -331,7 +331,8 @@ describe('Chat API - worldState character injection', () => {
       'INSERT INTO characters (id, name, role, data, campaign_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).run(charId, 'Test', 'Solo', '{}', campaignId, now, now);
     vi.spyOn(inventoryService, 'getInventory').mockReturnValue(
-      [{ id: 'item-1', item_name: 'Breacher', item_key: 'cyberware:Breacher', item_category: 'cyberware', item_data: '{}', quantity: 1, purchase_price: 500, character_id: charId, acquired_at: '2026-01-01T00:00:00Z', equipped: 0 }]
+      [{ id: 'item-1', item_name: 'Breacher', item_key: 'cyberware:Breacher', item_category: 'cyberware', item_data: '{}', quantity: 1, purchase_price: 500, character_id: charId, acquired_at: '2026-01-01T00:00:00Z', equipped: 0 },
+       { id: 'item-2', item_name: '[EXAMPLE] Bike', item_key: 'vehicles:[example] bike', item_category: 'vehicles', item_data: '{"sdp":12,"current_sdp":5}', quantity: 1, purchase_price: 500, character_id: charId, acquired_at: '2026-01-01T00:00:00Z', equipped: 0 }]
     );
 
     let capturedSystem = '';
@@ -346,7 +347,8 @@ describe('Chat API - worldState character injection', () => {
       .send({ session_id: sessionId, content: 'hello' });
 
     const parsed = JSON.parse(capturedSystem) as { inventory: Array<{ item_name: string }> };
-    expect(parsed.inventory).toHaveLength(1);
+    expect(parsed.inventory).toHaveLength(2);
+    expect(parsed.inventory[1]).toMatchObject({ item_name: '[EXAMPLE] Bike', sdp: '5/12' }); // #588
     expect(parsed.inventory[0].item_name).toBe('Breacher');
   });
 });

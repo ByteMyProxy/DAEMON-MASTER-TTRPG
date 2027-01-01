@@ -13,6 +13,7 @@ import { fittedOn } from '../data/attachments.js';
 import { isLoose, type AmmoRow } from '../data/magazine.js';
 import { chipSkillOf } from '../data/skillChip.js';
 import { boughtQuality, qualityName } from '../data/weaponQuality.js';
+import { storedSdp } from '../data/vehicleState.js';
 import { craftPrice, roomsName, roomsOf } from '../data/vehicles.js';
 import { readCyberwareCondition } from '../data/cyberwareCondition.js';
 import { shieldRowHp } from '../data/shields.js';
@@ -67,6 +68,8 @@ export function saleName(row: Pick<SaleRow, 'item_name' | 'item_data' | 'quantit
   const data = parseJsonObject(row.item_data);
   const what = ammoHoldingText(data, row.quantity) ?? chipSkillOf(data);
   const name = roomsName(qualityName(row.item_name, boughtQuality(data)), roomsOf(data)); // #607, #587
+  const sdp = storedSdp(data); // #588: what a damaged vehicle has left
+  if (sdp !== null) return `${name} (${sdp} SDP left)`;
   return what ? `${name} (${what})` : row.quantity > 1 ? `${row.quantity}× ${name}` : name;
 }
 /** Ammunition is counted in lots: the rounds of one, null for anything that is counted by the piece. */
@@ -75,9 +78,10 @@ export function lotSize(row: Pick<SaleRow, 'item_category' | 'item_data'>): numb
   return isLotRounds(rounds) && rounds > 1 ? rounds : null;
 }
 
-/** Destroyed cyberware (PDF p.227) and a shield without HP (PDF p.184) do not work any more. */
+/** Destroyed cyberware (PDF p.227) and a shield without HP (PDF p.184) or a vehicle without SDP (PDF p.192) do not work any more. */
 export function isBroken(row: Pick<SaleRow, 'item_category' | 'item_data'>): boolean {
   if (row.item_category === 'cyberware') return readCyberwareCondition(row.item_data).destroyed;
+  if (row.item_category === 'vehicles') return storedSdp(row.item_data) === 0; // #588
   return isDeviceBroken(row.item_data) || (shieldRowHp(row)?.destroyed ?? false);
 }
 

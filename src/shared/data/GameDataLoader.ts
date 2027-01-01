@@ -214,7 +214,7 @@ export function getEncounters(): EncounterRow[] {
 
 /** #495: DV and time of an Item Repair per Price Category, from the player's Core Rulebook; [] until it is imported. */
 export function getItemRepair(): ItemRepairRow[] {
-  return read('item-repair').filter(r => r.source !== 'template');
+  return read('item-repair').filter((r): r is ItemRepairRow => r.source !== 'template' && 'category' in r);
 }
 
 export function getWeaponAttachments(): WeaponAttachment[] {

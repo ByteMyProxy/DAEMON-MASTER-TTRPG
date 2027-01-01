@@ -13,18 +13,22 @@ import { validCost } from './catalogGuards.js';
 import { MEDICAL_GRADE_COST, isMedicalGradeRow } from './cyberwareCondition.js';
 import { priceCategoryForCost } from './priceCategory.js';
 
-export type RepairKind = 'armor' | 'shield' | 'cyberware';
+export type RepairKind = 'armor' | 'shield' | 'cyberware' | 'vehicle';
 
-export const REPAIR_SKILLS = ['Basic Tech', 'Cybertech'] as const;
+/** #588: a vehicle is repaired with the skill for where it moves. */
+export const VEHICLE_SKILLS = ['Land Vehicle Tech', 'Sea Vehicle Tech', 'Air Vehicle Tech'] as const;
+export type VehicleSkill = (typeof VEHICLE_SKILLS)[number];
+export const REPAIR_SKILLS = ['Basic Tech', 'Cybertech', ...VEHICLE_SKILLS] as const;
 export type RepairSkill = (typeof REPAIR_SKILLS)[number];
 
-/** Which TECH skill repairs what (FAQ: Basic Tech for armor). */
-export const REPAIR_SKILL: Readonly<Record<RepairKind, RepairSkill>> = Object.freeze({
+/** Which TECH skill repairs what (FAQ: Basic Tech for armor); a vehicle's is `vehicleTech`. */
+export const REPAIR_SKILL: Readonly<Record<Exclude<RepairKind, 'vehicle'>, RepairSkill>> = Object.freeze({
   armor: 'Basic Tech', shield: 'Basic Tech', cyberware: 'Cybertech',
 });
 
 export interface RepairRule {
-  category: ItemRepairRow['category'];
+  /** Absent for a vehicle, whose damage sets the DV (#588). */
+  category?: ItemRepairRow['category'];
   dv: number;
   hours: number;
   /** The book the table came from (a sourcebook slug). */
@@ -49,8 +53,9 @@ export interface RepairView {
   inventory_id: string;
   name: string;
   kind: RepairKind;
-  skill: RepairSkill;
-  /** `SP 3/11`, `HP 0/10`, `destroyed`, or `intact`. */
+  /** null: nobody knows which (a vehicle, #588); then `problem` says so. */
+  skill: RepairSkill | null;
+  /** `SP 3/11`, `HP 0/10`, `SDP 20/35, Minor Damage`, `destroyed`, or `intact`. */
   state: string;
   rule: RepairRule | null;
   /** Why no repair can start (a `REPAIR_ERRORS` text). */

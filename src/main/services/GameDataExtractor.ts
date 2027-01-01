@@ -18,7 +18,7 @@ import type {
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
-import { CORE_SLUG, ENCOUNTER_TABLES, WHOLE_TABLE_CATEGORIES, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, MEDICAL_SERVICE_KINDS, SCULPT_TYPES, THERAPY_KINDS, RANGE_MODES, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, PRICE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, ENCOUNTER_TABLES, WHOLE_TABLE_CATEGORIES, NPC_BLOCK_STATS, NPC_TIERS, HAZARD_INTENSITIES, HAZARD_KINDS, RADIATION_ZONES, DANGER_TIERS, SERVICE_UNITS, INSTALL_VENUES, ECONOMY_KINDS, MEDICAL_SERVICE_KINDS, SCULPT_TYPES, THERAPY_KINDS, RANGE_MODES, LIFEPATH_GENERIC_TABLES, NET_ARCHITECTURE_KINDS, NET_BODY_ROLL, NET_LOBBY_ROLLS, PRECEDENCE_CATEGORIES, PRICE_CATEGORIES, VEHICLE_DAMAGE, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry, NpcStatBlockRow, EncounterRow } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import { NET_RATINGS } from '../../shared/types/netrun.js';
@@ -90,7 +90,7 @@ import {
 } from './extractorRules.js';
 import { parseRoleTemplates } from './roleTemplates.js';
 import { parseNetArchitectureTables } from './netTables.js';
-import { parseItemRepair } from './repairTable.js';
+import { parseItemRepair, parseVehicleRepair } from './repairTable.js';
 import { CORE_MEDICAL_ROW_COUNT, parseMedicalTables } from './medicalTables.js';
 import { CORE_RANGE_ROW_COUNT, parseRangeTables } from './rangeTables.js';
 import { CORE_SPECIAL_MOVE_COUNT, parseSpecialMoves } from './martialArts.js';
@@ -616,7 +616,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 38;  // 38: #587 the smallest number of rooms of a craft; 37: #608 what gear adds to Skills; 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
+export const UPGRADE_VERSION = 39;  // 39: #588 what repairing a vehicle takes; 38: #587 the smallest number of rooms of a craft; 37: #608 what gear adds to Skills; 36: #607 prices of weapon quality; 35: #604 the Clip Chart; 34: #598 the rules of exotic weapons; 33: #597 bullets by calibre; 32: #637 encounter tables; 31: #634 stat blocks; 30: #542 Trauma Team rows; 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits; 12: #573 NET Architecture tables; 13: #582 Defenses; 14: #585 NET Architecture prices; 15: #495 Item Repair; 16: #499 skill descriptions; 17: #547 the second Skill Chip price; 18: #549 the full cyberware texts; 19: #556 medical procedures; 20: #519 range table; 21: #527 Special Moves; 22: #773 what an exotic weapon's damage does; 23: #616 Lifestyles and housing; 24: #617 an Exec's corporate homes; 25: #619 what a Fixer can source; 26: #620 the Night Market generator; 27: #622 job pay and hustle tables; 29: #537 hazards
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1545,10 +1545,12 @@ const ROLE_TEMPLATE_SCHEMA = {
 // #495: Item Repair (Core Rulebook PDF p.141). Same bounds as CATALOG_VALIDATORS['item-repair'].
 const ITEM_REPAIR_SCHEMA = {
   type: 'object',
-  required: ['name', 'category', 'dv', 'hours'],
+  required: ['name', 'dv', 'hours'],
+  oneOf: [{ required: ['category'] }, { required: ['damage'], not: { required: ['per_eb'] } }], // #588: an item or a vehicle
   properties: {
     name: { type: 'string', minLength: 1, maxLength: 200 },
     category: { type: 'string', enum: [...PRICE_CATEGORIES] },
+    damage: { type: 'string', enum: [...VEHICLE_DAMAGE] },
     dv: { type: 'integer', minimum: 1, maximum: ITEM_REPAIR_LIMITS.dvMax },
     hours: { type: 'integer', minimum: 1, maximum: ITEM_REPAIR_LIMITS.hoursMax },
     per_eb: { type: 'integer', minimum: 1, maximum: ITEM_REPAIR_LIMITS.perEbMax },
@@ -4160,7 +4162,7 @@ export class GameDataExtractor {
       : category === 'situational-modifiers' ? (situationalTable?.rows ?? [])
       : category === 'role-templates' ? (evidence ? parseRoleTemplates(markdown) : [])
       : category === 'net-architecture' ? (evidence ? parseNetArchitectureTables(markdown) : [])
-      : category === 'item-repair' ? (evidence ? parseItemRepair(markdown) : [])
+      : category === 'item-repair' ? (evidence ? [...parseItemRepair(markdown), ...parseVehicleRepair(markdown)] : [])
       : category === 'medical-services' ? (evidence ? parseMedicalTables(markdown) : [])
       : category === 'range-table' ? (evidence ? parseRangeTables(markdown) : [])
       : category === 'special-moves' ? (evidence ? parseSpecialMoves(markdown) : [])
@@ -4431,8 +4433,8 @@ export class GameDataExtractor {
       incomplete_reason = incompleteReason(valid.length, CORE_NET_ROW_COUNT, INCOMPLETE_NET_TABLES);
       status = 'suspicious';
       suspicious_reason = SUSPICIOUS_REASON_NET_TABLES;
-    } else if (category === 'item-repair' && sourceName === CORE_SLUG && valid.length < PRICE_CATEGORIES.length) {
-      incomplete_reason = incompleteReason(valid.length, PRICE_CATEGORIES.length, INCOMPLETE_ITEM_REPAIR);
+    } else if (category === 'item-repair' && sourceName === CORE_SLUG && valid.length < PRICE_CATEGORIES.length + VEHICLE_DAMAGE.length) {
+      incomplete_reason = incompleteReason(valid.length, PRICE_CATEGORIES.length + VEHICLE_DAMAGE.length, INCOMPLETE_ITEM_REPAIR);
       status = 'suspicious';
       suspicious_reason = SUSPICIOUS_REASON_ITEM_REPAIR;
     } else if (category === 'medical-services' && sourceName === CORE_SLUG && valid.length < CORE_MEDICAL_ROW_COUNT) {
