@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { CyberpunkCharacter, CharacterWeapon } from '@shared/types/character';
-import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
+import { useInventoryStore, type EquipSlot, type InventoryItem } from '@/state/inventoryStore';
 import { getWeaponByName, getCyberwareByName, getAmmunition, getWeapons, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
 import type { Weapon, Armor, Cyberware, NetrunnerProgram } from '@shared/types/gamedata';
 import { useCombatStore } from '@/state/combatStore';
@@ -22,6 +22,10 @@ import { GM_GRANTED_KEY } from '@shared/data/gmGrant';
 import { batteryOf, batteryStatus, packBattery, shotsLeft } from '@shared/data/battery';
 import { attachedMelee, endsConcealment, feedWith, fittedOn, underbarrelOf } from '@shared/data/attachments';
 import { AttachmentLine } from './AttachmentLine';
+import { WornHostLine } from './WornHostLine';
+import { wornHost } from '@/lib/wornHosts';
+import { characterChanged } from '@/lib/campaignCharacter';
+import { gloveSide } from '@shared/data/wornHosts';
 import { attachmentEntry, useFitted } from '@/lib/attachments';
 import { ammoChoices, ammoName, inWeapon, isFired, loadedRows, roundsOf } from '@shared/data/magazine';
 import { looseVials } from '@/lib/vials';
@@ -305,7 +309,8 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
 interface InventoryRowProps {
   campaignId?: string;
   item: InventoryItem;
-  onEquip: (id: string, equipped: boolean, slot?: 'head' | 'body' | 'set') => void;
+  onEquip: (id: string, equipped: boolean, slot?: EquipSlot) => void;
+  stats: CyberpunkCharacter['stats'] | undefined;
   onSell: (item: InventoryItem) => void;
   expanded: boolean;
   onToggle: () => void;
@@ -364,7 +369,7 @@ function useCoat(item: InventoryItem, entry: unknown) {
   }, [item, entry, rows]);
 }
 
-function InventoryRow({ campaignId, item, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
+function InventoryRow({ campaignId, item, stats, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
   const isEquipped = item.equipped === 1;
   const parsed = safeParseItemData(item.item_data);
   const isAmmo = isAmmoItem(parsed);
@@ -387,6 +392,8 @@ function InventoryRow({ campaignId, item, onEquip, onSell, expanded, onToggle, o
   const gunOnTheGround = useInventoryStore((s) => { const on = fittedOn(item, s.items); return on !== null && on.equipped !== 1 && isDropped(safeParseItemData(on.item_data)); }); // #606
   const fired = isFired(item.item_data); // #522
   const entry = useCatalogEntry(effectiveCategory(item), item);
+  const host = useMemo(() => wornHost(item), [item, entry]); // eslint-disable-line react-hooks/exhaustive-deps -- #609; `entry` changes with the catalog
+  const glove = gloveSide(item);
   const magazine = useMagazine(item, entry);
   const packCharge = usePackCharge(item);
   const coat = useCoat(item, entry);
@@ -411,6 +418,7 @@ function InventoryRow({ campaignId, item, onEquip, onSell, expanded, onToggle, o
           {fired && <span className="ml-1.5 text-[10px] text-warning font-mono">(shot: found again after the fight)</span>}
           {readShorted(parsed) && <span className="ml-1.5 text-[10px] text-warning font-mono">(shorted out)</span>}
           {onTheGround && <span className="ml-1.5 text-[10px] text-warning font-mono">(on the ground)</span>}
+          {glove && <span className="ml-1.5 text-[10px] text-neon-cyan font-mono">(on the {glove} arm)</span>}
         </span>
         <StatChips item={item} />
         {packCharge && <span className="text-[10px] shrink-0 font-mono text-text-muted">{packCharge}</span>}
@@ -460,6 +468,18 @@ function InventoryRow({ campaignId, item, onEquip, onSell, expanded, onToggle, o
               >
                 {isEquipped ? 'Drop' : 'Equip'}
               </Button>
+            ) : host?.kind === 'arm' && glove === null ? (
+              // #609: a glove goes on one arm, an Action in combat (Core PDF p.348)
+              <div className="flex gap-0.5">
+                {(['left', 'right'] as const).map((side) => (
+                  <Button
+                    key={side} variant="ghost" size="sm" className="h-7 px-1.5 text-[10px] font-semibold text-text-muted hover:text-warning transition-colors"
+                    title={`Put it on the ${side} arm: an Action in combat; the options in that arm do not work under it`} disabled={gmControlled} onClick={() => onEquip(item.id, true, side)}
+                  >
+                    {side === 'left' ? 'Left' : 'Right'}
+                  </Button>
+                ))}
+              </div>
             ) : isEitherSlotArmor && !isEquipped ? (
               // Either-slot armor: show HEAD / BODY slot picker instead of generic equip
               <div className="flex gap-0.5">
@@ -522,7 +542,8 @@ function InventoryRow({ campaignId, item, onEquip, onSell, expanded, onToggle, o
           <MagazineLine characterId={item.character_id} weaponId={item.id} disabled={gmControlled} reload={reload} {...magazine} />
         </div>
       )}
-      {expanded && effectiveCategory(item) === 'weapon' && !onTheGround && <AttachmentLine campaignId={campaignId} weapon={item} entry={entry as Weapon | undefined} builtIn={holder !== null} disabled={gmControlled} />}
+      {expanded && <WornHostLine campaignId={campaignId} item={item} stats={stats} disabled={gmControlled} />}
+      {expanded && effectiveCategory(item) === 'weapon' && !host && !onTheGround && <AttachmentLine campaignId={campaignId} weapon={item} entry={entry as Weapon | undefined} builtIn={holder !== null} disabled={gmControlled} />}
       {expanded && facts?.own?.needsKey && !onTheGround && (
         <div className="mt-0.5 mx-1 px-3 py-1.5">
           <KeyLine characterId={item.character_id} weaponId={item.id} isSet={facts.keyed === true} disabled={gmControlled} />
@@ -595,7 +616,7 @@ function GearList({ campaignId, character, characterId, onNavigate, onSell }: Ge
     setExpandedId(prev => prev === id ? null : id);
   }
 
-  async function handleEquip(inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set') {
+  async function handleEquip(inventoryId: string, equipped: boolean, slot?: EquipSlot) {
     if (!characterId) return;
     setEquipError(null);
     try {
@@ -604,6 +625,8 @@ function GearList({ campaignId, character, characterId, onNavigate, onSell }: Ge
     } catch (err) {
       setEquipError(err instanceof Error ? err.message : 'Failed'); // e.g. no Action left to pick something up (#521)
     }
+    const row = inventoryItems.find((i) => i.id === inventoryId);
+    if (campaignId !== undefined && row && wornHost(row)) await characterChanged(campaignId).catch(() => undefined); // #609: its options may add to Skills
     // #520: an open Attack form reads weapons, armor and free hands from the combat status, and the Action from the encounter (#521)
     const { status, statusFor, fetchStatus, fetchEncounter } = useCombatStore.getState();
     if (statusFor && status?.inventory_character_id === characterId) {
@@ -685,7 +708,8 @@ function GearList({ campaignId, character, characterId, onNavigate, onSell }: Ge
                 <p className="text-xs text-[#2a4a5a] px-1 py-2">No items match</p>
               ) : (
                 sortItems(filteredItems).map(item => (
-                  <InventoryRow key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                  <InventoryRow
+                    stats={character.stats} key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                 ))
               )}
             </div>
@@ -700,7 +724,8 @@ function GearList({ campaignId, character, characterId, onNavigate, onSell }: Ge
                   <p className="text-xs text-[#2a4a5a] px-1 py-2">Nothing equipped</p>
                 ) : (
                   equippedItems.map(item => (
-                    <InventoryRow key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                    <InventoryRow
+                    stats={character.stats} key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))
                 )}
               </div>
@@ -711,7 +736,8 @@ function GearList({ campaignId, character, characterId, onNavigate, onSell }: Ge
                 <SectionLabel label="Bag" sub={`${bagItems.length} items`} />
                 <div className="px-2 py-2 space-y-1">
                   {bagItems.map(item => (
-                    <InventoryRow key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                    <InventoryRow
+                    stats={character.stats} key={item.id} campaignId={campaignId} item={item} onEquip={handleEquip} onSell={onSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))}
                 </div>
               </ScanPanel>

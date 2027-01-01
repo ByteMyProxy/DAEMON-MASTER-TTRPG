@@ -3,7 +3,7 @@
  * catalog has it, else from the row's stored `item_data`. Named fields with type guards only; a row is emitted
  * only for a defined, correctly-typed field.
  */
-import { exoticRuleLines } from '@shared/combat/exoticRules';
+import { exoticRuleLines, exoticRulesOf } from '@shared/combat/exoticRules';
 import { allowedArmorSlots } from '@shared/combat/armorSources';
 
 export const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -44,7 +44,8 @@ export function detailStatRows(cat: string, entry: unknown, parsed: Rec, fitted:
     const magazine = fitted.magazine ?? src.magazine;
     if (fin(magazine)) add('mag', 'Magazine', String(magazine));
     if (str(src.skill)) add('sk', 'Skill', src.skill);
-    if (typeof src.concealable === 'boolean') add('con', 'Conceal', !src.concealable ? 'No' : fitted.notConcealable ? 'No, with what is on it' : 'Yes');
+    if (exoticRulesOf(src)?.option_slots !== undefined) add('con', 'Conceal', 'No'); // #609: a glove
+    else if (typeof src.concealable === 'boolean') add('con', 'Conceal', !src.concealable ? 'No' : fitted.notConcealable ? 'No, with what is on it' : 'Yes');
   } else if (cat === 'armor') {
     if (fin(src.sp)) add('sp', 'SP', String(src.sp));
     if (Array.isArray(src.covers) && src.covers.every(str)) add('cov', 'Covers', src.covers.join(' / '));

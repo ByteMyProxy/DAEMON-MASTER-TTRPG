@@ -17,6 +17,8 @@ import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { LOCATION_FULL_TEXT, canonicalCyberwareName } from '@shared/utils/cyberware';
 import { MOUNT_ERRORS, sideShort, sideSuffix } from '@shared/data/cyberwareMounts';
 import { SPEEDWARE_LIMIT_TEXT } from '@shared/data/speedware';
+import { isFitted } from '@shared/data/cyberwareInstall';
+import { WORN_ERRORS } from '@shared/data/wornHosts';
 import type { CyberwareInstallRules, CyberwareState, InstallError, Side } from '@shared/data/cyberwareInstall';
 
 /** Title of the disabled Install buttons of a destroyed row (same text as the server's install error). */
@@ -49,6 +51,7 @@ const REQUIREMENT_TITLES: ReadonlyMap<InstallError, string> = new Map<InstallErr
   ['location_full', LOCATION_FULL_TEXT],
   ['speedware_limit', SPEEDWARE_LIMIT_TEXT],
   ['mount_missing', MOUNT_ERRORS.MISSING],
+  ['in_worn_item', WORN_ERRORS.TAKE_OUT],
 ]);
 
 export function requirementInstallTitle(reason: InstallError): string | null {
@@ -63,12 +66,14 @@ export function hostedOptionText(rules: CyberwareInstallRules): string {
 
 /** Installed-row inactive label; a destroyed parent instance reads "foundation destroyed". */
 export function inactiveLabel(s: CyberwareState, parentDestroyed = false): string | null {
-  if (s.working || !s.installed) return null;
+  if (s.working || !isFitted(s)) return null;
   switch (s.inactiveReason) {
     case 'needs_pair': return 'inactive: needs pair';
     case 'invalid_placement': return 'inactive: invalid placement';
     case 'destroyed': return 'inactive: destroyed';
     case 'shorted': return 'inactive: shorted out';
+    case 'covered': return 'inactive: under the glove';
+    case 'not_worn': return 'inactive: it is not worn';
     case 'cross_slot_missing': return `inactive: needs ${(s.rules.cross_slots ?? []).join(', ')}`;
     case 'parent_not_working':
       if (parentDestroyed) return 'inactive: foundation destroyed';

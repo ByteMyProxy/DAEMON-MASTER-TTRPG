@@ -1900,7 +1900,7 @@ ${table}`;
   /** The inventory rows a run and its deck are about. */
   private deckRows(characterId: string): DeckRow[] {
     return this.db.getDatabase()
-      .prepare("SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category IN ('cyberware', 'gear', 'programs', 'armor')")
+      .prepare("SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category IN ('cyberware', 'gear', 'programs', 'armor', 'weapon', 'weapons')")
       .all(characterId) as DeckRow[];
   }
 
@@ -3868,7 +3868,7 @@ ${table}`;
    * An Action of the character that only changes the inventory, in or out of a run: loading or unloading a built-in gun (#553, Core PDF
    * p.170), picking something up (#521, p.127), a shield in or out of the hand (#525). `act` is told whether anybody counts Actions now, and where (`actionScope`). None when `act` is refused, or when `needed` says it is none after all.
    */
-  async ownAction<T>(campaignId: string, act: (actionsCount: boolean, scope: string | null) => T, log: string, needed: () => boolean = () => true): Promise<T> {
+  async ownAction<T>(campaignId: string, act: (actionsCount: boolean, scope: string | null, state: WorldState) => T, log: string, needed: () => boolean = () => true): Promise<T> {
     await this.validateCampaign(campaignId);
     let answer: { result: T } | undefined;
     await this.oneMeatAction(campaignId, () => updateJson<WorldState>(
@@ -3877,7 +3877,7 @@ ${table}`;
         const counts = needed();
         const state = { ...stored, ...(counts ? this.takeOwnMeatAction(campaignId, stored) : {}) };
         const scope = this.combatService.actionScope(campaignId, state);
-        answer = { result: act(scope !== null, scope) };
+        answer = { result: act(scope !== null, scope, state) };
         if (counts && state.netrun_state?.active) state.netrun_state = NetrunningService.meatTaken(this.getNetrun(state), `${log} (Meat Action)`);
         return this.validateAndWrite(state);
       })(),

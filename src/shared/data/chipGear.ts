@@ -11,13 +11,13 @@ export interface ChipGear { chips: readonly SkillChipView[]; painless: boolean }
 export const NO_CHIP_GEAR: ChipGear = Object.freeze({ chips: Object.freeze([]), painless: false });
 
 /** Rows of other categories are ignored. A chip whose Skill is not chosen does nothing. */
-export function chipGear(rows: readonly (CyberwareRowInput & { item_category?: string })[], lookup: CyberwareLookup): ChipGear {
-  const cyberware = rows.filter((r) => r.item_category === undefined || r.item_category === 'cyberware');
-  if (cyberware.length === 0) return NO_CHIP_GEAR;
-  const data = new Map(cyberware.map((r) => [r.id, r.item_data]));
+export function chipGear(rows: readonly CyberwareRowInput[], lookup: CyberwareLookup): ChipGear {
+  const states = readCyberware(rows, lookup);
+  if (states.length === 0) return NO_CHIP_GEAR;
+  const data = new Map(rows.map((r) => [r.id, r.item_data]));
   const chips: SkillChipView[] = [];
   let painless = false;
-  for (const { id, working, rules } of readCyberware(cyberware, lookup)) {
+  for (const { id, working, rules } of states) {
     if (!working) continue;
     if (rules.ignores_serious) painless = true;
     const skill = rules.chip_level === undefined ? undefined : chipSkillOf(data.get(id));

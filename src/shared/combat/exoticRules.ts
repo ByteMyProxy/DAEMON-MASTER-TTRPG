@@ -68,6 +68,13 @@ export const EXOTIC_NAME = '^[A-Za-z][A-Za-z0-9/& -]{1,59}$';
 
 const TEXT_MAX = 2000;
 const WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+/** A number in digits or as one of WORDS; undefined for anything else. */
+export function readCount(said: string | undefined): number | undefined {
+  if (said === undefined) return undefined;
+  const at = WORDS.indexOf(said.toLowerCase());
+  const n = at >= 0 ? at + 1 : Number(said);
+  return Number.isInteger(n) ? n : undefined;
+}
 /* In the patterns below `(\d{1,3}|[a-z]{3,6})` is a number, in digits or as one of WORDS (`num` drops every other word), and
  * `([A-Z][A-Za-z/ -]{2,40}?)` a name. Written out, never put together at run time. */
 
@@ -126,10 +133,8 @@ export function readExoticText(text: string): ExoticText | null {
   const t = text.slice(0, TEXT_MAX).replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim()
     .replace(/\b(SP|BODY) ?(\d)(?: ?(\d))?\b/g, (_, word: string, a: string, b = '') => `${word} ${a}${b}`); // the conversion breaks "SP11" into "SP1 1"
   const num = (key: keyof typeof EXOTIC_LIMITS, pattern: RegExp): number | undefined => {
-    const said = pattern.exec(t)?.[1].replace(/,/g, '').toLowerCase();
-    if (said === undefined) return undefined;
-    const n = WORDS.includes(said) ? WORDS.indexOf(said) + 1 : Number(said);
-    return inLimit(key, n) ? n : undefined;
+    const n = readCount(pattern.exec(t)?.[1].replace(/,/g, ''));
+    return n !== undefined && inLimit(key, n) ? n : undefined;
   };
   const flag = <K extends string>(key: K, on: boolean) => (on ? { [key]: true as const } : {}) as { [P in K]?: true };
   const some = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
@@ -288,7 +293,7 @@ export function exoticRuleLines(weapon: unknown): string[] {
     ...say(typeof weapon.burns === 'number', `Damage through armor sets the target on fire: ${weapon.burns} HP each Turn`),
     ...say(shooter, `Without ${shooter?.without} protection the shooter suffers ${shooter?.injury}`),
     ...say(r.built_in, `Built in: ${r.built_in}${r.needs_connection ? ', which has to be connected' : ''}`),
-    ...say(r.option_slots, `${r.option_slots} slots for cyberlimb options`),
+    ...say(r.option_slots, `${r.option_slots} slots for options of a cyberarm, which work while it is worn. Putting it on or taking it off is an Action. It cannot be concealed`),
     ...(r.attachment_slots ? [`${r.attachment_slots} attachment slots`] : weapon.ammo_type !== undefined || battery ? ['No attachments'] : []),
   ];
 }

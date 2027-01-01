@@ -14,6 +14,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { CHIP_ERRORS } from '../../shared/data/skillChip.js';
 import { FIT_ERRORS } from '../../shared/data/attachments.js';
+import { WORN_ERRORS } from '../../shared/data/wornHosts.js';
 import { MAGAZINE_ERRORS } from '../../shared/data/magazine.js';
 import { CYBERWEAPON_ERRORS } from '../../shared/data/cyberweapon.js';
 import { mirrorSheet } from '../utils/mirrorSheet.js';
@@ -33,7 +34,7 @@ import {
   validateChipSkill,
   validateCoat,
   validateShorted,
-  validateHeldItem, validateReload,
+  validateHeldItem, validateHostOption, validateReload,
   validateBodysculpt,
   validateHumanityTherapy,
   validateLifestyle, validateHome, validateBill, validatePayFirst, validateCorporation, validateCoverage,
@@ -253,16 +254,18 @@ router.patch('/:characterId/items/:inventoryId', byPlayer, async (req: Request, 
     const { equipped, slot } = req.body as { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'shield' | Side };
     const svc = (req as ServiceRequest).services;
     const { characterId, inventoryId } = req.params;
-    const equip = (actionsCount = false) => svc.inventoryService.setEquipped(characterId, inventoryId, equipped, slot, actionsCount);
+    const equip = (actionsCount = false, runDeck?: string) => svc.inventoryService.setEquipped(characterId, inventoryId, equipped, slot, actionsCount, runDeck);
     const onTheGround = () => svc.inventoryService.isOnTheGround(characterId, inventoryId);
     const campaignId = svc.inventoryService.campaignOf(characterId);
     // #521: picking something up is an Action (Core PDF p.127)
     const pickUp = () => equipped && onTheGround();
     // #525: and so is taking a shield in hand or dropping it
     const shield = svc.inventoryService.isShieldRow(characterId, inventoryId);
-    if (campaignId === null || (!shield && !pickUp())) return res.json(equip());
-    const log = pickUp() ? 'PICK UP: an item from the ground' : equipped ? 'SHIELD: taken in hand' : 'SHIELD: dropped';
-    res.json(await svc.netrunningService.ownAction(campaignId, equip, log, () => pickUp() || (shield && svc.inventoryService.shieldTakesAction(characterId, inventoryId, equipped))));
+    // #609 (Core PDF p.348): and putting a glove on or taking it off
+    const glove = () => svc.inventoryService.gloveTakesAction(characterId, inventoryId, equipped);
+    if (campaignId === null || (!shield && !pickUp() && !glove())) return res.json(equip());
+    const log = glove() ? `GLOVE: ${equipped ? 'put on' : 'taken off'}` : pickUp() ? 'PICK UP: an item from the ground' : equipped ? 'SHIELD: taken in hand' : 'SHIELD: dropped';
+    res.json(await svc.netrunningService.ownAction(campaignId, (counts, _scope, { netrun_state: run }) => equip(counts, run?.active ? run.deck : undefined), log, () => glove() || pickUp() || (shield && svc.inventoryService.shieldTakesAction(characterId, inventoryId, equipped))));
   } catch (error) { next(error); }
 });
 
@@ -357,6 +360,18 @@ for (const change of ['attach', 'detach'] as const) {
     } catch (error) { next(error); }
   });
 }
+
+// POST /api/inventory/:characterId/worn/:hostId/option — cyberware into a glove or glasses, or out of them (#609, Core PDF p.348, p.355)
+router.post('/:characterId/worn/:hostId/option', byPlayer, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { characterId, hostId } = req.params;
+    if (!isValidUUID(characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(hostId)) throw new ValidationError('Invalid inventory item ID format');
+    const { item_id, on } = (req.body ?? {}) as { item_id: string; on: boolean };
+    if (!validateHostOption(req.body) || !isValidUUID(item_id)) throw new ValidationError(WORN_ERRORS.INVALID);
+    res.json(await (req as ServiceRequest).services.combatService.hostOption(characterId, hostId, item_id, on));
+  } catch (error) { next(error); }
+});
 
 // POST /api/inventory/:characterId/weapons/:inventoryId/reload — the Reload Action (#522, Core PDF p.170-171); `item_id` null empties the magazine
 router.post('/:characterId/weapons/:inventoryId/reload', byPlayer, async (req: Request, res: Response, next: NextFunction) => {

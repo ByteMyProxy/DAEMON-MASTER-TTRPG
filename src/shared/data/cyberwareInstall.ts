@@ -14,7 +14,7 @@ import {
 } from '../utils/cyberware.js';
 import type { CprStat } from '../combat/combatants.js';
 import { meaningNameKey } from '../types/gamedata.js';
-import { ownValue } from '../utils/rawObject.js';
+import { asObject, ownValue } from '../utils/rawObject.js';
 import { injuryKeepsOut, isMedicalGradeRow, readCyberwareCondition, readEmpShield, readShorted } from './cyberwareCondition.js';
 import {
   limbKindOf, makeNameResolver, parseRequires, RESOLVER_BUDGET_SPENT, REQUIRES_MAX_RESOLVER_CALLS,
@@ -43,20 +43,35 @@ export interface CyberwareRowInput {
   equipped: number;
   slot: string | null;
   acquired_at?: string;
+  /** Absent: cyberware. Rows of other categories are only read for what the character wears over or in place of a part (#609). */
+  item_category?: string;
 }
+
+/** #609: a piece in something that is worn (a Battleglove, Smart Glasses) carries the row id of that item. It is not in the body. */
+export const WORN_IN_KEY = 'worn_in';
+
+export function readWornIn(itemData: unknown): string | null {
+  const id = ownValue(asObject(itemData), WORN_IN_KEY);
+  return typeof id === 'string' && id !== '' && id.length <= 100 ? id : null;
+}
+
+/** What can hold such pieces: gloves are weapons, glasses gear. */
+const WORN_CATEGORIES: ReadonlySet<string> = new Set(['weapons', 'weapon', 'gear']);
+
+const isCyberwareRow = (r: CyberwareRowInput): boolean => r.item_category === undefined || r.item_category === 'cyberware';
 
 export type { Side } from './cyberwareMounts.js';
 
 export type InactiveReason =
   | 'needs_pair' | 'parent_missing' | 'parent_not_working' | 'cross_slot_missing' | 'destroyed' | 'shorted' | 'invalid_placement'
-  | 'requirement_missing';
+  | 'requirement_missing' | 'covered' | 'not_worn';
 
 export type InstallError =
   | 'already_installed' | 'side_required' | 'side_not_allowed' | 'side_taken' | 'max_per_character'
   | 'parent_missing' | 'no_free_slots' | 'cross_slot_missing' | 'pair_needs_two' | 'already_on_side'
   | 'duplicate_in_parent' | 'limb_options_overflow' | 'destroyed' | 'parent_destroyed' | 'parent_medical_grade'
   | 'host_required' | 'host_not_allowed' | 'natural_limb_taken' | 'requirement_missing' | 'stat_too_low' | 'stat_unknown'
-  | 'requirement_unreadable' | 'injury_active' | 'location_full' | 'speedware_limit' | 'mount_missing';
+  | 'requirement_unreadable' | 'injury_active' | 'location_full' | 'speedware_limit' | 'mount_missing' | 'in_worn_item';
 
 /** Validated rule fields. `name` is the canonical catalog spelling (first entry wins), else the row name. */
 interface CyberwareRules {
@@ -149,7 +164,12 @@ export interface CyberwareState {
   shielded: boolean;
   /** `isMedicalGradeRow`: 0 option slots, hosts no option (#293, Core p.893). */
   medicalGrade: boolean;
+  /** #609: row id of the worn item this piece is in. Then `installed` is false, since nothing is in the body, and it can still be `working`. */
+  wornIn?: string;
 }
+
+/** #609: in the body or in something worn. For what a piece does; what it costs the body (Humanity, slots, limits) goes by `installed`. */
+export const isFitted = (s: Pick<CyberwareState, 'installed' | 'wornIn'>): boolean => s.installed || s.wornIn !== undefined;
 
 export interface FoundationInstance {
   key: string;
@@ -558,6 +578,32 @@ interface Work {
   parent: Inst | null;
   /** #554: the mount this arm or eye is on, or the array whose extra slots this option is in. */
   carrier: Work | null;
+  /** #609: it is in an item that is worn. */
+  worn: boolean;
+}
+
+/**
+ * #609 (Core PDF p.348, p.355): what is worn, oldest first. A glove (a weapon row) needs the arm it is on, one per arm; of the other
+ * items with pieces in them only one is worn.
+ */
+function wornHosts(others: readonly CyberwareRowInput[], linked: ReadonlySet<string>): { worn: Set<string>; known: Map<string, CyberwareRowInput>; covered: Set<Side> } {
+  const known = new Map(others.map(h => [h.id, h]));
+  const worn = new Set<string>();
+  const covered = new Set<Side>();
+  let face = false;
+  for (const h of others) {
+    if (h.equipped !== 1) continue;
+    const works = readShorted(h.item_data) === null;
+    if (h.item_category === 'weapons' || h.item_category === 'weapon') {
+      if (!isSide(h.slot) || covered.has(h.slot)) continue;
+      covered.add(h.slot);
+      if (works) worn.add(h.id);
+    } else if (linked.has(h.id) && !face) {
+      face = true;
+      if (works) worn.add(h.id);
+    }
+  }
+  return { worn, known, covered };
 }
 
 interface Inst {
@@ -585,7 +631,8 @@ export function readCyberware(
   opts: { isDestroyed?: (id: string) => boolean } = {},
 ): CyberwareState[] {
   const isDestroyed = opts.isDestroyed ?? (() => false);
-  const sorted = [...rows].sort(compareRows);
+  const all = [...rows].sort(compareRows);
+  const sorted = all.filter(isCyberwareRow);
   const parsedRows = sorted.map(row => {
     let parsed: unknown = null;
     if (typeof row.item_data === 'string') {
@@ -632,11 +679,17 @@ export function readCyberware(
     };
   };
 
+  // #609: a piece in the body is there, whatever else its row says; a link to a row that is gone counts as none
+  const linkOf = ({ row, parsed }: (typeof parsedRows)[number]): string | null => (row.equipped === 1 ? null : readWornIn(parsed));
+  const worn = wornHosts(all.filter(r => WORN_CATEGORIES.has(r.item_category ?? '')), new Set(parsedRows.flatMap(p => linkOf(p) ?? [])));
+
   const works: Work[] = parsedRows.map(({ row, parsed }) => {
+    const host = worn.known.get(linkOf({ row, parsed }) ?? '');
     let rules = isUnpricedKey(row.item_key) ? undefined : lookup(row.item_name);
     if (!rules) rules = sanitizeRules(row.item_name, isRawObject(parsed) ? parsed : {}, fallbackResolver(), false);
     const medicalGrade = isMedicalGradeRow(row.item_name, parsed);
-    const side: Side | null = isSide(row.slot) ? row.slot : null;
+    const place = host ? host.slot : row.slot;
+    const side: Side | null = isSide(place) ? place : null;
     const installedIn = isRawObject(parsed) ? ownValue(parsed, 'installed_in') : undefined;
     return {
       baseRules: rules,
@@ -648,7 +701,7 @@ export function readCyberware(
         installed: row.equipped === 1,
         side,
         needsSide: false,
-        parentKey: null,
+        parentKey: host ? `worn:${host.id}` : null,
         instanceKey: null,
         crossKeys: [],
         carrierId: null,
@@ -658,6 +711,7 @@ export function readCyberware(
         shorted: readShorted(parsed) !== null,
         shielded: false,
         medicalGrade,
+        ...(host ? { wornIn: host.id } : {}),
       },
       invalid: false,
       badSlot: row.slot !== null && row.slot !== undefined && side === null,
@@ -668,6 +722,7 @@ export function readCyberware(
       installedIn: typeof installedIn === 'string' && installedIn.length <= 200 ? installedIn : undefined,
       parent: null,
       carrier: null,
+      worn: host !== undefined && worn.worn.has(host.id),
     };
   });
 
@@ -841,12 +896,24 @@ export function readCyberware(
     if (isParent(r) && !w.parentMissing) addOwner(w);
   }
 
+  // #609: what is worn takes its cross slots last, so that it never pushes out a piece in the body
+  for (const w of works) {
+    if (!w.worn) continue;
+    for (const crossName of w.state.rules.cross_slots ?? []) {
+      const cross = instances.get(canon(crossName));
+      if (cross && cross.used + 1 <= cross.capacity + (cross.extra?.count ?? 0)) {
+        cross.used += 1;
+        w.state.crossKeys.push(cross.key);
+      } else w.crossMissing = true;
+    }
+  }
+
   // Other required cyberware (R-A4): installed rows by meaning key, not destroyed, not invalid. #477 security review:
   // a row that is never placed (unreadable requirements, missing host) does not satisfy another row's needs either.
   // Read time never re-checks STATs (AS11).
   const counts = countByMeaning(works.filter(w => w.state.installed && !w.invalid && !w.unreadable && !w.parentMissing && !w.state.destroyed && !w.state.medicalGrade).map(w => w.state.name));
   for (const w of works) {
-    if (w.state.installed && !w.invalid && !w.unreadable && w.state.rules.needs) {
+    if (isFitted(w.state) && !w.invalid && !w.unreadable && w.state.rules.needs) {
       w.needsMissing = !needsMet(w.state.rules.needs, counts);
     }
   }
@@ -860,17 +927,28 @@ export function readCyberware(
     }
   }
 
+  // #609: and what is in the same glove as one
+  const shieldedHosts = new Set(works.filter(w => w.state.rules.emp_shield && !w.state.destroyed && !w.unreadable).flatMap(w => w.state.wornIn ?? []));
+  for (const { state } of works) {
+    if (state.wornIn === undefined || !shieldedHosts.has(state.wornIn)) continue;
+    state.shielded = true;
+    state.shorted = false;
+  }
+
   const isOut = (w: Work): boolean => w.state.destroyed || w.state.shorted;
   /** What a piece sits on (a mount, an array) is down. A shielded limb goes on working on a mount that is only shorted out. */
   const carrierDown = (w: Work): boolean =>
     w.carrier !== null && (w.state.shielded ? w.carrier.state.destroyed : isOut(w.carrier));
+  /** #609 (Core PDF p.348): an option in the arm under a glove, a Cyberarm or one of flesh. */
+  const isCovered = (w: Work): boolean => w.state.side !== null && worn.covered.has(w.state.side) && isOption(w.state.rules)
+    && (w.parent ? limbKindOf(w.parent.name) : w.state.rules.natural_limb) === 'arm';
   // Working state: parents before their children (same order as placement).
   const partnerOk = (w: Work): boolean => {
     const s = w.state;
     if (s.side === null) return false;
     const name = canon(s.name);
     return works.some(p => p !== w && p.state.installed && !p.invalid && !p.unreadable && !p.parentMissing
-      && p.state.side !== null && p.state.side !== s.side && canon(p.state.name) === name && !isOut(p)
+      && p.state.side !== null && p.state.side !== s.side && canon(p.state.name) === name && !isOut(p) && !isCovered(p)
       && (p.parent === null || p.parent.owners.some(o => !isOut(o) && !carrierDown(o))));
   };
   const setWorking = (w: Work) => {
@@ -881,6 +959,7 @@ export function readCyberware(
     else if (w.invalid) reason = 'invalid_placement';
     else if (s.destroyed) reason = 'destroyed';
     else if (s.shorted) reason = 'shorted';
+    else if (isCovered(w)) reason = 'covered';
     else if (w.parentMissing) reason = 'parent_missing';
     else if ((w.parent && !w.parent.working) || (w.carrier && !w.carrier.state.working && (carrierDown(w) || w.carrier.state.inactiveReason !== 'shorted'))) reason = 'parent_not_working';
     else if (w.crossMissing) reason = 'cross_slot_missing';
@@ -897,6 +976,19 @@ export function readCyberware(
   for (const w of optionParents) setWorking(w);
   refreshInstances();
   for (const w of options) setWorking(w);
+  // #609: what is in something worn; a pair and a second eye are never asked for there
+  for (const w of works) {
+    const s = w.state;
+    if (s.wornIn === undefined) continue;
+    const reason: InactiveReason | undefined = s.rules.requires_unreadable === true ? 'requirement_missing'
+      : s.destroyed ? 'destroyed'
+      : s.shorted ? 'shorted'
+      : !w.worn ? 'not_worn'
+      : w.crossMissing ? 'cross_slot_missing'
+      : w.needsMissing ? 'requirement_missing' : undefined;
+    s.working = reason === undefined;
+    if (reason !== undefined) s.inactiveReason = reason;
+  }
 
   return works.map(w => w.state);
 }
@@ -1045,7 +1137,7 @@ export function installCandidates(
   target: { parentName: string; side: Side | null },
 ): CyberwareState[] {
   const parent = canon(target.parentName);
-  return states.filter(s => !s.installed && !s.destroyed && (s.rules.hosts ?? []).some(h => canon(h) === parent));
+  return states.filter(s => !isFitted(s) && !s.destroyed && (s.rules.hosts ?? []).some(h => canon(h) === parent));
 }
 
 /**
@@ -1073,6 +1165,15 @@ function requirementError(
   return undefined;
 }
 
+/** #609: what the install rules (#477) still ask of a piece that goes into something worn instead of a limb; undefined when nothing. */
+export function wornInstallError(states: readonly CyberwareState[], piece: CyberwareState, stats: InstallOptions['stats']): InstallError | undefined {
+  if (piece.rules.requires_unreadable === true) return 'requirement_unreadable';
+  const req = requirementError(piece.rules, states, stats);
+  if (req) return req;
+  const insts = instancesByCanonKey(states);
+  return (piece.rules.cross_slots ?? []).some(c => (insts.get(canon(c))?.free ?? 0) < 1) ? 'cross_slot_missing' : undefined;
+}
+
 const LIMB_FOUNDATIONS: Readonly<Record<LimbKind, string>> = { arm: 'cyberarm', leg: 'cyberleg' };
 
 /** The foundations a piece is or goes into (canonical names); a natural-limb piece belongs to that limb's cyberlimb. */
@@ -1093,6 +1194,7 @@ export function validateInstall(
   const t = states.find(s => s.id === itemId);
   if (!t) throw new Error('Unknown cyberware item');
   if (t.installed) return { ok: false, reason: 'already_installed' };
+  if (t.wornIn !== undefined) return { ok: false, reason: 'in_worn_item' }; // #609: never in two places
   if (t.destroyed) return { ok: false, reason: 'destroyed' };
   const r = t.rules;
   // C4: before the side checks, so the answer is the same whatever side is given.

@@ -3,6 +3,7 @@ import { readLooseArm } from '../../../shared/data/quickChange.js';
 import { ammoName, inWeapon, isFired, loadedRows, roundsOf } from '../../../shared/data/magazine.js';
 import { attachmentsByWeapon, endsConcealment, fittedOn } from '../../../shared/data/attachments.js';
 import { coatedWith, heldIn } from '../../../shared/data/cyberweapon.js';
+import { gloveSide } from '../../../shared/data/wornHosts.js';
 import { boughtQuality, type BoughtQuality } from '../../../shared/data/weaponQuality.js';
 import { isDropped } from '../../../shared/combat/aimedShot.js';
 import { stripInvisible } from '../../../shared/utils/displayText.js';
@@ -19,10 +20,12 @@ interface GMInventoryItem {
   equipped: boolean;
   /** Present only on shield rows (armor rows whose item data is a shield, issue #286). */
   shield_hp?: { current: number; max: number };
-  /** Present only on installed cyberware that is not working (issue #288). */
+  /** Present only on cyberware in the body or in something worn that is not working (issue #288, #609). */
   inactive?: true;
   /** Why it is not working; enum value only, set with `inactive` (issue #293). */
   inactive_reason?: InactiveReason;
+  /** #609: the glove or glasses this cyberware is in; it works while that is worn. */
+  worn_in?: string;
   /** Destroyed or medical-grade cyberware (issue #293); medical-grade only via `isMedicalGradeRow`. */
   condition?: 'destroyed' | 'shorted out' | 'medical_grade';
   /** A limb with a shielding, or an option in it: no EMP can short it out (#559). */
@@ -88,11 +91,10 @@ export function projectInventoryForGM(
 ): GMInventoryItem[] {
   const fitted = attachmentsByWeapon(items);
   const ammunition = items.map((i) => ({ ...i, item_key: i.item_key ?? '' }));
-  const cyberwareRows = items.filter(i => i.item_category === 'cyberware');
   const states = new Map<string, CyberwareState>(
     readCyberware(
-      cyberwareRows.map(i => ({
-        id: i.id, item_name: i.item_name, item_key: i.item_key ?? null, item_data: i.item_data, equipped: i.equipped, slot: i.slot ?? null, acquired_at: i.acquired_at,
+      items.map(i => ({
+        id: i.id, item_name: i.item_name, item_key: i.item_key ?? null, item_category: i.item_category, item_data: i.item_data, equipped: i.equipped, slot: i.slot ?? null, acquired_at: i.acquired_at,
       })),
       cyberwareLookup,
     ).map(s => [s.id, s]),
@@ -106,14 +108,16 @@ export function projectInventoryForGM(
     room -= text.length;
     return text || undefined;
   };
-  return items.map(({ id, item_name, item_category, quantity, equipped, item_data, item_key }) => {
+  return items.map(({ id, item_name, item_category, quantity, equipped, slot, item_data, item_key }) => {
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
     if ((item_category === 'cyberware' ? equipped !== 1 : item_category === 'programs') && readLooseArm(item_data)) projected.in_loose_arm = true;
     if (item_category !== 'cyberware' && readShorted(parseJsonObject(item_data))) projected.condition = 'shorted out'; // #601
     if (item_category === 'cyberware') {
       const state = states.get(id);
       projected.equipped = state?.working === true;
-      if (equipped === 1 && !projected.equipped) {
+      const host = state?.wornIn === undefined ? undefined : items.find((i) => i.id === state.wornIn); // #609
+      if (host) projected.worn_in = stripInvisible(host.item_name).slice(0, 100);
+      if ((equipped === 1 || host) && !projected.equipped) {
         projected.inactive = true;
         if (state?.inactiveReason !== undefined) projected.inactive_reason = state.inactiveReason;
       }
@@ -143,6 +147,7 @@ export function projectInventoryForGM(
     if (rules) projected.rules = rules;
     const attachments = fitted.get(id) ?? [];
     if (attachments.length > 0) projected.attachments = attachments.map((a) => stripInvisible(a.item_name).slice(0, 100));
+    if (gloveSide({ item_category, equipped, slot, item_data }) !== null) projected.concealable = false; // #609 (Core PDF p.348)
     // A popup option is concealed with whatever is on its weapon (Core PDF p.366)
     if (!holder && attachments.some((a) => endsConcealment(attachment({ item_key: a.item_key ?? '' })))) projected.concealable = false;
     const size = (isWeapon || on) && item_key ? magazineSize({ id, item_key }) : null;
