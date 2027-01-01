@@ -143,11 +143,13 @@ describe('VectorizationService.syncGameData (#253)', () => {
         { name: '[EXAMPLE] Hover Sled', cost: 30000, availability: 'super_luxury', description: 'Flies low.',
           sdp: 40, seats: 2, combat_move: 12, narrative_mph: 80, narrative_kph: 129 },
         { name: '[EXAMPLE] Barge Cabin', cost: 1000, availability: 'very_expensive', seats: 3, per_room: true },
+        { name: '[EXAMPLE] Barge Hall', cost: 1000, availability: 'very_expensive', seats: 3, per_room: true, min_rooms: 2 },
         { name: '[EXAMPLE] Plain Cart', cost: 500, availability: 'expensive', description: 'Rolls.' },
       ]);
       expect(docs).toEqual([
         '[EXAMPLE] Hover Sled — Vehicle\nCost: 30000eb\nSDP: 40 | Seats: 2 | MOVE: 12 | Speed: 80 MPH / 129 KPH\nFlies low.',
         '[EXAMPLE] Barge Cabin — Vehicle\nCost: 1000eb\nSeats: 3 per room',
+        '[EXAMPLE] Barge Hall — Vehicle\nCost: 1000eb\nSeats: 3 per room, at least 2 rooms',
         '[EXAMPLE] Plain Cart — Vehicle\nCost: 500eb\nRolls.',
       ]);
     });

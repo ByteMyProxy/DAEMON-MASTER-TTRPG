@@ -10,7 +10,7 @@ import { RECOVERY_LIMITS, THERAPY_BY } from '../rules/therapy.js';
 import { THERAPY_KINDS } from '../types/gamedata.js';
 import Ajv from 'ajv';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
-import { WEAPON_AMMO_TYPES } from '../data/catalogGuards.js';
+import { VEHICLE_LIMITS, WEAPON_AMMO_TYPES } from '../data/catalogGuards.js';
 import { BOUGHT_QUALITIES } from '../data/weaponQuality.js';
 import { SIDES } from '../data/cyberwareMounts.js';
 
@@ -39,6 +39,8 @@ export const CheckoutItemSchema = {
     ammoType: { type: 'string' as const, enum: WEAPON_AMMO_TYPES.filter((t) => t !== 'bullet') },
     // #607: absent = standard quality
     quality: { type: 'string' as const, enum: [...BOUGHT_QUALITIES] },
+    // #587: the rooms of a craft that is priced per room
+    rooms: { type: 'integer' as const, minimum: VEHICLE_LIMITS.rooms.min, maximum: VEHICLE_LIMITS.rooms.max },
   },
   additionalProperties: false,
 };

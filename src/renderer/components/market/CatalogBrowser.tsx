@@ -11,6 +11,7 @@ import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { FOUNDATION_SLOTS } from '@shared/utils/cyberware';
 import { readCyberware, foundationSlotSummary, fitsFoundation, type CyberwareLookup } from '@shared/data/cyberwareInstall';
 import { qualityName } from '@shared/data/weaponQuality';
+import { roomsText } from '@shared/data/vehicles';
 import { ammoTypeText } from '@shared/data/ammoUnit';
 import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { armorSections } from './armorSections';
@@ -47,6 +48,7 @@ const SIDEBAR_LABELS: Record<string, string> = {
   fashion: 'FASHION',
   'weapon-attachments': 'ATTACHMENTS',
   ammunition: 'AMMO',
+  vehicles: 'VEHICLES',
 };
 
 /** Per-item affordability helper (mirrors getAffordabilityVariant in compliance.ts) */
@@ -167,7 +169,8 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   // A pair is two copies: never offer it when only one more copy fits under the limit.
   const pairBlocked = isPaired && !isOwned && !canAddPair(ownedCount, limit);
 
-  const beyond = useCannotBuy()(entry); // #619
+  const cannotBuy = useCannotBuy();
+  const beyond = entry.refused ?? cannotBuy(entry); // #587, #619
   const trade = useContext(TradeContext); // #122
   const variant = isOwned ? 'default' : affordVariant(entry.cost, remaining);
 
@@ -178,6 +181,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
       ...(entry.availability !== undefined && { availability: entry.availability }),
       ...(isPaired && { paired: true }),
       ...(entry.quality !== undefined && { quality: entry.quality }),
+      ...(entry.craft !== undefined && { craft: entry.craft }),
       ...(entry.ammoType !== undefined && { ammoType: entry.ammoType, unitText: entry.unitText }),
     });
   }
@@ -202,6 +206,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   else if (statLabel === 'HP' && entry.hp !== undefined) statValue = String(entry.hp);
   else if (statLabel === 'HL' && entry.humanity_loss) statValue = entry.humanity_loss;
   else if (statLabel === 'Type' && entry.ammoType) statValue = ammoTypeText(entry.ammoType);
+  else if (statLabel === 'SDP' && entry.sdp !== undefined) statValue = String(entry.sdp);
   else if (statLabel === 'Slots' && entry.slot_cost !== undefined) statValue = String(entry.slot_cost);
 
   return (
@@ -216,6 +221,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
         <span className="text-right font-mono text-neon-cyan text-[11px]">
           {entry.cost}eb
           {isPaired && <span className="block text-[9px] text-text-muted">per copy</span>}
+          {(entry.craft || entry.refused) && <span className="block text-[9px] text-text-muted">{entry.craft ? `for ${roomsText(entry.craft.rooms)}` : 'per room'}</span>}
           {entry.unitText && <span className="block text-[9px] text-text-muted">{entry.unitText}</span>}
         </span>
         <div className="flex gap-1 items-center shrink-0">
@@ -310,10 +316,15 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
             {entry.humanity_loss && statLabel !== 'HL' && (
               <span className="text-text-muted">HL: <span className="text-danger font-mono">{entry.humanity_loss}</span></span>
             )}
+            {entry.sdp !== undefined && statLabel !== 'SDP' && (
+              <span className="text-text-muted">SDP: <span className="text-text font-mono">{entry.sdp}</span></span>
+            )}
+            {entry.vehicle?.map((v) => <span key={v} className="text-text-muted">{v}</span>)}
             {entry.availability && (
               <span className="text-text-muted/70">{entry.availability.replaceAll('_', ' ')}</span>
             )}
           </div>
+          {entry.craft && <p className="text-[10px] text-text-muted">Built from rooms at {Number(entry.craft.row.cost)}eb each, at least {roomsText(entry.craft.rooms)}. Choose the number in the cart.</p>}
           {beyond && <p className="text-[10px] text-warning">{beyond}.</p>}
           {requiresLabel && (
             <p className="text-[10px] text-text-muted">
@@ -460,6 +471,7 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
     : selectedCategory === 'cyberware' ? 'HL'
     : selectedCategory === 'ammunition' ? 'Type'
     : selectedCategory === 'weapon-attachments' ? 'Slots'
+    : selectedCategory === 'vehicles' ? 'SDP'
     : '—';
 
   // Category change handler (A1: reset selectedFoundation)

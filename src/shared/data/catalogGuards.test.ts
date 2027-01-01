@@ -169,7 +169,7 @@ describe('#476 vehicle and Demon fields guard', () => {
   it('exports the invented caps the extractor schema shares', () => {
     expect(VEHICLE_LIMITS).toEqual({
       sdp: { min: 1, max: 1000 }, combat_move: { min: 0, max: 100 },
-      narrative_mph: { min: 0, max: 10000 }, narrative_kph: { min: 0, max: 10000 },
+      narrative_mph: { min: 0, max: 10000 }, narrative_kph: { min: 0, max: 10000 }, rooms: { min: 1, max: 50 },
     });
     expect(DEMON_STAT_LIMITS).toEqual({
       rez: { min: 1, max: 100 }, interface: { min: 0, max: 20 }, net_actions: { min: 0, max: 10 }, combat_number: { min: 0, max: 30 },

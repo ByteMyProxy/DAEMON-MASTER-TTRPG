@@ -53,6 +53,11 @@ describe('projectInventoryForGM destroyed / medical-grade (#293)', () => {
     expect(loose).toEqual({ ...BASE, item_name: 'Cybereye', equipped: false, condition: 'shorted out' });
   });
 
+  it('a craft built from rooms says how many (#587)', () => {
+    const ship = (id: string, item_data: string) => ({ ...cw(id, '[EXAMPLE] Raft House', null, item_data, 0), item_category: 'vehicles' });
+    expect(projectInventoryForGM([ship('a', '{"per_room":true,"rooms":3}'), ship('b', '{"rooms":3}')], lookup).map((r) => r.rooms)).toEqual([3, undefined]);
+  });
+
   it('a shielded limb and what is in it are marked (#559)', () => {
     const rows = projectInventoryForGM([cw('a', 'Cyberarm', 'left'), cw('b', '[EXAMPLE] Weave', 'left'), cw('c', 'Cyberarm', 'right')], lookup);
     expect(rows.map((r) => r.emp_shielded)).toEqual([true, true, undefined]);

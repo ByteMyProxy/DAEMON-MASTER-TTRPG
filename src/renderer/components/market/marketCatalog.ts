@@ -1,6 +1,6 @@
 import { exoticRuleLines } from '@shared/combat/exoticRules';
 import {
-  getAmmunition, getArmor, getCyberware, getEconomy, getFashion, getGear, getNetrunnerPrograms, getWeaponAttachments, getWeapons,
+  getAmmunition, getArmor, getCyberware, getEconomy, getFashion, getGear, getNetrunnerPrograms, getVehicles, getWeaponAttachments, getWeapons,
 } from '@shared/data/GameDataLoader';
 import { ammoFamily, ammoRoundsPerPurchase, ammoUnitText, isAmmoType, purchasableAmmoTypes } from '@shared/data/ammoUnit';
 import { firesRound, loadsOf, namedWeapon } from '@shared/data/cyberweapon';
@@ -11,6 +11,7 @@ import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import { isMedicalGradeRow } from '@shared/data/cyberwareCondition';
 import type { CyberwareLookup } from '@shared/data/cyberwareInstall';
+import { isPerRoomVehicle, minRooms, withRooms } from '@shared/data/vehicles';
 import type { CartItem } from '@/state/cartStore';
 
 export interface CatalogEntry {
@@ -48,6 +49,13 @@ export interface CatalogEntry {
   paired?: boolean;
   /** Catalog source tag; 'template' marks a #258 example row. */
   source?: string;
+  /** #587: what a vehicle can do, as printed, one part each. */
+  vehicle?: string[];
+  sdp?: number;
+  /** #587: a craft priced per room; `cost` is then the price of its fewest rooms. */
+  craft?: CartItem['craft'];
+  /** #587: why it cannot be bought at all. */
+  refused?: string;
 }
 
 export interface CatalogData {
@@ -56,7 +64,7 @@ export interface CatalogData {
 
 // Catalog categories that have a cost field and are purchaseable
 export const PURCHASEABLE_CATEGORIES = [
-  'weapons', 'armor', 'gear', 'cyberware', 'programs', 'fashion', 'ammunition', 'weapon-attachments',
+  'weapons', 'armor', 'gear', 'cyberware', 'programs', 'fashion', 'ammunition', 'weapon-attachments', 'vehicles',
 ];
 
 /** #254: the purchasable categories of the shared, validated catalog snapshot (no separate /api/catalog fetch). */
@@ -71,6 +79,7 @@ export function snapshotCategories(): CatalogData {
     fashion: rows(getFashion()),
     ammunition: rows(getAmmunition()),
     'weapon-attachments': rows(getWeaponAttachments()),
+    vehicles: rows(getVehicles()),
   };
 }
 
@@ -87,6 +96,25 @@ function normalizeAvailability(item: Record<string, unknown>): string | undefine
   return typeof av === 'string' ? av : undefined;
 }
 
+/** #587: a vehicle priced per room, as it is sold with its fewest rooms, or why it is not; undefined for any other item. */
+function craftOf(item: Record<string, unknown>, category: string): { sold: Record<string, unknown>; craft: NonNullable<CartItem['craft']> } | string | undefined {
+  const hit = { item, catalogCategory: category };
+  if (!isPerRoomVehicle(hit)) return undefined;
+  const sold = withRooms(hit, minRooms(item) ?? undefined);
+  return typeof sold === 'string' ? sold : { sold: sold.item, craft: { row: item, rooms: sold.rooms } };
+}
+
+/** The printed numbers of a vehicle (Core PDF p.191-192), those there are. */
+function vehicleFacts(item: Record<string, unknown>): string[] {
+  const n = (k: string): number | undefined => (typeof item[k] === 'number' ? item[k] : undefined);
+  const [seats, move, mph, kph] = [n('seats'), n('combat_move'), n('narrative_mph'), n('narrative_kph')];
+  return [
+    ...(seats === undefined ? [] : [`Seats: ${seats}${item.per_room === true ? ' per room' : ''}`]),
+    ...(move === undefined ? [] : [`MOVE in combat: ${move}`]),
+    ...(mph === undefined || kph === undefined ? [] : [`Speed: ${mph} MPH / ${kph} KPH`]),
+  ];
+}
+
 export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
   const entries: CatalogEntry[] = [];
   const seen = new Set<string>();
@@ -101,12 +129,13 @@ export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
       if (cost <= 0) continue;
       const itemKey = `${category}:${name.toLowerCase()}`;
       // #474: an ammo row is one line per purchasable type (none -> no line, #252); any other row is one line.
+      const built = craftOf(item, category); // #587
       const lines: Array<Pick<CatalogEntry, 'lineKey' | 'ammoType' | 'unitText' | 'quality'> & { sold?: Record<string, unknown> }> = category === 'ammunition'
         ? purchasableAmmoTypes(item).map(t => ({
             lineKey: `${itemKey}|${t}`, ammoType: t, unitText: ammoUnitText(ammoRoundsPerPurchase(item, t)!),
           }))
         : [{ lineKey: itemKey }, ...otherQualities(item, category, economy).map(({ quality, item: sold }) => ({ lineKey: `${itemKey}|${quality}`, quality, sold }))];
-      for (const { sold = item, ...line } of lines) {
+      for (const { sold = typeof built === 'object' ? built.sold : item, ...line } of lines) {
         if (seen.has(line.lineKey)) continue;
         seen.add(line.lineKey);
         const covers = category === 'armor' && Array.isArray(item.covers)
@@ -147,6 +176,12 @@ export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
             requires: typeof item.requires === 'string' ? item.requires : undefined,
             max_per_character: typeof item.max_per_character === 'number' ? item.max_per_character : undefined,
             paired: item.paired === true ? true : undefined,
+          }),
+          ...(category === 'vehicles' && {
+            sdp: typeof item.sdp === 'number' ? item.sdp : undefined,
+            vehicle: vehicleFacts(item),
+            ...(typeof built === 'object' && { craft: built.craft }),
+            ...(typeof built === 'string' && { refused: built }),
           }),
           // weapon attachments (#474)
           ...(category === 'weapon-attachments' && {
@@ -205,9 +240,10 @@ export interface WishlistRow {
  * #474 A1: the cart line for a wishlist row. The wishlist is per catalog row and has no ammo type, so an ammunition
  * row goes into the cart only when it has exactly one purchasable type; otherwise (0 or 2+ types, or unreadable
  * item_data) the player chooses the type in the Market. Any other row: cost and category from item_data (defaults
- * 0 / 'gear'); paired cyberware as a two-copy pair, as from the catalog (#288).
+ * 0 / 'gear'); paired cyberware as a two-copy pair, as from the catalog (#288). A vehicle is read from the live catalog, and a craft
+ * built from rooms goes in with its fewest (#587).
  */
-export function wishlistCartLine(item: WishlistRow): { line: CartLine } | { chooseType: true } {
+export function wishlistCartLine(item: WishlistRow): { line: CartLine } | { chooseType: true } | { refused: string } {
   let data: Record<string, unknown> | null = null;
   try {
     const parsed: unknown = JSON.parse(item.item_data);
@@ -226,6 +262,16 @@ export function wishlistCartLine(item: WishlistRow): { line: CartLine } | { choo
       },
     };
   }
+  if (item.item_key.startsWith('vehicles:')) {
+    const row = (getVehicles() as unknown as Record<string, unknown>[]).find((v) => `vehicles:${String(v.name).toLowerCase()}` === item.item_key.toLowerCase()) ?? data ?? {};
+    const built = craftOf(row, 'vehicles');
+    if (typeof built === 'string') return { refused: built };
+    const sold = built?.sold ?? row;
+    return { line: {
+      itemKey: item.item_key, lineKey: item.item_key, name: item.item_name, cost: normalizeCost(sold), category: 'vehicles',
+      ...(typeof sold.availability === 'string' ? { availability: sold.availability } : {}), ...(built && { craft: built.craft }),
+    } };
+  }
   let category = 'gear';
   if (data !== null && typeof data.category === 'string') category = data.category;
   else if (data !== null && typeof data.type === 'string') category = data.type;
@@ -235,9 +281,9 @@ export function wishlistCartLine(item: WishlistRow): { line: CartLine } | { choo
   };
 }
 
-/** The checkout payload of the cart lines: only itemKey, quantity and what the line is bought as (ammoType, quality). */
-export function checkoutLines(items: readonly Pick<CartItem, 'itemKey' | 'quantity' | 'ammoType' | 'quality'>[]): Array<{ itemKey: string; quantity: number; ammoType?: string; quality?: BoughtQuality }> {
-  return items.map(i => ({ itemKey: i.itemKey, quantity: i.quantity, ...(i.ammoType !== undefined && { ammoType: i.ammoType }), ...(i.quality !== undefined && { quality: i.quality }) }));
+/** The checkout payload of the cart lines: only itemKey, quantity and what the line is bought as (ammoType, quality, rooms). */
+export function checkoutLines(items: readonly Pick<CartItem, 'itemKey' | 'quantity' | 'ammoType' | 'quality' | 'craft'>[]): Array<{ itemKey: string; quantity: number; ammoType?: string; quality?: BoughtQuality; rooms?: number }> {
+  return items.map(i => ({ itemKey: i.itemKey, quantity: i.quantity, ...(i.ammoType !== undefined && { ammoType: i.ammoType }), ...(i.quality !== undefined && { quality: i.quality }), ...(i.craft !== undefined && { rooms: i.craft.rooms }) }));
 }
 
 /** Owned rows of a catalog item that count toward its `max_per_character`: a medical-grade part does not (#316). */

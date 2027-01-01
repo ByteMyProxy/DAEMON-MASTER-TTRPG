@@ -48,9 +48,9 @@ describe('characterLibraryStore.createCharacter budget message (#473)', () => {
 
   it('(#476 C4) a 400 per-room vehicle refusal sets error to that text', async () => {
     const { store, ApiError } = await fresh();
-    post.mockRejectedValueOnce(new ApiError(400, VEHICLE_ERRORS.PER_ROOM));
+    post.mockRejectedValueOnce(new ApiError(400, VEHICLE_ERRORS.CREATION));
     await expect(store.getState().createCharacter(DATA)).rejects.toThrow();
-    expect(store.getState().error).toBe('This vehicle is priced per room and cannot be bought yet');
+    expect(store.getState().error).toBe(VEHICLE_ERRORS.CREATION);
   });
 
   it('(epic #478) a 400 Too many creation items sets error to that text', async () => {

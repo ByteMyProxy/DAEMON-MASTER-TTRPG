@@ -225,6 +225,7 @@ function WishlistPanel({ wishlist, onRemove, onChooseType }: WishlistPanelProps)
           </div>
           {(() => {
             const cart = wishlistCartLine(item);
+            if ('refused' in cart) return <span className="max-w-[200px] text-[9px] text-warning">{cart.refused}</span>;
             return 'chooseType' in cart ? (
               <Button
                 variant="ghost"

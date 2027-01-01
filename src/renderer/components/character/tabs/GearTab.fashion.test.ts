@@ -256,3 +256,12 @@ it('an underbarrel has its magazine on its own row, unless its gun is on the gro
   await act(async () => { button('Unload')!.click(); });
   expect(reloadWeapon).toHaveBeenLastCalledWith('c', 'u', null);
 });
+
+it('a vehicle shows its rooms and is not worn (#587)', async () => {
+  const row = { character_id: 'c', acquired_at: '2026-01-01T00:00:00Z', equipped: 0, slot: null, purchase_price: 60, quantity: 1 };
+  useInventoryStore.setState({ items: [{ ...row, id: '1', item_key: 'vehicles:raft house', item_name: 'Raft House', item_category: 'vehicles', item_data: '{"per_room":true,"rooms":2}' }], fetchInventory: async () => {} } as never);
+  const character = { name: '[EXAMPLE] Vex', role: 'Solo', gear: [], weapons: [], cyberware: [] } as unknown as CyberpunkCharacter;
+  await act(async () => { root.render(createElement(GearTab, { character, characterId: 'c' })); });
+  expect(container.textContent).toContain('VehicleRaft House (2 rooms)');
+  expect([...container.querySelectorAll('button')].some((b) => /^equip$/i.test(b.textContent ?? ''))).toBe(false);
+});

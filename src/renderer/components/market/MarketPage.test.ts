@@ -16,6 +16,7 @@ import { nightMarketChanged } from '@/lib/nightMarket';
 import { readAgain } from '@/lib/readAgain';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_ECONOMY } from '@shared/data/__fixtures__/syntheticCatalog';
+import { VEHICLE_ERRORS } from '@shared/data/vehicles';
 import { MARKET_ERRORS } from '@shared/rules/market';
 import { useCatalogStore } from '@/state/catalogStore';
 import { useCartStore } from '@/state/cartStore';
@@ -95,6 +96,38 @@ describe('MarketPage', () => {
     expect(lines()).toHaveLength(12); // the chosen weapon is gone
     await pickOption(box, 'ammo-for', 'Gun Arm'); // a gun built into an implant
     expect(lines()).toEqual(['Basic Ammunitionrifle', 'Biting Ammunitionrifle']);
+  });
+
+  it('vehicles: what they can do, and a craft with its rooms (#587)', async () => {
+    const ship = (name: string, more: object) => ({ ...thing(name, 30, 'everyday'), category: 'Ship', ...more });
+    setCatalogSnapshot({ vehicles: [ship('Scrap Bike', { sdp: 12, seats: 2, combat_move: 20, narrative_mph: 50, narrative_kph: 80 }), ship('Raft House', { per_room: true, min_rooms: 2, seats: 3 }), ship('Old House', { per_room: true })] } as never);
+    await act(async () => { useCatalogStore.setState({ snapshotVersion: 'v3' } as never); });
+    await click([...box.querySelectorAll('button')].find((b) => b.textContent!.startsWith('VEHICLES'))!);
+    expect(row('Scrap Bike').textContent).toContain('1230eb');
+    await click(row('Scrap Bike'));
+    for (const text of ['Seats: 2', 'MOVE in combat: 20', 'Speed: 50 MPH / 80 KPH']) expect(box.textContent).toContain(text);
+    expect(row('Old House').textContent).toContain('Not for sale');
+    expect(row('Old House').innerHTML).toContain(VEHICLE_ERRORS.NO_MINIMUM);
+    expect(row('Raft House').textContent).toContain('60ebfor 2 rooms');
+    await click([...row('Raft House').querySelectorAll('button')].at(-1)!);
+    const rooms = (which: string) => box.querySelector<HTMLButtonElement>(`button[aria-label="Raft House: one room ${which}"]`)!;
+    expect(rooms('less').disabled).toBe(true);
+    await click(rooms('more'));
+    expect(buy().textContent).toBe('Buy (90eb)');
+    await click([...row('Raft House').querySelectorAll('button')].at(-1)!); // a second one of the same
+    expect(buy().textContent).toBe('Buy (180eb)');
+    await click(buy());
+    expect(post).toHaveBeenCalledWith('/api/inventory/c1/checkout', { items: [{ itemKey: 'vehicles:raft house', quantity: 2, rooms: 3 }], source: 'street' });
+  });
+
+  it('more rooms can take a craft beyond what the street has (#587)', async () => {
+    const store = useCartStore.getState();
+    await act(async () => { store.addItem({ itemKey: 'vehicles:raft', name: 'Raft', cost: 480, category: 'vehicles', availability: 'premium', craft: { row: { name: 'Raft', cost: 240, availability: 'premium', per_room: true, min_rooms: 2 }, rooms: 2 } }); });
+    expect(box.textContent).not.toContain('Not to be had right now');
+    await act(async () => { store.updateRooms('vehicles:raft', 3); });
+    expect(box.textContent).toContain('Not to be had right now');
+    await act(async () => { store.updateRooms('vehicles:raft', 1); store.updateRooms('vehicles:raft', 51); });
+    expect(useCartStore.getState().items[0]).toMatchObject({ cost: 720, craft: { rooms: 3 } });
   });
 
   it('an open Night Market shows its shelves and sells only what is on them (#620)', async () => {

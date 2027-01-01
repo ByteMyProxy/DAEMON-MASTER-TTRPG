@@ -76,6 +76,8 @@ export const VEHICLE_LIMITS = {
   combat_move: { min: 0, max: 100 },
   narrative_mph: { min: 0, max: 10000 },
   narrative_kph: { min: 0, max: 10000 },
+  /** #587: the smallest number of rooms of a craft, and the most anybody can buy. */
+  rooms: { min: 1, max: 50 },
 } as const;
 /**
  * #476 (Core PDF p.373): Demon stat block. The caps are invented bounds, shared with the extractor's
@@ -356,7 +358,8 @@ function isVehicle(i: unknown): i is CatalogItemMap['vehicles'] {
     optIntIn(i.combat_move, VEHICLE_LIMITS.combat_move.min, VEHICLE_LIMITS.combat_move.max) &&
     optIntIn(i.narrative_mph, VEHICLE_LIMITS.narrative_mph.min, VEHICLE_LIMITS.narrative_mph.max) &&
     optIntIn(i.narrative_kph, VEHICLE_LIMITS.narrative_kph.min, VEHICLE_LIMITS.narrative_kph.max) &&
-    (i.per_room === undefined || i.per_room === true);
+    (i.per_room === undefined || i.per_room === true) &&
+    optIntIn(i.min_rooms, VEHICLE_LIMITS.rooms.min, VEHICLE_LIMITS.rooms.max);
 }
 
 function intIn(v: unknown, min: number, max: number): boolean {

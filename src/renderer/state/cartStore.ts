@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { BoughtQuality } from '@shared/data/weaponQuality';
+import { withRooms } from '@shared/data/vehicles';
 import { CHECKOUT_MAX_QUANTITY } from '@shared/schemas/checkoutLimits';
 
 export interface CartItem {
@@ -20,6 +21,8 @@ export interface CartItem {
   quantity: number;
   /** Paired cyberware (one per eye/leg) is bought as a two-copy pair; cost stays per copy. */
   paired?: boolean;
+  /** #587: a craft priced per room: its catalog row and its rooms; `cost` is the price of one such craft. */
+  craft?: { row: Record<string, unknown>; rooms: number };
 }
 
 interface CartState {
@@ -28,6 +31,8 @@ interface CartState {
   addItem: (item: Omit<CartItem, 'quantity' | 'lineKey'> & { lineKey?: string }) => void;
   removeItem: (lineKey: string) => void;
   updateQuantity: (lineKey: string, quantity: number) => void;
+  /** #587: another number of rooms, unless the craft is not sold with that many. */
+  updateRooms: (lineKey: string, rooms: number) => void;
   clear: () => void;
   total: number;
 }
@@ -82,6 +87,16 @@ export const useCartStore = create<CartState>((set, get) => ({
           ? Math.min(quantity % 2 !== 0 ? quantity + 1 : quantity, PAIRED_MAX_QUANTITY)
           : Math.min(quantity, CHECKOUT_MAX_QUANTITY);
         return { ...i, quantity: q };
+      });
+      return { items, total: items.reduce((sum, i) => sum + i.cost * i.quantity, 0) };
+    });
+  },
+
+  updateRooms: (lineKey, rooms) => {
+    set((state) => {
+      const items = state.items.map((i) => {
+        const sold = i.lineKey === lineKey && i.craft ? withRooms({ item: i.craft.row, catalogCategory: 'vehicles' }, rooms) : '';
+        return typeof sold === 'string' ? i : { ...i, cost: Number(sold.item.cost), availability: String(sold.item.availability), craft: { row: i.craft!.row, rooms } };
       });
       return { items, total: items.reduce((sum, i) => sum + i.cost * i.quantity, 0) };
     });

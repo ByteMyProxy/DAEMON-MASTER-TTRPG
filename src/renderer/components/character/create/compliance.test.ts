@@ -201,7 +201,7 @@ describe('a vehicle name is priced like the server prices it (#669)', () => {
     const state = withGear([entry(name)]);
     expect(computeEquipmentBudget(state)).toEqual({ spent: 0, fashionSpent: 0, unpriced: 0, perRoom: true });
     const warnings = checkCompliance(state);
-    expect(blockingErrors(warnings)).toEqual([{ field: 'vehiclePurchase', message: VEHICLE_ERRORS.PER_ROOM, severity: 'error' }]);
+    expect(blockingErrors(warnings)).toEqual([{ field: 'vehiclePurchase', message: VEHICLE_ERRORS.CREATION, severity: 'error' }]);
     expect(warnings.some(w => w.field === 'catalogPricing')).toBe(false);
   });
 

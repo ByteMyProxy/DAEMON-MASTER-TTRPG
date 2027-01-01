@@ -183,7 +183,7 @@ router.post('/:characterId/checkout', byPlayer, async (req: Request, res: Respon
     if (!validateCheckout(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCheckout.errors));
     }
-    const { items, source, npc_id } = req.body as { items: Array<{ itemKey: string; quantity: number; ammoType?: string; quality?: BoughtQuality }>; source: 'street' | 'night_market'; npc_id?: string };
+    const { items, source, npc_id } = req.body as { items: Array<{ itemKey: string; quantity: number; ammoType?: string; quality?: BoughtQuality; rooms?: number }>; source: 'street' | 'night_market'; npc_id?: string };
     const svc = (req as ServiceRequest).services;
     const { characterId } = req.params;
     if (source === 'night_market') { // #620: the campaign's open market

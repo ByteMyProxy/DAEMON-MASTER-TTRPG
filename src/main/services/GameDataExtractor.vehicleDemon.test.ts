@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import path from 'path';
 import { GameDataExtractor } from './GameDataExtractor.js';
 import {
-  parseSdpCell, parseCombatMoveCell, parseNarrativeSpeedCell, parseSeatsCell, costCellPerRoom, vehicleTierCell,
+  parseSdpCell, parseCombatMoveCell, parseNarrativeSpeedCell, parseSeatsCell, costCellPerRoom, parseMinRooms, vehicleTierCell,
   tierFromCostCell, VEHICLE_CELL_MAX_CHARS,
 } from './extractorRules.js';
 import { deriveActivePrograms } from './netrunning/catalogFallbacks.js';
@@ -62,7 +62,7 @@ const byName = (rows: unknown, name: string) => (rows as Array<Record<string, un
 const VEHICLE_HEAD = '| Vehicle | Description | SDP | Seats | Speed (Combat) | Speed (Narrative) | Cost |';
 const SLED = '| Hover Sled | Flies low. | 40 | 2 | 12 MOVE | 80 MPH/ 129 KPH | 30,000eb (Super Luxury) |';
 const BARGE = '| Barge Cabin | Floats. | 20 | 3 per Room | 4 MOVE | 10 MPH/ 16 KPH | 1,000eb (V. Expensive) per room (minimum two rooms) |';
-const VEHICLE_FIELDS = ['sdp', 'combat_move', 'narrative_mph', 'narrative_kph', 'per_room'];
+const VEHICLE_FIELDS = ['sdp', 'combat_move', 'narrative_mph', 'narrative_kph', 'per_room', 'min_rooms'];
 
 const DEMON_HEAD = '| Name | REZ | Interface | NET Actions | Combat Number | Cost |';
 const GREMLIN = '| Gremlin | 9 | 2 | 1 | 11 | 1,000eb (V. Expensive) |';
@@ -90,8 +90,25 @@ describe('#476 vehicle table row', () => {
   it('(R-A5) a per-room row: seats per room, per_room, cost 1000, the printed tier', async () => {
     const written = await run(table(VEHICLE_HEAD, [BARGE]));
     expect(byName(written.vehicles, 'Barge Cabin')).toMatchObject({
-      seats: 3, per_room: true, cost: 1000, availability: 'very_expensive',
+      seats: 3, per_room: true, min_rooms: 2, cost: 1000, availability: 'very_expensive',
     });
+  });
+
+  it('(#587) the smallest number of rooms is the table\'s, never the model\'s', async () => {
+    const llm = { cost: 1000, availability: 'very_expensive', per_room: true, min_rooms: 9 };
+    const written = await run(`## Vehicles\n${table(VEHICLE_HEAD, [BARGE])}`, { vehicles: [{ name: 'Barge Cabin', ...llm }, { name: 'Raft Hall', ...llm }] });
+    expect(byName(written.vehicles, 'Barge Cabin')).toMatchObject({ min_rooms: 2 });
+    expect(Object.hasOwn(byName(written.vehicles, 'Raft Hall')!, 'min_rooms')).toBe(false);
+  });
+
+  it('(#587) parseMinRooms: the bracket of a per-room cell, a word or a number; anything else is unknown', () => {
+    const cell = (text: string) => parseMinRooms(`1,000eb (V. Expensive) per room ${text}`);
+    expect(['(minimum two rooms)', 'above deck ( Minimum  TWELVE rooms )', '(minimum 7 rooms)', '(minimum one room)'].map(cell)).toEqual([2, 12, 7, 1]);
+    expect(['', 'minimum two rooms', '(minimum some rooms)', '(minimum 0 rooms)', '(minimum 51 rooms)', '(minimum -2 rooms)', '(minimum two or three rooms)', '(minimum two seats)', `${'x'.repeat(300)}(minimum two rooms)`].map(cell)).toEqual(Array(9).fill(undefined));
+    expect(parseMinRooms('1,000eb (minimum two rooms)')).toBeUndefined();
+    const start = performance.now();
+    for (const evil of ['(minimum '.repeat(40000), `(${' '.repeat(200000)}minimum`, 'per room ('.repeat(40000)]) expect(parseMinRooms(`per room ${evil}`)).toBeUndefined();
+    expect(performance.now() - start).toBeLessThan(200);
   });
 
   it('(C1) a per-room row whose printed tier differs from the price band keeps the printed tier', () => {

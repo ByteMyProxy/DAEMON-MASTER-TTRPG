@@ -29,7 +29,7 @@ export const GRANT_ERRORS = {
 } as const;
 
 /** Every refusal text a client may show as it is. */
-export const GRANT_REFUSALS: ReadonlySet<string> = new Set([...Object.values(GRANT_ERRORS), AMMO_ERRORS.TYPE, VEHICLE_ERRORS.PER_ROOM]);
+export const GRANT_REFUSALS: ReadonlySet<string> = new Set([...Object.values(GRANT_ERRORS), AMMO_ERRORS.TYPE, VEHICLE_ERRORS.NO_MINIMUM]);
 
 /** Stored in `item_data` of a row the GM gave; server-only (`catalogItemJson` strips it from catalog rows). */
 export const GM_GRANTED_KEY = 'gm_granted';
